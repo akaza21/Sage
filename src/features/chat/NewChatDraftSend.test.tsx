@@ -150,9 +150,9 @@ function mount(strict = false, compact = false) {
 }
 
 it.each([
-  ["unavailable", "Allow once", "allowPending", "permission"],
-  ["removed", "Deny", "declinePending", "permission"],
-  ["removed", "Stop turn", "cancelled", "permission"],
+  ["unavailable", "Submit", "allowPending", "permission"],
+  ["removed", "Skip", "declinePending", "permission"],
+  ["removed", "Cancel turn", "cancelled", "permission"],
   ["unavailable", "Cancel turn", "cancelled", "none"],
   ["removed", "Submit", "allowPending", "question"],
 ] as const)(
@@ -276,7 +276,8 @@ it.each([
     }));
     mount();
     await settleLazyModules();
-    const stopLabel = pending === "none" ? "Cancel turn" : "Stop turn";
+    // Stop stays in the composer, which an approval no longer replaces.
+    const stopLabel = "Cancel turn";
     expect(
       await screen.findByRole("button", { name: stopLabel }),
     ).toBeEnabled();
@@ -326,11 +327,17 @@ it.each([
   },
 );
 const composer = () => screen.getByRole("combobox", { name: "Message agent" });
-// The thinking level is changed inside the Model popover.
-async function openModelEffort() {
+// The thinking effort is a submenu of the Model popover; the popover closes
+// with Escape afterwards.
+async function chooseEffort(level: string) {
   fireEvent.click(screen.getByRole("button", { name: "Model" }));
-  await screen.findByRole("dialog", { name: "Select model" });
-  return screen.findByRole("slider", { name: "Thinking level" });
+  const dialog = await screen.findByRole("dialog", { name: "Select model" });
+  const row = await screen.findByRole("button", { name: /Thinking effort/ });
+  fireEvent.click(row);
+  fireEvent.click(
+    await screen.findByRole("menuitemradio", { name: new RegExp(`^${level}`) }),
+  );
+  return { dialog, row };
 }
 
 it("silently replaces an inherited unavailable harness in catalog order", async () => {
@@ -836,10 +843,7 @@ it("shares a pinned chat's rediscovered default, effort and access after a catal
   await settleLazyModules();
   await waitFor(() => expect(model).toHaveTextContent(/^Model ADefault$/));
   expect(model).toBeEnabled();
-  fireEvent.change(await openModelEffort(), { target: { value: "2" } });
-  fireEvent.keyDown(screen.getByRole("slider", { name: "Thinking level" }), {
-    key: "Escape",
-  });
+  fireEvent.keyDown((await chooseEffort("High")).dialog, { key: "Escape" });
   fireEvent.click(screen.getByRole("button", { name: "Access options" }));
   fireEvent.click(
     await screen.findByRole("menuitemradio", { name: "Ask each time" }),
@@ -1586,7 +1590,7 @@ it("keeps draft picker choices separate from the previous chat and its defaults"
   fireEvent.click(
     await screen.findByRole("menuitemradio", { name: "Ask each time" }),
   );
-  fireEvent.change(await openModelEffort(), { target: { value: "2" } });
+  await chooseEffort("High");
   await settleLazyModules();
   expect(
     screen.getByRole("button", { name: "Access options" }),
@@ -2246,9 +2250,8 @@ it("keeps effort selectable in the model popover when the narrow toolbar exhaust
   );
   mount();
   await settleLazyModules();
-  const slider = await openModelEffort();
-  fireEvent.change(slider, { target: { value: "2" } });
-  expect(slider).toHaveAttribute("aria-valuetext", "High");
+  const { row } = await chooseEffort("High");
+  expect(row).toHaveTextContent("Thinking effortHigh");
   expect(useWorkbenchStore.getState().newChatDraft?.effort).toBe("high");
 });
 
@@ -2371,10 +2374,7 @@ it.each(["sign-in", "discovery retry"] as const)(
 it("starts the first session with the effort chosen in the unsaved draft", async () => {
   mount();
   await settleLazyModules();
-  fireEvent.change(await openModelEffort(), { target: { value: "2" } });
-  fireEvent.keyDown(screen.getByRole("slider", { name: "Thinking level" }), {
-    key: "Escape",
-  });
+  fireEvent.keyDown((await chooseEffort("High")).dialog, { key: "Escape" });
   fireEvent.change(composer(), { target: { value: "Think carefully" } });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   await waitFor(() => expect(prompts).toHaveLength(1));
