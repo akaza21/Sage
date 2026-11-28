@@ -2,6 +2,7 @@ import { useContext } from "react";
 import { ShieldCheck } from "../../../ui/leanIcons";
 
 import type { AcpItem } from "../../../domain/acp";
+import { AnsweredQuestions, asksQuestions } from "./AnsweredQuestions";
 import { awaitingPermission, getPermissionStatus } from "./statusSemantics";
 import { WorkedTurnTerminal } from "./WorkedTurnTerminal";
 
@@ -11,6 +12,8 @@ export function PermissionItem({ item }: { item: PermissionProjectionItem }) {
   const turnEnded = useContext(WorkedTurnTerminal);
   const openRequest = awaitingPermission(item as AcpItem);
   if (openRequest && !turnEnded) return null;
+  if (asksQuestions(item))
+    return <AnsweredQuestions item={item} unanswered={openRequest} />;
   const status = openRequest
     ? { visual: "Not answered", accessible: "Permission not answered" }
     : getPermissionStatus(item);

@@ -293,8 +293,9 @@ export function AgentSettingsSurface({
         </div>
         <button
           type="button"
-          className="icon-button agent-settings__close"
+          className="pill-button agent-settings__close"
           aria-label="Close settings"
+          data-tooltip="Close"
           onClick={close}
         >
           <X size={16} aria-hidden="true" />
