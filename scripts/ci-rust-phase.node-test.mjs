@@ -174,6 +174,17 @@ test("Cargo feature parsing reads only the [features] table", () => {
       "x",
     ]);
   }
+  assert.deepEqual(lintFeatures("win32", ["cdp-lane", "native-lane", "x"]), [
+    "native-lane",
+    "x",
+  ]);
+  assert.deepEqual(lintFeatures("linux", ["cdp-lane", "native-lane", "x"]), [
+    "cdp-lane",
+    "x",
+  ]);
+  assert.deepEqual(testFeatures("linux", ["cdp-lane", "native-lane", "x"]), [
+    "x",
+  ]);
 });
 
 test("pull request CI stays on Linux with bounded jobs", async () => {
