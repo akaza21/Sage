@@ -8,8 +8,8 @@ use serde_json::{Map, Value, json};
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
     intent::user_input::{
-        USER_INPUT_MAX_OPTIONS, USER_INPUT_MAX_QUESTIONS, UserInputOption, UserInputQuestion,
-        UserInputRequest,
+        USER_INPUT_MAX_OPTIONS, USER_INPUT_MAX_QUESTIONS, UserInputAnswers, UserInputOption,
+        UserInputQuestion, UserInputRequest,
     },
 };
 
@@ -79,38 +79,38 @@ fn option(value: &Value) -> Option<UserInputOption> {
     })
 }
 
-/// The tool's input with the answers Sage collected: `{questionId,
-/// selectedOption?, text?}` entries, read back by question order.
-pub(super) fn answered(input: &Value, texts: &[String], answers: Option<&Value>) -> Value {
+/// The tool's input with the typed answers Sage collected, keyed by question text.
+pub(super) fn answered(input: &Value, texts: &[String], answers: &UserInputAnswers) -> Value {
     let mut map = Map::new();
-    for answer in answers.and_then(Value::as_array).into_iter().flatten() {
+    for answer in answers.as_slice() {
         let index = answer
-            .get("questionId")
-            .and_then(Value::as_str)
-            .and_then(|id| id.strip_prefix('q'))
+            .question_id
+            .as_str()
+            .strip_prefix('q')
             .and_then(|index| index.parse::<usize>().ok());
         let Some(text) = index.and_then(|index| texts.get(index)) else {
             continue;
         };
         // Claude Code reads several chosen labels as one comma-separated answer.
         let picked = answer
-            .get("selectedOptions")
-            .and_then(Value::as_array)
+            .selected_options
+            .as_ref()
+            .filter(|picked| !picked.as_slice().is_empty())
             .map(|picked| {
                 picked
+                    .as_slice()
                     .iter()
-                    .filter_map(Value::as_str)
+                    .map(|label| label.as_str())
                     .collect::<Vec<_>>()
                     .join(", ")
             })
-            .filter(|picked| !picked.is_empty())
             .or_else(|| {
                 answer
-                    .get("selectedOption")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
+                    .selected_option
+                    .as_ref()
+                    .map(|label| label.as_str().to_owned())
             });
-        let typed = answer.get("text").and_then(Value::as_str).map(str::trim);
+        let typed = answer.text.as_ref().map(|t| t.as_str().trim());
         let reply = match (picked, typed.filter(|typed| !typed.is_empty())) {
             (Some(picked), Some(typed)) => format!("{picked}, {typed}"),
             (Some(picked), None) => picked,

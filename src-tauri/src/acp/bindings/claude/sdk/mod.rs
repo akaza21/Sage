@@ -11,6 +11,7 @@ mod fork;
 mod launch;
 mod probe;
 mod runtime;
+mod runtime_translate;
 mod tools;
 mod transcript;
 pub(crate) use transcript::{TranscriptError, resolve_undo};

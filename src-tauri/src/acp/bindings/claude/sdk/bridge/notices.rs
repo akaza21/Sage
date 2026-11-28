@@ -2,8 +2,9 @@
 //! session.
 
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
-use super::{Inbound, SdkBridge};
+use super::{AuthFailureKind, BridgeEvent, Inbound, SdkBridge};
 use crate::acp::redaction::text::{neutralized, redact_reply};
 use sage_acp_protocol::{
     contract::RequiredText,
@@ -23,11 +24,13 @@ const COMPACT_ACTIVITY: &str = "claude-compaction";
 const ID_BYTES: usize = 256;
 pub(super) const TASK_PREFIX: &str = "task:";
 const CLIPPED: &str = "\u{2026}";
+const MAX_STARTUP_NOTICES: usize = 16;
 
 impl SdkBridge {
     pub(super) fn system(&mut self, sdk: &Value, inbound: &mut Inbound) {
         let field = |key: &str| sdk.get(key).and_then(Value::as_str);
         match field("subtype") {
+            Some("init") => self.startup_diagnostics(sdk, inbound),
             Some("status") => self.status(sdk, inbound),
             Some("compact_boundary") => {
                 let meta = &sdk["compact_metadata"];
@@ -37,9 +40,6 @@ impl SdkBridge {
                 } else {
                     " automatically"
                 };
-                // Claude Code reports only `pre_tokens`: the compacted size stays
-                // unknown until the next model call states it. It is stated
-                // now, so a turn that ends before that call keeps no stale count.
                 self.context_tokens = tokens("post_tokens");
                 self.report_context(self.context_tokens.unwrap_or(0), inbound);
                 let text = match (tokens("pre_tokens"), tokens("post_tokens")) {
@@ -122,20 +122,120 @@ impl SdkBridge {
             ),
             Some("local_command_output") => {
                 if let Some(text) = field("content").filter(|text| !text.is_empty()) {
-                    let update = json!({
-                        "sessionUpdate": "agent_message_chunk",
-                        "content": {"type": "text", "text": text},
+                    inbound.events.push(BridgeEvent::Text {
+                        item_id: None,
+                        text: text.to_owned(),
+                        complete: false,
                     });
-                    inbound.acp.push(self.update(update));
                 }
             }
             Some("commands_changed") => {
-                if let Some(commands) = sdk.get("commands") {
-                    let commands = super::commands::commands(&json!({"commands": commands}));
-                    inbound.acp.push(self.catalog_update(commands));
+                if let Some(commands) = sdk.get("commands")
+                    && let Ok(commands) =
+                        super::commands::available_commands(&json!({"commands": commands}))
+                {
+                    let event = self.catalog_update(commands);
+                    inbound.events.push(event);
                 }
             }
             _ => {}
+        }
+    }
+
+    pub(super) fn auth_status(&mut self, sdk: &Value, inbound: &mut Inbound) {
+        let Some(error) = sdk
+            .get("error")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|error| !error.is_empty())
+        else {
+            return;
+        };
+        if sdk.get("isAuthenticating").and_then(Value::as_bool) == Some(true) {
+            return;
+        }
+        let detail = prose(error, SESSION_NOTICE_TEXT_BYTES)
+            .unwrap_or_else(|| "Claude Code requires sign-in.".to_owned());
+        self.auth_error = Some(AuthFailureKind::AuthStatus(detail.clone()));
+        if self.prompt.is_some() {
+            self.finish_auth_failure(&detail, inbound);
+        } else if self.pending_session() {
+            inbound.events.push(BridgeEvent::AuthRequired { detail });
+        } else {
+            keyed_notice(
+                inbound,
+                SessionNoticeLevel::Warning,
+                "claude-auth-status",
+                &detail,
+            );
+        }
+    }
+
+    /// Surfaces MCP connection failures/auth prompts and plugin load errors from
+    /// `system/init` instead of silently hiding them until a drawer is opened.
+    fn startup_diagnostics(&self, sdk: &Value, inbound: &mut Inbound) {
+        let mut emitted = 0usize;
+        for server in sdk
+            .get("mcp_servers")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if emitted >= MAX_STARTUP_NOTICES {
+                break;
+            }
+            let status = server.get("status").and_then(Value::as_str);
+            let name = server
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or("unknown");
+            let text = match status {
+                Some("failed") => {
+                    format!("The MCP server {name} failed to connect; its tools are unavailable.")
+                }
+                Some("needs-auth" | "needs_auth") => {
+                    format!("The MCP server {name} needs sign-in before its tools can be used.")
+                }
+                _ => continue,
+            };
+            let identity = format!("mcp-init:{:x}", Sha256::digest(name.as_bytes()));
+            if keyed_notice(inbound, SessionNoticeLevel::Warning, &identity, &text) {
+                emitted += 1;
+            }
+        }
+        for plugin in sdk
+            .get("plugin_errors")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if emitted >= MAX_STARTUP_NOTICES {
+                break;
+            }
+            let name = plugin
+                .get("plugin")
+                .and_then(Value::as_str)
+                .or_else(|| plugin.pointer("/managed_lock/name").and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .unwrap_or("plugin");
+            let detail = plugin
+                .get("message")
+                .and_then(Value::as_str)
+                .or_else(|| plugin.get("error").and_then(Value::as_str))
+                .or_else(|| plugin.get("type").and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|detail| !detail.is_empty());
+            let text = match detail {
+                Some(detail) => format!("Plugin {name} failed to load: {detail}"),
+                None => format!("Plugin {name} failed to load."),
+            };
+            let identity = format!("plugin-init:{:x}", Sha256::digest(name.as_bytes()));
+            if keyed_notice(inbound, SessionNoticeLevel::Warning, &identity, &text) {
+                emitted += 1;
+            }
         }
     }
 
@@ -168,8 +268,9 @@ impl SdkBridge {
         };
         if settings.has_mode(mode) && settings.mode != mode {
             settings.mode = mode.to_owned();
-            let update = json!({"sessionUpdate": "current_mode_update", "currentModeId": mode});
-            inbound.acp.push(self.update(update));
+            inbound
+                .events
+                .push(BridgeEvent::ModeUpdated(mode.to_owned()));
         }
     }
 
@@ -211,25 +312,42 @@ fn hook(sdk: &Value, inbound: &mut Inbound) {
 }
 
 fn notice(inbound: &mut Inbound, level: SessionNoticeLevel, text: &str) {
+    emit_notice(inbound, level, None, text);
+}
+
+fn keyed_notice(inbound: &mut Inbound, level: SessionNoticeLevel, id: &str, text: &str) -> bool {
+    let Ok(identity) = RequiredText::new("noticeIdentity", clip(id, ID_BYTES)) else {
+        return false;
+    };
+    emit_notice(inbound, level, Some(identity), text)
+}
+
+fn emit_notice(
+    inbound: &mut Inbound,
+    level: SessionNoticeLevel,
+    identity: Option<RequiredText<1024>>,
+    text: &str,
+) -> bool {
     let Some(text) = prose(text, SESSION_NOTICE_TEXT_BYTES) else {
-        return;
+        return false;
     };
     let (Ok(text), Ok(source)) = (
         RequiredText::new("noticeText", text),
         RequiredText::new("noticeSource", SOURCE.to_owned()),
     ) else {
-        return;
+        return false;
     };
     inbound
         .session
         .push(SessionScopedEvent::Notice(SessionNotice {
             usage_limit: None,
-            identity: None,
+            identity,
             diagnostic: false,
             level,
             text,
             source: Some(source),
         }));
+    true
 }
 
 pub(super) fn activity(
@@ -274,7 +392,7 @@ pub(super) fn prose(text: &str, max: usize) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-pub(super) fn clip(value: &str, max: usize) -> String {
+pub(in crate::acp::bindings::claude::sdk) fn clip(value: &str, max: usize) -> String {
     if value.len() <= max {
         return value.to_owned();
     }

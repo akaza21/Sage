@@ -5,7 +5,7 @@ use super::*;
 
 fn call(bridge: &mut SdkBridge, id: &str, name: &str, input: Value) -> Inbound {
     bridge
-        .inbound(json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":format!("m-{id}"),"content":[
+        .inbound(&json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":format!("m-{id}"),"content":[
             {"type":"tool_use","id":id,"name":name,"input":input}]}}))
         .unwrap()
 }
@@ -13,23 +13,33 @@ fn call(bridge: &mut SdkBridge, id: &str, name: &str, input: Value) -> Inbound {
 fn result(bridge: &mut SdkBridge, id: &str, text: &str, output: Value) -> Inbound {
     bridge
         .inbound(
-            json!({"type":"user","parent_tool_use_id":null,"message":{"content":[
+            &json!({"type":"user","parent_tool_use_id":null,"message":{"content":[
             {"type":"tool_result","tool_use_id":id,"content":text}]},"tool_use_result":output}),
         )
         .unwrap()
 }
 
-fn plans(inbound: &Inbound) -> Vec<Value> {
+fn plans(inbound: &Inbound) -> Vec<Vec<(&str, &str)>> {
     inbound
-        .acp
+        .events
         .iter()
-        .map(|frame| frame["params"]["update"].clone())
+        .filter_map(|event| match event {
+            BridgeEvent::Plan(entries) => Some(
+                entries
+                    .iter()
+                    .map(|entry| {
+                        let status = match entry.state {
+                            NormalizedPlanState::Pending => "pending",
+                            NormalizedPlanState::InProgress => "in_progress",
+                            NormalizedPlanState::Completed => "completed",
+                        };
+                        (entry.label.as_str(), status)
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        })
         .collect()
-}
-
-fn plan(entries: &[(&str, &str)]) -> Value {
-    json!({"sessionUpdate":"plan","entries":entries.iter().map(|(content, status)|
-        json!({"content":content,"status":status,"priority":"medium"})).collect::<Vec<_>>()})
 }
 
 fn create(bridge: &mut SdkBridge, call_id: &str, task: &str, subject: &str, active: &str) {
@@ -39,7 +49,7 @@ fn create(bridge: &mut SdkBridge, call_id: &str, task: &str, subject: &str, acti
         "TaskCreate",
         json!({"subject":subject,"description":"","activeForm":active}),
     );
-    assert!(opened.acp.is_empty(), "a task call shows no tool row");
+    assert!(opened.events.is_empty(), "a task call shows no tool row");
     result(
         bridge,
         call_id,
@@ -64,7 +74,7 @@ fn claude_codes_task_tools_keep_one_plan_across_creates_and_updates() {
         "Task #1 created successfully: Write tests",
         json!({"task":{"id":"1","subject":"Write tests"}}),
     );
-    assert_eq!(plans(&first), [plan(&[("Write tests", "pending")])]);
+    assert_eq!(plans(&first), [vec![("Write tests", "pending")]]);
     create(&mut bridge, "c2", "2", "Ship", "Shipping");
 
     call(
@@ -82,10 +92,7 @@ fn claude_codes_task_tools_keep_one_plan_across_creates_and_updates() {
     );
     assert_eq!(
         plans(&started),
-        [plan(&[
-            ("Writing tests", "in_progress"),
-            ("Ship", "pending")
-        ])]
+        [vec![("Writing tests", "in_progress"), ("Ship", "pending")]]
     );
 
     call(
@@ -112,7 +119,7 @@ fn claude_codes_task_tools_keep_one_plan_across_creates_and_updates() {
         "Updated task #2 deleted",
         json!({"success":true,"taskId":"2","updatedFields":["deleted"]}),
     );
-    assert_eq!(plans(&deleted), [plan(&[("Write tests", "completed")])]);
+    assert_eq!(plans(&deleted), [vec![("Write tests", "completed")]]);
 }
 
 #[test]
@@ -132,7 +139,7 @@ fn a_refused_task_update_leaves_the_plan_and_a_listing_restores_it() {
         "Task not found",
         json!({"success":false,"taskId":"9","updatedFields":[],"error":"Task not found"}),
     );
-    assert!(refused.acp.is_empty(), "{:?}", refused.acp);
+    assert!(refused.events.is_empty(), "{:?}", refused.events);
 
     // After a resume Sage has no list; Claude Code's own listing restores it.
     let mut resumed = initialized();
@@ -148,7 +155,7 @@ fn a_refused_task_update_leaves_the_plan_and_a_listing_restores_it() {
     );
     assert_eq!(
         plans(&listed),
-        [plan(&[("Write tests", "in_progress"), ("Ship", "pending")])]
+        [vec![("Write tests", "in_progress"), ("Ship", "pending")]]
     );
     call(&mut resumed, "g1", "TaskGet", json!({"taskId":"1"}));
     let read = result(
@@ -157,5 +164,5 @@ fn a_refused_task_update_leaves_the_plan_and_a_listing_restores_it() {
         "Task #1",
         json!({"task":{"id":"1","subject":"Write tests","description":"","status":"in_progress","blocks":[],"blockedBy":[]}}),
     );
-    assert!(read.acp.is_empty(), "reading a task changes no plan");
+    assert!(read.events.is_empty(), "reading a task changes no plan");
 }

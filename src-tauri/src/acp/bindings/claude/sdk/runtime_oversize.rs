@@ -14,7 +14,7 @@ use crate::acp::{
 
 /// Paths in a frame read without its structure checks are not mapped into
 /// the project; they show as unavailable.
-struct NoResources;
+pub(super) struct NoResources;
 
 impl ResourceMapper for NoResources {
     fn map_existing(

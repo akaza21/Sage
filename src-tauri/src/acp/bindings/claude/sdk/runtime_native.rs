@@ -1,14 +1,15 @@
 use serde_json::Value;
 
-use super::{ClaudeSdkRuntime, MAX_OPEN_DELIVERIES, SdkBridge, sdk_frame};
+use super::{ClaudeSdkRuntime, InflightOutcome, SdkBridge, sdk_frame};
 use crate::acp::{
-    bindings::{
-        adapter::{AdapterEgress, AdapterRuntimeError, EgressToken, HarnessAdapter},
-        claude::sdk::bridge::UsageReply,
-    },
+    bindings::adapter::{AdapterEgress, AdapterRuntimeError, EgressToken},
+    bindings::claude::sdk::bridge::UsageReply,
     goal::NativeRpcReply,
 };
-use sage_acp_protocol::intent::CapabilitySnapshotV1;
+use sage_acp_protocol::{
+    contract::{RequiredText, SchemaVersionV1},
+    intent::{CapabilitySnapshotV1, GoalCapabilities},
+};
 
 impl ClaudeSdkRuntime {
     pub(super) fn prepare_goal(
@@ -29,7 +30,12 @@ impl ClaudeSdkRuntime {
             GoalAction::ClearExisting if capabilities.clear => "clear",
             _ => return Err(AdapterRuntimeError::UnsupportedCommand),
         };
-        let commands = self.session.available_commands().snapshot();
+        let commands = self
+            .active
+            .as_ref()
+            .ok_or(AdapterRuntimeError::UnsupportedCommand)?
+            .commands
+            .snapshot();
         let name = bridge.goal_command_name();
         if !commands.commands.iter().any(|command| {
             command.name == name
@@ -39,9 +45,9 @@ impl ClaudeSdkRuntime {
         }
         self.native = Some(NativeRpcReply::GoalCommand(GoalCommand {
             revision: commands.revision,
-            name: sage_acp_protocol::contract::RequiredText::new("goalCommand", name)
+            name: RequiredText::new("goalCommand", name)
                 .map_err(|_| AdapterRuntimeError::Operation)?,
-            input: sage_acp_protocol::contract::RequiredText::new("goalInput", input)
+            input: RequiredText::new("goalInput", input)
                 .map_err(|_| AdapterRuntimeError::Operation)?,
         }));
         Ok(true)
@@ -61,9 +67,7 @@ impl ClaudeSdkRuntime {
             }
         };
         let token = EgressToken::protocol_notification();
-        if self.sent.len() < MAX_OPEN_DELIVERIES {
-            self.sent.push((token.clone(), sent));
-        }
+        self.push_inflight(token.clone(), sent, InflightOutcome::Other);
         Ok(AdapterEgress::new(frame, token))
     }
 
@@ -126,19 +130,41 @@ impl ClaudeSdkRuntime {
     }
 }
 
-/// The session's capabilities and its `Initialized` event must agree.
-pub(super) fn sdk_capabilities(
-    mut capabilities: CapabilitySnapshotV1,
+/// Capabilities reported when the SDK session initializes.
+pub(in crate::acp::bindings::claude::sdk) fn sdk_capabilities(
     version: &str,
+    characterised: bool,
+    goal: GoalCapabilities,
 ) -> CapabilitySnapshotV1 {
-    capabilities.active_turn_steer = capabilities.prompt;
-    capabilities.native_session_compact = capabilities.prompt;
-    capabilities.rewind = if capabilities.prompt {
-        rewind_capability(version)
-    } else {
-        Default::default()
-    };
-    capabilities
+    CapabilitySnapshotV1 {
+        schema_version: SchemaVersionV1,
+        protocol_version: RequiredText::new("protocolVersion", "1")
+            .expect("static protocol version"),
+        new_session: true,
+        resume_session: characterised,
+        load_session: false,
+        close_session: false,
+        prompt: true,
+        cancel: true,
+        rewind: rewind_capability(version),
+        native_session_compact: true,
+        native_session_import: false,
+        native_review: false,
+        native_background_terminals: false,
+        background_task_output_read: true,
+        goal,
+        active_turn_steer: true,
+        child_conversation_projection: characterised,
+        child_transcript_read: true,
+        permission_reject_reason: true,
+        model_change_during_turn: true,
+        collaboration_event_projection: characterised,
+        multi_root_extension_schema_id: None,
+        model_count: 0,
+        prompt_resources: true,
+        prompt_images: true,
+        config_count: 0,
+    }
 }
 
 /// The oldest Claude Code release seen to honour `dry_run` on

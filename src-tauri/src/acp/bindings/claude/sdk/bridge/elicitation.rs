@@ -3,17 +3,22 @@
 //! show exactly; the card is a question card on a row of its own, and Claude Code is answered as
 //! MCP expects: `{action: "accept", content}`, `decline` or `cancel`.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::permission::{ANSWER, REJECT, decision};
-use super::{Inbound, MAX_TRACKED_TOOLS, OPEN_APPROVALS, Permission, SdkBridge};
+use super::{
+    BridgeEvent, Inbound, MAX_TRACKED_TOOLS, OPEN_APPROVALS, Permission, PermissionAsk,
+    PermissionChoice, SdkBridge,
+};
 use crate::acp::{
     bindings::standard_acp::elicitation::{accepted, refused},
     elicitation_form,
 };
-use sage_acp_protocol::intent::user_input::{UserInputAnswers, UserInputRequest};
+use sage_acp_protocol::intent::{
+    PermissionOptionKind,
+    user_input::{UserInputAnswers, UserInputRequest},
+};
 
-/// The `_meta.claudeCode.toolName` of an elicitation's row.
 const ROW_TOOL: &str = "Elicitation";
 /// The server's message is the row's title; a longer one is cut here.
 const MESSAGE_CHARS: usize = 300;
@@ -30,7 +35,6 @@ impl SdkBridge {
             return;
         }
         let text = |key: &str| request.get(key).and_then(Value::as_str);
-        // MCP's default mode is a form.
         let form = match text("mode").unwrap_or("form") {
             "form" => request
                 .get("requested_schema")
@@ -38,7 +42,6 @@ impl SdkBridge {
             "url" => text("url").and_then(elicitation_form::url_request),
             _ => None,
         };
-        // A form or link Sage cannot show exactly is declined, not guessed at.
         let Some(form) = form else {
             inbound.replies.push(decision(request_id, refused(true)));
             return;
@@ -56,51 +59,57 @@ impl SdkBridge {
         };
         let row = format!("elicitation-{request_id}");
         self.tools.insert(row.clone(), ROW_TOOL.to_owned());
-        let tool_call = json!({"toolCallId": row, "title": title, "kind": "other", "status": "pending",
-            "_meta": {"claudeCode": {"toolName": ROW_TOOL}}});
-        let mut opened = tool_call.clone();
-        opened["sessionUpdate"] = "tool_call".into();
-        inbound.acp.push(self.update(opened));
-        inbound.questions = Some(form.clone());
         self.next_permission += 1;
+        let wire_id = format!("perm-{}", self.next_permission);
         self.permissions.insert(
-            self.next_permission,
+            wire_id.clone(),
             Permission {
                 request_id: request_id.to_owned(),
                 input: Value::Null,
                 suggestions: None,
                 questions: None,
                 plan_exit: false,
-                tool: row,
+                tool: row.clone(),
                 agent: None,
-                form: Some(Box::new(form)),
+                form: Some(Box::new(form.clone())),
             },
         );
-        inbound.acp.push(json!({
-            "jsonrpc": "2.0",
-            "id": self.next_permission,
-            "method": "session/request_permission",
-            "params": {"sessionId": self.session_id, "toolCall": tool_call, "options": [
-                {"optionId": ANSWER, "name": "Answer", "kind": "allow_once"},
-                {"optionId": REJECT, "name": "No", "kind": "reject_once"},
-            ]},
-        }));
+        inbound
+            .events
+            .push(BridgeEvent::PermissionAsk(PermissionAsk {
+                wire_id,
+                tool_call_id: row,
+                tool_name: ROW_TOOL.to_owned(),
+                input: Value::Null,
+                title: Some(title.clone()),
+                display_name: None,
+                description: None,
+                decision_reason: None,
+                blocked_path: None,
+                options: vec![
+                    PermissionChoice {
+                        id: ANSWER.to_owned(),
+                        label: "Answer".to_owned(),
+                        kind: PermissionOptionKind::AllowOnce,
+                    },
+                    PermissionChoice {
+                        id: REJECT.to_owned(),
+                        label: "No".to_owned(),
+                        kind: PermissionOptionKind::RejectOnce,
+                    },
+                ],
+                plan_exit: false,
+                user_input: Some(form),
+                elicitation_title: Some(title),
+            }));
     }
 }
 
-/// Claude Code's answer for an elicitation card: its typed content once the user answered (a
-/// link carries none), else a decline. Answers the form does not admit are a decline too.
-pub(super) fn result(
-    form: &UserInputRequest,
-    selected: Option<&str>,
-    answers: Option<&Value>,
-) -> Value {
-    if selected != Some(ANSWER) {
-        return refused(true);
-    }
-    let answers = answers.cloned().unwrap_or_else(|| json!([]));
-    match serde_json::from_value::<UserInputAnswers>(answers) {
-        Ok(answers) if form.admit(&answers).is_ok() => accepted(form, &answers),
+/// Claude Code's answer for an elicitation card: its typed content once the user
+/// answered, else a decline. Answers the form does not admit are a decline too.
+pub(super) fn result(form: &UserInputRequest, answers: Option<&UserInputAnswers>) -> Value {
+    match answers {
+        Some(answers) if form.admit(answers).is_ok() => accepted(form, answers),
         _ => refused(true),
     }
 }

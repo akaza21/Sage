@@ -1,8 +1,15 @@
 use serde_json::{Value, json};
 
-/// Rows can share a name; `/name` runs the first built-in row that carries it, else the first
-/// row, so only that row is listed.
-pub(in crate::acp::bindings::claude::sdk) fn commands(reply: &Value) -> Value {
+use crate::acp::{
+    bindings::adapter::AdapterRuntimeError,
+    slash_commands::{AvailableCommand, CommandDispatch, CommandSource},
+};
+
+/// Parses Claude Code's native `commands` catalog array directly into
+/// `AvailableCommand` entries without intermediate ACP JSON.
+pub(in crate::acp::bindings::claude::sdk) fn available_commands(
+    reply: &Value,
+) -> Result<Vec<AvailableCommand>, AdapterRuntimeError> {
     let rows = reply
         .get("commands")
         .and_then(Value::as_array)
@@ -34,32 +41,42 @@ pub(in crate::acp::bindings::claude::sdk) fn commands(reply: &Value) -> Value {
             .and_then(|row| row.get("description").and_then(Value::as_str))
             .is_some_and(|description| description.starts_with("(removed)"))
     };
-    rows.iter()
-        .filter_map(|command| {
-            let this = name(command).filter(|this| !retired(this))?;
-            let hint = command.get("argumentHint").and_then(Value::as_str).filter(|hint| !hint.is_empty());
-            let mut entry = json!({
-                "name": this,
-                "description": command.get("description").and_then(Value::as_str).unwrap_or_default(),
-                "input": hint.map(|hint| json!({"hint": hint})),
-            });
-            if builtin(command) {
-                entry["_meta"]["source"] = json!("builtin");
-            } else if let Some((plugin, _)) = this.split_once(':') {
-                entry["_meta"]["source"] = json!("plugin");
-                entry["_meta"]["sourceLabel"] = json!(plugin);
-            } else {
-                entry["_meta"]["source"] = json!(command.get("source").and_then(Value::as_str).unwrap_or("skill"));
-                if let Some(label) = command.get("sourceLabel").and_then(Value::as_str) {
-                    entry["_meta"]["sourceLabel"] = json!(label);
-                }
-            }
-            if let Some(aliases) = command.get("aliases").filter(|aliases| aliases.is_array()) {
-                entry["_meta"]["aliases"] = aliases.clone();
-            }
-            Some(entry)
-        })
-        .collect()
+
+    let mut commands = Vec::with_capacity(rows.len());
+    for command in rows {
+        let Some(this) = name(command).filter(|this| !retired(this)) else {
+            continue;
+        };
+        let description = command
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let hint = command
+            .get("argumentHint")
+            .and_then(Value::as_str)
+            .filter(|hint| !hint.is_empty());
+        let (source, label) = if builtin(command) {
+            (CommandSource::Builtin, None)
+        } else if let Some((plugin, _)) = this.split_once(':') {
+            (CommandSource::Plugin, Some(plugin))
+        } else {
+            let source = CommandSource::from_wire(Some(
+                command
+                    .get("source")
+                    .and_then(Value::as_str)
+                    .unwrap_or("skill"),
+            ));
+            (source, command.get("sourceLabel").and_then(Value::as_str))
+        };
+        let mut entry =
+            AvailableCommand::new(this, description, hint, source, CommandDispatch::Prompt)?;
+        if let Some(aliases) = command.get("aliases").and_then(Value::as_array) {
+            entry = entry.with_aliases(aliases.iter().filter_map(Value::as_str));
+        }
+        entry = entry.with_source_label(label);
+        commands.push(entry);
+    }
+    Ok(commands)
 }
 
 /// Read only envelope fields here; both validators still check every catalog row.
@@ -77,19 +94,18 @@ struct CatalogResponse {
 }
 
 impl super::SdkBridge {
-    /// Sage's catalog update for commands as Sage lists them; goal support
-    /// follows the same list.
-    pub(super) fn catalog_update(&mut self, commands: Value) -> Value {
-        let commands = self.goal_support(commands);
-        self.update(
-            json!({"sessionUpdate":"available_commands_update","availableCommands":commands}),
-        )
+    /// Records native goal capability from `commands` and emits `CommandsUpdated`.
+    pub(super) fn catalog_update(&mut self, commands: Vec<AvailableCommand>) -> super::BridgeEvent {
+        self.goal_support(&commands);
+        super::BridgeEvent::CommandsUpdated(commands)
     }
+
     pub(in crate::acp::bindings::claude::sdk) fn refreshing_commands(&self) -> bool {
         self.pending
             .values()
             .any(|pending| matches!(pending, super::Pending::Commands))
     }
+
     /// Claude Code 2.1.322's SDK reinitialize() sends initialize again.
     /// supportedCommands() itself only reads the cached initialize response.
     pub(in crate::acp::bindings::claude::sdk) fn refresh_commands(
@@ -100,6 +116,7 @@ impl super::SdkBridge {
             super::Pending::Commands,
         )
     }
+
     pub(in crate::acp::bindings::claude::sdk) fn command_catalog_path(
         &self,
         bytes: &[u8],
@@ -117,7 +134,7 @@ impl super::SdkBridge {
                     response.subtype == "success"
                         && matches!(
                             self.pending.get(&response.request_id),
-                            Some(super::Pending::Initialize(_) | super::Pending::Commands)
+                            Some(super::Pending::Initialize | super::Pending::Commands)
                         )
                 }) =>
             {
