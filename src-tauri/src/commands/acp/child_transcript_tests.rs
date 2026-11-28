@@ -268,6 +268,7 @@ async fn child_ipc_journey(
             active_turn_steer: false,
             child_conversation_projection: false,
             child_transcript_read: true,
+            permission_reject_reason: false,
             collaboration_event_projection: false,
             multi_root_extension_schema_id: None,
             model_count: 1,

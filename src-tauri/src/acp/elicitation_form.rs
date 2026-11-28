@@ -119,6 +119,8 @@ pub(crate) fn question_payload(
     let payload = NormalizedPayload::PermissionRequest {
         category: ToolCategory::Other,
         summary: SafeText::new("permissionSummary", summary).ok()?,
+        always_allow_scopes: Default::default(),
+        accepts_deny_reason: false,
         offered_option_kinds: Some(
             BoundedVec::new(
                 "permissionOptionKinds",

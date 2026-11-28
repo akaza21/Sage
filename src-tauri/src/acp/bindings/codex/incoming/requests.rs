@@ -66,8 +66,8 @@ pub(super) fn server_request(
         _ => SafeText::new("permissionSummary", "Request additional permissions")
             .expect("fixed summary"),
     };
-    let allow_always =
-        offered.contains(&sage_acp_protocol::intent::PermissionOptionKind::AllowAlways);
+    let always = super::super::state::always::choices(method, params);
+    let offered = with_always(offered, !always.is_empty());
     let payload = NormalizedPayload::PermissionRequest {
         category,
         summary: operation,
@@ -75,6 +75,9 @@ pub(super) fn server_request(
             sage_acp_protocol::contract::BoundedVec::new("permissionOptionKinds", offered)
                 .expect("fixed permission choices"),
         ),
+        always_allow_scopes: super::super::state::always::scopes(method, &always),
+        // Codex's decline decisions carry no text.
+        accepts_deny_reason: false,
         reason: approval_reason(params),
         user_input: None,
     };
@@ -83,7 +86,7 @@ pub(super) fn server_request(
         PendingServerRequest {
             object,
             method,
-            allow_always,
+            always,
             turn,
             item,
             bytes,
@@ -98,7 +101,7 @@ pub(super) fn server_request(
 struct PendingServerRequest<'a> {
     object: &'a Map<String, Value>,
     method: &'a str,
-    allow_always: bool,
+    always: Vec<super::super::state::always::CodexAlways>,
     turn: &'a str,
     item: &'a str,
     bytes: Vec<u8>,
@@ -114,7 +117,7 @@ fn project_server_request(
     let PendingServerRequest {
         object,
         method,
-        allow_always,
+        always,
         turn,
         item,
         bytes,
@@ -127,7 +130,7 @@ fn project_server_request(
             request_id: &request_id,
             fingerprint: request_fingerprint(object),
             method,
-            allow_always,
+            always,
             turn_id: turn,
             item_id: item,
             response: &bytes,
@@ -174,16 +177,26 @@ fn offered_approval_kinds(
         return match params.get("availableDecisions") {
             None | Some(Value::Null) => vec![AllowOnce, AllowAlways, RejectOnce],
             Some(Value::Array(decisions)) => {
-                let offered: Vec<_> = decisions
-                    .iter()
-                    .filter_map(|decision| match decision.as_str()? {
-                        "accept" => Some(AllowOnce),
-                        "acceptForSession" => Some(AllowAlways),
-                        "decline" => Some(RejectOnce),
-                        _ => None,
-                    })
-                    .take(8)
-                    .collect();
+                let mut offered = Vec::with_capacity(3);
+                for decision in decisions.iter().take(8) {
+                    let kind = match decision.as_str() {
+                        Some("accept") => AllowOnce,
+                        Some("acceptForSession") => AllowAlways,
+                        Some("decline") => RejectOnce,
+                        // The exec-policy amendment is Codex's other
+                        // always-allow; its choice list names which.
+                        None if decision.as_object().is_some_and(|decision| {
+                            decision.contains_key("acceptWithExecpolicyAmendment")
+                        }) =>
+                        {
+                            AllowAlways
+                        }
+                        _ => continue,
+                    };
+                    if !offered.contains(&kind) {
+                        offered.push(kind);
+                    }
+                }
                 if offered.is_empty() {
                     vec![RejectOnce]
                 } else {
@@ -197,6 +210,25 @@ fn offered_approval_kinds(
         return vec![AllowOnce, AllowAlways, RejectOnce];
     }
     vec![AllowOnce, RejectOnce]
+}
+
+/// Codex's listed decisions, in its order, with always-allow offered
+/// exactly when one of its always-allow choices is.
+fn with_always(
+    mut offered: Vec<sage_acp_protocol::intent::PermissionOptionKind>,
+    always: bool,
+) -> Vec<sage_acp_protocol::intent::PermissionOptionKind> {
+    use sage_acp_protocol::intent::PermissionOptionKind::{AllowAlways, AllowOnce};
+    if !always {
+        offered.retain(|kind| *kind != AllowAlways);
+    } else if !offered.contains(&AllowAlways) {
+        let at = offered
+            .iter()
+            .position(|kind| *kind == AllowOnce)
+            .map_or(0, |index| index + 1);
+        offered.insert(at, AllowAlways);
+    }
+    offered
 }
 
 fn approval_reason(params: &Map<String, Value>) -> Option<SafeText<2048>> {

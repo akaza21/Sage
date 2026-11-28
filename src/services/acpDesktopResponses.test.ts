@@ -438,6 +438,7 @@ describe("safeAcpMutationResponse", () => {
       nativeSessionImport: true,
       nativeReview: true,
       nativeBackgroundTerminals: true,
+      permissionRejectReason: true,
     };
     expect(capabilities(granted)).toMatchObject(granted);
     for (const refused of [
@@ -447,6 +448,7 @@ describe("safeAcpMutationResponse", () => {
         nativeSessionImport: 1,
         nativeReview: 1,
         nativeBackgroundTerminals: "yes",
+        permissionRejectReason: "true",
       },
     ]) {
       const decoded = capabilities(refused);

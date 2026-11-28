@@ -233,6 +233,10 @@ pub enum ItemContent {
         source: PermissionRequestSource,
         #[serde(skip_serializing_if = "Option::is_none")]
         offered_option_kinds: Option<BoundedVec<PermissionOptionKind, 8>>,
+        /// The harness's named always-allow scopes, and whether it takes a
+        /// written reason with a refusal of this request.
+        always_allow_scopes: sage_acp_protocol::intent::AlwaysAllowScopes,
+        accepts_deny_reason: bool,
         category: ToolCategory,
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<SafeText<2048>>,

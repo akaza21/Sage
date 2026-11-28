@@ -75,6 +75,9 @@ pub(crate) fn intersect(
         child_transcript_read: curated.child_transcript_read
             && advertised.child_transcript_read
             && policy.child_transcript_read,
+        permission_reject_reason: curated.permission_reject_reason
+            && advertised.permission_reject_reason
+            && policy.permission_reject_reason,
         collaboration_event_projection: curated.collaboration_event_projection
             && advertised.collaboration_event_projection
             && policy.collaboration_event_projection,
@@ -125,6 +128,7 @@ mod tests {
             active_turn_steer: false,
             child_conversation_projection: false,
             child_transcript_read: false,
+            permission_reject_reason: false,
             collaboration_event_projection: false,
             multi_root_extension_schema_id: None,
             model_count: 0,

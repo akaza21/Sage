@@ -164,13 +164,9 @@ afterEach(() => {
 describe("AgentChatPanes measured focus-only fallback", () => {
   it("keeps the project home free of header chrome when no Chat is open", () => {
     useWorkbenchStore.setState({ tabs: [], activeTabId: null });
-    const onArtifactHeaderMount = vi.fn();
-    const { container } = render(
-      <AgentChatPanes onArtifactHeaderMount={onArtifactHeaderMount} />,
-    );
+    const { container } = render(<AgentChatPanes />);
     expect(screen.getByRole("tabpanel")).toHaveClass("active-canvas");
     expect(container.querySelector(".agent-chat-center__header")).toBeNull();
-    expect(onArtifactHeaderMount).not.toHaveBeenCalled();
   });
 
   it("uses the sidebar for chat switching without a duplicate chat tab row", () => {
@@ -486,9 +482,7 @@ describe("AgentTaskHeader working status", () => {
 
   it("opens and dismisses the Outputs, Subagents, and Sources panel", async () => {
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show chat resources" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(
       await screen.findByRole("dialog", { name: "Overview" }),
     ).toBeInTheDocument();
@@ -502,9 +496,7 @@ describe("AgentTaskHeader working status", () => {
       key: "Escape",
     });
     expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Show chat resources" }),
-    ).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Overview" })).toHaveFocus();
   });
 
   function itemIdentity(id: string, ordinal: number): AcpItemIdentity {
@@ -640,9 +632,7 @@ describe("AgentTaskHeader working status", () => {
       ),
     ]);
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show chat resources" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(
       await screen.findByLabelText("Recent subagents working: 1"),
     ).toBeInTheDocument();
@@ -674,9 +664,7 @@ describe("AgentTaskHeader working status", () => {
       ),
     ]);
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show chat resources" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     const section = await screen.findByRole("region", { name: "Subagents" });
     expect(section).toHaveTextContent("1 working");
     expect(section).toHaveTextContent("1 done");
@@ -722,9 +710,7 @@ describe("AgentTaskHeader working status", () => {
       },
     ]);
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show chat resources" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(
       within(screen.getByRole("region", { name: "Outputs" })).queryByText("1"),
     ).toBeNull();
@@ -790,9 +776,7 @@ describe("AgentTaskHeader working status", () => {
       });
     });
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show chat resources" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(
       screen.queryByRole("button", { name: "Open output old-report.md" }),
     ).toBeNull();
@@ -844,9 +828,7 @@ describe("AgentTaskHeader working status", () => {
       });
     });
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show chat resources" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(
       within(screen.getByRole("region", { name: "Sources" })).queryByText("1"),
     ).toBeNull();
@@ -879,9 +861,7 @@ describe("AgentTaskHeader working status", () => {
       subagentTool("tool-cancelled", 6, "cancelled"),
     ]);
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show chat resources" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(
       screen.getByLabelText("Recent subagents working: 1"),
     ).toBeInTheDocument();
@@ -932,9 +912,7 @@ describe("AgentTaskHeader working status", () => {
       });
     });
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show chat resources" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(screen.queryByRole("region", { name: "Subagents" })).toBeNull();
   });
 
@@ -951,9 +929,7 @@ describe("AgentTaskHeader working status", () => {
       collaborationItem("started-1", 2, "started", [], [], "child-1"),
     ]);
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show chat resources" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(
       screen.getByLabelText("Recent subagents working: 0"),
     ).toBeInTheDocument();

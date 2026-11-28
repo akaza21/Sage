@@ -123,8 +123,8 @@ impl StandardAcpRuntime {
                 }
                 (Reply::Accepted, codec::accepted(&intent.form, answers))
             }
-            PermissionDecision::Deny => (Reply::Declined, codec::refused(true)),
-            PermissionDecision::AllowOnce | PermissionDecision::AllowAlways => {
+            PermissionDecision::Deny(_) => (Reply::Declined, codec::refused(true)),
+            PermissionDecision::AllowOnce | PermissionDecision::AllowAlways(_) => {
                 return Some(Err(AdapterRuntimeError::UnsupportedCommand));
             }
             PermissionDecision::Ask => return Some(Err(AdapterRuntimeError::Operation)),

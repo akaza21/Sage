@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import {
   acpProjectionStoreFor,
@@ -33,7 +34,10 @@ import { lazyParts } from "../features/chat/lazyParts";
 import { TranscriptPart } from "../features/chat/transcriptLazy";
 import { type HarnessBrowseOwner } from "../features/preview/harnessBrowse";
 import { AgentChatCenterHeader as ChatCenterHeader } from "./AgentChatCenterHeader";
-import { AgentChatRuntimeContext } from "./AgentChatRuntimeContext";
+import {
+  AgentChatRuntimeContext,
+  AgentChatToolbarContext,
+} from "./AgentChatRuntimeContext";
 import { AgentChatPane } from "./AgentChatPane";
 import type * as SplitterChunk from "./AgentChatSplitter";
 import { canShowAgentChatSplit } from "./agentChatSplit";
@@ -58,12 +62,10 @@ export function AgentChatPanes({
   visible = true,
   compact = false,
   navigationCollapsed = false,
-  onArtifactHeaderMount,
 }: {
   visible?: boolean;
   compact?: boolean;
   navigationCollapsed?: boolean;
-  onArtifactHeaderMount?: (node: HTMLDivElement | null) => void;
 }) {
   const draftOpened = useWorkbenchStore(
     (state) => state.agentCenter === "draft",
@@ -79,6 +81,7 @@ export function AgentChatPanes({
     [visible],
   );
   const runtime = useContext(AgentChatRuntimeContext);
+  const toolbarNode = useContext(AgentChatToolbarContext);
   const tabs = useWorkbenchStore((state) => state.tabs);
   const activeTabId = useWorkbenchStore((state) => state.activeTabId);
   const activateTab = useWorkbenchStore((state) => state.activateTab);
@@ -275,23 +278,32 @@ export function AgentChatPanes({
   }
 
   const split = displayedIds.length > 1;
+  const header = (
+    <AgentChatCenterHeader
+      tabs={tabs}
+      paneIds={displayedIds.some(isSideChatId) ? displayedIds : null}
+      focusedId={focusedId}
+      focusedSnapshot={focusedSnapshot}
+      chatCount={chatIds.length}
+      sessionChromeById={sessionChromeById}
+      splitPercent={splitPercent}
+      navigationCollapsed={navigationCollapsed}
+    />
+  );
+  // A lone chat's header joins the toolbar row; side-by-side chats keep
+  // one header cell over each pane.
+  // Not tied to visibility: moving it would remount the header and drop the
+  // focus a dismissed overlay hands back to its button.
+  const toolbarHeader = split ? null : toolbarNode;
   return (
     <AgentSessionChromeContext.Provider value={publishSessionChrome}>
       <AcpProjectionOwnerContext value={projectionIds}>
         <ViewedChatReadMark chatIds={displayedIds} visible={visible} />
         <Activity mode={visible ? "visible" : "hidden"}>
-          <div className="agent-chat-center surface surface--card">
-            <AgentChatCenterHeader
-              tabs={tabs}
-              paneIds={displayedIds.some(isSideChatId) ? displayedIds : null}
-              focusedId={focusedId}
-              focusedSnapshot={focusedSnapshot}
-              chatCount={chatIds.length}
-              sessionChromeById={sessionChromeById}
-              splitPercent={splitPercent}
-              onArtifactHeaderMount={onArtifactHeaderMount}
-              navigationCollapsed={navigationCollapsed}
-            />
+          <div
+            className={`agent-chat-center surface surface--card${toolbarHeader ? " agent-chat-center--bare" : ""}`}
+          >
+            {toolbarHeader ? createPortal(header, toolbarHeader) : header}
             <div
               ref={panesRef}
               id="agent-chat-panel"

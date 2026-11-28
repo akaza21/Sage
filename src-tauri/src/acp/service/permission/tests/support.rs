@@ -55,9 +55,9 @@ impl LiveRuntimePort for Port {
         let expected = match decision {
             PermissionDecision::Ask => "asked",
             PermissionDecision::AllowOnce
-            | PermissionDecision::AllowAlways
+            | PermissionDecision::AllowAlways(_)
             | PermissionDecision::Answer(_) => "allowPending",
-            PermissionDecision::Deny => "declinePending",
+            PermissionDecision::Deny(_) => "declinePending",
         };
         if state != expected {
             return Err(HostError::State);
@@ -213,6 +213,9 @@ pub(crate) fn service_with_pending_requests_and_deny_id(
                 category: sage_acp_protocol::intent::ToolCategory::Other,
                 summary: sage_acp_protocol::contract::SafeText::new("summary", "Permission")
                     .unwrap(),
+                always_allow_scopes: Default::default(),
+                // Only this request's harness takes a written refusal reason.
+                accepts_deny_reason: external_request_id == "request-ask",
                 offered_option_kinds: Some(
                     sage_acp_protocol::contract::BoundedVec::new("offered", offered).unwrap(),
                 ),

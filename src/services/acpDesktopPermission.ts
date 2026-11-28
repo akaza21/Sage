@@ -2,7 +2,32 @@ import type {
   ResolvePermissionDecisionRequest,
   ResolvePermissionDecisionResponse,
 } from "../domain/acp";
-import { isRecord, safeCounter, safeIdentifier } from "./acpDesktopGuards";
+import {
+  isRecord,
+  safeCounter,
+  safeIdentifier,
+  safeText,
+} from "./acpDesktopGuards";
+
+type AlwaysAllowScope = { id: string; label: string };
+
+/** The harness's named always-allow scopes: absent is `undefined`, a
+ * malformed or over-long list is `null` (the item is refused). */
+export function safeAlwaysScopes(
+  value: unknown,
+): AlwaysAllowScope[] | undefined | null {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length > 4) return null;
+  const scopes: AlwaysAllowScope[] = [];
+  for (const scope of value) {
+    if (!isRecord(scope)) return null;
+    const id = safeText(scope.id, 64);
+    const label = safeText(scope.label, 128);
+    if (!id || !label) return null;
+    scopes.push({ id, label });
+  }
+  return scopes;
+}
 
 export function safePermissionIdentity(
   value: unknown,

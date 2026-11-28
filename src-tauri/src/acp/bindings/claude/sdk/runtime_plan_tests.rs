@@ -68,7 +68,7 @@ fn declining_a_plan_lets_the_turn_end_as_claude_ends_it() {
     let egress = runtime
         .command(AdapterCommand::ResolvePermission {
             request_id: SageServerRequestId::parse(&request).unwrap(),
-            decision: PermissionDecision::Deny,
+            decision: PermissionDecision::DENY,
         })
         .unwrap();
     let sdk: Value = serde_json::from_slice(egress.frame().payload()).unwrap();

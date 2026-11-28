@@ -1248,7 +1248,7 @@ mod tests {
         let decision = runtime
             .command(AdapterCommand::ResolvePermission {
                 request_id: scoped_permission_id("opencode-workspace-outside", 36),
-                decision: sage_acp_protocol::permissions::PermissionDecision::Deny,
+                decision: sage_acp_protocol::permissions::PermissionDecision::DENY,
             })
             .expect("user denial");
         assert_eq!(
@@ -1805,7 +1805,7 @@ mod tests {
         let selected = runtime
             .command(AdapterCommand::ResolvePermission {
                 request_id: scoped_permission_id("ask-always", 38),
-                decision: sage_acp_protocol::permissions::PermissionDecision::AllowAlways,
+                decision: sage_acp_protocol::permissions::PermissionDecision::ALLOW_ALWAYS,
             })
             .expect("native always approval");
         assert_eq!(
@@ -2090,7 +2090,7 @@ mod tests {
         let denied = runtime
             .command(AdapterCommand::ResolvePermission {
                 request_id: scoped_permission_id("ask-deny", 38),
-                decision: sage_acp_protocol::permissions::PermissionDecision::Deny,
+                decision: sage_acp_protocol::permissions::PermissionDecision::DENY,
             })
             .expect("deny");
         assert_eq!(

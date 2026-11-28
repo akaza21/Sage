@@ -43,6 +43,7 @@ const OPTIONAL_CAPABILITIES = [
   "nativeReview",
   "nativeBackgroundTerminals",
   "backgroundTaskOutputRead",
+  "permissionRejectReason",
 ] as const;
 
 function safeCapabilities(

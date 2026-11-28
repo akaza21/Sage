@@ -198,6 +198,23 @@ pub enum PermissionOptionKind {
     RejectAlways,
 }
 
+/// Most always-allow scopes one request may offer.
+pub const ALWAYS_ALLOW_SCOPES_MAX: usize = 4;
+
+/// One always-allow choice a harness offers, named the way the harness
+/// scopes it (this chat, this project, every session). Adapters build it
+/// only from the harness's own request data; Sage never invents a scope.
+/// The always-allow scopes one request offers.
+pub type AlwaysAllowScopes = BoundedVec<AlwaysAllowScope, ALWAYS_ALLOW_SCOPES_MAX>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AlwaysAllowScope {
+    /// The adapter's id for the choice; the user's answer names it.
+    pub id: SafeText<64>,
+    pub label: SafeText<128>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NormalizedPlanState {
@@ -308,6 +325,14 @@ pub enum NormalizedPayload {
         summary: SafeText<65536>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         offered_option_kinds: Option<BoundedVec<PermissionOptionKind, 8>>,
+        /// The always-allow scopes the harness offers, in its order. Empty
+        /// means one unnamed always-allow at most.
+        #[serde(default, skip_serializing_if = "BoundedVec::is_empty")]
+        always_allow_scopes: AlwaysAllowScopes,
+        /// The harness takes the user's written reason with a refusal of
+        /// this request. Rows stored before it decode as `false`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        accepts_deny_reason: bool,
         /// The harness's own explanation for the request, when its protocol
         /// carries one. Absent means the harness gave none.
         #[serde(default, skip_serializing_if = "Option::is_none")]

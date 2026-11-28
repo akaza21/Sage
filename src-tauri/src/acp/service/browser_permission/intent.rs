@@ -23,6 +23,8 @@ pub(super) fn local_intent(
         user_input: None,
         category: ToolCategory::Mcp,
         summary,
+        always_allow_scopes: Default::default(),
+        accepts_deny_reason: false,
         offered_option_kinds: None,
         reason: None,
     })

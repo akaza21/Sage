@@ -122,6 +122,24 @@ pub(super) fn result_text(content: Option<&Value>) -> Option<String> {
     }
 }
 
+/// A failed command's exit status. Claude Code's Bash output carries no exit
+/// field, so it is read from the result's leading `Exit code N` line alone.
+pub(super) fn command_exit_code(text: &str) -> Option<i32> {
+    let rest = text.strip_prefix("Exit code ")?;
+    let digits = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    if !(1..=10).contains(&digits)
+        || !matches!(rest.as_bytes().get(digits), None | Some(b'\n' | b'\r'))
+    {
+        return None;
+    }
+    rest[..digits]
+        .parse::<i64>()
+        .ok()
+        .and_then(|code| i32::try_from(code).ok())
+}
+
 pub(super) fn text_content(text: &str) -> Value {
     json!({ "type": "content", "content": { "type": "text", "text": text } })
 }
@@ -219,5 +237,23 @@ mod tests {
         assert_eq!(result_text(Some(&content)).as_deref(), Some("a\nb"));
         assert_eq!(result_text(Some(&json!("plain"))).as_deref(), Some("plain"));
         assert_eq!(result_text(Some(&json!([]))), None);
+    }
+
+    #[test]
+    fn only_a_leading_exit_code_line_names_the_exit_status() {
+        assert_eq!(command_exit_code("Exit code 3\nboom"), Some(3));
+        assert_eq!(command_exit_code("Exit code 127"), Some(127));
+        assert_eq!(command_exit_code("Exit code 1\r\nfailed"), Some(1));
+        for text in [
+            "boom\nExit code 3",
+            " Exit code 3",
+            "Exit code 3 and more",
+            "Exit code -1",
+            "Exit code \nx",
+            "Exit code 99999999999",
+            "Exit code 4294967295",
+        ] {
+            assert_eq!(command_exit_code(text), None, "{text:?}");
+        }
     }
 }

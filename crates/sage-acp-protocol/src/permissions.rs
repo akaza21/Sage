@@ -1,5 +1,8 @@
 use crate::{
-    contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageServerRequestId, SageTurnId},
+    contract::{
+        ContractError, RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId,
+        SageServerRequestId, SageTurnId,
+    },
     intent::ExternalId,
 };
 #[cfg(any(test, feature = "test-support"))]
@@ -11,8 +14,11 @@ use sage_core::limits::LIMITS;
 pub enum PermissionDecision {
     Ask,
     AllowOnce,
-    AllowAlways,
-    Deny,
+    /// The always-allow scope the user chose, by the id the request offered
+    /// it under; `None` takes the harness's only (or first) always-allow.
+    AllowAlways(Option<AlwaysScopeId>),
+    /// The user's written reason travels only to harnesses that accept one.
+    Deny(Option<DenyReason>),
     /// Answers to a harness question request. It resolves the request the
     /// way an allow does; the answers live only until the reply is built.
     Answer(crate::intent::user_input::UserInputAnswers),
@@ -24,14 +30,63 @@ impl PermissionDecision {
         match self {
             Self::Ask => "ask",
             Self::AllowOnce => "allowOnce",
-            Self::AllowAlways => "allowAlways",
-            Self::Deny => "deny",
+            Self::AllowAlways(_) => "allowAlways",
+            Self::Deny(_) => "deny",
             Self::Answer(_) => "answer",
         }
     }
 
     pub fn resolves_allowed(&self) -> bool {
-        matches!(self, Self::AllowOnce | Self::AllowAlways | Self::Answer(_))
+        matches!(
+            self,
+            Self::AllowOnce | Self::AllowAlways(_) | Self::Answer(_)
+        )
+    }
+
+    /// The plain refusal, with no written reason.
+    pub const DENY: Self = Self::Deny(None);
+    /// The harness's default always-allow.
+    pub const ALLOW_ALWAYS: Self = Self::AllowAlways(None);
+
+    /// The written reason of a refusal, if it carries one.
+    pub fn deny_reason(&self) -> Option<&str> {
+        match self {
+            Self::Deny(Some(reason)) => Some(reason.as_str()),
+            _ => None,
+        }
+    }
+}
+
+/// The id an adapter gives one always-allow scope it offers.
+pub type AlwaysScopeId = SafeText<64>;
+
+/// Longest written refusal reason, in UTF-8 bytes.
+pub const DENY_REASON_MAX_BYTES: usize = 2048;
+
+/// A user's written reason for refusing a request. It is user content: its
+/// `Debug` never prints the text, and it is never logged or journaled.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DenyReason(SafeText<DENY_REASON_MAX_BYTES>);
+
+impl DenyReason {
+    /// Trims the text; blank text is no reason. Text over the bound is
+    /// refused rather than cut, so the harness never sees a partial reason.
+    pub fn parse(text: &str) -> Result<Option<Self>, ContractError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Ok(None);
+        }
+        SafeText::new("denyReason", text).map(|text| Some(Self(text)))
+    }
+
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl std::fmt::Debug for DenyReason {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("DenyReason(..)")
     }
 }
 
@@ -217,6 +272,23 @@ mod tests {
             normalized_payload_digest: "c".repeat(64),
             normalized_payload_json: "{}".into(),
         }
+    }
+
+    #[test]
+    fn a_deny_reason_is_trimmed_bounded_and_never_debug_printed() {
+        assert_eq!(DenyReason::parse("  \n ").unwrap(), None);
+        let reason = DenyReason::parse("  use the staging bucket  ")
+            .unwrap()
+            .unwrap();
+        assert_eq!(reason.as_str(), "use the staging bucket");
+        let decision = PermissionDecision::Deny(Some(reason));
+        assert_eq!(decision.label(), "deny");
+        assert_eq!(decision.deny_reason(), Some("use the staging bucket"));
+        assert!(!format!("{decision:?}").contains("staging"));
+        let at_bound = "\u{e9}".repeat(DENY_REASON_MAX_BYTES / 2);
+        assert!(DenyReason::parse(&at_bound).unwrap().is_some());
+        assert!(DenyReason::parse(&format!("{at_bound}x")).is_err());
+        assert!(DenyReason::parse("a\0b").is_err());
     }
 
     #[test]

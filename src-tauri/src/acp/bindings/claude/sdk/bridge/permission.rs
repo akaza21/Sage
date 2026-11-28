@@ -13,6 +13,22 @@ const ALLOW_ALWAYS: &str = "allow_always";
 /// which Sage's mode guard admits for the rest of the turn.
 const ALLOW_EDITS: &str = "allow-always-accept-edits";
 const REJECT: &str = "reject";
+/// Allow-always into one settings destination Claude Code suggested: the
+/// option id is this prefix and the destination.
+const ALLOW_INTO: &str = "allow-always-";
+/// The destinations Claude Code writes suggested rules to, with the scope
+/// each reaches. A destination not listed here is never offered.
+const DESTINATIONS: [(&str, &str); 4] = [
+    ("session", "Yes, and don't ask again this session"),
+    ("localSettings", "Yes, and don't ask again in this project"),
+    (
+        "projectSettings",
+        "Yes, and don't ask again in this project, for everyone",
+    ),
+    ("userSettings", "Yes, and don't ask again in any project"),
+];
+/// Longest refusal reason forwarded as Claude Code's deny message.
+const REASON_MAX_BYTES: usize = 2048;
 const EXIT_PLAN: [(&str, &str, &str, &str); 2] = [
     (
         "exit-plan-default",
@@ -116,12 +132,12 @@ impl SdkBridge {
             options = vec![json!({"optionId": ANSWER, "name": "Answer", "kind": "allow_once"})];
             texts
         });
-        if suggestions.is_some() && questions.is_none() && name != "ExitPlanMode" {
-            options.push(if accepts_edits {
-                json!({"optionId": ALLOW_EDITS, "name": "Yes, and accept edits for this turn", "kind": "allow_always"})
-            } else {
-                json!({"optionId": ALLOW_ALWAYS, "name": "Yes, and don't ask again", "kind": "allow_always"})
-            });
+        if let Some(rules) = suggestions
+            .as_ref()
+            .and_then(Value::as_array)
+            .filter(|_| questions.is_none() && name != "ExitPlanMode")
+        {
+            options.extend(always_options(rules, accepts_edits));
         }
         options.push(json!({"optionId": REJECT, "name": "No", "kind": "reject_once"}));
         if self.prompt.is_none() {
@@ -213,11 +229,17 @@ impl SdkBridge {
         let selected = (outcome.get("outcome").and_then(Value::as_str) == Some("selected"))
             .then(|| outcome.get("optionId").and_then(Value::as_str))
             .flatten();
+        // Sage's runtime adds the user's written reason to a refusal.
+        let reason = result
+            .and_then(|result| result.get("reason"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty() && reason.len() <= REASON_MAX_BYTES);
         let response = if let Some(texts) = &permission.questions {
             let cancelled = outcome.get("outcome").and_then(Value::as_str) == Some("cancelled");
             let answers = (selected == Some(ANSWER)).then(|| result.and_then(|r| r.get("answers")));
             if cancelled {
-                deny(DECLINED)
+                deny(reason.unwrap_or(DECLINED))
             } else {
                 let input = super::questions::answered(&permission.input, texts, answers.flatten());
                 json!({"behavior": "allow", "updatedInput": input})
@@ -228,6 +250,7 @@ impl SdkBridge {
                 permission.suggestions,
                 permission.plan_exit,
                 selected,
+                reason,
             )
         };
         if response["behavior"] == "allow" {
@@ -243,6 +266,7 @@ impl SdkBridge {
         suggestions: Option<Value>,
         plan_exit: bool,
         selected: Option<&str>,
+        reason: Option<&str>,
     ) -> Value {
         match selected {
             Some(ALLOW_ONCE) => json!({"behavior": "allow", "updatedInput": input}),
@@ -251,6 +275,22 @@ impl SdkBridge {
                 "updatedInput": input,
                 "updatedPermissions": suggestions.unwrap_or_else(|| json!([])),
             }),
+            Some(option) if option.starts_with(ALLOW_INTO) => {
+                let destination = &option[ALLOW_INTO.len()..];
+                let rules: Vec<Value> = suggestions
+                    .as_ref()
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|rule| rule["destination"] == destination)
+                    .cloned()
+                    .collect();
+                if rules.is_empty() {
+                    deny(DECLINED)
+                } else {
+                    json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": rules})
+                }
+            }
             Some(option) => match EXIT_PLAN.iter().find(|(id, ..)| *id == option) {
                 Some((.., mode)) => json!({
                     "behavior": "allow",
@@ -262,10 +302,42 @@ impl SdkBridge {
             // Declining a plan asks Claude to stop and wait for the user to
             // say what to change. An interrupt instead makes Claude Code end
             // the turn with an error result, which reads as a failed turn.
-            None if plan_exit => deny(KEEP_PLANNING),
-            None => deny(DECLINED),
+            // The user's reason, when given, says what to change instead.
+            None => deny(reason.unwrap_or(if plan_exit { KEEP_PLANNING } else { DECLINED })),
         }
     }
+}
+
+/// One allow-always option per settings destination Claude Code suggested
+/// rules for, in its order; a switch into accepting edits stays one option.
+fn always_options(rules: &[Value], accepts_edits: bool) -> Vec<Value> {
+    if accepts_edits {
+        return vec![
+            json!({"optionId": ALLOW_EDITS, "name": "Yes, and accept edits for this turn", "kind": "allow_always"}),
+        ];
+    }
+    let mut options: Vec<Value> = Vec::new();
+    for rule in rules {
+        let Some((destination, name)) = DESTINATIONS
+            .iter()
+            .find(|(destination, _)| rule["destination"] == *destination)
+        else {
+            continue;
+        };
+        let id = format!("{ALLOW_INTO}{destination}");
+        if !options
+            .iter()
+            .any(|option| option["optionId"] == id.as_str())
+        {
+            options.push(json!({"optionId": id, "name": name, "kind": "allow_always"}));
+        }
+    }
+    if options.is_empty() {
+        options.push(
+            json!({"optionId": ALLOW_ALWAYS, "name": "Yes, and don't ask again", "kind": "allow_always"}),
+        );
+    }
+    options
 }
 
 /// Claude Code's suggested rules without any mode switch other than into

@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type FormEvent,
-} from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { useWorkbenchStore } from "../app/store";
 import {
@@ -15,15 +8,11 @@ import {
 } from "../domain/keymapRegistry";
 import { usesMetaModifier } from "../ui/shortcutLabel";
 import {
-  canAbortGitSequence,
   canCommitRepository,
-  canCompleteMerge,
-  canContinueCherryPick,
-  canContinueRebase,
-  canContinueRevert,
   exclusiveGitSequence,
   gitCommitMessageError,
   MAX_GIT_COMMIT_MESSAGE_BYTES,
+  type ExclusiveGitSequence,
 } from "../domain/gitCommit";
 import { isConflictedChange } from "../domain/gitMutation";
 import type { RootRepositoryStatus } from "../domain/workbench";
@@ -41,6 +30,10 @@ interface RepositoryCommitControlProps {
   formId?: string;
 }
 
+function sequenceName(kind: ExclusiveGitSequence): string {
+  return kind === "cherryPick" ? "cherry-pick" : kind;
+}
+
 export function RepositoryCommitControl({
   repository,
   rootLabel,
@@ -54,89 +47,65 @@ export function RepositoryCommitControl({
   const focusAfterSubmit = useRef(false);
   useLayoutEffect(() => {
     const field = messageRef.current;
-    if (field) fitToContent(field);
+    if (!field) return;
+    field.style.height = field.value ? "auto" : "";
+    if (field.value) {
+      field.style.height = `${field.scrollHeight + field.offsetHeight - field.clientHeight}px`;
+    }
   }, [message]);
-  const helpId = useId();
-  const validationId = useId();
-  const errorId = useId();
-  const commitRepository = useWorkbenchStore((state) => state.commitRepository);
-  const continueCherryPick = useWorkbenchStore(
-    (state) => state.continueCherryPick,
-  );
-  const continueRebase = useWorkbenchStore((state) => state.continueRebase);
-  const continueRevert = useWorkbenchStore((state) => state.continueRevert);
-  const abortInProgress = useWorkbenchStore((state) => state.abortInProgress);
-  const clearError = useWorkbenchStore(
-    (state) => state.clearRepositoryCommitError,
-  );
+  const id = useId();
+  const helpId = `${id}-h`;
+  const validationId = `${id}-v`;
+  const errorId = `${id}-e`;
   const error = useWorkbenchStore((state) =>
     state.repositoryCommitError?.rootId === repository.rootId
       ? state.repositoryCommitError
       : null,
   );
-  const completingMerge = canCompleteMerge(repository);
-  const historyFlags = [
-    repository.rebaseInProgress === true ? "rebase" : null,
-    repository.cherryPickInProgress === true ? "cherryPick" : null,
-    repository.revertInProgress === true ? "revert" : null,
-  ].filter(
-    (value): value is "rebase" | "cherryPick" | "revert" => value !== null,
-  );
-  const historyContinue = historyFlags.length === 1 ? historyFlags[0] : null;
-  const historyContinuable =
-    historyContinue === "rebase"
-      ? canContinueRebase(repository)
-      : historyContinue === "cherryPick"
-        ? canContinueCherryPick(repository)
-        : historyContinue === "revert"
-          ? canContinueRevert(repository)
-          : false;
-  const committable = canCommitRepository(repository);
-  const canSmartCommit =
-    !repository.mergeInProgress &&
-    !repository.changes.some(isConflictedChange) &&
-    sourceActionChanges(repository, "stage").length > 0;
+  const sequence = exclusiveGitSequence(repository);
+  const historyContinue =
+    sequence && sequence !== "merge"
+      ? sequence
+      : repository.mergeInProgress
+        ? exclusiveGitSequence({ ...repository, mergeInProgress: false })
+        : null;
   const hasConflicts = repository.changes.some(isConflictedChange);
   const editorUnavailable = repository.state !== "repository";
   const repositoryUnavailable = editorUnavailable || repository.truncated;
-  const validationError = message ? gitCommitMessageError(message) : null;
+  const ready = !repositoryUnavailable && !hasConflicts;
+  const completingMerge = sequence === "merge" && ready;
+  const historyContinuable =
+    historyContinue !== null && sequence === historyContinue && ready;
+  const committable = canCommitRepository(repository);
+  const canSmartCommit =
+    !repository.mergeInProgress &&
+    !hasConflicts &&
+    sourceActionChanges(repository, "stage").length > 0;
+  const messageError = gitCommitMessageError(message);
+  const validationError = message ? messageError : null;
+  const busy = controlsDisabled || submitting || repositoryUnavailable;
   const commitDisabled =
-    controlsDisabled ||
-    submitting ||
-    repositoryUnavailable ||
+    busy ||
     historyContinue !== null ||
     (!committable && !canSmartCommit) ||
-    gitCommitMessageError(message) !== null;
-  const continueDisabled =
-    controlsDisabled ||
-    submitting ||
-    repositoryUnavailable ||
-    !historyContinuable;
-  const sequence = exclusiveGitSequence(repository);
-  const abortable = canAbortGitSequence(repository);
-  const abortDisabled =
-    controlsDisabled || submitting || repositoryUnavailable || !abortable;
-  const abortAction =
-    sequence === "cherryPick"
-      ? `Abort cherry-pick in ${rootLabel}`
-      : sequence === "revert"
-        ? `Abort revert in ${rootLabel}`
-        : sequence === "merge"
-          ? `Abort merge in ${rootLabel}`
-          : `Abort rebase in ${rootLabel}`;
+    messageError !== null;
+  const continueDisabled = busy || !historyContinuable;
+  const abortable = sequence !== null && !repositoryUnavailable;
+  const abortDisabled = busy || !abortable;
+  const abortName = sequenceName(sequence ?? "rebase");
+  const continueName = sequenceName(historyContinue ?? "rebase");
+  const abortAction = `Abort ${abortName} in ${rootLabel}`;
   const commitAction = completingMerge
     ? `Commit merge in ${rootLabel}`
     : `Commit staged changes in ${rootLabel}`;
-  const continueAction =
-    historyContinue === "cherryPick"
-      ? `Continue cherry-pick in ${rootLabel}`
-      : historyContinue === "revert"
-        ? `Continue revert in ${rootLabel}`
-        : `Continue rebase in ${rootLabel}`;
+  const continueAction = `Continue ${continueName} in ${rootLabel}`;
+  const commitBinding = keymapBinding("commit");
+  const usesMeta = usesMetaModifier();
+  const commitShortcut = formatKeymapChords(commitBinding, usesMeta)[0];
   const description = [
     helpId,
-    validationError ? validationId : null,
-    error ? errorId : null,
+    validationError && validationId,
+    error && errorId,
   ]
     .filter(Boolean)
     .join(" ");
@@ -148,6 +117,14 @@ export function RepositoryCommitControl({
     }
   }, [submitting]);
 
+  const runSubmit = async (work: () => Promise<boolean | void>) => {
+    setSubmitting(true);
+    const result = await work();
+    focusAfterSubmit.current = true;
+    setSubmitting(false);
+    return result;
+  };
+
   const submitCommit = async (stageAll = false) => {
     if (commitDisabled) return;
     if (!committable && !stageAll) {
@@ -155,48 +132,43 @@ export function RepositoryCommitControl({
       return;
     }
     setConfirmSmartCommit(false);
-    setSubmitting(true);
-    const staged = !stageAll || (await mutateSourceGroup(repository, "stage"));
-    const committed =
-      staged && (await commitRepository(repository.rootId, message));
-    focusAfterSubmit.current = true;
-    setSubmitting(false);
-    if (committed) setMessage("");
-  };
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    void submitCommit();
-  };
-
-  const submitAbort = async () => {
-    if (abortDisabled) return;
-    setSubmitting(true);
-    await abortInProgress(repository.rootId);
-    focusAfterSubmit.current = true;
-    setSubmitting(false);
-  };
-
-  const submitHistoryContinue = async () => {
-    if (continueDisabled) return;
-    setSubmitting(true);
-    if (historyContinue === "cherryPick") {
-      await continueCherryPick(repository.rootId);
-    } else if (historyContinue === "revert") {
-      await continueRevert(repository.rootId);
-    } else {
-      await continueRebase(repository.rootId);
+    if (
+      await runSubmit(async () => {
+        const staged =
+          !stageAll || (await mutateSourceGroup(repository, "stage"));
+        return staged
+          ? useWorkbenchStore
+              .getState()
+              .commitRepository(repository.rootId, message)
+          : false;
+      })
+    ) {
+      setMessage("");
     }
-    focusAfterSubmit.current = true;
-    setSubmitting(false);
   };
+
+  const alerts: Array<[string, string, string] | null> = [
+    validationError
+      ? [validationId, `${rootLabel} commit message invalid`, validationError]
+      : null,
+    error
+      ? [
+          errorId,
+          `${rootLabel} ${historyContinue ? `continue ${continueName}` : "commit"} failed`,
+          error.message,
+        ]
+      : null,
+  ];
 
   return (
     <form
       id={formId}
       className="repository-commit"
       aria-label={historyContinue ? continueAction : commitAction}
-      onSubmit={submit}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submitCommit();
+      }}
     >
       <label className="repository-commit__label">
         <span className="sr-only">Commit message for {rootLabel}</span>
@@ -205,7 +177,7 @@ export function RepositoryCommitControl({
           rows={1}
           maxLength={MAX_GIT_COMMIT_MESSAGE_BYTES}
           value={message}
-          placeholder={`Message (${formatKeymapChords(keymapBinding("commit"), usesMetaModifier())[0]} to commit on '${repository.branch ?? "HEAD"}')`}
+          placeholder={`Message (${commitShortcut} to commit on '${repository.branch ?? "HEAD"}')`}
           aria-describedby={description}
           aria-invalid={validationError || error ? "true" : undefined}
           disabled={
@@ -216,16 +188,12 @@ export function RepositoryCommitControl({
           }
           onChange={(event) => {
             setMessage(event.target.value);
-            clearError(repository.rootId);
+            useWorkbenchStore
+              .getState()
+              .clearRepositoryCommitError(repository.rootId);
           }}
           onKeyDown={(event) => {
-            if (
-              matchesPlatformChord(
-                keymapBinding("commit"),
-                event,
-                usesMetaModifier(),
-              )
-            ) {
+            if (matchesPlatformChord(commitBinding, event, usesMeta)) {
               event.preventDefault();
               void submitCommit();
             }
@@ -240,24 +208,16 @@ export function RepositoryCommitControl({
           {repositoryUnavailable
             ? "Repository status must be complete before committing."
             : historyContinue && hasConflicts
-              ? historyContinue === "cherryPick"
-                ? "Resolve remaining conflicts to continue cherry-pick."
-                : historyContinue === "revert"
-                  ? "Resolve remaining conflicts to continue revert."
-                  : "Resolve remaining conflicts to continue rebase."
-              : historyContinue === "cherryPick"
-                ? "This continues the in-progress cherry-pick."
-                : historyContinue === "revert"
-                  ? "This continues the in-progress revert."
-                  : historyContinue === "rebase"
-                    ? "This continues the in-progress rebase."
-                    : completingMerge
-                      ? "This completes the in-progress merge."
-                      : hasConflicts && repository.mergeInProgress
-                        ? "Resolve remaining conflicts to enable commit."
-                        : committable
-                          ? `Only staged changes will be committed. ${formatKeymapChords(keymapBinding("commit"), usesMetaModifier())[0]} to commit.`
-                          : "Stage changes to enable commit."}
+              ? `Resolve remaining conflicts to continue ${continueName}.`
+              : historyContinue
+                ? `This continues the in-progress ${continueName}.`
+                : completingMerge
+                  ? "This completes the in-progress merge."
+                  : hasConflicts && repository.mergeInProgress
+                    ? "Resolve remaining conflicts to enable commit."
+                    : committable
+                      ? `Only staged changes will be committed. ${commitShortcut} to commit.`
+                      : "Stage changes to enable commit."}
         </span>
         <span className="repository-commit__actions">
           {abortable ? (
@@ -265,23 +225,17 @@ export function RepositoryCommitControl({
               type="button"
               aria-label={abortAction}
               disabled={abortDisabled}
-              onClick={() => void submitAbort()}
+              onClick={() => {
+                if (!abortDisabled) {
+                  void runSubmit(() =>
+                    useWorkbenchStore
+                      .getState()
+                      .abortInProgress(repository.rootId),
+                  );
+                }
+              }}
             >
-              {submitting
-                ? sequence === "cherryPick"
-                  ? "Aborting cherry-pick…"
-                  : sequence === "revert"
-                    ? "Aborting revert…"
-                    : sequence === "merge"
-                      ? "Aborting merge…"
-                      : "Aborting rebase…"
-                : sequence === "cherryPick"
-                  ? "Abort cherry-pick"
-                  : sequence === "revert"
-                    ? "Abort revert"
-                    : sequence === "merge"
-                      ? "Abort merge"
-                      : "Abort rebase"}
+              {`${submitting ? "Aborting" : "Abort"} ${abortName}${submitting ? "…" : ""}`}
             </button>
           ) : null}
           {historyContinue ? (
@@ -289,19 +243,22 @@ export function RepositoryCommitControl({
               type="button"
               aria-label={continueAction}
               disabled={continueDisabled}
-              onClick={() => void submitHistoryContinue()}
+              onClick={() => {
+                if (!continueDisabled) {
+                  void runSubmit(() => {
+                    const store = useWorkbenchStore.getState();
+                    return (
+                      historyContinue === "cherryPick"
+                        ? store.continueCherryPick
+                        : historyContinue === "revert"
+                          ? store.continueRevert
+                          : store.continueRebase
+                    )(repository.rootId);
+                  });
+                }
+              }}
             >
-              {submitting
-                ? historyContinue === "cherryPick"
-                  ? "Continuing cherry-pick…"
-                  : historyContinue === "revert"
-                    ? "Continuing revert…"
-                    : "Continuing rebase…"
-                : historyContinue === "cherryPick"
-                  ? "Continue cherry-pick"
-                  : historyContinue === "revert"
-                    ? "Continue revert"
-                    : "Continue rebase"}
+              {`${submitting ? "Continuing" : "Continue"} ${continueName}${submitting ? "…" : ""}`}
             </button>
           ) : (
             <>
@@ -344,44 +301,20 @@ export function RepositoryCommitControl({
           onCancel={() => setConfirmSmartCommit(false)}
         />
       ) : null}
-      {validationError ? (
-        <p
-          id={validationId}
-          className="repository-commit__error"
-          role="alert"
-          aria-label={`${rootLabel} commit message invalid`}
-        >
-          {validationError}
-        </p>
-      ) : null}
-      {error ? (
-        <p
-          id={errorId}
-          className="repository-commit__error"
-          role="alert"
-          aria-label={
-            historyContinue === "cherryPick"
-              ? `${rootLabel} continue cherry-pick failed`
-              : historyContinue === "revert"
-                ? `${rootLabel} continue revert failed`
-                : historyContinue === "rebase"
-                  ? `${rootLabel} continue rebase failed`
-                  : `${rootLabel} commit failed`
-          }
-        >
-          {error.message}
-        </p>
-      ) : null}
+      {alerts.map(
+        (alert) =>
+          alert && (
+            <p
+              key={alert[0]}
+              id={alert[0]}
+              className="repository-commit__error"
+              role="alert"
+              aria-label={alert[1]}
+            >
+              {alert[2]}
+            </p>
+          ),
+      )}
     </form>
   );
-}
-
-function fitToContent(field: HTMLTextAreaElement) {
-  if (!field.value) {
-    field.style.height = "";
-    return;
-  }
-  field.style.height = "auto";
-  const borders = field.offsetHeight - field.clientHeight;
-  field.style.height = `${field.scrollHeight + borders}px`;
 }
