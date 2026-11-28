@@ -28,6 +28,7 @@ fn test_deadline() -> Instant {
 #[derive(Clone)]
 struct FakeEngine {
     events: Arc<Mutex<Vec<&'static str>>>,
+    configured: Arc<Mutex<Vec<String>>>,
     writes: Arc<Mutex<Vec<PromptWrite>>>,
     fail_zero: bool,
     prepare_error: Option<HostError>,
@@ -52,6 +53,7 @@ impl FakeEngine {
         writes.reverse();
         Self {
             events: Arc::new(Mutex::new(Vec::new())),
+            configured: Arc::new(Mutex::new(Vec::new())),
             writes: Arc::new(Mutex::new(writes)),
             fail_zero: false,
             prepare_error: None,
@@ -181,11 +183,17 @@ impl RuntimeEngine for FakeEngine {
 
     fn begin_configure_session(
         &mut self,
-        _intent: &sage_acp_protocol::session_config::ConfigIntent,
+        intent: &sage_acp_protocol::session_config::ConfigIntent,
         _deadline: Instant,
         completion: ConfigCompletionSink,
     ) -> Result<(), HostError> {
         self.push("beginConfigureSession");
+        if let sage_acp_protocol::session_config::ConfigMutation::Mode(mode) = &intent.mutation {
+            self.configured
+                .lock()
+                .unwrap()
+                .push(mode.as_str().to_owned());
+        }
         match &self.config_completion {
             Some(retained) => {
                 *retained.lock().unwrap() = Some(completion);
@@ -1923,4 +1931,55 @@ fn a_prompt_refused_before_it_is_prepared_is_known_not_to_have_started() {
         );
         host.shutdown(RuntimeHost::close_deadline()).unwrap();
     }
+}
+
+#[test]
+fn a_change_asked_while_a_turn_runs_waits_for_its_end_and_the_last_pick_wins() {
+    let engine = FakeEngine::new([PromptWrite::Complete(turn())]);
+    let observed = engine.clone();
+    let host = RuntimeHost::start(engine).unwrap();
+    let runtime = owner("project-a");
+    host.activate(runtime.clone()).unwrap();
+    host.send(prompt(&runtime)).unwrap();
+    assert_eq!(host.state().unwrap(), HostState::Running);
+    let pick = |mode: &str| sage_acp_protocol::session_config::ConfigIntent {
+        mutation: sage_acp_protocol::session_config::ConfigMutation::Mode(
+            sage_acp_protocol::session_config::ConfigId::new("mode", mode).unwrap(),
+        ),
+        ..config(&runtime)
+    };
+    for mode in ["first", "second"] {
+        assert_eq!(
+            host.configure_session_next_turn(pick(mode)),
+            Ok(HostOutcome::SessionConfigured)
+        );
+    }
+    assert!(
+        observed.configured.lock().unwrap().is_empty(),
+        "the turn runs on"
+    );
+    let cursor = AdapterTurnCursor::test_only(
+        turn(),
+        TurnState::Completed,
+        DeliveryState::Correlated,
+        sage_acp_protocol::contract::EntityRevision::new(2).unwrap(),
+        sage_acp_protocol::contract::ProjectionRevision::new(3).unwrap(),
+    );
+    host.accept_terminal(runtime.clone(), cursor).unwrap();
+    let started = Instant::now();
+    while observed.configured.lock().unwrap().is_empty() {
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "the pick is sent"
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(*observed.configured.lock().unwrap(), ["second"]);
+    // Between turns a pick goes out at once.
+    assert_eq!(
+        host.configure_session_next_turn(pick("third")),
+        Ok(HostOutcome::SessionConfigured)
+    );
+    assert_eq!(*observed.configured.lock().unwrap(), ["second", "third"]);
+    host.shutdown(RuntimeHost::close_deadline()).unwrap();
 }

@@ -185,12 +185,17 @@ export interface AcpCapabilitySet {
   nativeSessionCompact?: boolean;
   nativeReview?: boolean;
   nativeBackgroundTerminals?: boolean;
+  /** Sage reads one background task's output, a bounded tail at a time. */
+  backgroundTaskOutputRead?: boolean;
   goal?: AcpGoalCapabilities;
   activeTurnSteer: boolean;
   childConversationProjection: boolean;
   childTranscriptRead: boolean;
   /** The harness takes a written reason with a refusal; absent means not. */
   permissionRejectReason?: boolean;
+  /** The model may be picked while a turn runs; it applies from the next
+   * turn. Absent means not. */
+  modelChangeDuringTurn?: boolean;
   collaborationEventProjection: boolean;
   multiRootExtensionSchemaId: string | null;
   modelCount: number;

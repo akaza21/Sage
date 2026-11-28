@@ -45,16 +45,23 @@ impl ClaudeSdkRuntime {
         Ok(batch.finish())
     }
 
-    /// The end of a turn that only waited on the answers just delivered.
+    /// What the answers just delivered start: the rows they allowed run, and
+    /// a turn that only waited on them ends.
     pub(super) fn ingest_delivered(
         &mut self,
         resources: &dyn ResourceMapper,
     ) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
-        let Some(ended) = self.bridge()?.settled_turn_end() else {
+        let rows = self.bridge()?.take_delivered();
+        let ended = self.bridge()?.settled_turn_end();
+        if rows.is_none() && ended.is_none() {
             return Ok(None);
-        };
+        }
         let mut batch = AdapterBatchBuilder::new();
-        if !self.translate(&mut batch, ended, resources)? {
+        let mut observed = false;
+        for inbound in [rows, ended].into_iter().flatten() {
+            observed |= self.translate(&mut batch, inbound, resources)?;
+        }
+        if !observed {
             batch.push_event(AdapterEvent::Absorbed)?;
         }
         Ok(Some(batch.finish()))

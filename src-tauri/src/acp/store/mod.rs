@@ -23,6 +23,9 @@ mod history_items;
 mod history_sessions;
 mod item_ingress;
 mod item_usage;
+mod kept_answers;
+#[cfg(test)]
+pub(crate) use kept_answers::read_for_tests as kept_answers_for_tests;
 mod mutations;
 pub(crate) mod native_import;
 mod paging;
@@ -241,6 +244,8 @@ pub(crate) struct RequestStateCommand {
     pub runtime_epoch: RuntimeEpoch,
     pub request_id: SageServerRequestId,
     pub state: ServerRequestState,
+    /// The non-secret answers kept with an answered question request.
+    pub kept_answers: Option<sage_acp_protocol::intent::user_input::UserInputAnswers>,
     pub now_millis: i64,
 }
 

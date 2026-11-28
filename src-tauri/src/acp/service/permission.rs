@@ -148,6 +148,7 @@ impl AcpService {
             decision = PermissionDecision::DENY;
         }
         let mut link = None;
+        let mut kept_answers = None;
         if decision.resolves_allowed() {
             let payload = self
                 .pending_permission_payload(&owner, &turn_id, &request_id)?
@@ -156,6 +157,18 @@ impl AcpService {
                 return Err(HostError::Intent);
             };
             link = link_to_open(&payload);
+            // Answers lived only until the reply was built; answers to
+            // non-secret questions are now kept with the request, bounded.
+            if let (
+                PermissionDecision::Answer(answers),
+                NormalizedPayload::PermissionRequest {
+                    user_input: Some(request),
+                    ..
+                },
+            ) = (&decision, &payload)
+            {
+                kept_answers = request.kept_answers(answers);
+            }
         }
         let label = decision.label();
         tracing::info!(
@@ -181,6 +194,7 @@ impl AcpService {
                     runtime_epoch,
                     request_id: request_id.clone(),
                     state,
+                    kept_answers,
                     now_millis: sage_core::time::now_millis(),
                 }),
                 u64::try_from(sage_core::time::now_millis())

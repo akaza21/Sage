@@ -25,6 +25,7 @@ mod harness_update_check;
 mod new_chat_defaults;
 mod side_chat;
 mod terminal_dock;
+mod workbench_layout;
 pub use access::SessionAccessModes;
 pub use agent_rail_view::AgentRailView;
 pub use browser_download_folder::DownloadFolderRecord;
@@ -41,6 +42,7 @@ pub use custom_acp_agents::{
 pub use editor_settings::{EditorSettings, EditorValue};
 pub use new_chat_defaults::NewChatDefaults;
 use sage_core::error::{AppError, AppResult};
+pub use workbench_layout::WorkbenchLayout;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -145,6 +147,7 @@ impl SettingsStore {
             browser_download_folder::migrate(&migration)?;
             browser_site_permissions::migrate(&migration)?;
             terminal_dock::migrate(&migration)?;
+            workbench_layout::migrate(&migration)?;
             new_chat_defaults::migrate(&migration)?;
             custom_acp_agents::migrate(&migration).db()?;
             draft_commands::migrate(&migration)?;

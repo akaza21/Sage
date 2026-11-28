@@ -67,6 +67,10 @@ pub struct CapabilitySnapshotV1 {
     /// The harness lists and stops the commands it left running.
     #[serde(skip_serializing_if = "is_false")]
     pub native_background_terminals: bool,
+    /// Sage reads one background task's output from what the harness
+    /// reported for it, a bounded tail at a time.
+    #[serde(skip_serializing_if = "is_false")]
+    pub background_task_output_read: bool,
     #[serde(skip_serializing_if = "no_goals")]
     pub goal: GoalCapabilities,
     pub active_turn_steer: bool,
@@ -76,6 +80,10 @@ pub struct CapabilitySnapshotV1 {
     /// the model, so the approval card may offer one.
     #[serde(skip_serializing_if = "is_false")]
     pub permission_reject_reason: bool,
+    /// The model may be picked while a turn runs: the harness takes it
+    /// between turns, so it applies from the next turn.
+    #[serde(skip_serializing_if = "is_false")]
+    pub model_change_during_turn: bool,
     pub collaboration_event_projection: bool,
     pub multi_root_extension_schema_id: Option<RequiredText<128>>,
     pub model_count: u16,
@@ -111,12 +119,16 @@ struct CapabilitySnapshotWire {
     #[serde(default)]
     native_background_terminals: bool,
     #[serde(default)]
+    background_task_output_read: bool,
+    #[serde(default)]
     goal: GoalCapabilities,
     active_turn_steer: bool,
     child_conversation_projection: bool,
     child_transcript_read: bool,
     #[serde(default)]
     permission_reject_reason: bool,
+    #[serde(default)]
+    model_change_during_turn: bool,
     collaboration_event_projection: bool,
     multi_root_extension_schema_id: Option<RequiredText<128>>,
     model_count: u16,
@@ -152,11 +164,13 @@ impl<'de> Deserialize<'de> for CapabilitySnapshotV1 {
             native_session_import: wire.native_session_import,
             native_review: wire.native_review,
             native_background_terminals: wire.native_background_terminals,
+            background_task_output_read: wire.background_task_output_read,
             goal: wire.goal,
             active_turn_steer: wire.active_turn_steer,
             child_conversation_projection: wire.child_conversation_projection,
             child_transcript_read: wire.child_transcript_read,
             permission_reject_reason: wire.permission_reject_reason,
+            model_change_during_turn: wire.model_change_during_turn,
             collaboration_event_projection: wire.collaboration_event_projection,
             multi_root_extension_schema_id: wire.multi_root_extension_schema_id,
             model_count: wire.model_count,

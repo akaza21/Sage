@@ -179,14 +179,20 @@ impl SdkBridge {
             .and_then(Value::as_str)
             .ok_or(BridgeError::Frame)?;
         let request = &sdk["request"];
-        if request.get("subtype").and_then(Value::as_str) != Some("can_use_tool") {
-            inbound.replies.push(json!({
-                "type": "control_response",
-                "response": {"subtype": "error", "request_id": request_id, "error": "Sage does not serve this request"},
-            }));
-            return Ok(());
+        match request.get("subtype").and_then(Value::as_str) {
+            Some("can_use_tool") => self.can_use_tool(request_id, request, inbound),
+            Some("elicitation") => {
+                self.elicitation(request_id, request, inbound);
+                Ok(())
+            }
+            _ => {
+                inbound.replies.push(json!({
+                    "type": "control_response",
+                    "response": {"subtype": "error", "request_id": request_id, "error": "Sage does not serve this request"},
+                }));
+                Ok(())
+            }
         }
-        self.can_use_tool(request_id, request, inbound)
     }
 
     fn stream_event(&mut self, event: &Value, inbound: &mut Inbound) {
@@ -278,6 +284,9 @@ impl SdkBridge {
         if self.spawn(id, name, input, inbound) {
             return;
         }
+        if self.task_call(id, name, input) {
+            return;
+        }
         if let Some(entries) = plan_entries(name, input) {
             inbound
                 .acp
@@ -285,7 +294,8 @@ impl SdkBridge {
             return;
         }
         // A row is shown only while it can be finished, and once: an
-        // approval may have opened it already.
+        // approval may have opened it already. Claude Code runs the tool as
+        // soon as it sends it; an approval it then asks for holds the row.
         if self.tools.len() >= MAX_TRACKED_TOOLS {
             return;
         }
@@ -293,7 +303,7 @@ impl SdkBridge {
         let mut update = tool_fields(name, input);
         update.insert("sessionUpdate".into(), "tool_call".into());
         update.insert("toolCallId".into(), id.into());
-        update.insert("status".into(), "pending".into());
+        update.insert("status".into(), "in_progress".into());
         inbound.acp.push(self.update(update.into()));
     }
 
@@ -316,6 +326,9 @@ impl SdkBridge {
                 if !self.keeps_open_after_launch(id, sdk.get("tool_use_result")) {
                     self.end_child(id, ChildOutcome::settled(Some(status)), inbound);
                 }
+                continue;
+            }
+            if self.task_result(id, failed, sdk.get("tool_use_result"), inbound) {
                 continue;
             }
             let Some(name) = self.tools.remove(id) else {

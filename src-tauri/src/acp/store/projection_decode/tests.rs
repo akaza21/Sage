@@ -146,10 +146,18 @@ fn structured_plan_keeps_each_entry_state_and_compaction_is_not_a_tool() {
                     label: SafeText::new("planEntry", "Patch").unwrap(),
                     state: NormalizedPlanState::InProgress,
                 },
+                NormalizedPlanEntry {
+                    label: SafeText::new("planEntry", "Release").unwrap(),
+                    state: NormalizedPlanState::Skipped,
+                },
             ],
         )
         .unwrap(),
     };
+    // The stored payload names the state, and reads back the same.
+    let stored = serde_json::to_value(&plan).unwrap();
+    assert_eq!(stored["payload"]["entries"][2]["state"], "skipped");
+    let plan: NormalizedPayload = serde_json::from_value(stored).unwrap();
     let projected = content(
         plan,
         sage_acp_protocol::lifecycle::ItemLifecycle::Streaming,
@@ -159,7 +167,7 @@ fn structured_plan_keeps_each_entry_state_and_compaction_is_not_a_tool() {
     )
     .unwrap();
     assert!(
-        matches!(projected, ItemContent::Plan { entries } if entries.as_slice().iter().map(|entry| entry.state).collect::<Vec<_>>() == vec![PlanEntryState::Completed, PlanEntryState::InProgress])
+        matches!(projected, ItemContent::Plan { entries } if entries.as_slice().iter().map(|entry| entry.state).collect::<Vec<_>>() == vec![PlanEntryState::Completed, PlanEntryState::InProgress, PlanEntryState::Skipped])
     );
     assert!(matches!(
         content(

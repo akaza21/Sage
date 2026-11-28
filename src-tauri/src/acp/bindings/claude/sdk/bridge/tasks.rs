@@ -130,6 +130,17 @@ impl SdkBridge {
             BACKGROUND_TASK
         };
         let id = format!("{TASK_PREFIX}{id}");
+        // A task's last report names the file Claude Code wrote its output
+        // to; only that file, as it is now, is ever read for the task.
+        if let Some(path) = field("output_file").map(std::path::PathBuf::from)
+            && let Some(identity) = crate::acp::background_output::file_identity(&path)
+        {
+            crate::acp::background_output::remember(
+                &self.session_id,
+                &id,
+                crate::acp::background_output::OutputSource::File { path, identity },
+            );
+        }
         activity(inbound, &id, kind, label, state, progress.as_deref());
     }
 
@@ -150,3 +161,14 @@ impl SdkBridge {
         activity(inbound, &id, "harnessRun", &label, state, None);
     }
 }
+
+/// The outputs this session's tasks named go with the runtime that read them.
+impl Drop for SdkBridge {
+    fn drop(&mut self) {
+        crate::acp::background_output::forget_session(&self.session_id);
+    }
+}
+
+#[cfg(test)]
+#[path = "tasks_tests.rs"]
+mod tests;

@@ -61,3 +61,12 @@ fn listed<M: ResourceMapper>(terminal: &Value, mapper: &M) -> Option<BackgroundT
         cwd: command_cwd(terminal, mapper),
     })
 }
+
+/// The outputs this thread's terminals named go with the runtime that read them.
+impl Drop for super::CodexAdapter {
+    fn drop(&mut self) {
+        if let Some(thread) = self.bound_thread_id() {
+            crate::acp::background_output::forget_session(thread);
+        }
+    }
+}

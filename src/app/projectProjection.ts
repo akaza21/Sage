@@ -60,7 +60,10 @@ export async function reconcileLiveBrowserTabs(
 }
 
 /** The native bootstrap also names the restored harness's last listing. */
-type BootstrapReply = BootstrapSnapshot & { rememberedModels?: ModelOption[] };
+type BootstrapReply = BootstrapSnapshot & {
+  rememberedModels?: ModelOption[];
+  workbenchLayout?: unknown;
+};
 
 export function snapshotProjection(snapshot: BootstrapReply) {
   const selectedHarnessId = snapshot.sessionId
@@ -118,6 +121,7 @@ export function snapshotProjection(snapshot: BootstrapReply) {
     // Native sends it only for a harness this projection keeps; shown until
     // the live listing answers, and never sent with.
     models: snapshot.rememberedModels ?? [],
+    bootstrapWorkbenchLayout: snapshot.workbenchLayout,
     harnessDiscoveryPhase: "idle" as const,
     harnessDiscoveryError: null,
     harnessAccount: null,

@@ -67,3 +67,29 @@ pub(super) fn tool_images(result: Option<&Value>) -> Result<Vec<AdapterOutput>, 
     }
     Ok(images)
 }
+
+/// The command of Pi's shell tool, within what Sage's approval card admits.
+/// An extension can reuse the name with another schema, so anything else is
+/// dropped; the runtime sanitizes the text before it is shown.
+pub(super) fn shell_command(name: &str, args: Option<&Value>) -> Option<String> {
+    if !matches!(name, "bash" | "powershell") {
+        return None;
+    }
+    args?
+        .get("command")?
+        .as_str()
+        .filter(|command| {
+            !command.trim().is_empty()
+                && command.len() <= crate::acp::bindings::pi::bridge::files::MAX_COMMAND_BYTES
+        })
+        .map(str::to_owned)
+}
+
+/// Pi's shell result carries the exit code in `structuredContent`.
+pub(super) fn tool_exit_code(result: Option<&Value>) -> Option<i32> {
+    result?
+        .get("structuredContent")?
+        .get("exit_code")?
+        .as_i64()
+        .and_then(|code| i32::try_from(code).ok())
+}

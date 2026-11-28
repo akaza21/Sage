@@ -119,6 +119,7 @@ impl PermissionStoreFixture {
                 runtime_epoch: self.runtime_epoch(),
                 request_id: request_id.clone(),
                 state: ServerRequestState::DeclinePending,
+                kept_answers: None,
                 now_millis,
             })])
             .unwrap();

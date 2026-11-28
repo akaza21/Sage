@@ -55,12 +55,21 @@ export function harnessPickerCandidates(
 /**
  * The composer's one open popover. `disabled` closes them all; `busy` (a
  * running turn) closes all but the "+" menu, whose attachments a queued
- * follow-up still needs.
+ * follow-up still needs, and the model menu where the harness takes a pick
+ * mid-turn (`modelWhileBusy`).
  */
-export function useComposerPopovers(disabled = false, busy = false) {
+export function useComposerPopovers(
+  disabled = false,
+  busy = false,
+  modelWhileBusy = false,
+) {
   type Kind = "options" | "access" | "harness" | "model" | "effort" | "project";
   const [selected, setActive] = useState<Kind | null>(null);
-  const blocked = (kind: Kind) => disabled || (busy && kind !== "options");
+  const blocked = (kind: Kind) =>
+    disabled ||
+    (busy &&
+      kind !== "options" &&
+      !(modelWhileBusy && (kind === "model" || kind === "effort")));
   const active = selected && blocked(selected) ? null : selected;
   const optionsId = useId();
   const modelId = useId();

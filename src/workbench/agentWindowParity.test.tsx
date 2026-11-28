@@ -221,6 +221,24 @@ it("starts a fresh profile in Agent, and never adds a chat when resources collap
   expect(useWorkbenchStore.getState().tabs).toEqual(tabs);
 });
 
+it("opens an empty Overview from a new chat's toolbar row", async () => {
+  const { container } = render(<Workbench />);
+  await settleLazyModules();
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+  await settleLazyModules();
+  const toolbar = container.querySelector(".title-bar") as HTMLElement;
+  expect(within(toolbar).getByText("New chat")).toBeVisible();
+  fireEvent.click(within(toolbar).getByRole("button", { name: "Overview" }));
+  const overview = await screen.findByRole("dialog", { name: "Overview" });
+  // Nothing to review before the chat exists; nothing to list either.
+  expect(
+    within(overview).getByRole("button", { name: "Changes" }),
+  ).toBeDisabled();
+  expect(
+    within(overview).queryByRole("region", { name: "Outputs" }),
+  ).toBeNull();
+});
+
 it("keeps the right-pane toggle in the toolbar for a new chat and opens the launcher", async () => {
   const { container } = render(<Workbench />);
   await settleLazyModules();
@@ -239,12 +257,12 @@ it("keeps the right-pane toggle in the toolbar for a new chat and opens the laun
   await settleLazyModules();
   const pane = screen.getByRole("complementary", { name: "Agent artifacts" });
   const launcher = within(pane).getByRole("region", { name: "New tab" });
-  // A draft has no session to review yet; the browser is a click away.
+  // A draft has no chat to review yet; a new page is a click away.
   expect(
-    within(launcher).getByRole("button", { name: "Changes" }),
+    await within(launcher).findByRole("button", { name: "Changes" }),
   ).toBeDisabled();
   expect(
-    within(launcher).getByRole("button", { name: "Browser" }),
+    within(launcher).getByRole("button", { name: "New page" }),
   ).toBeInTheDocument();
   const hide = within(toolbar).getByRole("button", {
     name: "Hide files and preview",
@@ -267,10 +285,10 @@ it("opens a chat's pane with Changes and Browser one click away", async () => {
   const pane = screen.getByRole("complementary", { name: "Agent artifacts" });
   const launcher = within(pane).getByRole("region", { name: "New tab" });
   expect(
-    within(launcher).getByRole("button", { name: "Changes" }),
-  ).toBeInTheDocument();
+    await within(launcher).findByRole("button", { name: "Changes" }),
+  ).toBeEnabled();
   expect(
-    within(launcher).getByRole("button", { name: "Browser" }),
+    within(launcher).getByRole("button", { name: "New page" }),
   ).toBeInTheDocument();
 });
 

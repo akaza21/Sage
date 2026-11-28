@@ -102,7 +102,10 @@ impl ClaudeRuntime {
         // does not carry. Intersect the source offer with Sage's safe surface.
         capabilities.load_session = false;
         capabilities.child_transcript_read = self.stores_children;
-        capabilities.permission_reject_reason = self.refusal_reason;
+        capabilities.permission_reject_reason = self.sdk_bridge;
+        capabilities.model_change_during_turn = self.sdk_bridge;
+        // The SDK bridge reads the file a background task reports when it ends.
+        capabilities.background_task_output_read = self.stores_children;
         let default_model = models.first().map(|model| model.id.clone());
         let mut batch = AdapterBatchBuilder::new();
         batch.push_event(SharedEvent::Initialized {

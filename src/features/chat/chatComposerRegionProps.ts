@@ -63,6 +63,8 @@ export interface ChatComposerRegionProps {
   selectedHarnessId: string | null;
   selectedModelId: string | null;
   sessionPromptUnavailable?: boolean;
+  /** The harness takes a model or effort pick while a turn runs. */
+  modelChangeDuringTurn?: boolean;
   sessionConfig: AcpSessionConfig | null;
   modePending: boolean;
   modeError?: string | null;

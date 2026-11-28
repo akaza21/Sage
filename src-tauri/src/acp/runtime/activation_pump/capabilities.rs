@@ -56,6 +56,9 @@ pub(crate) fn intersect(
             && advertised.native_session_import
             && policy.native_session_import,
         native_review: curated.native_review && advertised.native_review && policy.native_review,
+        background_task_output_read: curated.background_task_output_read
+            && advertised.background_task_output_read
+            && policy.background_task_output_read,
         native_background_terminals: curated.native_background_terminals
             && advertised.native_background_terminals
             && policy.native_background_terminals,
@@ -75,6 +78,9 @@ pub(crate) fn intersect(
         permission_reject_reason: curated.permission_reject_reason
             && advertised.permission_reject_reason
             && policy.permission_reject_reason,
+        model_change_during_turn: curated.model_change_during_turn
+            && advertised.model_change_during_turn
+            && policy.model_change_during_turn,
         collaboration_event_projection: curated.collaboration_event_projection
             && advertised.collaboration_event_projection
             && policy.collaboration_event_projection,
@@ -120,11 +126,13 @@ mod tests {
             native_session_import: false,
             native_review: false,
             native_background_terminals: false,
+            background_task_output_read: false,
             goal: Default::default(),
             active_turn_steer: false,
             child_conversation_projection: false,
             child_transcript_read: false,
             permission_reject_reason: false,
+            model_change_during_turn: false,
             collaboration_event_projection: false,
             multi_root_extension_schema_id: None,
             model_count: 0,

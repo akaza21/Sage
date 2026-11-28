@@ -26,6 +26,8 @@ type NewTabProps = {
   /** Defaults to whether this Chat has a selected answer or a side chat. */
   sideChatAvailable?: boolean;
   terminalAvailable: boolean;
+  /** The pane launcher disables New page at the browser tab cap. */
+  newPageDisabled?: boolean;
 };
 
 export function BrowserNewTab({
@@ -36,6 +38,7 @@ export function BrowserNewTab({
   chatAvailable,
   sideChatAvailable,
   terminalAvailable,
+  newPageDisabled = false,
 }: NewTabProps) {
   const toolsId = useId();
   const suggestedId = useId();
@@ -122,7 +125,7 @@ export function BrowserNewTab({
               </div>
             );
           })}
-          <button type="button" onClick={onNewTab}>
+          <button type="button" disabled={newPageDisabled} onClick={onNewTab}>
             <FileText size={14} aria-hidden="true" />
             New page
           </button>

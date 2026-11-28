@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { useStore } from "zustand";
+import { acpProjectionStoreFor } from "../../../app/acpProjectionRegistry";
+import { openBackgroundTaskView } from "../../../workbench/agentPaneViewOpen";
 import { decodeSessionSurface } from "../../../services/acpSessionSurface";
 import { isSideChatId } from "../../../workbench/sideChatState";
 import { FileRewindPreview, useFileRewindPreview } from "../FileRewindPreview";
@@ -49,6 +52,14 @@ export function BackgroundProcesses({
 }) {
   const { status, run } = useSessionControl(chatId || undefined);
   const tasks = backgroundTasks(surface);
+  // Only a harness whose task output Sage can read gets an Output view.
+  const readable = useStore(acpProjectionStoreFor(chatId), ({ page }) =>
+    page?.sessions.some(
+      ({ id, capabilities }) =>
+        id === page.currentSessionId &&
+        capabilities?.backgroundTaskOutputRead === true,
+    ),
+  );
   if (!tasks.length) return <p>No background processes reported.</p>;
   return (
     <>
@@ -68,6 +79,17 @@ export function BackgroundProcesses({
             <span className="acp-session-surface__state">
               {STATE_LABEL[activity.state]}
             </span>
+            {readable && activity.kind === "backgroundTask" ? (
+              <button
+                type="button"
+                aria-label={`Show output of ${activity.label}`}
+                onClick={() =>
+                  openBackgroundTaskView(chatId, activity.key, activity.label)
+                }
+              >
+                Output
+              </button>
+            ) : null}
             {activity.stoppable && activity.state === "running" ? (
               <button
                 type="button"

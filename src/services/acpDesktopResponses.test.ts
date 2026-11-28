@@ -439,6 +439,7 @@ describe("safeAcpMutationResponse", () => {
       nativeReview: true,
       nativeBackgroundTerminals: true,
       permissionRejectReason: true,
+      modelChangeDuringTurn: true,
     };
     expect(capabilities(granted)).toMatchObject(granted);
     for (const refused of [
@@ -449,6 +450,7 @@ describe("safeAcpMutationResponse", () => {
         nativeReview: 1,
         nativeBackgroundTerminals: "yes",
         permissionRejectReason: "true",
+        modelChangeDuringTurn: 1,
       },
     ]) {
       const decoded = capabilities(refused);
@@ -544,6 +546,28 @@ describe("safeAcpMutationResponse", () => {
         }),
       ),
     ).toBeNull();
+  });
+
+  it("admits a skipped plan step and refuses an unknown step state", () => {
+    const plan = (state: string) =>
+      safeAcpMutationResponse(
+        mutation({
+          turns: [
+            turn({
+              items: [
+                item(0, {
+                  kind: "plan",
+                  payload: { entries: [{ label: "Release", state }] },
+                }),
+              ],
+            }),
+          ],
+        }),
+      );
+    expect(plan("skipped")?.projection.turns[0].items[0]).toMatchObject({
+      payload: { entries: [{ label: "Release", state: "skipped" }] },
+    });
+    expect(plan("dropped")).toBeNull();
   });
 
   it("admits a steered message and refuses one with extra or oversized fields", () => {

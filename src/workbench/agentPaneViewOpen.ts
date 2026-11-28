@@ -29,3 +29,15 @@ export function openAgentPaneView(
   });
   selectAgentPaneView(id);
 }
+
+/** Opens a background task's output; `taskId` is its activity key or handle. */
+export function openBackgroundTaskView(
+  chatId: string,
+  taskId: string,
+  title: string,
+) {
+  openAgentPaneView(
+    { chatId, kind: "backgroundTask", title, source: taskId },
+    taskId,
+  );
+}

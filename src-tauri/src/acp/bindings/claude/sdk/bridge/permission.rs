@@ -3,16 +3,18 @@
 
 use serde_json::{Value, json};
 
-use super::{BridgeError, Inbound, MAX_TRACKED_TOOLS, OPEN_APPROVALS, Permission, SdkBridge};
-use crate::acp::bindings::claude::sdk::tools::tool_fields;
+use super::{
+    AfterAnswer, BridgeError, Inbound, MAX_TRACKED_TOOLS, OPEN_APPROVALS, Permission, SdkBridge,
+};
+use crate::acp::bindings::{claude::sdk::tools::tool_fields, standard_acp::elicitation::refused};
 
 const ALLOW_ONCE: &str = "allow_once";
-const ANSWER: &str = "answer";
+pub(super) const ANSWER: &str = "answer";
 const ALLOW_ALWAYS: &str = "allow_always";
 /// Allow-always on a file edit: Claude Code switches to accepting edits,
 /// which Sage's mode guard admits for the rest of the turn.
 const ALLOW_EDITS: &str = "allow-always-accept-edits";
-const REJECT: &str = "reject";
+pub(super) const REJECT: &str = "reject";
 /// Allow-always into one settings destination Claude Code suggested: the
 /// option id is this prefix and the destination.
 const ALLOW_INTO: &str = "allow-always-";
@@ -158,6 +160,7 @@ impl SdkBridge {
                     .and_then(Value::as_str)
                     .map(str::to_owned),
                 tool: tool_call_id,
+                form: None,
             },
         );
         inbound.acp.push(json!({
@@ -200,9 +203,13 @@ impl SdkBridge {
         let mut wires = Vec::with_capacity(self.permissions.len());
         for (wire, permission) in std::mem::take(&mut self.permissions) {
             wires.push(wire);
+            let response = match permission.form {
+                Some(_) => refused(false),
+                None => deny(DECLINED),
+            };
             inbound
                 .replies
-                .push(decision(&permission.request_id, deny(DECLINED)));
+                .push(decision(&permission.request_id, response));
         }
         wires
     }
@@ -229,6 +236,19 @@ impl SdkBridge {
         let selected = (outcome.get("outcome").and_then(Value::as_str) == Some("selected"))
             .then(|| outcome.get("optionId").and_then(Value::as_str))
             .flatten();
+        self.answering.insert(permission.request_id.clone());
+        if let Some(form) = &permission.form {
+            let answers = result.and_then(|result| result.get("answers"));
+            let response = super::elicitation::result(form, selected, answers);
+            if response["action"] == "accept" {
+                let row = AfterAnswer::Finish(permission.tool);
+                self.after_answer.insert(permission.request_id.clone(), row);
+            } else {
+                // Sage settles a refused card's row itself.
+                self.tools.remove(&permission.tool);
+            }
+            return Ok(decision(&permission.request_id, response));
+        }
         // Sage's runtime adds the user's written reason to a refusal.
         let reason = result
             .and_then(|result| result.get("reason"))
@@ -254,9 +274,10 @@ impl SdkBridge {
             )
         };
         if response["behavior"] == "allow" {
+            let row = AfterAnswer::Run(permission.tool.clone());
+            self.after_answer.insert(permission.request_id.clone(), row);
             self.allowed_tools.insert(permission.tool, permission.agent);
         }
-        self.answering.insert(permission.request_id.clone());
         Ok(decision(&permission.request_id, response))
     }
 
@@ -354,7 +375,7 @@ fn deny(message: &str) -> Value {
     json!({"behavior": "deny", "message": message})
 }
 
-fn decision(request_id: &str, response: Value) -> Value {
+pub(super) fn decision(request_id: &str, response: Value) -> Value {
     json!({
         "type": "control_response",
         "response": {"subtype": "success", "request_id": request_id, "response": response},

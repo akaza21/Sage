@@ -33,6 +33,7 @@ pub(super) struct Actor<E> {
     pub(super) pending_terminal: Option<PendingTerminal>,
     pub(super) pending_close: Option<PendingClose>,
     pub(super) pending_config: Option<PendingHostConfig>,
+    pub(super) queued_config: Option<sage_acp_protocol::session_config::ConfigIntent>,
     pub(super) next_config_operation: u64,
     pub(super) pending_steer: Option<PendingHostSteer>,
     pub(super) next_steer_operation: u64,
@@ -50,6 +51,7 @@ impl<E: RuntimeEngine> Actor<E> {
             pending_terminal: None,
             pending_close: None,
             pending_config: None,
+            queued_config: None,
             next_config_operation: 0,
             pending_steer: None,
             next_steer_operation: 0,
@@ -93,7 +95,9 @@ impl<E: RuntimeEngine> Actor<E> {
                 HostMessage::Command(envelope) => {
                     if matches!(
                         envelope.command,
-                        HostCommand::ConfigureSession(_) | HostCommand::NativeRpc(_)
+                        HostCommand::ConfigureSession(_)
+                            | HostCommand::ConfigureNextTurn(_)
+                            | HostCommand::NativeRpc(_)
                     ) {
                         self.begin_configure_session(envelope, &mailbox);
                         continue;
@@ -114,6 +118,7 @@ impl<E: RuntimeEngine> Actor<E> {
                         &envelope.command,
                         HostCommand::BeginClose(_) | HostCommand::BeginPark | HostCommand::Shutdown
                     );
+                    self.queued_config.take_if(|_| abandons_config);
                     if abandons_config && self.pending_config.is_some() {
                         self.engine.abandon_configuration(envelope.deadline);
                         self.settle_pending_config(HostError::Closed);
@@ -132,6 +137,7 @@ impl<E: RuntimeEngine> Actor<E> {
                         self.settle_pending_steer(HostError::Intent);
                     }
                     let _ = envelope.reply.send(result);
+                    self.apply_queued_config(&mailbox);
                     if stopped {
                         self.fail_pending_config(HostError::Closed);
                         self.settle_pending_steer(HostError::Closed);
@@ -156,7 +162,9 @@ impl<E: RuntimeEngine> Actor<E> {
         deadline: Instant,
     ) -> Result<HostReply, HostError> {
         match command {
-            HostCommand::ConfigureSession(_) | HostCommand::NativeRpc(_) => Err(HostError::State),
+            HostCommand::ConfigureSession(_)
+            | HostCommand::ConfigureNextTurn(_)
+            | HostCommand::NativeRpc(_) => Err(HostError::State),
             HostCommand::ResolvePermission {
                 owner,
                 request_id,

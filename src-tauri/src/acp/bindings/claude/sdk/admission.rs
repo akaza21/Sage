@@ -255,14 +255,9 @@ impl AdmittedClaudeSdkBinding {
             self.sha256,
             self.byte_len,
         );
-        // Claude Code checkpoints the files each turn changes, so a turn
-        // can be undone.
         let mut environment = launch_environment();
         let config = super::fork::config_directory(&environment);
-        environment.push((
-            "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING".into(),
-            "true".into(),
-        ));
+        environment.extend(SESSION_ENVIRONMENT.map(|(key, value)| (key.into(), value.into())));
         Ok(LaunchSpec {
             binding_id: identity,
             runtime_epoch: epoch,
@@ -294,6 +289,14 @@ impl AdmittedClaudeSdkBinding {
         super::fork::config_directory(&launch_environment())
     }
 }
+
+/// What a session's Claude Code runs with: it checkpoints the files each turn
+/// changes, so a turn can be undone, and it forwards a subagent's prose as
+/// well as its tool blocks, so the subagent's transcript reads in full.
+const SESSION_ENVIRONMENT: [(&str, &str); 2] = [
+    ("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true"),
+    ("CLAUDE_CODE_FORWARD_SUBAGENT_TEXT", "1"),
+];
 
 pub(crate) fn launch_environment() -> Vec<(OsString, OsString)> {
     environment_from(|key| std::env::var_os(key))

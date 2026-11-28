@@ -76,11 +76,13 @@ fn capabilities(
         native_session_import: false,
         native_review: false,
         native_background_terminals: false,
+        background_task_output_read: false,
         goal: Default::default(),
         active_turn_steer: true,
         child_conversation_projection: false,
         child_transcript_read: false,
         permission_reject_reason: true,
+        model_change_during_turn: true,
         collaboration_event_projection: false,
         multi_root_extension_schema_id: None,
         // Counts arrive from the native session handshake, not installation metadata.

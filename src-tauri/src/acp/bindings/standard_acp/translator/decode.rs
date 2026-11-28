@@ -131,6 +131,9 @@ pub(super) fn plan_event(
             "in_progress" | "inProgress" => NormalizedPlanState::InProgress,
             "completed" => NormalizedPlanState::Completed,
             "failed" => NormalizedPlanState::Failed,
+            // ACP names three states; an agent that also reports a step it
+            // dropped (OpenCode's todos can be "cancelled") says so here.
+            "cancelled" | "skipped" => NormalizedPlanState::Skipped,
             _ => return Err(TranslationError::MalformedFrame),
         };
         normalized.push(NormalizedPlanEntry {
@@ -153,7 +156,8 @@ pub(super) fn plan_event(
 fn plan_event_preserves_entry_states() {
     let update = serde_json::json!({"entries": [
         {"content":"Inspect", "status":"completed"},
-        {"content":"Patch", "status":"in_progress"}
+        {"content":"Patch", "status":"in_progress"},
+        {"content":"Release", "status":"cancelled"}
     ]});
     let event = plan_event(
         update.as_object().unwrap(),
@@ -162,9 +166,10 @@ fn plan_event_preserves_entry_states() {
     .unwrap();
     assert!(matches!(event, AdapterEvent::Item {
         payload: NormalizedPayload::PlanEntries { entries }, ..
-    } if entries.as_slice().len() == 2
+    } if entries.as_slice().len() == 3
         && entries.as_slice()[0].state == NormalizedPlanState::Completed
-        && entries.as_slice()[1].state == NormalizedPlanState::InProgress));
+        && entries.as_slice()[1].state == NormalizedPlanState::InProgress
+        && entries.as_slice()[2].state == NormalizedPlanState::Skipped));
 }
 
 pub(super) fn usage_object(parent: &Map<String, Value>) -> &Map<String, Value> {

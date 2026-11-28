@@ -59,6 +59,7 @@ export const accountChange =
                 harnessDiscoveryPhase: "error",
                 harnessDiscoveryError:
                   "The Codex account change did not converge safely.",
+                harnessDiscoveryFailureReason: null,
               },
         );
       else if (expected === "signedOut")
@@ -69,6 +70,7 @@ export const accountChange =
       set({
         harnessDiscoveryPhase: "error",
         harnessDiscoveryError: errorMessage(error),
+        harnessDiscoveryFailureReason: null,
       });
     } finally {
       if (get().pendingHarnessSignIn === scope)

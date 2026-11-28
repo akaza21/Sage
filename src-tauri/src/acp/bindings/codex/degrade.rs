@@ -176,6 +176,8 @@ pub(crate) fn projected_capabilities(
         native_session_import: optional.native_session_import,
         native_review: optional.native_review,
         native_background_terminals: optional.native_background_terminals,
+        // Sage serves a terminal's output from the command row it stored.
+        background_task_output_read: optional.native_background_terminals,
         goal: if optional.goals {
             sage_acp_protocol::intent::GoalCapabilities {
                 observes: true,
@@ -190,6 +192,8 @@ pub(crate) fn projected_capabilities(
         child_transcript_read: optional.child_transcript_read,
         // Codex's decline decisions carry no text (app-server schema).
         permission_reject_reason: false,
+        // The model is a per-turn parameter of `turn/start`.
+        model_change_during_turn: optional.model_list,
         multi_root_extension_schema_id: None,
         model_count: 0,
         prompt_resources: true,
