@@ -15,7 +15,7 @@ afterEach(() => {
     opened: 0,
   });
   useAgentChangesState.getState().close();
-  useSubagentPaneStore.setState({ open: null, selected: false, list: false });
+  useSubagentPaneStore.getState().clear();
 });
 
 const diagram = (chatId: string, title: string) => ({

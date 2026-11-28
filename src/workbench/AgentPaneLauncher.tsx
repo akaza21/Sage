@@ -23,11 +23,7 @@ import { useWorkbenchStore } from "../app/store";
 import { useTerminalDockStore } from "../app/terminalDockStore";
 import { resolveBrowserAddress } from "../features/browser/browserAddress";
 import { NoticePart } from "../features/chat/lazyParts";
-import {
-  liveAgent,
-  projectRecentAgents,
-  type RecentAgent,
-} from "./agentArtifactTabPresentation";
+import { projectRecentAgents } from "./agentArtifactTabPresentation";
 import {
   openPaneBrowser,
   useBrowserPaneDisabled,
@@ -142,27 +138,6 @@ export function AgentOverviewEntries({
       {detail}
     </button>
   );
-  const agentCounts = (agents: readonly RecentAgent[], glyphs?: ReactNode) => {
-    const working = agents.filter((agent) => liveAgent(agent.status)).length;
-    const done = agents.filter((agent) => agent.status === "done").length;
-    return (
-      <div className="agent-task-header__agent-summary">
-        <span
-          className="agent-task-header__agent-metric"
-          aria-label={`Recent subagents working: ${working}`}
-        >
-          {glyphs}
-          {working} working
-        </span>
-        <span
-          className="agent-task-header__agent-metric"
-          aria-label={`Recent subagents done: ${done}`}
-        >
-          {done} done
-        </span>
-      </div>
-    );
-  };
   return (
     <>
       {openEntries ? (
@@ -199,10 +174,15 @@ export function AgentOverviewEntries({
       ) : null}
       {children}
       {recentAgents.length > 0 ? (
-        <Suspense fallback={agentCounts(recentAgents)}>
+        <Suspense
+          fallback={
+            <strong className="agent-overview__heading">
+              Subagents{countBadge(recentAgents.length)}
+            </strong>
+          }
+        >
           <AgentTaskSubagentSummary
             recentAgents={recentAgents}
-            counts={agentCounts}
             onSelect={() => {
               useAgentChangesState.getState().select(false);
               focusReturn?.current?.focus();

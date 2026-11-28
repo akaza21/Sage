@@ -15,6 +15,8 @@ import {
 } from "react";
 import { AgentArtifactTabStrip } from "./AgentArtifactTabStrip";
 import type { AgentArtifactTarget } from "../app/agentArtifactFollowStore";
+import type { AgentArtifactOwner } from "../domain/agentArtifact";
+import type { SubagentPaneTab } from "../app/subagentPaneStore";
 
 afterEach(cleanup);
 
@@ -39,9 +41,11 @@ function Tabs({ changesTab }: { changesTab?: ReactNode }) {
       focusedPage={null}
       previewSelected={false}
       previewOpen={false}
-      subagentOpen={false}
+      subagentTabs={[]}
+      selectedSubagentKey={null}
       subagentSelected={false}
-      onSelectSubagent={() => {}}
+      onSelectSubagentTab={() => {}}
+      onCloseSubagentTab={() => {}}
       record={null}
       availableTargets={[]}
       activateTab={(tabId) => select({ kind: "tab", tabId })}
@@ -103,4 +107,78 @@ it("keeps one tab stop when Changes finishes loading independently", async () =>
     ["true", 0],
     ["false", -1],
   ]);
+});
+
+it("renders multiple named subagent tabs beside resources and closes only the clicked tab", () => {
+  const owner = {
+    projectId: "project-a",
+    chatId: "chat-1",
+    sessionId: "session-1",
+  } as unknown as AgentArtifactOwner;
+  const tabs: SubagentPaneTab[] = [
+    {
+      owner,
+      itemId: "spawn-1",
+      agentKey: "a",
+      key: "spawn-1\u0000a",
+      label: "Code Summarizer",
+    },
+    {
+      owner,
+      itemId: "spawn-2",
+      agentKey: "b",
+      key: "spawn-2\u0000b",
+      label: "Test Runner",
+    },
+  ];
+  function SubagentTabsHarness() {
+    const [open, setOpen] = useState(tabs);
+    const [active, setActive] = useState("spawn-1\u0000a");
+    return (
+      <AgentArtifactTabStrip
+        artifacts={[]}
+        selectedTarget={null}
+        focusedOwner={owner}
+        focusedPage={null}
+        previewSelected={false}
+        previewOpen={false}
+        subagentTabs={open}
+        selectedSubagentKey={active}
+        subagentSelected={open.some((tab) => tab.key === active)}
+        onSelectSubagentTab={(target) =>
+          setActive(`${target.itemId}\u0000${target.agentKey}`)
+        }
+        onCloseSubagentTab={(target) =>
+          setOpen((previous) =>
+            previous.filter(
+              (entry) =>
+                !(
+                  entry.itemId === target.itemId &&
+                  entry.agentKey === target.agentKey
+                ),
+            ),
+          )
+        }
+        record={null}
+        availableTargets={[]}
+        activateTab={() => {}}
+        closeTab={() => {}}
+      />
+    );
+  }
+  render(<SubagentTabsHarness />);
+  expect(screen.queryByRole("tab", { name: "Subagents" })).toBeNull();
+  expect(screen.getByRole("tab", { name: "Code Summarizer" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const second = screen.getByRole("tab", { name: "Test Runner" });
+  expect(second).toHaveAttribute("aria-selected", "false");
+  fireEvent.click(second);
+  expect(second).toHaveAttribute("aria-selected", "true");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Close Code Summarizer" }),
+  );
+  expect(screen.queryByRole("tab", { name: "Code Summarizer" })).toBeNull();
+  expect(screen.getByRole("tab", { name: "Test Runner" })).toBeVisible();
 });

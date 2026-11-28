@@ -25,10 +25,10 @@ vi.mock("../ports/nativeInvoke", async (importOriginal) => ({
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-  useSubagentPaneStore.setState({ open: null, selected: false, list: false });
+  useSubagentPaneStore.getState().clear();
 });
 
-describe("Subagents list", () => {
+describe("SubagentSurface chrome and transcript", () => {
   const owner = {
     projectId: "project",
     chatId: "chat",
@@ -81,96 +81,98 @@ describe("Subagents list", () => {
     expect(subagentAge(5_000, 1_000, true)).toBe("0s");
   });
 
-  it("splits Active · N from Done · N and moves a row when its child finishes", () => {
-    vi.useFakeTimers({ now: 100_000 });
-    useSubagentPaneStore
-      .getState()
-      .show({ owner, itemId: "spawn-readme", agentKey: "readme" }, true);
-    const started = [
-      spawn("math", "Count math", "running", 100_000),
-      spawn("readme", "Count readme", "running", 100_000),
-    ];
-    const view = render(
-      <SubagentSurface page={page(started)} itemId="spawn-readme" />,
-    );
-    const active = screen.getByRole("region", { name: "Active subagents" });
-    expect(within(active).getByRole("heading")).toHaveTextContent("Active · 2");
-    expect(screen.queryByRole("region", { name: "Done subagents" })).toBeNull();
-    expect(within(active).getAllByText("Working")).toHaveLength(2);
-    expect(within(active).getAllByText("0s")).toHaveLength(2);
-
-    act(() => vi.advanceTimersByTime(5_000));
-    expect(within(active).getAllByText("5s")).toHaveLength(2);
-    view.rerender(
+  it("renders clean header with Full View toggle, no Back arrow, no starburst, and no fake composer", () => {
+    const toggle = vi.fn();
+    const current = page([
+      spawn("math", "Code Summarizer", "completed", 1_000),
+      finish("math", 9_000),
+    ]);
+    const { container, rerender } = render(
       <SubagentSurface
-        page={page([...started, finish("math", 105_000)])}
-        itemId="spawn-readme"
+        page={current}
+        itemId="spawn-math"
+        agentKey="math"
+        maximized={false}
+        onToggleFullView={toggle}
       />,
     );
     expect(
-      within(
-        screen.getByRole("region", { name: "Active subagents" }),
-      ).getByRole("heading"),
-    ).toHaveTextContent("Active · 1");
-    const done = screen.getByRole("region", { name: "Done subagents" });
-    expect(within(done).getByRole("heading")).toHaveTextContent("Done · 1");
-    const row = within(done).getByRole("button", {
-      name: "Open subagent Count math",
-    });
-    expect(row).toHaveTextContent("Count math");
-    expect(row).toHaveTextContent("just now");
-    expect(row).not.toHaveTextContent("Working");
-    act(() => vi.advanceTimersByTime(5 * 60_000));
-    expect(row).toHaveTextContent("5m");
-
-    fireEvent.click(row);
-    expect(useSubagentPaneStore.getState()).toMatchObject({
-      open: { itemId: "done-math", agentKey: "math" },
-      list: false,
-    });
-  });
-
-  it("labels stopped and failed children and keeps unverified rows inert", () => {
-    useSubagentPaneStore
-      .getState()
-      .show({ owner, itemId: "spawn-a", agentKey: "a" }, true);
-    render(
-      <SubagentSurface
-        page={page([
-          spawn("a", "Stopper", "interrupted", 1),
-          spawn("b", "Breaker", "errored", 1),
-        ])}
-        itemId="spawn-a"
-      />,
-    );
-    const done = screen.getByRole("region", { name: "Done subagents" });
-    expect(within(done).getByRole("heading")).toHaveTextContent("Done · 2");
-    expect(done).toHaveTextContent("Stopped");
-    expect(done).toHaveTextContent("Failed");
-    expect(within(done).queryByRole("button", { name: /Breaker/ })).toBeNull();
-    expect(screen.queryByText(/^a$|^b$/)).toBeNull();
-  });
-
-  it("returns from a child to the list with the back arrow", () => {
-    useSubagentPaneStore.getState().show({
-      owner,
-      itemId: "spawn-math",
-      agentKey: "math",
-    });
-    const current = page([spawn("math", "Count math", "running", 1)]);
-    const view = render(
-      <SubagentSurface page={current} itemId="spawn-math" agentKey="math" />,
-    );
-    expect(
-      screen.getByRole("heading", { level: 1, name: "Count math" }),
+      screen.getByRole("heading", { level: 1, name: "Code Summarizer" }),
     ).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Back to subagents" }));
-    view.rerender(
-      <SubagentSurface page={current} itemId="spawn-math" agentKey="math" />,
+    expect(
+      screen.queryByRole("button", { name: "Back to subagents" }),
+    ).toBeNull();
+    expect(container.querySelector(".subagent-avatar")).toBeNull();
+    expect(container.querySelector(".acp-subagent-row__glyph")).toBeNull();
+    expect(container.querySelector("textarea, input")).toBeNull();
+    expect(container.querySelector("ol, small")).toBeNull();
+
+    const fullView = screen.getByRole("button", { name: "Full View" });
+    expect(fullView).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(fullView);
+    expect(toggle).toHaveBeenCalledOnce();
+
+    rerender(
+      <SubagentSurface
+        page={current}
+        itemId="spawn-math"
+        agentKey="math"
+        maximized
+        onToggleFullView={toggle}
+      />,
     );
     expect(
-      screen.getByRole("region", { name: "Active subagents" }),
-    ).toHaveTextContent("Count math");
+      screen.getByRole("button", { name: "Exit Full View" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("renders captured child activity as clean collapsible rows without numbered small tags", () => {
+    const current = {
+      ...owner,
+      currentSessionId: "session",
+      sessions: [],
+      turns: [
+        {
+          id: "turn",
+          sessionId: "session",
+          activities: [
+            {
+              id: "act-child",
+              kind: "subagent",
+              label: "Child",
+              parentItemId: "spawn-math",
+            },
+          ],
+          items: [
+            spawn("math", "Count math", "completed", 1_000),
+            finish("math", 9_000),
+            {
+              id: "child-tool",
+              kind: "toolCall",
+              lifecycle: "completed",
+              activityId: "act-child",
+              payload: {
+                presentation: {
+                  kind: "read",
+                  label: "Read src/App.tsx",
+                  activityId: "act-child",
+                },
+              },
+            },
+          ],
+        },
+      ],
+    } as unknown as AcpChatPage;
+    const { container } = render(
+      <SubagentSurface page={current} itemId="spawn-math" agentKey="math" />,
+    );
+    expect(container.querySelector("ol, li, small")).toBeNull();
+    const toggle = screen.getByRole("button", { name: /Worked for 8s/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Read src/App.tsx")).toBeVisible();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Read src/App.tsx")).toBeNull();
   });
 });
 

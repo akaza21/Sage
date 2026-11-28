@@ -450,7 +450,13 @@ it("bounds 300 child observations to 128 selectable rows and truthful retained c
   ).toBeInTheDocument();
   expect(
     section.querySelectorAll(".agent-task-header__agent-glyph"),
-  ).toHaveLength(3);
+  ).toHaveLength(0);
+  expect(section.querySelectorAll(".agent-subagent-row__spinner")).toHaveLength(
+    64,
+  );
+  expect(section.querySelectorAll(".agent-subagent-row__check")).toHaveLength(
+    64,
+  );
   expect(section).toHaveAttribute(
     "title",
     "The latest 128 subagents found in the latest 256 items of the latest 128 turns",
@@ -804,7 +810,10 @@ it("separates recent working and done figures without an inert child-open contro
   const section = await screen.findByRole("region", { name: "Subagents" });
   expect(
     within(section).getByRole("heading", { name: "Subagents" }),
-  ).toHaveTextContent(/^Subagents$/);
+  ).toHaveTextContent("Subagents2");
+  expect(
+    within(section).getByLabelText("Subagents count: 2"),
+  ).toHaveTextContent("2");
   expect(within(section).getAllByText(/1 working/)).toHaveLength(1);
   expect(
     within(section).getByLabelText("Recent subagents working: 1"),
@@ -814,7 +823,13 @@ it("separates recent working and done figures without an inert child-open contro
   ).toHaveTextContent("1 done");
   expect(
     section.querySelectorAll(".agent-task-header__agent-glyph"),
-  ).toHaveLength(1);
+  ).toHaveLength(0);
+  expect(section.querySelectorAll(".agent-subagent-row__spinner")).toHaveLength(
+    1,
+  );
+  expect(section.querySelectorAll(".agent-subagent-row__check")).toHaveLength(
+    1,
+  );
   expect(section).not.toHaveTextContent("private-thread");
   expect(within(section).queryByRole("button")).toBeNull();
   expect(section).not.toHaveTextContent("not live");

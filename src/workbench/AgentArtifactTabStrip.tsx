@@ -9,9 +9,14 @@ import {
   X,
 } from "../ui/leanIcons";
 
+import {
+  useSubagentPaneStore,
+  type SubagentPaneTab,
+  type SubagentPaneTarget,
+} from "../app/subagentPaneStore";
+import { openSubagentTab } from "../app/openSubagentTab";
 import { useRef, type ReactNode } from "react";
 import { useResourceTabStrip } from "./useResourceTabStrip";
-import { useSubagentPaneStore } from "../app/subagentPaneStore";
 
 import {
   agentArtifactPendingTargets,
@@ -48,9 +53,11 @@ type AgentArtifactTabStripProps = {
   focusedPage: AcpChatPage | null;
   previewSelected: boolean;
   previewOpen: boolean;
-  subagentOpen: boolean;
+  subagentTabs: readonly SubagentPaneTab[];
+  selectedSubagentKey: string | null;
   subagentSelected: boolean;
-  onSelectSubagent: () => void;
+  onSelectSubagentTab: (target: SubagentPaneTarget) => void;
+  onCloseSubagentTab: (target: SubagentPaneTarget) => void;
   record: AgentArtifactFollowRecord | null;
   availableTargets: readonly AgentArtifactTarget[];
   activateTab: (tabId: string) => Promise<void> | void;
@@ -67,9 +74,11 @@ export function AgentArtifactTabStrip({
   focusedPage,
   previewSelected,
   previewOpen,
-  subagentOpen,
+  subagentTabs,
+  selectedSubagentKey,
   subagentSelected,
-  onSelectSubagent,
+  onSelectSubagentTab,
+  onCloseSubagentTab,
   record,
   availableTargets,
   activateTab,
@@ -270,35 +279,40 @@ export function AgentArtifactTabStrip({
               </button>
             </div>
           ) : null}
-          {subagentOpen ? (
-            <div
-              className={`tab ${subagentSelected ? "tab--active" : ""}`}
-              role="presentation"
-              data-resource-kind="subagent"
-            >
-              <button
-                className="tab__activate"
-                type="button"
-                role="tab"
-                aria-selected={subagentSelected}
-                aria-label="Subagents"
-                onClick={onSelectSubagent}
+          {subagentTabs.map((tab) => {
+            const active = subagentSelected && selectedSubagentKey === tab.key;
+            return (
+              <div
+                key={tab.key}
+                className={`tab ${active ? "tab--active" : ""}`}
+                role="presentation"
+                data-resource-kind="subagent"
               >
-                <span className="tab__person" aria-hidden="true" />
-                <span className="tab__path" aria-hidden="true">
-                  <span className="tab__basename">Subagents</span>
-                </span>
-              </button>
-              <button
-                className="tab__close"
-                type="button"
-                aria-label="Close Subagents"
-                onClick={() => useSubagentPaneStore.getState().select(false)}
-              >
-                <X size={14} aria-hidden="true" />
-              </button>
-            </div>
-          ) : null}
+                <button
+                  className="tab__activate"
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-label={tab.label}
+                  title={tab.label}
+                  onClick={() => onSelectSubagentTab(tab)}
+                >
+                  <span className="tab__person" aria-hidden="true" />
+                  <span className="tab__path">
+                    <span className="tab__basename">{tab.label}</span>
+                  </span>
+                </button>
+                <button
+                  className="tab__close"
+                  type="button"
+                  aria-label={`Close ${tab.label}`}
+                  onClick={() => onCloseSubagentTab(tab)}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+            );
+          })}
           {views.map((view) => {
             const Icon = VIEW_ICON[view.kind];
             const selected = view.id === selectedViewId;

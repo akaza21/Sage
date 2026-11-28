@@ -20,7 +20,7 @@ afterEach(cleanup);
 
 describe("CollaborationItem", () => {
   it.each(["running", "completed"])(
-    "names a non-BMP %s child beside its shape glyph, never its initial",
+    "names a non-BMP %s child beside its neutral icon, never its initial",
     (state) => {
       const item = {
         kind: "collaboration",
@@ -36,9 +36,7 @@ describe("CollaborationItem", () => {
         },
       } as unknown as Extract<AcpItem, { kind: "collaboration" }>;
       const { container } = render(<CollaborationItem item={item} />);
-      expect(
-        container.querySelector(".acp-subagent-row__glyph"),
-      ).toBeEmptyDOMElement();
+      expect(container.querySelector(".acp-subagent-row__glyph")).toBeNull();
       expect(container.querySelector(".acp-subagent-row")).toHaveTextContent(
         "𐐀gent",
       );
@@ -107,7 +105,7 @@ describe("CollaborationItem", () => {
     if (item?.kind !== "collaboration") throw new Error("Rejected fixture");
     render(<CollaborationItem item={item} />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Open subagent Reviewer" }),
+      screen.getByRole("button", { name: "Open Subagent: Reviewer" }),
     );
     expect(useSubagentPaneStore.getState().open).toEqual({
       owner: {
@@ -137,7 +135,7 @@ describe("CollaborationItem", () => {
     render(<CollaborationItem item={item} />);
     expect(
       screen.getByRole("status", { name: "Subagent started working" }),
-    ).toHaveTextContent("Subagent started working");
+    ).toHaveTextContent("StartedSubagentWaiting for subagent");
     expect(screen.queryByText(/secret-thread-id/)).toBeNull();
   });
 
@@ -157,9 +155,9 @@ describe("CollaborationItem", () => {
         },
       } as unknown as Extract<AcpItem, { kind: "collaboration" }>;
       const { unmount } = render(<CollaborationItem item={item} />);
-      expect(screen.queryByText(/started working/)).toBeNull();
+      expect(screen.queryByText(/Started|started working/)).toBeNull();
       expect(screen.getByRole("status")).toHaveTextContent(
-        /failed to start|stopped/,
+        /Failed to start|Stopped/,
       );
       if (state === "errored" || state === "notFound")
         expect(screen.queryByRole("button")).toBeNull();
@@ -275,11 +273,14 @@ describe("CollaborationItem", () => {
     ).toBeNull();
     expect(
       screen.getByRole("status", { name: "A, B and C finished" }),
-    ).toHaveTextContent("A, B and C finished");
+    ).toBeVisible();
     expect(
-      screen.getAllByRole("button", { name: /^Open subagent [ABC]$/ }),
+      screen.getAllByRole("button", { name: /^Open Subagent: [ABC]$/ }),
     ).toHaveLength(3);
     expect(document.querySelectorAll(".acp-subagent-row__glyph")).toHaveLength(
+      0,
+    );
+    expect(document.querySelectorAll(".acp-subagent-row__check")).toHaveLength(
       3,
     );
     expect(screen.queryByText(/id-a/)).toBeNull();
@@ -305,11 +306,12 @@ describe("CollaborationItem", () => {
       },
     } as unknown as Extract<AcpItem, { kind: "collaboration" }>;
     render(<CollaborationItem item={item} />);
-    expect(screen.getByText("B finished")).toBeVisible();
-    expect(screen.queryByRole("button", { name: /B finished/ })).toBeNull();
+    expect(screen.getByRole("status", { name: "B finished" })).toBeVisible();
+    expect(screen.getByText("B")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /B/ })).toBeNull();
   });
 
-  it("colours grouped finish dots for the agents that actually completed", () => {
+  it("uses neutral check and spinner icons cleanly for settled children", () => {
     const item = {
       id: "group-colours",
       kind: "collaboration",
@@ -332,10 +334,12 @@ describe("CollaborationItem", () => {
     expect(
       screen.getByRole("status", { name: "B and C finished" }),
     ).toBeVisible();
-    const dots = document.querySelectorAll(".acp-subagent-row__glyph");
-    expect(dots).toHaveLength(2);
-    expect(dots[0]).toHaveClass("acp-subagent-row__glyph--0");
-    expect(dots[1]).toHaveClass("acp-subagent-row__glyph--1");
+    expect(document.querySelectorAll(".acp-subagent-row__glyph")).toHaveLength(
+      0,
+    );
+    expect(document.querySelectorAll(".acp-subagent-row__check")).toHaveLength(
+      2,
+    );
   });
 
   it("does not route conflicting singular child identities", () => {
@@ -355,10 +359,11 @@ describe("CollaborationItem", () => {
       },
     } as unknown as Extract<AcpItem, { kind: "collaboration" }>;
     render(<CollaborationItem item={item} />);
-    expect(screen.getByText("Reviewer started working")).toBeVisible();
     expect(
-      screen.queryByRole("button", { name: /Reviewer started working/ }),
-    ).toBeNull();
+      screen.getByRole("status", { name: "Reviewer started working" }),
+    ).toBeVisible();
+    expect(screen.getByText("Reviewer")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Reviewer/ })).toBeNull();
   });
 
   it("projects harness-owned collaboration without creating Sage controls", () => {
@@ -435,11 +440,11 @@ describe("CollaborationItem", () => {
       screen.getByRole("status", {
         name: "Count math and Count readme started working",
       }),
-    ).toHaveTextContent("Count math and Count readme started working");
+    ).toHaveTextContent("Waiting for subagent");
     const buttons = screen.getAllByRole("button");
     expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
-      "Open subagent Count math",
-      "Open subagent Count readme",
+      "Open Subagent: Count math",
+      "Open Subagent: Count readme",
     ]);
     expect(container.querySelector("details, summary")).toBeNull();
     expect(container.querySelector(".acp-live-shimmer")).toBeNull();
@@ -456,8 +461,10 @@ describe("CollaborationItem", () => {
         agentKey: "readme",
       },
       selected: true,
-      list: false,
     });
+    expect(useSubagentPaneStore.getState().tabs).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    expect(useSubagentPaneStore.getState().tabs).toHaveLength(2);
   });
 
   it("resolves a grouped event's key to that child's own spawn in the same session", () => {
@@ -552,14 +559,81 @@ describe("CollaborationItem", () => {
     expect(
       screen.getByRole("status", { name: "A, B and 3 more finished" }),
     ).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Open subagent B" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Subagent: B" }));
     expect(useSubagentPaneStore.getState().open?.agentKey).toBe("id-b");
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show 3 more subagents" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Open Subagent: E" }));
     expect(useSubagentPaneStore.getState()).toMatchObject({
+      open: { agentKey: "id-e" },
       selected: true,
-      list: true,
     });
+    expect(useSubagentPaneStore.getState().tabs).toHaveLength(2);
+  });
+
+  it("renders expandable Message from <name> disclosure when child result summary is available", () => {
+    const items = [
+      safeItem({
+        id: "spawn-1",
+        projectId: "project-1",
+        chatId: "chat-1",
+        sessionId: "session-1",
+        turnId: "turn-1",
+        runtimeEpoch: "1",
+        ordinal: 1,
+        origin: "primary",
+        activityId: null,
+        lifecycle: "completed",
+        revision: "1",
+        createdAt: 1,
+        updatedAt: 2,
+        terminalAt: 2,
+        kind: "collaboration",
+        toolState: null,
+        payload: {
+          activityId: "activity-1",
+          label: "spawnAgent",
+          summary: "",
+          receiverLabels: ["Code Summarizer"],
+          operation: "spawnAgent",
+          agentKeys: ["child-1"],
+          agentStates: [["child-1", "running"]],
+        },
+      }),
+      safeItem({
+        id: "done-1",
+        projectId: "project-1",
+        chatId: "chat-1",
+        sessionId: "session-1",
+        turnId: "turn-1",
+        runtimeEpoch: "1",
+        ordinal: 2,
+        origin: "primary",
+        activityId: null,
+        lifecycle: "completed",
+        revision: "2",
+        createdAt: 3,
+        updatedAt: 4,
+        terminalAt: 4,
+        kind: "collaboration",
+        toolState: null,
+        payload: {
+          activityId: "activity-1",
+          label: "Code Summarizer",
+          summary: "Root layout exposes two modes.",
+          receiverLabels: [],
+          operation: "completed",
+          agentKey: "child-1",
+          agentKeys: [],
+          agentStates: [],
+        },
+      }),
+    ] as unknown as Extract<AcpItem, { kind: "collaboration" }>[];
+    render(<CollaborationItem item={items[0]} items={items} />);
+    expect(screen.queryByText("Waiting for subagent")).toBeNull();
+    const summary = screen.getByText("Message from Code Summarizer");
+    expect(summary).toBeVisible();
+    const details = summary.closest("details")!;
+    expect(details.open).toBe(false);
+    fireEvent.click(summary);
+    expect(screen.getByText("Root layout exposes two modes.")).toBeVisible();
   });
 });

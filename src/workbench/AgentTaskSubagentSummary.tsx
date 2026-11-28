@@ -1,40 +1,42 @@
-import type { ReactNode } from "react";
 import { liveAgent, type RecentAgent } from "./agentArtifactTabPresentation";
 import { SubagentResourceRows } from "./SubagentResourceRows";
 
 export function AgentTaskSubagentSummary({
   recentAgents,
-  counts,
   onSelect,
 }: {
   recentAgents: readonly RecentAgent[];
-  counts: (agents: readonly RecentAgent[], glyphs: ReactNode) => ReactNode;
   onSelect: () => void;
 }) {
   const working = recentAgents.filter((agent) =>
     liveAgent(agent.status),
   ).length;
+  const done = recentAgents.filter((agent) => agent.status === "done").length;
   return (
     <section
       aria-label="Subagents"
       title="The latest 128 subagents found in the latest 256 items of the latest 128 turns"
     >
-      <strong role="heading" aria-level={3}>
+      <strong
+        className="agent-overview__heading"
+        role="heading"
+        aria-level={3}
+        aria-label="Subagents"
+      >
         Subagents
+        <span
+          className="agent-overview__badge"
+          aria-label={`Subagents count: ${recentAgents.length}`}
+        >
+          {recentAgents.length}
+        </span>
       </strong>
-      {counts(
-        recentAgents,
-        <span className="agent-task-header__agent-glyphs" aria-hidden="true">
-          {Array.from({ length: Math.min(working, 3) }, (_, index) => (
-            <span
-              className={`agent-task-header__agent-glyph agent-task-header__agent-glyph--${index}`}
-              key={index}
-            >
-              ✦
-            </span>
-          ))}
-        </span>,
-      )}
+      <span className="sr-only">
+        <span aria-label={`Recent subagents working: ${working}`}>
+          {working} working
+        </span>
+        <span aria-label={`Recent subagents done: ${done}`}>{done} done</span>
+      </span>
       <SubagentResourceRows agents={recentAgents} onSelect={onSelect} />
     </section>
   );

@@ -59,7 +59,7 @@ vi.mock("../services/acpDesktop", () => ({
   acpDesktop: { subscribePreviewProjectionChanges: previewBridge.subscribe },
 }));
 
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
@@ -85,6 +85,7 @@ import type {
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import type { PreviewProjectionChangedEvent } from "../domain/previewProjection";
 import { CollaborationItem } from "../features/chat/acp/CollaborationItem";
+import { AgentTaskSubagentSummary } from "./AgentTaskSubagentSummary";
 import {
   applyBrowseIntent,
   clearBrowseSession,
@@ -270,7 +271,7 @@ beforeEach(() => {
   previewBridge.subscribe.mockResolvedValue(vi.fn());
   previewBridge.available.mockReturnValue(true);
   useAgentArtifactFollowStore.getState().clear();
-  useSubagentPaneStore.setState({ open: null, selected: false, list: false });
+  useSubagentPaneStore.getState().clear();
   seedFocusedPage();
   pinAgentChatOwner(focusedOwner.chatId);
   setHarnessBrowseOwner(previewOwner, ["chat-focused", "chat-second"]);
@@ -319,7 +320,7 @@ afterEach(() => {
   clearAgentChatOwner();
   useAgentArtifactAdmissionStore.getState().clear();
   useAgentArtifactFollowStore.getState().clear();
-  useSubagentPaneStore.setState({ open: null, selected: false, list: false });
+  useSubagentPaneStore.getState().clear();
   useAgentPaneViews.setState({ views: [], selected: null, opened: 0 });
   vi.unstubAllGlobals();
   useWorkbenchStore.setState(initialState, true);
@@ -516,13 +517,14 @@ describe("Agent artifact file chips", () => {
         owner: focusedOwner,
         itemId: child.id,
         agentKey: "child-a",
+        label: "Reviewer",
       });
     });
     expect(onExpandedChange).toHaveBeenCalledWith(true);
     view.rerender(
       <AgentArtifactPane expanded onExpandedChange={onExpandedChange} />,
     );
-    expect(screen.getByRole("tab", { name: "Subagents" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "Reviewer" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -629,53 +631,150 @@ describe("Agent artifact file chips", () => {
     render(<AgentArtifactPane />);
     expect(screen.queryByRole("tab", { name: "Subagents" })).toBeNull();
   });
-  it("keeps Subagents available beside resources before a child row is opened", async () => {
+  it("opens multiple subagents as independent named tabs beside resources and supports Full View", async () => {
     const base = pageWithEdit();
-    const child = {
-      ...base.turns[0].items[0],
-      id: "spawn-child",
-      kind: "collaboration",
-      payload: {
-        activityId: null,
-        label: "spawnAgent",
-        summary: "",
-        receiverLabels: ["Reviewer"],
-        operation: "spawnAgent",
-        agentKeys: ["child-a"],
-        agentStates: [["child-a", "running"]],
-      },
-    } as unknown as AcpItem;
+    const spawnChild = (id: string, key: string, name: string) =>
+      ({
+        ...base.turns[0].items[0],
+        id,
+        kind: "collaboration",
+        payload: {
+          activityId: null,
+          label: "spawnAgent",
+          summary: "",
+          receiverLabels: [name],
+          operation: "spawnAgent",
+          agentKeys: [key],
+          agentStates: [[key, "running"]],
+        },
+      }) as unknown as AcpItem;
+    const reviewer = spawnChild("spawn-reviewer", "child-a", "Reviewer");
+    const builder = spawnChild("spawn-builder", "child-b", "Builder");
     const store = acpProjectionStoreFor("chat-focused");
     const scope = store.getState().scope;
     if (!scope) throw new Error("Missing focused scope");
     expect(
       store.getState().applyAuthoritativePage(scope, {
         ...base,
-        turns: [{ ...base.turns[0], items: [base.turns[0].items[0], child] }],
+        turns: [
+          {
+            ...base.turns[0],
+            items: [base.turns[0].items[0], reviewer, builder],
+          },
+        ],
       } as AcpChatPage),
     ).toBe("accepted");
     admit("file:app");
     render(<AgentArtifactPane />);
-    const tab = screen.getByRole("tab", { name: "Subagents" });
-    expect(tab).toHaveAttribute("aria-selected", "false");
-    // Codex s4/f0244: a person outline, not sparkles, marks the tab.
-    expect(tab.querySelector(".tab__person")).not.toBeNull();
-    expect(tab.querySelector(".lucide-sparkles")).toBeNull();
-    fireEvent.click(tab);
-    expect(tab).toHaveAttribute("aria-selected", "true");
-    const active = await screen.findByRole("region", {
-      name: "Active subagents",
+    // Never manufactures a generic "Subagents" list tab before explicit click.
+    expect(screen.queryByRole("tab", { name: "Subagents" })).toBeNull();
+
+    act(() => {
+      useSubagentPaneStore.getState().show({
+        owner: focusedOwner,
+        itemId: "spawn-reviewer",
+        agentKey: "child-a",
+        label: "Reviewer",
+      });
+      useSubagentPaneStore.getState().show({
+        owner: focusedOwner,
+        itemId: "spawn-builder",
+        agentKey: "child-b",
+        label: "Builder",
+      });
     });
-    expect(active).toHaveTextContent("Active · 1");
-    fireEvent.click(
-      screen.getByRole("button", { name: "Open subagent Reviewer" }),
+
+    const reviewerTab = screen.getByRole("tab", { name: "Reviewer" });
+    const builderTab = screen.getByRole("tab", { name: "Builder" });
+    expect(reviewerTab.querySelector(".tab__person")).not.toBeNull();
+    expect(builderTab).toHaveAttribute("aria-selected", "true");
+    expect(reviewerTab).toHaveAttribute("aria-selected", "false");
+    expect(
+      await screen.findByRole("heading", { name: "Builder" }),
+    ).toBeVisible();
+
+    const fullView = screen.getByRole("button", { name: "Full View" });
+    fireEvent.click(fullView);
+    expect(screen.getByLabelText("Agent artifacts")).toHaveClass(
+      "agent-artifact-pane--maximized",
     );
     expect(
-      await screen.findByRole("heading", { name: "Reviewer" }),
-    ).toBeVisible();
+      screen.getByRole("button", { name: "Exit Full View" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
     fireEvent.click(screen.getByRole("tab", { name: /File src\/app.ts/ }));
-    expect(tab).toHaveAttribute("aria-selected", "false");
-    expect(tab).toBeVisible();
+    expect(builderTab).toHaveAttribute("aria-selected", "false");
+    expect(reviewerTab).toBeVisible();
+
+    // Closing one subagent tab removes only that tab.
+    fireEvent.click(screen.getByRole("button", { name: "Close Reviewer" }));
+    expect(screen.queryByRole("tab", { name: "Reviewer" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Builder" })).toBeVisible();
+  });
+
+  it("clicks a subagent row in Overview/Launcher to expand collapsed right pane and open its named tab", async () => {
+    const base = pageWithEdit();
+    const reviewer = {
+      ...base.turns[0].items[0],
+      id: "spawn-reviewer",
+      kind: "collaboration",
+      payload: {
+        activityId: null,
+        label: "spawnAgent",
+        summary: "",
+        receiverLabels: ["Code Summarizer"],
+        operation: "spawnAgent",
+        agentKeys: ["child-a"],
+        agentStates: [["child-a", "completed"]],
+      },
+    } as unknown as AcpItem;
+    const store = acpProjectionStoreFor("chat-focused");
+    const scope = store.getState().scope;
+    if (!scope) throw new Error("Missing focused scope");
+    store.getState().applyAuthoritativePage(scope, {
+      ...base,
+      turns: [{ ...base.turns[0], items: [reviewer] }],
+    } as AcpChatPage);
+    const onSelect = vi.fn();
+    function Harness() {
+      const [expanded, setExpanded] = useState(false);
+      return (
+        <>
+          <AgentTaskSubagentSummary
+            recentAgents={[
+              {
+                id: "child-a",
+                agentKey: "child-a",
+                label: "Code Summarizer",
+                status: "done",
+                target: {
+                  owner: focusedOwner,
+                  itemId: "spawn-reviewer",
+                  agentKey: "child-a",
+                },
+              },
+            ]}
+            onSelect={onSelect}
+          />
+          <AgentArtifactPane
+            expanded={expanded}
+            onExpandedChange={setExpanded}
+          />
+        </>
+      );
+    }
+    render(<Harness />);
+    expect(screen.queryByRole("tab", { name: "Code Summarizer" })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open subagent Code Summarizer" }),
+    );
+    expect(onSelect).toHaveBeenCalledOnce();
+    expect(
+      await screen.findByRole("tab", { name: "Code Summarizer" }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      await screen.findByRole("heading", { name: "Code Summarizer" }),
+    ).toBeVisible();
   });
   it("navigates from Changes to a child selected by its transcript name", async () => {
     const base = pageWithEdit();
@@ -711,7 +810,7 @@ describe("Agent artifact file chips", () => {
       await screen.findByRole("region", { name: "Chat changes" }),
     ).toBeVisible();
     fireEvent.click(
-      screen.getByRole("button", { name: "Open subagent Reviewer" }),
+      screen.getByRole("button", { name: "Open Subagent: Reviewer" }),
     );
     expect(screen.queryByRole("region", { name: "Chat changes" })).toBeNull();
     expect(
@@ -776,7 +875,7 @@ describe("Agent artifact file chips", () => {
       agentKey: "hidden-child",
     });
     render(<AgentArtifactPane />);
-    expect(screen.getByRole("tab", { name: "Subagents" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "Historian" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -784,7 +883,7 @@ describe("Agent artifact file chips", () => {
       await screen.findByRole("heading", { name: "Historian" }),
     ).toBeVisible();
     act(() => useWorkbenchStore.setState({ projectTransitioning: true }));
-    expect(screen.queryByRole("tab", { name: "Subagents" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Historian" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Historian" })).toBeNull();
   });
   it("starts empty with a collapsed header resource affordance", async () => {

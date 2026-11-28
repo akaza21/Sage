@@ -70,8 +70,9 @@ describe("Subagent activity rows", () => {
       screen.getByRole("status", {
         name: "Builder started working; Reviewer finished",
       }),
-    ).toHaveTextContent("Builder and Reviewer started working");
+    ).toBeVisible();
     expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getByText("Waiting for subagent")).toBeVisible();
   });
   it("refreshes an already-rendered unnamed group when later lifecycle observations emit names", () => {
     const spawn = [child("a", ""), child("b", "")];
@@ -133,7 +134,8 @@ describe("Subagent activity rows", () => {
     const view = activities(live);
     expect(
       row("Count readme started working; Count math finished"),
-    ).toHaveTextContent("Count math and Count readme started working");
+    ).toBeVisible();
+    expect(screen.getByText("Waiting for subagent")).toBeVisible();
     expect(screen.getAllByRole("status")).toHaveLength(1);
     expect(
       document.querySelector(".acp-subagent-row")?.getAttribute("data-state"),
@@ -146,6 +148,7 @@ describe("Subagent activity rows", () => {
       />,
     );
     expect(row("Count math and Count readme finished")).toBeVisible();
+    expect(screen.queryByText("Waiting for subagent")).toBeNull();
     expect(screen.getAllByRole("status")).toHaveLength(1);
   });
 
@@ -169,7 +172,7 @@ describe("Subagent activity rows", () => {
     expect(screen.getAllByRole("status")).toHaveLength(1);
     expect(queryRow("2 subagents finished")).toBeNull();
     fireEvent.click(
-      screen.getByRole("button", { name: "Open subagent Reviewer" }),
+      screen.getByRole("button", { name: "Open Subagent: Reviewer" }),
     );
     expect(useSubagentPaneStore.getState().open).toEqual({
       owner: { projectId: "project", chatId: "chat", sessionId: "session" },
@@ -179,7 +182,7 @@ describe("Subagent activity rows", () => {
   });
 
   it("does not rebuild 300 unchanged members on streaming ticks but updates revised membership", () => {
-    const summary = vi.spyOn(subagentActivity, "subagentSegments");
+    const summarySpy = vi.spyOn(subagentActivity, "subagentSummary");
     const members = Array.from({ length: 300 }, (_, index) =>
       child(`child-${index}`, `Reviewer ${index}`),
     );
@@ -200,12 +203,12 @@ describe("Subagent activity rows", () => {
       />
     );
     const view = render(content(members, "First tick"));
-    expect(summary).toHaveBeenCalledOnce();
-    summary.mockClear();
+    expect(summarySpy).toHaveBeenCalledOnce();
+    summarySpy.mockClear();
     const unchanged = structuredClone(members);
     view.rerender(content(unchanged, "Next tick"));
     expect(screen.getByText("Next tick")).toBeVisible();
-    expect(summary).not.toHaveBeenCalled();
+    expect(summarySpy).not.toHaveBeenCalled();
 
     const revised = structuredClone(unchanged);
     revised[1].revision = "2" as Collaboration["revision"];
@@ -214,8 +217,8 @@ describe("Subagent activity rows", () => {
     expect(
       row("Reviewer 0, Builder and 298 more started working"),
     ).toBeVisible();
-    expect(summary).toHaveBeenCalledOnce();
-    summary.mockClear();
+    expect(summarySpy).toHaveBeenCalledOnce();
+    summarySpy.mockClear();
 
     revised[1] = {
       ...child("replacement", "Replacement"),
@@ -225,14 +228,14 @@ describe("Subagent activity rows", () => {
     expect(
       row("Reviewer 0, Replacement and 298 more started working"),
     ).toBeVisible();
-    expect(summary).toHaveBeenCalledOnce();
-    summary.mockClear();
+    expect(summarySpy).toHaveBeenCalledOnce();
+    summarySpy.mockClear();
 
     view.rerender(content(revised.slice(0, -1), "Next tick"));
     expect(
       row("Reviewer 0, Replacement and 297 more started working"),
     ).toBeVisible();
-    expect(summary).toHaveBeenCalledOnce();
+    expect(summarySpy).toHaveBeenCalledOnce();
   });
 
   it("keeps both adjacent verified children individually openable from their group", () => {
@@ -240,16 +243,14 @@ describe("Subagent activity rows", () => {
       child("a", "Reviewer"),
       child("b", "Builder"),
     ]);
-    expect(row("Reviewer and Builder started working")).toHaveTextContent(
-      "Reviewer and Builder started working",
-    );
+    expect(row("Reviewer and Builder started working")).toBeVisible();
     expect(container.querySelector("details, summary")).toBeNull();
     for (const [name, key] of [
       ["Reviewer", "a"],
       ["Builder", "b"],
     ]) {
       const button = screen.getByRole("button", {
-        name: `Open subagent ${name}`,
+        name: `Open Subagent: ${name}`,
       });
       expect(button).toHaveTextContent(name);
       button.focus();
@@ -290,7 +291,7 @@ describe("Subagent activity rows", () => {
     activities(items);
     expect(row("Reviewer, Builder and Tester finished")).toBeVisible();
     expect(
-      screen.getAllByRole("button", { name: /^Open subagent / }),
+      screen.getAllByRole("button", { name: /^Open Subagent: / }),
     ).toHaveLength(3);
     for (const [name, key] of [
       ["Reviewer", "a"],
@@ -298,7 +299,7 @@ describe("Subagent activity rows", () => {
       ["Tester", "c"],
     ]) {
       fireEvent.click(
-        screen.getByRole("button", { name: `Open subagent ${name}` }),
+        screen.getByRole("button", { name: `Open Subagent: ${name}` }),
       );
       expect(useSubagentPaneStore.getState().open).toEqual({
         owner: { projectId: "project", chatId: "chat", sessionId: "session" },
@@ -316,7 +317,7 @@ describe("Subagent activity rows", () => {
     expect(screen.queryByRole("button", { name: /Builder/ })).toBeNull();
     expect(screen.getAllByRole("button")).toHaveLength(1);
     fireEvent.click(
-      screen.getByRole("button", { name: "Open subagent Reviewer" }),
+      screen.getByRole("button", { name: "Open Subagent: Reviewer" }),
     );
     expect(useSubagentPaneStore.getState().open).toEqual({
       owner: { projectId: "project", chatId: "chat", sessionId: "session" },
@@ -326,7 +327,7 @@ describe("Subagent activity rows", () => {
     expect(screen.queryByText(/mismatched-key/)).toBeNull();
   });
 
-  it("names two leading children and sends the rest to the Subagents list", () => {
+  it("bounds 300 inline rows cleanly while keeping leading names individually openable", () => {
     activities(
       Array.from({ length: 300 }, (_, index) =>
         child(`id-${index}`, `Reviewer ${index}`),
@@ -340,28 +341,26 @@ describe("Subagent activity rows", () => {
         .getAllByRole("button")
         .map((button) => button.getAttribute("aria-label")),
     ).toEqual([
-      "Open subagent Reviewer 0",
-      "Open subagent Reviewer 1",
-      "Show 298 more subagents",
+      "Open Subagent: Reviewer 0",
+      "Open Subagent: Reviewer 1",
+      "Open Subagent: Reviewer 2",
+      "Open Subagent: Reviewer 3",
+      "Open Subagent: Reviewer 4",
+      "Open Subagent: Reviewer 5",
+      "Open Subagent: Reviewer 6",
+      "Open Subagent: Reviewer 7",
+      "Open Subagent: 292 more",
     ]);
     fireEvent.click(
-      screen.getByRole("button", { name: "Open subagent Reviewer 1" }),
+      screen.getByRole("button", { name: "Open Subagent: Reviewer 1" }),
     );
     expect(useSubagentPaneStore.getState()).toMatchObject({
       open: { itemId: "id-1", agentKey: "id-1" },
-      list: false,
-    });
-    fireEvent.click(
-      screen.getByRole("button", { name: "Show 298 more subagents" }),
-    );
-    expect(useSubagentPaneStore.getState()).toMatchObject({
-      open: { agentKey: "id-0" },
       selected: true,
-      list: true,
     });
     expect(screen.getAllByRole("status")).toHaveLength(1);
     expect(document.querySelectorAll(".acp-subagent-row__glyph")).toHaveLength(
-      3,
+      0,
     );
   });
 
@@ -378,9 +377,7 @@ describe("Subagent activity rows", () => {
       id: "verified-event" as Collaboration["id"],
     };
     activities([ambiguous, verified]);
-    expect(row("2 subagents started working")).toHaveTextContent(
-      "2 subagents started working",
-    );
+    expect(row("2 subagents started working")).toBeVisible();
     expect(screen.queryByRole("button")).toBeNull();
   });
 
@@ -398,7 +395,7 @@ describe("Subagent activity rows", () => {
     activities([spawn, started]);
     expect(screen.getAllByRole("status")).toHaveLength(1);
     fireEvent.click(
-      screen.getByRole("button", { name: "Open subagent Reviewer" }),
+      screen.getByRole("button", { name: "Open Subagent: Reviewer" }),
     );
     expect(useSubagentPaneStore.getState().open).toEqual({
       owner: { projectId: "project", chatId: "chat", sessionId: "session" },
@@ -406,16 +403,17 @@ describe("Subagent activity rows", () => {
       agentKey: "a",
     });
   });
-  it("draws each child as its coloured shape, never a letter (s4/f0485)", () => {
+  it("renders neutral check icons beside each settled child, never coloured glyphs", () => {
     activities([
       child("math", "Count math", "completed"),
       child("readme", "Count readme", "completed"),
     ]);
-    const glyphs = [
-      ...document.querySelectorAll(".acp-subagent-row__glyph"),
-    ] as HTMLElement[];
-    expect(glyphs).toHaveLength(2);
-    for (const glyph of glyphs) expect(glyph).toBeEmptyDOMElement();
+    expect(document.querySelectorAll(".acp-subagent-row__glyph")).toHaveLength(
+      0,
+    );
+    expect(document.querySelectorAll(".acp-subagent-row__check")).toHaveLength(
+      2,
+    );
   });
 
   it("renders no subagent row for an empty activity list", () => {
@@ -433,7 +431,7 @@ describe("Subagent activity rows", () => {
     ];
     render(<CollaborationItem item={item} />);
     expect(row("A finished")).toBeVisible();
-    expect(document.querySelectorAll(".acp-subagent-row__glyph")).toHaveLength(
+    expect(document.querySelectorAll(".acp-subagent-row__check")).toHaveLength(
       1,
     );
     expect(screen.queryByText(/foreign|3 subagents/)).toBeNull();
@@ -449,17 +447,18 @@ describe("Subagent activity rows", () => {
       row("Reviewer 0, Reviewer 1 and 298 more started working"),
     ).toBeVisible();
     expect(screen.getAllByRole("status")).toHaveLength(1);
-    expect(document.querySelectorAll(".acp-subagent-row__glyph")).toHaveLength(
-      3,
-    );
+    expect(
+      document.querySelectorAll(".acp-subagent-row__spinner"),
+    ).toHaveLength(9);
   });
   it("shows named stopped and failed children without claiming a later failure was a failed spawn", () => {
     const failed = child("a", "Reviewer", "errored");
     failed.payload.operation = "wait";
     activities([failed, child("b", "Builder", "interrupted")]);
-    expect(row("Reviewer failed")).toBeVisible();
-    expect(row("Builder stopped")).toBeVisible();
-    expect(screen.queryByText(/failed to start/)).toBeNull();
+    expect(row("Reviewer failed; Builder stopped")).toBeVisible();
+    expect(screen.getByText("Failed")).toBeVisible();
+    expect(screen.getByText("Stopped")).toBeVisible();
+    expect(screen.queryByText(/Failed to start/)).toBeNull();
     expect(screen.queryByRole("button", { name: /Reviewer/ })).toBeNull();
   });
 
@@ -472,9 +471,7 @@ describe("Subagent activity rows", () => {
       ["b", "completed"],
     ];
     const { container } = render(<CollaborationItem item={item} />);
-    expect(row("A started working; B finished")).toHaveTextContent(
-      "A and B started working",
-    );
+    expect(row("A started working; B finished")).toBeVisible();
     expect(container.querySelector(".acp-live-shimmer")).toBeNull();
     expect(
       container.querySelector('[data-state="started working"]'),
@@ -489,15 +486,13 @@ describe("Subagent activity rows", () => {
       ["b", "completed"],
     ];
     render(<CollaborationItem item={item} />);
-    expect(row("A started working; B finished")).toHaveTextContent(
-      "A and B started working",
-    );
+    expect(row("A started working; B finished")).toBeVisible();
     expect(screen.getAllByRole("status")).toHaveLength(1);
     expect(
       screen
         .getAllByRole("button")
         .map((button) => button.getAttribute("aria-label")),
-    ).toEqual(["Open subagent A", "Open subagent B"]);
+    ).toEqual(["Open Subagent: A", "Open Subagent: B"]);
   });
 
   it("merges a run's starts and completions into one row but never across prose", () => {
@@ -509,12 +504,10 @@ describe("Subagent activity rows", () => {
       { ...child("prose", ""), kind: "text" } as unknown as AcpItem,
       child("e", "E", "completed"),
     ]);
-    expect(row("A and B started working; C and D finished")).toHaveTextContent(
-      "A, B and 2 more started working",
-    );
+    expect(row("A and B started working; C and D finished")).toBeVisible();
     expect(row("E finished")).toBeVisible();
     expect(screen.getAllByRole("status")).toHaveLength(2);
-    expect(screen.getAllByRole("button")).toHaveLength(4);
+    expect(screen.getAllByRole("button")).toHaveLength(5);
   });
 
   it("retains known names beside unnamed children without exposing identity keys", () => {
@@ -541,9 +534,9 @@ describe("Subagent activity rows", () => {
     );
     expect(row("300 subagents started working")).toBeVisible();
     expect(row("Subagent started working")).toBeVisible();
-    expect(document.querySelectorAll(".acp-subagent-row__glyph")).toHaveLength(
-      4,
-    );
+    expect(
+      document.querySelectorAll(".acp-subagent-row__spinner"),
+    ).toHaveLength(2);
   });
 
   it("keeps session and Chat owners out of each other's adjacent groups", () => {
