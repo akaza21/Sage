@@ -188,6 +188,7 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
                         runtime_epoch: intent.runtime_epoch,
                         request_id: intent.request_id.clone(),
                         state,
+                        kept_answers: None,
                         now_millis,
                     }),
                     self.next_deadline(),

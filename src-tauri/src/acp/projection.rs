@@ -2,9 +2,11 @@ use serde::Serialize;
 
 mod browser_operation;
 mod item_roles;
+mod permission_source;
 mod session_activity;
 pub use browser_operation::BrowserOperationProjection;
 pub use item_roles::{ItemOrigin, TextRole};
+pub use permission_source::PermissionRequestSource;
 pub use session_activity::TurnSessionActivityProjection;
 
 use sage_acp_protocol::{
@@ -20,25 +22,6 @@ use sage_acp_protocol::{
     },
 };
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum PermissionRequestSource {
-    Harness,
-    Browser,
-    /// A developer-mode card (ADR-0009b).
-    BrowserDeveloper,
-}
-
-impl PermissionRequestSource {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Browser => "Browser permission",
-            Self::BrowserDeveloper => "Browser developer mode",
-            Self::Harness => "Permission request",
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -239,8 +222,11 @@ pub enum ItemContent {
         category: ToolCategory,
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<SafeText<2048>>,
+        /// The non-secret answers the user sent, kept with the request.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        answers: Option<sage_acp_protocol::intent::user_input::UserInputAnswers>,
         /// The harness's questions, when it asks the user rather than for
-        /// approval. Answers are never projected.
+        /// approval.
         #[serde(skip_serializing_if = "Option::is_none")]
         user_input: Option<Box<sage_acp_protocol::intent::user_input::UserInputRequest>>,
     },

@@ -77,9 +77,10 @@ pub(crate) struct ClaudeRuntime {
     stores_children: bool,
     /// The SDK bridge answers `/status` and `/mcp`, so they open panels.
     opens_panels: bool,
-    /// The SDK bridge sends a refusal's written reason as Claude Code's
-    /// deny message; ACP's reject outcome has no text.
-    refusal_reason: bool,
+    /// The SDK bridge carries Claude Code's own control protocol: it sends a
+    /// refusal's written reason as the deny message (ACP's reject outcome
+    /// has no text) and takes a model pick between turns (`set_model`).
+    sdk_bridge: bool,
     command_version: Option<crate::acp::bindings::release_version::ReleaseVersion>,
     /// The permission mode Sage last put the session in, which a turn
     /// Claude Code starts on its own runs in.
@@ -153,7 +154,7 @@ impl ClaudeRuntime {
         Self {
             stores_children: true,
             opens_panels: true,
-            refusal_reason: true,
+            sdk_bridge: true,
             command_version: crate::acp::bindings::release_version::ReleaseVersion::parse(
                 harness_version,
             ),
@@ -201,7 +202,7 @@ impl ClaudeRuntime {
             forks: Vec::new(),
             stores_children: false,
             opens_panels: false,
-            refusal_reason: false,
+            sdk_bridge: false,
             command_version: None,
             selected_mode: None,
         }

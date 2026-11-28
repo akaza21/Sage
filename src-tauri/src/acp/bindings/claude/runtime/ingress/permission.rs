@@ -66,7 +66,7 @@ impl ClaudeRuntime {
                     ..
                 } = &mut payload
                 {
-                    *accepts_deny_reason = self.refusal_reason;
+                    *accepts_deny_reason = self.sdk_bridge;
                     *offered_option_kinds = offered_kinds(
                         offered_option_kinds.take(),
                         allow_once_option_id.is_some(),
