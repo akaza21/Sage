@@ -61,7 +61,12 @@ export function ToolActivityRollup({
       }}
     >
       <summary
-        aria-label={[label, progress, outcome ?? toolStateLabels[state], duration]
+        aria-label={[
+          label,
+          progress,
+          outcome ?? toolStateLabels[state],
+          duration,
+        ]
           .filter(Boolean)
           .join(", ")}
       >

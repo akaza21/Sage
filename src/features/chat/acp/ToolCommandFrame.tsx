@@ -36,11 +36,7 @@ export function ToolCommandFrame({
         </pre>
       ) : null}
       {outcome ? (
-        <p
-          className="acp-tool-command__outcome"
-          role="status"
-          aria-live="off"
-        >
+        <p className="acp-tool-command__outcome" role="status" aria-live="off">
           {outcome}
         </p>
       ) : null}

@@ -146,8 +146,10 @@ export function toolItemLabel(
 }
 
 /** A refused or stopped command names its outcome instead of "Ran". */
-const settledVerbs: Partial<Record<ToolProjectionItem["toolState"], string>> =
-  { declined: "Rejected", cancelled: "Cancelled" };
+const settledVerbs: Partial<Record<ToolProjectionItem["toolState"], string>> = {
+  declined: "Rejected",
+  cancelled: "Cancelled",
+};
 
 /**
  * The quiet grey suffix after a one-call row's label: a non-zero exit code,
@@ -160,7 +162,8 @@ export function toolRollupOutcome(
   const { toolState, payload } = items[0]!;
   const presentation = payload.presentation;
   if (presentation.kind === "execute") {
-    if (presentation.exitCode) return `Exited with code ${presentation.exitCode}`;
+    if (presentation.exitCode)
+      return `Exited with code ${presentation.exitCode}`;
     return toolState === "failed" ? "Failed" : null;
   }
   return toolState === "failed"

@@ -24,10 +24,10 @@
 
 /* Refused, stopped and failed work stays quiet grey, never red. */
 .acp-activity-card:is(
-    [data-activity-state="declined"],
-    [data-activity-state="cancelled"],
-    [data-activity-state="failed"]
-  ) {
+  [data-activity-state="declined"],
+  [data-activity-state="cancelled"],
+  [data-activity-state="failed"]
+) {
   border-left-color: var(--color-hairline);
 }
 
