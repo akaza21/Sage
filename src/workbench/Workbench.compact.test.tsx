@@ -26,6 +26,7 @@ import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
 import { settleLazyModules } from "../test/settleLazyModules";
 import { useSideChatState } from "./sideChatState";
 import { useAgentChangesState } from "./agentChangesState";
+import { useAgentPanelView } from "./agentPanelView";
 import { findWarning } from "../test/notice";
 
 vi.mock("../features/chat/ChatSurface", () => ({
@@ -123,6 +124,7 @@ beforeEach(() => writeWorkbenchLayout({ windowMode: "editor" }));
 afterEach(() => {
   cleanup();
   useSideChatState.setState({ sides: [], pairedId: null });
+  useAgentPanelView.setState({ view: "home" });
   useAgentSettingsState.getState().close();
   localStorage.clear();
   vi.unstubAllGlobals();
@@ -227,7 +229,7 @@ describe("compact Workbench project tools", () => {
     expect(trigger.closest(".agent-chat-center__header")).not.toBeNull();
     expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
     const body = container.querySelector(".workbench__body") as HTMLElement;
-    expect(body.style.gridTemplateColumns).toBe("46px minmax(0, 1fr)");
+    expect(body.style.gridTemplateColumns).toBe("48px minmax(0, 1fr)");
     fireEvent.click(
       screen.getByRole("button", {
         name: "Show files and preview · Waiting",
@@ -239,9 +241,9 @@ describe("compact Workbench project tools", () => {
     expect(container.querySelector(".project-sidebar")).not.toHaveAttribute(
       "inert",
     );
-    expect(body.style.gridTemplateColumns).toBe("46px minmax(0, 1fr)");
+    expect(body.style.gridTemplateColumns).toBe("48px minmax(0, 1fr)");
     expect(body.style.getPropertyValue("--agent-artifact-overlay-width")).toBe(
-      "634px",
+      "632px",
     );
     expect(container.querySelector(".center-region")).toHaveAttribute("inert");
 
@@ -254,7 +256,7 @@ describe("compact Workbench project tools", () => {
     expect(container.querySelector(".center-region")).not.toHaveAttribute(
       "inert",
     );
-    expect(body.style.gridTemplateColumns).toBe("46px minmax(0, 1fr)");
+    expect(body.style.gridTemplateColumns).toBe("48px minmax(0, 1fr)");
   });
 
   it("folds navigation to its icon rail so Files sit beside Chat at 800px", async () => {
@@ -264,12 +266,12 @@ describe("compact Workbench project tools", () => {
     const { container } = render(<Workbench />);
     await selectWindowMode("Agent");
     const body = container.querySelector(".workbench__body") as HTMLElement;
-    expect(body.style.gridTemplateColumns).toBe("302px 8px minmax(0, 1fr)");
+    expect(body.style.gridTemplateColumns).toBe("304px 8px minmax(0, 1fr)");
     fireEvent.click(
       screen.getByRole("button", { name: "Show files and preview · Waiting" }),
     );
     expect(body.style.gridTemplateColumns).toBe(
-      "46px minmax(0, 1fr) 8px 360px",
+      "48px minmax(0, 1fr) 8px 360px",
     );
     expect(container.querySelector(".center-region")).not.toHaveAttribute(
       "inert",
@@ -280,7 +282,7 @@ describe("compact Workbench project tools", () => {
         name: "Collapse files, changes, and preview",
       }),
     );
-    expect(body.style.gridTemplateColumns).toBe("302px 8px minmax(0, 1fr)");
+    expect(body.style.gridTemplateColumns).toBe("304px 8px minmax(0, 1fr)");
   });
 
   it("makes resources fully modal below the chat-column floor and dismisses outside", async () => {
@@ -307,7 +309,7 @@ describe("compact Workbench project tools", () => {
     const pane = screen.getByRole("dialog", { name: "Agent artifacts" });
     expect(pane).toHaveAttribute("aria-modal", "true");
     expect(container.querySelector(".title-bar")).toHaveAttribute("inert");
-    expect(container.querySelector(".status-bar")).toHaveAttribute("inert");
+    expect(container.querySelector(".status-bar")).toBeNull();
     expect(container.querySelector(".project-sidebar")).toHaveAttribute(
       "inert",
     );
@@ -531,7 +533,7 @@ describe("compact Workbench project tools", () => {
     expect(
       (container.querySelector(".workbench__body") as HTMLElement).style
         .gridTemplateColumns,
-    ).toBe("46px minmax(0, 1fr)");
+    ).toBe("48px minmax(0, 1fr)");
     expect(
       screen.queryByRole("dialog", { name: "Projects and chats" }),
     ).toBeNull();
@@ -1172,10 +1174,10 @@ describe("compact Workbench project tools", () => {
     const agentRail = screen.getByRole("separator", {
       name: "Resize project and chat rail",
     });
-    expect(agentRail).toHaveAttribute("aria-valuemin", "302");
-    expect(agentRail).toHaveAttribute("aria-valuemax", "502");
+    expect(agentRail).toHaveAttribute("aria-valuemin", "304");
+    expect(agentRail).toHaveAttribute("aria-valuemax", "504");
     fireEvent.keyDown(agentRail, { key: "Home" });
-    expect(agentRail).toHaveAttribute("aria-valuenow", "302");
+    expect(agentRail).toHaveAttribute("aria-valuenow", "304");
     fireEvent.click(
       screen.getByRole("button", {
         name: "Show files and preview · Waiting",
@@ -1208,7 +1210,7 @@ describe("compact Workbench project tools", () => {
     const artifact = screen.getByRole("separator", {
       name: "Resize files and preview",
     });
-    expect(rail).toHaveAttribute("aria-valuenow", "302");
+    expect(rail).toHaveAttribute("aria-valuenow", "304");
     expect(artifact).toHaveAttribute("aria-valuenow", "576");
 
     Object.defineProperty(window, "innerWidth", {
@@ -1216,7 +1218,7 @@ describe("compact Workbench project tools", () => {
       value: 1380,
     });
     fireEvent(window, new Event("resize"));
-    expect(rail).toHaveAttribute("aria-valuenow", "302");
+    expect(rail).toHaveAttribute("aria-valuenow", "304");
     expect(artifact).toHaveAttribute("aria-valuenow", "621");
 
     fireEvent.keyDown(rail, { key: "ArrowRight" });
@@ -1225,7 +1227,7 @@ describe("compact Workbench project tools", () => {
       value: 1672,
     });
     fireEvent(window, new Event("resize"));
-    expect(rail).toHaveAttribute("aria-valuenow", "310");
+    expect(rail).toHaveAttribute("aria-valuenow", "312");
     expect(artifact).toHaveAttribute("aria-valuenow", "752");
 
     Object.defineProperty(window, "innerWidth", {
@@ -1255,7 +1257,7 @@ describe("compact Workbench project tools", () => {
     });
     expect(artifact).toHaveAttribute("aria-valuenow", "752");
     fireEvent.keyDown(artifact, { key: "End" });
-    expect(artifact).toHaveAttribute("aria-valuenow", "994");
+    expect(artifact).toHaveAttribute("aria-valuenow", "992");
     screen
       .getByRole("button", { name: "Collapse files, changes, and preview" })
       .focus();
@@ -1275,7 +1277,7 @@ describe("compact Workbench project tools", () => {
     fireEvent(window, new Event("resize"));
     expect(
       screen.getByRole("separator", { name: "Resize files and preview" }),
-    ).toHaveAttribute("aria-valuenow", "994");
+    ).toHaveAttribute("aria-valuenow", "992");
 
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
@@ -1339,7 +1341,7 @@ describe("compact Workbench project tools", () => {
     await selectWindowMode("Agent");
     expect(
       screen.getByRole("separator", { name: "Resize project and chat rail" }),
-    ).toHaveAttribute("aria-valuenow", "302");
+    ).toHaveAttribute("aria-valuenow", "304");
     fireEvent.click(
       screen.getByRole("button", {
         name: "Show files and preview · Waiting",
@@ -1392,5 +1394,58 @@ describe("compact Workbench project tools", () => {
     act(() => setCompactViewport(false));
     act(() => setCompactViewport(true));
     expect(drawerButton).toHaveFocus();
+  });
+});
+
+describe("Agent shell", () => {
+  it("puts the chat in the toolbar row, keeps the rail when the panel hides and has no status bar", async () => {
+    compactViewport = false;
+    vi.stubGlobal("innerWidth", 1280);
+    useWorkbenchStore.setState({
+      project: { id: "project-a", name: "A", roots: [] },
+      projects: [{ id: "project-a", name: "A", rootCount: 1, lastOpenedAt: 1 }],
+      tabs: [
+        {
+          id: "chat:a",
+          kind: "chat",
+          title: "Shell check",
+          position: 0,
+          pinned: false,
+          dirty: false,
+        },
+      ],
+      activeTabId: "chat:a",
+    });
+    const { container } = render(<Workbench />);
+    await selectWindowMode("Agent");
+    const toolbar = container.querySelector<HTMLElement>(".title-bar")!;
+    expect(within(toolbar).getByText("Shell check")).toBeVisible();
+    expect(
+      within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+    ).toBeVisible();
+    expect(container.querySelector(".status-bar")).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Hide projects and chats" }),
+    );
+    await settleLazyModules();
+    const rail = screen.getByRole("navigation", { name: "Sidebar sections" });
+    expect(screen.queryByRole("region", { name: "Projects" })).toBeNull();
+    fireEvent.click(within(rail).getByRole("button", { name: "Projects" }));
+    await settleLazyModules();
+    expect(
+      await screen.findByRole("region", { name: "Projects" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Hide projects and chats" }),
+    ).toBeVisible();
+
+    await selectWindowMode("Editor");
+    expect(container.querySelector(".status-bar")).not.toBeNull();
+    expect(
+      within(container.querySelector<HTMLElement>(".title-bar")!).queryByText(
+        "Shell check",
+      ),
+    ).toBeNull();
   });
 });

@@ -58,7 +58,7 @@ it("cancels cold resources and rename on outside pointer, Escape and Tab before 
     </>,
   );
   const outside = screen.getByRole("button", { name: "Composer" });
-  const resources = screen.getByRole("button", { name: "Show chat resources" });
+  const resources = screen.getByRole("button", { name: "Overview" });
   const actions = screen.getByRole("button", {
     name: "Chat actions for Pending header task",
   });
