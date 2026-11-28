@@ -71,10 +71,14 @@ describe("AnsweredQuestions", () => {
   it("keeps a closed 'N questions' row that opens to each question and its kept answer, never a secret one", () => {
     render(
       <PermissionItem
-        item={settled("resolvedAllowed", [framework, token], [
-          { questionId: "framework", selectedOption: "Vitest" },
-          { questionId: "token", text: "s3cret-value" },
-        ])}
+        item={settled(
+          "resolvedAllowed",
+          [framework, token],
+          [
+            { questionId: "framework", selectedOption: "Vitest" },
+            { questionId: "token", text: "s3cret-value" },
+          ],
+        )}
       />,
     );
     const row = screen.getByRole("group", { name: "Agent questions" });
@@ -82,7 +86,9 @@ describe("AnsweredQuestions", () => {
     expect(details.open).toBe(false);
     expect(row).toHaveTextContent(/^2 questions/);
     expect(row).not.toHaveTextContent("Allowed");
-    expect(screen.queryByRole("group", { name: "Permission request" })).toBeNull();
+    expect(
+      screen.queryByRole("group", { name: "Permission request" }),
+    ).toBeNull();
 
     fireEvent.click(screen.getByText("2 questions"));
     expect(details.open).toBe(true);
@@ -101,7 +107,9 @@ describe("AnsweredQuestions", () => {
       /^1 questionWhich test framework should I use\?$/,
     );
 
-    rerender(<PermissionItem item={settled("resolvedDeclined", [framework])} />);
+    rerender(
+      <PermissionItem item={settled("resolvedDeclined", [framework])} />,
+    );
     expect(row).toHaveTextContent(/^1 question· Skipped/);
   });
 

@@ -9,9 +9,11 @@ export function asksQuestions(item: PermissionProjectionItem) {
   const request = item.payload.userInput;
   return Boolean(
     request &&
-      !request.url &&
-      request.questions.length > 0 &&
-      !(request.questions.length === 1 && request.questions[0]!.kind === "confirm"),
+    !request.url &&
+    request.questions.length > 0 &&
+    !(
+      request.questions.length === 1 && request.questions[0]!.kind === "confirm"
+    ),
   );
 }
 
