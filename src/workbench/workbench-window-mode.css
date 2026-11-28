@@ -237,7 +237,50 @@
   box-shadow: var(--highlight-focus-halo-shadow);
 }
 
+/* Agent resizers show nothing at rest. A hover that lasts 60 ms grows a
+   1.5 px accent line with a soft glow over 120 ms; it stays while dragging
+   and leaves over 80 ms. */
+.workbench--agent
+  :is(.workbench-sidebar-splitter, .agent-chat-splitter)::after {
+  left: calc(50% - 0.75px);
+  width: 1.5px;
+  background: var(--color-accent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--color-accent) 45%, transparent);
+  opacity: 0;
+  scale: 1 0.4;
+  transition:
+    opacity var(--motion-duration-resizer-out) var(--motion-ease-standard),
+    scale var(--motion-duration-resizer-out) var(--motion-ease-standard);
+}
+
+.workbench--agent
+  :is(.workbench-sidebar-splitter, .agent-chat-splitter):is(
+    :hover,
+    .workbench-sidebar-splitter--active,
+    .agent-chat-splitter--active
+  )::after {
+  opacity: 1;
+  scale: 1;
+  transition-duration: var(--motion-duration-resizer-in);
+  transition-delay: var(--motion-delay-resizer);
+}
+
+.workbench--agent
+  :is(.workbench-sidebar-splitter, .agent-chat-splitter):focus-visible::after {
+  width: var(--focus-ring-width);
+  background: var(--highlight-focus-edge);
+  box-shadow: var(--highlight-focus-halo-shadow);
+  opacity: 1;
+  scale: 1;
+}
+
 @media (forced-colors: active) {
+  .workbench--agent
+    :is(.workbench-sidebar-splitter, .agent-chat-splitter)::after {
+    background: Highlight;
+    box-shadow: none;
+  }
+
   .workbench-sidebar-splitter--trailing {
     --sidebar-splitter-width: 2px;
   }
@@ -310,15 +353,7 @@
 }
 
 .agent-artifact-pane__collapse {
-  display: grid;
-  width: var(--agent-pane-control-width);
-  flex: 0 0 var(--agent-pane-control-width);
-  place-items: center;
-  padding: 0;
-  border: 0;
-  color: var(--color-text-muted);
-  background: transparent;
-  cursor: pointer;
+  align-self: center;
 }
 
 .agent-artifact-pane__follow {
@@ -347,8 +382,7 @@
   order: 2;
 }
 
-.agent-artifact-pane__follow:hover:not([aria-pressed="true"]),
-.agent-artifact-pane__collapse:hover {
+.agent-artifact-pane__follow:hover:not([aria-pressed="true"]) {
   color: var(--color-text-primary);
   background: var(--color-surface-hover);
 }

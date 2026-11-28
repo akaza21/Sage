@@ -11,8 +11,9 @@ export function CompactToolItem({ item, onOpenResource }: ToolItemProps) {
   if (label === undefined) return null;
   const { commandLine, output } = toolCommandContent(item);
   const exit = presentation.kind === "execute" ? presentation.exitCode : null;
+  // A failure reads as a quiet grey fact, as in the Worked-for row.
   const outcome = exit
-    ? `✕ Exit code ${exit}`
+    ? `Exited with code ${exit}`
     : item.toolState === "completed"
       ? "✓ Success"
       : toolStateLabels[item.toolState];
@@ -33,7 +34,6 @@ export function CompactToolItem({ item, onOpenResource }: ToolItemProps) {
           }
           output={output}
           outcome={outcome}
-          danger={Boolean(exit)}
         />
       ) : null}
       <ToolItemDetails

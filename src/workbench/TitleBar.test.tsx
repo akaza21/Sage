@@ -172,7 +172,7 @@ describe("TitleBar center chrome", () => {
       expect(back).toBeDisabled();
       act(() => useWorkbenchStore.setState({ activeTabId: "chat:c" }));
       expect(back).toBeEnabled();
-      expect(back).toHaveAttribute("title", "Back (Alt+Left)");
+      expect(back).toHaveAttribute("data-tooltip", "Back (Alt+Left)");
     } finally {
       useSideChatState.setState({ sides: [] });
     }

@@ -1,5 +1,4 @@
 import { Fragment, memo, useMemo, useRef } from "react";
-import { createPortal } from "react-dom";
 
 import type { AcpChatPage, AcpItem, TurnProjection } from "../../../domain/acp";
 import type { AgentArtifactOwner } from "../../../domain/agentArtifact";
@@ -28,7 +27,12 @@ import { isEditingFiles } from "./editingFiles";
 import { RootHarnessActivities } from "./HarnessActivity";
 import { ImageItem } from "./ImageItem";
 import { PrimaryActivities } from "./PrimaryActivities";
-import { terminalTurnStates, turnReasonErrorItem } from "./statusSemantics";
+import {
+  terminalItemLifecycles,
+  terminalTurnStates,
+  turnReasonErrorItem,
+} from "./statusSemantics";
+import { PlanChip, settledPlan } from "./WorkedRows";
 import { type OpenResourceTarget } from "./ToolItem";
 import { ToolRunningIndicator } from "./ToolRunningIndicator";
 import { ItemView } from "./TurnActivityItem";
@@ -117,15 +121,22 @@ export const Turn = memo(
         )
       : undefined;
     const liveThought = newestItems.find(
-      (item) => item.kind === "thoughtSummary",
+      (item) =>
+        item.kind === "thoughtSummary" &&
+        !terminalItemLifecycles.has(item.lifecycle),
     );
     const failureItem =
       turn.state === "failed" ? turnReasonErrorItem(turn) : undefined;
+    const plan = settledPlan(chronologicalItems, terminal);
+    // Settled reasoning stays as a "Thought for" row; only the latest live
+    // one shimmers. A settled plan folds into the chip beside Worked for.
     const workingItems = chronologicalItems.filter(
       (item) =>
         item.id !== failureItem?.id &&
         item.id !== finalAnswer?.id &&
+        !(terminal && item.kind === "plan") &&
         (item.kind !== "thoughtSummary" ||
+          terminalItemLifecycles.has(item.lifecycle) ||
           (!terminal && item.id === liveThought?.id)),
     );
     const text = finalAnswer?.payload.text;
@@ -148,8 +159,6 @@ export const Turn = memo(
       <ItemView
         key={item.id}
         item={item}
-        // A settled turn runs nothing, even a tool the harness left in progress.
-        workingItems={terminal ? undefined : turn.items}
         interactive={interactive}
         fileReferenceOwner={fileReferenceOwner}
         onOpenResource={openForTurn}
@@ -192,7 +201,11 @@ export const Turn = memo(
               steered={workingItems
                 .filter((item) => item.kind === "userPrompt")
                 .map(renderWorkingItem)}
-              hasActivities={turnHasActivities(turn, workingItems.length)}
+              hasActivities={turnHasActivities(
+                turn,
+                workingItems.length + (plan ? 1 : 0),
+              )}
+              aside={plan ? <PlanChip item={plan} /> : null}
             >
               {workingItems.length > 0 ? (
                 <PrimaryActivities
@@ -319,20 +332,6 @@ export function AcpChatPresentation({
   const labelsKey = projectRootLabelKey(projectRoots);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const labels = useMemo(() => projectRootLabels(projectRoots), [labelsKey]);
-  const editSummary = (
-    <EditSummaryPart
-      part="TurnEditSummary"
-      onOpenResource={onOpenResource}
-      key={page.projectId + ":" + page.chatId + ":" + page.currentSessionId}
-      page={page}
-      rootLabels={labels}
-      countIncomplete={countIncomplete}
-      workspaceChanges={workspaceChanges}
-      workspaceIncomplete={incompleteTurnIds.size > 0}
-      onRecordDisposition={acpDesktop.recordAgentEditDisposition}
-      onReview={onReviewChanges}
-    />
-  );
   const renderTurn = (turn: TurnProjection, index: number) => (
     <Fragment key={turn.id}>
       <TurnDaySeparator timestamp={dayTimestamps[index]} />
@@ -384,9 +383,22 @@ export function AcpChatPresentation({
           page.turns.map(renderTurn)
         )}
       </PromptPageContext>
-      {editSummaryContainer
-        ? createPortal(editSummary, editSummaryContainer)
-        : null}
+      {/* Changed files sit in the transcript; the dock keeps terminals. */}
+      {editSummaryContainer !== undefined ? (
+        <EditSummaryPart
+          part="TurnEditSummary"
+          onOpenResource={onOpenResource}
+          key={page.projectId + ":" + page.chatId + ":" + page.currentSessionId}
+          dock={editSummaryContainer}
+          page={page}
+          rootLabels={labels}
+          countIncomplete={countIncomplete}
+          workspaceChanges={workspaceChanges}
+          workspaceIncomplete={incompleteTurnIds.size > 0}
+          onRecordDisposition={acpDesktop.recordAgentEditDisposition}
+          onReview={onReviewChanges}
+        />
+      ) : null}
     </>
   );
 }

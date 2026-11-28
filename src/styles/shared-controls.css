@@ -190,6 +190,58 @@
   outline-offset: var(--focus-ring-offset);
 }
 
+/* Pill icon button: 28 px, 24 px inline, 20 px in a section header; a soft
+   fill on hover and while its menu or state is on. */
+.pill-button {
+  display: inline-grid;
+  width: var(--pill-button-size, 28px);
+  height: var(--pill-button-size, 28px);
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  color: var(--color-text-secondary);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    background-color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.pill-button--inline {
+  --pill-button-size: 24px;
+}
+
+.pill-button--section {
+  --pill-button-size: 20px;
+}
+
+.pill-button:is(
+  :hover:not(:disabled),
+  [aria-expanded="true"],
+  [aria-pressed="true"]
+) {
+  color: var(--color-text-primary);
+  background: var(--color-fill-soft);
+}
+
+.pill-button:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+
+.pill-button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* A bordered card: hairline edge, 12 px radius. */
+.bordered-card {
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+}
+
 .menu-popover {
   --menu-focus-edge: var(--color-focus-ring);
   --menu-selected-fill: var(--color-accent-muted);
@@ -209,7 +261,8 @@
   color: var(--color-text-secondary);
   background: var(--color-surface);
   box-shadow: var(--elevation-popover);
-  animation: menu-popover-enter var(--motion-duration-fast) ease-out;
+  animation: menu-popover-enter var(--motion-duration-menu)
+    var(--motion-ease-out);
   transition:
     opacity var(--motion-duration-exit) ease-in,
     display var(--motion-duration-exit) allow-discrete;
@@ -286,21 +339,58 @@
   .composer__popover,
   :not(.menu-popover--editor, .editor-menu, .popup-material)
 ) {
-  --menu-row-text: var(--color-text-emphasis);
-  --menu-row-hover: color-mix(
-    in srgb,
-    var(--color-text-emphasis) 8%,
-    transparent
-  );
-  --radius-menu-row: var(--radius-md);
+  /* One menu look: secondary rows that turn white on hover or when current,
+     27 px rows at 7 px, a translucent raised surface over a blur. */
+  --menu-row-text: var(--color-text-secondary);
+  --menu-row-active-text: var(--color-text-primary);
+  --menu-row-hover: var(--color-hairline);
+  --radius-menu-row: var(--radius-menu-item);
   --menu-row-size: var(--font-size-sm);
-  --menu-row-height: var(--row-height-compact);
+  --menu-row-height: 27px;
   --menu-focus-edge: var(--highlight-focus-edge);
-  --menu-selected-fill: var(--menu-row-hover);
-  border-color: color-mix(in srgb, var(--color-text-primary) 12%, transparent);
-  border-radius: var(--radius-xl);
-  background: var(--color-plane-raised);
+  --menu-selected-fill: transparent;
+  gap: 1px;
+  border-color: var(--color-hairline-highlight);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-raised) 94%, transparent);
+  box-shadow: var(--elevation-menu);
   font-family: var(--font-family-agent);
+}
+
+/* A blurred menu is the containing block of its fixed descendants, so a menu
+   that hosts a submenu stays unblurred or it would clip that submenu. */
+.menu-popover:where(
+    .composer__popover,
+    :not(.menu-popover--editor, .editor-menu, .popup-material)
+  ):not(:has([aria-haspopup="menu"])) {
+  backdrop-filter: var(--backdrop-menu);
+}
+
+.menu-popover:where(
+    .composer__popover,
+    :not(.menu-popover--editor, .editor-menu, .popup-material)
+  )
+  .menu-item:has(
+    .menu-description,
+    .searchable-picker__subtitle,
+    .searchable-picker__reason,
+    .composer-access-menu__description
+  ) {
+  min-height: 47px;
+}
+
+.menu-popover:where(
+    .composer__popover,
+    :not(.menu-popover--editor, .editor-menu, .popup-material)
+  )
+  :where(
+    .menu-description,
+    .searchable-picker__subtitle,
+    .composer-access-menu__description
+  ) {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-caption);
 }
 
 .menu-item {
@@ -354,21 +444,21 @@
    Highlight of its keyboard focus or selection. */
 @media (forced-colors: none) {
   .menu-item:hover:not(:disabled):not([aria-disabled="true"]) {
-    color: var(--menu-row-text, var(--color-text-primary));
+    color: var(--menu-row-active-text, var(--color-text-primary));
     background: var(--menu-row-hover, var(--color-surface-hover));
   }
 }
 
 .menu-item:focus-visible {
   outline: 0;
-  color: var(--menu-row-text, var(--color-text-primary));
+  color: var(--menu-row-active-text, var(--color-text-primary));
   background: var(--menu-row-hover, var(--color-surface-hover));
   box-shadow: inset 0 0 0 1px var(--menu-focus-edge, var(--color-focus-ring));
 }
 
 .menu-item[aria-checked="true"],
 .menu-item[aria-selected="true"] {
-  color: var(--menu-row-text, var(--color-text-primary));
+  color: var(--menu-row-active-text, var(--color-text-primary));
   background: var(--menu-selected-fill);
 }
 
@@ -422,9 +512,11 @@
     :not(.menu-popover--editor, .editor-menu, .popup-material)
   )
   .menu-group-label {
-  margin-inline: var(--space-2);
-  color: var(--color-text-secondary);
-  font-weight: var(--font-weight-medium);
+  margin: 0;
+  padding: 4px 8px 2px;
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--line-height-caption);
   letter-spacing: normal;
   text-transform: none;
 }
@@ -493,9 +585,12 @@
   line-height: 1.4;
 }
 
+/* Opens 4 px toward its anchor; the position sets --menu-shift negative for
+   a menu below its anchor. */
 @keyframes menu-popover-enter {
   from {
     opacity: 0;
+    translate: 0 var(--menu-shift, 4px);
   }
 }
 

@@ -177,7 +177,7 @@ export function LeftSidebar({
             ref={searchTriggerRef}
             type="button"
             aria-label="Search chats"
-            title="Search chats"
+            data-tooltip=""
             disabled={!project || projectTransitioning}
             onClick={() => {
               if (project)
@@ -190,7 +190,7 @@ export function LeftSidebar({
         <button
           className="project-action project-action--primary"
           type="button"
-          title="New chat"
+          data-tooltip=""
           aria-label="New chat"
           aria-keyshortcuts={usesMetaModifier() ? "Meta+N" : "Control+N"}
           disabled={projectTransitioning}
@@ -237,7 +237,7 @@ export function LeftSidebar({
         <button
           className="project-sidebar__settings"
           type="button"
-          title="Open settings"
+          data-tooltip=""
           aria-label="Open settings"
           onClick={() => openSettings()}
         >

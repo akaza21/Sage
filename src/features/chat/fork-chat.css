@@ -1,13 +1,6 @@
 .answer-more-menu.menu-popover {
   width: max-content;
   min-width: 148px;
-  background: var(--color-panel-raised);
-  border-radius: var(--radius-lg);
-}
-
-.answer-more-menu__item {
-  height: 32px;
-  font-size: var(--font-size-sm);
 }
 
 .answer-more-menu__item,
@@ -19,9 +12,16 @@
   color: var(--color-status-foreground);
 }
 
-.answer-more-menu__item:hover,
-.answer-more-menu__item:focus-visible {
-  background: var(--color-surface-hover);
+.answer-more-menu__item {
+  min-height: var(--menu-row-height);
+  border-radius: var(--radius-menu-row);
+  color: var(--menu-row-text);
+  font-size: var(--menu-row-size);
+}
+
+.answer-more-menu__item:is(:hover, :focus-visible) {
+  color: var(--menu-row-active-text);
+  background: var(--menu-row-hover);
 }
 
 .fork-chat-dialog {

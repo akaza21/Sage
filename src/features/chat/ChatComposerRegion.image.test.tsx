@@ -659,7 +659,7 @@ describe("composer image input", () => {
     );
   });
 
-  it("keeps attachment-only Send paired with a visible page chip, then restores the mic on removal", async () => {
+  it("keeps attachment-only Send paired with a visible page chip, then mutes Send again on removal", async () => {
     const page = {
       kind: "browserPage" as const,
       tabId: "browser-1",
@@ -683,7 +683,7 @@ describe("composer image input", () => {
     expect(
       screen.getByRole("button", { name: /dictation|Voice input/ }),
     ).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
   });
 
   it("does not submit with an unsupported image or while upload is pending", () => {

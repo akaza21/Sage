@@ -1,5 +1,6 @@
 import { memo, useMemo, useState } from "react";
-import { ChevronRight, Files } from "../../../ui/leanIcons";
+import { createPortal } from "react-dom";
+import { ChevronRight, FileText } from "../../../ui/leanIcons";
 
 import type {
   AcpChatPage,
@@ -37,18 +38,34 @@ interface TurnEditSummaryProps {
   onReview?: () => void;
 }
 
-export const TurnEditSummary = memo(function TurnEditSummary(
-  props: TurnEditSummaryProps,
-) {
+/** The composer dock keeps only the background terminals. */
+export const DockTerminals = memo(function DockTerminals({
+  page,
+  rootLabels,
+}: Pick<TurnEditSummaryProps, "page" | "rootLabels">) {
+  return <BackgroundTerminalSlot page={page} rootLabels={rootLabels} />;
+});
+
+/** The chat's changed files as a transcript card; the composer dock, when
+ * given, keeps only the background terminals. */
+export const TurnEditSummary = memo(function TurnEditSummary({
+  dock,
+  ...props
+}: TurnEditSummaryProps & { dock?: HTMLElement | null }) {
   return (
     <>
-      <BackgroundTerminalSlot page={props.page} rootLabels={props.rootLabels} />
-      <EditSummary {...props} />
+      {dock
+        ? createPortal(
+            <DockTerminals page={props.page} rootLabels={props.rootLabels} />,
+            dock,
+          )
+        : null}
+      <ChangedFiles {...props} />
     </>
   );
 });
 
-function EditSummary({
+function ChangedFiles({
   page,
   rootLabels,
   countIncomplete,
@@ -127,6 +144,14 @@ function EditSummary({
   const fileLabel = summaryIncomplete
     ? `Showing ${summary.changes.length} changed ${noun}`
     : `${summary.changes.length} ${noun} changed`;
+  // Review opens the first change this session can show as a Diff tab.
+  const reviewable = onOpenResource
+    ? summary.changes.find(
+        (change) =>
+          change.turn.sessionId === page.currentSessionId &&
+          editDiffAction(change).resource,
+      )
+    : undefined;
   const reviewTurns = [
     ...new Set(
       summary.changes
@@ -141,25 +166,37 @@ function EditSummary({
       aria-label="Files edited in this chat"
       data-chat-id={page.chatId}
     >
-      <button
-        className="acp-file-changes__header"
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => {
-          setExpanded(!expanded);
-          if (expanded) setPreviewKey(null);
-        }}
-      >
-        <Files size={16} aria-hidden="true" />
-        <strong>{fileLabel}</strong>
-        {dispositionError ? (
-          <span className="acp-file-changes__error">Needs attention</span>
+      <div className="acp-file-changes__bar">
+        <button
+          className="acp-file-changes__header"
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => {
+            setExpanded(!expanded);
+            if (expanded) setPreviewKey(null);
+          }}
+        >
+          <strong>{fileLabel}</strong>
+          {dispositionError ? (
+            <span className="acp-file-changes__error">Needs attention</span>
+          ) : null}
+          <FileChangeTotals
+            changes={summary.changes}
+            incomplete={summaryIncomplete}
+          />
+        </button>
+        {reviewable ? (
+          <button
+            type="button"
+            className="acp-file-changes__open"
+            title={editDiffAction(reviewable).title}
+            onClick={() => open(reviewable)}
+          >
+            <FileText size={14} aria-hidden="true" />
+            Review
+          </button>
         ) : null}
-        <FileChangeTotals
-          changes={summary.changes}
-          incomplete={summaryIncomplete}
-        />
-      </button>
+      </div>
       {expanded && summary.changes.length > 0 ? (
         <ul>
           {summary.changes.map((change) => {
@@ -254,14 +291,14 @@ function EditSummary({
                 disabled={recording !== null}
                 onClick={() => void recordDisposition("accepted", turn)}
               >
-                {recording === "accepted" ? "Recording…" : "Mark reviewed"}
+                {recording === "accepted" ? "Recordingâ€¦" : "Mark reviewed"}
               </button>
               <button
                 type="button"
                 disabled={recording !== null}
                 onClick={() => void recordDisposition("rejected", turn)}
               >
-                {recording === "rejected" ? "Recording…" : "Needs follow-up"}
+                {recording === "rejected" ? "Recordingâ€¦" : "Needs follow-up"}
               </button>
               <span>
                 This records review status only. It does not apply or revert

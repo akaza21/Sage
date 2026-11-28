@@ -6,6 +6,7 @@ import type { ChatMessage } from "../../domain/chat";
 import { TurnDaySeparator } from "./acp/AcpTurnDates";
 import { terminalTurnStates, turnStateLabels } from "./acp/statusSemantics";
 import { WorkedTurnTerminal } from "./acp/WorkedTurnTerminal";
+import { liveThinking } from "./acp/WorkedRows";
 import { AnswerActions } from "./AnswerActions";
 import "./chat-transcript-work.css";
 import { formatDuration } from "./transcriptSummary";
@@ -23,12 +24,15 @@ export function ChatTranscriptTurnSummary({
   children,
   steered,
   runningHeading = true,
+  aside,
 }: {
   turn: TurnProjection;
   hasActivities: boolean;
   children?: ReactNode;
   steered?: readonly ReactNode[];
   runningHeading?: boolean;
+  /** Sits beside the settled heading, such as the folded plan chip. */
+  aside?: ReactNode;
 }) {
   const terminal = terminalTurnStates.has(turn.state);
   const [expanded, setExpanded] = useState(false);
@@ -54,6 +58,7 @@ export function ChatTranscriptTurnSummary({
     return (
       <div className="chat-transcript-work">
         <div className="chat-transcript-work__heading">{duration}</div>
+        {aside}
       </div>
     );
   }
@@ -71,11 +76,7 @@ export function ChatTranscriptTurnSummary({
     ) : null;
 
   if (!terminal) {
-    const thinking = hasActivities ? null : (
-      <p className="acp-thought acp-live-shimmer" data-activity-kind="thought">
-        Thinking
-      </p>
-    );
+    const thinking = hasActivities ? null : liveThinking;
     if (!runningHeading && thinking) return thinking;
     return (
       <div className="chat-transcript-work chat-transcript-work--running">
@@ -102,6 +103,7 @@ export function ChatTranscriptTurnSummary({
             aria-hidden="true"
           />
         </button>
+        {aside}
       </div>
       {groups}
     </>

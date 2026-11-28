@@ -62,7 +62,7 @@ describe("permission decision seam", () => {
     render(createElement(PermissionPrompt, { items: [waitingPermission()] }));
 
     expect(screen.queryByRole("note")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Deny/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
     expect(resolve).toHaveBeenCalledTimes(1);
     expect(resolve).toHaveBeenCalledWith({
       projectId: "project-1",

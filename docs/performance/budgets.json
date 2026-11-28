@@ -23,7 +23,7 @@
       },
       {
         "entry": "src/features/chat/ComposerSectionMenu.tsx",
-        "maxGzipBytes": 5410,
+        "maxGzipBytes": 5193,
         "maxCssGzipBytes": 500,
         "reason": "Shared capability and catalog section browser; loads only after the composer + menu opens, with bounded search and argument inputs. Existing startup and menu caps stay unchanged."
       },
@@ -35,7 +35,7 @@
       {
         "entry": "src/features/chat/ComposerLocationStrip.tsx",
         "maxGzipBytes": 1750,
-        "maxCssGzipBytes": 850,
+        "maxCssGzipBytes": 550,
         "reason": "Execution target, project and Git branch chips load only for a new chat; the branch menu loads on first open. No remote execution plumbing or retained closed-menu DOM."
       },
       {
@@ -50,8 +50,8 @@
       },
       {
         "entry": "src/features/chatSearch/chatSearchExecution.ts",
-        "maxGzipBytes": 2000,
-        "reason": "Bounded public/private search fan-out; prewarmed only when search opens. Existing search and startup caps stay unchanged."
+        "maxGzipBytes": 1314,
+        "reason": "Bounded public/private search fan-out; prewarmed only when search opens. Existing search and startup caps stay unchanged. Gave 686 to AG-8/AG-16 (Overview chunk, Mermaid card)."
       },
       {
         "entry": "src/features/settings/AgentArchivedSettings.tsx",
@@ -65,9 +65,9 @@
       },
       {
         "entry": "src/features/chat/HarnessDiscoveryNotice.tsx",
-        "maxGzipBytes": 1430,
+        "maxGzipBytes": 1910,
         "maxCssGzipBytes": 490,
-        "reason": "Build, update and account notice (newer, too-old, update command, and the fallback-binding reason T13 adds); memoized while typing, off the ready first-Chat path. Measured 1361 B JS, 467 B CSS."
+        "reason": "Build, update and account notice, plus the harness menu's not-installed rows and discovery refresh (AG-5, +480 B from the effort and section menu caps). Off the first-Chat path."
       },
       {
         "entry": "src/ui/tooltips.ts",
@@ -78,7 +78,7 @@
       {
         "entry": "src/features/chat/ComposerSlashController.tsx",
         "maxGzipBytes": 1800,
-        "maxCssGzipBytes": 340,
+        "maxCssGzipBytes": 213,
         "reason": "Composer `/` controller: key guard, picked-command hint and the lazy menu and panel mounts. Loads on the field's first focus, keeping the first-Chat path to a stub. Measured 1783 B JS, 288 B CSS."
       },
       {
@@ -182,9 +182,9 @@
       },
       {
         "entry": "src/workbench/AgentResourcesPopover.tsx",
-        "maxGzipBytes": 2160,
+        "maxGzipBytes": 3400,
         "maxCssGzipBytes": 139,
-        "reason": "Chat resource rows and the changes, outputs and sources projection moved off the first chat paint; mounts only while the resources popover is open."
+        "reason": "Overview card, the right pane launcher, Ask pill and view canvas; mounts only while one of them is shown. Took 1240 B from Quick Open and search fan-out (AG-8)."
       },
       {
         "entry": "src/features/chat/ComposerAccessMenu.tsx",
@@ -204,9 +204,8 @@
       },
       {
         "entry": "src/features/chat/ComposerEffortMenu.tsx",
-        "maxGzipBytes": 1333,
-        "reason": "Advertised thinking-level slider inside the model popover; loads with it while the level label on the model chip remains eager.",
-        "maxCssGzipBytes": 180
+        "maxGzipBytes": 800,
+        "reason": "Thinking effort row and its submenu of the levels the harness lists, inside the model popover (AG-5: 533 B JS and its 180 B CSS cap moved out; its styles now ship with the model chip)."
       },
       {
         "entry": "src/features/chat/acp/TurnFileActivity.tsx",
@@ -281,15 +280,15 @@
       },
       {
         "entry": "src/features/chat/acp/PermissionPrompt.tsx",
-        "maxGzipBytes": 1950,
-        "maxCssGzipBytes": 955,
-        "reason": "Composer-slot approval card, including the elevated browser developer-mode variant and its risk text (ADR-0009b); loads only while a live Turn awaits a permission decision."
+        "maxGzipBytes": 2220,
+        "maxCssGzipBytes": 1240,
+        "reason": "Approval card above the composer: the harness's decisions as numbered options, Skip, Submit, write-in and scope seams, developer-mode variant. AG-7: +270 B JS, +285 B CSS from composer caps."
       },
       {
         "entry": "src/features/chat/acp/UserInputPrompt.tsx",
         "maxGzipBytes": 3370,
-        "maxCssGzipBytes": 1528,
-        "reason": "Composer-slot question and link card with answer-limit checks; loads only while a Turn awaits a harness's questions. Measured JS 3149 B, CSS 1428 B (shared card styles) plus 7%."
+        "maxCssGzipBytes": 1850,
+        "reason": "Question and link card above the composer with answer-limit checks; loads only while a Turn awaits a harness's questions. AG-7: numbered option rows, +322 B CSS from composer caps."
       },
       {
         "entry": "src/features/chat/acp/SessionNoticeStrip.tsx",
@@ -453,8 +452,8 @@
       },
       {
         "entry": "src/features/chat/acp/MermaidFigure.tsx",
-        "maxGzipBytes": 4374,
-        "reason": "Bounded Mermaid diagram presentation; loads only for a diagram in a rendered transcript."
+        "maxGzipBytes": 4920,
+        "reason": "Bounded Mermaid diagram presentation and the Chat diagram card that opens it in the right pane; loads only for a diagram in a rendered transcript. Took 546 B (AG-16)."
       },
       {
         "entry": "src/features/chat/chatImageTransfer.ts",
@@ -539,9 +538,9 @@
       },
       {
         "entry": "src/features/quickOpen/QuickOpen.tsx",
-        "maxGzipBytes": 4723,
+        "maxGzipBytes": 3623,
         "maxCssGzipBytes": 800,
-        "reason": "Quick Open (Ctrl/Cmd+P, EP-08) and its command list; loads idle or on first open. JS 3205 B, CSS 698 B; gave 404 T6, 300 T11d, 200 T6b, 450 T6c, 86 T10d-b, 450 BG-TASKS, 780 limit banner, 767 Attach."
+        "reason": "Quick Open (Ctrl/Cmd+P, EP-08) and command list; loads idle or on first open. Gave 404 T6, 300 T11d, 200 T6b, 450 T6c, 86 T10d-b, 450 BG-TASKS, 780 limit banner, 767 Attach, 1100 AG-8."
       },
       {
         "entry": "src/features/chat/composerDictationRuntime.ts",

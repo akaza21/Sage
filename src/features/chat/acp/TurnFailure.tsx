@@ -43,7 +43,12 @@ export function TurnFailure({
     turnTerminalReasonLabels[reason?.kind ?? "other"];
   const error = turnReasonErrorItem(turn);
   return (
-    <div role="group" aria-label="Turn failed" data-latest={latest}>
+    <div
+      className="acp-turn-failure"
+      role="group"
+      aria-label="Turn failed"
+      data-latest={latest}
+    >
       <Notice
         identity={turn.id}
         severity="blocking"

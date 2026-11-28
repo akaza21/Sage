@@ -979,7 +979,7 @@ test.describe("Agent Panel V1 conformance — composer", () => {
     await expect(dictation).toBeEnabled();
     await expect(dictation).toHaveAttribute("aria-pressed", "false");
     await expect(dictation).toHaveAttribute(
-      "title",
+      "data-tooltip",
       "May use an online service",
     );
     await expect(toolbar.getByRole("button")).toHaveCount(5);

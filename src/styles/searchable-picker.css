@@ -87,7 +87,7 @@
   width: max-content;
   min-width: min(224px, calc(100vw - var(--space-8)));
   max-width: min(280px, calc(100vw - var(--space-8)));
-  padding: calc(var(--space-1) * 1.5);
+  padding: var(--space-1);
 }
 
 .searchable-picker__search-row {
@@ -171,7 +171,7 @@
 
 .searchable-picker__popover--menu
   .searchable-picker__option[data-active="true"] {
-  color: var(--menu-row-text);
+  color: var(--menu-row-active-text, var(--menu-row-text));
   background: var(--menu-row-hover);
 }
 

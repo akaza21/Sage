@@ -75,7 +75,10 @@
     var(--control-height-compact)
   );
   --picker-trigger-width: 100%;
-  --picker-trigger-hover-color: var(--menu-row-text, var(--color-text-primary));
+  --picker-trigger-hover-color: var(
+    --menu-row-active-text,
+    var(--color-text-primary)
+  );
   --picker-trigger-hover-fill: var(
     --menu-row-hover,
     var(--color-surface-hover)

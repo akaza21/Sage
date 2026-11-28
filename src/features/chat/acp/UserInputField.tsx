@@ -237,7 +237,10 @@ export function UserInputField({
             option.label
               .toLocaleLowerCase()
               .includes(filter.toLocaleLowerCase()) ? (
-              <label key={option.label} className="acp-user-input__option">
+              <label
+                key={option.label}
+                className="acp-user-input__option acp-permission-prompt__option"
+              >
                 <input
                   type={choiceType}
                   name={name}
@@ -259,7 +262,7 @@ export function UserInputField({
           )}
           {textField ? (
             <>
-              <label className="acp-user-input__option">
+              <label className="acp-user-input__option acp-permission-prompt__option">
                 <input
                   type={choiceType}
                   name={name}

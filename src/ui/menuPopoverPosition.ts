@@ -126,6 +126,8 @@ export function menuPopoverPosition(
     top = Math.min(top, edits.top - surface.height - gap);
   return {
     ...shared,
+    // The open motion starts 4 px toward the anchor.
+    ["--menu-shift" as string]: placeAbove ? "4px" : "-4px",
     left: clampLeft(
       placement.endsWith("-end") ? anchor.right - width : anchor.left,
     ),

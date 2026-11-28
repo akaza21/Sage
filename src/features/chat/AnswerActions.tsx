@@ -37,12 +37,15 @@ export function AnswerActions({
   createdAt,
   page,
   forkable = false,
+  prompt = false,
   children,
 }: {
   text: string;
   createdAt?: number;
   page?: AcpChatPage | null;
   forkable?: boolean;
+  /** A user prompt's hover row (its CSS puts the time first). */
+  prompt?: boolean;
   children?: ReactNode;
 }) {
   const onCopyFeedback = useContext(AnswerCopyFeedback);
@@ -81,12 +84,12 @@ export function AnswerActions({
 
   return (
     <div
-      className="chat-transcript-actions"
+      className={`chat-transcript-actions${prompt ? " acp-prompt-actions" : ""}`}
       role="group"
-      aria-label="Message actions"
+      aria-label={prompt ? "Prompt actions" : "Message actions"}
     >
       <AnswerActionButton
-        label={copied ? "Copied" : "Copy"}
+        label={copied ? "Copied" : prompt ? "Copy prompt" : "Copy"}
         onClick={() => void copyAnswer()}
       >
         <CopyIcon size={14} aria-hidden="true" />
