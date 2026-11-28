@@ -347,7 +347,7 @@ fn unresolved_permission_decision_reports_missing_intent() {
     assert!(matches!(
         runtime.command(AdapterCommand::ResolvePermission {
             request_id: SageServerRequestId::parse("request-omp-missing").expect("request"),
-            decision: sage_acp_protocol::permissions::PermissionDecision::Deny,
+            decision: sage_acp_protocol::permissions::PermissionDecision::DENY,
         }),
         Err(AdapterRuntimeError::PermissionIntent)
     ));

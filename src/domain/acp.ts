@@ -189,6 +189,8 @@ export interface AcpCapabilitySet {
   activeTurnSteer: boolean;
   childConversationProjection: boolean;
   childTranscriptRead: boolean;
+  /** The harness takes a written reason with a refusal; absent means not. */
+  permissionRejectReason?: boolean;
   collaborationEventProjection: boolean;
   multiRootExtensionSchemaId: string | null;
   modelCount: number;

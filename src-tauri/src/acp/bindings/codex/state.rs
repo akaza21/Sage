@@ -1,4 +1,5 @@
 mod action_handoff;
+pub(crate) mod always;
 mod approval_reviews;
 mod background_terminals;
 pub(crate) mod capabilities;
@@ -108,7 +109,7 @@ struct PermissionRequestEntry {
     id: String,
     fingerprint: u64,
     method: String,
-    allow_always: bool,
+    always: Vec<always::CodexAlways>,
     turn_id: String,
     item_id: String,
     response: Vec<u8>,
@@ -120,7 +121,7 @@ pub(crate) struct PermissionRequestParams<'a> {
     pub(crate) request_id: &'a str,
     pub(crate) fingerprint: u64,
     pub(crate) method: &'a str,
-    pub(crate) allow_always: bool,
+    pub(crate) always: Vec<always::CodexAlways>,
     pub(crate) turn_id: &'a str,
     pub(crate) item_id: &'a str,
     pub(crate) response: &'a [u8],

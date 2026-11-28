@@ -76,11 +76,17 @@ pub(super) fn denial(
     request_id: &ExternalId,
     wire_id: &Value,
     replay: bool,
+    reason: Option<&sage_acp_protocol::permissions::DenyReason>,
 ) -> Result<AdapterEgress, AdapterRuntimeError> {
+    let mut result = serde_json::json!({ "outcome": { "outcome": "cancelled" } });
+    // Only the SDK bridge reads this; it becomes Claude Code's deny message.
+    if let Some(reason) = reason {
+        result["reason"] = reason.as_str().into();
+    }
     let bytes = serde_json::to_vec(&serde_json::json!({
         "jsonrpc": "2.0",
         "id": wire_id,
-        "result": { "outcome": { "outcome": "cancelled" } },
+        "result": result,
     }))
     .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
     let frame =
@@ -229,7 +235,9 @@ pub(super) struct DenialRecord {
     pub(super) translator_id: String,
     pub(super) wire_id: Value,
     pub(super) allow_once_option_id: Option<String>,
-    pub(super) allow_always_option_id: Option<String>,
+    /// The allow-always options in the harness's order; the first is the
+    /// default when the user names no scope.
+    pub(super) allow_always_option_ids: Vec<String>,
     pub(super) reply: PermissionReply,
 }
 

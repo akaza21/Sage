@@ -124,7 +124,7 @@ impl Sage<'_> {
                 self.card
                     .decide(value["id"].as_str().unwrap(), payload, decision.clone());
             let answer = runtime.command(command).unwrap();
-            if decision == PermissionDecision::Deny {
+            if decision == PermissionDecision::DENY {
                 runtime.commit_mandatory_egress(answer.token()).unwrap();
             }
             queue(&self.replies, runtime, answer);
@@ -237,7 +237,7 @@ const WRITTEN: (bool, &str) = (false, "Workspace file updated by Sage.");
 
 #[test]
 fn pi_bridge_fixture_cases_drive_the_real_approval_and_write_path() {
-    use PermissionDecision::{AllowOnce, Deny};
+    use PermissionDecision::AllowOnce;
     let denied_text = (true, Refusal::Denied.message());
     let created = "src/bridge-note.txt";
     let approved = replay("pi-bridge-write-new", AllowOnce);
@@ -246,7 +246,7 @@ fn pi_bridge_fixture_cases_drive_the_real_approval_and_write_path() {
         text(&approved, created).as_deref(),
         Some("Created through the Sage bridge.\n")
     );
-    let denied = replay("pi-bridge-write-new", Deny);
+    let denied = replay("pi-bridge-write-new", PermissionDecision::DENY);
     assert_eq!((denied.cards, ended(&denied)), (1, vec![denied_text]));
     assert_eq!(text(&denied, created), None);
 
@@ -256,7 +256,7 @@ fn pi_bridge_fixture_cases_drive_the_real_approval_and_write_path() {
         text(&edited, "src/example.ts").as_deref(),
         Some("export const example = 2;\n")
     );
-    let kept = replay("pi-bridge-edit-existing", Deny);
+    let kept = replay("pi-bridge-edit-existing", PermissionDecision::DENY);
     assert_eq!((kept.cards, ended(&kept)), (1, vec![denied_text]));
     assert_eq!(
         text(&kept, "src/example.ts").as_deref(),
@@ -284,7 +284,7 @@ fn pi_bridge_fixture_cases_drive_the_real_approval_and_write_path() {
         text(&replayed, "src/bridge-replay.txt").as_deref(),
         Some("First approved write.\n")
     );
-    let replayed = replay("pi-bridge-replay-refused", Deny);
+    let replayed = replay("pi-bridge-replay-refused", PermissionDecision::DENY);
     assert_eq!((replayed.cards, ended(&replayed)), (1, vec![denied_text]));
     assert_eq!(text(&replayed, "src/bridge-replay.txt"), None);
 }

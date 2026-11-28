@@ -178,7 +178,7 @@ fn native_claude_subprocess_binding_pump_sqlite_stream_cancel_and_permissions() 
                         )
                         .unwrap(),
                         decision: if case.ends_with("declined") {
-                            sage_acp_protocol::permissions::PermissionDecision::Deny
+                            sage_acp_protocol::permissions::PermissionDecision::DENY
                         } else {
                             sage_acp_protocol::permissions::PermissionDecision::AllowOnce
                         },

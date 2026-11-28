@@ -9,6 +9,8 @@ fn permission(id: &str) -> AdapterEvent {
             user_input: None,
             category: sage_acp_protocol::intent::ToolCategory::Other,
             summary: SafeText::new("summary", "permission").expect("summary"),
+            always_allow_scopes: Default::default(),
+            accepts_deny_reason: false,
             offered_option_kinds: None,
             reason: None,
         },

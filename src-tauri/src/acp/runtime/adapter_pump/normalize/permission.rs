@@ -110,7 +110,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             .map_err(|_| AdapterPumpError::Intent)?;
         let egress = match self.adapter.command(AdapterCommand::ResolvePermission {
             request_id,
-            decision: sage_acp_protocol::permissions::PermissionDecision::Deny,
+            decision: sage_acp_protocol::permissions::PermissionDecision::DENY,
         }) {
             Ok(egress) => egress,
             Err(error) => {

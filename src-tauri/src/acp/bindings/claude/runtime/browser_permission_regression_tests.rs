@@ -193,7 +193,7 @@ fn joined_browser_permissions_reuse_capacity_after_allowed_replies() {
                 decision: if index % 2 == 0 {
                     sage_acp_protocol::permissions::PermissionDecision::AllowOnce
                 } else {
-                    sage_acp_protocol::permissions::PermissionDecision::AllowAlways
+                    sage_acp_protocol::permissions::PermissionDecision::ALLOW_ALWAYS
                 },
             })
             .unwrap();
