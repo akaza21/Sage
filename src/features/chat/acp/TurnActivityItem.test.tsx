@@ -254,93 +254,46 @@ describe("TurnActivityItem", () => {
     expect(within(region).queryByRole("list")).toBeNull();
   });
 
-  it("does not revive completed thinking while a tool waits for approval", () => {
+  it("does not revive completed thinking as the live shimmer", () => {
     const thought = item("thoughtSummary", { summary: "Waiting on approval." });
-    const waiting = {
-      ...item("error", {
-        code: "unused",
-        message: "unused",
-        recoverable: false,
-      }),
-      id: "tool-waiting",
-      kind: "toolCall" as const,
-      lifecycle: "streaming" as const,
-      terminalAt: null,
-      toolState: "waitingForApproval" as const,
-      payload: {
-        presentation: {
-          kind: "other" as const,
-          rawKind: null,
-          label: "Run tool",
-          summary: null,
-        },
-        inputSummary: null,
-      },
-    } as unknown as Extract<AcpItem, { kind: "toolCall" }>;
-    render(<TurnActivityItem item={thought} workingItems={[waiting]} />);
+    render(<TurnActivityItem item={thought} />);
     expect(screen.queryByText("Thinking")).toBeNull();
     expect(document.querySelector(".acp-live-shimmer")).toBeNull();
   });
 
-  it("shows bounded current work only under the in-progress plan entry", () => {
+  it("lists only the plan's steps, each with its state mark", () => {
     const plan = item("plan", {
       entries: [
         { label: "Inspect", state: "completed" },
         { label: "Implement", state: "inProgress" },
+        { label: "Verify", state: "pending" },
+        { label: "Publish", state: "failed" },
       ],
     });
-    const workingItems = Array.from({ length: 6 }, (_, index) => ({
-      ...item("error", {
-        code: `unused-${index}`,
-        message: "unused",
-        recoverable: false,
-      }),
-      id: `tool-working-${index}`,
-      kind: "toolCall" as const,
-      lifecycle: "streaming" as const,
-      terminalAt: null,
-      toolState:
-        index < 4
-          ? ("inProgress" as const)
-          : index === 4
-            ? ("pending" as const)
-            : ("waitingForApproval" as const),
-      payload: {
-        presentation: {
-          kind: "other" as const,
-          rawKind: null,
-          label: `Run tool ${index + 1}`,
-          summary: null,
-        },
-        inputSummary: index === 0 ? null : `Doing work ${index + 1}`,
-      },
-    })) as unknown as Extract<AcpItem, { kind: "toolCall" }>[];
-
-    const { container } = render(
-      <TurnActivityItem item={plan} workingItems={workingItems} />,
-    );
+    const { container } = render(<TurnActivityItem item={plan} />);
     const region = screen.getByRole("region", { name: "Agent plan" });
-    expect(within(region).getByText("Run tool 1")).toBeVisible();
-    expect(within(region).getAllByText("In progress").length).toBeGreaterThan(
-      1,
-    );
-    expect(within(region).getByText("Run tool 3")).toBeVisible();
-    expect(within(region).queryByText("Run tool 4")).toBeNull();
-    expect(within(region).queryByText("Run tool 5")).toBeNull();
-    expect(within(region).queryByText("Run tool 6")).toBeNull();
-    expect(
-      within(region).getByText("1 more activity item running"),
-    ).toBeVisible();
-    const completed = within(region).getByText("Inspect").closest("li");
-    expect(completed).not.toContainElement(
-      within(region).getByText("Run tool 1"),
-    );
+    const rows = [...region.querySelectorAll("li")];
+    expect(rows.map((row) => row.getAttribute("data-plan-state"))).toEqual([
+      "completed",
+      "inProgress",
+      "pending",
+      "failed",
+    ]);
+    // Done and failed steps draw an icon; current and pending a ring.
+    expect(rows.map((row) => Boolean(row.querySelector("svg")))).toEqual([
+      true,
+      false,
+      false,
+      true,
+    ]);
+    expect(rows[1]).toHaveTextContent("In progress");
+    expect(within(region).queryByLabelText("Current activity")).toBeNull();
     expect(
       container.querySelector('[aria-live]:not([aria-live="off"])'),
     ).toBeNull();
   });
 
-  it("renders no plan detail when no tool is running and preserves collapse state", () => {
+  it("keeps the plan's collapse state and leaves running work to the Worked rows", () => {
     const plan = item("plan", {
       entries: [{ label: "Implement", state: "inProgress" }],
     });
@@ -379,8 +332,6 @@ describe("TurnActivityItem", () => {
       />,
     );
     const region = screen.getByRole("region", { name: "Agent plan" });
-    expect(within(region).queryByLabelText("Current activity")).toBeNull();
-
     const disclosure = within(region).getByRole("button", { name: /plan/i });
     fireEvent.click(disclosure);
     const working = {
@@ -427,9 +378,10 @@ describe("TurnActivityItem", () => {
       />,
     );
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
-    expect(within(region).queryByLabelText("Current activity")).toBeNull();
     fireEvent.click(disclosure);
-    expect(within(region).getByText("Run tool")).toBeVisible();
+    expect(within(region).getByText("Implement")).toBeVisible();
+    expect(within(region).queryByText("Run tool")).toBeNull();
+    expect(screen.getByText("Run tool")).toBeVisible();
   });
 
   it("keeps recoverable and non-recoverable errors explicit", () => {
@@ -454,40 +406,6 @@ describe("TurnActivityItem", () => {
       />,
     );
     expect(screen.getByRole("alert")).toHaveTextContent("Needs attention");
-  });
-
-  it("does not duplicate working tools under live thinking", () => {
-    const thought = item("thoughtSummary", { summary: "Checking the files." });
-    thought.lifecycle = "streaming";
-    const working = {
-      ...item("error", {
-        code: "unused",
-        message: "unused",
-        recoverable: false,
-      }),
-      id: "tool-working",
-      kind: "toolCall",
-      lifecycle: "streaming",
-      terminalAt: null,
-      toolState: "inProgress",
-      payload: {
-        presentation: {
-          kind: "search",
-          label: "Search workspace",
-          querySummary: "activity cards",
-          resources: [],
-        },
-        inputSummary: "Scanning files",
-      },
-    } as unknown as Extract<AcpItem, { kind: "toolCall" }>;
-    const { container } = render(
-      <TurnActivityItem item={thought} workingItems={[working]} />,
-    );
-
-    expect(screen.getByText("Thinking")).toBeVisible();
-    expect(screen.queryByText("In progress")).toBeNull();
-    expect(screen.queryByText("Search workspace")).toBeNull();
-    expect(container.querySelector("details")).toBeNull();
   });
 });
 

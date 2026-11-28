@@ -2,12 +2,10 @@ import { useState } from "react";
 import type { AcpItem } from "../../../domain/acp";
 import { Check, ChevronRight, XCircle } from "../../../ui/leanIcons";
 import { formatDuration } from "../transcriptSummary";
-import { isWorkingTool, workingToolStatus } from "./workingTool";
 
 type PlanItem = Extract<AcpItem, { kind: "plan" }>;
 type PlanState = PlanItem["payload"]["entries"][number]["state"];
 
-const MAX_PLAN_WORKING_ROWS = 3;
 // The protocol reports no skipped state, so none is drawn.
 const planStateLabels: Record<PlanState, string> = {
   pending: "Pending",
@@ -27,14 +25,16 @@ function PlanMark({ state }: { state: PlanState }) {
 const completedSteps = (item: PlanItem) =>
   item.payload.entries.filter((entry) => entry.state === "completed").length;
 
-/** The checklist shown while the Turn runs. */
-export function PlanActivity({
-  item,
-  workingItems,
-}: {
-  item: PlanItem;
-  workingItems: readonly AcpItem[];
-}) {
+/** The live reasoning line; one shared element for every place it shows. */
+export const liveThinking = (
+  <p className="acp-thought acp-live-shimmer" data-activity-kind="thought">
+    Thinking
+  </p>
+);
+
+/** The checklist shown while the Turn runs. Its running work shows as the
+ * shimmering Worked-for row below it, so the card lists only its steps. */
+export function PlanActivity({ item }: { item: PlanItem }) {
   const [expanded, setExpanded] = useState(true);
   const entries = item.payload.entries;
   const complete = completedSteps(item);
@@ -43,12 +43,6 @@ export function PlanActivity({
     : complete === entries.length
       ? "completed"
       : "inProgress";
-  const inProgressIndex = entries.findIndex(
-    (entry) => entry.state === "inProgress",
-  );
-  const working = workingItems.filter(isWorkingTool);
-  const visibleWorking = working.slice(0, MAX_PLAN_WORKING_ROWS);
-  const omittedWorkingCount = working.length - visibleWorking.length;
   return (
     <section
       className="acp-activity acp-plan"
@@ -74,25 +68,6 @@ export function PlanActivity({
               <PlanMark state={entry.state} />
               <span>{entry.label}</span>
               <span className="sr-only">{planStateLabels[entry.state]}</span>
-              {index === inProgressIndex && visibleWorking.length > 0 ? (
-                <ul
-                  className="acp-plan__activity"
-                  aria-label="Current activity"
-                >
-                  {visibleWorking.map((workingItem) => (
-                    <li key={workingItem.id}>
-                      <span>{workingItem.payload.presentation.label}</span>
-                      <span>{workingToolStatus(workingItem)}</span>
-                    </li>
-                  ))}
-                  {omittedWorkingCount > 0 ? (
-                    <li>
-                      {omittedWorkingCount} more activity item
-                      {omittedWorkingCount === 1 ? "" : "s"} running
-                    </li>
-                  ) : null}
-                </ul>
-              ) : null}
             </li>
           ))}
         </ol>

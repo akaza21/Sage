@@ -6,6 +6,7 @@ import type { ChatMessage } from "../../domain/chat";
 import { TurnDaySeparator } from "./acp/AcpTurnDates";
 import { terminalTurnStates, turnStateLabels } from "./acp/statusSemantics";
 import { WorkedTurnTerminal } from "./acp/WorkedTurnTerminal";
+import { liveThinking } from "./acp/WorkedRows";
 import { AnswerActions } from "./AnswerActions";
 import "./chat-transcript-work.css";
 import { formatDuration } from "./transcriptSummary";
@@ -75,11 +76,7 @@ export function ChatTranscriptTurnSummary({
     ) : null;
 
   if (!terminal) {
-    const thinking = hasActivities ? null : (
-      <p className="acp-thought acp-live-shimmer" data-activity-kind="thought">
-        Thinking
-      </p>
-    );
+    const thinking = hasActivities ? null : liveThinking;
     if (!runningHeading && thinking) return thinking;
     return (
       <div className="chat-transcript-work chat-transcript-work--running">

@@ -229,24 +229,6 @@ li[data-plan-state="inProgress"] > .acp-plan__dot {
   animation: sage-spin 2.4s linear infinite;
 }
 
-.acp-plan__activity {
-  display: grid;
-  width: 100%;
-  gap: 2px;
-  margin: 0 0 var(--space-1) var(--space-6);
-  padding: 0;
-  list-style: none;
-}
-
-.acp-plan__activity li {
-  display: flex;
-  min-width: 0;
-  gap: var(--space-2);
-  color: var(--color-text-muted);
-  font-size: var(--font-size-xs);
-  overflow-wrap: anywhere;
-}
-
 /* A settled Turn's plan, folded beside Worked for. */
 .acp-plan-chip {
   display: inline-flex;
