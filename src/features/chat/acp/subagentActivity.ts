@@ -6,6 +6,7 @@ export type CollaborationProjectionItem = Extract<
 >;
 
 export const MAX_SUBAGENT_GROUP_ITEMS = 300;
+const MAX_SUBAGENT_MESSAGES = 8;
 
 export type SubagentRowState =
   | "started working"
@@ -22,12 +23,11 @@ export type SubagentActivityRow = {
   entries: SubagentEntry[];
 };
 
-export function avatarColor(key: string): number {
-  let hash = 0;
-  for (let index = 0; index < key.length; index += 1)
-    hash = (hash * 31 + key.charCodeAt(index)) | 0;
-  return Math.abs(hash % 3);
-}
+export type SubagentMessageEntry = {
+  id: string;
+  sender: string;
+  text: string;
+};
 
 // `index` names a label's own target, `more` the rest.
 export type SubagentSegment = { text: string; index?: number; more?: true };
@@ -124,6 +124,46 @@ export function collaborationRows(
       label,
     );
   return [...rows].map(([state, entries]) => ({ state, entries }));
+}
+
+export function subagentMessages(
+  items: readonly CollaborationProjectionItem[],
+  knownNames: ReadonlyMap<string, string>,
+): SubagentMessageEntry[] {
+  const out: SubagentMessageEntry[] = [];
+  const seen = new Set<string>();
+  for (const member of items) {
+    if (out.length >= MAX_SUBAGENT_MESSAGES) break;
+    const text = member.payload.summary.trim();
+    if (!text || member.payload.operation === "spawnAgent") continue;
+    if (member.payload.operation === "wait" && text === "Waiting for children")
+      continue;
+    if (
+      member.payload.operation === "wait" &&
+      (member.payload.agentStates ?? []).some(
+        ([, state]) => state === "running" || state === "pendingInit",
+      )
+    )
+      continue;
+    const keyName = member.payload.agentKey
+      ? knownNames.get(member.payload.agentKey)
+      : undefined;
+    const labels = member.payload.receiverLabels
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0 && entry !== "Subagent");
+    const fallback =
+      member.payload.operation === "completed" &&
+      member.payload.label.trim() &&
+      member.payload.label.trim() !== "Subagent"
+        ? member.payload.label.trim()
+        : "";
+    const sender = keyName || labels.join(", ") || fallback || "Subagent";
+    const dedupeKey = `${sender}\0${text}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    out.push({ id: member.id, sender, text });
+  }
+  return out;
 }
 
 function entryCount(item: CollaborationProjectionItem): number {

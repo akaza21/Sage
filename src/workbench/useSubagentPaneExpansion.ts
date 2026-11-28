@@ -1,21 +1,27 @@
 import { useEffect, useRef } from "react";
-import type { SubagentPaneTarget } from "../app/subagentPaneStore";
+import { selectAgentPaneView } from "./agentPaneViews";
+import { useAgentChangesState } from "./agentChangesState";
 
 export function useSubagentPaneExpansion({
   expanded,
   selected,
-  target,
+  openSeq,
   onExpandedChange,
 }: {
   expanded: boolean;
   selected: boolean;
-  target: SubagentPaneTarget | null;
+  openSeq: number;
   onExpandedChange?: (expanded: boolean) => void;
 }) {
-  const previousTarget = useRef<SubagentPaneTarget | null>(null);
+  const previousSeq = useRef(openSeq);
   useEffect(() => {
-    const previous = previousTarget.current;
-    previousTarget.current = target;
-    if (selected && !expanded && previous !== target) onExpandedChange?.(true);
-  }, [expanded, onExpandedChange, selected, target]);
+    const previous = previousSeq.current;
+    previousSeq.current = openSeq;
+    if (openSeq <= 0 || previous === openSeq) return;
+    useAgentChangesState.getState().select(false);
+    selectAgentPaneView(null);
+    if (selected && !expanded) {
+      onExpandedChange?.(true);
+    }
+  }, [expanded, onExpandedChange, openSeq, selected]);
 }

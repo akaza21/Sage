@@ -1,6 +1,7 @@
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -14,7 +15,10 @@ import type {
   SageAgentSessionId,
 } from "../domain/acp";
 import { useSubagentPaneStore } from "../app/subagentPaneStore";
+import { projectRecentAgents } from "./agentArtifactTabPresentation";
+import { AgentTaskSubagentSummary } from "./AgentTaskSubagentSummary";
 import { SubagentSurface } from "./SubagentSurface";
+import { subagentTimes } from "./SubagentResourceRows";
 import { resetSubagentLiveness } from "./subagentLiveness";
 
 const readChild = vi.hoisted(() => vi.fn());
@@ -54,7 +58,7 @@ afterEach(() => {
   childNotices.clear();
   subscribeGate.wait = null;
   desktop.runtime = false;
-  useSubagentPaneStore.setState({ list: false });
+  useSubagentPaneStore.getState().clear();
   resetSubagentLiveness();
 });
 
@@ -681,8 +685,9 @@ it.each([
       screen.getByRole("heading", { level: 1, name: "Count readme" }),
     ).toBeVisible();
     expect(
-      screen.getByRole("button", { name: "Back to subagents" }),
-    ).toBeVisible();
+      screen.queryByRole("button", { name: "Back to subagents" }),
+    ).toBeNull();
+    expect(container.querySelector(".subagent-avatar")).toBeNull();
     const model = container.querySelector(".subagent-surface__model");
     if (label) expect(model).toHaveTextContent(label);
     else expect(model).toBeNull();
@@ -763,28 +768,38 @@ it.each([
 ])(
   "moves a child of an ended spawn turn to done once the parent projection settles it as %s",
   (state, shown, untimed) => {
-    useSubagentPaneStore.setState({ list: true });
-    const view = (page: AcpChatPage) => (
-      <SubagentSurface
-        page={page}
-        projectGeneration="3"
-        itemId="spawn"
-        agentKey="child"
-      />
-    );
-    const { rerender } = render(view(spawnFromEndedTurn("7")));
-    const active = screen.getByRole("region", { name: "Active subagents" });
-    expect(within(active).getByText("Working")).toBeVisible();
-    rerender(view(spawnFromEndedTurn("8", "completed", state, untimed)));
-    const done = screen.getByRole("region", { name: "Done subagents" });
-    expect(within(done).getByText(shown)).toBeVisible();
-    // A child is aged only by an end time its parent projection knows.
-    expect(done.querySelector("time") !== null).toBe(
-      !untimed && state !== "unknown",
-    );
+    const view = (page: AcpChatPage) => {
+      const agents = projectRecentAgents(page, page.chatId);
+      return (
+        <AgentTaskSubagentSummary
+          recentAgents={agents}
+          onSelect={() => undefined}
+        />
+      );
+    };
+    const runningPage = spawnFromEndedTurn("7");
+    const { rerender } = render(view(runningPage));
+    const section = screen.getByRole("region", { name: "Subagents" });
     expect(
-      screen.queryByRole("region", { name: "Active subagents" }),
-    ).toBeNull();
+      within(section).getByLabelText("Recent subagents working: 1"),
+    ).toBeInTheDocument();
+    const settledPage = spawnFromEndedTurn("8", "completed", state, untimed);
+    rerender(view(settledPage));
+    expect(
+      within(screen.getByRole("region", { name: "Subagents" })).getByText(
+        shown,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Subagents" })).getByLabelText(
+        "Recent subagents working: 0",
+      ),
+    ).toBeInTheDocument();
+    // A child is timed only by an end time its parent projection knows.
+    const recent = projectRecentAgents(settledPage, settledPage.chatId);
+    const times = subagentTimes(settledPage, recent);
+    const timed = recent[0].status !== "unknown" && times.has(recent[0].id);
+    expect(timed).toBe(!untimed && state !== "unknown");
     expect(readChild).not.toHaveBeenCalled();
   },
 );
@@ -820,3 +835,51 @@ it.each([
     expect(readChild).toHaveBeenCalledTimes(1);
   },
 );
+
+it("collapses intermediate tool steps behind Worked for Ns toggle above the final answer", async () => {
+  readChild.mockResolvedValue(
+    childRead([
+      {
+        status: "completed",
+        items: [
+          {
+            id: "tool-1",
+            lifecycle: "completed",
+            tool_state: "completed",
+            payload: {
+              kind: "toolCall",
+              payload: {
+                category: "execute",
+                label: "Check files",
+                inputSummary: "rg App",
+                outputSummary: "Found App",
+                locations: [],
+                execution: {
+                  cwd: null,
+                  exitCode: 0,
+                  outputTruncated: false,
+                },
+              },
+            },
+          },
+          text("final-answer", "## Root Layout"),
+        ],
+      },
+    ]),
+  );
+  render(
+    <SubagentSurface
+      page={spawnFromEndedTurn("7", "completed", "completed", false)}
+      projectGeneration="3"
+      itemId="spawn"
+      agentKey="child"
+    />,
+  );
+  expect(await screen.findByText("Root Layout")).toBeVisible();
+  const toggle = screen.getByRole("button", { name: "Worked for 25s" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("Check files")).toBeNull();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("Check files")).toBeVisible();
+});

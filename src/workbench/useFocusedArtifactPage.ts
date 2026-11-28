@@ -6,16 +6,20 @@ import { useWorkbenchStore } from "../app/store";
 import {
   latestSubagentForPage,
   ownerFromFocusedPage,
+  sameSubagentTarget,
   subagentPaneForPage,
+  subagentTabsForPage,
   useSubagentPaneStore,
   validFocusedSubagentPage,
 } from "../app/subagentPaneStore";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 
-/** The focused Chat's page, owner and subagent target for the right pane. */
+/** The focused Chat's page, owner and subagent tabs for the right pane. */
 export function useFocusedArtifactPage() {
+  const subagentTabs = useSubagentPaneStore((state) => state.tabs);
   const subagentOpen = useSubagentPaneStore((state) => state.open);
   const subagentSelectedState = useSubagentPaneStore((state) => state.selected);
+  const subagentOpenSeq = useSubagentPaneStore((state) => state.openSeq);
   const project = useWorkbenchStore((state) => state.project);
   const projectGeneration = useWorkbenchStore(
     (state) => state.projectGeneration,
@@ -42,17 +46,30 @@ export function useFocusedArtifactPage() {
     () => ownerFromFocusedPage(focusedPage, focusedPageValid),
     [focusedPage, focusedPageValid],
   );
-  const selectedSubagent = subagentPaneForPage(
-    subagentOpen,
-    focusedPageValid ? focusedPage : null,
+  const validPage = focusedPageValid ? focusedPage : null;
+  const openSubagentTabs = useMemo(
+    () => subagentTabsForPage(subagentTabs, validPage),
+    [subagentTabs, validPage],
   );
-  const subagentTarget =
-    selectedSubagent ??
-    latestSubagentForPage(focusedPageValid ? focusedPage : null);
-  const subagentAvailable = subagentTarget !== null;
+  const selectedSubagent = subagentPaneForPage(subagentOpen, validPage);
+  const activeSubagentTab =
+    openSubagentTabs.find((tab) => sameSubagentTarget(tab, selectedSubagent)) ??
+    null;
+  const subagentTarget = activeSubagentTab
+    ? {
+        owner: activeSubagentTab.owner,
+        itemId: activeSubagentTab.itemId,
+        agentKey: activeSubagentTab.agentKey,
+      }
+    : selectedSubagent;
+  const collapsedSubagent = useMemo(
+    () => latestSubagentForPage(validPage),
+    [validPage],
+  );
   return {
     subagentOpen,
     subagentSelectedState,
+    subagentOpenSeq,
     project,
     projectGeneration,
     nativeTransitionEpoch,
@@ -62,8 +79,14 @@ export function useFocusedArtifactPage() {
     focusedScope,
     focusedPageValid,
     focusedOwner,
+    openSubagentTabs,
+    activeSubagentTab,
     selectedSubagent,
     subagentTarget,
-    subagentAvailable,
+    subagentItemId:
+      openSubagentTabs[0]?.itemId ??
+      selectedSubagent?.itemId ??
+      collapsedSubagent?.itemId ??
+      null,
   };
 }

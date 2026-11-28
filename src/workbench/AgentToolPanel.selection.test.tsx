@@ -65,7 +65,7 @@ it.each(["reported resource", "already admitted tab"])(
     useAgentChangesState.getState().show(snapshotRef, 1);
     useSubagentPaneStore
       .getState()
-      .show({ owner: snapshotRef, itemId: "child", agentKey: "child" }, true);
+      .show({ owner: snapshotRef, itemId: "child", agentKey: "child" });
     const dismiss = vi.fn();
     render(
       <AgentToolPanel

@@ -13,6 +13,74 @@ export type SubagentPaneTarget = {
   agentKey: string;
 };
 
+export type SubagentPaneTab = SubagentPaneTarget & {
+  key: string;
+  label: string;
+};
+
+export type SubagentPaneShowInput = SubagentPaneTarget & {
+  label?: string;
+};
+
+const MAX_SUBAGENT_TABS_PER_OWNER = 8;
+const MAX_SUBAGENT_TABS = 32;
+
+export function subagentTabKey(
+  target: Pick<SubagentPaneTarget, "itemId" | "agentKey">,
+): string {
+  return `${target.itemId}\u0000${target.agentKey}`;
+}
+
+export function sameSubagentTarget(
+  a: SubagentPaneTarget | null | undefined,
+  b: SubagentPaneTarget | null | undefined,
+): boolean {
+  return Boolean(
+    a &&
+    b &&
+    sameAgentArtifactOwner(a.owner, b.owner) &&
+    a.itemId === b.itemId &&
+    a.agentKey === b.agentKey,
+  );
+}
+
+function cleanTabLabel(label: string | undefined): string {
+  const trimmed = label?.trim() ?? "";
+  return trimmed && trimmed !== "Subagent" ? trimmed : "";
+}
+
+export function subagentLabelForTarget(
+  page: AcpChatPage | null,
+  target: SubagentPaneShowInput,
+): string {
+  const fallback = cleanTabLabel(target.label) || "Subagent";
+  if (!page) return fallback;
+  const item = page.turns
+    .flatMap((turn) => turn.items)
+    .find(
+      (candidate): candidate is Extract<AcpItem, { kind: "collaboration" }> =>
+        candidate.id === target.itemId && candidate.kind === "collaboration",
+    );
+  if (!item) return fallback;
+  const keys =
+    item.payload.agentKeys ??
+    (item.payload.agentKey ? [item.payload.agentKey] : []);
+  const index = keys.indexOf(target.agentKey);
+  if (index >= 0) {
+    const direct = cleanTabLabel(item.payload.receiverLabels[index]);
+    if (direct) return direct;
+  }
+  if (item.payload.receiverLabels.length === 1) {
+    const single = cleanTabLabel(item.payload.receiverLabels[0]);
+    if (single) return single;
+  }
+  if (item.payload.operation === "started") {
+    const started = cleanTabLabel(item.payload.label);
+    if (started) return started;
+  }
+  return fallback;
+}
+
 export function attributedSubagentKey(
   item: Extract<AcpItem, { kind: "collaboration" }>,
   candidates: readonly (string | null | undefined)[],
@@ -70,11 +138,15 @@ export function ownerFromFocusedPage(
     : null;
 }
 
+export type ResolvedSubagentTab = SubagentPaneTab;
+
 interface SubagentPaneStore {
+  tabs: SubagentPaneTab[];
   open: SubagentPaneTarget | null;
   selected: boolean;
-  list?: boolean;
-  show: (target: SubagentPaneTarget, list?: boolean) => void;
+  openSeq: number;
+  show: (target: SubagentPaneShowInput) => void;
+  closeTab: (target: SubagentPaneTarget) => void;
   select: (selected: boolean) => void;
   clear: () => void;
 }
@@ -107,6 +179,28 @@ export function subagentPaneForPage(
   return keyed?.owner.sessionId === target.owner.sessionId ? keyed : null;
 }
 
+export function subagentTabsForPage(
+  tabs: readonly SubagentPaneTab[],
+  page: AcpChatPage | null,
+): ResolvedSubagentTab[] {
+  if (!page) return [];
+  const seen = new Set<string>();
+  const resolved: ResolvedSubagentTab[] = [];
+  for (const tab of tabs) {
+    const valid = subagentPaneForPage(tab, page);
+    if (!valid) continue;
+    const key = subagentTabKey(valid);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    resolved.push({
+      ...valid,
+      key,
+      label: subagentLabelForTarget(page, { ...valid, label: tab.label }),
+    });
+  }
+  return resolved;
+}
+
 export function latestSubagentForPage(
   page: AcpChatPage | null,
   only?: string,
@@ -137,18 +231,87 @@ export function latestSubagentForPage(
   return null;
 }
 
+function toTarget(entry: SubagentPaneTarget): SubagentPaneTarget {
+  return {
+    owner: { ...entry.owner },
+    itemId: entry.itemId,
+    agentKey: entry.agentKey,
+  };
+}
+
 export const useSubagentPaneStore = create<SubagentPaneStore>((set) => ({
+  tabs: [],
   open: null,
   selected: false,
-  show: (target, list = false) => {
+  openSeq: 0,
+  show: (input) => {
     if (
-      !validAgentArtifactOwner(target.owner) ||
-      !target.itemId ||
-      !target.agentKey
+      !validAgentArtifactOwner(input.owner) ||
+      !input.itemId ||
+      !input.agentKey
     )
       return;
-    set({ open: { ...target }, selected: true, list });
+    set((state) => {
+      const target = toTarget(input);
+      const key = subagentTabKey(target);
+      const label = cleanTabLabel(input.label) || "Subagent";
+      const existing = state.tabs.findIndex((entry) =>
+        sameSubagentTarget(entry, target),
+      );
+      let nextTabs: SubagentPaneTab[];
+      if (existing >= 0) {
+        const current = state.tabs[existing];
+        const nextLabel = cleanTabLabel(input.label) || current.label;
+        nextTabs = state.tabs.map((entry, idx) =>
+          idx === existing ? { ...entry, label: nextLabel } : entry,
+        );
+      } else {
+        const sameOwnerCount = state.tabs.filter((entry) =>
+          sameAgentArtifactOwner(entry.owner, target.owner),
+        ).length;
+        let pruned = state.tabs;
+        if (sameOwnerCount >= MAX_SUBAGENT_TABS_PER_OWNER) {
+          const dropIdx = pruned.findIndex((entry) =>
+            sameAgentArtifactOwner(entry.owner, target.owner),
+          );
+          if (dropIdx >= 0) {
+            pruned = [
+              ...pruned.slice(0, dropIdx),
+              ...pruned.slice(dropIdx + 1),
+            ];
+          }
+        }
+        if (pruned.length >= MAX_SUBAGENT_TABS) {
+          pruned = pruned.slice(pruned.length - MAX_SUBAGENT_TABS + 1);
+        }
+        nextTabs = [...pruned, { ...target, key, label }];
+      }
+      return {
+        tabs: nextTabs,
+        open: target,
+        selected: true,
+        openSeq: state.openSeq + 1,
+      };
+    });
+  },
+  closeTab: (target) => {
+    set((state) => {
+      const nextTabs = state.tabs.filter(
+        (entry) => !sameSubagentTarget(entry, target),
+      );
+      if (!sameSubagentTarget(state.open, target)) {
+        return { tabs: nextTabs };
+      }
+      const remainingOwnerTab = [...nextTabs]
+        .reverse()
+        .find((entry) => sameAgentArtifactOwner(entry.owner, target.owner));
+      return {
+        tabs: nextTabs,
+        open: remainingOwnerTab ? toTarget(remainingOwnerTab) : null,
+        selected: remainingOwnerTab ? state.selected : false,
+      };
+    });
   },
   select: (selected) => set({ selected }),
-  clear: () => set({ open: null, selected: false }),
+  clear: () => set({ tabs: [], open: null, selected: false, openSeq: 0 }),
 }));
