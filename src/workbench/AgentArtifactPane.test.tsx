@@ -73,6 +73,7 @@ import {
 import { clearAgentChatOwner, pinAgentChatOwner } from "../app/agentChatOwner";
 import { createBrowserSlice } from "../app/browserSlice";
 import { useWorkbenchStore } from "../app/store";
+import { useTerminalDockStore } from "../app/terminalDockStore";
 import { useSubagentPaneStore } from "../app/subagentPaneStore";
 import type {
   AcpChatPage,
@@ -2877,6 +2878,22 @@ describe("Agent pane launcher, diagram views and Ask pill", () => {
       expect(openBrowser).toHaveBeenCalledWith("https://example.com/docs"),
     );
     expect(screen.queryByRole("region", { name: "New tab" })).toBeNull();
+  });
+
+  it("shows a terminal dock error where Agent opens Terminal", async () => {
+    useTerminalDockStore.setState({
+      error: "Terminal visibility could not be saved.",
+    });
+    try {
+      render(<AgentArtifactPane />);
+      fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+      const launcher = await screen.findByRole("region", { name: "New tab" });
+      expect(within(launcher).getByRole("status")).toHaveTextContent(
+        "Terminal visibility could not be saved.",
+      );
+    } finally {
+      useTerminalDockStore.setState({ error: null });
+    }
   });
 
   it("refuses a non-web address in the launcher without opening a tab", async () => {

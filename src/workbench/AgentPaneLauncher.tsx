@@ -20,6 +20,8 @@ import { Folders } from "../ui/leanIconNodesLazy";
 import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
 import { validFocusedSubagentPage } from "../app/subagentPaneStore";
 import { useWorkbenchStore } from "../app/store";
+import { useTerminalDockStore } from "../app/terminalDockStore";
+import { resolveBrowserAddress } from "../features/browser/browserAddress";
 import { NoticePart } from "../features/chat/lazyParts";
 import {
   liveAgent,
@@ -237,16 +239,16 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
   const { launch, chatAvailable, terminalAvailable } =
     useContext(AgentToolsContext);
   const newPageDisabled = useBrowserPaneDisabled();
+  const terminalError = useTerminalDockStore((state) => state.error);
   const done = () => selectAgentPaneView(null);
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
+  const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const field = event.currentTarget.elements.namedItem("address");
     const text = field instanceof HTMLInputElement ? field.value.trim() : "";
     if (!text) return;
     try {
-      // The browser it opens owns address rules; load them with it.
-      const { resolveBrowserAddress } =
-        await import("../features/browser/BrowserSurface");
+      // The address rules are small; waiting on the browser chunk delayed
+      // the first submit.
       openPaneBrowser(resolveBrowserAddress(text));
       done();
     } catch (failure) {
@@ -255,10 +257,7 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
   };
   return (
     <section className="agent-pane-launcher" aria-label="New tab">
-      <form
-        className="agent-pane-launcher__address"
-        onSubmit={(event) => void submit(event)}
-      >
+      <form className="agent-pane-launcher__address" onSubmit={submit}>
         <Search size={16} aria-hidden="true" />
         <input
           name="address"
@@ -292,6 +291,8 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
           done();
         }}
       />
+      {/* Agent opens Terminal here, so its dock errors show here too. */}
+      {terminalError ? <p role="status">{terminalError}</p> : null}
       <AgentOverviewEntries
         chatId={chatId ?? ""}
         onDone={done}
