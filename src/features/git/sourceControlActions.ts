@@ -7,16 +7,25 @@ import type { FileChange, RootRepositoryStatus } from "../../domain/workbench";
 
 export type SourceGroupAction = "stage" | "unstage" | "discard";
 
+export function refreshSourceControl(): void {
+  const store = useWorkbenchStore.getState();
+  void store.refreshRepository();
+  void store.loadRepositoryInventory();
+}
+
 export function sourceActionCandidates(
   changes: readonly FileChange[],
   action: SourceGroupAction,
 ): FileChange[] {
   return changes.slice(0, 300).filter((change) => {
-    if (isConflictedChange(change)) return false;
     if (action === "discard") return isSafeDiscardChange(change);
     const status =
       action === "stage" ? change.worktreeStatus : change.indexStatus;
-    return status !== "unchanged" && status !== "unknown";
+    return (
+      !isConflictedChange(change) &&
+      status !== "unchanged" &&
+      status !== "unknown"
+    );
   });
 }
 
@@ -43,7 +52,7 @@ export async function mutateSourceGroup(
   const current = () => {
     const state = useWorkbenchStore.getState();
     const root = state.repositories.roots.find(
-      (root) => root.rootId === repository.rootId,
+      (candidate) => candidate.rootId === repository.rootId,
     );
     return (
       !state.projectTransitioning &&
@@ -56,12 +65,14 @@ export async function mutateSourceGroup(
     );
   };
   const changes = sourceActionChanges(repository, action);
-  if (changes.length === 0 || !current()) return false;
   return (
+    changes.length > 0 &&
+    current() &&
     (await initial.mutateRepositoryPaths(
       changes.map((change) => change.resource),
       action,
       action === "discard",
-    )) && current()
+    )) &&
+    current()
   );
 }

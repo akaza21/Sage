@@ -1,5 +1,8 @@
 import { useEffect, useRef } from "react";
-import { effectiveDraftChoice } from "../../app/newChatDraftNavigation";
+import {
+  draftHarness,
+  effectiveDraftChoice,
+} from "../../app/newChatDraftNavigation";
 import { draftOwnedChatId } from "../../app/newChatDraftSlice";
 import { useWorkbenchStore } from "../../app/store";
 import { AgentNavigationPart } from "../../workbench/agentNavigationLazy";
@@ -63,7 +66,10 @@ export function NewChatDraftSurface({
     )?.focus();
   }, [focusRequest]);
   useEffect(() => {
-    const available = preferredAvailableHarness(harnesses, draft?.harnessId);
+    const available = draftHarness(
+      { harnesses, selectedHarnessId, harnessDiscoveryPhase: discoveryPhase },
+      draft?.harnessId ?? null,
+    );
     if (
       draft &&
       draft.submission.status === "released" &&
@@ -82,7 +88,14 @@ export function NewChatDraftSurface({
     ) {
       void chooseHarness(draft.harnessId);
     }
-  }, [chooseHarness, draft, harnesses, selectedHarnessId, transitioning]);
+  }, [
+    chooseHarness,
+    discoveryPhase,
+    draft,
+    harnesses,
+    selectedHarnessId,
+    transitioning,
+  ]);
   if (!draft) return null;
   const targetId =
     draft.targetProjectId === undefined

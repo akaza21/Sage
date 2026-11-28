@@ -42,6 +42,12 @@ export function rememberSignInEvidence(
     return true;
   }
 }
+/** Sage's latest account evidence for this binding says it cannot send:
+ * signed out, or a turn was refused for sign-in. */
+export const signInEvidenceBlocks = (bindingId: string | null | undefined) => {
+  const state = bindingId && harnessSignInEvidence.get(bindingId)?.[1];
+  return state === "signedOut" || state === "refused";
+};
 export const harnessSignInFailures: {
   changed?: () => void;
   command: (state: HarnessSignInCommand) => void;

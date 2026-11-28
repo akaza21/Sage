@@ -174,6 +174,8 @@ export function Workbench() {
   }, []);
   useNotificationNavigation(enterNotificationChat);
   const [chatToolbar, chatToolbarRef] = useRetainedElement<HTMLDivElement>();
+  const [artifactToggleSlot, artifactToggleRef] =
+    useRetainedElement<HTMLDivElement>();
   const [terminalContainer, terminalSlotRef] =
     useRetainedElement<HTMLDivElement>();
   const dockSlot = useMemo(
@@ -185,6 +187,7 @@ export function Workbench() {
   const agentBodyProps = useMemo(
     () => ({
       bottomPanel: terminalDockSlot,
+      artifactToggleSlot,
       onPreviewTargetChange,
       layout: agentLayout,
       style: { gridTemplateColumns: agentLayout.gridTemplateColumns },
@@ -206,6 +209,7 @@ export function Workbench() {
     [
       agentArtifactExpanded,
       artifactMaximized,
+      artifactToggleSlot,
       agentCenterVisible,
       agentLayout,
       changeAgentArtifact,
@@ -251,6 +255,7 @@ export function Workbench() {
         agentNavigationCollapsed={!agentNavigationShown}
         onToggleAgentNavigation={toggleAgentNavigation}
         chatSlotRef={chatToolbarRef}
+        artifactSlotRef={artifactToggleRef}
         notices={<WorkbenchNotices />}
         terminalControls={terminal.controls}
       />
@@ -288,7 +293,14 @@ export function Workbench() {
           label="Agent settings"
           load={loadAgentSettings}
           render={(AgentSettingsSurface) => (
-            <AgentSettingsSurface chatRuntimeOwned={agentVisited} />
+            <AgentSettingsSurface
+              chatRuntimeOwned={agentVisited}
+              onOpenEditorSettings={() => {
+                useAgentSettingsState.getState().close();
+                setWindowMode("editor");
+                void useWorkbenchStore.getState().openSettings();
+              }}
+            />
           )}
         />
       ) : null}
