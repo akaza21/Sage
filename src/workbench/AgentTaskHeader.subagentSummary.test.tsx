@@ -7,7 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import { preloadAgentHeaderMenu } from "./agentTaskHeaderLazy";
 
 beforeAll(() => preloadAgentHeaderMenu());
@@ -23,12 +23,11 @@ import type { WorkbenchTab } from "../domain/workbench";
 import { AgentTaskHeader } from "./AgentTaskHeader";
 import { useAgentChangesState } from "./agentChangesState";
 import { resetSubagentLiveness } from "./subagentLiveness";
+import { fakeNativeEachTest } from "../test/fakeNative";
 
-const readChild = vi.hoisted(() => vi.fn());
-vi.mock("../services/acpChildTranscript", () => ({
-  getAcpChildTranscript: readChild,
-  subscribeChildProjectionChanges: async () => () => undefined,
-}));
+const native = fakeNativeEachTest();
+/** Child transcript reads that crossed to native (the header never reads one). */
+const childReads = () => native.argsOf("get_acp_child_transcript");
 
 const initialState = useWorkbenchStore.getState();
 const tab: WorkbenchTab = {
@@ -79,7 +78,6 @@ function collaboration(
 }
 
 beforeEach(() => {
-  readChild.mockClear();
   clearAcpProjectionRegistry();
   useWorkbenchStore.setState({
     ...initialState,
@@ -337,7 +335,7 @@ it("makes a lazily loaded child row keyboard reachable and returns Tab focus", a
     expect(screen.getByRole("button", { name: "Changes" })).toHaveFocus(),
   );
   row.focus();
-  expect(readChild).not.toHaveBeenCalled();
+  expect(childReads()).toEqual([]);
   expect(useSubagentPaneStore.getState().open).toBeNull();
   fireEvent.keyDown(row, { key: "Tab" });
   expect(screen.queryByRole("dialog", { name: "Chat resources" })).toBeNull();
@@ -364,7 +362,7 @@ it("omits unsupported subagent chrome instead of inventing empty counts", () => 
   render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
   fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
   expect(screen.queryByRole("region", { name: "Subagents" })).toBeNull();
-  expect(readChild).not.toHaveBeenCalled();
+  expect(childReads()).toEqual([]);
 });
 
 it.each([
@@ -417,7 +415,7 @@ it.each([
         );
     }
     expect(section).not.toHaveTextContent("private-");
-    expect(readChild).not.toHaveBeenCalled();
+    expect(childReads()).toEqual([]);
   },
 );
 
@@ -458,7 +456,7 @@ it("bounds 300 child observations to 128 selectable rows and truthful retained c
     "The latest 128 subagents found in the latest 256 items of the latest 128 turns",
   );
   expect(section).not.toHaveTextContent("private-");
-  expect(readChild).not.toHaveBeenCalled();
+  expect(childReads()).toEqual([]);
 });
 
 it.each(["project", "generation", "transition"])(
@@ -610,7 +608,7 @@ it("keeps Task lifecycle metadata readable without a child selection or transcri
   expect(section).toHaveTextContent("1 working");
   expect(section).toHaveTextContent("1 done");
   expect(useSubagentPaneStore.getState().open).toBeNull();
-  expect(readChild).not.toHaveBeenCalled();
+  expect(childReads()).toEqual([]);
 });
 
 afterEach(() => {
@@ -894,6 +892,6 @@ it.each([
     expect(
       within(section).getByRole("button", { name: "Open subagent Reviewer" }),
     ).toHaveTextContent(shown);
-    expect(readChild).not.toHaveBeenCalled();
+    expect(childReads()).toEqual([]);
   },
 );

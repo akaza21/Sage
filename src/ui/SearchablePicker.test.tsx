@@ -7,13 +7,22 @@ import {
   screen,
 } from "@testing-library/react";
 import { useRef, useState } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import {
   SearchablePicker,
   type SearchablePickerOption,
 } from "./SearchablePicker";
 
+import { PickerOption } from "./PickerOption";
 import { preloadSearchablePicker } from "./searchablePickerLoad";
 
 beforeAll(() => preloadSearchablePicker());
@@ -409,23 +418,30 @@ describe("SearchablePicker", () => {
   });
 
   it("keeps unaffected option rows memoized across active navigation", () => {
-    const onOptionRender = vi.fn();
+    // Performance guard: count renders of the production option through its
+    // memoised render function, so React's own memo bail-out decides what
+    // is counted.
+    const memoised = PickerOption as unknown as {
+      type: (props: { candidate: { id: string } }) => unknown;
+    };
+    const renders = vi.spyOn(memoised, "type");
+    onTestFinished(() => renders.mockRestore());
     render(
       <SearchablePicker
         ariaLabel="Picker"
         candidates={options}
-        onOptionRender={onOptionRender}
         onSelect={vi.fn()}
         selectedId="one"
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Picker" }));
-    onOptionRender.mockClear();
+    renders.mockClear();
     fireEvent.keyDown(screen.getByRole("combobox", { name: "Picker" }), {
       key: "ArrowDown",
     });
-    expect(onOptionRender).toHaveBeenCalledTimes(1);
-    expect(onOptionRender).toHaveBeenCalledWith("one");
+    expect(renders.mock.calls.map(([props]) => props.candidate.id)).toEqual([
+      "one",
+    ]);
   });
 
   it("fails closed when an open picker becomes disabled", async () => {

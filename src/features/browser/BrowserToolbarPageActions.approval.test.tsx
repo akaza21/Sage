@@ -1,39 +1,26 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import type { BrowserOperationProjection } from "../../domain/browserOperation";
 import type { BrowserAgentControl } from "../../ports/nativeBrowserPort";
+import { fakeNativeEachTest } from "../../test/fakeNative";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { BrowserToolbarPageActions } from "./BrowserAttachmentControls";
 
-const native = vi.hoisted(() => ({
-  control: null as BrowserAgentControl | null,
-  listeners: new Set<(event: { payload: { tabId: string } }) => void>(),
-  registration: null as Promise<void> | null,
-  read: null as Promise<BrowserAgentControl | null> | null,
-}));
-vi.mock("../../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: async (
-    _name: string,
-    handler: (event: { payload: { tabId: string } }) => void,
-  ) => {
-    await native.registration;
-    native.listeners.add(handler);
-    return () => native.listeners.delete(handler);
-  },
-}));
-vi.mock("../../ports/nativeBrowserPort", () => ({
-  browserAgentControl: async () => native.read ?? native.control,
-  browserAttachmentStatus: async () => null,
-}));
-
+const native = fakeNativeEachTest();
+const CONTROL_EVENT = "browser:agent-control";
+/** Rust's current approval for the tab, or a pending read to answer later. */
+let control: BrowserAgentControl | null = null;
+let read: Promise<BrowserAgentControl | null> | null = null;
+beforeEach(() => {
+  native.handle("browser_control", () => read ?? control);
+  native.handle("browser_attachment_status", () => null);
+});
 afterEach(() => {
   cleanup();
-  native.control = null;
-  native.listeners.clear();
-  native.registration = null;
-  native.read = null;
+  control = null;
+  read = null;
 });
+const controlChanged = () => native.emit(CONTROL_EVENT, { tabId: "browser-1" });
 
 const approved: BrowserAgentControl = {
   projectId: "project-1",
@@ -64,7 +51,7 @@ function tree(
 }
 
 it("shows a new developer grant and its revocation while the first elevated command is pending", async () => {
-  native.control = { ...approved, developerMode: false };
+  control = { ...approved, developerMode: false };
   const evaluation: BrowserOperationProjection = {
     projectId: "project-1",
     chatId: "chat-1",
@@ -85,7 +72,7 @@ it("shows a new developer grant and its revocation while the first elevated comm
   // the import rather than race it against a one-second query.
   await settleLazyModules();
   await screen.findByRole("button", { name: "Take over" });
-  await waitFor(() => expect(native.listeners.size).toBe(1));
+  await waitFor(() => expect(native.listeners(CONTROL_EVENT)).toBe(1));
   expect(screen.queryByText("Developer mode")).toBeNull();
 
   let finish!: () => void;
@@ -97,10 +84,9 @@ it("shows a new developer grant and its revocation while the first elevated comm
     );
   });
   try {
-    native.control = approved;
+    control = approved;
     await act(async () => {
-      for (const listener of native.listeners)
-        listener({ payload: { tabId: "browser-1" } });
+      controlChanged();
     });
     expect(screen.getByText("Developer mode")).toBeVisible();
     expect(screen.getByRole("status")).toHaveAttribute(
@@ -108,10 +94,9 @@ it("shows a new developer grant and its revocation while the first elevated comm
       "Agent has a browser action pending · Research chat",
     );
 
-    native.control = { ...approved, developerMode: false };
+    control = { ...approved, developerMode: false };
     await act(async () => {
-      for (const listener of native.listeners)
-        listener({ payload: { tabId: "browser-1" } });
+      controlChanged();
     });
     expect(screen.queryByText("Developer mode")).toBeNull();
     expect(screen.getByRole("status")).toHaveAttribute(
@@ -131,14 +116,13 @@ it("shows a new developer grant and its revocation while the first elevated comm
 });
 
 it("refreshes approval revocation while visible and releases its subscription while hidden", async () => {
-  native.control = approved;
+  control = approved;
   const view = render(tree(true));
   await screen.findByText("Developer mode");
-  await waitFor(() => expect(native.listeners.size).toBe(1));
-  native.control = { ...approved, developerMode: false };
+  await waitFor(() => expect(native.listeners(CONTROL_EVENT)).toBe(1));
+  control = { ...approved, developerMode: false };
   await act(async () => {
-    for (const listener of native.listeners)
-      listener({ payload: { tabId: "browser-1" } });
+    controlChanged();
   });
   expect(screen.queryByText("Developer mode")).toBeNull();
   expect(screen.getByRole("status")).toHaveAttribute(
@@ -147,40 +131,34 @@ it("refreshes approval revocation while visible and releases its subscription wh
   );
   view.rerender(tree(false));
   expect(view.container).toBeEmptyDOMElement();
-  expect(native.listeners.size).toBe(0);
-  native.control = approved;
+  expect(native.listeners(CONTROL_EVENT)).toBe(0);
+  control = approved;
   view.rerender(tree(true));
   await screen.findByText("Developer mode");
-  await waitFor(() => expect(native.listeners.size).toBe(1));
+  await waitFor(() => expect(native.listeners(CONTROL_EVENT)).toBe(1));
   view.unmount();
-  expect(native.listeners.size).toBe(0);
+  expect(native.listeners(CONTROL_EVENT)).toBe(0);
 });
 
 it("shows a grant made before listener registration completes", async () => {
-  let register!: () => void;
-  native.registration = new Promise<void>((resolve) => {
-    register = resolve;
-  });
-  native.control = { ...approved, developerMode: false };
+  const register = native.holdListen();
+  control = { ...approved, developerMode: false };
   render(tree(true));
   await act(async () => undefined);
-  native.control = approved;
+  control = approved;
   await act(async () => register());
   expect(await screen.findByText("Developer mode")).toBeVisible();
 });
 
 it("clears a grant revoked before the waking listener finishes registering", async () => {
-  native.control = approved;
+  control = approved;
   const view = render(tree(true));
   await screen.findByText("Developer mode");
   view.rerender(tree(false));
-  let register!: () => void;
-  native.registration = new Promise<void>((resolve) => {
-    register = resolve;
-  });
+  const register = native.holdListen();
   view.rerender(tree(true));
   await act(async () => undefined);
-  native.control = { ...approved, developerMode: false };
+  control = { ...approved, developerMode: false };
   await act(async () => register());
   await waitFor(() => expect(screen.queryByText("Developer mode")).toBeNull());
   expect(screen.getByRole("button", { name: "Take over" })).toBeVisible();
@@ -188,16 +166,15 @@ it("clears a grant revoked before the waking listener finishes registering", asy
 
 it("does not restore approval from a late read after a newer revocation event", async () => {
   let finish!: (control: BrowserAgentControl | null) => void;
-  native.read = new Promise((resolve) => {
+  read = new Promise((resolve) => {
     finish = resolve;
   });
   render(tree(true));
   await act(async () => undefined);
-  native.read = null;
-  native.control = { ...approved, developerMode: false };
+  read = null;
+  control = { ...approved, developerMode: false };
   await act(async () => {
-    for (const listener of native.listeners)
-      listener({ payload: { tabId: "browser-1" } });
+    controlChanged();
     finish(approved);
   });
   expect(
@@ -207,28 +184,25 @@ it("does not restore approval from a late read after a newer revocation event", 
 });
 
 it("releases a subscription that finishes registering after the controls sleep", async () => {
-  let finish!: () => void;
-  native.registration = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
+  const finish = native.holdListen();
   const view = render(tree(true));
   await act(async () => undefined);
   view.rerender(tree(false));
   await act(async () => finish());
-  expect(native.listeners.size).toBe(0);
+  expect(native.listeners(CONTROL_EVENT)).toBe(0);
   expect(view.container).toBeEmptyDOMElement();
 });
 
 it("ignores an approval read completed during sleep and refreshes from Rust on wake", async () => {
   let finish!: (control: BrowserAgentControl | null) => void;
-  native.read = new Promise((resolve) => {
+  read = new Promise((resolve) => {
     finish = resolve;
   });
   const view = render(tree(true));
   view.rerender(tree(false));
   await act(async () => finish(approved));
   expect(view.container).toBeEmptyDOMElement();
-  native.read = new Promise(() => undefined);
+  read = new Promise(() => undefined);
   view.rerender(tree(true, "2"));
   expect(screen.queryByText("Developer mode")).toBeNull();
   expect(screen.queryByRole("button", { name: "Stop agent" })).toBeNull();
