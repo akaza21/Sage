@@ -157,7 +157,6 @@
 }
 
 .composer-model-picker .searchable-picker__option {
-  min-height: var(--control-height-compact);
   grid-template-columns: minmax(0, 1fr) 16px;
   align-items: center;
   gap: 8px;

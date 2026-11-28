@@ -1267,7 +1267,7 @@ describe("ChatSurface ACP resource integration", () => {
     );
     expect(
       screen.getByRole("button", { name: "Send message" }),
-    ).toHaveAttribute("title", "Queue message");
+    ).toHaveAttribute("data-tooltip", "Queue message");
 
     fireEvent.keyDown(composer, { key: "Enter" });
     await waitFor(() => expect(screen.getByText("Follow up")).toBeVisible());
@@ -6013,7 +6013,7 @@ describe("ChatSurface composer context", () => {
     fireEvent(mic, mouseDown);
     expect(mouseDown.defaultPrevented).toBe(true);
     expect(mic).toHaveAttribute(
-      "title",
+      "data-tooltip",
       expect.stringMatching(/online service/i),
     );
     fireEvent.click(mic);

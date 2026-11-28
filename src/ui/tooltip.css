@@ -1,32 +1,30 @@
+/* The motion token is 0 ms under reduced motion, and the UA hides [hidden]. */
 .tooltip {
   position: fixed;
   z-index: var(--z-alert);
   max-width: min(320px, calc(100vw - 16px));
   padding: 4px 8px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-sm);
-  color: var(--color-text-primary);
-  background: var(--color-surface);
-  box-shadow: var(--elevation-popover);
+  border: 1px solid var(--color-hairline-highlight);
+  border-radius: var(--radius-xl);
+  color: var(--color-text-secondary);
+  background: var(--color-raised);
+  box-shadow: var(--elevation-menu);
   font-size: var(--type-size-caption);
   line-height: 1.4;
   overflow-wrap: anywhere;
-  animation: tooltip-enter var(--motion-duration-fast) ease-out;
+  animation: tooltip-enter var(--motion-duration-fast) var(--motion-ease-out);
 }
 
-.tooltip[hidden] {
-  display: none;
+/* The shortcut, from the control's aria-keyshortcuts. */
+.tooltip:not([data-keys=""])::after {
+  margin-left: 8px;
+  color: var(--color-text-muted);
+  content: attr(data-keys);
 }
 
 @keyframes tooltip-enter {
   from {
     opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tooltip {
-    animation: none;
   }
 }
 

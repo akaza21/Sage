@@ -62,13 +62,6 @@
      scrolls the menu sideways; pin the single column to the menu instead. */
   grid-template-columns: minmax(0, 1fr);
   margin-left: 36px;
-  padding: var(--space-2);
-  gap: 0;
-}
-.agent-header-more__menu .menu-item {
-  min-height: 28px;
-  gap: var(--space-3);
-  padding: var(--space-1) var(--space-3);
 }
 .agent-header-more__project {
   display: flex;
@@ -76,7 +69,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: 0 var(--space-1) 0 var(--space-3);
+  padding: 0 var(--space-1) 0 var(--space-2);
   color: var(--color-text-secondary);
   font-size: var(--font-size-xs);
 }
