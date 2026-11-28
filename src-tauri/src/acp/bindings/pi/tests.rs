@@ -304,6 +304,53 @@ fn duplicate_tool_start_cannot_reopen_a_terminal_tool() {
 }
 
 #[test]
+fn shell_rows_keep_command_and_exit_code_and_a_stopped_tool_is_cancelled() {
+    let mut translator = admitted_translator(8);
+    translator.bridge_tools = true;
+    accept_prompt(&mut translator, "turn-shell");
+    translator.ingest(br#"{"type":"agent_start"}"#).unwrap();
+    assert_eq!(
+        translator
+            .ingest(br#"{"type":"tool_execution_start","toolCallId":"sh-1","toolName":"bash","args":{"command":"cargo test --lib"}}"#)
+            .unwrap(),
+        vec![AdapterOutput::ToolStarted {
+            external_id: "sh-1".into(),
+            name: "bash".into(),
+            path: None,
+            command: Some("cargo test --lib".into()),
+        }]
+    );
+    // Pi 1.5 to 1.7: a non-zero exit is an error result with structuredContent.
+    let end = br#"{"type":"tool_execution_end","toolCallId":"sh-1","toolName":"bash","isError":true,"result":{"content":[{"type":"text","text":"boom\n\nCommand exited with code 2"}],"structuredContent":{"output":"boom","truncated":false,"exit_code":2,"wall_time_seconds":0.1}}}"#;
+    assert!(matches!(
+        translator.ingest(end).unwrap().as_slice(),
+        [AdapterOutput::ToolTerminal {
+            outcome: ToolOutcome::Failed,
+            exit_code: Some(2),
+            ..
+        }]
+    ));
+    translator
+        .ingest(br#"{"type":"tool_execution_start","toolCallId":"sh-2","toolName":"bash","args":{"command":"sleep 30"}}"#)
+        .unwrap();
+    translator.begin(Operation::Abort).unwrap();
+    let stopped = br#"{"type":"tool_execution_end","toolCallId":"sh-2","toolName":"bash","isError":true,"result":{"content":[{"type":"text","text":"Command aborted"}]}}"#;
+    assert!(matches!(
+        translator.ingest(stopped).unwrap().as_slice(),
+        [AdapterOutput::ToolTerminal {
+            outcome: ToolOutcome::Cancelled,
+            exit_code: None,
+            ..
+        }]
+    ));
+    // A replayed end after Stop is the same end, not a conflict.
+    assert_eq!(
+        translator.ingest(end).unwrap(),
+        vec![AdapterOutput::DuplicateIgnored]
+    );
+}
+
+#[test]
 fn pi_compaction_start_and_end_correlate_one_notice_lifecycle() {
     let mut translator = admitted_translator(8);
     accept_prompt(&mut translator, "turn-compaction");
@@ -436,7 +483,8 @@ fn denial_latch_survives_abort_enqueue_and_response_failures() {
             .ingest(&failed_response(&abort.command_id, "abort", Value::Null))
             .unwrap(),
         vec![AdapterOutput::Error {
-            code: "command_failed"
+            code: "command_failed",
+            message: None,
         }]
     );
     assert_eq!(
@@ -541,25 +589,35 @@ fn correlated_failures_are_bounded_and_never_expose_provider_payloads() {
         })
         .unwrap()
         .remove(0);
-    let output = translator
-        .ingest(&failed_response(
-            &prompt.command_id,
-            "prompt",
-            json!({"error":"Bearer top-secret C:\\Users\\private"}),
-        ))
-        .unwrap();
-    assert!(matches!(
-        output.as_slice(),
-        [
-            AdapterOutput::Error {
-                code: "command_failed"
-            },
-            AdapterOutput::TurnTerminal {
-                outcome: TerminalOutcome::Failed,
-                ..
-            }
-        ]
-    ));
+    // Pi gives its reason beside `data`, as its recorded `auth-fail` shows.
+    let refusal = serde_json::to_vec(&json!({
+        "type": "response",
+        "id": prompt.command_id,
+        "command": "prompt",
+        "success": false,
+        "error": "No API key found. Bearer top-secret C:\\Users\\private\\providers.md",
+        "data": {"error": "Bearer top-secret"},
+    }))
+    .unwrap();
+    let output = translator.ingest(&refusal).unwrap();
+    let [
+        AdapterOutput::Error {
+            code: "command_failed",
+            message: Some(shown),
+        },
+        AdapterOutput::FailureDetail {
+            message: Some(detail),
+        },
+        AdapterOutput::TurnTerminal {
+            outcome: TerminalOutcome::Failed,
+            ..
+        },
+    ] = output.as_slice()
+    else {
+        panic!("{output:?}");
+    };
+    assert!(shown.starts_with("No API key found."), "{shown}");
+    assert_eq!(shown, detail);
     let rendered = format!("{output:?}");
     assert!(!rendered.contains("top-secret"));
     assert!(!rendered.contains("Users"));

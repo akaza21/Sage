@@ -1,15 +1,11 @@
 use crate::acp::bindings::adapter::{
-    AdapterEvent, AdapterIdentity, AdapterModel, AdapterRuntimeError, ResourceMapper,
+    AdapterEvent, AdapterIdentity, AdapterModel, AdapterRuntimeError,
 };
 use sage_acp_protocol::{
-    contract::{BoundedVec, RequiredText, SafeText},
-    intent::{
-        ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory,
-        session_event::SessionScopedEvent,
-    },
+    contract::{RequiredText, SafeText},
+    intent::{ExternalId, NormalizedPayload, ToolCategory, session_event::SessionScopedEvent},
     lifecycle::{ItemLifecycle, ToolState},
 };
-use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 use sage_core::limits::LIMITS;
 
 use super::super::PiRuntime;
@@ -302,62 +298,6 @@ pub(super) fn text_payload(value: impl Into<String>) -> NormalizedPayload {
     NormalizedPayload::Text {
         text: SafeText::new("text", value).expect("Pi translator enforces text bound"),
     }
-}
-
-pub(super) fn tool_start_payload(
-    name: String,
-    path: Option<&str>,
-    resources: &dyn ResourceMapper,
-) -> Result<NormalizedPayload, AdapterRuntimeError> {
-    let category = match name.as_str() {
-        "read" => ToolCategory::Read,
-        "edit" | "write" => ToolCategory::Edit,
-        "bash" | "powershell" => ToolCategory::Execute,
-        "grep" | "find" | "ls" => ToolCategory::Search,
-        _ => ToolCategory::Other,
-    };
-    let mapped = path.map(|path| resources.map_existing(path));
-    let relative = mapped
-        .as_ref()
-        .and_then(|mapped| mapped.as_ref().ok())
-        .map(|resource| resource.relative_path.as_str());
-    let label = tool_label(&name, relative);
-    let locations = match mapped {
-        Some(mapped) => {
-            let location = match mapped {
-                Ok(resource) => SafeResourceLocation::Resource { resource },
-                Err(reason) => SafeResourceLocation::unavailable(reason),
-            };
-            BoundedVec::<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>::new(
-                "locations",
-                vec![location],
-            )
-            .map_err(|_| AdapterRuntimeError::Frame)?
-        }
-        None => Default::default(),
-    };
-    Ok(NormalizedPayload::ToolCall {
-        execution: Default::default(),
-        category,
-        label: SafeText::new("toolLabel", label).map_err(|_| AdapterRuntimeError::Frame)?,
-        input_summary: None,
-        output_summary: None,
-        locations,
-        command_activity: Default::default(),
-    })
-}
-
-fn tool_label(name: &str, path: Option<&str>) -> String {
-    let (verb, target) = match name {
-        "read" => ("Read", "a file"),
-        "edit" => ("Edited", "a file"),
-        "write" => ("Wrote", "a file"),
-        "grep" | "find" => ("Searched", "files"),
-        "ls" => ("Listed", "a folder"),
-        "bash" | "powershell" => return "Shell command".into(),
-        _ => return name.into(),
-    };
-    format!("{verb} {}", path.unwrap_or(target))
 }
 
 pub(in crate::acp::bindings::pi::runtime) fn unsupported(

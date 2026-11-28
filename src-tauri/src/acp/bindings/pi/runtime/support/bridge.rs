@@ -339,6 +339,10 @@ impl PiRuntime {
         }
         let allowed = *decision == PermissionDecision::AllowOnce;
         pending.approved = allowed;
+        let tool_id = pending.prepared.tool_id().to_owned();
+        if let Some(bridge) = self.bridge.as_mut().filter(|_| !allowed) {
+            bridge.declined.insert(tool_id);
+        }
         self.translator.take_pending_ui();
         let response = reply(
             request_id.as_str(),
