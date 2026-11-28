@@ -6,26 +6,14 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { AcpItem } from "../../../domain/acp";
-import * as responseImage from "../../../services/acpDesktopResponseImage";
 import { safeItem } from "../../../services/acpDesktopResponseItems";
 
 import { ImageItem } from "./ImageItem";
 
-vi.mock("../../../services/acpDesktopResponseImage", async (original) => {
-  const actual = await original<typeof responseImage>();
-  return {
-    ...actual,
-    admittedImageDataUrl: vi.fn(actual.admittedImageDataUrl),
-  };
-});
-
-afterEach(() => {
-  cleanup();
-  vi.mocked(responseImage.admittedImageDataUrl).mockClear();
-});
+afterEach(() => cleanup());
 
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
@@ -40,13 +28,22 @@ function item(dataUrl = `data:image/png;base64,${png}`, id = "image-one") {
 
 describe("ImageItem", () => {
   it("keeps an unchanged thumbnail on screen across parent updates without revalidating it", () => {
+    // Performance guard (2abdcf5ed): prompt attachments render ImageItem
+    // outside the item memo, so an unchanged image must not re-render (and
+    // re-validate its data URL) on every streamed update. Count renders of
+    // the memoised function so React's own bail-out decides what counts.
+    const memoised = ImageItem as unknown as {
+      type: (props: object) => unknown;
+    };
+    const renders = vi.spyOn(memoised, "type");
+    onTestFinished(() => renders.mockRestore());
     const image = item();
     const { rerender } = render(<ImageItem item={image} thumbnail />);
     rerender(<ImageItem item={image} thumbnail />);
     const thumbnail = screen.getByRole("img");
     expect(thumbnail).toBeVisible();
     expect(thumbnail).toHaveAttribute("src", image.payload.dataUrl);
-    expect(responseImage.admittedImageDataUrl).toHaveBeenCalledOnce();
+    expect(renders).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Open image viewer" }));
     expect(within(screen.getByRole("dialog")).getByRole("img")).toHaveAttribute(
       "src",

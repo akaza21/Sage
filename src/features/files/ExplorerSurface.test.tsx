@@ -6,18 +6,28 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { useEditorSettingsStore } from "../../app/editorSettingsStore";
 import { useWorkbenchStore } from "../../app/store";
 import { childResource, resourceKey } from "../../domain/resourceIdentity";
+import { ExplorerRow } from "./ExplorerRow";
 import { ExplorerSurface } from "./ExplorerSurface";
 
-const { fileKindIcon } = vi.hoisted(() => ({
-  fileKindIcon: vi.fn(() => <span data-testid="file-kind-icon" />),
-}));
-
-vi.mock("./FileKindIcon", () => ({ FileKindIcon: fileKindIcon }));
+/**
+ * Performance guard: count renders of the production row through its
+ * memoised render function, so React's own memo bail-out decides what is
+ * counted. Returns the row paths rendered since the last read.
+ */
+function countRowRenders() {
+  const row = (ExplorerRow as unknown as { type: { render: object } }).type;
+  const renders = vi.spyOn(
+    row as unknown as { render: (props: { path?: string }) => unknown },
+    "render",
+  );
+  onTestFinished(() => renders.mockRestore());
+  return renders;
+}
 
 Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
   configurable: true,
@@ -154,15 +164,14 @@ it("updates only the affected memoized Explorer rows when selection changes", ()
     expandedDirectories: {},
   });
 
+  const renders = countRowRenders();
   render(<ExplorerSurface />);
-  fileKindIcon.mockClear();
+  renders.mockClear();
 
   act(() => useWorkbenchStore.setState({ selectedResource: second }));
 
-  const renderedRows = (
-    fileKindIcon.mock.calls as unknown as Array<[{ path?: string }]>
-  ).filter(([props]) => props.path !== "A");
-  expect(renderedRows).toHaveLength(2);
+  // Only the rows losing and gaining selection re-render.
+  expect(renders).toHaveBeenCalledTimes(2);
   expect(
     screen.getByRole("treeitem", { name: "Open file src/first.ts" }),
   ).not.toHaveAttribute("aria-current");
@@ -486,13 +495,14 @@ it("keeps unchanged Explorer rows from re-rendering when a refresh changes anoth
     },
     expandedDirectories: {},
   });
+  const renders = countRowRenders();
   render(<ExplorerSurface />);
   await screen.findByRole("treeitem", { name: "Open file a.ts, Modified" });
-  const iconRenders = fileKindIcon.mock.calls.length;
+  const before = renders.mock.calls.length;
   act(() => {
     useWorkbenchStore.setState({ repositories: repo(["a.ts", "b.ts"]) });
   });
-  expect(fileKindIcon.mock.calls.length - iconRenders).toBe(1);
+  expect(renders.mock.calls.length - before).toBe(0);
 });
 
 function expandedRoots(rootIds: string[]) {

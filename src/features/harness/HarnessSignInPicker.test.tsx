@@ -1,14 +1,18 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { fakeNativeEachTest } from "../../test/fakeNative";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { ComposerHarnessPicker } from "../chat/ComposerHarnessPicker";
 import { useWorkbenchStore } from "../../app/store";
 import { ChatModelPicker } from "../chat/ChatModelPicker";
 
-vi.mock("../../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
-vi.mock("../../services/acpDesktop", () => ({
-  acpDesktop: { getClaudeAuthStatus: async () => ({ loggedIn: false }) },
-}));
+const native = fakeNativeEachTest();
+beforeEach(() =>
+  native.handle("get_claude_auth_status", () => ({
+    loggedIn: false,
+    accountReadStartedAt: 1,
+  })),
+);
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
   cleanup();

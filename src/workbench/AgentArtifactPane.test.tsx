@@ -19,13 +19,6 @@ const previewBridge = vi.hoisted(() => ({
   available: vi.fn(),
 }));
 
-const childBridge = vi.hoisted(() => ({ read: vi.fn() }));
-
-vi.mock("../services/acpChildTranscript", () => ({
-  getAcpChildTranscript: childBridge.read,
-  subscribeChildProjectionChanges: async () => () => undefined,
-}));
-
 vi.mock("../features/preview/previewDesktop", () => ({
   discoverPreviewTargets: previewBridge.discover,
   getPreviewHealth: previewBridge.health,
@@ -92,6 +85,7 @@ import {
   type HarnessBrowseOwner,
 } from "../features/preview/harnessBrowse";
 import { usePreviewTargetLifetime } from "../features/preview/usePreviewTargetLifetime";
+import { fakeNativeForTest } from "../test/fakeNative";
 import { settleLazyModules } from "../test/settleLazyModules";
 import { AgentArtifactPane as Pane } from "./AgentArtifactPane";
 import { getWarning, queryWarning } from "../test/notice";
@@ -242,12 +236,6 @@ beforeEach(() => {
   nativeBrowser.popupPending.mockReset().mockResolvedValue([]);
   nativeBrowser.popupOpen.mockReset();
   nativeBrowser.popupAck.mockReset().mockResolvedValue(undefined);
-  childBridge.read.mockReset();
-  childBridge.read.mockResolvedValue({
-    kind: "current",
-    retentionLimited: false,
-    turns: [],
-  });
   previewBridge.discover.mockReset();
   previewBridge.health.mockReset();
   previewBridge.start.mockReset();
@@ -521,6 +509,19 @@ describe("Agent artifact file chips", () => {
     ).toBeVisible();
   });
   it("reads a child with the live native epoch when projection generation has drifted", async () => {
+    const native = fakeNativeForTest();
+    browserEvents.listen.mockResolvedValue(() => undefined);
+    native.handle("get_acp_child_transcript", () => ({
+      kind: "current",
+      snapshot: {
+        childThreadId: "child-a",
+        parentThreadId: "parent",
+        retentionLimited: false,
+        turns: [],
+      },
+    }));
+    const childReads = () =>
+      native.argsOf("get_acp_child_transcript").map((args) => args.request);
     const base = pageWithEdit();
     const child = {
       ...base.turns[0].items[0],
@@ -572,7 +573,7 @@ describe("Agent artifact file chips", () => {
     render(<AgentArtifactPane expanded />);
 
     await waitFor(() =>
-      expect(childBridge.read).toHaveBeenCalledWith({
+      expect(childReads()).toContainEqual({
         projectId: "project-a",
         projectGeneration: "2",
         chatId: "chat-focused",
@@ -585,7 +586,7 @@ describe("Agent artifact file chips", () => {
     expect(store.getState().scope?.projectGeneration).toBe("3");
     act(() => useWorkbenchStore.setState({ nativeTransitionEpoch: 4 }));
     await waitFor(() =>
-      expect(childBridge.read).toHaveBeenLastCalledWith(
+      expect(childReads().at(-1)).toEqual(
         expect.objectContaining({ projectGeneration: "4" }),
       ),
     );

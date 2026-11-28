@@ -2,29 +2,17 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import type { ImageAttachedContext } from "../../domain/attachedContext";
+import { deferred, fakeNativeEachTest } from "../../test/fakeNative";
 import { useChatImageAttachments } from "./useChatImageAttachments";
 
-const transfer = vi.hoisted(() => ({
-  upload: vi.fn(),
-  remove: vi.fn(),
-  read: vi.fn(),
-}));
-vi.mock("./chatImageTransfer", () => ({
-  uploadChatImages: transfer.upload,
-  removeChatImage: transfer.remove,
-  readChatImageThumbnail: transfer.read,
-}));
-vi.mock("../../ports/nativeInvoke", () => ({
-  isTauriRuntime: () => true,
-  invokeNative: vi.fn(async () => []),
-}));
+const native = fakeNativeEachTest();
+const png = () => new Uint8Array([137, 80, 78, 71]).buffer;
+const thumbnailReads = () => native.argsOf("read_chat_image_thumbnail");
 
 const initialState = useWorkbenchStore.getState();
 afterEach(() => {
   useWorkbenchStore.setState(initialState, true);
   vi.unstubAllGlobals();
-  vi.clearAllMocks();
-  for (const mock of Object.values(transfer)) mock.mockReset();
 });
 
 const image: ImageAttachedContext = {
@@ -72,10 +60,14 @@ function stubObjectUrls() {
     create: vi.fn(() => `blob:thumbnail-${++created}`),
     revoke: vi.fn(),
   };
-  vi.stubGlobal("URL", {
-    createObjectURL: urls.create,
-    revokeObjectURL: urls.revoke,
-  });
+  // jsdom has no object URLs (a platform edge); keep URL itself working.
+  vi.stubGlobal(
+    "URL",
+    Object.assign(class extends URL {}, {
+      createObjectURL: urls.create,
+      revokeObjectURL: urls.revoke,
+    }),
+  );
   return urls;
 }
 
@@ -89,7 +81,7 @@ function renderAttachments() {
 it("previews an attached image's native thumbnail and releases it once the image is gone", async () => {
   const urls = stubObjectUrls();
   seedChat();
-  transfer.read.mockResolvedValue(new Blob(["png"]));
+  native.handle("read_chat_image_thumbnail", png);
   const view = renderAttachments();
 
   await waitFor(() =>
@@ -97,10 +89,15 @@ it("previews an attached image's native thumbnail and releases it once the image
       [image.artifactId]: "blob:thumbnail-1",
     }),
   );
-  expect(transfer.read).toHaveBeenCalledWith(
-    expect.objectContaining({ projectId: "project-a", chatId: "chat-a" }),
-    image.artifactId,
-  );
+  expect(thumbnailReads()).toEqual([
+    {
+      request: {
+        projectId: "project-a",
+        chatId: "chat-a",
+        artifactId: image.artifactId,
+      },
+    },
+  ]);
 
   view.rerender({ contexts: [] });
   expect(urls.revoke).toHaveBeenCalledWith("blob:thumbnail-1");
@@ -109,17 +106,13 @@ it("previews an attached image's native thumbnail and releases it once the image
 it("creates no object URL for a thumbnail that arrives after its image was removed", async () => {
   const urls = stubObjectUrls();
   seedChat();
-  let deliver!: (thumbnail: Blob) => void;
-  transfer.read.mockReturnValue(
-    new Promise<Blob>((resolve) => {
-      deliver = resolve;
-    }),
-  );
+  const thumbnail = deferred<ArrayBuffer>();
+  native.handle("read_chat_image_thumbnail", () => thumbnail.promise);
   const view = renderAttachments();
-  await waitFor(() => expect(transfer.read).toHaveBeenCalled());
+  await waitFor(() => expect(thumbnailReads()).toHaveLength(1));
 
   view.rerender({ contexts: [] });
-  await act(async () => deliver(new Blob(["png"])));
+  await act(async () => thumbnail.resolve(png()));
 
   expect(urls.create).not.toHaveBeenCalled();
   expect(view.result.current.imagePreviews).toEqual({});
@@ -137,8 +130,10 @@ it("keeps showing the same thumbnail when a failed removal restores the image", 
   const urls = stubObjectUrls();
   seedChat();
   attachInStore();
-  transfer.read.mockResolvedValue(new Blob(["png"]));
-  transfer.remove.mockRejectedValue(new Error("disk busy"));
+  native.handle("read_chat_image_thumbnail", png);
+  native.handle("remove_chat_image", () => {
+    throw new Error("disk busy");
+  });
   const view = renderAttachments();
   await waitFor(() =>
     expect(view.result.current.imagePreviews[image.artifactId]).toBeDefined(),
@@ -157,20 +152,16 @@ it("keeps showing the same thumbnail when a failed removal restores the image", 
     [image.artifactId]: "blob:thumbnail-1",
   });
   expect(urls.revoke).not.toHaveBeenCalled();
-  expect(transfer.read).toHaveBeenCalledTimes(1);
+  expect(thumbnailReads()).toHaveLength(1);
 });
 
 it("releases the thumbnail when a failed removal cannot restore the image because a send started", async () => {
   const urls = stubObjectUrls();
   seedChat();
   attachInStore();
-  transfer.read.mockResolvedValue(new Blob(["png"]));
-  let refuse!: (error: Error) => void;
-  transfer.remove.mockReturnValue(
-    new Promise<void>((_, reject) => {
-      refuse = reject;
-    }),
-  );
+  native.handle("read_chat_image_thumbnail", png);
+  const removal = deferred();
+  native.handle("remove_chat_image", () => removal.promise);
   const view = renderAttachments();
   await waitFor(() =>
     expect(view.result.current.imagePreviews[image.artifactId]).toBeDefined(),
@@ -178,13 +169,24 @@ it("releases the thumbnail when a failed removal cannot restore the image becaus
 
   act(() => view.result.current.removeAttachedContext(image));
   view.rerender({ contexts: [] });
-  await waitFor(() => expect(transfer.remove).toHaveBeenCalled());
+  await waitFor(() =>
+    expect(native.argsOf("remove_chat_image")).toEqual([
+      {
+        request: {
+          projectId: "project-a",
+          projectGeneration: expect.anything(),
+          chatId: "chat-a",
+          artifactId: image.artifactId,
+        },
+      },
+    ]),
+  );
   useWorkbenchStore.setState((state) => ({
     chatUiById: {
       "chat-a": { ...state.chatUiById["chat-a"]!, sending: true },
     },
   }));
-  await act(async () => refuse(new Error("disk busy")));
+  await act(async () => removal.reject(new Error("disk busy")));
 
   expect(
     useWorkbenchStore.getState().chatUiById["chat-a"]!.attachedContext,
@@ -197,8 +199,8 @@ it("releases a removed image's thumbnail once native code retires it", async () 
   const urls = stubObjectUrls();
   seedChat();
   attachInStore();
-  transfer.read.mockResolvedValue(new Blob(["png"]));
-  transfer.remove.mockResolvedValue(undefined);
+  native.handle("read_chat_image_thumbnail", png);
+  native.handle("remove_chat_image", () => null);
   const view = renderAttachments();
   await waitFor(() =>
     expect(view.result.current.imagePreviews[image.artifactId]).toBeDefined(),
@@ -214,7 +216,7 @@ it("releases a removed image's thumbnail once native code retires it", async () 
 it("releases every thumbnail when the composer unmounts", async () => {
   const urls = stubObjectUrls();
   seedChat();
-  transfer.read.mockResolvedValue(new Blob(["png"]));
+  native.handle("read_chat_image_thumbnail", png);
   const view = renderAttachments();
   await waitFor(() =>
     expect(view.result.current.imagePreviews[image.artifactId]).toBeDefined(),
@@ -228,9 +230,12 @@ it("releases every thumbnail when the composer unmounts", async () => {
 it("stops showing a released thumbnail even if the restored image's thumbnail cannot be read", async () => {
   stubObjectUrls();
   seedChat();
-  transfer.read
-    .mockResolvedValueOnce(new Blob(["png"]))
-    .mockResolvedValueOnce(null);
+  // The first read succeeds; the second fails, which reads as no thumbnail.
+  let reads = 0;
+  native.handle("read_chat_image_thumbnail", () => {
+    if (reads++ === 0) return png();
+    throw new Error("thumbnail unavailable");
+  });
   const view = renderAttachments();
   await waitFor(() =>
     expect(view.result.current.imagePreviews[image.artifactId]).toBeDefined(),
@@ -238,7 +243,7 @@ it("stops showing a released thumbnail even if the restored image's thumbnail ca
 
   view.rerender({ contexts: [] });
   view.rerender({ contexts: [image] });
-  await waitFor(() => expect(transfer.read).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(thumbnailReads()).toHaveLength(2));
 
   expect(view.result.current.imagePreviews).toEqual({});
 });

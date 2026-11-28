@@ -6,14 +6,11 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { useWorkbenchStore } from "../../app/store";
 import type { StartAcpSessionRequest } from "../../domain/acp";
 import { agentSessionFixture } from "../../domain/acpProjection.fixture";
 import { acpDesktop } from "../../services/acpDesktop";
-import { acpHarnessDesktop } from "../../services/acpHarnessDesktop";
-import { desktop } from "../../services/desktop";
-import { AcpDesktopError } from "../../services/acpDesktopCommand";
+import { deferred, fakeNativeEachTest } from "../../test/fakeNative";
 import {
   HarnessSignInRecovery,
   HarnessAccountMenu,
@@ -29,14 +26,56 @@ import {
 
 let nativeTime = 100;
 
-vi.mock("../../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
+const native = fakeNativeEachTest();
+type Request = Record<string, unknown> & { refresh?: boolean };
+type Reply = (request: Request) => unknown;
+/**
+ * Serve `command` from Rust: queued one-shot replies first, then the
+ * standing reply. Replies see the request the app sent.
+ */
+function serve(command: string, standing: Reply) {
+  const once: Reply[] = [];
+  native.handle(command, ({ request }) =>
+    (once.shift() ?? standing)(request as Request),
+  );
+  return {
+    once(reply: Reply) {
+      once.push(reply);
+    },
+    set(reply: Reply) {
+      standing = reply;
+    },
+  };
+}
+const signedIn: Reply = (request) => ({
+  ...request,
+  rootId: "root",
+  runtimeEpoch: "1",
+  account: "managedChatgpt",
+  accountReadStartedAt: ++nativeTime,
+  models: [{ id: "model", name: "Model", isDefault: true }],
+  defaultModelId: "model",
+});
+const signedOut: Reply = (request) => ({
+  ...request,
+  rootId: "root",
+  runtimeEpoch: "1",
+  account: "signedOut",
+  accountReadStartedAt: ++nativeTime,
+  models: [],
+  defaultModelId: null,
+});
+/** A Codex auth reply echoing the scope (Rust never echoes consent). */
+const auth = (scope: Request, phase: string, revision: string) => {
+  const { consent: _consent, ...rest } = scope;
+  return { ...rest, phase, revision };
+};
+let discovery: ReturnType<typeof serve>;
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
   cleanup();
   resetHarnessSignInForTest();
-  clearMocks();
   useWorkbenchStore.setState(initial, true);
-  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -72,18 +111,7 @@ function install() {
     harnessAccount: "signedOut",
     harnessAccountReadStartedAt: ++nativeTime,
   });
-  vi.spyOn(acpHarnessDesktop, "discoverCodex").mockImplementation(
-    async (scope) =>
-      ({
-        ...scope,
-        rootId: "root",
-        runtimeEpoch: "1",
-        account: "managedChatgpt",
-        accountReadStartedAt: ++nativeTime,
-        models: [{ id: "model", name: "Model", isDefault: true }],
-        defaultModelId: "model",
-      }) as never,
-  );
+  discovery = serve("get_codex_discovery", signedIn);
 }
 
 function authFailure(harnessId: string) {
@@ -116,24 +144,9 @@ it.each(["focus", "check"])(
   "%s requests a fresh account after external login while discovery is cached signed out",
   async (trigger) => {
     install();
-    vi.mocked(acpHarnessDesktop.discoverCodex).mockRestore();
-    mockIPC((command, args) => {
-      if (command !== "get_codex_discovery") throw new Error(command);
-      const { request } = args as {
-        request: { refresh?: boolean };
-      };
-      return {
-        ...request,
-        rootId: "root",
-        runtimeEpoch: "1",
-        account: request.refresh ? "managedChatgpt" : "signedOut",
-        accountReadStartedAt: ++nativeTime,
-        models: request.refresh
-          ? [{ id: "model", name: "Model", isDefault: true }]
-          : [],
-        defaultModelId: request.refresh ? "model" : null,
-      };
-    });
+    discovery.set((request) =>
+      request.refresh ? signedIn(request) : signedOut(request),
+    );
     // Selection can reuse a native snapshot; explicit recovery must bypass it.
     await useWorkbenchStore.getState().selectHarness("account");
     expect(sendDisabledReason()).toBe("Finish signing in before sending.");
@@ -150,19 +163,14 @@ it.each(["focus", "check"])(
 it("keeps the listed model while an account refresh is pending or fails", async () => {
   install();
   await useWorkbenchStore.getState().retryHarnessDiscovery();
-  let fail!: (error: Error) => void;
-  vi.mocked(acpHarnessDesktop.discoverCodex).mockImplementationOnce(
-    () =>
-      new Promise((_, reject) => {
-        fail = reject;
-      }),
-  );
+  const read = deferred();
+  discovery.once(() => read.promise);
   const refresh = useWorkbenchStore.getState().retryHarnessDiscovery();
   expect(useWorkbenchStore.getState().selectedModelId).toBe("model");
   expect(useWorkbenchStore.getState().models.map((model) => model.id)).toEqual([
     "model",
   ]);
-  fail(new Error("Account read failed."));
+  read.reject({ kind: "internal", message: "Account read failed." });
   await refresh;
   expect(useWorkbenchStore.getState().harnessDiscoveryPhase).toBe("error");
   expect(useWorkbenchStore.getState().selectedModelId).toBe("model");
@@ -174,8 +182,8 @@ it("keeps the listed model while an account refresh is pending or fails", async 
 it("keeps a signed-out warning after a failed focus check and recovers on the next focus", async () => {
   install();
   const failedReadAt = ++nativeTime;
-  vi.mocked(acpHarnessDesktop.discoverCodex).mockRejectedValueOnce(
-    new AcpDesktopError({
+  discovery.once(() =>
+    Promise.reject({
       kind: "internal",
       message: "Account read failed.",
       accountReadStartedAt: failedReadAt,
@@ -216,23 +224,17 @@ it.each(["refusal", "selection"])(
         },
       ],
     }));
-    vi.spyOn(desktop, "listHarnessModels").mockResolvedValue([]);
-    const cached = await acpHarnessDesktop.discoverCodex({
+    const cached = signedIn({
       projectId: "project",
       projectGeneration: String(
         useWorkbenchStore.getState().nativeTransitionEpoch,
       ),
       bindingId: "account-binding",
-    } as Parameters<typeof acpHarnessDesktop.discoverCodex>[0]);
-    let complete!: () => void;
-    vi.mocked(acpHarnessDesktop.discoverCodex)
-      .mockResolvedValue(cached)
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            complete = () => resolve(cached);
-          }),
-      );
+    }) as Request;
+    const read = deferred();
+    const complete = () => read.resolve(cached);
+    discovery.set(() => cached);
+    discovery.once(() => read.promise);
     render(authFailure("account"));
     act(() => reportHarnessSignInRequired("account", ++nativeTime));
     let pending!: Promise<unknown>;
@@ -249,12 +251,10 @@ it.each(["refusal", "selection"])(
     });
     expect(harnessSignInStatus("account").state).toBe("signedOut");
     expect(screen.getByText("Account harness isn't signed in")).toBeVisible();
-    vi.mocked(acpHarnessDesktop.discoverCodex).mockImplementationOnce(
-      async () => ({
-        ...cached,
-        accountReadStartedAt: ++nativeTime,
-      }),
-    );
+    discovery.once(() => ({
+      ...cached,
+      accountReadStartedAt: ++nativeTime,
+    }));
     await act(async () => {
       await refreshHarnessSignIn("account");
     });
@@ -285,28 +285,18 @@ it.each([1_000, 60_001])(
 it("starts a session with the discovered model after refocusing beyond the TTL", async () => {
   install();
   vi.useFakeTimers();
-  vi.mocked(acpHarnessDesktop.discoverCodex).mockRestore();
   let catalog: string[] = [];
-  mockIPC((command, args) => {
-    const { request } = args as { request: StartAcpSessionRequest };
-    if (command === "get_codex_discovery") {
-      catalog = ["model"];
-      return {
-        ...request,
-        rootId: "root",
-        runtimeEpoch: "1",
-        account: "managedChatgpt",
-        accountReadStartedAt: ++nativeTime,
-        models: [{ id: "model", name: "Model", isDefault: true }],
-        defaultModelId: "model",
-      };
-    }
-    if (command === "get_codex_auth") {
-      // Reproduce the old native observation's catalog invalidation.
-      catalog = [];
-      return { ...request, phase: "signedIn", revision: "2" };
-    }
-    if (command !== "start_acp_session") throw new Error(command);
+  discovery.set((request) => {
+    catalog = ["model"];
+    return signedIn(request);
+  });
+  native.handle("get_codex_auth", ({ request }) => {
+    // Reproduce the old native observation's catalog invalidation.
+    catalog = [];
+    return auth(request as Request, "signedIn", "2");
+  });
+  native.handle("start_acp_session", (args) => {
+    const request = args.request as StartAcpSessionRequest;
     if (!catalog.includes(request.modelId!))
       throw { kind: "invalidScope", message: "Model is absent from catalog." };
     const session = agentSessionFixture({
@@ -356,30 +346,21 @@ it("starts a session with the discovered model after refocusing beyond the TTL",
 it("can cancel an unfinished browser login and successfully retry", async () => {
   install();
   let abandon!: () => void;
-  vi.spyOn(acpHarnessDesktop, "startCodexAuth")
-    .mockImplementationOnce(
-      (scope) =>
-        new Promise((resolve) => {
-          abandon = () =>
-            resolve({ ...scope, phase: "signedOut", revision: "2" });
-        }),
-    )
-    .mockImplementationOnce(async (scope) => ({
-      ...scope,
-      phase: "signedIn",
-      revision: "3",
-    }));
-  vi.spyOn(acpHarnessDesktop, "cancelCodexAuth").mockImplementation(
-    async (scope) => {
-      if (
-        scope.projectId !== "project" ||
-        scope.bindingId !== "account-binding"
-      )
-        throw new Error("Foreign login");
-      abandon();
-      return { ...scope, phase: "waiting", revision: "2" };
-    },
+  const login = serve("start_codex_auth", (scope) =>
+    auth(scope, "signedIn", "3"),
   );
+  login.once(
+    (scope) =>
+      new Promise((resolve) => {
+        abandon = () => resolve(auth(scope, "signedOut", "2"));
+      }),
+  );
+  serve("cancel_codex_auth", (scope) => {
+    if (scope.projectId !== "project" || scope.bindingId !== "account-binding")
+      throw { kind: "rejected", message: "Foreign login" };
+    abandon();
+    return auth(scope, "waiting", "2");
+  });
   render(
     <>
       {authFailure("account")}
@@ -405,9 +386,7 @@ it("can cancel an unfinished browser login and successfully retry", async () => 
 
 it("does not restore an old chat's sign-out after signing in from another chat", async () => {
   install();
-  vi.spyOn(acpHarnessDesktop, "startCodexAuth").mockImplementation(
-    async (scope) => ({ ...scope, phase: "signedIn", revision: "2" }),
-  );
+  serve("start_codex_auth", (scope) => auth(scope, "signedIn", "2"));
   const failedChat = () => (
     <HarnessSignInRecovery
       recovery={{
@@ -439,22 +418,16 @@ it.each(["project", "harness", "request"])(
   "ignores a discovery retry's sign-in after the %s scope changes",
   async (changed) => {
     install();
-    let complete!: () => void;
-    vi.mocked(acpHarnessDesktop.discoverCodex).mockImplementationOnce(
-      (scope) =>
-        new Promise((resolve) => {
-          complete = () =>
-            resolve({
-              ...scope,
-              rootId: "root",
-              account: "managedChatgpt",
-              accountReadStartedAt: ++nativeTime,
-              models: [
-                { id: "stale-model", name: "Stale model", isDefault: true },
-              ],
-            } as never);
-        }),
-    );
+    const gate = deferred();
+    const complete = () => gate.resolve(undefined);
+    discovery.once(async (request) => {
+      await gate.promise;
+      return {
+        ...(signedIn(request) as Request),
+        models: [{ id: "stale-model", name: "Stale model", isDefault: true }],
+        defaultModelId: "stale-model",
+      };
+    });
     const observing = refreshHarnessSignIn("account");
     if (changed === "project")
       useWorkbenchStore.setState({ nativeTransitionEpoch: 2 });
@@ -492,33 +465,21 @@ it("can cancel the original sidebar login after selecting another harness and re
       },
     ],
   }));
-  vi.spyOn(desktop, "listHarnessModels").mockResolvedValue([]);
   let abandon!: () => void;
-  vi.spyOn(acpHarnessDesktop, "discoverCodex").mockImplementation(
-    async (scope) =>
-      ({
-        ...scope,
-        rootId: "root",
-        account: "signedOut",
-        accountReadStartedAt: ++nativeTime,
-        models: [],
-      }) as never,
-  );
-  vi.spyOn(acpHarnessDesktop, "startCodexAuth").mockImplementation(
+  discovery.set(signedOut);
+  const login = serve(
+    "start_codex_auth",
     (scope) =>
       new Promise((resolve) => {
-        abandon = () =>
-          resolve({ ...scope, phase: "signedOut", revision: "2" });
+        abandon = () => resolve(auth(scope, "signedOut", "2"));
       }),
   );
-  vi.spyOn(acpHarnessDesktop, "cancelCodexAuth").mockImplementation(
-    async (scope) => {
-      if (scope.bindingId !== "account-binding")
-        throw new Error("Foreign login");
-      abandon();
-      return { ...scope, phase: "waiting", revision: "2" };
-    },
-  );
+  serve("cancel_codex_auth", (scope) => {
+    if (scope.bindingId !== "account-binding")
+      throw { kind: "rejected", message: "Foreign login" };
+    abandon();
+    return auth(scope, "waiting", "2");
+  });
   render(
     <>
       {authFailure("other")}
@@ -549,19 +510,8 @@ it("can cancel the original sidebar login after selecting another harness and re
   expect(
     await screen.findByRole("menuitem", { name: "Sign in to Account harness" }),
   ).toBeEnabled();
-  vi.mocked(acpHarnessDesktop.startCodexAuth).mockImplementationOnce(
-    async (scope) => ({ ...scope, phase: "signedIn", revision: "3" }),
-  );
-  vi.mocked(acpHarnessDesktop.discoverCodex).mockImplementation(
-    async (scope) =>
-      ({
-        ...scope,
-        rootId: "root",
-        account: "managedChatgpt",
-        accountReadStartedAt: ++nativeTime,
-        models: [{ id: "model", name: "Model", isDefault: true }],
-      }) as never,
-  );
+  login.once((scope) => auth(scope, "signedIn", "3"));
+  discovery.set(signedIn);
   await act(async () => {
     fireEvent.click(
       screen.getByRole("menuitem", { name: "Sign in to Account harness" }),

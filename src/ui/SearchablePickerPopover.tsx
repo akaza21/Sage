@@ -36,7 +36,6 @@ export function SearchablePickerPopover({
   focusMoved,
   footer,
   id,
-  onOptionRender,
   onSelect,
   popoverClassName,
   popoverGap,
@@ -66,7 +65,6 @@ export function SearchablePickerPopover({
   focusMoved: () => boolean;
   footer?: string;
   id: string;
-  onOptionRender?: (id: string) => void;
   onSelect: (id: string) => void;
   popoverClassName?: string;
   popoverGap?: number;
@@ -273,7 +271,6 @@ export function SearchablePickerPopover({
             candidate={candidate}
             id={optionId(id, candidate.id)}
             onActivate={searchable ? activateFromPointer : undefined}
-            onRender={onOptionRender}
             onSelect={selectCandidate}
             selected={candidate.id === selectedId}
             showSelectedCheck={menuAppearance}

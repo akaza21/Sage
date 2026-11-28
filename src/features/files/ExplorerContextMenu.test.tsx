@@ -12,8 +12,6 @@ import { useWorkbenchStore } from "../../app/store";
 import { childResource, resourceKey } from "../../domain/resourceIdentity";
 import { ExplorerSurface } from "./ExplorerSurface";
 
-vi.mock("./FileKindIcon", () => ({ FileKindIcon: () => <span /> }));
-
 Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
   configurable: true,
   value: vi.fn(),

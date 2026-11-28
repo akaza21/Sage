@@ -6,14 +6,11 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { useWorkbenchStore } from "../../app/store";
-import { acpDesktop } from "../../services/acpDesktop";
-import { acpHarnessDesktop } from "../../services/acpHarnessDesktop";
-import { desktop } from "../../services/desktop";
 import type { HarnessDefinition } from "../../domain/harness";
-import type * as AcpHarnessDesktopModule from "../../services/acpHarnessDesktop";
+import { deferred, fakeNativeEachTest } from "../../test/fakeNative";
 import { ComposerStatusNotices } from "../chat/ComposerStatusNotices";
 import { HarnessAccountMenu } from "./HarnessSignInStatus";
 import {
@@ -28,35 +25,48 @@ let nativeTime = 100;
 let signedIn = false;
 let statusFailure = false;
 let loginFailure = false;
-vi.mock("../../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
-vi.mock("../../services/acpDesktop", () => ({
-  acpDesktop: {
-    getClaudeAuthStatus: async () => {
-      if (statusFailure) throw new Error("offline");
-      return { loggedIn: signedIn, accountReadStartedAt: ++nativeTime };
-    },
-    startClaudeAuthLogin: async () => {
-      if (loginFailure) throw new Error("failed");
-      signedIn = true;
-    },
-  },
-}));
-vi.mock("../../services/acpHarnessDesktop", async (importOriginal) => ({
-  ...(await importOriginal<typeof AcpHarnessDesktopModule>()),
-  acpHarnessDesktop: {
-    discoverCodex: async (scope: object) => ({
-      ...scope,
-      rootId: "root",
-      account: signedIn ? "managedChatgpt" : "signedOut",
-      accountReadStartedAt: ++nativeTime,
-      models: [],
-    }),
-    startCodexAuth: async () => {
-      signedIn = true;
-      return { phase: "signedIn" };
-    },
-  },
-}));
+const native = fakeNativeEachTest();
+type Request = Record<string, unknown>;
+type ClaudeStatus = { loggedIn: boolean; accountReadStartedAt: number };
+/** One-shot native replies that run before the standing ones below. */
+let claudeOnce: Array<() => unknown> = [];
+let codexOnce: Array<(request: Request) => unknown> = [];
+const discovered = (request: Request) => ({
+  ...request,
+  rootId: "root",
+  runtimeEpoch: "1",
+  account: signedIn ? "managedChatgpt" : "signedOut",
+  accountReadStartedAt: ++nativeTime,
+  models: signedIn ? [{ id: "model", name: "Model", isDefault: true }] : [],
+  defaultModelId: signedIn ? "model" : null,
+});
+beforeEach(() => {
+  native.handle("get_claude_auth_status", () => {
+    const once = claudeOnce.shift();
+    if (once) return once();
+    if (statusFailure) throw { kind: "internal", message: "offline" };
+    return { loggedIn: signedIn, accountReadStartedAt: ++nativeTime };
+  });
+  native.handle("start_claude_auth_login", () => {
+    if (loginFailure) throw { kind: "internal", message: "failed" };
+    signedIn = true;
+    return null;
+  });
+  native.handle("get_codex_discovery", ({ request }) =>
+    (codexOnce.shift() ?? discovered)(request as Request),
+  );
+  native.handle("start_codex_auth", ({ request }) => {
+    signedIn = true;
+    const { consent: _consent, ...scope } = request as Request;
+    return { ...scope, phase: "signedIn", revision: "2" };
+  });
+});
+/** A Claude status read that answers when the returned function runs. */
+function pendingClaudeStatus() {
+  const read = deferred<ClaudeStatus>();
+  claudeOnce.push(() => read.promise);
+  return read.resolve;
+}
 const initial = useWorkbenchStore.getState();
 const harnesses: HarnessDefinition[] = [
   {
@@ -88,7 +98,8 @@ afterEach(() => {
   signedIn = false;
   statusFailure = false;
   loginFailure = false;
-  vi.restoreAllMocks();
+  claudeOnce = [];
+  codexOnce = [];
   vi.useRealTimers();
 });
 function install(id: string) {
@@ -129,22 +140,8 @@ it("rechecks signed-out Claude on return within the cache TTL", async () => {
     await screen.findByRole("button", { name: "Account: sign-in needed" }),
   ).toBeVisible();
   vi.useFakeTimers();
-  signedIn = true;
-  let complete!: (value: {
-    loggedIn: boolean;
-    accountReadStartedAt: number;
-  }) => void;
-  vi.spyOn(acpDesktop, "getClaudeAuthStatus")
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          complete = resolve;
-        }),
-    )
-    .mockImplementation(async () => ({
-      loggedIn: false,
-      accountReadStartedAt: ++nativeTime,
-    }));
+  // The first recheck reads signed in; any later read reports signed out.
+  const complete = pendingClaudeStatus();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1_000);
     fireEvent.focus(window);
@@ -168,16 +165,7 @@ it("offers one sign-in row per harness and shows its focus recheck inline", asyn
   expect(
     screen.getAllByRole("menuitem").map((item) => item.textContent),
   ).toEqual(["Claude CodeSign in", "CodexSign in"]);
-  let complete!: (value: {
-    loggedIn: boolean;
-    accountReadStartedAt: number;
-  }) => void;
-  vi.spyOn(acpDesktop, "getClaudeAuthStatus").mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        complete = resolve;
-      }),
-  );
+  const complete = pendingClaudeStatus();
   act(() => {
     fireEvent.focus(window);
   });
@@ -332,16 +320,12 @@ it("updates the account badge from Settings account state without changing harne
     screen.getByLabelText("Harness sign-in needs attention"),
   ).toBeVisible();
   await act(async () => {
-    vi.spyOn(acpHarnessDesktop, "discoverCodex").mockImplementationOnce(
-      async (scope) =>
-        ({
-          ...scope,
-          rootId: "root",
-          account: "apiKey",
-          accountReadStartedAt: ++nativeTime,
-          models: [],
-        }) as never,
-    );
+    codexOnce.push((request) => ({
+      ...discovered(request),
+      account: "apiKey",
+      models: [],
+      defaultModelId: null,
+    }));
     await useWorkbenchStore.getState().retryHarnessDiscovery();
   });
   expect(screen.queryByText(/isn't signed in/)).toBeNull();
@@ -424,21 +408,22 @@ it("keeps a failed Claude turn's recovery visible after selecting signed-in Code
 
 it("requires selecting Codex before checking its retained recovery after external login", async () => {
   install("account-fixture");
-  vi.spyOn(desktop, "listHarnessModels").mockResolvedValue([]);
-  vi.spyOn(acpDesktop, "getClaudeAuthStatus").mockResolvedValue({
-    loggedIn: true,
-    accountReadStartedAt: ++nativeTime,
-  });
   signedIn = true;
   // Native selection keeps returning the snapshot cached before the refusal.
-  const cached = await acpHarnessDesktop.discoverCodex({
+  const cached = discovered({
     projectId: "workspace",
     projectGeneration: String(
       useWorkbenchStore.getState().nativeTransitionEpoch,
     ),
     bindingId: "account",
-  } as Parameters<typeof acpHarnessDesktop.discoverCodex>[0]);
-  vi.spyOn(acpHarnessDesktop, "discoverCodex").mockResolvedValue(cached);
+  });
+  native.handle("get_codex_discovery", () =>
+    codexOnce.length ? codexOnce.shift()!({}) : cached,
+  );
+  native.handle("get_claude_auth_status", () => ({
+    loggedIn: true,
+    accountReadStartedAt: ++nativeTime,
+  }));
   await refreshHarnessSignIn("account-fixture");
   reportHarnessSignInRequired("account-fixture", ++nativeTime);
   signedIn = false;
@@ -488,9 +473,7 @@ it("requires selecting Codex before checking its retained recovery after externa
   });
   expect(screen.getByText("Codex isn't signed in")).toBeVisible();
   expect(screen.queryByText("Ready to retry")).toBeNull();
-  vi.mocked(acpHarnessDesktop.discoverCodex).mockImplementationOnce(
-    async () => ({ ...cached, accountReadStartedAt: ++nativeTime }),
-  );
+  codexOnce.push(() => ({ ...cached, accountReadStartedAt: ++nativeTime }));
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Check sign-in" }));
   });

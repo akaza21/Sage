@@ -63,7 +63,6 @@ type SearchablePickerProps = {
   children?: ReactNode;
   /** Mixed selection and recovery controls use ordinary dialog Tab navigation. */
   popoverRole?: "dialog" | "none";
-  onOptionRender?: (id: string) => void;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   popoverClassName?: string;

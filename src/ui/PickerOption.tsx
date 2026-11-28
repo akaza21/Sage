@@ -11,7 +11,6 @@ export const PickerOption = memo(function PickerOption({
   id,
   onSelect,
   onActivate,
-  onRender,
   selected,
   showSelectedCheck = false,
 }: {
@@ -21,12 +20,10 @@ export const PickerOption = memo(function PickerOption({
   disabled?: boolean;
   id: string;
   onActivate?: (id: string) => void;
-  onRender?: (id: string) => void;
   onSelect: (id: string) => void;
   selected: boolean;
   showSelectedCheck?: boolean;
 }) {
-  onRender?.(candidate.id);
   const unavailable = disabled || Boolean(candidate.disabledReason);
   const logo = candidate.logo ?? candidate.icon;
   const LeadingIcon = candidate.leadingIcon;
