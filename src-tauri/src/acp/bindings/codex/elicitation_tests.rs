@@ -114,7 +114,7 @@ fn declining_an_elicitation_replies_decline() {
     let mut adapter = live();
     asked(&mut adapter, &fixture(FORM_FIXTURE));
     assert_eq!(
-        decide(&mut adapter, 31, &PermissionDecision::Deny),
+        decide(&mut adapter, 31, &PermissionDecision::DENY),
         json!({"id": 31, "result": {"action": "decline"}})
     );
 }
@@ -241,7 +241,7 @@ fn cancelling_a_pending_elicitation_replies_cancel_while_deny_stays_decline() {
             .unwrap();
     assert_eq!(cancelled, json!({"id": 31, "result": {"action": "cancel"}}));
     assert_eq!(
-        decide(&mut adapter, 31, &PermissionDecision::Deny),
+        decide(&mut adapter, 31, &PermissionDecision::DENY),
         json!({"id": 31, "result": {"action": "decline"}})
     );
 }

@@ -295,6 +295,10 @@ impl<T, const MAX: usize> BoundedVec<T, MAX> {
         &self.0
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     pub fn as_mut_slice(&mut self) -> &mut [T] {
         &mut self.0
     }

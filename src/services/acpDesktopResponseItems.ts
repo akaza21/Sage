@@ -13,6 +13,7 @@ import {
 import { safeCollaborationItem } from "./acpDesktopCollaboration";
 import { admittedImageDataUrl } from "./acpDesktopResponseImage";
 import { safeUserInputRequest } from "./acpDesktopUserInput";
+import { safeAlwaysScopes } from "./acpDesktopPermission";
 import {
   MAX_FILE_CHANGES,
   safeFileChange,
@@ -248,7 +249,9 @@ export function safeItem(value: unknown): AcpItem | null {
         ? payload.source
         : undefined;
       const userInput = safeUserInputRequest(payload.userInput);
+      const alwaysAllowScopes = safeAlwaysScopes(payload.alwaysAllowScopes);
       return userInput === undefined ||
+        alwaysAllowScopes === null ||
         !isOneOf(toolState, [
           "pending",
           "inProgress",
@@ -288,6 +291,10 @@ export function safeItem(value: unknown): AcpItem | null {
               summary,
               source,
               offeredOptionKinds,
+              ...(alwaysAllowScopes ? { alwaysAllowScopes } : {}),
+              ...(payload.acceptsDenyReason === true
+                ? { acceptsDenyReason: true }
+                : {}),
               category:
                 typeof payload.category === "string"
                   ? (payload.category as ToolPresentation["kind"] | "extension")

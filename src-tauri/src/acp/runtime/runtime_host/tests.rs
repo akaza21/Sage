@@ -522,7 +522,7 @@ fn pending_steer_does_not_block_controls_or_admit_a_second_steer() {
         host.resolve_permission(
             runtime.clone(),
             sage_acp_protocol::contract::SageServerRequestId::parse("request-host").unwrap(),
-            sage_acp_protocol::permissions::PermissionDecision::Deny,
+            sage_acp_protocol::permissions::PermissionDecision::DENY,
         ),
         Ok(HostOutcome::PermissionResolved)
     );
@@ -564,7 +564,7 @@ fn pending_configuration_does_not_block_permission_resolution() {
         host.resolve_permission(
             runtime,
             sage_acp_protocol::contract::SageServerRequestId::parse("request-host").unwrap(),
-            sage_acp_protocol::permissions::PermissionDecision::Deny,
+            sage_acp_protocol::permissions::PermissionDecision::DENY,
         )
         .unwrap(),
         HostOutcome::PermissionResolved

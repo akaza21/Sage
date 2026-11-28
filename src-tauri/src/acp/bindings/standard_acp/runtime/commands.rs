@@ -155,13 +155,13 @@ impl HarnessAdapter for StandardAcpRuntime {
                         }
                         PermissionReply::AllowOnce
                     }
-                    sage_acp_protocol::permissions::PermissionDecision::AllowAlways => {
+                    sage_acp_protocol::permissions::PermissionDecision::AllowAlways(_) => {
                         if record.allow_always_option_id.is_none() {
                             return Err(AdapterRuntimeError::UnsupportedCommand);
                         }
                         PermissionReply::AllowAlways
                     }
-                    sage_acp_protocol::permissions::PermissionDecision::Deny => {
+                    sage_acp_protocol::permissions::PermissionDecision::Deny(_) => {
                         PermissionReply::Deny
                     }
                     sage_acp_protocol::permissions::PermissionDecision::Ask => {

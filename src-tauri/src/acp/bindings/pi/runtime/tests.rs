@@ -1352,7 +1352,7 @@ fn later_decision_uses_the_shared_helper_not_permission_intent_reject() {
     assert!(matches!(
         runtime.command(AdapterCommand::ResolvePermission {
             request_id: SageServerRequestId::parse("request-pi-missing").expect("request"),
-            decision: sage_acp_protocol::permissions::PermissionDecision::Deny,
+            decision: sage_acp_protocol::permissions::PermissionDecision::DENY,
         }),
         Err(AdapterRuntimeError::LaterPermissionMiss)
     ));

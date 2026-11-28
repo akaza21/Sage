@@ -176,7 +176,7 @@ fn a_plan_exit_never_picks_an_option_that_widens_the_mode() {
             &Mapper,
         )
         .unwrap();
-    let reply = answer(&mut runtime, &batch, PermissionDecision::AllowAlways);
+    let reply = answer(&mut runtime, &batch, PermissionDecision::ALLOW_ALWAYS);
     assert_eq!(
         reply["result"]["outcome"]["optionId"],
         "exit-plan-accept-edits"

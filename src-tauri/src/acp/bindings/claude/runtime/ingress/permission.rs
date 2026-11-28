@@ -10,7 +10,7 @@ impl ClaudeRuntime {
         let mut published = self.drained_deferred()?;
         if let Some(record) = self.denials.get(request_id.as_str()) {
             if record.state == DenialState::Written && record.reply == PermissionReply::Deny {
-                let egress = vec![denial(&request_id, &record.wire_id, true)?];
+                let egress = vec![denial(&request_id, &record.wire_id, true, None)?];
                 published.push(SharedEvent::IgnoredDuplicate);
                 return AdapterBatch::new(published, egress)
                     .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown);
@@ -20,7 +20,7 @@ impl ClaudeRuntime {
         }
         let user_input = self.next_user_input.take();
         let allow_once_option_id = permission_allow_option(&value, "allow_once")?;
-        let allow_always_option_id = permission_allow_option(&value, "allow_always")?;
+        let always = permission_always_options(&value)?;
         let events = self
             .active
             .as_mut()
@@ -61,14 +61,18 @@ impl ClaudeRuntime {
                     );
                 } else if let sage_acp_protocol::intent::NormalizedPayload::PermissionRequest {
                     offered_option_kinds,
+                    always_allow_scopes,
+                    accepts_deny_reason,
                     ..
                 } = &mut payload
                 {
+                    *accepts_deny_reason = self.refusal_reason;
                     *offered_option_kinds = offered_kinds(
                         offered_option_kinds.take(),
                         allow_once_option_id.is_some(),
-                        allow_always_option_id.is_some(),
+                        !always.is_empty(),
                     )?;
+                    *always_allow_scopes = always_allow_scopes_of(&always);
                 }
                 if matches!(
                     payload,
@@ -98,7 +102,7 @@ impl ClaudeRuntime {
             translator_id,
             wire_id,
             allow_once_option_id,
-            allow_always_option_id,
+            always.into_iter().map(|(id, _)| id).collect(),
         )?;
         AdapterBatch::new(published, Vec::new())
     }
@@ -179,7 +183,7 @@ impl ClaudeRuntime {
         translator_id: String,
         wire_id: Value,
         allow_once_option_id: Option<String>,
-        allow_always_option_id: Option<String>,
+        allow_always_option_ids: Vec<String>,
     ) -> Result<(), AdapterRuntimeError> {
         let limit = LIMITS.queues.server_requests_per_session as usize;
         if self.denials.len() >= limit {
@@ -204,7 +208,7 @@ impl ClaudeRuntime {
                 translator_id,
                 wire_id,
                 allow_once_option_id,
-                allow_always_option_id,
+                allow_always_option_ids,
                 reply: PermissionReply::Deny,
             },
         );
@@ -243,6 +247,79 @@ fn offered_kinds(
     sage_acp_protocol::contract::BoundedVec::new("permissionOptionKinds", kinds)
         .map(Some)
         .map_err(|_| AdapterRuntimeError::Frame)
+}
+
+/// The harness's admitted allow-always options, as (option id, name), in its
+/// order and at most `ALWAYS_ALLOW_SCOPES_MAX`. The first is the one
+/// `permission_allow_option` admits; later ones must say `allow_always`.
+fn permission_always_options(value: &Value) -> Result<Vec<(String, String)>, AdapterRuntimeError> {
+    let Some(first) = permission_allow_option(value, "allow_always")? else {
+        return Ok(Vec::new());
+    };
+    let params = value.get("params").ok_or(AdapterRuntimeError::Frame)?;
+    let switches_mode = params
+        .get("toolCall")
+        .and_then(|tool| tool.get("kind"))
+        .and_then(Value::as_str)
+        == Some("switch_mode");
+    let options = params
+        .get("options")
+        .and_then(Value::as_array)
+        .ok_or(AdapterRuntimeError::Frame)?;
+    let mut always: Vec<(String, String)> = Vec::new();
+    for option in options.iter().take(8) {
+        let Some(id) = option.get("optionId").and_then(Value::as_str) else {
+            continue;
+        };
+        let admitted = id == first
+            || (option.get("kind").and_then(Value::as_str) == Some("allow_always")
+                && !id.is_empty()
+                && id.len() <= 64
+                && crate::acp::bindings::claude::option_admitted(
+                    id,
+                    "allow_always",
+                    switches_mode,
+                ));
+        if admitted
+            && always.len() < sage_acp_protocol::intent::ALWAYS_ALLOW_SCOPES_MAX
+            && !always.iter().any(|(seen, _)| seen == id)
+        {
+            let name = option
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            always.push((id.to_owned(), name.to_owned()));
+        }
+    }
+    Ok(always)
+}
+
+/// The scope labels the card shows for the harness's allow-always options.
+/// If any option lacks a name that fits, none is labelled and the card
+/// offers the harness's default always-allow alone.
+fn always_allow_scopes_of(
+    always: &[(String, String)],
+) -> sage_acp_protocol::contract::BoundedVec<
+    sage_acp_protocol::intent::AlwaysAllowScope,
+    { sage_acp_protocol::intent::ALWAYS_ALLOW_SCOPES_MAX },
+> {
+    use sage_acp_protocol::contract::SafeText;
+    let scopes: Option<Vec<_>> = always
+        .iter()
+        .map(|(id, name)| {
+            Some(sage_acp_protocol::intent::AlwaysAllowScope {
+                id: SafeText::new("alwaysScopeId", id.as_str()).ok()?,
+                label: SafeText::new("alwaysScopeLabel", name.trim())
+                    .ok()
+                    .filter(|label| !label.as_str().is_empty())?,
+            })
+        })
+        .collect();
+    scopes
+        .and_then(|scopes| {
+            sage_acp_protocol::contract::BoundedVec::new("alwaysAllowScopes", scopes).ok()
+        })
+        .unwrap_or_default()
 }
 
 pub(super) fn permission_allow_option(

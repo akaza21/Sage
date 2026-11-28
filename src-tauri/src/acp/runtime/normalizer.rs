@@ -114,6 +114,8 @@ pub(crate) fn normalize(input: NormalizerInput) -> Result<NormalizedPayload, Con
             user_input: None,
             category,
             summary: SafeText::new("permissionSummary", summary)?,
+            always_allow_scopes: Default::default(),
+            accepts_deny_reason: false,
             offered_option_kinds: None,
             reason: None,
         },

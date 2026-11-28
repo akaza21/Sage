@@ -85,7 +85,7 @@ fn a_question_request_projects_bounded_questions_that_only_answers_or_cancel_res
     );
     for wrong in [
         PermissionDecision::AllowOnce,
-        PermissionDecision::AllowAlways,
+        PermissionDecision::ALLOW_ALWAYS,
     ] {
         assert!(
             adapter
@@ -173,7 +173,7 @@ fn cancel_and_turn_interrupt_send_the_empty_answer_decline() {
         serde_json::from_slice(&adapter.cancelled_permission_response("number:74").unwrap())
             .unwrap();
     assert_eq!(interrupt, json!({"id": 74, "result": {"answers": {}}}));
-    let cancel = reply(&mut adapter, 74, &PermissionDecision::Deny);
+    let cancel = reply(&mut adapter, 74, &PermissionDecision::DENY);
     assert_eq!(cancel, interrupt);
 }
 
