@@ -14,7 +14,6 @@ import {
   type SubagentPaneTab,
   type SubagentPaneTarget,
 } from "../app/subagentPaneStore";
-import { openSubagentTab } from "../app/openSubagentTab";
 import { useRef, type ReactNode } from "react";
 import { useResourceTabStrip } from "./useResourceTabStrip";
 

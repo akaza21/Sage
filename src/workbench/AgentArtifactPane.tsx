@@ -28,7 +28,6 @@ import {
 import { showAgentPaneLauncher, useAgentPaneViewsFor } from "./agentPaneViews";
 import { lazyParts } from "../features/chat/lazyParts";
 import { activeArtifactForTarget } from "./agentArtifactTabPresentation";
-import { useAgentChangesState } from "./agentChangesState";
 import { agentPreviewControllerOwner } from "./agentPreviewControllerOwner";
 import { artifactChipStatsForTab } from "./artifactChipStats";
 import { loadSubagentSurface } from "./loadSubagentSurface";
