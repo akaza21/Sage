@@ -904,7 +904,7 @@ it("disambiguates colliding sidebar names with paths and removes suffixes for un
   ).toHaveTextContent(/^Sage$/);
 });
 
-it("switches the panel list from the rail and opens Archived chats and Harnesses in Settings", async () => {
+it("switches the panel list from the rail, lists harnesses in the panel and opens Archived chats in Settings", async () => {
   useWorkbenchStore.setState({
     project: { id: "sage", name: "Sage", roots: [] },
     projects: [{ id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 }],
@@ -929,6 +929,27 @@ it("switches the panel list from the rail and opens Archived chats and Harnesses
         bindingId: "claude-binding",
         accountModelDiscovery: false,
         installState: "available",
+      },
+      {
+        id: "gemini",
+        name: "Gemini CLI",
+        description: "",
+        source: "builtIn",
+        transport: "acp",
+        bindingId: null,
+        accountModelDiscovery: false,
+        installState: "unavailable",
+        unavailableReason: "adapterAbsent",
+      },
+      {
+        id: "omp",
+        name: "Oh My Pi",
+        description: "",
+        source: "registry",
+        transport: "acp",
+        bindingId: null,
+        accountModelDiscovery: false,
+        installState: "notInstalled",
       },
     ],
     loadRepositoryInventory: vi.fn(async () => undefined),
@@ -956,9 +977,40 @@ it("switches the panel list from the rail and opens Archived chats and Harnesses
   fireEvent.click(railButton("Archived chats"));
   expect(useAgentSettingsState.getState().page).toBe("Archived chats");
   expect(railButton("Archived chats")).not.toHaveAttribute("aria-pressed");
+  act(() => useAgentSettingsState.getState().close());
   fireEvent.click(railButton("Harnesses"));
+  expect(railButton("Harnesses")).toHaveAttribute("aria-pressed", "true");
+  expect(useAgentSettingsState.getState().page).toBeNull();
+  const panel = screen.getByRole("region", { name: "Harnesses" });
+  const installed = await within(panel).findByRole("group", {
+    name: "Installed",
+  });
+  expect(
+    within(installed)
+      .getAllByRole("button")
+      .map((row) => row.getAttribute("aria-label")),
+  ).toEqual(["Claude Code — available", "Gemini CLI — unavailable"]);
+  const missing = within(panel).getByRole("group", { name: "Not installed" });
+  expect(missing).toHaveTextContent("Oh My Pi");
+  expect(within(installed).queryByText("Oh My Pi")).toBeNull();
+  expect(
+    within(panel).getByRole("button", { name: "Refresh harnesses" }),
+  ).toBeEnabled();
+  // A harness that cannot start opens its Settings page; so does Install.
+  fireEvent.click(
+    within(installed).getByRole("button", { name: "Gemini CLI — unavailable" }),
+  );
   expect(useAgentSettingsState.getState().page).toBe("Harnesses");
-  expect(railButton("Projects")).toHaveAttribute("aria-pressed", "true");
+  act(() => useAgentSettingsState.getState().close());
+  fireEvent.click(
+    within(missing).getByRole("button", { name: "Install Oh My Pi" }),
+  );
+  expect(useAgentSettingsState.getState().page).toBe("Harnesses");
+  act(() => useAgentSettingsState.getState().close());
+  fireEvent.click(
+    within(panel).getByRole("button", { name: "Harness settings" }),
+  );
+  expect(useAgentSettingsState.getState().page).toBe("Harnesses");
 
   fireEvent.click(railButton("Home"));
   expect(screen.getByRole("button", { name: "New chat" })).toBeVisible();

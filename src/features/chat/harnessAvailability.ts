@@ -41,3 +41,32 @@ export function harnessAvailability(harness: HarnessDefinition): {
       };
   }
 }
+
+/** One harness's shown status and why it cannot be chosen, if it cannot:
+ * the composer's harness menu and the Agent rail's harness panel. */
+export function harnessRowStatus(
+  harness: HarnessDefinition,
+  selected = false,
+): { status: string; disabledReason?: string } {
+  const availability = harnessAvailability(harness);
+  return {
+    status: harness.versionChecking
+      ? "version checking…"
+      : harness.source === "development"
+        ? "test only"
+        : availability.label,
+    disabledReason:
+      selected && availability.disabledReason
+        ? "Unavailable"
+        : availability.disabledReason,
+  };
+}
+
+/** Harnesses listed as not installed, each with Install; bounded. */
+const MAX_MISSING = 16;
+export const notInstalledHarnesses = (
+  harnesses: readonly HarnessDefinition[],
+) =>
+  harnesses
+    .filter((harness) => harness.installState === "notInstalled")
+    .slice(0, MAX_MISSING);

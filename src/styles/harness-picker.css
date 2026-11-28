@@ -335,3 +335,51 @@
   color: var(--color-danger);
   font-size: var(--font-size-xs);
 }
+
+/* The Agent rail's Harnesses panel: one row per installed harness, then the
+   composer menu's not-installed rows and refresh. */
+.agent-harness-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.agent-harness-panel__row {
+  display: grid;
+  min-height: var(--row-height-compact);
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-2);
+  padding: 4px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-menu-item);
+  color: var(--color-text-primary);
+  background: transparent;
+  font-size: var(--font-size-sm);
+  text-align: start;
+  cursor: pointer;
+}
+
+.agent-harness-panel__row:hover,
+.agent-harness-panel__row[aria-current="true"] {
+  background: var(--color-fill-hover);
+}
+
+.agent-harness-panel__row > :is(svg, img) {
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  grid-row: span 2;
+}
+
+.agent-harness-panel__name,
+.agent-harness-panel__status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-harness-panel__status {
+  grid-column: 2;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
