@@ -72,6 +72,14 @@
   flex: 1 1 0;
 }
 
+/* The harness pill never shrinks, so the pair stops at its readable minimum
+   and the next step (the model icon) takes over. */
+.composer
+  [data-fit~="model-shrink"]:not([data-fit~="model"])
+  .composer__selector {
+  min-width: min-content;
+}
+
 .composer
   [data-fit~="model-shrink"]:not([data-fit~="model"])
   .composer__model-trigger {

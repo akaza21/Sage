@@ -105,6 +105,7 @@
       var(--composer-toolbar-min-block-size)
   );
   grid-template-areas: "slots" "body" "toolbar";
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows:
     minmax(var(--composer-slots-min-block-size), auto)
     minmax(var(--composer-input-min-block-size), 1fr)
@@ -285,6 +286,7 @@
    a turn runs, stop at the right. Every control is a 28 px pill. */
 .composer__toolbar {
   display: flex;
+  min-width: 0;
   min-height: var(--composer-toolbar-min-block-size);
   flex: none;
   align-items: center;
