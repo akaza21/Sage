@@ -389,7 +389,11 @@ export function AgentArtifactPane({
             ) : null}
           </div>
           {maximized && focusedChatId ? (
-            <OverviewPart part="AgentPaneAskPill" chatId={focusedChatId} />
+            <OverviewPart
+              part="AgentPaneAskPill"
+              chatId={focusedChatId}
+              onRestore={() => setMaximized(false)}
+            />
           ) : null}
           <AgentArtifactFocusGuard active={focusOnExpand} paneRef={paneRef} />
         </aside>

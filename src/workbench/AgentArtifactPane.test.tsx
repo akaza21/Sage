@@ -2945,7 +2945,7 @@ describe("Agent pane launcher, diagram views and Ask pill", () => {
     );
   });
 
-  it("sends from the maximised pane's Ask pill through the Chat's composer", async () => {
+  it("sends from the maximised pane's Ask pill through the Chat's composer and restores the Chat", async () => {
     const submitted = vi.fn((event: Event) => event.preventDefault());
     const chat = document.createElement("div");
     chat.className = "agent-chat-pane";
@@ -2960,11 +2960,16 @@ describe("Agent pane launcher, diagram views and Ask pill", () => {
       expect(
         screen.queryByRole("textbox", { name: "Ask anything" }),
       ).toBeNull();
-      rerender(<AgentArtifactPane maximized />);
+      const onMaximizedChange = vi.fn();
+      rerender(
+        <AgentArtifactPane maximized onMaximizedChange={onMaximizedChange} />,
+      );
       const ask = await screen.findByRole("textbox", { name: "Ask anything" });
       fireEvent.change(ask, { target: { value: "  Summarise the diff  " } });
       fireEvent.click(screen.getByRole("button", { name: "Send message" }));
       await waitFor(() => expect(submitted).toHaveBeenCalledOnce());
+      // The covered Chat comes back to show the turn it just started.
+      expect(onMaximizedChange).toHaveBeenCalledWith(false);
       expect(
         useWorkbenchStore.getState().chatUiById["chat-focused"]?.composerText,
       ).toBe("Summarise the diff");

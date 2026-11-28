@@ -265,23 +265,37 @@ const nextFrame = () =>
  * While the pane covers the Chat, this pill sends into it through the
  * Chat's own composer, so harness, model, queueing and approvals apply.
  */
-export function AgentPaneAskPill({ chatId }: { chatId: string }) {
+export function AgentPaneAskPill({
+  chatId,
+  onRestore,
+}: {
+  chatId: string;
+  onRestore: () => void;
+}) {
   const [text, setText] = useState("");
   const send = async (event: FormEvent) => {
     event.preventDefault();
     const prompt = text.trim();
+    if (!prompt) return;
+    // Sending belongs to the Chat tab, as when typing in its composer.
+    await useWorkbenchStore.getState().activateTab(chatId);
     const state = useWorkbenchStore.getState();
-    const intent = prompt ? state.captureChatOwnership(chatId) : null;
+    const intent = state.captureChatOwnership(chatId);
     if (!intent || !state.setChatComposer(intent, prompt)) return;
     setText("");
-    // The composer submits what it rendered; wait for the new text to land.
-    await nextFrame();
-    await nextFrame();
-    document
-      .querySelector<HTMLFormElement>(
+    // The covered Chat does not render while hidden; restore the pane so it
+    // shows the turn, then submit once its field holds the text.
+    onRestore();
+    const form = () =>
+      document.querySelector<HTMLFormElement>(
         `.agent-chat-pane[data-chat-id="${CSS.escape(chatId)}"] form.composer`,
-      )
-      ?.requestSubmit();
+      );
+    for (let frame = 0; frame < 120; frame += 1) {
+      await nextFrame();
+      const field = form()?.querySelector("textarea");
+      if (!field || field.value === prompt) break;
+    }
+    form()?.requestSubmit();
   };
   return (
     <form className="agent-pane-ask" onSubmit={(event) => void send(event)}>

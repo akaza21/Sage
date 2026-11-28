@@ -597,3 +597,11 @@ button.agent-overview__row:disabled {
     animation: none;
   }
 }
+
+.workbench--agent .agent-artifact-pane__header > .agent-artifact-pane__new-tab {
+  width: 28px;
+  height: 28px;
+  flex-basis: 28px;
+  align-self: center;
+  border-radius: var(--radius-pill);
+}
