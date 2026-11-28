@@ -13,7 +13,7 @@ import type { AcpChatPage } from "../../domain/acp";
 import type { HarnessDefinition } from "../../domain/harness";
 import type { SearchablePickerOption } from "../../ui/SearchablePicker";
 import { useAcpChatProjection } from "./acp";
-import { harnessAvailability } from "./harnessAvailability";
+import { harnessRowStatus } from "./harnessAvailability";
 import {
   useInheritedComposerModel,
   useInheritedStore,
@@ -32,16 +32,10 @@ export function harnessPickerCandidates(
           harness.installState !== "notInstalled" || harness.id === selectedId,
       )
       .map<SearchablePickerOption>((harness) => {
-        const availability = harnessAvailability(harness);
-        const disabledReason =
-          harness.id === selectedId && availability.disabledReason
-            ? "Unavailable"
-            : availability.disabledReason;
-        const status = harness.versionChecking
-          ? "version checking…"
-          : harness.source === "development"
-            ? "test only"
-            : availability.label;
+        const { status, disabledReason } = harnessRowStatus(
+          harness,
+          harness.id === selectedId,
+        );
         return {
           id: harness.id,
           icon: harness.brand ?? "generic",
