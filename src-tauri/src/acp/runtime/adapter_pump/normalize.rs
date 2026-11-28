@@ -44,8 +44,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 id,
                 reason,
                 message,
+                remediation,
             } if self.exact_turn(&id) && terminal.is_none() => Ok(Some(
-                terminal_reason::normalize(self.scope(), reason, message, now_millis),
+                terminal_reason::normalize(self.scope(), reason, message, remediation, now_millis),
             )),
             AdapterEvent::SteerResponse {
                 request_id,

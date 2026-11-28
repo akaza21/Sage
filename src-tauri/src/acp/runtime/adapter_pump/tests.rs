@@ -2532,6 +2532,9 @@ mod pi_fork_tests;
 #[path = "sign_in_tests.rs"]
 mod sign_in_tests;
 
+#[path = "codex_failure_tests.rs"]
+mod codex_failure_tests;
+
 #[path = "steer_journal_tests.rs"]
 mod steer_journal_tests;
 

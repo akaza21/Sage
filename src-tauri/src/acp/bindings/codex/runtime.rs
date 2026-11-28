@@ -65,6 +65,7 @@ pub(crate) struct CodexRuntime {
     rate_limits: super::incoming::rate_limits::RateLimits,
     title: Option<title_request::TitleRequest>,
     title_settings: Option<serde_json::Value>,
+    refusal_detail: Option<crate::acp::bindings::adapter::RefusalDetail>,
 }
 
 impl CodexRuntime {
@@ -407,6 +408,7 @@ impl CodexRuntime {
                 None,
             ),
             IncomingEvent::Unsupported(payload) => (AdapterEvent::Unsupported(payload), None),
+            IncomingEvent::TerminalReason(failure) => (terminal_reason(failure), None),
             IncomingEvent::Error(payload) => (AdapterEvent::Error(payload), None),
         };
         Ok((event, egress))

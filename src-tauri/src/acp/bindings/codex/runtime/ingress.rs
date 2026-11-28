@@ -1,6 +1,6 @@
 use super::super::state::{McpListAnswer, unbounded_mcp_list};
 use super::*;
-use crate::acp::bindings::adapter::ResourceMapper;
+use crate::acp::bindings::adapter::{RefusalDetail, ResourceMapper};
 use crate::acp::transport::{Frame, request_payload_digest};
 use sage_acp_protocol::intent::ExternalId;
 
@@ -151,6 +151,21 @@ impl CodexRuntime {
             resources,
             &self.declared_test_commands,
         )?;
+        // A sign-in lost mid-turn is the shared refusal: the pump fails the
+        // Turn as not signed in and the session stays open for a new sign-in.
+        if let IngressDisposition::Events(events) = &disposition
+            && let Some(lost) = events.iter().find_map(|event| match event {
+                IncomingEvent::TerminalReason(failure) if failure.lost_sign_in() => Some(failure),
+                _ => None,
+            })
+        {
+            self.refusal_detail = RefusalDetail::new(
+                lost.message.as_ref().map(|message| message.as_str()),
+                lost.remediation,
+            );
+            self.snapshots.clear();
+            return Err(AdapterRuntimeError::SignInRequired);
+        }
         self.record_browser_failure_diagnostic(&disposition, frame.as_bytes());
         let request_digest =
             request_payload_digest(frame).map_err(|_| AdapterRuntimeError::Frame)?;

@@ -25,6 +25,7 @@ impl PiRuntime {
                 .map(|message| SafeText::new("turnTerminalReasonMessage", message))
                 .transpose()
                 .map_err(|_| AdapterRuntimeError::Frame)?,
+            remediation: None,
         })
     }
 

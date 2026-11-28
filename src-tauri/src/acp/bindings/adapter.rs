@@ -139,6 +139,8 @@ pub(crate) enum AdapterEvent {
         id: AdapterIdentity,
         reason: TurnTerminalReason,
         message: Option<sage_acp_protocol::contract::SafeText<8192>>,
+        /// What the user can do about it, in Sage's fixed words.
+        remediation: Option<&'static str>,
     },
     Item {
         id: AdapterIdentity,
