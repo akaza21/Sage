@@ -83,10 +83,14 @@ export async function runNewChatDraftSend(
     if (creation.status === "created") {
       const state = get();
       const createdChatId = creation.chatId;
-      const target =
+      const chosen =
         attempt.targetProjectId === undefined
           ? attempt.projectId
           : attempt.targetProjectId;
+      // An ACP session needs a project folder; in a project without one (the
+      // local project a fresh profile opens) the chat gets a private folder.
+      const target =
+        choice.bindingId && chosen && folderless(state, chosen) ? null : chosen;
       const actual = state.project?.isInternal ? null : state.project?.id;
       if (target !== actual) {
         current();
@@ -214,3 +218,9 @@ export async function runNewChatDraftSend(
     };
   }
 }
+
+const folderless = (state: WorkbenchState, projectId: string) =>
+  projectId === state.project?.id
+    ? state.project.roots.length === 0
+    : state.projects.find((project) => project.id === projectId)?.rootCount ===
+      0;

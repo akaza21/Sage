@@ -658,3 +658,58 @@ it("opens the project-less new-chat draft on a fresh profile, so its harness pil
   expect(state.project?.name).toBe("Local");
   expect(durableChatIds.size).toBe(0);
 });
+
+it("sends Home's draft on the folderless local project with the harness chosen after opening, from a private folder", async () => {
+  Object.assign(browserSnapshot, {
+    project: null,
+    projects: [],
+    unscopedChats: [],
+    tabs: [],
+    archivedChats: [],
+    activeTabId: null,
+    selectedRootId: null,
+    selectedResource: null,
+    messages: [],
+    sessionId: null,
+  });
+  durableChatIds.clear();
+  await useWorkbenchStore.getState().initialize();
+  await act(async () => useWorkbenchStore.getState().ensureLocalProject());
+  const local = useWorkbenchStore.getState().project!;
+  expect(local.roots).toEqual([]);
+  const fixture = (id: string, name: string) => ({
+    id,
+    name,
+    description: "",
+    source: "builtIn" as const,
+    transport: "acp" as const,
+    installState: "available" as const,
+    bindingId: `${id}-binding`,
+    accountModelDiscovery: false,
+  });
+  useWorkbenchStore.setState({
+    harnesses: [fixture("first", "First"), fixture("chosen", "Chosen")],
+    selectedHarnessId: "first",
+  });
+  // Home on the local project, which has no folder for a session to run in.
+  render(<AgentCenterKeeper windowMode="agent" />);
+  await vi.waitFor(() =>
+    expect(useWorkbenchStore.getState().agentCenter).toBe("draft"),
+  );
+  expect(useWorkbenchStore.getState().newChatDraft).toMatchObject({
+    targetProjectId: local.id,
+    harnessId: "first",
+  });
+  await act(async () => {
+    const state = useWorkbenchStore.getState();
+    await state.selectDraftHarness("chosen");
+    state.updateNewChatDraft({ text: "Use the chosen harness" });
+    await state.sendNewChatDraft();
+  });
+  const sent = useWorkbenchStore.getState();
+  expect(sent.error).toBeNull();
+  expect(sent.newChatDraft).toBeNull();
+  expect(sent.project?.isInternal).toBe(true);
+  expect(sent.project?.roots).toHaveLength(1);
+  expect(sent.chatUiById[sent.activeTabId!]?.harnessId).toBe("chosen");
+});
