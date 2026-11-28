@@ -113,7 +113,10 @@ export function SettingsSurface() {
             No matching settings.
           </p>
         ) : activePageId === "keyboard" ? (
-          <SettingsKeyboardPage scopes={SETTINGS_KEYMAP_SCOPES} visible={visible}>
+          <SettingsKeyboardPage
+            scopes={SETTINGS_KEYMAP_SCOPES}
+            visible={visible}
+          >
             {query.trim() ? null : <SettingsBrowserShortcuts />}
           </SettingsKeyboardPage>
         ) : (

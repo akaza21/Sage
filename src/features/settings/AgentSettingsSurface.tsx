@@ -183,6 +183,9 @@ export function AgentSettingsSurface({
         if (!keepsEscape(document.activeElement)) close();
       }}
     >
+      <span id="agent-settings-label" hidden>
+        Agent settings
+      </span>
       <div
         ref={surfaceRef}
         className="agent-settings__frame"
@@ -192,9 +195,6 @@ export function AgentSettingsSurface({
             event.stopPropagation();
         }}
       >
-        <span id="agent-settings-label" hidden>
-          Agent settings
-        </span>
         <nav
           className="agent-settings__nav"
           aria-label="Agent settings sections"

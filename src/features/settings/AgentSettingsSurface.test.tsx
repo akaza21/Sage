@@ -324,7 +324,7 @@ it("closes from its close button and Escape, and Ctrl+, keeps its section", () =
     key: "Escape",
   });
   expect(useAgentSettingsState.getState().page).toBeNull();
-  useAgentSettingsState.getState().open("Chats");
+  act(() => useAgentSettingsState.getState().open("Chats"));
   fireEvent.pointerDown(screen.getByRole("heading", { name: "Chats" }));
   expect(useAgentSettingsState.getState().page).toBe("Chats");
   fireEvent.pointerDown(screen.getByRole("dialog", { name: "Agent settings" }));
@@ -386,7 +386,6 @@ it("moves between sections with the arrow keys, wrapping at either end", () => {
   ).toBe(true);
   expect(appearance).toHaveFocus();
 });
-
 
 it("restores the real per-harness access default from its persistence boundary after renderer state is discarded", async () => {
   let stored: SessionAccessModes = {};

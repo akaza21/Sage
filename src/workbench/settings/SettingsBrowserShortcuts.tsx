@@ -30,8 +30,8 @@ export function SettingsBrowserShortcuts() {
         Only while focus is inside the browser pane. Esc stops a loading page.
         On a native page Esc leaves annotation mode first, even while idle;
         press Esc again to stop a page that is still loading. These browser
-        chords use Control, not Command, on every platform; zoom in also
-        accepts the numeric keypad Add key.
+        chords use Control, not Command, on every platform; zoom in also accepts
+        the numeric keypad Add key.
       </p>
       <table className="settings-surface__keymap">
         <tbody>

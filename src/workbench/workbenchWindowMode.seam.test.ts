@@ -72,7 +72,7 @@ async function switchWindowMode(mode: "Agent" | "Editor") {
 }
 
 describe("D0 workbench window mode seam", () => {
-  it("opens the shared Browser settings dialog from Editor and preserves its active resource", async () => {
+  it("opens Agent settings over Editor for the browser, and keeps Browser out of Editor settings", async () => {
     useWorkbenchStore.setState({
       tabs: [
         {
@@ -90,7 +90,7 @@ describe("D0 workbench window mode seam", () => {
     render(createElement(Workbench));
     await settleLazyModules();
     const activeTabId = useWorkbenchStore.getState().activeTabId;
-    await act(() => useWorkbenchStore.getState().openSettings("browser"));
+    act(() => useAgentSettingsState.getState().open("Browser"));
     await settleLazyModules();
     expect(
       screen.getByRole("dialog", { name: "Agent settings" }),
@@ -110,11 +110,34 @@ describe("D0 workbench window mode seam", () => {
     await switchWindowMode("Editor");
     fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
     await settleLazyModules();
-    fireEvent.click(screen.getByRole("tab", { name: "Browser" }));
-    await settleLazyModules();
     expect(
-      screen.getAllByRole("dialog", { name: "Agent settings" }),
-    ).toHaveLength(1);
+      within(await screen.findByRole("navigation", { name: "Settings pages" }))
+        .getAllByRole("tab")
+        .map((tab) => tab.textContent),
+    ).toEqual(["Editor", "Keyboard"]);
+  });
+
+  it("goes from Agent settings to the Editor's Settings tab", async () => {
+    render(createElement(Workbench));
+    await settleLazyModules();
+    await switchWindowMode("Agent");
+    act(() => useAgentSettingsState.getState().open());
+    await settleLazyModules();
+    fireEvent.click(screen.getByRole("button", { name: "Editor settings" }));
+    await settleLazyModules();
+    expect(screen.queryByRole("dialog", { name: "Agent settings" })).toBeNull();
+    expect(
+      within(screen.getByRole("radiogroup", { name: "Window mode" })).getByRole(
+        "radio",
+        { name: "Editor" },
+      ),
+    ).toBeChecked();
+    expect(useWorkbenchStore.getState().activeTabId).toBe(
+      "settings:appearance",
+    );
+    expect(
+      await screen.findByRole("navigation", { name: "Settings pages" }),
+    ).toBeVisible();
   });
 
   it("offers exactly Agent and Editor with Agent as the default", () => {

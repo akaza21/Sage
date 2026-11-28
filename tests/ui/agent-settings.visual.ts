@@ -85,9 +85,10 @@ for (const width of [480, 1380]) {
     expect(geometry.right).toBeLessThanOrEqual(width);
     expect(geometry.y).toBeGreaterThanOrEqual(0);
     if (width === 1380)
-      expect([geometry.right - geometry.x, geometry.bottom - geometry.y]).toEqual([
-        1024, 704,
-      ]);
+      expect([
+        geometry.right - geometry.x,
+        geometry.bottom - geometry.y,
+      ]).toEqual([1024, 704]);
     expect(geometry.bottom).toBeLessThanOrEqual(880);
     await expectNoViewportOverflow(page);
 

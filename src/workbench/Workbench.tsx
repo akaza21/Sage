@@ -131,7 +131,7 @@ export function Workbench() {
     agentLayout.navigationFits,
     agentLayout.navigationOverlay,
   ]);
-  const agentVisible = windowMode === "agent";
+  const agentVisible = windowMode === "agent" && !agentSettingsPage;
   const agentCenterVisible = !agentLayout.artifactOverlay && !artifactMaximized;
   const resourceModal = agentVisible && agentLayout.artifactModal;
   const terminal = useTerminalDock(resourceModal);
@@ -226,6 +226,7 @@ export function Workbench() {
   const terminalVisible =
     terminal.visible &&
     documentVisible &&
+    !agentSettingsPage &&
     (windowMode === "agent" ? agentCenterVisible : editorCenterVisible);
   const bodyStyle = compact
     ? undefined
@@ -287,7 +288,7 @@ export function Workbench() {
           )}
         />
       ) : null}
-      {windowMode === "editor" ? (
+      {windowMode === "editor" && !agentSettingsPage ? (
         <Activity mode={documentVisible ? "visible" : "hidden"}>
           <div
             className="workbench__body"
