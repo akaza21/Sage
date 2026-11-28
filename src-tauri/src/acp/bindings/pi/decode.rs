@@ -29,7 +29,12 @@ pub(super) struct Response {
     pub command: String,
     pub success: bool,
     pub data: Value,
+    /// Pi's reason for a refusal as sent, cut to [`RESPONSE_ERROR_BYTES`].
+    /// The translator sanitizes it before anything shows it.
+    pub error: Option<String>,
 }
+
+const RESPONSE_ERROR_BYTES: usize = 8_192;
 
 #[derive(Debug)]
 pub(super) enum Record {
@@ -90,6 +95,13 @@ pub(super) fn decode_record_with_optional_request<'a>(
                 .and_then(Value::as_bool)
                 .ok_or(AdapterError::Malformed)?,
             data: object.remove("data").unwrap_or(Value::Null),
+            error: object.get("error").and_then(Value::as_str).map(|error| {
+                let mut end = error.len().min(RESPONSE_ERROR_BYTES);
+                while !error.is_char_boundary(end) {
+                    end -= 1;
+                }
+                error[..end].to_owned()
+            }),
         }));
     }
     if kind.len() > 128 || kind.is_empty() || kind.contains('\0') {

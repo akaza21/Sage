@@ -290,8 +290,9 @@ impl PiRuntime {
                 external_id,
                 name,
                 path,
+                command,
             } => (
-                Some(self.tool_started(external_id, name, path, resources)?),
+                Some(self.tool_started(external_id, name, path, command, resources)?),
                 None,
             ),
             AdapterOutput::ToolUpdated {
@@ -302,8 +303,9 @@ impl PiRuntime {
                 external_id,
                 outcome,
                 output,
+                exit_code,
             } => (
-                Some(self.tool_terminal(external_id, outcome, output)?),
+                Some(self.tool_terminal(external_id, outcome, output, exit_code)?),
                 None,
             ),
             AdapterOutput::Usage {
@@ -353,13 +355,16 @@ impl PiRuntime {
             AdapterOutput::Image { media_type, data } => {
                 (Some(self.image_event(media_type, data)?), None)
             }
-            AdapterOutput::Error { code } => (
+            AdapterOutput::Error { code, message } => (
                 Some(AdapterEvent::Error(NormalizedPayload::Error {
                     kind: None,
                     code: SafeText::new("errorCode", code)
                         .map_err(|_| AdapterRuntimeError::Frame)?,
-                    message: SafeText::new("errorMessage", "Pi RPC command failed")
-                        .map_err(|_| AdapterRuntimeError::Frame)?,
+                    message: SafeText::new(
+                        "errorMessage",
+                        message.unwrap_or_else(|| "Pi RPC command failed".into()),
+                    )
+                    .map_err(|_| AdapterRuntimeError::Frame)?,
                     retryable: false,
                 })),
                 None,

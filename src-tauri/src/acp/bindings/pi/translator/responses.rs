@@ -99,16 +99,36 @@ impl PiTranslator {
                     .active
                     .as_ref()
                     .is_some_and(|turn| turn.compaction_failure_shown);
+            let message = response
+                .error
+                .as_deref()
+                .and_then(super::events::failure_text);
             let mut output = Vec::new();
             if !explained {
                 output.push(AdapterOutput::Error {
                     code: "command_failed",
+                    message: message.clone(),
                 });
             }
             if kind.starts_turn() {
                 let active = self.active.as_mut().ok_or(AdapterError::StaleIntent)?;
                 if active.lifecycle.acknowledged(false, false)? {
-                    output.extend(self.finish_turn(TerminalOutcome::Failed)?);
+                    // Pi's reason, such as a missing sign-in, is the turn's.
+                    for settled in self.finish_turn(TerminalOutcome::Failed)? {
+                        if matches!(
+                            settled,
+                            AdapterOutput::TurnTerminal {
+                                outcome: TerminalOutcome::Failed,
+                                ..
+                            }
+                        ) && message.is_some()
+                        {
+                            output.push(AdapterOutput::FailureDetail {
+                                message: message.clone(),
+                            });
+                        }
+                        output.push(settled);
+                    }
                 }
             } else if kind == PendingKind::Abort {
                 let active = self.active.as_mut().ok_or(AdapterError::StaleIntent)?;
@@ -195,6 +215,7 @@ impl PiTranslator {
                 if response.data.get("cancelled").and_then(Value::as_bool) == Some(true) {
                     return Ok(vec![AdapterOutput::Error {
                         code: "session_switch_cancelled",
+                        message: None,
                     }]);
                 }
                 self.active = None;

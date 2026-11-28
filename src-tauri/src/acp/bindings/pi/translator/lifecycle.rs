@@ -132,8 +132,13 @@ impl TurnLifecycle {
         self.abort_accepted |= accepted;
     }
 
+    /// Sage's user asked Pi to stop this turn.
+    pub(super) fn stopping(&self) -> bool {
+        self.abort_accepted || self.pending_aborts > 0
+    }
+
     fn outcome(&self, incoming: TerminalOutcome) -> TerminalOutcome {
-        if self.abort_accepted || self.pending_aborts > 0 {
+        if self.stopping() {
             TerminalOutcome::Cancelled
         } else if self.prompt_failed {
             TerminalOutcome::Failed

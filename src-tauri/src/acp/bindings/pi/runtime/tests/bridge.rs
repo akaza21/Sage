@@ -7,6 +7,8 @@ use std::path::PathBuf;
 mod fixture_cases;
 #[path = "bridge_native.rs"]
 mod native;
+#[path = "bridge_rows.rs"]
+mod rows;
 struct Journey {
     runtime: PiRuntime,
     root: PathBuf,
