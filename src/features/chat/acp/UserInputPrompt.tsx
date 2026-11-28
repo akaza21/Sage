@@ -8,6 +8,7 @@ import type {
 } from "../../../domain/acp";
 import { USER_INPUT_MAX_QUESTIONS } from "../../../domain/acpPermission";
 import { acpDesktop } from "../../../services/acpDesktop";
+import { ChevronDown, ChevronUp, X } from "../../../ui/leanIcons";
 import { approvalHold, resolveApproval } from "../useApprovalSlot";
 import {
   arrivalFocusAllowed,
@@ -99,6 +100,9 @@ export function UserInputPrompt({
   );
   const [fields, setFields] = useState(() => questions.map(initialField));
   const [announce, setAnnounce] = useState(false);
+  // Collapsed keeps the fields mounted (typed text survives) and shows the
+  // header only.
+  const [collapsed, setCollapsed] = useState(false);
   // null: nothing sent; true: in flight; false: failed to send.
   const [sent, setSent] = useState<boolean | null>(null);
   const [deadline] = useState(() =>
@@ -178,6 +182,7 @@ export function UserInputPrompt({
       ref={sectionRef}
       tabIndex={-1}
       className="acp-permission-prompt acp-user-input"
+      data-collapsed={collapsed || undefined}
       role="group"
       aria-label={link ? "Agent link" : "Agent question"}
       data-acp-item-id={item.id}
@@ -192,6 +197,7 @@ export function UserInputPrompt({
         const digit = Number(event.key);
         const target = event.target as HTMLElement;
         if (
+          collapsed ||
           questions.length !== 1 ||
           !(digit >= 1 && digit <= 4) ||
           target.matches("textarea, input:not([type=radio], [type=checkbox])")
@@ -210,6 +216,30 @@ export function UserInputPrompt({
         <ToolKindIcon kind="other" />
         <p className="acp-permission-prompt__question">{title}</p>
         {items.length > 1 ? <span>1 of {items.length}</span> : null}
+        <div className="acp-user-input__head-actions">
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? "Expand question" : "Collapse question"}
+            title={collapsed ? "Expand" : "Collapse"}
+            onClick={() => setCollapsed((value) => !value)}
+          >
+            {collapsed ? (
+              <ChevronUp size={14} aria-hidden="true" />
+            ) : (
+              <ChevronDown size={14} aria-hidden="true" />
+            )}
+          </button>
+          <button
+            type="button"
+            aria-label={link ? "Cancel link" : "Cancel question"}
+            title="Cancel"
+            disabled={pending}
+            onClick={decline}
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
       </header>
       {item.payload.reason ? (
         <p className="acp-user-input__message">{item.payload.reason}</p>

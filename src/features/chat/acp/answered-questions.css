@@ -1,0 +1,70 @@
+/* The transcript's record of a question card: a bordered "N questions" row
+   that opens to each question and its answer. */
+.acp-answered-questions {
+  min-width: 0;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+  overflow-wrap: anywhere;
+}
+
+.acp-answered-questions summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-lg);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-caption);
+  list-style: none;
+  cursor: pointer;
+}
+
+.acp-answered-questions summary::-webkit-details-marker {
+  display: none;
+}
+
+.acp-answered-questions summary svg {
+  flex: none;
+  opacity: 0.7;
+}
+
+.acp-answered-questions summary:hover {
+  color: var(--color-text-primary);
+}
+
+.acp-answered-questions summary:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.acp-answered-questions details[open] summary {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  border-block-end: 1px solid var(--color-hairline);
+}
+
+.acp-answered-questions__status {
+  color: var(--color-text-muted);
+}
+
+.acp-answered-questions ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+}
+
+.acp-answered-questions li p {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-prose);
+}
+
+.acp-answered-questions li .acp-answered-questions__answer {
+  color: var(--color-text-secondary);
+  font-weight: var(--font-weight-regular);
+}
