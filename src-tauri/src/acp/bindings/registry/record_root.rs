@@ -13,6 +13,14 @@ pub(super) enum RootPolicy {
     Pi,
 }
 
+impl RootPolicy {
+    /// Only Codex is frozen to one unchanged registered Project root, so a
+    /// chat without a Project cannot start on it.
+    pub(super) const fn requires_project_root(self) -> bool {
+        matches!(self, Self::Codex)
+    }
+}
+
 pub(crate) enum BindingProjectRoot {
     Codex(CodexProjectRootAuthority),
     Claude(crate::project_registry::ProjectRootAuthority),

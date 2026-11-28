@@ -203,6 +203,10 @@ impl BindingRecord {
         self.session_operations_enabled
     }
 
+    pub(crate) fn requires_project_root(&self) -> bool {
+        self.root_policy.requires_project_root()
+    }
+
     pub(crate) fn admit(&self) -> Result<AdmittedBindingRecord<'_>, RegistryAdmissionUnavailable> {
         let binding = match &self.admission {
             #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]

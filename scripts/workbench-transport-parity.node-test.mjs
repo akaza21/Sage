@@ -42,6 +42,7 @@ test("frozen workbench transport types have an explicit field freeze", () => {
     "installState",
     "latestVersion",
     "name",
+    "requiresProjectRoot",
     "runsVersion",
     "signIn",
     "source",
