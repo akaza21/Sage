@@ -311,6 +311,15 @@ async function expandReadActivity() {
   const summary = disclosure.querySelector("summary");
   if (!summary) throw new Error("Expected the read activity summary");
   if (!disclosure.open) fireEvent.click(summary);
+  // "Explored files" opens to one row per file; open the file's row too.
+  const file = await waitFor(() => {
+    const found = disclosure.querySelector<HTMLDetailsElement>(
+      ".acp-tool-rollup__items .acp-tool-rollup",
+    );
+    if (!found) throw new Error("Expected the file row");
+    return found;
+  });
+  if (!file.open) fireEvent.click(file.querySelector("summary")!);
 }
 
 beforeEach(() => {
@@ -1258,7 +1267,7 @@ describe("ChatSurface ACP resource integration", () => {
     );
     expect(
       screen.getByRole("button", { name: "Send message" }),
-    ).toHaveAttribute("title", "Queue message");
+    ).toHaveAttribute("data-tooltip", "Queue message");
 
     fireEvent.keyDown(composer, { key: "Enter" });
     await waitFor(() => expect(screen.getByText("Follow up")).toBeVisible());
@@ -6004,7 +6013,7 @@ describe("ChatSurface composer context", () => {
     fireEvent(mic, mouseDown);
     expect(mouseDown.defaultPrevented).toBe(true);
     expect(mic).toHaveAttribute(
-      "title",
+      "data-tooltip",
       expect.stringMatching(/online service/i),
     );
     fireEvent.click(mic);

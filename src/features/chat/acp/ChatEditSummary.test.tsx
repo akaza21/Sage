@@ -240,7 +240,7 @@ it("keeps prior-session rows visible but entirely noninteractive", async () => {
   ).toBeEnabled();
 });
 
-it("renders no file summary until its portal container exists", async () => {
+it("renders the chat's file summary in the transcript once a dock exists, never in the dock", async () => {
   const props = {
     page: snapshotPage(),
     hasEarlier: false,
@@ -256,13 +256,15 @@ it("renders no file summary until its portal container exists", async () => {
   const anchor = document.createElement("div");
   container.append(anchor);
   rerender(<AcpChatPresentation {...props} editSummaryContainer={anchor} />);
-  expect(
-    await within(anchor).findByRole("region", {
-      name: "Files edited in this chat",
-    }),
-  ).toBeVisible();
+  const card = await screen.findByRole("region", {
+    name: "Files edited in this chat",
+  });
+  expect(card).toBeVisible();
+  expect(anchor).not.toContainElement(card);
   rerender(<AcpChatPresentation {...props} />);
-  expect(anchor).toBeEmptyDOMElement();
+  expect(
+    screen.queryByRole("region", { name: "Files edited in this chat" }),
+  ).toBeNull();
 });
 
 it("opens the originating saved Diff and records only the chosen retained Turn review", async () => {
@@ -341,4 +343,37 @@ it("opens the originating saved Diff and records only the chosen retained Turn r
       state: "accepted",
     }),
   );
+});
+
+it("shows the chat's changed files as a transcript card whose Review opens the diff", async () => {
+  const open = vi.fn();
+  const dock = document.createElement("div");
+  document.body.append(dock);
+  const { container } = render(
+    <AcpChatPresentation
+      page={snapshotPage()}
+      hasEarlier={false}
+      loadingEarlier={false}
+      historyError={null}
+      projectRoots={[]}
+      retentionIncomplete={false}
+      editSummaryContainer={dock}
+      onOpenResource={open}
+    />,
+  );
+  const card = await within(container).findByRole("region", {
+    name: "Files edited in this chat",
+  });
+  expect(dock).not.toContainElement(card);
+  expect(
+    within(card).getByRole("button", { name: /1 file changed/ }),
+  ).toBeVisible();
+  fireEvent.click(within(card).getByRole("button", { name: "Review" }));
+  expect(open).toHaveBeenCalledWith(
+    expect.objectContaining({ relativePath: expect.stringMatching(/a\.ts$/) }),
+    "diff",
+    expect.anything(),
+    expect.anything(),
+  );
+  dock.remove();
 });

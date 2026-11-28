@@ -72,7 +72,7 @@ export function AgentNewChatButton() {
       className="agent-task-header__pencil"
       type="button"
       aria-label="New chat"
-      title="New chat"
+      data-tooltip=""
       disabled={transitioning}
       onClick={() => void useWorkbenchStore.getState().openNewChatDraft(null)}
     >
