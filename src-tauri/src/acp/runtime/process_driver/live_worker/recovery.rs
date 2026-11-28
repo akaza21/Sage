@@ -103,7 +103,7 @@ where
     }
 }
 
-pub(super) fn handle_terminal<A, R, T, C, Auth>(
+pub(super) async fn handle_terminal<A, R, T, C, Auth>(
     active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
     owner: sage_acp_protocol::scheduler::RuntimeOwner,
     cursor: crate::acp::store::AdapterTurnCursor,
@@ -134,62 +134,7 @@ where
             cursor,
         }));
     }
-    accept_terminal_once(active, owner, cursor, context, envelope)
-}
-
-pub(super) fn accept_terminal_once<A, R, T, C, Auth>(
-    active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
-    owner: sage_acp_protocol::scheduler::RuntimeOwner,
-    cursor: crate::acp::store::AdapterTurnCursor,
-    context: &FirstTurnWorkerContext<Auth>,
-    envelope: WorkerEnvelope,
-) -> FirstTurnWorkerState<A, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-    C: ProcessTreeControl,
-    C::ZeroProof: CoordinatorZeroToken,
-{
-    let mut active = match active.accept_terminal(&cursor) {
-        Ok(active) => active,
-        Err(failure)
-            if matches!(
-                failure.error,
-                PreparedWriteError::Intent
-                    | PreparedWriteError::Coordinator(
-                        crate::acp::runtime::CoordinatorError::AdapterCursorForeign
-                            | crate::acp::runtime::CoordinatorError::AdapterCursorStale
-                    )
-            ) =>
-        {
-            envelope.respond(Err(HostError::Intent));
-            return FirstTurnWorkerState::Active(Box::new(failure.state));
-        }
-        Err(failure) => {
-            envelope.respond(Err(map_write(&failure.error)));
-            return FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::Terminal {
-                failure,
-                owner,
-                cursor,
-            }));
-        }
-    };
-    active.settle_steer();
-    match active.try_into_completed(context.mailbox.as_ref()) {
-        Ok(completed) => {
-            envelope.respond(Ok(WorkerReply::Unit));
-            FirstTurnWorkerState::Reusable(Box::new(completed))
-        }
-        Err(failure) => {
-            envelope.respond(Err(map_write(&failure.error)));
-            FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::Terminal {
-                failure,
-                owner,
-                cursor,
-            }))
-        }
-    }
+    super::turn_handoff::accept_terminal_once(active, owner, cursor, context, envelope).await
 }
 
 pub(super) fn handle_observe<A, R, T, C>(
@@ -390,7 +335,7 @@ where
             failure,
             owner,
             cursor,
-        } => handle_terminal(failure.state, owner, cursor, context, envelope),
+        } => boxed(|| handle_terminal(failure.state, owner, cursor, context, envelope)).await,
         retained => {
             envelope.reject(HostError::RecoveryRequired);
             FirstTurnWorkerState::Recovery(Box::new(retained))

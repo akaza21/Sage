@@ -55,6 +55,29 @@ impl super::DriverMailbox {
             })
             .then_some(chunks)
     }
+
+    /// Takes the oldest stdout chunk queued behind a completed Turn's durable
+    /// terminal, under the same conditions as `queued_handoff_stdout`, so the
+    /// Turn can read it itself before its reusable handoff is tried again.
+    pub(in crate::acp::runtime::process_driver) fn pop_handoff_stdout(&self) -> Option<Vec<u8>> {
+        let mut state = self.lock();
+        if state.terminal_queued
+            || state.closed
+            || !state
+                .queue
+                .all_items_match(|message| matches!(message, ControlMessage::StdoutChunk(_)))
+        {
+            return None;
+        }
+        let Some(ControlMessage::StdoutChunk(chunk)) = state
+            .queue
+            .pop_data_if(|message| matches!(message, ControlMessage::StdoutChunk(_)))
+        else {
+            return None;
+        };
+        self.space.notify_all();
+        Some(chunk)
+    }
 }
 
 pub(super) fn pop_driver_message(
