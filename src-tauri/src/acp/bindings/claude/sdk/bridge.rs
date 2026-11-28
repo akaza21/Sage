@@ -14,6 +14,7 @@ mod commands;
 pub(super) use commands::commands as catalog_rows;
 mod controls;
 pub(super) use controls::message_uuid;
+mod elicitation;
 mod goal;
 mod inbound;
 mod limits;
@@ -145,6 +146,17 @@ struct Permission {
     tool: String,
     /// Claude Code's id for the subagent that asked, if one did.
     agent: Option<String>,
+    /// An MCP elicitation card: the form or link it asks about.
+    form: Option<Box<sage_acp_protocol::intent::user_input::UserInputRequest>>,
+}
+
+/// What an answer's row shows once Claude Code has the answer.
+#[derive(Debug)]
+enum AfterAnswer {
+    /// An allowed tool runs.
+    Run(String),
+    /// An answered elicitation is done.
+    Finish(String),
 }
 
 #[derive(Debug)]
@@ -178,6 +190,12 @@ pub(super) struct SdkBridge {
     permissions: BTreeMap<u64, Permission>,
     /// Claude Code request ids whose answer is not yet delivered.
     answering: BTreeSet<String>,
+    /// What each undelivered answer changes on its row, by request id; one
+    /// entry at most per `answering` id.
+    after_answer: BTreeMap<String, AfterAnswer>,
+    /// Row updates for answers delivered since the session last read them;
+    /// at most one per delivered answer.
+    delivered_updates: Vec<Value>,
     /// Tools the open turn's approvals allowed, with the id of the subagent
     /// that asked, if one did.
     allowed_tools: BTreeMap<String, Option<String>>,
@@ -251,6 +269,8 @@ impl SdkBridge {
             auth_failed: false,
             permissions: BTreeMap::new(),
             answering: BTreeSet::new(),
+            after_answer: BTreeMap::new(),
+            delivered_updates: Vec::new(),
             allowed_tools: BTreeMap::new(),
             next_permission: 0,
             tools: BTreeMap::new(),
@@ -349,17 +369,46 @@ impl SdkBridge {
                     self.interrupted = false;
                 }
             }
-            Sent::Answer(_) => self.delivered(sent),
+            Sent::Answer(request_id) => {
+                self.after_answer.remove(request_id);
+                self.delivered(sent);
+            }
             Sent::Steer(uuid) => self.unsteer(uuid),
         }
     }
 
     /// A frame reached Claude Code (or never will): an answered approval no
-    /// longer holds the session's card.
+    /// longer holds the session's card, and the row it allowed runs.
     pub(super) fn delivered(&mut self, sent: &Sent) {
-        if let Sent::Answer(request_id) = sent {
-            self.answering.remove(request_id);
+        let Sent::Answer(request_id) = sent else {
+            return;
+        };
+        self.answering.remove(request_id);
+        // A row Claude Code already finished, or the turn's end closed, stays as it is.
+        let (tool, status) = match self.after_answer.remove(request_id) {
+            Some(AfterAnswer::Run(tool)) => (tool, "in_progress"),
+            Some(AfterAnswer::Finish(tool)) => (tool, "completed"),
+            None => return,
+        };
+        let Some(name) = self.tools.get(&tool).cloned() else {
+            return;
+        };
+        if status == "completed" {
+            self.tools.remove(&tool);
         }
+        let update = self.update(json!({
+            "sessionUpdate": "tool_call_update", "toolCallId": tool, "status": status,
+            "_meta": {"claudeCode": {"toolName": name}},
+        }));
+        self.delivered_updates.push(update);
+    }
+
+    /// The row updates of answers delivered since the last call.
+    pub(super) fn take_delivered(&mut self) -> Option<Inbound> {
+        (!self.delivered_updates.is_empty()).then(|| Inbound {
+            acp: std::mem::take(&mut self.delivered_updates),
+            ..Inbound::default()
+        })
     }
 
     fn update(&self, update: Value) -> Value {
