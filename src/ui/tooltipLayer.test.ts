@@ -40,6 +40,8 @@ beforeEach(() => {
       <button class="icon-button" aria-label="New terminal"></button>
       <button class="icon-button" aria-label="Options" title="No options"></button>
       <button>Plain</button>
+      <button data-tooltip="" aria-label="New chat" aria-keyshortcuts="Control+N"></button>
+      <button data-tooltip="Archive chat" title="Archive is unavailable"></button>
     </div>`;
   uninstall = installTooltipLayer();
 });
@@ -55,8 +57,8 @@ afterEach(() => {
 const button = (name: string) =>
   [...document.querySelectorAll("button")].find(
     (element) =>
-      (element.dataset.tooltip ??
-        element.getAttribute("aria-label") ??
+      (element.dataset.tooltip ||
+        element.getAttribute("aria-label") ||
         element.textContent) === name,
   )!;
 const tooltip = () => document.querySelector<HTMLElement>('[role="tooltip"]')!;
@@ -68,9 +70,9 @@ function hoverShown(name: string) {
 }
 
 describe("installTooltipLayer", () => {
-  it("shows after the delay on hover, including over the control's icon", () => {
+  it("shows 150 ms into a hover, including over the control's icon", () => {
     fireEvent.pointerOver(button("Attach files"));
-    vi.advanceTimersByTime(TOOLTIP_DELAY_MS - 1);
+    vi.advanceTimersByTime(149);
     fireEvent.pointerOver(button("Attach files").querySelector("svg")!);
     expect(visible()).toBeNull();
     vi.advanceTimersByTime(1);
@@ -119,9 +121,27 @@ describe("installTooltipLayer", () => {
     expect(visible()).toBeNull();
   });
 
-  it("leaves an icon button with a native title to that title", () => {
+  it("leaves a control with a native title to that title", () => {
     hoverShown("Options");
     expect(visible()).toBeNull();
+    hoverShown("Archive chat");
+    expect(visible()).toBeNull();
+  });
+
+  it("shows the accessible name for an empty data-tooltip, then its shortcut", () => {
+    hoverShown("New chat");
+    expect(visible()).toBe("New chat");
+    expect(tooltip()).toHaveAttribute("data-keys", "Ctrl+N");
+    fireEvent.pointerOver(button("Attach files"));
+    expect(visible()).toBe("Attach files");
+    expect(tooltip()).toHaveAttribute("data-keys", "");
+  });
+
+  it("reuses one tooltip node for every control", () => {
+    hoverShown("Attach files");
+    fireEvent.pointerOver(button("New terminal"));
+    fireEvent.pointerOver(button("New chat"));
+    expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1);
   });
 
   it("shows at once on keyboard focus but not on pointer focus", () => {

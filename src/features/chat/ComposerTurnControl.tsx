@@ -37,7 +37,7 @@ export function ComposerTurnControl({
   const [name, Icon, action]: [
     "cancel" | "dictate" | "send",
     typeof Square,
-    ButtonHTMLAttributes<HTMLButtonElement>,
+    ButtonHTMLAttributes<HTMLButtonElement> & { "data-tooltip"?: string },
   ] = cancel
     ? [
         "cancel",
@@ -45,6 +45,7 @@ export function ComposerTurnControl({
         {
           className: "send-button send-button--cancel",
           "aria-label": "Cancel turn",
+          "data-tooltip": "",
           disabled: !onCancelTurn,
           onClick: onCancelTurn ?? undefined,
         },
@@ -60,7 +61,7 @@ export function ComposerTurnControl({
               : dictation.supported
                 ? "Start dictation"
                 : "Voice input unavailable",
-            title: dictation.supported
+            "data-tooltip": dictation.supported
               ? "May use an online service"
               : "Voice input is unavailable in this WebView",
             disabled: dictation.disabled,
@@ -85,6 +86,8 @@ export function ComposerTurnControl({
             className: "send-button",
             type: "submit",
             "aria-label": "Send message",
+            "aria-keyshortcuts": "Enter",
+            "data-tooltip": "",
             title: reason,
             "aria-describedby": reason && disabledReasonId,
             disabled: sendDisabled,

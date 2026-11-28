@@ -68,7 +68,7 @@
   grid-column: 2 / -1;
   color: var(--composer-muted-text);
   font-size: var(--font-size-xs);
-  line-height: var(--line-height-normal);
+  line-height: var(--line-height-caption);
 }
 
 .composer-access-menu__option {
@@ -153,13 +153,11 @@
 }
 
 .composer__harness-menu .searchable-picker__option {
-  min-height: var(--control-height-default);
   grid-template-columns:
     var(--picker-option-icon-size) minmax(0, 1fr)
     var(--icon-size-md);
   gap: var(--picker-option-gap);
   padding: var(--space-1) var(--picker-option-inline-padding);
-  border-radius: var(--radius-md);
 }
 
 /* A sign-in action sits on its own line under the harness name and detail,
@@ -195,7 +193,6 @@
   flex: 1 1 auto;
   flex-direction: column;
   gap: var(--border-width);
-  font-weight: var(--font-weight-medium);
   line-height: 1.2;
 }
 
@@ -218,12 +215,6 @@
   -webkit-line-clamp: 2;
   line-clamp: 2;
   white-space: normal;
-}
-
-.composer__harness-menu .searchable-picker__option:hover,
-.composer__harness-menu .searchable-picker__option:focus-visible {
-  background: var(--composer-control-hover);
-  box-shadow: var(--glass-highlight);
 }
 
 .composer__harness-menu .searchable-picker__selected-check {

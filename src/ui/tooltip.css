@@ -3,15 +3,23 @@
   z-index: var(--z-alert);
   max-width: min(320px, calc(100vw - 16px));
   padding: 4px 8px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-sm);
-  color: var(--color-text-primary);
-  background: var(--color-surface);
-  box-shadow: var(--elevation-popover);
+  border: 1px solid var(--color-hairline-highlight);
+  border-radius: var(--radius-xl);
+  color: var(--color-text-secondary);
+  background: var(--color-raised);
+  box-shadow: var(--elevation-menu);
+  font-family: var(--font-family-agent);
   font-size: var(--type-size-caption);
-  line-height: 1.4;
+  line-height: 17px;
   overflow-wrap: anywhere;
-  animation: tooltip-enter var(--motion-duration-fast) ease-out;
+  animation: tooltip-enter var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+/* The shortcut, from the control's aria-keyshortcuts. */
+.tooltip:not([data-keys=""])::after {
+  margin-left: 8px;
+  color: var(--color-text-muted);
+  content: attr(data-keys);
 }
 
 .tooltip[hidden] {
@@ -36,5 +44,9 @@
     color: CanvasText;
     background: Canvas;
     box-shadow: none;
+  }
+
+  .tooltip::after {
+    color: GrayText;
   }
 }
