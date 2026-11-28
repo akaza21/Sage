@@ -5,7 +5,7 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRef, useRef, useState } from "react";
 import { ComposerModelControls } from "./ComposerModelControls";
 import { ComposerQueuedPrompts } from "./ComposerQueuedPrompts";
@@ -148,55 +148,41 @@ describe("Compact chat controls", () => {
     expect(trigger.querySelector(".lucide-settings")).toBeNull();
   });
 
-  it.each(["Escape", "Tab", "Shift+Tab"])(
-    "opens queue actions outside the scrolling queue and returns focus on %s",
-    (key) => {
-      render(
-        <ComposerQueuedPrompts
-          prompts={[
-            {
-              id: "queued",
-              text: "Long queued prompt",
-              attachedContext: [],
-              bindingId: "binding",
-              modelId: null,
-              status: "blocked",
-            },
-          ]}
-          disabled={false}
-        />,
-      );
-      const trigger = screen.getByRole("button", {
-        name: "More options for queued message: Long queued prompt",
-      });
-      fireEvent.click(trigger);
-      const menu = screen.getByRole("menu", { name: "Queued message options" });
-      expect(menu.parentElement).toBe(document.body);
-      expect(
-        screen.getByRole("menuitem", { name: "Retry when ready" }),
-      ).toHaveFocus();
-      expect(
-        fireEvent.keyDown(menu, {
-          key: key === "Escape" ? key : "Tab",
-          shiftKey: key === "Shift+Tab",
-        }),
-      ).toBe(false);
-      expect(
-        screen.queryByRole("menu", { name: "Queued message options" }),
-      ).toBeNull();
-      expect(trigger).toHaveFocus();
-    },
-  );
+  it("retries a blocked queued message from its row", () => {
+    const retry = vi.fn();
+    render(
+      <ComposerQueuedPrompts
+        prompts={[
+          {
+            id: "queued",
+            text: "Long queued prompt",
+            attachedContext: [],
+            bindingId: "binding",
+            modelId: null,
+            status: "blocked",
+          },
+        ]}
+        disabled={false}
+        onRetry={retry}
+      />,
+    );
+    expect(screen.getByText("Needs retry")).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Retry queued message: Long queued prompt",
+      }),
+    );
+    expect(retry).toHaveBeenCalledWith("queued");
+  });
 
   it.each([
-    ["First", ["First", "Middle", "Last"], "Middle", "menu"],
-    ["Middle", ["First", "Middle", "Last"], "Last", "menu"],
-    ["Last", ["First", "Middle", "Last"], "Middle", "menu"],
-    ["Only", ["Only"], null, "menu"],
-    ["Only", ["Only"], null, "inline"],
+    ["First", ["First", "Middle", "Last"], "Middle"],
+    ["Middle", ["First", "Middle", "Last"], "Last"],
+    ["Last", ["First", "Middle", "Last"], "Middle"],
+    ["Only", ["Only"], null],
   ] as const)(
-    "moves focus after deleting %s from %j to %s via %s",
-    (selected, names, target, action) => {
+    "moves focus after deleting %s from %j to %s",
+    (selected, names, target) => {
       function QueueHarness() {
         const composerRef = useRef<HTMLTextAreaElement>(null);
         const [prompts, setPrompts] = useState<QueuedChatPrompt[]>(
@@ -227,26 +213,14 @@ describe("Compact chat controls", () => {
       }
       render(<QueueHarness />);
       const trigger = screen.getByRole("button", {
-        name: `More options for queued message: ${selected}`,
+        name: `Delete queued message: ${selected}`,
       });
-      if (action === "menu") {
-        fireEvent.click(trigger);
-        fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
-      } else {
-        fireEvent.click(
-          screen.getByRole("button", {
-            name: `Delete queued message: ${selected}`,
-          }),
-        );
-      }
+      fireEvent.click(trigger);
       expect(trigger).not.toBeInTheDocument();
-      expect(
-        screen.queryByRole("menu", { name: "Queued message options" }),
-      ).toBeNull();
       expect(
         target
           ? screen.getByRole("button", {
-              name: `More options for queued message: ${target}`,
+              name: `Delete queued message: ${target}`,
             })
           : screen.getByRole("textbox", { name: "Message agent" }),
       ).toHaveFocus();
@@ -302,13 +276,12 @@ describe("Compact chat controls", () => {
       }
       render(<QueueHarness />);
       const trigger = screen.getByRole("button", {
-        name: `More options for queued message: ${selected}`,
+        name: `Delete queued message: ${selected}`,
       });
       fireEvent.click(trigger);
-      fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
       const destination = target
         ? screen.getByRole("button", {
-            name: `More options for queued message: ${target}`,
+            name: `Delete queued message: ${target}`,
           })
         : screen.getByRole("textbox", { name: "Message agent" });
       expect(trigger).toBeInTheDocument();
@@ -318,51 +291,7 @@ describe("Compact chat controls", () => {
         acknowledgeDelete();
       });
       expect(trigger).not.toBeInTheDocument();
-      expect(
-        screen.queryByRole("menu", { name: "Queued message options" }),
-      ).toBeNull();
       expect(destination).toHaveFocus();
     },
   );
-
-  it("does not reopen queue actions or steal focus after disabling and reenabling", () => {
-    const queue = (disabled: boolean) => (
-      <ComposerQueuedPrompts
-        prompts={[
-          {
-            id: "queued",
-            text: "Prompt",
-            attachedContext: [],
-            bindingId: "binding",
-            modelId: null,
-            status: "blocked",
-          },
-        ]}
-        disabled={disabled}
-      />
-    );
-    const { rerender } = render(queue(false));
-    const trigger = screen.getByRole("button", {
-      name: "More options for queued message: Prompt",
-    });
-    fireEvent.click(trigger);
-    expect(
-      screen.getByRole("menu", { name: "Queued message options" }),
-    ).toBeVisible();
-    rerender(queue(true));
-    expect(
-      screen.queryByRole("menu", { name: "Queued message options" }),
-    ).toBeNull();
-    screen
-      .getByRole("button", { name: "Delete queued message: Prompt" })
-      .focus();
-    rerender(queue(false));
-    expect(
-      screen.queryByRole("menu", { name: "Queued message options" }),
-    ).toBeNull();
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
-    expect(
-      screen.getByRole("button", { name: "Delete queued message: Prompt" }),
-    ).toHaveFocus();
-  });
 });

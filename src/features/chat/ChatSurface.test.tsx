@@ -401,7 +401,7 @@ describe("ChatSurface approval slot", () => {
     };
   }
 
-  it("replaces the composer with the pending approval and returns the draft after it settles", async () => {
+  it("shows the pending approval above a composer that keeps its draft and stays usable", async () => {
     matchConfiguredSession();
     useWorkbenchStore.setState({
       project: { id: "project-a", name: "A", roots: [] },
@@ -430,17 +430,21 @@ describe("ChatSurface approval slot", () => {
     const prompt = await screen.findByRole("group", {
       name: "Permission request",
     });
-    expect(within(prompt).getByRole("button", { name: /Deny/ })).toBeVisible();
+    expect(within(prompt).getByRole("button", { name: "Skip" })).toBeVisible();
     expect(
-      within(prompt).getByRole("button", { name: /Allow once/ }),
+      within(prompt).getByRole("radio", { name: "Allow once" }),
     ).not.toHaveFocus();
     expect(within(prompt).getByRole("status")).toHaveTextContent(
       "Approval needed: Allow this command?",
     );
-    expect(
-      screen.queryByRole("combobox", { name: "Message agent" }),
-    ).toBeNull();
-    expect(document.querySelector("form.composer")).toHaveAttribute("hidden");
+    // The card sits in the cards above the composer, which stays mounted.
+    expect(prompt.parentElement).toHaveClass("chat-dock-cards");
+    expect(screen.getByRole("combobox", { name: "Message agent" })).toHaveValue(
+      "keep this draft",
+    );
+    expect(document.querySelector("form.composer")).not.toHaveAttribute(
+      "hidden",
+    );
     expect(
       document.querySelector(
         ".message-list [data-acp-item-id='item-permission']",
@@ -449,7 +453,7 @@ describe("ChatSurface approval slot", () => {
 
     withPermission("declinePending");
     rerender(<ChatSurface chatId="chat-a" />);
-    expect(screen.queryByRole("button", { name: /Allow once/ })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "Allow once" })).toBeNull();
     const composer = screen.getByRole("combobox", { name: "Message agent" });
     expect(composer).toHaveValue("keep this draft");
     expect(composer).toHaveFocus();
@@ -1232,7 +1236,7 @@ describe("ChatSurface ACP resource integration", () => {
     },
   );
 
-  it("keeps one send-slot control while a cancellable Turn can queue by Enter", async () => {
+  it("keeps Send beside Stop while a cancellable Turn can queue by Enter", async () => {
     hooks.actions.cancellableTurnId = "turn-a";
     matchConfiguredSession();
     useWorkbenchStore.setState({
@@ -1259,14 +1263,16 @@ describe("ChatSurface ACP resource integration", () => {
     fireEvent.change(composer, { target: { value: "Follow up" } });
     const stop = screen.getByRole("button", { name: "Cancel turn" });
     expect(stop.closest("form")?.querySelectorAll(".send-button")).toHaveLength(
-      1,
+      2,
     );
-    expect(screen.queryByRole("button", { name: "Queue message" })).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Send message" }),
+    ).toHaveAttribute("title", "Queue message");
 
     fireEvent.keyDown(composer, { key: "Enter" });
     await waitFor(() => expect(screen.getByText("Follow up")).toBeVisible());
     expect(stop.closest("form")?.querySelectorAll(".send-button")).toHaveLength(
-      1,
+      2,
     );
     expect(stop).toBeEnabled();
     fireEvent.click(stop);
@@ -1316,7 +1322,7 @@ describe("ChatSurface ACP resource integration", () => {
 
     acknowledge();
     await waitFor(() => expect(composer).toHaveValue(""));
-    expect(screen.getByText("Queued")).toBeVisible();
+    expect(screen.getByText("Queued messages")).toBeVisible();
   });
 
   it("cannot send a draft again when its queue save outlives the active Turn", async () => {
@@ -1471,7 +1477,9 @@ describe("ChatSurface ACP resource integration", () => {
     fireEvent.keyDown(screen.getByRole("combobox", { name: "Message agent" }), {
       key: "Enter",
     });
-    await waitFor(() => expect(screen.getByText("Queued")).toBeVisible());
+    await waitFor(() =>
+      expect(screen.getByText("Queued messages")).toBeVisible(),
+    );
     fireEvent.click(
       screen.getByRole("button", {
         name: "Delete queued message: Keep this row",
@@ -1519,7 +1527,9 @@ describe("ChatSurface ACP resource integration", () => {
     fireEvent.keyDown(screen.getByRole("combobox", { name: "Message agent" }), {
       key: "Enter",
     });
-    await waitFor(() => expect(screen.getByText("Queued")).toBeVisible());
+    await waitFor(() =>
+      expect(screen.getByText("Queued messages")).toBeVisible(),
+    );
     fireEvent.click(
       screen.getByRole("button", {
         name: "Delete queued message: Old queue row",
@@ -1596,7 +1606,7 @@ describe("ChatSurface ACP resource integration", () => {
     );
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Steer queued message: Change direction",
+        name: "Send now: Change direction",
       }),
     );
     expect(screen.getByText("Change direction")).toBeVisible();
@@ -1606,7 +1616,7 @@ describe("ChatSurface ACP resource integration", () => {
     expect(screen.getByText("Change direction")).toBeVisible();
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Steer queued message: Change direction",
+        name: "Send now: Change direction",
       }),
     );
     await waitFor(() =>
@@ -1657,7 +1667,7 @@ describe("ChatSurface ACP resource integration", () => {
     );
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Steer queued message: Check the result",
+        name: "Send now: Check the result",
       }),
     );
     await waitFor(() =>
@@ -1666,9 +1676,9 @@ describe("ChatSurface ACP resource integration", () => {
     expect(screen.getByText("Check the result")).toBeVisible();
     expect(
       screen.getByRole("button", {
-        name: "Steer queued message: Check the result",
+        name: "Send now: Check the result",
       }),
-    ).toHaveAttribute("title", "Retry Steer with the same message ID");
+    ).toHaveAttribute("title", "Retry with the same message ID");
     const queuedId =
       useWorkbenchStore.getState().chatUiById["chat-a"].queuedPrompts![0].id;
     expect(hooks.actions.steer).toHaveBeenCalledWith(
@@ -1877,12 +1887,20 @@ describe("ChatSurface ACP resource integration", () => {
       );
       await waitFor(() => expect(composer).toHaveValue(""));
     }
-    expect(screen.getByLabelText("Queued messages").children).toHaveLength(8);
+    expect(
+      screen
+        .getByLabelText("Queued messages")
+        .querySelectorAll(".composer__queued-row"),
+    ).toHaveLength(8);
     expect(composer).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
     fireEvent.change(composer, { target: { value: "Message beyond the cap" } });
     fireEvent.keyDown(composer, { key: "Enter" });
-    expect(screen.getByLabelText("Queued messages").children).toHaveLength(8);
+    expect(
+      screen
+        .getByLabelText("Queued messages")
+        .querySelectorAll(".composer__queued-row"),
+    ).toHaveLength(8);
     expect(composer).toHaveValue("Message beyond the cap");
     expect(screen.getByText("Queue is full (8 messages).")).toBeVisible();
     fireEvent.click(
@@ -2010,9 +2028,8 @@ describe("ChatSurface ACP resource integration", () => {
     expect(screen.getByText("Try again")).toBeVisible();
     expect(hooks.actions.submit).toHaveBeenCalledTimes(1);
     fireEvent.click(
-      screen.getByLabelText("More options for queued message: Try again"),
+      screen.getByRole("button", { name: "Retry queued message: Try again" }),
     );
-    fireEvent.click(screen.getByRole("menuitem", { name: "Retry when ready" }));
     await waitFor(() => expect(hooks.actions.submit).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText("Try again")).toBeNull());
   });
@@ -3179,7 +3196,7 @@ describe("ChatSurface ACP resource integration", () => {
     expect(cancel).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps not-installed harnesses disabled in an available harness's picker", async () => {
+  it("lists not-installed harnesses after an available harness's options, each with Install", async () => {
     hooks.page = null;
     useWorkbenchStore.setState({
       harnesses: [
@@ -3250,28 +3267,21 @@ describe("ChatSurface ACP resource integration", () => {
     ).toBeNull();
     fireEvent.click(harness);
     const options = screen.getAllByRole("option");
-    expect(options).toHaveLength(5);
+    expect(options).toHaveLength(1);
     expect(options[0]).toHaveTextContent(/^Simulator$/);
     expect(options[0]).toHaveAccessibleName("Simulator — test only");
-    expect(options[1]).toHaveAccessibleName(
-      "Codex — not installed. Install it, then refresh harness discovery in Settings.",
-    );
-    expect(options[1]).toBeDisabled();
-    expect(options[2]).toHaveAccessibleName(
-      "Pi — not installed. Install it, then refresh harness discovery in Settings.",
-    );
-    expect(options[3]).toHaveAccessibleName(
-      "Claude Code — not installed. Install it, then refresh harness discovery in Settings.",
-    );
-    expect(options[4]).toHaveAccessibleName(
-      "Oh My Pi — not installed. Install it, then refresh harness discovery in Settings.",
-    );
+    expect(options[0].querySelector("small")).toBeNull();
+    const missing = await screen.findByRole("group", { name: "Not installed" });
     expect(
-      options.slice(1).every((option) => option.hasAttribute("disabled")),
-    ).toBe(true);
-    expect(
-      options.every((option) => option.querySelector("small") === null),
-    ).toBe(true);
+      within(missing)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual([
+      "Install Codex",
+      "Install Pi",
+      "Install Claude Code",
+      "Install Oh My Pi",
+    ]);
   });
 
   it("shows present-but-not-admitted Codex as unavailable without hiding the simulator", async () => {
@@ -3319,17 +3329,19 @@ describe("ChatSurface ACP resource integration", () => {
     const harness = screen.getByRole("button", { name: "Harness" });
     fireEvent.click(harness);
     const options = screen.getAllByRole("option");
-    expect(options).toHaveLength(3);
+    expect(options).toHaveLength(2);
     expect(options[0]).toHaveTextContent(/^Simulator$/);
     expect(options[0]).toHaveAccessibleName("Simulator — test only");
     expect(options[1]).toHaveAccessibleName(
       "Codex — unavailable. Codex can't start yet.",
     );
     expect(options[1]).toBeDisabled();
-    expect(options[2]).toHaveAccessibleName(
-      "Pi — not installed. Install it, then refresh harness discovery in Settings.",
-    );
-    expect(options[2]).toBeDisabled();
+    const missing = await screen.findByRole("group", { name: "Not installed" });
+    expect(
+      within(missing)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Install Pi"]);
   });
 
   it("keeps the available development fallback visible when the selected harness is absent", async () => {
@@ -3367,13 +3379,15 @@ describe("ChatSurface ACP resource integration", () => {
     const harness = screen.getByRole("button", { name: "Harness" });
     fireEvent.click(harness);
     const options = screen.getAllByRole("option");
-    expect(options).toHaveLength(2);
+    expect(options).toHaveLength(1);
     expect(options[0]).toHaveTextContent(/^Simulator$/);
     expect(options[0]).toHaveAccessibleName("Simulator — test only");
-    expect(options[1]).toHaveAccessibleName(
-      "Pi — not installed. Install it, then refresh harness discovery in Settings.",
-    );
-    expect(options[1]).toBeDisabled();
+    const missing = await screen.findByRole("group", { name: "Not installed" });
+    expect(
+      within(missing)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Install Pi"]);
   });
 
   it("marks the development simulator as test-only without policy claims", async () => {
