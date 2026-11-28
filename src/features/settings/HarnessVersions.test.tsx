@@ -43,7 +43,7 @@ describe("HarnessVersionDetails", () => {
       <HarnessVersionDetails
         harness={{
           ...claude,
-          installState: "updateRequired",
+          installState: "unavailable",
           bindingId: null,
           unavailableReason: "versionTooOld",
           latestVersion: null,
