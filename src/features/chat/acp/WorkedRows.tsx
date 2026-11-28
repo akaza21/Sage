@@ -35,7 +35,6 @@ export const liveThinking = (
 /** The checklist shown while the Turn runs. Its running work shows as the
  * shimmering Worked-for row below it, so the card lists only its steps. */
 export function PlanActivity({ item }: { item: PlanItem }) {
-  const [expanded, setExpanded] = useState(true);
   const entries = item.payload.entries;
   const complete = completedSteps(item);
   const activityState = entries.some((entry) => entry.state === "failed")
@@ -50,28 +49,18 @@ export function PlanActivity({ item }: { item: PlanItem }) {
       data-activity-kind="plan"
       data-activity-state={activityState}
     >
-      <button
-        className="acp-plan__summary"
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((current) => !current)}
-      >
-        <span>Plan</span>
-        <span className="acp-state" role="status" aria-live="off">
-          {`${complete} of ${entries.length} complete`}
-        </span>
-      </button>
-      {expanded ? (
-        <ol>
-          {entries.map((entry, index) => (
-            <li key={`${index}:${entry.label}`} data-plan-state={entry.state}>
-              <PlanMark state={entry.state} />
-              <span>{entry.label}</span>
-              <span className="sr-only">{planStateLabels[entry.state]}</span>
-            </li>
-          ))}
-        </ol>
-      ) : null}
+      <span className="sr-only" role="status" aria-live="off">
+        {`${complete} of ${entries.length} complete`}
+      </span>
+      <ol>
+        {entries.map((entry, index) => (
+          <li key={`${index}:${entry.label}`} data-plan-state={entry.state}>
+            <PlanMark state={entry.state} />
+            <span>{entry.label}</span>
+            <span className="sr-only">{planStateLabels[entry.state]}</span>
+          </li>
+        ))}
+      </ol>
     </section>
   );
 }

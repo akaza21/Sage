@@ -60,31 +60,25 @@ const TOOL_CLAUSE = ["used a tool", "used tools"] as const;
  * Worked-for rows are named from the tool kind the harness reported, never
  * from a command line: one shared labelling for every harness.
  */
-const kindCategories: Partial<Record<ToolKind, string>> = {
-  edit: "edit",
-  delete: "edit",
-  move: "edit",
-  read: "explore",
-  search: "explore",
-  execute: "command",
-  fetch: "web",
-  webSearch: "web",
+const EDITED = ["Editing files", "Edited files"] as const;
+const EXPLORED = ["Exploring files", "Explored files"] as const;
+const SEARCHED = ["Searching the web", "Searched the web"] as const;
+const rowLabels: Partial<Record<ToolKind, readonly [string, string]>> = {
+  edit: EDITED,
+  delete: EDITED,
+  move: EDITED,
+  read: EXPLORED,
+  search: EXPLORED,
+  fetch: SEARCHED,
+  webSearch: SEARCHED,
 };
 
-const categoryLabels: Record<string, readonly [string, string]> = {
-  edit: ["Editing files", "Edited files"],
-  explore: ["Exploring files", "Explored files"],
-  web: ["Searching the web", "Searched the web"],
-};
+/** Adjacent tools share a Worked-for row only within one kind family. */
+const toolRowFamily = (kind: ToolKind) => rowLabels[kind] ?? kind;
 
-/** Adjacent tools share a Worked-for row only within one category. */
-export function toolRowCategory(kind: ToolKind): string {
-  return kindCategories[kind] ?? kind;
-}
-
-/** Rows named for a category ("Edited files") open to one row per call. */
+/** Rows named for a family ("Edited files") open to one row per call. */
 export function namesCategory(kind: ToolRollup["kind"]): boolean {
-  return kind === "mixed" || toolRowCategory(kind) in categoryLabels;
+  return kind === "mixed" || kind in rowLabels;
 }
 
 function itemFile(presentation: ToolPresentation): string | null {
@@ -198,7 +192,7 @@ export function toolRollupLabel(
   const tests = activity === "declaredTest";
   const current = liveToolItem(items, turnEnded);
   const first = items[0]?.payload.presentation.kind;
-  const named = first && categoryLabels[toolRowCategory(first)];
+  const named = first && rowLabels[first];
   if (named) return named[current ? 0 : 1];
   if (items.length === 1)
     return toolItemLabel(items[0], current === items[0], tests);
@@ -315,8 +309,8 @@ export function groupPrimaryActivities(
         !isToolItem(candidate) ||
         commandActivity(candidate) !== activity ||
         !(joinable(item) && joinable(candidate)
-          ? toolRowCategory(candidate.payload.presentation.kind) ===
-            toolRowCategory(toolKind)
+          ? toolRowFamily(candidate.payload.presentation.kind) ===
+            toolRowFamily(toolKind)
           : toolKind === "subagent" &&
             candidate.payload.presentation.kind === "subagent" &&
             candidate.payload.presentation.taskLifecycle ===

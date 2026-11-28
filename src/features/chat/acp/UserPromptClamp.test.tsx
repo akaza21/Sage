@@ -1,45 +1,20 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { UserPromptClamp } from "./UserPromptClamp";
 
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
+afterEach(cleanup);
 
-function layout(content: number, frame: number) {
-  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(
-    content,
-  );
-  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(frame);
-}
-
-it("clamps a prompt taller than six lines and expands it on request", () => {
-  layout(400, 120);
+it("clamps a prompt until Expand releases it", () => {
   const { container } = render(
     <UserPromptClamp>
       <p>Long prompt</p>
     </UserPromptClamp>,
   );
   const frame = container.querySelector(".acp-message__clamp")!;
-  expect(frame).toHaveAttribute("data-clamped");
-  const expand = screen.getByRole("button", { name: "Expand" });
-  expect(expand).toHaveAttribute("aria-expanded", "false");
-
-  fireEvent.click(expand);
+  expect(frame).not.toHaveAttribute("data-expanded");
+  fireEvent.click(screen.getByRole("button", { name: "Expand" }));
   expect(frame).toHaveAttribute("data-expanded");
-  expect(frame).not.toHaveAttribute("data-clamped");
-  fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
-  expect(frame).toHaveAttribute("data-clamped");
+  expect(screen.queryByRole("button", { name: "Expand" })).toBeNull();
+  expect(frame).toHaveTextContent("Long prompt");
 });
 
-it("shows no Expand for a prompt that fits", () => {
-  layout(60, 120);
-  const { container } = render(
-    <UserPromptClamp>
-      <p>Short prompt</p>
-    </UserPromptClamp>,
-  );
-  expect(container.querySelector("[data-clamped]")).toBeNull();
-  expect(screen.queryByRole("button")).toBeNull();
-});

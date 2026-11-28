@@ -243,29 +243,40 @@
   line-height: var(--line-height-body);
 }
 
-.acp-message__clamp:not([data-expanded]) {
-  max-height: calc(6 * var(--line-height-body));
-  overflow: hidden;
-}
-
-.acp-message__clamp[data-clamped] {
-  mask-image: linear-gradient(
-    to bottom,
-    var(--color-text-emphasis) 60%,
-    transparent
-  );
-}
-
 .acp-message__expand {
-  display: block;
-  margin: var(--space-1) 0 0 auto;
-  padding: 0;
-  border: 0;
-  color: var(--color-text-secondary);
-  background: transparent;
-  font: inherit;
-  font-size: var(--font-size-xs);
-  cursor: pointer;
+  display: none;
+}
+
+/* Engines without scroll-state queries show the whole prompt. */
+@supports (container-type: scroll-state) {
+  .acp-message__clamp:not([data-expanded]) {
+    max-height: calc(6 * var(--line-height-body));
+    overflow: hidden;
+    container-type: scroll-state;
+  }
+
+  /* Only an overflowing prompt shows the fade and Expand at its foot. */
+  @container scroll-state(scrollable: bottom) {
+    .acp-message__expand {
+      position: sticky;
+      bottom: 0;
+      display: block;
+      width: 100%;
+      padding: var(--space-6) 0 0;
+      border: 0;
+      color: var(--color-text-secondary);
+      background: linear-gradient(
+        to bottom,
+        transparent,
+        var(--agent-shell-user-bubble) 70%
+      );
+      font: inherit;
+      font-size: var(--font-size-xs);
+      line-height: var(--line-height-body);
+      text-align: right;
+      cursor: pointer;
+    }
+  }
 }
 
 .acp-message__expand:hover {

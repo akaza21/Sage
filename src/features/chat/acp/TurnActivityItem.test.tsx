@@ -247,11 +247,7 @@ describe("TurnActivityItem", () => {
       "data-activity-state",
       "failed",
     );
-    const disclosure = within(region).getByRole("button", { name: /plan/i });
-    expect(disclosure).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(disclosure);
-    expect(disclosure).toHaveAttribute("aria-expanded", "false");
-    expect(within(region).queryByRole("list")).toBeNull();
+    expect(within(region).getByRole("list")).toBeVisible();
   });
 
   it("does not revive completed thinking as the live shimmer", () => {
@@ -293,7 +289,7 @@ describe("TurnActivityItem", () => {
     ).toBeNull();
   });
 
-  it("keeps the plan's collapse state and leaves running work to the Worked rows", () => {
+  it("leaves a plan's running work to the Worked rows below it", () => {
     const plan = item("plan", {
       entries: [{ label: "Implement", state: "inProgress" }],
     });
@@ -331,9 +327,6 @@ describe("TurnActivityItem", () => {
         retentionIncomplete={false}
       />,
     );
-    const region = screen.getByRole("region", { name: "Agent plan" });
-    const disclosure = within(region).getByRole("button", { name: /plan/i });
-    fireEvent.click(disclosure);
     const working = {
       ...item("error", {
         code: "unused",
@@ -377,8 +370,7 @@ describe("TurnActivityItem", () => {
         retentionIncomplete={false}
       />,
     );
-    expect(disclosure).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(disclosure);
+    const region = screen.getByRole("region", { name: "Agent plan" });
     expect(within(region).getByText("Implement")).toBeVisible();
     expect(within(region).queryByText("Run tool")).toBeNull();
     expect(screen.getByText("Run tool")).toBeVisible();
