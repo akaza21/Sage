@@ -366,9 +366,10 @@ it.each(["approval", "disabled"] as const)(
       expect(
         await screen.findByRole("group", { name: "Permission request" }),
       ).toBeVisible();
+      // The approval card sits above the composer, which stays mounted.
       expect(
-        screen.queryByRole("combobox", { name: "Message agent" }),
-      ).toBeNull();
+        screen.getByRole("combobox", { name: "Message agent" }),
+      ).toBeInTheDocument();
     } else {
       expect(
         screen.getByRole("combobox", { name: "Message agent" }),

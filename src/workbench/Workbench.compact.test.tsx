@@ -479,7 +479,16 @@ describe("compact Workbench project tools", () => {
     expect(
       container.querySelector(".agent-artifact-pane__canvas"),
     ).not.toBeNull();
+    // An empty pane shows the new-tab launcher; its address field is the
+    // overlay's last control, so reverse Tab wraps to it and stays inside.
+    await settleLazyModules();
     fireEvent.keyDown(pane, { key: "Tab", shiftKey: true });
+    const address = screen.getByRole("textbox", {
+      name: "Search or enter a URL",
+    });
+    expect(address).toHaveFocus();
+    expect(pane).toContainElement(address);
+    fireEvent.keyDown(address, { key: "Tab" });
     expect(
       screen.getByRole("button", {
         name: "Collapse files, changes, and preview",
