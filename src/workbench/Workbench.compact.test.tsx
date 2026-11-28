@@ -226,7 +226,7 @@ describe("compact Workbench project tools", () => {
     const trigger = screen.getByRole("button", {
       name: "Show files and preview · Waiting",
     });
-    expect(trigger.closest(".agent-chat-center__header")).not.toBeNull();
+    expect(trigger.closest(".title-bar")).not.toBeNull();
     expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
     const body = container.querySelector(".workbench__body") as HTMLElement;
     expect(body.style.gridTemplateColumns).toBe("48px minmax(0, 1fr)");
