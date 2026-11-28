@@ -1,14 +1,18 @@
+/* One dialog look: a raised 24 px card with the menu elevation over a 30 %
+   black backdrop. */
 .dirty-dialog {
   width: min(440px, 100%);
   padding: 20px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  box-shadow: var(--elevation-floating);
+  border: 1px solid var(--color-hairline-highlight);
+  border-radius: var(--radius-3xl);
+  background: var(--color-raised);
+  box-shadow: var(--elevation-menu);
+  animation: menu-popover-enter var(--motion-duration-indicator)
+    var(--motion-ease-out);
 }
 
 .dirty-dialog::backdrop {
-  background: var(--color-overlay);
+  background: var(--color-dialog-backdrop);
 }
 
 .dialog--scrim {
@@ -31,11 +35,6 @@
     var(--chat-annotation-danger-bg)
   );
   width: min(378px, calc(100vw - 32px));
-  background: var(--color-plane-raised);
-}
-
-.dialog--scrim::backdrop {
-  background: var(--chat-annotation-scrim);
 }
 
 /* Zero-specificity tag, so a laid-out dialog body can reset the margin. */

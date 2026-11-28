@@ -165,7 +165,7 @@ function ProjectEntry({
               className="project-entry__new-chat"
               type="button"
               aria-label={`New chat in ${group.name}`}
-              title={`New chat in ${group.name}`}
+              data-tooltip=""
               onClick={() => void createChat(group.id)}
             >
               <SquarePen size={14} aria-hidden="true" />
@@ -257,7 +257,7 @@ export function AgentRailSections({
       <button
         type="button"
         aria-label="Create project"
-        title="Create project"
+        data-tooltip=""
         onClick={onCreateProject}
       >
         <Plus size={14} aria-hidden="true" />

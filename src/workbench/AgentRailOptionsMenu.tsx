@@ -38,7 +38,7 @@ export function AgentRailOptionsMenu() {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        title="Sidebar options"
+        data-tooltip=""
         onClick={() => {
           setOpeningFocus("first");
           setOpen((value) => !value);

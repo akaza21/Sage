@@ -290,7 +290,7 @@ export function ProjectChatNavigation({
                   <button
                     type="button"
                     aria-label={`${tab.pinned ? "Unpin" : "Pin"} ${displayTitle}`}
-                    title={tab.pinned ? "Unpin chat" : "Pin chat"}
+                    data-tooltip={tab.pinned ? "Unpin chat" : "Pin chat"}
                     disabled={projectTransitioning}
                     onClick={() =>
                       void useWorkbenchStore
@@ -308,7 +308,7 @@ export function ProjectChatNavigation({
                         ? chatRowErrorId(projectId, tab.id)
                         : undefined
                     }
-                    title="Archive chat"
+                    data-tooltip="Archive chat"
                     disabled={archiveDisabled}
                     onClick={archive}
                   >

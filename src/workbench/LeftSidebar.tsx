@@ -167,7 +167,7 @@ export function LeftSidebar({
           <button
             className="project-action project-action--primary"
             type="button"
-            title="New chat"
+            data-tooltip=""
             aria-label="New chat"
             aria-keyshortcuts={usesMetaModifier() ? "Meta+N" : "Control+N"}
             disabled={projectTransitioning}

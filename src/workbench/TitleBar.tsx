@@ -151,10 +151,10 @@ export function TitleBar({
           <>
             {onToggleAgentNavigation ? (
               <button
-                className="title-bar__chat-search"
+                className="pill-button"
                 type="button"
                 aria-label={navigationLabel}
-                title={navigationLabel}
+                data-tooltip=""
                 aria-expanded={!agentNavigationCollapsed}
                 onClick={onToggleAgentNavigation}
               >
@@ -162,20 +162,20 @@ export function TitleBar({
               </button>
             ) : null}
             <button
-              className="title-bar__chat-search"
+              className="pill-button"
               type="button"
               aria-label="Back"
-              title={backLabel}
+              data-tooltip={backLabel}
               disabled={!canGoBack || projectTransitioning}
               onClick={() => void goBackToPreviousChat()}
             >
               <ArrowLeft size={16} aria-hidden="true" />
             </button>
             <button
-              className="title-bar__chat-search"
+              className="pill-button"
               type="button"
               aria-label="Forward"
-              title={forwardLabel}
+              data-tooltip={forwardLabel}
               disabled={!canGoForward || projectTransitioning}
               onClick={() => void goForwardToNextChat()}
             >
@@ -183,9 +183,9 @@ export function TitleBar({
             </button>
             <button
               ref={chatSearchRef}
-              className="title-bar__chat-search"
+              className="pill-button"
               type="button"
-              title={`Search chats (${shortcutLabel("k", usesMetaModifier())})`}
+              data-tooltip=""
               aria-label="Search chats"
               aria-keyshortcuts={usesMetaModifier() ? "Meta+K" : "Control+K"}
               disabled={chatSearchDisabled}
@@ -224,9 +224,9 @@ export function TitleBar({
           </>
         ) : (
           <button
-            className="title-bar__chat-search"
+            className="pill-button"
             type="button"
-            title="Open settings"
+            data-tooltip=""
             aria-label="Open settings"
             onClick={() => void openSettings()}
           >

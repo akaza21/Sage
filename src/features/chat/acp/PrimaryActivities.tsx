@@ -6,6 +6,7 @@ import { CollaborationItem } from "./CollaborationItem";
 import { ToolActivityRollup } from "./ToolActivityRollupView";
 import { withSubagentNames } from "./subagentIdentities";
 import { groupPrimaryActivities } from "./toolActivityRollup";
+import { liveThinking } from "./WorkedRows";
 
 export function PrimaryActivities({
   items,
@@ -63,14 +64,7 @@ export function PrimaryActivities({
         </WorkRow>
       ))}
       {thinking ? (
-        <WorkRow afterMessage={isMessage(last)}>
-          <p
-            className="acp-thought acp-live-shimmer"
-            data-activity-kind="thought"
-          >
-            Thinking
-          </p>
-        </WorkRow>
+        <WorkRow afterMessage={isMessage(last)}>{liveThinking}</WorkRow>
       ) : null}
     </>
   );

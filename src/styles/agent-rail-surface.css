@@ -325,34 +325,19 @@
 
 .agent-rail-options__menu.menu-popover {
   width: 200px;
-  gap: 0;
 }
 
 .agent-rail-options__submenu.menu-popover {
   width: 164px;
 }
 
-.agent-rail-options__menu .menu-item {
-  min-height: var(--control-height-compact);
-  gap: var(--space-2);
-  padding: 0 var(--space-2);
-  color: var(--color-status-foreground);
-  font-size: var(--font-size-sm);
-}
-
 .agent-rail-options__menu .menu-item > svg {
   flex: 0 0 auto;
-  color: var(--color-text-secondary);
 }
 
-.agent-rail-options__menu .menu-item[aria-checked="true"] {
-  background: transparent;
-}
-
-.agent-rail-options__menu
-  .menu-item:is(:hover, :focus-visible, [aria-expanded="true"]):not(:disabled) {
-  color: var(--color-status-foreground);
-  background: var(--color-panel-raised-hover);
+.agent-rail-options__menu .menu-item[aria-expanded="true"] {
+  color: var(--menu-row-active-text);
+  background: var(--menu-row-hover);
 }
 
 .agent-rail-options__menu .menu-item > .agent-rail-options__trailing {

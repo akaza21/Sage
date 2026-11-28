@@ -15,21 +15,6 @@
   gap: 2px;
 }
 
-.title-bar--agent .title-bar__chat-search {
-  width: var(--agent-toolbar-button);
-  height: var(--agent-toolbar-button);
-  border: 0;
-  border-radius: var(--radius-pill);
-  color: var(--color-text-secondary);
-  transition:
-    background-color var(--motion-duration-fast) var(--motion-ease-standard),
-    color var(--motion-duration-fast) var(--motion-ease-standard);
-}
-
-.title-bar--agent .title-bar__chat-search:hover:not(:disabled) {
-  background: var(--color-fill-soft);
-}
-
 /* The lone chat's header renders here; its children join the row so the
    right-pane button can sit after the mode toggle. */
 .title-bar__chat,

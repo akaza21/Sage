@@ -173,7 +173,7 @@ describe("TitleBar center chrome", () => {
       expect(back).toBeDisabled();
       act(() => useWorkbenchStore.setState({ activeTabId: "chat:c" }));
       expect(back).toBeEnabled();
-      expect(back).toHaveAttribute("title", "Back (Alt+Left)");
+      expect(back).toHaveAttribute("data-tooltip", "Back (Alt+Left)");
     } finally {
       useSideChatState.setState({ sides: [] });
     }
@@ -190,7 +190,7 @@ describe("TitleBar center chrome", () => {
     const titleSearch = within(screen.getByRole("banner")).getByRole("button", {
       name: "Search chats",
     });
-    expect(titleSearch).toHaveAttribute("title", "Search chats (Ctrl+K)");
+    expect(titleSearch).toHaveAttribute("data-tooltip", "");
     expect(titleSearch).toHaveAttribute("aria-keyshortcuts", "Control+K");
     expect(screen.queryByRole("dialog", { name: "Search chats" })).toBeNull();
 

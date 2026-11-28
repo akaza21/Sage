@@ -63,7 +63,7 @@ export function AgentIconRail({
           type="button"
           aria-label={label}
           aria-pressed={isPanelView(target) ? view === target : undefined}
-          title={label}
+          data-tooltip=""
           onClick={() => {
             if (!isPanelView(target)) return openSettings(target);
             if (target === "projects") expandAgentRailSection(target);
@@ -87,7 +87,7 @@ export function AgentIconRail({
         <button
           type="button"
           aria-label="Harnesses: sign-in status"
-          title="Harnesses"
+          data-tooltip="Harnesses"
           onClick={showHarnesses}
         >
           {harnessIcon}
@@ -96,7 +96,7 @@ export function AgentIconRail({
       <button
         type="button"
         aria-label="Remote: not set up yet"
-        title="Remote: not set up yet"
+        data-tooltip=""
         disabled
       >
         <Globe size={18} aria-hidden="true" />
@@ -104,7 +104,7 @@ export function AgentIconRail({
       <button
         type="button"
         aria-label="Open settings"
-        title="Settings"
+        data-tooltip="Settings"
         onClick={() => openSettings()}
       >
         <Settings size={18} aria-hidden="true" />
