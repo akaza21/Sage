@@ -631,3 +631,30 @@ it("uses the draft continuity path after project creation without creating a dur
   expect(project.querySelectorAll(".project-chat-row")).toHaveLength(0);
   expect((await ports.project.getBootstrapSnapshot()).tabs).toEqual([]);
 });
+
+it("opens the project-less new-chat draft on a fresh profile, so its harness pill switches the draft", async () => {
+  Object.assign(browserSnapshot, {
+    project: null,
+    projects: [],
+    unscopedChats: [],
+    tabs: [],
+    archivedChats: [],
+    activeTabId: null,
+    selectedRootId: null,
+    selectedResource: null,
+    messages: [],
+    sessionId: null,
+  });
+  durableChatIds.clear();
+  await useWorkbenchStore.getState().initialize();
+  expect(useWorkbenchStore.getState().project).toBeNull();
+  render(<AgentCenterKeeper windowMode="agent" />);
+  await settleLazyModules();
+  await vi.waitFor(() =>
+    expect(useWorkbenchStore.getState().agentCenter).toBe("draft"),
+  );
+  const state = useWorkbenchStore.getState();
+  expect(state.newChatDraft?.targetProjectId).toBeNull();
+  expect(state.project?.name).toBe("Local");
+  expect(durableChatIds.size).toBe(0);
+});
