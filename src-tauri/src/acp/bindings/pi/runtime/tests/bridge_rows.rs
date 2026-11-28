@@ -58,7 +58,7 @@ fn a_declined_shell_row_shows_its_command_and_ends_declined() {
         .runtime
         .command(AdapterCommand::ResolvePermission {
             request_id: SageServerRequestId::parse("prepare-1").unwrap(),
-            decision: PermissionDecision::Deny,
+            decision: PermissionDecision::Deny(None),
         })
         .unwrap();
     j.runtime.commit_mandatory_egress(deny.token()).unwrap();
