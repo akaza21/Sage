@@ -38,7 +38,10 @@ use support::{ObservedStdin, ResumeCase};
 const EXTERNAL_SESSION: &str = "fixture-persisted-session-1";
 
 #[test]
-#[ignore = "requires the separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn resume_cases_run_from_cold_through_supervisor_driver_and_sqlite() {
     for case in [ResumeCase::Success, ResumeCase::Failure] {
         run_resume_case(case);

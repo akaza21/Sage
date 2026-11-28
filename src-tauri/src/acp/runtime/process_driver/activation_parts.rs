@@ -19,7 +19,10 @@ use super::{
     ProcessAdapterDriver, ProcessTreeControl, StdinTransport, TeardownCause,
 };
 
-#[allow(dead_code, reason = "only tests read these fields")]
+#[expect(
+    dead_code,
+    reason = "the failure hands the driver back; nothing reads its cause yet"
+)]
 pub(crate) struct ActivationRebindFailure<D> {
     pub(crate) driver: D,
     pub(crate) error: ActivationDriverError,
@@ -136,7 +139,6 @@ pub(crate) enum PrepareActivationTurnError {
     Identity,
 }
 
-#[allow(dead_code, reason = "only tests read these fields")]
 pub(crate) struct PrepareActivationTurnFailure<D> {
     pub(crate) parts: D,
     pub(crate) recovery: Option<PrepareRecovery>,
@@ -149,7 +151,10 @@ pub(crate) struct PreparedActivationTurn<A, R, T, C> {
     pub(crate) active_turn: ActiveTurnIntent,
 }
 
-#[allow(dead_code, reason = "only tests read these fields")]
+#[expect(
+    dead_code,
+    reason = "the cause travels with the recovery parts; nothing reads it yet"
+)]
 pub(crate) enum FirstTurnBindError {
     Pump(AdapterPumpError),
     ActivationJournal,
@@ -157,7 +162,7 @@ pub(crate) enum FirstTurnBindError {
     Driver(DriverError),
 }
 
-#[allow(dead_code, reason = "only tests read these fields")]
+#[expect(dead_code, reason = "held so recovery owns these parts until teardown")]
 pub(crate) struct FirstTurnRecoveryParts<A, R, T, C> {
     pub(crate) adapter: A,
     pub(crate) resources: R,
@@ -172,7 +177,10 @@ pub(crate) struct FirstTurnRecoveryParts<A, R, T, C> {
     pub(crate) error: FirstTurnBindError,
 }
 
-#[allow(dead_code, reason = "only tests read these fields")]
+#[expect(
+    dead_code,
+    reason = "held so the failure owns the prepared turn until teardown"
+)]
 pub(crate) enum FirstTurnBindFailure<A, R, T, C> {
     Retained {
         prepared: PreparedActivationTurn<A, R, T, C>,
@@ -358,7 +366,10 @@ where
     }
 }
 
-#[allow(dead_code, reason = "only tests read these fields")]
+#[expect(
+    dead_code,
+    reason = "held so the handoff owns the zero-process proof; nothing reads its cause yet"
+)]
 pub(crate) struct ActivationZeroProcessHandoff<A, J, R, P> {
     pub(crate) parts: TeardownActivationParts<A, J, R>,
     pub(crate) proof: P,
@@ -368,7 +379,10 @@ pub(crate) struct ActivationZeroProcessHandoff<A, J, R, P> {
     pub(crate) first_delivery_unknown: Option<FirstDeliveryUnknown>,
 }
 
-#[allow(dead_code, reason = "only tests read these fields")]
+#[expect(
+    dead_code,
+    reason = "held so the handoff owns the recovery state; nothing reads its owner yet"
+)]
 pub(crate) struct ActivationProjectionRecoveryHandoff<A, J, R, P> {
     pub(crate) parts: RecoveryActivationParts<A, J, R>,
     pub(crate) proof: P,

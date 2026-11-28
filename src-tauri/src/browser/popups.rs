@@ -42,7 +42,10 @@ enum PopupBegin {
 enum PopupState {
     Pending,
     Opening,
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(
+        not(any(windows, test)),
+        expect(dead_code, reason = "only the Windows build uses it")
+    )]
     NativeOpening,
     Opened(String),
     Quarantined(Option<String>),

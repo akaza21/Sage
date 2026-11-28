@@ -123,5 +123,7 @@ cdp-lane = []
 codex-provisioning-helper = []
 custom-protocol = ["tauri/custom-protocol"]
 diagnostics = []
+# Tests that drive installed, signed-in harnesses (`npm run test:e2e`).
+e2e = []
 # The WebView2 native test lane: a test-only seam plus its TLS fixture deps.
 native-lane = ["dep:log", "dep:rcgen", "dep:rustls"]

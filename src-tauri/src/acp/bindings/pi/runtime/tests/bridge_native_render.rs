@@ -25,7 +25,10 @@ fn receive(
 }
 
 #[test]
-#[ignore = "requires the installed Pi package and Node.js"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the installed Pi package and Node.js"
+)]
 fn installed_pi_renders_extension_messages_and_follows_extension_models() {
     let _serial = sage_test_support::test_wait::serial_process_guard();
     let crate::harness_discovery::PiLaunchDiscovery::Present(launch) =

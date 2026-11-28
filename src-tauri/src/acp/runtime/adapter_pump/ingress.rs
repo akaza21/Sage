@@ -1,6 +1,6 @@
 use super::{
     coalescer::DeferredIngressState,
-    normalize::{control_critical, validate_batch, validate_deny_pairs},
+    normalize::{control_critical, validate_batch},
     *,
 };
 
@@ -377,11 +377,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         let mut writes = self.agent_writes(writes, room, now_millis).await;
         if facts.try_reserve(writes.len()).is_ok() {
             facts.append(&mut writes);
-        }
-        if validate_deny_pairs(&facts, &egress).is_err() {
-            return self
-                .fail_deferred_protocol(mode, AdapterPumpError::TeardownRequired)
-                .await;
         }
 
         if matches!(mode, IngestMode::Immediate) {
