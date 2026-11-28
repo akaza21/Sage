@@ -22,7 +22,8 @@ import { shortcutLabel } from "../../ui/shortcutLabel";
 
 export { shortcutLabel, usesMetaModifier } from "../../ui/shortcutLabel";
 
-export const COMPOSER_PROMPT_PLACEHOLDER = "Do anything";
+export const COMPOSER_PROMPT_PLACEHOLDER =
+  "Ask anything, @ to mention, / for commands";
 export const COMPOSER_PROMPT_PLACEHOLDER_DISABLED =
   "Choose an available harness before starting a session";
 export const COMPOSER_WORKSPACE_NAME_CAP = 48;

@@ -64,6 +64,15 @@ describe("composerDisabledReason", () => {
       }),
     ).toBe("Wait for the active turn to finish.");
   });
+
+  it("reports loading chat history as a transient wait instead of session refusal", () => {
+    expect(
+      composerDisabledReason({
+        ...healthy,
+        chatLoading: true,
+      }),
+    ).toBe("Loading chat history.");
+  });
 });
 
 describe("effectivePromptBytes", () => {

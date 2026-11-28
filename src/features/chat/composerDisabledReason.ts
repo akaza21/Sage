@@ -11,6 +11,7 @@ interface ComposerAvailability {
   activeTurn: boolean;
   availableBinding: boolean;
   chatLoadFailed: boolean;
+  chatLoading?: boolean;
   harnessAvailable: boolean;
   harnessDiscoveryPhase: HarnessDiscoveryPhase;
   projectTransitioning: boolean;
@@ -29,12 +30,30 @@ export const SIGN_IN_PHASES: readonly HarnessDiscoveryPhase[] = [
 export const SESSION_PROMPT_REFUSAL =
   "The selected harness cannot accept prompts in this session.";
 
+const TRANSIENT_WAIT_REASONS = new Set<string>([
+  "Wait for the project to finish loading.",
+  "Wait for the current action to finish.",
+  "Wait for the active turn to finish.",
+  "Wait while Sage checks the selected harness.",
+  "Saving queued message.",
+  "Loading chat history.",
+]);
+
+/**
+ * In-flight wait reasons remain accessible to assistive tech via `sr-only`
+ * `aria-describedby` without flashing an inline banner inside the composer.
+ */
+export function isTransientWaitReason(reason: string | null): boolean {
+  return reason !== null && TRANSIENT_WAIT_REASONS.has(reason);
+}
+
 /** Why the composer is refused before the session's own refusal applies. */
 export function composerDisabledReason({
   actionBusy,
   activeTurn,
   availableBinding,
   chatLoadFailed,
+  chatLoading,
   harnessAvailable,
   harnessDiscoveryPhase,
   projectTransitioning,
@@ -54,6 +73,7 @@ export function composerDisabledReason({
     return harnessUnavailableReason("adapterAbsent", selectedHarness.name);
   if (useNativeAcp && chatLoadFailed)
     return "This chat failed to load. Retry to send a prompt.";
+  if (useNativeAcp && chatLoading) return "Loading chat history.";
   return null;
 }
 

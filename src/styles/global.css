@@ -190,8 +190,8 @@
   --agent-row-highlight: rgb(255 255 255 / 6.7%);
   --agent-row-hover-solid: color-mix(in srgb, var(--color-window), #fff 4.2%);
   --title-bar-seg-active: rgb(255 255 255 / 12%);
-  /* Owner Codex capture, measured from a rail row's right edge. */
-  --agent-rail-title-end: 33px;
+  /* Reserve room for trailing age (e.g. "25m", "12h") so titles never collide. */
+  --agent-rail-title-end: 48px;
   --agent-rail-title-end-hover: 58px; /* title clip beside Pin and Archive */
   --agent-rail-title-fade: 20px;
   --agent-rail-trailing-control: 24px; /* dot, Pin and Archive share this slot */

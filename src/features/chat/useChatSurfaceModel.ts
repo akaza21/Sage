@@ -278,6 +278,7 @@ export function useChatSurfaceModel({
                 actionBusy,
                 activeTurn: Boolean(activeAcpTurn),
                 chatLoadFailed,
+                chatLoading: !page && !chatLoadFailed,
                 harnessDiscoveryPhase: discoveryPhase,
                 projectTransitioning,
               }));

@@ -10,8 +10,12 @@ import {
 
 describe("composer prompt placeholder", () => {
   it("uses the target prompt independently of the focus shortcut", () => {
-    expect(composerPromptPlaceholder(true)).toBe("Do anything");
-    expect(COMPOSER_PROMPT_PLACEHOLDER).toBe("Do anything");
+    expect(composerPromptPlaceholder(true)).toBe(
+      "Ask anything, @ to mention, / for commands",
+    );
+    expect(COMPOSER_PROMPT_PLACEHOLDER).toBe(
+      "Ask anything, @ to mention, / for commands",
+    );
     expect(composerPromptPlaceholder(false)).toBe(
       "Choose an available harness before starting a session",
     );
