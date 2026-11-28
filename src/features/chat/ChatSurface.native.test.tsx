@@ -243,9 +243,11 @@ describe("ChatSurface approval slot", () => {
       chatPage("chat-a", 3, [answer, permission("received")]),
     );
     await settleLazyModules();
-    const prompt = await screen.findByRole("group", {
-      name: "Permission request",
-    });
+    // Until its chunk loads, the slot shows a loading prompt with only a
+    // fallback Deny; wait for the loaded prompt, which offers Allow once.
+    const allowOnce = await screen.findByRole("button", { name: /Allow once/ });
+    const prompt = allowOnce.closest<HTMLElement>('[role="group"]')!;
+    expect(prompt).toHaveAccessibleName("Permission request");
     expect(within(prompt).getByRole("button", { name: /Deny/ })).toBeVisible();
     expect(
       within(prompt).getByRole("button", { name: /Allow once/ }),

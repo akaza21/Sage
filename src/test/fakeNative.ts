@@ -16,22 +16,19 @@ import "@tauri-apps/api/event";
 import { afterEach, beforeEach, onTestFinished } from "vitest";
 
 import ipcCommandsSource from "../../src-tauri/src/ipc_commands.rs?raw";
+import { parseCommandList } from "./nativeCommandList";
 
 type Args = Record<string, unknown>;
 type Handler = (args: Args) => unknown;
 export type NativeCall = { command: string; args: Args };
 
 /** Every command the main webview can invoke, from the real handler list. */
-export const nativeCommands: ReadonlySet<string> = (() => {
-  const body = ipcCommandsSource.split("generate_handler![")[1]?.split("];")[0];
-  if (!body) throw new Error("fakeNative: no generate_handler! list found");
-  const names = body
-    .split(",")
-    .map((entry) => entry.replace(/#\[[^\]]*\]/g, "").trim())
-    .filter(Boolean)
-    .map((path) => path.split("::").pop() as string);
-  return new Set(names);
-})();
+export const nativeCommands: ReadonlySet<string> = new Set(
+  parseCommandList(ipcCommandsSource),
+);
+
+/** The installation whose test is running; earlier ones are dead. */
+let liveGeneration = 0;
 
 type Internals = {
   runCallback: (id: number, data: unknown) => void;
@@ -51,8 +48,13 @@ export interface FakeNative {
   emit(event: string, payload: unknown): void;
   /** Number of live `listen` subscriptions for `event`. */
   listeners(event: string): number;
-  /** Delay native replies to `listen` registrations until the returned release runs. */
-  holdListen(): () => void;
+  /**
+   * Hold the next `count` `listen` registrations (all, by default) until
+   * the returned release runs. `afterRegistered` runs as each held listener
+   * registers, before the app learns of it: an event emitted there is one
+   * Rust sent to a listener its owner may already have given up.
+   */
+  holdListen(count?: number): (afterRegistered?: () => void) => void;
 }
 
 function assertCommand(command: string) {
@@ -63,10 +65,32 @@ function assertCommand(command: string) {
 }
 
 function install(): FakeNative & { reset(): void } {
+  const generation = ++liveGeneration;
+  let ended = false;
+  const alive = () => !ended && liveGeneration === generation;
+  const assertAlive = () => {
+    if (!alive()) throw new Error("fakeNative: used after its test ended");
+  };
+  // A reply settles only while its installation lives. Work released after
+  // the test ended (a deferred reply, a held listener) never resumes, so its
+  // continuation cannot call or unlisten through a later test's bridge.
+  const reply = (produce: () => unknown) =>
+    new Promise((resolve, reject) => {
+      Promise.resolve()
+        .then(produce)
+        .then(
+          (value) => alive() && resolve(value),
+          (error: unknown) => alive() && reject(error),
+        );
+    });
   const handlers = new Map<string, Handler>();
   const calls: NativeCall[] = [];
   const subscriptions = new Map<string, Set<number>>();
-  let listenHold: Promise<void> | null = null;
+  type Hold = {
+    released: Promise<(() => void) | undefined>;
+    remaining: number;
+  };
+  let listenHold: Hold | null = null;
 
   mockWindows("main");
   mockIPC((command, payload) => {
@@ -76,13 +100,23 @@ function install(): FakeNative & { reset(): void } {
         const event = String(args.event);
         const id = args.handler as number;
         const register = () => {
+          assertAlive();
           subscriptions.set(
             event,
             (subscriptions.get(event) ?? new Set()).add(id),
           );
           return id;
         };
-        return listenHold ? listenHold.then(register) : register();
+        const hold = listenHold;
+        if (!hold) return register();
+        if (--hold.remaining === 0) listenHold = null;
+        return reply(() =>
+          hold.released.then((afterRegistered) => {
+            const registered = register();
+            afterRegistered?.();
+            return registered;
+          }),
+        );
       }
       case "plugin:event|unlisten":
         subscriptions.get(String(args.event))?.delete(args.eventId as number);
@@ -94,11 +128,12 @@ function install(): FakeNative & { reset(): void } {
       return Promise.reject(
         new Error(`fakeNative: no handler registered for "${command}"`),
       );
-    return handler(args);
+    return reply(() => handler(args));
   });
 
   return {
     handle(command, handler) {
+      assertAlive();
       assertCommand(command);
       handlers.set(command, handler as Handler);
     },
@@ -110,6 +145,7 @@ function install(): FakeNative & { reset(): void } {
         .map((c) => c.args);
     },
     emit(event, payload) {
+      assertAlive();
       const internals = (
         window as unknown as { __TAURI_INTERNALS__: Internals }
       ).__TAURI_INTERNALS__;
@@ -119,18 +155,23 @@ function install(): FakeNative & { reset(): void } {
     listeners(event) {
       return subscriptions.get(event)?.size ?? 0;
     },
-    holdListen() {
-      let release!: () => void;
-      const hold = new Promise<void>((resolve) => {
-        release = resolve;
-      });
+    holdListen(count = Infinity) {
+      assertAlive();
+      let release!: (afterRegistered?: () => void) => void;
+      const hold: Hold = {
+        released: new Promise((resolve) => {
+          release = resolve;
+        }),
+        remaining: count,
+      };
       listenHold = hold;
-      return () => {
+      return (afterRegistered) => {
         if (listenHold === hold) listenHold = null;
-        release();
+        release(afterRegistered);
       };
     },
     reset() {
+      ended = true;
       handlers.clear();
       calls.length = 0;
       subscriptions.clear();
@@ -203,6 +244,6 @@ export function fakeNativeEachTest(): FakeNative {
     argsOf: (command) => live().argsOf(command),
     emit: (event, payload) => live().emit(event, payload),
     listeners: (event) => live().listeners(event),
-    holdListen: () => live().holdListen(),
+    holdListen: (count) => live().holdListen(count),
   };
 }

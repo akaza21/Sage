@@ -28,19 +28,20 @@ afterEach(() => cleanup());
 it("ignores a late child notice from a torn-down chat listener", async () => {
   const page = (chatId: string) =>
     ({ projectId: "project", chatId, turns: [] }) as unknown as AcpChatPage;
-  // Chat a's listener finishes registering only after the switch to b.
-  const register = native.holdListen();
+  // Chat a's listener registers only after the switch to b.
+  const registerA = native.holdListen(1);
   const view = renderHook(({ chat }) => useChildEpoch(page(chat)), {
     initialProps: { chat: "a" },
   });
   view.rerender({ chat: "b" });
-  await act(async () => register());
-  await waitFor(() => expect(view.result.current).toBe(0));
-  expect(native.listeners(CHILD_EVENT)).toBe(1);
+  await waitFor(() => expect(native.listeners(CHILD_EVENT)).toBe(1));
   act(() => notice("b", 4));
   expect(view.result.current).toBe(4);
-  act(() => notice("a", 9));
+  // Rust delivers a notice to chat a's listener the moment it registers,
+  // before the torn-down hook can drop it.
+  await act(async () => registerA(() => notice("a", 9)));
   expect(view.result.current).toBe(4);
+  expect(native.listeners(CHILD_EVENT)).toBe(1);
 });
 
 const agents = [
