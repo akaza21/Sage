@@ -17,7 +17,6 @@ import {
   requestChatSearchInFolder,
   subscribeChatSearchFolderRequest,
 } from "../features/chatSearch/chatSearchScope";
-import { useAgentSettingsState } from "../features/settings/agentSettingsState";
 import { usesMetaModifier } from "../ui/shortcutLabel";
 import {
   deriveAgentRailSections,
@@ -26,7 +25,6 @@ import {
 import { AgentIconRail } from "./AgentIconRail";
 import { useAgentPanelView } from "./agentPanelView";
 import type * as ArchiveNoticeChunk from "./AgentRailArchiveNotice";
-import type * as RailPanelsChunk from "./AgentRailPanels";
 import {
   pruneAgentRailInteractions,
   useAgentRailInteractions,
@@ -43,9 +41,6 @@ const ArchiveNoticePart = lazyParts<typeof ArchiveNoticeChunk>(
 );
 const CreateProjectPart = lazyParts<typeof CreateProjectChunk>(
   () => import("./CreateProjectDialog"),
-);
-const RailPanelPart = lazyParts<typeof RailPanelsChunk>(
-  () => import("./AgentRailPanels"),
 );
 
 export function ChatSearchGate({
@@ -84,7 +79,6 @@ export function LeftSidebar({
   const createChat = useWorkbenchStore((state) => state.openNewChatDraft);
   const interactions = useAgentRailInteractions();
   const view = useAgentPanelView((state) => state.view);
-  const openSettings = useAgentSettingsState((state) => state.open);
   const loadRepositoryInventory = useWorkbenchStore(
     (state) => state.loadRepositoryInventory,
   );
@@ -166,72 +160,63 @@ export function LeftSidebar({
     projectTransitioning,
   ]);
 
-  const navigation =
-    view === "archived" || view === "harnesses" ? (
-      <div className="project-sidebar__scroll">
-        <RailPanelPart
-          part={
-            view === "archived" ? "AgentArchivedPanel" : "AgentHarnessPanel"
-          }
-        />
-      </div>
-    ) : (
-      <>
-        {view === "home" ? (
-          <div className="project-sidebar__actions">
-            <button
-              className="project-action project-action--primary"
-              type="button"
-              title="New chat"
-              aria-label="New chat"
-              aria-keyshortcuts={usesMetaModifier() ? "Meta+N" : "Control+N"}
-              disabled={projectTransitioning}
-              onClick={() => void createChat(null)}
-            >
-              <span className="project-action__box" aria-hidden="true">
-                <Plus size={14} />
-              </span>
-              <span>New chat</span>
-            </button>
-            <button
-              ref={searchTriggerRef}
-              aria-label="Search chats"
-              className="project-action"
-              type="button"
-              disabled={!project || projectTransitioning}
-              onClick={() => {
-                if (project)
-                  requestChatSearchInFolder(CHAT_SEARCH_ALL_FOLDERS_ID);
-              }}
-            >
-              <Search size={16} aria-hidden="true" />
-              <span>Search</span>
-            </button>
-          </div>
-        ) : null}
-        <div className="project-sidebar__scroll">
-          <AgentRailSections
-            view={view}
-            pinned={sections.pinned}
-            projects={sections.projects}
-            recent={sections.recent}
-            unscoped={sections.unscoped}
-            all={sections.all}
-            allOverflowProjectId={sections.allOverflowProjectId}
-            currentProjectId={project?.id ?? null}
-            currentChatId={railChatId}
-            prefs={prefs}
-            createChat={createChat}
-            onCreateProject={() => setCreatingProject(true)}
-            switchProject={switchProject}
-            onShowMore={requestChatSearchInFolder}
-          />
-          {interactions.undo ? (
-            <ArchiveNoticePart part="AgentRailArchiveNotice" />
-          ) : null}
+  const navigation = (
+    <>
+      {view === "home" ? (
+        <div className="project-sidebar__actions">
+          <button
+            className="project-action project-action--primary"
+            type="button"
+            title="New chat"
+            aria-label="New chat"
+            aria-keyshortcuts={usesMetaModifier() ? "Meta+N" : "Control+N"}
+            disabled={projectTransitioning}
+            onClick={() => void createChat(null)}
+          >
+            <span className="project-action__box" aria-hidden="true">
+              <Plus size={14} />
+            </span>
+            <span>New chat</span>
+          </button>
+          <button
+            ref={searchTriggerRef}
+            aria-label="Search chats"
+            className="project-action"
+            type="button"
+            disabled={!project || projectTransitioning}
+            onClick={() => {
+              if (project)
+                requestChatSearchInFolder(CHAT_SEARCH_ALL_FOLDERS_ID);
+            }}
+          >
+            <Search size={16} aria-hidden="true" />
+            <span>Search</span>
+          </button>
         </div>
-      </>
-    );
+      ) : null}
+      <div className="project-sidebar__scroll">
+        <AgentRailSections
+          view={view}
+          pinned={sections.pinned}
+          projects={sections.projects}
+          recent={sections.recent}
+          unscoped={sections.unscoped}
+          all={sections.all}
+          allOverflowProjectId={sections.allOverflowProjectId}
+          currentProjectId={project?.id ?? null}
+          currentChatId={railChatId}
+          prefs={prefs}
+          createChat={createChat}
+          onCreateProject={() => setCreatingProject(true)}
+          switchProject={switchProject}
+          onShowMore={requestChatSearchInFolder}
+        />
+        {interactions.undo ? (
+          <ArchiveNoticePart part="AgentRailArchiveNotice" />
+        ) : null}
+      </div>
+    </>
+  );
 
   return (
     <aside
@@ -248,7 +233,7 @@ export function LeftSidebar({
           onClose={() => setCreatingProject(false)}
         />
       ) : null}
-      <AgentIconRail inert={inert} onSettings={() => openSettings()} />
+      <AgentIconRail inert={inert} />
       {navigation}
     </aside>
   );

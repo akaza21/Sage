@@ -904,7 +904,7 @@ it("disambiguates colliding sidebar names with paths and removes suffixes for un
   ).toHaveTextContent(/^Sage$/);
 });
 
-it("switches the panel's list from the rail and keeps one rail item pressed", async () => {
+it("switches the panel list from the rail and opens Archived chats and Harnesses in Settings", async () => {
   useWorkbenchStore.setState({
     project: { id: "sage", name: "Sage", roots: [] },
     projects: [{ id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 }],
@@ -919,7 +919,6 @@ it("switches the panel's list from the rail and keeps one rail item pressed", as
         status: "idle",
       },
     ],
-    archivedChats: [{ id: "chat:old", title: "Old spike" }],
     harnesses: [
       {
         id: "claude",
@@ -955,14 +954,11 @@ it("switches the panel's list from the rail and keeps one rail item pressed", as
   expect(screen.queryByRole("region", { name: "Recent chats" })).toBeNull();
 
   fireEvent.click(railButton("Archived chats"));
-  expect(
-    await screen.findByRole("button", { name: "Restore chat Old spike" }),
-  ).toBeVisible();
-
+  expect(useAgentSettingsState.getState().page).toBe("Archived chats");
+  expect(railButton("Archived chats")).not.toHaveAttribute("aria-pressed");
   fireEvent.click(railButton("Harnesses"));
-  expect(
-    await screen.findByRole("button", { name: /^Claude Code: / }),
-  ).toBeVisible();
+  expect(useAgentSettingsState.getState().page).toBe("Harnesses");
+  expect(railButton("Projects")).toHaveAttribute("aria-pressed", "true");
 
   fireEvent.click(railButton("Home"));
   expect(screen.getByRole("button", { name: "New chat" })).toBeVisible();

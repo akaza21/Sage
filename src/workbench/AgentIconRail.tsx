@@ -3,6 +3,10 @@ import { useWorkbenchStore } from "../app/store";
 import { harnessHasSignInCheck } from "../domain/harness";
 import { ComposerOptionsPart } from "../features/chat/lazyParts";
 import {
+  useAgentSettingsState,
+  type AgentSettingsPage,
+} from "../features/settings/agentSettingsState";
+import {
   Archive,
   Bot,
   Box,
@@ -16,52 +20,57 @@ import { useAgentPanelView, type AgentPanelView } from "./agentPanelView";
 import { AgentHomeNavigationContext } from "./agentRailNavigation";
 import { expandAgentRailSection } from "./agentRailViewPrefs";
 
+// Home, Recent chats and Projects switch the panel's list; Archived chats and
+// Harnesses open their Settings pages, the views Sage already has for them.
 const RAIL_ITEMS: ReadonlyArray<
-  [view: AgentPanelView, label: string, Icon: typeof Home]
+  [AgentPanelView | AgentSettingsPage, string, typeof Home]
 > = [
   ["home", "Home", Home],
   ["recent", "Recent chats", History],
   ["projects", "Projects", FolderOpen],
-  ["archived", "Archived chats", Archive],
-  ["harnesses", "Harnesses", Box],
+  ["Archived chats", "Archived chats", Archive],
+  ["Harnesses", "Harnesses", Box],
 ];
 
+const isPanelView = (target: string): target is AgentPanelView =>
+  target === "home" || target === "recent" || target === "projects";
+
 /**
- * The 48 px Agent icon rail. Each top item switches what the panel beside it
- * lists; the bottom holds the harness sign-in state, Remote and Settings.
- * `onShow` lets the collapsed rail bring the panel back first.
+ * The 48 px Agent icon rail: the panel's lists on top; the harness sign-in
+ * state, Remote and Settings at the bottom. `onShow` lets the collapsed rail
+ * bring the panel back first.
  */
 export function AgentIconRail({
   inert = false,
-  onSettings,
   onShow,
 }: {
   inert?: boolean;
-  onSettings: () => void;
-  onShow?: (view: AgentPanelView) => void;
+  onShow?: () => void;
 }) {
   const navigateHome = useContext(AgentHomeNavigationContext);
   const view = useAgentPanelView((state) => state.view);
+  const openSettings = useAgentSettingsState((state) => state.open);
   const signInChecks = useWorkbenchStore((state) =>
     state.harnesses.some(harnessHasSignInCheck),
   );
-  const show = (next: AgentPanelView) => {
-    if (next === "projects") expandAgentRailSection("projects");
-    useAgentPanelView.getState().show(next);
-    onShow?.(next);
-    if (next === "home") navigateHome();
-  };
+  const showHarnesses = () => openSettings("Harnesses");
   const harnessIcon = <Bot size={18} aria-hidden="true" />;
   return (
     <nav className="project-sidebar__icon-rail" aria-label="Sidebar sections">
-      {RAIL_ITEMS.map(([value, label, Icon]) => (
+      {RAIL_ITEMS.map(([target, label, Icon]) => (
         <button
-          key={value}
+          key={target}
           type="button"
           aria-label={label}
-          aria-pressed={view === value}
+          aria-pressed={isPanelView(target) ? view === target : undefined}
           title={label}
-          onClick={() => show(value)}
+          onClick={() => {
+            if (!isPanelView(target)) return openSettings(target);
+            if (target === "projects") expandAgentRailSection(target);
+            useAgentPanelView.setState({ view: target });
+            onShow?.();
+            if (target === "home") navigateHome();
+          }}
         >
           <Icon size={18} aria-hidden="true" />
         </button>
@@ -71,7 +80,7 @@ export function AgentIconRail({
         <ComposerOptionsPart
           part="HarnessAccountMenu"
           avatar={harnessIcon}
-          onShowHarnesses={() => show("harnesses")}
+          onShowHarnesses={showHarnesses}
           fallback={<span className="account-avatar" aria-hidden="true" />}
         />
       ) : (
@@ -79,7 +88,7 @@ export function AgentIconRail({
           type="button"
           aria-label="Harnesses: sign-in status"
           title="Harnesses"
-          onClick={() => show("harnesses")}
+          onClick={showHarnesses}
         >
           {harnessIcon}
         </button>
@@ -96,7 +105,7 @@ export function AgentIconRail({
         type="button"
         aria-label="Open settings"
         title="Settings"
-        onClick={onSettings}
+        onClick={() => openSettings()}
       >
         <Settings size={18} aria-hidden="true" />
       </button>

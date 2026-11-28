@@ -8,12 +8,10 @@ import { SquarePen } from "../ui/leanIcons";
  *  panel back on that item's list. */
 export function AgentCollapsedNavigation({
   inert,
-  onOpenSettings,
   onExpand,
   railRef,
 }: {
   inert: boolean;
-  onOpenSettings: () => void;
   onExpand: () => void;
   railRef?: (node: HTMLElement | null) => void;
 }) {
@@ -27,11 +25,7 @@ export function AgentCollapsedNavigation({
       aria-hidden={inert || undefined}
     >
       <ChatSearchGate triggerRef={triggerRef} />
-      <AgentIconRail
-        inert={inert}
-        onSettings={onOpenSettings}
-        onShow={onExpand}
-      />
+      <AgentIconRail inert={inert} onShow={onExpand} />
     </aside>
   );
 }

@@ -3,7 +3,6 @@ import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import type { PreviewTargetRef } from "../domain/previewProjection";
 
 import { AgentChatOwnerScopeContext } from "../app/agentChatOwner";
-import { useAgentSettingsState } from "../features/settings/agentSettingsState";
 import { useRetainedElement } from "../ui/useRetainedElement";
 import { AgentArtifactPane } from "./AgentArtifactPane";
 import { AgentChatPanes } from "./AgentChatPanes";
@@ -59,7 +58,6 @@ export default function AgentWorkbenchBodyView({
 }) {
   const backgroundInert =
     layout.artifactModal || (artifactExpanded && artifactMaximized);
-  const openSettings = useAgentSettingsState((state) => state.open);
   const [artifactHeader, setArtifactHeader] =
     useRetainedElement<HTMLDivElement>();
   const navigationOverlay = layout.navigationOverlay;
@@ -103,7 +101,6 @@ export default function AgentWorkbenchBodyView({
                   <div className="project-sidebar" aria-hidden="true" />
                 }
                 inert={backgroundInert}
-                onOpenSettings={() => openSettings()}
                 onExpand={onExpandNavigation}
                 railRef={railRef}
               />

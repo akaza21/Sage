@@ -592,11 +592,7 @@ it.each([false, true])(
     const ensureLocal = vi.spyOn(ports.project, "ensureLocalProject");
     render(
       collapsed ? (
-        <AgentCollapsedNavigation
-          inert={false}
-          onOpenSettings={() => undefined}
-          onExpand={() => undefined}
-        />
+        <AgentCollapsedNavigation inert={false} onExpand={() => undefined} />
       ) : (
         <LeftSidebar />
       ),

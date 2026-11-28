@@ -137,102 +137,102 @@ export function TitleBar({
     </div>
   );
 
-  // Agent: one 40 px toolbar row. The chat's own header (title, status, more,
-  // resources and the right-pane button) is portaled into `chatSlotRef`.
-  if (isAgent)
-    return (
-      <header
-        is="sage-titlebar"
-        className="title-bar title-bar--agent"
-        inert={inert}
-        aria-hidden={inert || undefined}
-      >
-        <div className="title-bar__start">
-          {onToggleAgentNavigation ? (
-            <button
-              className="title-bar__chat-search"
-              type="button"
-              aria-label={navigationLabel}
-              title={navigationLabel}
-              aria-expanded={!agentNavigationCollapsed}
-              onClick={onToggleAgentNavigation}
-            >
-              <NavigationIcon size={16} aria-hidden="true" />
-            </button>
-          ) : null}
-          <button
-            className="title-bar__chat-search"
-            type="button"
-            aria-label="Back"
-            title={backLabel}
-            disabled={!canGoBack || projectTransitioning}
-            onClick={() => void goBackToPreviousChat()}
-          >
-            <ArrowLeft size={16} aria-hidden="true" />
-          </button>
-          <button
-            className="title-bar__chat-search"
-            type="button"
-            aria-label="Forward"
-            title={forwardLabel}
-            disabled={!canGoForward || projectTransitioning}
-            onClick={() => void goForwardToNextChat()}
-          >
-            <ArrowRight size={16} aria-hidden="true" />
-          </button>
-          <button
-            ref={chatSearchRef}
-            className="title-bar__chat-search"
-            type="button"
-            title={`Search chats (${shortcutLabel("k", usesMetaModifier())})`}
-            aria-label="Search chats"
-            aria-keyshortcuts={usesMetaModifier() ? "Meta+K" : "Control+K"}
-            disabled={chatSearchDisabled}
-            onClick={openChatSearch}
-          >
-            <Search size={16} aria-hidden="true" />
-          </button>
-        </div>
-        {/* Keyed so Editor never reuses this node for its own center slot. */}
-        <div key="chat" className="title-bar__chat" ref={chatSlotRef} />
-        <div className="title-bar__end">
-          {notices}
-          {terminalControls}
-          {modes}
-        </div>
-      </header>
-    );
-
+  // Agent: one 40 px toolbar row. The shown chat's header (title, status,
+  // more, resources and the right-pane button) is portaled into its slot.
   return (
     <header
       is="sage-titlebar"
-      className="title-bar"
+      className={`title-bar${isAgent ? " title-bar--agent" : ""}`}
       inert={inert}
       aria-hidden={inert || undefined}
     >
-      <div className="title-bar__start">{modes}</div>
-      <div key="center" className="title-bar__center">
-        <button
-          className="title-bar__search"
-          type="button"
-          title={`Search files (${shortcutLabel("p", usesMetaModifier())})`}
-          aria-label="Search files"
-          onClick={openQuickOpen}
-        >
-          <FileSearch size={14} aria-hidden="true" />
-          <span className="title-bar__search-label">Search files</span>
-        </button>
+      <div className="title-bar__start">
+        {isAgent ? (
+          <>
+            {onToggleAgentNavigation ? (
+              <button
+                className="title-bar__chat-search"
+                type="button"
+                aria-label={navigationLabel}
+                title={navigationLabel}
+                aria-expanded={!agentNavigationCollapsed}
+                onClick={onToggleAgentNavigation}
+              >
+                <NavigationIcon size={16} aria-hidden="true" />
+              </button>
+            ) : null}
+            <button
+              className="title-bar__chat-search"
+              type="button"
+              aria-label="Back"
+              title={backLabel}
+              disabled={!canGoBack || projectTransitioning}
+              onClick={() => void goBackToPreviousChat()}
+            >
+              <ArrowLeft size={16} aria-hidden="true" />
+            </button>
+            <button
+              className="title-bar__chat-search"
+              type="button"
+              aria-label="Forward"
+              title={forwardLabel}
+              disabled={!canGoForward || projectTransitioning}
+              onClick={() => void goForwardToNextChat()}
+            >
+              <ArrowRight size={16} aria-hidden="true" />
+            </button>
+            <button
+              ref={chatSearchRef}
+              className="title-bar__chat-search"
+              type="button"
+              title={`Search chats (${shortcutLabel("k", usesMetaModifier())})`}
+              aria-label="Search chats"
+              aria-keyshortcuts={usesMetaModifier() ? "Meta+K" : "Control+K"}
+              disabled={chatSearchDisabled}
+              onClick={openChatSearch}
+            >
+              <Search size={16} aria-hidden="true" />
+            </button>
+          </>
+        ) : (
+          modes
+        )}
       </div>
+      {isAgent ? (
+        // Keyed so Editor never reuses this node for its own center slot.
+        <div key="chat" className="title-bar__chat" ref={chatSlotRef} />
+      ) : (
+        <div key="center" className="title-bar__center">
+          <button
+            className="title-bar__search"
+            type="button"
+            title={`Search files (${shortcutLabel("p", usesMetaModifier())})`}
+            aria-label="Search files"
+            onClick={openQuickOpen}
+          >
+            <FileSearch size={14} aria-hidden="true" />
+            <span className="title-bar__search-label">Search files</span>
+          </button>
+        </div>
+      )}
       <div className="title-bar__end">
-        <button
-          className="title-bar__chat-search"
-          type="button"
-          title="Open settings"
-          aria-label="Open settings"
-          onClick={() => void openSettings()}
-        >
-          <Settings size={14} aria-hidden="true" />
-        </button>
+        {isAgent ? (
+          <>
+            {notices}
+            {terminalControls}
+            {modes}
+          </>
+        ) : (
+          <button
+            className="title-bar__chat-search"
+            type="button"
+            title="Open settings"
+            aria-label="Open settings"
+            onClick={() => void openSettings()}
+          >
+            <Settings size={14} aria-hidden="true" />
+          </button>
+        )}
       </div>
     </header>
   );

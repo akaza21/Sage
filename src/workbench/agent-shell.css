@@ -228,60 +228,6 @@
   opacity: 0;
 }
 
-/* Archived chats and Harnesses lists in the panel. */
-.agent-rail-panel__group-name {
-  margin: var(--space-2) 0 0;
-  padding: 0 var(--space-2);
-  overflow: hidden;
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
-  font-weight: 400;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.agent-rail-harnesses {
-  display: grid;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.agent-rail-harness {
-  display: grid;
-  gap: var(--space-1);
-}
-
-.agent-rail-harness__open {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 10px;
-  padding: var(--space-2);
-  border: 0;
-  border-radius: var(--radius-rail-button);
-  color: var(--color-text-primary);
-  background: transparent;
-  font-size: var(--font-size-sm);
-  text-align: left;
-  cursor: pointer;
-}
-
-.agent-rail-harness__open:hover {
-  background: var(--color-fill-hover);
-}
-
-.agent-rail-harness__copy {
-  display: grid;
-  min-width: 0;
-}
-
-.agent-rail-harness__status {
-  color: var(--color-text-muted);
-  font-size: var(--font-size-xs);
-}
-
 /* With its header in the toolbar the card holds only the panes. */
 .agent-chat-center--bare {
   grid-template-rows: minmax(0, 1fr);
