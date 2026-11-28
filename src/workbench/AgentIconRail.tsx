@@ -20,8 +20,8 @@ import { useAgentPanelView, type AgentPanelView } from "./agentPanelView";
 import { AgentHomeNavigationContext } from "./agentRailNavigation";
 import { expandAgentRailSection } from "./agentRailViewPrefs";
 
-// Home, Recent chats and Projects switch the panel's list; Archived chats and
-// Harnesses open their Settings pages, the views Sage already has for them.
+// Home, Recent chats, Projects and Harnesses switch the panel's list;
+// Archived chats opens its Settings page, the view Sage already has for it.
 const RAIL_ITEMS: ReadonlyArray<
   [AgentPanelView | AgentSettingsPage, string, typeof Home]
 > = [
@@ -29,11 +29,14 @@ const RAIL_ITEMS: ReadonlyArray<
   ["recent", "Recent chats", History],
   ["projects", "Projects", FolderOpen],
   ["Archived chats", "Archived chats", Archive],
-  ["Harnesses", "Harnesses", Box],
+  ["harnesses", "Harnesses", Box],
 ];
 
 const isPanelView = (target: string): target is AgentPanelView =>
-  target === "home" || target === "recent" || target === "projects";
+  target === "home" ||
+  target === "recent" ||
+  target === "projects" ||
+  target === "harnesses";
 
 /**
  * The 48 px Agent icon rail: the panel's lists on top; the harness sign-in
@@ -53,7 +56,10 @@ export function AgentIconRail({
   const signInChecks = useWorkbenchStore((state) =>
     state.harnesses.some(harnessHasSignInCheck),
   );
-  const showHarnesses = () => openSettings("Harnesses");
+  const showHarnesses = () => {
+    useAgentPanelView.setState({ view: "harnesses" });
+    onShow?.();
+  };
   const harnessIcon = <Bot size={18} aria-hidden="true" />;
   return (
     <nav className="project-sidebar__icon-rail" aria-label="Sidebar sections">
@@ -66,6 +72,7 @@ export function AgentIconRail({
           data-tooltip=""
           onClick={() => {
             if (!isPanelView(target)) return openSettings(target);
+            if (target === "harnesses") return showHarnesses();
             if (target === "projects") expandAgentRailSection(target);
             useAgentPanelView.setState({ view: target });
             onShow?.();

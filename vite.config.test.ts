@@ -268,7 +268,6 @@ const REQUIRED_DYNAMIC_FACADES = [
   "src/features/settings/AgentHarnessSettings.tsx",
   // The Your ACP agents editor loads with the Harnesses page, below its list.
   "src/features/settings/CustomAgentSettings.tsx",
-  "src/features/settings/AgentKeyboardSettings.tsx",
   // The native turn-notice preference loads with the Chats page.
   "src/features/settings/AgentNotificationSettings.tsx",
   "src/features/settings/AgentSettingsExecution.tsx",

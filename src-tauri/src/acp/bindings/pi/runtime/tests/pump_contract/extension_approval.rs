@@ -213,7 +213,7 @@ async fn denied_extension_credentials_are_redacted_in_both_sqlite_records_and_pr
         },
     )
     .unwrap();
-    pump.resolve_permission(&request_id, PermissionDecision::Deny, 6)
+    pump.resolve_permission(&request_id, PermissionDecision::DENY, 6)
         .await
         .unwrap();
     pump.flush_one(&mut Capture::default()).unwrap();

@@ -188,6 +188,8 @@ pub(crate) fn projected_capabilities(
         },
         active_turn_steer: optional.active_turn_steer,
         child_transcript_read: optional.child_transcript_read,
+        // Codex's decline decisions carry no text (app-server schema).
+        permission_reject_reason: false,
         multi_root_extension_schema_id: None,
         model_count: 0,
         prompt_resources: true,

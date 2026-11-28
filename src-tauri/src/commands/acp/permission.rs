@@ -11,11 +11,12 @@ use crate::{
     state::AppState,
 };
 use sage_acp_protocol::{
+    contract::SafeText,
     contract::{
         RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId,
         SageTurnId,
     },
-    permissions::PermissionDecision,
+    permissions::{DenyReason, PermissionDecision},
 };
 
 use super::errors::safe_message;
@@ -30,6 +31,54 @@ pub struct ResolvePermissionDecisionRequest {
     pub runtime_epoch: RuntimeEpoch,
     pub request_id: SageServerRequestId,
     pub decision: PermissionChoice,
+    /// The user's written reason, only with `deny`.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// The always-allow scope id the request offered, only with
+    /// `allowAlways`.
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+fn unavailable_choice() -> AcpIpcError {
+    AcpIpcError::Unavailable {
+        reason: AcpUnavailableReason::CapabilityUnavailable,
+        message: safe_message("This permission choice is unavailable."),
+    }
+}
+
+/// The harness-neutral decision, with its bounded reason or scope. A reason
+/// or scope on any other choice, or one over its bound, is refused.
+fn harness_decision(
+    choice: PermissionChoice,
+    reason: Option<&str>,
+    scope: Option<&str>,
+) -> Result<PermissionDecision, AcpIpcError> {
+    if (reason.is_some() && !matches!(choice, PermissionChoice::Deny))
+        || (scope.is_some() && !matches!(choice, PermissionChoice::AllowAlways))
+    {
+        return Err(unavailable_choice());
+    }
+    Ok(match choice {
+        PermissionChoice::Ask => PermissionDecision::Ask,
+        PermissionChoice::AllowOnce => PermissionDecision::AllowOnce,
+        PermissionChoice::AllowAlways => PermissionDecision::AllowAlways(
+            scope
+                .map(|scope| SafeText::new("permissionScope", scope))
+                .transpose()
+                .map_err(|_| unavailable_choice())?,
+        ),
+        PermissionChoice::Deny => PermissionDecision::Deny(
+            reason
+                .map(DenyReason::parse)
+                .transpose()
+                .map_err(|_| unavailable_choice())?
+                .flatten(),
+        ),
+        PermissionChoice::AllowForOriginSession | PermissionChoice::AllowDeveloperMode => {
+            return Err(unavailable_choice());
+        }
+    })
 }
 
 #[derive(Debug, Clone, Copy, serde::Deserialize)]
@@ -64,6 +113,10 @@ pub async fn resolve_permission_decision(
             message: safe_message("The permission request is unavailable."),
         })?;
     if crate::acp::service::browser_permission::is_browser_request_kind(&kind) {
+        // Sage's own browser approvals take neither a reason nor a scope.
+        if request.reason.is_some() || request.scope.is_some() {
+            return Err(unavailable_choice());
+        }
         let choice = match request.decision {
             PermissionChoice::AllowOnce => BrowserPermissionChoice::AllowOnce,
             PermissionChoice::AllowAlways => {
@@ -95,18 +148,11 @@ pub async fn resolve_permission_decision(
             message: safe_message("The permission response could not be encoded."),
         });
     }
-    let decision = match request.decision {
-        PermissionChoice::Ask => PermissionDecision::Ask,
-        PermissionChoice::AllowOnce => PermissionDecision::AllowOnce,
-        PermissionChoice::AllowAlways => PermissionDecision::AllowAlways,
-        PermissionChoice::Deny => PermissionDecision::Deny,
-        PermissionChoice::AllowForOriginSession | PermissionChoice::AllowDeveloperMode => {
-            return Err(AcpIpcError::Unavailable {
-                reason: AcpUnavailableReason::CapabilityUnavailable,
-                message: safe_message("This permission choice is unavailable."),
-            });
-        }
-    };
+    let decision = harness_decision(
+        request.decision,
+        request.reason.as_deref(),
+        request.scope.as_deref(),
+    )?;
     let response = state
         .acp
         .resolve_permission_decision(PermissionDecisionIntent {
@@ -176,6 +222,56 @@ mod tests {
             assert!(serde_json::from_value::<ResolvePermissionDecisionRequest>(malformed).is_err());
         }
         assert!(serde_json::from_value::<ResolvePermissionDecisionRequest>(exact).is_ok());
+    }
+
+    #[test]
+    fn a_deny_carries_its_trimmed_reason_and_an_allow_always_its_scope() {
+        use super::{PermissionChoice, harness_decision};
+        use sage_acp_protocol::permissions::PermissionDecision;
+        let request: ResolvePermissionDecisionRequest = serde_json::from_value(json!({
+            "projectId": "project-one",
+            "chatId": "chat-one",
+            "sessionId": "session-one",
+            "turnId": "turn-one",
+            "runtimeEpoch": "7",
+            "requestId": "request-one",
+            "decision": "deny",
+            "reason": "  try the read-only query first "
+        }))
+        .unwrap();
+        let decision = harness_decision(
+            request.decision,
+            request.reason.as_deref(),
+            request.scope.as_deref(),
+        )
+        .unwrap();
+        assert_eq!(
+            decision.deny_reason(),
+            Some("try the read-only query first")
+        );
+        assert_eq!(
+            harness_decision(PermissionChoice::Deny, Some("   "), None).unwrap(),
+            PermissionDecision::DENY
+        );
+        let PermissionDecision::AllowAlways(Some(scope)) =
+            harness_decision(PermissionChoice::AllowAlways, None, Some("session")).unwrap()
+        else {
+            panic!("scope lost");
+        };
+        assert_eq!(scope.as_str(), "session");
+    }
+
+    #[test]
+    fn an_oversized_reason_or_a_misplaced_reason_or_scope_is_refused() {
+        use super::{PermissionChoice, harness_decision};
+        let oversized = "x".repeat(2049);
+        assert!(harness_decision(PermissionChoice::Deny, Some(&oversized), None).is_err());
+        assert!(harness_decision(PermissionChoice::Deny, Some(&oversized[..2048]), None).is_ok());
+        assert!(harness_decision(PermissionChoice::AllowOnce, Some("why"), None).is_err());
+        assert!(harness_decision(PermissionChoice::Deny, None, Some("session")).is_err());
+        assert!(
+            harness_decision(PermissionChoice::AllowAlways, None, Some(&"s".repeat(65))).is_err()
+        );
     }
 
     #[test]

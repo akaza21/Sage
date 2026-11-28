@@ -1,29 +1,7 @@
 import { memo } from "react";
 
-import { repositoryKey, sameRepository } from "../domain/repositoryInventory";
+import { repositoryKey } from "../domain/repositoryInventory";
 import type { RepositoryRef, RepositorySummary } from "../domain/workbench";
-
-const MAX_SHOWN_CHANGES = 300;
-
-function changeCountLabel(summary: RepositorySummary): string {
-  return summary.changesOverflowed || summary.changeCount > MAX_SHOWN_CHANGES
-    ? `${MAX_SHOWN_CHANGES}+`
-    : String(summary.changeCount);
-}
-
-function rowName(
-  ref: RepositoryRef,
-  summary: RepositorySummary | undefined,
-): string {
-  const name = ref.relativePath || "Repository root";
-  if (!summary) return name;
-  if (summary.state !== "repository") {
-    return `${name}, unavailable`;
-  }
-  const count = changeCountLabel(summary);
-  const changes = count === "1" ? "1 change" : `${count} changes`;
-  return `${name}, ${summary.branch ?? "no branch"}, ${changes}`;
-}
 
 /**
  * The repositories found directly inside a folder that is not itself a Git
@@ -47,18 +25,33 @@ export const SourceRepositoryList = memo(function SourceRepositoryList({
   const byKey = new Map(
     summaries.map((summary) => [repositoryKey(summary.ref), summary]),
   );
+  const selectedKey = selected ? repositoryKey(selected) : null;
   return (
     <div className="source-repositories">
       <ul className="source-repositories__list" aria-label="Repositories">
         {refs.map((ref) => {
-          const summary = byKey.get(repositoryKey(ref));
-          const current = sameRepository(selected, ref);
+          const key = repositoryKey(ref);
+          const summary = byKey.get(key);
+          const current = key === selectedKey;
+          const name = ref.relativePath || "Repository root";
+          const isRepo = summary?.state === "repository";
+          const count = isRepo
+            ? summary.changesOverflowed || summary.changeCount > 300
+              ? "300+"
+              : String(summary.changeCount)
+            : null;
           return (
-            <li key={repositoryKey(ref)}>
+            <li key={key}>
               <button
                 type="button"
                 className="source-repositories__row"
-                aria-label={rowName(ref, summary)}
+                aria-label={
+                  !summary
+                    ? name
+                    : isRepo
+                      ? `${name}, ${summary.branch ?? "no branch"}, ${count} change${count === "1" ? "" : "s"}`
+                      : `${name}, unavailable`
+                }
                 aria-current={current ? "true" : undefined}
                 title={summary?.message ?? undefined}
                 disabled={disabled}
@@ -66,22 +59,14 @@ export const SourceRepositoryList = memo(function SourceRepositoryList({
                   if (!current) onSelect(ref);
                 }}
               >
-                <span className="source-repositories__name">
-                  {ref.relativePath || "Repository root"}
-                </span>
-                {summary?.state === "repository" ? (
-                  <>
-                    <span className="source-repositories__branch">
-                      {summary.branch ?? ""}
-                    </span>
-                    <span className="source-repositories__count">
-                      {changeCountLabel(summary)}
-                    </span>
-                  </>
-                ) : summary ? (
+                <span className="source-repositories__name">{name}</span>
+                {summary ? (
                   <span className="source-repositories__branch">
-                    Unavailable
+                    {isRepo ? (summary.branch ?? "") : "Unavailable"}
                   </span>
+                ) : null}
+                {isRepo ? (
+                  <span className="source-repositories__count">{count}</span>
                 ) : null}
               </button>
             </li>

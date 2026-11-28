@@ -91,7 +91,7 @@ fn pi_second_extension_gate_after_timeout_can_receive_a_reply() {
     let expired = runtime
         .command(AdapterCommand::ResolvePermission {
             request_id: SageServerRequestId::parse("gate-expired").unwrap(),
-            decision: PermissionDecision::Deny,
+            decision: PermissionDecision::DENY,
         })
         .unwrap();
     runtime.commit_mandatory_egress(expired.token()).unwrap();

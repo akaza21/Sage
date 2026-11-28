@@ -144,7 +144,7 @@ impl Replay {
             request_id: sage_acp_protocol::contract::SageServerRequestId::parse(&request)
                 .expect("request id"),
             decision: if step["decision"] == "deny" {
-                PermissionDecision::Deny
+                PermissionDecision::DENY
             } else {
                 PermissionDecision::AllowOnce
             },

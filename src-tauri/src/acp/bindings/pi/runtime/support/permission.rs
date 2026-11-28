@@ -73,10 +73,10 @@ impl PiRuntime {
                     .map_err(|_| AdapterRuntimeError::Frame)?;
                 AdapterEgress::new(frame, EgressToken::protocol_notification())
             }
-            PermissionDecision::AllowAlways | PermissionDecision::Answer(_) => {
+            PermissionDecision::AllowAlways(_) | PermissionDecision::Answer(_) => {
                 return Err(AdapterRuntimeError::UnsupportedCommand);
             }
-            PermissionDecision::Deny
+            PermissionDecision::Deny(_)
                 if self
                     .translator
                     .pending_ui()
@@ -95,7 +95,7 @@ impl PiRuntime {
                 .map_err(|_| AdapterRuntimeError::Frame)?;
                 AdapterEgress::new(frame, EgressToken::protocol_notification())
             }
-            PermissionDecision::Deny => self
+            PermissionDecision::Deny(_) => self
                 .mandatory_abort()?
                 .ok_or(AdapterRuntimeError::Operation)?,
         };
@@ -141,12 +141,12 @@ impl PiRuntime {
                 };
                 json!({"type": "extension_ui_response", "id": pending.id, "value": value})
             }
-            PermissionDecision::Deny => {
+            PermissionDecision::Deny(_) => {
                 json!({"type": "extension_ui_response", "id": pending.id, "cancelled": true})
             }
             PermissionDecision::Ask
             | PermissionDecision::AllowOnce
-            | PermissionDecision::AllowAlways => {
+            | PermissionDecision::AllowAlways(_) => {
                 self.translator.remember_pending_ui(pending);
                 return Err(AdapterRuntimeError::UnsupportedCommand);
             }
@@ -256,6 +256,13 @@ impl PiRuntime {
                         },
                     )
                     .map_err(|_| AdapterRuntimeError::Frame)?,
+                    always_allow_scopes: Default::default(),
+                    // Sage's bridge answers its own gate with the refusal
+                    // text; a Pi dialog's cancel carries none.
+                    accepts_deny_reason: self
+                        .bridge
+                        .as_ref()
+                        .is_some_and(|bridge| bridge.pending.is_some()),
                     offered_option_kinds: Some(
                         BoundedVec::new("permissionOptionKinds", offered)
                             .map_err(|_| AdapterRuntimeError::Frame)?,

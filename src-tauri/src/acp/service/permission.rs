@@ -46,6 +46,7 @@ pub(crate) struct PermissionDecisionResponse {
 fn admits(decision: &PermissionDecision, payload: &NormalizedPayload) -> bool {
     let NormalizedPayload::PermissionRequest {
         offered_option_kinds,
+        always_allow_scopes,
         user_input,
         ..
     } = payload
@@ -62,10 +63,17 @@ fn admits(decision: &PermissionDecision, payload: &NormalizedPayload) -> bool {
                 .is_some_and(|kinds| kinds.as_slice().contains(&kind))
     };
     match decision {
-        PermissionDecision::Ask | PermissionDecision::Deny => true,
+        PermissionDecision::Ask | PermissionDecision::Deny(_) => true,
         PermissionDecision::AllowOnce => offered(PermissionOptionKind::AllowOnce),
-        PermissionDecision::AllowAlways => {
-            user_input.is_none() && offered(PermissionOptionKind::AllowAlways)
+        PermissionDecision::AllowAlways(scope) => {
+            user_input.is_none()
+                && offered(PermissionOptionKind::AllowAlways)
+                && scope.as_ref().is_none_or(|scope| {
+                    always_allow_scopes
+                        .as_slice()
+                        .iter()
+                        .any(|offered| offered.id == *scope)
+                })
         }
         PermissionDecision::Answer(answers) => user_input
             .as_ref()
@@ -85,6 +93,24 @@ fn link_to_open(payload: &NormalizedPayload) -> Option<String> {
 }
 
 impl AcpService {
+    /// The stored payload of a permission request still waiting for the user.
+    fn pending_permission_payload(
+        &self,
+        owner: &RuntimeOwner,
+        turn_id: &SageTurnId,
+        request_id: &SageServerRequestId,
+    ) -> Result<Option<NormalizedPayload>, HostError> {
+        let epoch = i64::try_from(owner.runtime_epoch.get()).map_err(|_| HostError::Intent)?;
+        let payload_json: Option<String> = self.database.connection().query_row(
+            "SELECT normalized_payload_json FROM server_requests WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND session_id=?4 AND turn_id=?5 AND runtime_epoch=?6 AND kind='permission' AND state IN ('received','asked')",
+            rusqlite::params![request_id.as_str(), owner.project_id.as_str(), owner.chat_id.as_str(), owner.session_id.as_str(), turn_id.as_str(), epoch],
+            |row| row.get(0),
+        ).optional().map_err(|_| HostError::RecoveryRequired)?;
+        Ok(payload_json
+            .as_deref()
+            .and_then(|json| serde_json::from_str::<NormalizedPayload>(json).ok()))
+    }
+
     pub(crate) fn resolve_permission_decision(
         &self,
         intent: PermissionDecisionIntent,
@@ -96,19 +122,35 @@ impl AcpService {
             turn_id,
             runtime_epoch,
             request_id,
-            decision,
+            mut decision,
         } = intent;
+        let owner = RuntimeOwner {
+            project_id: project_id.clone(),
+            chat_id: chat_id.clone(),
+            session_id: session_id.clone(),
+            runtime_epoch,
+        };
+        // A reason reaches only a request whose harness accepts one;
+        // elsewhere the refusal still lands, without the text.
+        if decision.deny_reason().is_some()
+            && !self
+                .pending_permission_payload(&owner, &turn_id, &request_id)?
+                .is_some_and(|payload| {
+                    matches!(
+                        payload,
+                        NormalizedPayload::PermissionRequest {
+                            accepts_deny_reason: true,
+                            ..
+                        }
+                    )
+                })
+        {
+            decision = PermissionDecision::DENY;
+        }
         let mut link = None;
         if decision.resolves_allowed() {
-            let epoch = i64::try_from(runtime_epoch.get()).map_err(|_| HostError::Intent)?;
-            let payload_json: Option<String> = self.database.connection().query_row(
-                "SELECT normalized_payload_json FROM server_requests WHERE id=?1 AND project_id=?2 AND chat_id=?3 AND session_id=?4 AND turn_id=?5 AND runtime_epoch=?6 AND kind='permission' AND state IN ('received','asked')",
-                rusqlite::params![request_id.as_str(), project_id.as_str(), chat_id.as_str(), session_id.as_str(), turn_id.as_str(), epoch],
-                |row| row.get(0),
-            ).optional().map_err(|_| HostError::RecoveryRequired)?;
-            let payload = payload_json
-                .as_deref()
-                .and_then(|json| serde_json::from_str::<NormalizedPayload>(json).ok())
+            let payload = self
+                .pending_permission_payload(&owner, &turn_id, &request_id)?
                 .filter(|payload| admits(&decision, payload));
             let Some(payload) = payload else {
                 return Err(HostError::Intent);
@@ -124,9 +166,9 @@ impl AcpService {
         let state = match decision {
             PermissionDecision::Ask => ServerRequestState::Asked,
             PermissionDecision::AllowOnce
-            | PermissionDecision::AllowAlways
+            | PermissionDecision::AllowAlways(_)
             | PermissionDecision::Answer(_) => ServerRequestState::AllowPending,
-            PermissionDecision::Deny => ServerRequestState::DeclinePending,
+            PermissionDecision::Deny(_) => ServerRequestState::DeclinePending,
         };
         self.journal
             .enqueue_one(
@@ -147,12 +189,6 @@ impl AcpService {
             )
             .and_then(|ticket| ticket.blocking_committed())
             .map_err(|_| HostError::RecoveryRequired)?;
-        let owner = RuntimeOwner {
-            project_id: project_id.clone(),
-            chat_id: chat_id.clone(),
-            session_id: session_id.clone(),
-            runtime_epoch,
-        };
         self.host_for(&owner)
             .map_err(|_| HostError::Intent)?
             .resolve_permission(owner, request_id.clone(), decision)?;

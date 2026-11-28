@@ -32,6 +32,7 @@ pub(super) fn capabilities(model_count: u16, config_count: u16) -> CapabilitySna
         active_turn_steer: true,
         child_conversation_projection: false,
         child_transcript_read: false,
+        permission_reject_reason: false,
         collaboration_event_projection: false,
         multi_root_extension_schema_id: None,
         model_count,

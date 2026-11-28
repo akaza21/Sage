@@ -21,7 +21,7 @@ impl CodexAdapter {
             request_id,
             fingerprint,
             method,
-            allow_always,
+            always,
             turn_id,
             item_id,
             response,
@@ -37,7 +37,7 @@ impl CodexAdapter {
                 && existing.response.is_empty();
             if existing.fingerprint != fingerprint
                 || existing.method != method
-                || existing.allow_always != allow_always
+                || existing.always != always
                 || existing.turn_id != turn_id
                 || existing.item_id != item_id
                 || (!allow_response_queued
@@ -87,7 +87,7 @@ impl CodexAdapter {
             id: request_id.to_owned(),
             fingerprint,
             method: method.to_owned(),
-            allow_always,
+            always,
             turn_id: turn_id.to_owned(),
             item_id: item_id.to_owned(),
             response: response.to_vec(),
@@ -185,11 +185,20 @@ impl CodexAdapter {
                 Ok(None)
             }
             PermissionDecision::AllowOnce
-            | PermissionDecision::AllowAlways
+            | PermissionDecision::AllowAlways(_)
             | PermissionDecision::Answer(_) => {
-                if (*decision == PermissionDecision::AllowAlways && !entry.allow_always)
-                    || asks_user != matches!(decision, PermissionDecision::Answer(_))
-                {
+                let always = match decision {
+                    PermissionDecision::AllowAlways(scope) => Some(
+                        super::always::chosen(
+                            &entry.always,
+                            scope.as_ref().map(|scope| scope.as_str()),
+                        )
+                        .ok_or(AdapterError::PermissionTeardownRequired)?
+                        .decision(),
+                    ),
+                    _ => None,
+                };
+                if asks_user != matches!(decision, PermissionDecision::Answer(_)) {
                     return Err(AdapterError::PermissionTeardownRequired);
                 }
                 entry.state = ServerRequestState::AllowPending;
@@ -204,9 +213,7 @@ impl CodexAdapter {
                     _ if entry.method == "item/permissions/requestApproval" => {
                         serde_json::json!({"permissions": {}})
                     }
-                    _ => {
-                        serde_json::json!({"decision": if *decision == PermissionDecision::AllowAlways { "acceptForSession" } else { "accept" }})
-                    }
+                    _ => serde_json::json!({"decision": always.unwrap_or_else(|| "accept".into())}),
                 };
                 value
                     .as_object_mut()
@@ -219,7 +226,8 @@ impl CodexAdapter {
                 entry.response.clear();
                 Ok(Some((entry.id.clone(), bytes, entry.method.clone())))
             }
-            PermissionDecision::Deny => {
+            // Codex's decline decisions carry no text, so a reason stays here.
+            PermissionDecision::Deny(_) => {
                 entry.state = ServerRequestState::DeclinePending;
                 Ok(Some((
                     entry.id.clone(),

@@ -1,8 +1,5 @@
-import { type GitRecentCommit } from "../domain/workbench";
-import {
-  shortCommitSha,
-  visibleRecentCommits,
-} from "../features/git/recentCommits";
+import type { GitRecentCommit } from "../domain/workbench";
+import { visibleRecentCommits } from "../features/git/recentCommits";
 
 interface Props {
   rootLabel: string;
@@ -28,20 +25,16 @@ export function SourceCommitList({
             className="source-commits"
             aria-label={`Recent commits in ${rootLabel}`}
           >
-            {names.map((commit) => {
-              const short = shortCommitSha(commit.sha);
-              if (!short) {
-                return null;
-              }
-              return (
-                <li key={commit.sha} className="source-commit">
-                  <span className="source-commit__sha">{short}</span>
-                  <span className="source-commit__subject">
-                    {commit.subject || "Empty subject"}
-                  </span>
-                </li>
-              );
-            })}
+            {names.map((commit) => (
+              <li key={commit.sha} className="source-commit">
+                <span className="source-commit__sha">
+                  {commit.sha.slice(0, 7)}
+                </span>
+                <span className="source-commit__subject">
+                  {commit.subject || "Empty subject"}
+                </span>
+              </li>
+            ))}
           </ul>
         </>
       ) : null}

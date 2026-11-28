@@ -186,7 +186,10 @@ export function LazyHarnessNotice(
 }
 
 export const HarnessMenuPart = lazyParts<
-  Pick<typeof HarnessNoticeChunk, "ComposerHarnessMenuExtras">
+  Pick<
+    typeof HarnessNoticeChunk,
+    "ComposerHarnessMenuExtras" | "AgentHarnessPanel"
+  >
 >(() => import("./HarnessDiscoveryNotice"));
 
 export const ComposerOptionsPart = lazyParts<

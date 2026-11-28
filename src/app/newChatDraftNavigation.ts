@@ -1,7 +1,11 @@
 import type { StoreApi } from "zustand";
 import { agentChatFocus } from "./agentChatOwner";
 import { sessionAccessModeCandidates } from "../domain/sessionAccessMode";
-import { preferredAvailableHarness } from "../domain/harness";
+import {
+  preferredAvailableHarness,
+  type HarnessDefinition,
+} from "../domain/harness";
+import { signInEvidenceBlocks } from "../services/acpHarnessDesktop";
 import { preferredModelId } from "./harnessSlice";
 import type { NewChatDraft } from "./newChatDraftSlice";
 import type { WorkbenchState } from "./store";
@@ -47,10 +51,9 @@ export async function openNewChatDraft(
         ? { ...draft, targetProjectId: projectId }
         : null;
   const draftFocusRequest = state.draftFocusRequest;
-  const preferred = preferredAvailableHarness(
-    state.harnesses,
-    retainedDraft ? retainedDraft.harnessId : state.selectedHarnessId,
-  );
+  const preferred = retainedDraft
+    ? draftHarness(state, retainedDraft.harnessId)
+    : newChatDefaultHarness(state);
   const resolvedDraft =
     retainedDraft?.submission.status === "released" &&
     retainedDraft.harnessId !== (preferred?.id ?? null)
@@ -104,6 +107,42 @@ export async function openNewChatDraft(
   if (opened?.harnessId && opened.harnessId !== get().selectedHarnessId)
     return selectDraftHarness(set, get, opened.harnessId);
 }
+type HarnessChoiceState = Pick<
+  WorkbenchState,
+  "harnesses" | "selectedHarnessId" | "harnessDiscoveryPhase"
+>;
+/** Harnesses Sage already knows cannot send: signed out, or refused. */
+const knownSignedOut =
+  (state: HarnessChoiceState) => (harness: HarnessDefinition) =>
+    signInEvidenceBlocks(harness.bindingId) ||
+    (harness.id === state.selectedHarnessId &&
+      state.harnessDiscoveryPhase === "signInRequired");
+
+/** A new chat's harness: the last-used one when it can start and is not
+ * known to be signed out, else the first available signed-in harness. */
+export const newChatDefaultHarness = (state: HarnessChoiceState) =>
+  preferredAvailableHarness(
+    state.harnesses,
+    state.selectedHarnessId,
+    knownSignedOut(state),
+  );
+
+/** A draft keeps the user's choice while it can start; a replacement is
+ * picked as a new chat's default is. */
+export function draftHarness(
+  state: HarnessChoiceState,
+  harnessId: string | null,
+) {
+  const kept = preferredAvailableHarness(state.harnesses, harnessId);
+  return kept && kept.id === harnessId
+    ? kept
+    : preferredAvailableHarness(
+        state.harnesses,
+        harnessId,
+        knownSignedOut(state),
+      );
+}
+
 /** A new draft's own, empty native file slot. Its staged files are byte
  * snapshots, so they stay with the draft when it is retargeted. */
 const newFileToken = () => crypto.randomUUID();
