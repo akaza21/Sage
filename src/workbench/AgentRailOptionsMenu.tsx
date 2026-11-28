@@ -40,7 +40,7 @@ export function AgentPrimaryNavigation({
       <button
         type="button"
         aria-label="Home"
-        title="Home"
+        data-tooltip=""
         onClick={navigateHome}
       >
         <Home size={18} aria-hidden="true" />
@@ -48,7 +48,7 @@ export function AgentPrimaryNavigation({
       <button
         type="button"
         aria-label="Go to recent chats"
-        title="Recent chats"
+        data-tooltip="Recent chats"
         onClick={scrollToSection("Recent")}
       >
         <History size={18} aria-hidden="true" />
@@ -56,7 +56,7 @@ export function AgentPrimaryNavigation({
       <button
         type="button"
         aria-label="Go to projects"
-        title="Projects"
+        data-tooltip="Projects"
         onClick={scrollToSection("Projects")}
       >
         <FolderOpen size={18} aria-hidden="true" />
@@ -65,7 +65,7 @@ export function AgentPrimaryNavigation({
         <button
           type="button"
           aria-label="Search chats"
-          title="Search chats"
+          data-tooltip=""
           disabled={searchDisabled}
           onClick={onSearch}
         >
@@ -76,7 +76,7 @@ export function AgentPrimaryNavigation({
         <button
           type="button"
           aria-label="Open settings from rail"
-          title="Settings"
+          data-tooltip="Settings"
           onClick={onSettings}
         >
           <Settings size={18} aria-hidden="true" />
@@ -124,7 +124,7 @@ export function AgentRailOptionsMenu() {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        title="Sidebar options"
+        data-tooltip=""
         onClick={() => {
           setOpeningFocus("first");
           setOpen((value) => !value);

@@ -333,8 +333,6 @@
 
 .close-side-chat-dialog {
   padding: var(--space-4);
-  border: 1px solid var(--color-panel-raised-hover);
-  border-radius: var(--radius-side-chat-dialog);
   color: var(--color-status-foreground);
   font-size: var(--font-size-sm);
 }

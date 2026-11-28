@@ -43,7 +43,7 @@ export function ComposerTurnControl({
               ? "Start dictation"
               : "Voice input unavailable"
         }
-        title={
+        data-tooltip={
           dictation.supported
             ? "May use an online service"
             : "Voice input is unavailable in this WebView"
@@ -69,7 +69,10 @@ export function ComposerTurnControl({
         type="submit"
         className="send-button"
         aria-label="Send message"
-        title={reason ?? (activeTurn ? "Queue message" : undefined)}
+        // A disabled reason stays a native title: WebKit sends no pointer
+        // events to a disabled button.
+        title={reason}
+        data-tooltip={activeTurn ? "Queue message" : ""}
         aria-describedby={reason && disabledReasonId}
         data-ready={(hasContent && !sendDisabled) || undefined}
         disabled={sendDisabled || !hasContent}
@@ -88,7 +91,7 @@ export function ComposerTurnControl({
           type="button"
           className="send-button send-button--cancel"
           aria-label="Cancel turn"
-          title="Stop"
+          data-tooltip="Stop"
           disabled={!onCancelTurn}
           onClick={onCancelTurn ?? undefined}
         >

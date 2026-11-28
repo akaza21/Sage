@@ -6,6 +6,7 @@ import type { AcpItem, SafeResourceLocation } from "../../../domain/acp";
 import { PrimaryActivities } from "./PrimaryActivities";
 import type { ComponentProps } from "react";
 import type { ToolRollup } from "./toolActivityRollup";
+import { terminalToolStates } from "./statusSemantics";
 function ToolActivityRollup({
   rollup,
   ...props
@@ -521,8 +522,8 @@ describe("ToolActivityRollup", () => {
       "Awaiting approval to run tests",
     ],
     ["failed", "Ran commands", "Ran tests"],
-    ["cancelled", "Ran commands", "Ran tests"],
-    ["declined", "Ran commands", "Ran tests"],
+    ["cancelled", "Ran commands", "Cancelled tests"],
+    ["declined", "Ran commands", "Rejected tests"],
   ] as const)(
     "names %s commands live or settled, keeping the state in the row",
     (toolState, ordinary, declaredSingleton) => {
@@ -699,8 +700,8 @@ describe("ToolActivityRollup", () => {
     ["pending", "Running"],
     ["waitingForApproval", "Awaiting approval to run"],
     ["failed", "Ran"],
-    ["cancelled", "Ran"],
-    ["declined", "Ran"],
+    ["cancelled", "Cancelled"],
+    ["declined", "Rejected"],
   ] as const)(
     "shows native input in one collapsed %s row and the same expanded command",
     (toolState, action) => {
@@ -745,7 +746,7 @@ describe("ToolActivityRollup", () => {
         summary.querySelector(".acp-tool-rollup__label"),
       ).toHaveTextContent(`${action} npm run check`);
       expect(Boolean(summary.querySelector(".acp-live-shimmer"))).toBe(
-        action !== "Ran",
+        terminalToolStates.has(toolState) === false,
       );
       expect(summary.querySelector(".acp-state")).toBeNull();
       expect(screen.queryByLabelText("Command line")).toBeNull();
@@ -1530,3 +1531,39 @@ describe("ToolActivityRollup", () => {
     ).toBe("tool");
   });
 });
+
+it.each([
+  ["execute", "failed", 1, "Ran npm test", "· Exited with code 1"],
+  ["execute", "failed", null, "Ran npm test", "· Failed"],
+  ["execute", "declined", null, "Rejected npm test", null],
+  ["execute", "cancelled", null, "Cancelled npm test", null],
+  ["execute", "completed", 0, "Ran npm test", null],
+  ["read", "failed", null, "Explored files", "· Failed"],
+  ["read", "declined", null, "Explored files", "· Rejected"],
+] as const)(
+  "names a settled %s %s call (exit %s) as %s with a grey outcome %s",
+  (kind, toolState, exitCode, label, outcome) => {
+    const base = tool(`outcome-${kind}-${toolState}`, kind);
+    const presentation = base.payload.presentation;
+    if (presentation.kind === "execute") presentation.exitCode = exitCode;
+    const item: ToolItem = {
+      ...base,
+      toolState,
+      terminalAt: 1,
+      payload: { ...base.payload, inputSummary: "npm test" },
+    };
+    render(
+      <ToolActivityRollup
+        rollup={{ kind, commandActivity: "ordinary", items: [item] }}
+        interactive
+      />,
+    );
+    const summary = document.querySelector(".acp-tool-rollup > summary")!;
+    expect(summary.querySelector(".acp-tool-rollup__label")).toHaveTextContent(
+      label,
+    );
+    expect(
+      summary.querySelector(".acp-tool-rollup__outcome")?.textContent ?? null,
+    ).toBe(outcome);
+  },
+);

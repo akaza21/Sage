@@ -11,6 +11,7 @@ import {
   toolItemLabel,
   toolRollupDurationLabel,
   toolRollupLabel,
+  toolRollupOutcome,
   toolRollupState,
   type ToolRollup,
 } from "./toolActivityRollup";
@@ -47,6 +48,7 @@ export function ToolActivityRollup({
   const live = Boolean(current) || (!turnEnded && state === "inProgress");
   const duration = toolRollupDurationLabel(rollup.items);
   const progress = liveToolProgress(current);
+  const outcome = live ? null : toolRollupOutcome(rollup.items);
   return (
     <details
       className="acp-activity acp-tool-rollup"
@@ -59,7 +61,12 @@ export function ToolActivityRollup({
       }}
     >
       <summary
-        aria-label={[label, progress, toolStateLabels[state], duration]
+        aria-label={[
+          label,
+          progress,
+          outcome ?? toolStateLabels[state],
+          duration,
+        ]
           .filter(Boolean)
           .join(", ")}
       >
@@ -69,6 +76,9 @@ export function ToolActivityRollup({
           >
             {label}
           </span>
+          {outcome ? (
+            <span className="acp-tool-rollup__outcome">{`· ${outcome}`}</span>
+          ) : null}
           {progress ? (
             <span className="acp-tool-rollup__progress">{progress}</span>
           ) : null}
