@@ -288,7 +288,14 @@ export function Workbench() {
           label="Agent settings"
           load={loadAgentSettings}
           render={(AgentSettingsSurface) => (
-            <AgentSettingsSurface chatRuntimeOwned={agentVisited} />
+            <AgentSettingsSurface
+              chatRuntimeOwned={agentVisited}
+              onOpenEditorSettings={() => {
+                useAgentSettingsState.getState().close();
+                setWindowMode("editor");
+                void useWorkbenchStore.getState().openSettings();
+              }}
+            />
           )}
         />
       ) : null}
