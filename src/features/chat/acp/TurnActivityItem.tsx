@@ -15,7 +15,7 @@ import { ToolItem } from "./ToolItem";
 import { UnknownItem } from "./UnknownItem";
 import { UserPromptClamp } from "./UserPromptClamp";
 import { terminalItemLifecycles } from "./statusSemantics";
-import { PlanActivity, ThoughtRow } from "./WorkedRows";
+import { liveThinking, PlanActivity, ThoughtRow } from "./WorkedRows";
 
 const loadExtensionMessage = () => import("./ExtensionMessage");
 
@@ -49,7 +49,6 @@ type TurnActivityProjectionItem = Extract<
 export const ItemView = memo(
   function ItemView({
     item,
-    workingItems,
     interactive,
     turnState,
     fileReferenceOwner,
@@ -58,7 +57,6 @@ export const ItemView = memo(
     command,
   }: {
     item: AcpItem;
-    workingItems?: readonly AcpItem[];
     interactive: boolean;
     turnState?: TurnState;
     fileReferenceOwner?: AgentArtifactOwner;
@@ -142,7 +140,7 @@ export const ItemView = memo(
         return <TurnActivityItem item={item} />;
       case "plan":
       case "compactionNotice":
-        return <TurnActivityItem item={item} workingItems={workingItems} />;
+        return <TurnActivityItem item={item} />;
       case "toolCall":
         return (
           <ToolItem
@@ -179,7 +177,6 @@ export const ItemView = memo(
   (left, right) =>
     left.item.id === right.item.id &&
     left.item.revision === right.item.revision &&
-    (left.item.kind !== "plan" || left.workingItems === right.workingItems) &&
     left.interactive === right.interactive &&
     left.turnState === right.turnState &&
     left.command === right.command &&
@@ -225,25 +222,16 @@ function ErrorActivity({
 
 export function TurnActivityItem({
   item,
-  workingItems = [],
 }: {
   item: TurnActivityProjectionItem;
-  workingItems?: readonly AcpItem[];
 }) {
   switch (item.kind) {
     case "thoughtSummary":
       if (terminalItemLifecycles.has(item.lifecycle))
         return item.payload.summary.trim() ? <ThoughtRow item={item} /> : null;
-      return (
-        <p
-          className="acp-thought acp-live-shimmer"
-          data-activity-kind="thought"
-        >
-          Thinking
-        </p>
-      );
+      return liveThinking;
     case "plan":
-      return <PlanActivity item={item} workingItems={workingItems} />;
+      return <PlanActivity item={item} />;
     case "compactionNotice":
       if (item.lifecycle === "unsupported") return null;
       return (
