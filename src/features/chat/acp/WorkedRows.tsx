@@ -1,4 +1,3 @@
-import { useState } from "react";
 import type { AcpItem } from "../../../domain/acp";
 import { Check, ChevronRight, XCircle } from "../../../ui/leanIcons";
 import { formatDuration } from "../transcriptSummary";
@@ -96,19 +95,15 @@ export function ThoughtRow({
 }: {
   item: Extract<AcpItem, { kind: "thoughtSummary" }>;
 }) {
-  const [open, setOpen] = useState(false);
-  const label =
-    formatDuration("Thought", item.createdAt, item.terminalAt) ?? "Thought";
   return (
     <details
       className="acp-activity acp-tool-rollup acp-thought-row"
       data-activity-kind="thought"
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary>
-        <span className="acp-tool-rollup__summary-copy">
-          <span className="acp-tool-rollup__label">{label}</span>
+        <span className="acp-tool-rollup__label">
+          {formatDuration("Thought", item.createdAt, item.terminalAt) ??
+            "Thought"}
         </span>
         <ChevronRight
           className="acp-tool-rollup__chevron"
@@ -116,9 +111,7 @@ export function ThoughtRow({
           size={14}
         />
       </summary>
-      {open ? (
-        <p className="acp-thought-summary">{item.payload.summary}</p>
-      ) : null}
+      <p className="acp-thought-summary">{item.payload.summary}</p>
     </details>
   );
 }

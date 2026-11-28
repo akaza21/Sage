@@ -542,8 +542,7 @@ it("keeps settled reasoning as a Thought for row that opens to its summary", () 
   );
   fireEvent.click(screen.getByRole("button", { name: /Worked for/ }));
   const row = screen.getByText("Thought for 4s").closest("details")!;
-  expect(screen.queryByText("Checked the parser first.")).toBeNull();
+  expect(screen.getByText("Checked the parser first.")).not.toBeVisible();
   row.open = true;
-  fireEvent(row, new Event("toggle"));
   expect(screen.getByText("Checked the parser first.")).toBeVisible();
 });

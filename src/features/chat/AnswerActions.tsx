@@ -44,7 +44,7 @@ export function AnswerActions({
   createdAt?: number;
   page?: AcpChatPage | null;
   forkable?: boolean;
-  /** A user prompt's hover row: time first, then copy and its menu. */
+  /** A user prompt's hover row (its CSS puts the time first). */
   prompt?: boolean;
   children?: ReactNode;
 }) {
@@ -82,18 +82,12 @@ export function AnswerActions({
     onCopyFeedback?.(succeeded ? "Copied" : "Copy failed");
   }
 
-  const timeLabel = time ? (
-    <time className="chat-transcript-actions__time" dateTime={time.dateTime}>
-      {time.label}
-    </time>
-  ) : null;
   return (
     <div
       className={`chat-transcript-actions${prompt ? " acp-prompt-actions" : ""}`}
       role="group"
       aria-label={prompt ? "Prompt actions" : "Message actions"}
     >
-      {prompt ? timeLabel : null}
       <AnswerActionButton
         label={copied ? "Copied" : prompt ? "Copy prompt" : "Copy"}
         onClick={() => void copyAnswer()}
@@ -109,7 +103,14 @@ export function AnswerActions({
         />
       ) : null}
       {children}
-      {prompt ? null : timeLabel}
+      {time ? (
+        <time
+          className="chat-transcript-actions__time"
+          dateTime={time.dateTime}
+        >
+          {time.label}
+        </time>
+      ) : null}
     </div>
   );
 }

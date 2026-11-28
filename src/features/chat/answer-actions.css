@@ -53,6 +53,7 @@
 }
 
 .acp-prompt-actions .chat-transcript-actions__time {
+  order: -1;
   padding: 0 6px 0 0;
 }
 
