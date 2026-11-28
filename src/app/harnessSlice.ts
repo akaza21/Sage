@@ -56,6 +56,8 @@ export interface HarnessSlice {
   harnessRequestGeneration: number;
   harnessDiscoveryPhase: HarnessDiscoveryPhase;
   harnessDiscoveryError: string | null;
+  /** Why discovery failed, when the harness reported it as unavailable. */
+  harnessDiscoveryFailureReason: string | null;
   harnessAccount: CodexAccount | null;
   // Native epoch ms is comparable with persisted turn terminal times.
   harnessAccountReadStartedAt: number | null;
@@ -241,11 +243,13 @@ export const createHarnessSlice: StateCreator<
     } catch (error) {
       if (!current(generation, projectId, requestGeneration, harnessId)) return;
       const message = errorMessage(error);
+      const failure = safeFailure(error);
       set({
         harnessDiscoveryPhase: "error",
         harnessDiscoveryError: message,
-        harnessAccountReadStartedAt:
-          safeFailure(error).accountReadStartedAt ?? null,
+        harnessDiscoveryFailureReason:
+          failure.kind === "unavailable" ? failure.reason : null,
+        harnessAccountReadStartedAt: failure.accountReadStartedAt ?? null,
       });
     }
   };
@@ -260,6 +264,7 @@ export const createHarnessSlice: StateCreator<
     harnessRequestGeneration: 0,
     harnessDiscoveryPhase: "idle",
     harnessDiscoveryError: null,
+    harnessDiscoveryFailureReason: null,
     harnessAccount: null,
     harnessAccountReadStartedAt: null,
     pendingHarnessSignIn: null,
