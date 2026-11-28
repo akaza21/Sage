@@ -77,8 +77,10 @@ it("counts deleted display resources without offering them as file outputs", asy
       snapshot={null}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
-  expect(await screen.findByText("1 recently changed file")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+  expect(
+    await screen.findByRole("button", { name: "Changes" }),
+  ).toHaveTextContent("1");
   expect(screen.queryByRole("button", { name: /Open.*deleted.ts/ })).toBeNull();
 });
 afterEach(() => {
@@ -138,7 +140,7 @@ it("disables retained Outputs from an earlier session with an explanation", asyn
       snapshot={null}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   const output = await screen.findByRole("button", {
     name: "Open output src/a.ts",
   });
@@ -169,9 +171,11 @@ it("lists edited files through Changes rather than pretending updates are create
       />
     </AgentToolsContext>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
-  expect(await screen.findByText("1 recently changed file")).toBeVisible();
-  expect(screen.getByText("No background processes reported.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+  expect(
+    await screen.findByRole("button", { name: "Changes" }),
+  ).toHaveTextContent("1");
+  expect(screen.queryByRole("region", { name: "Background tasks" })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Open output/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Changes" }));
   expect(launch).toHaveBeenCalledWith("changes", snapshotRef.chatId);
@@ -224,11 +228,11 @@ it("selects an output instead of leaving Changes in front", async () => {
       snapshot={null}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   fireEvent.click(
     await screen.findByRole("button", { name: "Open output src/a.ts" }),
   );
-  await screen.findByRole("button", { name: "Show chat resources" });
+  await screen.findByRole("button", { name: "Overview" });
   expect(openAgentArtifact).toHaveBeenCalledWith(
     expect.objectContaining({ target: "diff" }),
   );
@@ -276,7 +280,7 @@ it("lists historical browser sources without rebinding them to the current sessi
       snapshot={null}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   expect(await screen.findByText("example.com")).toBeVisible();
   expect(
     screen.getByTitle("example.com - Recorded source; not a live browser link"),
@@ -295,7 +299,7 @@ beforeAll(async () => {
   await import("../features/chat/ConversationActions");
 });
 
-it("lists the session's background tasks under Background processes", async () => {
+it("lists the session's background tasks under Background tasks with a count", async () => {
   const projection = seedSnapshotOwner();
   const { page, scope } = projection.getState();
   if (!page || !scope) throw new Error("Missing page");
@@ -331,9 +335,9 @@ it("lists the session's background tasks under Background processes", async () =
       snapshot={null}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   const processes = await screen.findByRole("region", {
-    name: "Background processes",
+    name: "Background tasks",
   });
   expect(await within(processes).findByText("Serve the docs")).toBeVisible();
   expect(within(processes).getByText("Run the build")).toBeVisible();
@@ -341,6 +345,9 @@ it("lists the session's background tasks under Background processes", async () =
     within(processes).getAllByRole("button", { name: "Stop" }),
   ).toHaveLength(1);
   expect(within(processes).queryByText(/No background processes/)).toBeNull();
+  expect(processes.querySelector(".agent-overview__badge")).toHaveTextContent(
+    "2",
+  );
 });
 
 it("offers one Stop for a running background subagent and drops it once it ends", async () => {
@@ -379,15 +386,15 @@ it("offers one Stop for a running background subagent and drops it once it ends"
       snapshot={null}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   const processes = await screen.findByRole("region", {
-    name: "Background processes",
+    name: "Background tasks",
   });
   expect(
     await within(processes).findByText("Subagent: Find the model source"),
   ).toBeVisible();
   expect(within(processes).queryByText(/Read the docs/)).toBeNull();
-  const dialog = screen.getByRole("dialog", { name: "Chat resources" });
+  const dialog = screen.getByRole("dialog", { name: "Overview" });
   expect(within(dialog).getAllByRole("button", { name: "Stop" })).toHaveLength(
     1,
   );

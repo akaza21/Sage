@@ -545,15 +545,15 @@ for (const profile of profiles) {
             }
           }
           await header
-            .getByRole("button", { name: "Show chat resources" })
+            .getByRole("button", { name: "Overview" })
             .click();
           await expectOverlay(
-            page.getByRole("dialog", { name: "Chat resources", exact: true }),
+            page.getByRole("dialog", { name: "Overview", exact: true }),
             viewport,
           );
           await page.keyboard.press("Escape");
           await expect(
-            header.getByRole("button", { name: "Show chat resources" }),
+            header.getByRole("button", { name: "Overview" }),
           ).toBeFocused();
           const summary = panes.first().locator(".acp-file-changes").first();
           await revealWorkedContent(summary);

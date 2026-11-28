@@ -200,7 +200,7 @@ export function ChatMarkdown({
         renderCode={(block) =>
           block.language.toLowerCase() === "mermaid" &&
           !(streaming && !block.fenceClosed) ? (
-            <MermaidFigureBoundary source={block.text} copySource={false} />
+            <MermaidFigureBoundary source={block.text} card />
           ) : (
             <ChatCodeBlock
               language={block.language}

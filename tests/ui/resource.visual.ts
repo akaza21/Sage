@@ -851,7 +851,7 @@ test.describe("V6a Agent right-resource state shell", () => {
     await expect(toggle.locator("small")).toHaveCount(0);
 
     await page
-      .getByRole("button", { name: "Show chat resources", exact: true })
+      .getByRole("button", { name: "Overview", exact: true })
       .focus();
     await page.keyboard.press("Tab");
     await expect(toggle).toBeFocused();

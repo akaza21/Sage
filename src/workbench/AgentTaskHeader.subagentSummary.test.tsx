@@ -188,11 +188,11 @@ it.each(["session", "runtime"])(
     const items = sourceItems();
     replaceItems(items);
     render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-    const trigger = screen.getByRole("button", { name: "Show chat resources" });
+    const trigger = screen.getByRole("button", { name: "Overview" });
     fireEvent.click(trigger);
     fireEvent.click(await screen.findByRole("button", { name: "View all" }));
     expect(screen.getByText("source-0.example")).toBeVisible();
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Chat resources" }), {
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Overview" }), {
       key: "Escape",
     });
     const page = acpProjectionStoreFor(tab.id).getState().page!;
@@ -221,11 +221,11 @@ it("keeps expanded Sources across close and reopen, but resets them on an owner 
   const items = sourceItems();
   replaceItems(items);
   render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-  const trigger = screen.getByRole("button", { name: "Show chat resources" });
+  const trigger = screen.getByRole("button", { name: "Overview" });
   fireEvent.click(trigger);
   fireEvent.click(await screen.findByRole("button", { name: "View all" }));
   expect(screen.getByText("source-0.example")).toBeVisible();
-  fireEvent.keyDown(screen.getByRole("dialog", { name: "Chat resources" }), {
+  fireEvent.keyDown(screen.getByRole("dialog", { name: "Overview" }), {
     key: "Escape",
   });
   fireEvent.click(trigger);
@@ -278,7 +278,7 @@ it("counts spawn invocations, not repeated spawn, start, finish, or resource obs
   ];
   replaceItems(observations("2"));
   render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   expect(
     await screen.findByLabelText("Recent subagents done: 2"),
   ).toBeVisible();
@@ -327,7 +327,7 @@ it("makes a lazily loaded child row keyboard reachable and returns Tab focus", a
     ),
   ]);
   render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-  const trigger = screen.getByRole("button", { name: "Show chat resources" });
+  const trigger = screen.getByRole("button", { name: "Overview" });
   trigger.focus();
   fireEvent.click(trigger);
   const row = await screen.findByRole("button", {
@@ -340,13 +340,13 @@ it("makes a lazily loaded child row keyboard reachable and returns Tab focus", a
   expect(readChild).not.toHaveBeenCalled();
   expect(useSubagentPaneStore.getState().open).toBeNull();
   fireEvent.keyDown(row, { key: "Tab" });
-  expect(screen.queryByRole("dialog", { name: "Chat resources" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
   expect(trigger).toHaveFocus();
 });
 
 it("drops old-session counts and dismisses an open popover on session replacement", () => {
   render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-  const trigger = screen.getByRole("button", { name: "Show chat resources" });
+  const trigger = screen.getByRole("button", { name: "Overview" });
   fireEvent.click(trigger);
   replaceItems(
     acpProjectionStoreFor(tab.id).getState().page!.turns[0].items as AcpItem[],
@@ -354,7 +354,7 @@ it("drops old-session counts and dismisses an open popover on session replacemen
       currentSessionId: "session-2" as AcpChatPage["currentSessionId"],
     },
   );
-  expect(screen.queryByRole("dialog", { name: "Chat resources" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
   fireEvent.click(trigger);
   expect(screen.queryByRole("region", { name: "Subagents" })).toBeNull();
 });
@@ -362,7 +362,7 @@ it("drops old-session counts and dismisses an open popover on session replacemen
 it("omits unsupported subagent chrome instead of inventing empty counts", () => {
   replaceItems([]);
   render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   expect(screen.queryByRole("region", { name: "Subagents" })).toBeNull();
   expect(readChild).not.toHaveBeenCalled();
 });
@@ -389,7 +389,7 @@ it.each([
     );
     render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Show chat resources" }),
+      screen.getByRole("button", { name: "Overview" }),
     );
     const section = await screen.findByRole("region", { name: "Subagents" });
     expect(
@@ -435,7 +435,7 @@ it("bounds 300 child observations to 128 selectable rows and truthful retained c
     ),
   );
   render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   const section = await screen.findByRole("region", { name: "Subagents" });
   expect(
     within(section).getByRole("heading", { name: "Subagents" }),
@@ -465,7 +465,7 @@ it.each(["project", "generation", "transition"])(
   "dismisses and withholds child resources after a %s owner change",
   (kind) => {
     render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-    const trigger = screen.getByRole("button", { name: "Show chat resources" });
+    const trigger = screen.getByRole("button", { name: "Overview" });
     fireEvent.click(trigger);
     act(() =>
       useWorkbenchStore.setState(
@@ -476,7 +476,7 @@ it.each(["project", "generation", "transition"])(
             : { projectTransitioning: true },
       ),
     );
-    expect(screen.queryByRole("dialog", { name: "Chat resources" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
     fireEvent.click(trigger);
     expect(screen.queryByRole("region", { name: "Subagents" })).toBeNull();
     expect(useSubagentPaneStore.getState().open).toBeNull();
@@ -499,7 +499,7 @@ it.each(["project", "generation", "transition", "session", "runtime", "chat"])(
     const { rerender } = render(
       <AgentTaskHeader tab={tab} chatCount={2} snapshot={null} />,
     );
-    const trigger = screen.getByRole("button", { name: "Show chat resources" });
+    const trigger = screen.getByRole("button", { name: "Overview" });
     fireEvent.click(trigger);
     const row = await screen.findByRole("button", {
       name: "Open subagent Reviewer",
@@ -539,7 +539,7 @@ it.each(["project", "generation", "transition", "session", "runtime", "chat"])(
         ),
       );
     }
-    expect(screen.queryByRole("dialog", { name: "Chat resources" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
     expect(trigger).toHaveFocus();
   },
 );
@@ -551,14 +551,14 @@ it("does not steal outside focus when a scope reset dismisses resources", async 
       <button>Outside</button>
     </>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   await screen.findByText("Researcher");
   const outside = screen.getByRole("button", { name: "Outside" });
   outside.focus();
   replaceItems([], {
     currentSessionId: "session-2" as AcpChatPage["currentSessionId"],
   });
-  expect(screen.queryByRole("dialog", { name: "Chat resources" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
   expect(outside).toHaveFocus();
 });
 
@@ -566,7 +566,7 @@ it("resets resource visibility on Chat changes even when returning to the origin
   const { rerender } = render(
     <AgentTaskHeader tab={tab} chatCount={2} snapshot={null} />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   rerender(
     <AgentTaskHeader
       tab={{ ...tab, id: "chat:b" }}
@@ -574,9 +574,9 @@ it("resets resource visibility on Chat changes even when returning to the origin
       snapshot={null}
     />,
   );
-  expect(screen.queryByRole("dialog", { name: "Chat resources" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
   rerender(<AgentTaskHeader tab={tab} chatCount={2} snapshot={null} />);
-  expect(screen.queryByRole("dialog", { name: "Chat resources" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
 });
 
 it("keeps Task lifecycle metadata readable without a child selection or transcript read", async () => {
@@ -600,7 +600,7 @@ it("keeps Task lifecycle metadata readable without a child selection or transcri
     ),
   );
   render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   const section = await screen.findByRole("region", { name: "Subagents" });
   expect(
     await within(section).findByText("Inspect layout"),
@@ -655,7 +655,7 @@ it("opens the observed child only after explicit resource selection", async () =
   });
   render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
   expect(useSubagentPaneStore.getState().open).toBeNull();
-  const trigger = screen.getByRole("button", { name: "Show chat resources" });
+  const trigger = screen.getByRole("button", { name: "Overview" });
   fireEvent.click(trigger);
   const row = await screen.findByRole("button", {
     name: "Open subagent Reviewer",
@@ -669,7 +669,7 @@ it("opens the observed child only after explicit resource selection", async () =
   });
   expect(useSubagentPaneStore.getState().selected).toBe(true);
   expect(useAgentChangesState.getState().selected).toBe(false);
-  expect(screen.queryByRole("dialog", { name: "Chat resources" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
   expect(trigger).toHaveFocus();
 });
 
@@ -689,7 +689,7 @@ it("selects the bound native activity for a child already completed at spawn", a
     { ...native, payload: { ...native.payload, agentKey: "private-child" } },
   ]);
   render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   expect(screen.getByLabelText("Recent subagents done: 1")).toBeInTheDocument();
   fireEvent.click(
     await screen.findByRole("button", { name: "Open subagent Reviewer" }),
@@ -713,7 +713,7 @@ it("moves a retained running child to done on its native terminal observation", 
     { ...native, payload: { ...native.payload, agentKey: "private-child" } },
   ]);
   render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   expect(
     screen.getByLabelText("Recent subagents working: 0"),
   ).toBeInTheDocument();
@@ -750,7 +750,7 @@ it.each([
     ]);
     render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Show chat resources" }),
+      screen.getByRole("button", { name: "Overview" }),
     );
     const row = await screen.findByRole("button", {
       name: "Open subagent Reviewer",
@@ -788,7 +788,7 @@ it("uses a supplied native child name when its retained spawn was unnamed", asyn
     },
   ]);
   render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   expect(
     await screen.findByRole("button", { name: "Open subagent Researcher" }),
   ).toBeInTheDocument();
@@ -804,7 +804,7 @@ it("exposes the full project name when its breadcrumb is ellipsized", () => {
 
 it("separates recent working and done figures without an inert child-open control", async () => {
   render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   const section = await screen.findByRole("region", { name: "Subagents" });
   expect(
     within(section).getByRole("heading", { name: "Subagents" }),
@@ -826,13 +826,13 @@ it("separates recent working and done figures without an inert child-open contro
 
 it("portals chat resources outside the header and returns Escape focus to the trigger", () => {
   render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-  const trigger = screen.getByRole("button", { name: "Show chat resources" });
+  const trigger = screen.getByRole("button", { name: "Overview" });
   fireEvent.click(trigger);
-  const panel = screen.getByRole("dialog", { name: "Chat resources" });
+  const panel = screen.getByRole("dialog", { name: "Overview" });
   expect(panel.parentElement).toBe(document.body);
   expect(panel).toHaveClass("menu-popover");
   fireEvent.keyDown(panel, { key: "Escape" });
-  expect(screen.queryByRole("dialog", { name: "Chat resources" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
   expect(trigger).toHaveFocus();
 });
 
@@ -840,14 +840,21 @@ it.each([false, true])(
   "returns resources-dialog Tab focus to its opener (reverse=%s)",
   async (shiftKey) => {
     render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-    const trigger = screen.getByRole("button", { name: "Show chat resources" });
+    const trigger = screen.getByRole("button", { name: "Overview" });
     fireEvent.click(trigger);
-    const panel = await screen.findByRole("dialog", { name: "Chat resources" });
+    const panel = await screen.findByRole("dialog", { name: "Overview" });
     expect(
       within(panel).getByRole("button", { name: "Changes" }),
     ).toHaveFocus();
+    // Tab leaves from the card's last entry, Shift+Tab from its first.
+    if (!shiftKey)
+      within(panel)
+        .getAllByRole("button")
+        .filter((button) => !button.hasAttribute("disabled"))
+        .at(-1)
+        ?.focus();
     fireEvent.keyDown(panel, { key: "Tab", shiftKey });
-    expect(screen.queryByRole("dialog", { name: "Chat resources" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
     expect(trigger).toHaveFocus();
   },
 );
@@ -880,7 +887,7 @@ it.each([
     );
     render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
     fireEvent.click(
-      screen.getByRole("button", { name: "Show chat resources" }),
+      screen.getByRole("button", { name: "Overview" }),
     );
     const section = await screen.findByRole("region", { name: "Subagents" });
     await waitFor(() =>

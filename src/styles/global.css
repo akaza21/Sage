@@ -337,6 +337,7 @@
     "Cascadia Code", ui-monospace, "SF Mono", Menlo, Consolas,
     "Liberation Mono", monospace;
   --font-size-2xs: 11px;
+  --font-size-count: 10px;
   --font-size-xs: 12px;
   --font-size-sm: 13px;
   --font-size-md: 14px;
@@ -449,6 +450,9 @@
     var(--radius-none) var(--radius-lg);
   --radius-card-joined-end: var(--radius-none) var(--radius-lg) var(--radius-lg)
     var(--radius-none);
+  /* Approval and question cards: numbered options and the command box. */
+  --radius-approval-option: 13px;
+  --radius-approval-box: 10px;
   --radius-none: 0;
   /* Part radii that window modes re-project. */
   --radius-center-region: var(--radius-none);
@@ -480,6 +484,8 @@
     0 20px 44px -12px rgb(0 0 0 / 37.5%), 0 3px 10px -2px rgb(0 0 0 / 27.5%);
   --elevation-popover: var(--elevation-menu);
   --elevation-floating: var(--elevation-menu);
+  --elevation-card-soft:
+    0 4px 6px -1px rgb(0 0 0 / 5%), 0 2px 4px -2px rgb(0 0 0 / 5%);
   /* For AG-3's menus; no surface uses it yet. */
   --backdrop-menu: blur(20px) saturate(1.6);
   --highlight-focus-edge: color-mix(
@@ -933,6 +939,7 @@ textarea:disabled,
     --elevation-menu: none;
     --elevation-popover: none;
     --elevation-floating: none;
+    --elevation-card-soft: none;
     --doc-canvas: Canvas;
     --doc-panel: Canvas;
     --doc-surface: Canvas;

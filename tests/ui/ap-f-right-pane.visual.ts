@@ -101,10 +101,10 @@ test.describe("AP-F right pane (Codex references 26, 67 and 68)", () => {
   }) => {
     await openAgentScenario(page, "diff");
     await page
-      .getByRole("button", { name: "Show chat resources", exact: true })
+      .getByRole("button", { name: "Overview", exact: true })
       .click();
     const resources = page.getByRole("dialog", {
-      name: "Chat resources",
+      name: "Overview",
       exact: true,
     });
     await expect(
@@ -226,12 +226,12 @@ test.describe("AP-F right pane (Codex references 26, 67 and 68)", () => {
       installPopoverSubagents("children");
     });
     const trigger = page.getByRole("button", {
-      name: "Show chat resources",
+      name: "Overview",
       exact: true,
     });
     await trigger.click();
     const resources = page.getByRole("dialog", {
-      name: "Chat resources",
+      name: "Overview",
       exact: true,
     });
     await expect(

@@ -117,7 +117,7 @@ test.describe("CP-48 Agent chrome (Codex references 67 and 68)", () => {
       name: /Chat actions for .* task$/,
     });
     const resources = header.getByRole("button", {
-      name: "Show chat resources",
+      name: "Overview",
     });
     const moreBox = await more.boundingBox();
     const resourcesBox = await resources.boundingBox();

@@ -19,6 +19,7 @@ import {
   openAgentArtifact,
 } from "../../../app/openAgentArtifact";
 import { useWorkbenchStore } from "../../../app/store";
+import { useAgentPaneViews } from "../../../workbench/agentPaneViews";
 import type { AgentArtifactOwner } from "../../../domain/agentArtifact";
 
 vi.mock("../../../app/openAgentArtifact", () => ({
@@ -382,9 +383,33 @@ describe("ChatMarkdown code blocks", () => {
     expect(await screen.findByText("Copied")).toBeInTheDocument();
   });
 
-  it("does not duplicate the answer copy action below a rendered diagram", async () => {
+  it("shows a Chat diagram as a card that opens it in the side pane", async () => {
+    const source = "sequenceDiagram\nA->>B: hi";
+    render(
+      <div data-chat-id="chat-a">
+        <ChatMarkdown text={"```mermaid\n" + source + "\n```"} />
+      </div>,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Open Sequence diagram in the side pane",
+      }),
+    );
+    expect(screen.queryByRole("img", { name: /Mermaid/ })).toBeNull();
+    const { views, selected } = useAgentPaneViews.getState();
+    expect(views).toMatchObject([
+      { chatId: "chat-a", kind: "diagram", title: "Sequence diagram", source },
+    ]);
+    expect(selected).toBe(views[0].id);
+    useAgentPaneViews.setState({ views: [], selected: null, opened: 0 });
+  });
+
+  it("keeps the diagram and its copy action out of the message", async () => {
     render(<ChatMarkdown text={"```mermaid\ngraph TD\nA --> B\n```"} />);
-    await screen.findByRole("img", { name: "Mermaid diagram" });
+    await screen.findByRole("button", {
+      name: "Open Flowchart in the side pane",
+    });
+    expect(screen.queryByRole("img", { name: /Mermaid/ })).toBeNull();
     expect(
       screen.queryByRole("button", { name: "Copy diagram source" }),
     ).toBeNull();

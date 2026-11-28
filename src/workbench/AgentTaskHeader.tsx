@@ -175,11 +175,11 @@ export function AgentTaskHeader({
         <button
           ref={resourcesTriggerRef}
           type="button"
-          aria-label="Show chat resources"
+          aria-label="Overview"
           aria-controls={resourcesId}
           aria-haspopup="dialog"
           aria-expanded={resourcesOpen}
-          title="Changes, Subagents, Background processes, and Sources"
+          title="Overview"
           onClick={() => {
             const page = acpProjectionStoreFor(currentTab.id).getState().page;
             const session = page?.sessions.find(

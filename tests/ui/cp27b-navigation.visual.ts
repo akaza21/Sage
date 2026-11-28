@@ -380,10 +380,10 @@ for (const forcedColors of ["none", "active"] as const) {
     await page.emulateMedia({ forcedColors, reducedMotion: "reduce" });
     await openScenario(page, "agent-dual", "agent");
     await settleChatProjections(page);
-    const trigger = page.getByRole("button", { name: "Show chat resources" });
+    const trigger = page.getByRole("button", { name: "Overview" });
     await trigger.click();
     const menu = page.getByRole("dialog", {
-      name: "Chat resources",
+      name: "Overview",
       exact: true,
     });
     for (const { width, height, navigation } of geometries) {
