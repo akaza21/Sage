@@ -239,12 +239,12 @@ it("keeps the right-pane toggle in the toolbar for a new chat and opens the laun
   await settleLazyModules();
   const pane = screen.getByRole("complementary", { name: "Agent artifacts" });
   const launcher = within(pane).getByRole("region", { name: "New tab" });
-  // A draft has no session to review yet; the browser is a click away.
+  // A draft has no chat to review yet; a new page is a click away.
   expect(
-    within(launcher).getByRole("button", { name: "Changes" }),
+    await within(launcher).findByRole("button", { name: "Changes" }),
   ).toBeDisabled();
   expect(
-    within(launcher).getByRole("button", { name: "Browser" }),
+    within(launcher).getByRole("button", { name: "New page" }),
   ).toBeInTheDocument();
   const hide = within(toolbar).getByRole("button", {
     name: "Hide files and preview",
@@ -267,10 +267,10 @@ it("opens a chat's pane with Changes and Browser one click away", async () => {
   const pane = screen.getByRole("complementary", { name: "Agent artifacts" });
   const launcher = within(pane).getByRole("region", { name: "New tab" });
   expect(
-    within(launcher).getByRole("button", { name: "Changes" }),
-  ).toBeInTheDocument();
+    await within(launcher).findByRole("button", { name: "Changes" }),
+  ).toBeEnabled();
   expect(
-    within(launcher).getByRole("button", { name: "Browser" }),
+    within(launcher).getByRole("button", { name: "New page" }),
   ).toBeInTheDocument();
 });
 
