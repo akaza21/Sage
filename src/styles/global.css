@@ -59,7 +59,6 @@
   --radius-annotation-comment: 22px;
   --radius-annotation-card: 10px;
   --radius-annotation-sent: 15px;
-  --radius-side-chat-dialog: 14px;
   --radius-annotation-checkbox: 3px;
   color-scheme: dark;
 
@@ -157,6 +156,7 @@
   --rail-approval-text: #40c977;
   --rail-approval-fill: #314c3c;
   --color-overlay: rgb(0 0 0 / 0.52);
+  --color-dialog-backdrop: rgb(0 0 0 / 30%);
   /* Diff marks keep their own green; status success moved to #7aae66. */
   --color-diff-add: var(--diff-add);
   --color-diff-add-muted: color-mix(
@@ -440,6 +440,7 @@
   --card-border: var(--border-width) solid var(--color-border-subtle);
   --radius-chat-find: 14px;
   --radius-turn-preview: 10px;
+  --radius-transcript-output: 10px;
   --radius-pill: 999px;
   /* Approval and question cards: numbered options and the command box. */
   --radius-approval-option: 13px;

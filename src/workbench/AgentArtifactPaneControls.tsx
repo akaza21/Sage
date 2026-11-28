@@ -78,35 +78,35 @@ export function AgentArtifactPaneControls({
   return (
     <>
       <button
-        className={`agent-artifact-pane__collapse agent-artifact-pane__new-tab${
+        className={`pill-button agent-artifact-pane__collapse agent-artifact-pane__new-tab${
           launcherOpen ? " agent-artifact-pane__new-tab--open" : ""
         }`}
         type="button"
         aria-label="New tab"
         aria-pressed={launcherOpen}
-        title="New tab"
+        data-tooltip=""
         disabled={disabled}
         onClick={onNewTab}
       >
         <Plus size={16} aria-hidden="true" />
       </button>
       <button
-        className="agent-artifact-pane__collapse"
+        className="pill-button agent-artifact-pane__collapse"
         type="button"
         aria-label={
           maximized ? "Restore resource pane" : "Expand resource pane"
         }
-        title={maximized ? "Restore resource pane" : "Expand resource pane"}
+        data-tooltip=""
         aria-pressed={maximized}
         onClick={() => onMaximizedChange(!maximized)}
       >
         <Maximize2 size={14} aria-hidden="true" />
       </button>
       <button
-        className="agent-artifact-pane__collapse"
+        className="pill-button agent-artifact-pane__collapse"
         type="button"
         aria-label="Collapse files, changes, and preview"
-        title="Collapse resources"
+        data-tooltip="Collapse resources"
         onClick={onCollapse}
       >
         <PanelRightClose size={16} aria-hidden="true" />
