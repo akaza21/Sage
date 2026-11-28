@@ -1,3 +1,4 @@
+/* The motion token is 0 ms under reduced motion, and the UA hides [hidden]. */
 .tooltip {
   position: fixed;
   z-index: var(--z-alert);
@@ -8,9 +9,8 @@
   color: var(--color-text-secondary);
   background: var(--color-raised);
   box-shadow: var(--elevation-menu);
-  font-family: var(--font-family-agent);
   font-size: var(--type-size-caption);
-  line-height: 17px;
+  line-height: 1.4;
   overflow-wrap: anywhere;
   animation: tooltip-enter var(--motion-duration-fast) var(--motion-ease-out);
 }
@@ -22,19 +22,9 @@
   content: attr(data-keys);
 }
 
-.tooltip[hidden] {
-  display: none;
-}
-
 @keyframes tooltip-enter {
   from {
     opacity: 0;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tooltip {
-    animation: none;
   }
 }
 
@@ -44,9 +34,5 @@
     color: CanvasText;
     background: Canvas;
     box-shadow: none;
-  }
-
-  .tooltip::after {
-    color: GrayText;
   }
 }

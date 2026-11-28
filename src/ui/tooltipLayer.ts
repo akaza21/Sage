@@ -7,7 +7,7 @@ const EDGE = 8;
 
 // A native title wins: it stays on controls whose title says more than the
 // label (a disabled reason, for example).
-const ANCHOR = ":is([data-tooltip], .icon-button[aria-label]):not([title])";
+const ANCHOR = ":is([data-tooltip],.icon-button[aria-label]):not([title])";
 
 function anchorOf(target: EventTarget | null): HTMLElement | null {
   return target instanceof Element ? target.closest<HTMLElement>(ANCHOR) : null;
@@ -59,17 +59,14 @@ export function installTooltipLayer(): () => void {
   let shown = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let warmUntil = 0;
-  const resize =
-    typeof ResizeObserver === "undefined"
-      ? null
-      : new ResizeObserver(() => {
-          if (anchor && !anchor.getClientRects().length) hide();
-        });
+  const resize = new ResizeObserver(() => {
+    if (anchor && !anchor.getClientRects().length) hide();
+  });
 
   function hide() {
     clearTimeout(timer);
     if (shown) warmUntil = performance.now() + TOOLTIP_SKIP_DELAY_MS;
-    resize?.disconnect();
+    resize.disconnect();
     anchor = null;
     shown = false;
     node.hidden = true;
@@ -91,7 +88,7 @@ export function installTooltipLayer(): () => void {
     node.hidden = false;
     shown = true;
     place(node, anchor.getBoundingClientRect());
-    resize?.observe(anchor);
+    resize.observe(anchor);
   }
 
   function open(next: HTMLElement, immediate: boolean) {
