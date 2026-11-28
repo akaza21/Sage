@@ -35,7 +35,7 @@ pub(super) struct FileRenameAuthority {
     directories: Vec<File>,
     #[cfg_attr(
         not(windows),
-        allow(dead_code, reason = "held open so its identity cannot be reused")
+        expect(dead_code, reason = "held open so its identity cannot be reused")
     )]
     source: File,
 }

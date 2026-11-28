@@ -12,7 +12,13 @@ compile_error!("the cdp-lane feature runs headless Chromium and is unix-only");
 // The command layer links into the app only on Windows; elsewhere it builds for
 // its unit tests and the CDP lane.
 #[cfg(any(windows, test))]
-#[cfg_attr(all(test, not(windows)), allow(dead_code))]
+#[cfg_attr(
+    all(test, not(windows)),
+    expect(
+        dead_code,
+        reason = "the command layer links into the app only on Windows"
+    )
+)]
 mod cdp_port;
 mod diagnostics;
 mod events;
@@ -41,7 +47,13 @@ pub(crate) use picks::{unwatch_picks, watch_picks};
 mod screenshot;
 mod snapshot;
 #[cfg(any(windows, test))]
-#[cfg_attr(all(test, not(windows)), allow(dead_code))]
+#[cfg_attr(
+    all(test, not(windows)),
+    expect(
+        dead_code,
+        reason = "the command layer links into the app only on Windows"
+    )
+)]
 mod transport;
 mod wait;
 

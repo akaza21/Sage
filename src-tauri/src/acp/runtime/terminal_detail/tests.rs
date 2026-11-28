@@ -23,8 +23,6 @@ fn every_tree_exit_produces_a_nonempty_bounded_detail() {
         TreeExit::Exited { code: None },
         TreeExit::Cancelled,
         TreeExit::Deadline,
-        TreeExit::IdentityMismatch,
-        TreeExit::ContainmentFailure,
         TreeExit::ProtocolFailure,
         TreeExit::ParentShutdown,
     ] {

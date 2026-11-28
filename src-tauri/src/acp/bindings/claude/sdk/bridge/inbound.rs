@@ -1,9 +1,8 @@
 use serde_json::{Value, json};
 
-use super::usage::{context_window, turn_usage};
 use super::{
     BridgeError, Inbound, MAX_TRACKED_TOOLS, Pending, RECENT_STREAMED_MESSAGES, SdkBridge,
-    acp_auth_error, acp_error, acp_result,
+    acp_error, acp_result,
 };
 use crate::acp::bindings::claude::runtime::ChildOutcome;
 use crate::acp::bindings::claude::sdk::{
@@ -13,7 +12,7 @@ use crate::acp::bindings::claude::sdk::{
 
 /// The JSON-RPC code for a failed request; `acp_auth_error` carries the
 /// sign-in refusal.
-const INTERNAL_ERROR: i64 = -32603;
+pub(super) const INTERNAL_ERROR: i64 = -32603;
 /// Sage launches in `default`; any other starting mode would make the
 /// mode picker misstate whether approvals are asked for.
 const UNKNOWN_MODE: &str = "Claude Code started in a permission mode Sage cannot show";
@@ -360,76 +359,4 @@ impl SdkBridge {
             inbound.acp.push(self.update(update));
         }
     }
-
-    pub(super) fn result(&mut self, sdk: &Value, inbound: &mut Inbound) {
-        let Some(sdk) = self.turn_end(sdk) else {
-            return;
-        };
-        let Some(id) = self.prompt.take() else {
-            return;
-        };
-        self.end_steers(inbound);
-        for (tool, name, status) in self.unfinished_tools() {
-            // A stopped turn's open rows end cancelled with it.
-            if self.interrupted && status == "failed" {
-                continue;
-            }
-            inbound.acp.push(self.update(json!({
-                "sessionUpdate": "tool_call_update", "toolCallId": tool, "status": status,
-                "_meta": {"claudeCode": {"toolName": name}},
-            })));
-        }
-        self.withdraw_open(inbound);
-        self.end_retry(inbound);
-        self.end_children(inbound);
-        self.context_size = context_window(&sdk).or(self.context_size);
-        if let Some(used) = self.context_tokens {
-            self.report_context(used, inbound);
-        }
-        let failed = sdk.get("is_error").and_then(Value::as_bool) == Some(true);
-        inbound.acp.push(if self.interrupted {
-            acp_result(id, json!({"stopReason": "cancelled"}))
-        } else if failed && self.auth_failed {
-            acp_auth_error(id, failure_message(&sdk))
-        } else if failed {
-            acp_error(id, INTERNAL_ERROR, &failure_message(&sdk))
-        } else {
-            let mut result = json!({"stopReason": stop_reason(&sdk)});
-            if let Some(usage) = turn_usage(&sdk["usage"]) {
-                result["usage"] = usage;
-            }
-            acp_result(id, result)
-        });
-        self.interrupted = false;
-        self.auth_failed = false;
-        self.streamed.clear();
-    }
-}
-
-fn stop_reason(sdk: &Value) -> &'static str {
-    match (
-        sdk.get("subtype").and_then(Value::as_str),
-        sdk.get("stop_reason").and_then(Value::as_str),
-    ) {
-        (Some("error_max_turns"), _) => "max_turn_requests",
-        (_, Some("max_tokens")) => "max_tokens",
-        (_, Some("refusal")) => "refusal",
-        _ => "end_turn",
-    }
-}
-
-fn failure_message(sdk: &Value) -> String {
-    sdk.get("result")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| {
-            let errors = sdk.get("errors")?.as_array()?;
-            let joined = errors
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join("\n");
-            (!joined.is_empty()).then_some(joined)
-        })
-        .unwrap_or_else(|| "Claude Code stopped with an error.".to_owned())
 }

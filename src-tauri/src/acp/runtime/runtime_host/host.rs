@@ -44,7 +44,7 @@ enum TimeoutOverride {
     Duration(Duration),
     #[cfg_attr(
         not(all(windows, feature = "acp-fixture")),
-        allow(dead_code, reason = "only the Windows fixture lane sets a deadline")
+        expect(dead_code, reason = "only the Windows fixture lane sets a deadline")
     )]
     Deadline {
         operation: Instant,

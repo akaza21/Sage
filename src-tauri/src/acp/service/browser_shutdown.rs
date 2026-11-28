@@ -1,6 +1,6 @@
 #![cfg_attr(
-    not(windows),
-    allow(dead_code, reason = "the in-app browser runtime is WebView2-only")
+    not(any(windows, test)),
+    expect(dead_code, reason = "the in-app browser runtime is WebView2-only")
 )]
 
 use std::time::Instant;

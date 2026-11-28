@@ -14,7 +14,6 @@ use super::{io::Destination, placeholder::Placeholder};
 #[derive(Debug)]
 pub(crate) struct Reservation {
     path: PathBuf,
-    #[cfg_attr(not(windows), allow(dead_code))]
     name: String,
     #[cfg(windows)]
     staging: Option<super::staging::Staging>,

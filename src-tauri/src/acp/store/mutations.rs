@@ -48,14 +48,14 @@ pub(crate) enum StoreMutation {
     AbortActivation(AbortActivationCommand),
     CompleteActivation(CompleteActivationCommand),
     #[cfg_attr(
-        not(all(windows, feature = "acp-fixture")),
-        allow(
-            dead_code,
-            reason = "only the Windows fixture lane fails activations so far"
-        )
+        not(any(test, all(windows, feature = "acp-fixture"))),
+        expect(dead_code, reason = "only the fixture lane fails an activation so far")
     )]
     FailActivation(FailActivationCommand),
-    #[allow(dead_code, reason = "only tests construct this variant so far")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only tests settle a Turn through this mutation")
+    )]
     TurnTerminal {
         command: TurnMutationCommand,
         terminal: TurnState,
@@ -69,9 +69,15 @@ pub(crate) enum StoreMutation {
         now_millis: i64,
     },
     RequestState(RequestStateCommand),
-    #[allow(dead_code, reason = "only tests construct this variant so far")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only tests ingest items through this mutation")
+    )]
     ItemIngress(ItemIngressCommand),
-    #[allow(dead_code, reason = "only tests construct this variant so far")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only tests ingest activity through this mutation")
+    )]
     ActivityIngress(ActivityIngressCommand),
     AdapterInboundBatch(AdapterInboundBatchCommand),
     RecoverAfterRestart {

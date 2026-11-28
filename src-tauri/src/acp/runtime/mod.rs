@@ -3,11 +3,6 @@ mod adapter_pump;
 mod adapter_store_journal;
 mod bounded_thread;
 mod coordinator;
-#[allow(
-    dead_code,
-    reason = "agent file operations are staged and not dispatched yet"
-)]
-pub(crate) mod file_ops;
 pub(crate) mod host_browse;
 mod journal;
 mod journal_support;
@@ -21,7 +16,6 @@ mod mailbox;
 mod normalizer;
 pub(crate) mod notice_routes;
 mod notifier;
-pub(crate) mod read_text_file;
 
 pub(crate) use activation_pump::{
     ActivatedSession, ActivationFlush, ActivationIntent, ActivationJournal, ActivationMode,
@@ -56,7 +50,7 @@ mod projection_publisher;
 pub(crate) mod prompt_diagnostics;
 mod runtime_host;
 mod session_coordinator;
-#[allow(
+#[expect(
     dead_code,
     reason = "the shared Codex host wires the router in its next change"
 )]

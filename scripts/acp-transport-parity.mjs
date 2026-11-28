@@ -10,6 +10,7 @@ import {
 export const FROZEN_ACP_TRANSPORT_FIELDS = Object.freeze({
   AcpCapabilitySet: [
     "activeTurnSteer",
+    "backgroundTaskOutputRead",
     "cancel",
     "childConversationProjection",
     "childTranscriptRead",

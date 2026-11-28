@@ -1,7 +1,10 @@
 use super::*;
 
 #[test]
-#[ignore = "requires the installed Pi package and Node.js"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the installed Pi package and Node.js"
+)]
 fn installed_pi_150_answers_four_dialog_kinds_in_command_turns_and_at_idle() {
     let _serial = sage_test_support::test_wait::serial_process_guard();
     let crate::harness_discovery::PiLaunchDiscovery::Present(launch) =

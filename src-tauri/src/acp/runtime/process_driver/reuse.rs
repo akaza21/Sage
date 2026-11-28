@@ -188,7 +188,6 @@ pub(crate) enum PrepareDriverTurnError {
     Rebind(DriverError),
 }
 
-#[allow(dead_code, reason = "only tests read these fields")]
 pub(crate) struct PrepareDriverTurnFailure<P> {
     pub(crate) parts: P,
     pub(crate) recovery: Option<PrepareRecovery>,
@@ -385,7 +384,10 @@ where
     }
 }
 
-#[allow(dead_code, reason = "only tests read these fields")]
+#[expect(
+    dead_code,
+    reason = "held so the handoff owns the lease until teardown; nothing reads its cause yet"
+)]
 pub(crate) struct ZeroProcessHandoff<L, P> {
     pub(crate) lease: L,
     pub(crate) proof: P,

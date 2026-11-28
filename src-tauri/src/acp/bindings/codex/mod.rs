@@ -19,9 +19,12 @@ mod provisioning;
 mod reproduction;
 mod request;
 pub(crate) mod runtime;
-#[allow(
-    dead_code,
-    reason = "the shared Codex host wires the router in its next change"
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the shared Codex host wires the router in its next change"
+    )
 )]
 mod shared_scope;
 mod state;

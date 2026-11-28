@@ -9,9 +9,7 @@ use super::SettingsStore;
 use crate::acp::browser::developer::{CdpAuditEntry, CdpAuditOutcome};
 
 /// The newest rows the audit log keeps.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub const CDP_AUDIT_ROWS: i64 = 5_000;
-#[cfg_attr(not(windows), allow(dead_code))]
 const OMITTED: &str = "[omitted]";
 
 const AUDIT_TABLE: &str = "CREATE TABLE IF NOT EXISTS browser_cdp_audit (
@@ -173,7 +171,10 @@ impl SettingsStore {
         Ok(enabled)
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(
+        not(any(windows, test)),
+        expect(dead_code, reason = "only the Windows build uses it")
+    )]
     pub fn record_cdp_audit(&self, entry: &CdpAuditEntry, at_ms: i64) -> AppResult<()> {
         let mut connection = self
             .0

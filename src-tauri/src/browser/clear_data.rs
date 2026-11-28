@@ -124,7 +124,14 @@ pub(crate) async fn browser_clear_data(
         ClearStart::Refused(result) => return Ok(result),
         ClearStart::Begun(tab_ids) => tab_ids,
     };
-    #[cfg_attr(not(windows), allow(unused_mut, unused_variables))]
+    #[cfg_attr(
+        not(windows),
+        expect(
+            unused_mut,
+            unused_variables,
+            reason = "only the Windows build uses it"
+        )
+    )]
     let mut gate = ClearGate {
         flag: &state.clearing_data,
         armed: true,
