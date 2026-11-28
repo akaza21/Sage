@@ -15,9 +15,6 @@
   box-shadow: var(--settings-dialog-shadow);
   font-family: var(--font-family-agent);
 }
-.dirty-dialog.agent-settings::backdrop {
-  background: var(--settings-dialog-scrim);
-}
 .agent-settings__frame {
   position: relative;
   display: grid;
