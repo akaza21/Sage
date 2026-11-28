@@ -228,35 +228,6 @@ export function AgentHeaderMore({
   );
 }
 
-export function ProjectChatTrailingState({
-  awaitingApproval,
-  focused,
-  state,
-}: {
-  awaitingApproval: boolean;
-  focused: boolean;
-  state: AgentRailTrailingState | null;
-}) {
-  if (awaitingApproval)
-    return (
-      <span
-        className="project-chat__state project-chat__approval-spinner"
-        aria-hidden="true"
-      >
-        <span className="spinner agent-chat-chip__spinner" />
-      </span>
-    );
-  if (focused && (state?.kind === "failed" || state?.kind === "waiting"))
-    return (
-      <span
-        className={`project-chat__state project-chat__status-chip project-chat__status-chip--${state.kind}`}
-      >
-        {state.label}
-      </span>
-    );
-  return <ProjectChatRailGlyph state={state} />;
-}
-
 const GLYPH_LABELS = {
   unread: "Unread updates",
   working: "Working",

@@ -35,7 +35,7 @@ export function ComposerTurnControl({
     <>
       <button
         type="button"
-        className="composer__mic"
+        className="pill-button composer__mic"
         aria-label={
           dictation.listening
             ? "Stop dictation"

@@ -21,8 +21,10 @@ import { whenIdle } from "../ui/whenIdle";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import "./harness-browser-mode.css";
 import { registerWorkbenchSurfaces } from "./registeredSurfaces";
+import { AgentChatToolbarContext } from "./AgentChatRuntimeContext";
 import { RightSidebar } from "./RightSidebar";
 import { StatusBar } from "./StatusBar";
+import { WorkbenchNotices } from "./WorkbenchNotices";
 import type { TabStripProps } from "./TabStrip";
 import { TitleBar } from "./TitleBar";
 import { useAgentDesktopSidebarWidths } from "./useAgentDesktopSidebarWidths";
@@ -171,6 +173,7 @@ export function Workbench() {
     setWindowMode("agent");
   }, []);
   useNotificationNavigation(enterNotificationChat);
+  const [chatToolbar, chatToolbarRef] = useRetainedElement<HTMLDivElement>();
   const [terminalContainer, terminalSlotRef] =
     useRetainedElement<HTMLDivElement>();
   const dockSlot = useMemo(
@@ -247,6 +250,9 @@ export function Workbench() {
         inert={resourceModal}
         agentNavigationCollapsed={!agentNavigationShown}
         onToggleAgentNavigation={toggleAgentNavigation}
+        chatSlotRef={chatToolbarRef}
+        notices={<WorkbenchNotices />}
+        terminalControls={terminal.controls}
       />
       {isTauriRuntime() ? (
         <LazyModuleBoundary
@@ -268,10 +274,12 @@ export function Workbench() {
           label="Agent workspace"
           load={loadAgentWorkbenchBody}
           render={(Host) => (
-            <Host
-              {...agentBodyProps}
-              visible={agentVisible && documentVisible}
-            />
+            <AgentChatToolbarContext value={chatToolbar}>
+              <Host
+                {...agentBodyProps}
+                visible={agentVisible && documentVisible}
+              />
+            </AgentChatToolbarContext>
           )}
         />
       ) : null}
@@ -360,13 +368,9 @@ export function Workbench() {
           )}
         />
       ) : null}
-      <StatusBar
-        inert={resourceModal}
-        railLeading={windowMode === "editor"}
-        showSidebarToggle={windowMode === "editor"}
-        showEditorSettings={windowMode === "editor"}
-        terminalControls={terminal.controls}
-      />
+      {windowMode === "editor" ? (
+        <StatusBar terminalControls={terminal.controls} />
+      ) : null}
       {pendingClose ? (
         <LazyModuleBoundary
           label="Unsaved file confirmation"

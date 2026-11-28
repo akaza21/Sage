@@ -10,7 +10,7 @@ import type {
 } from "./acpSessionConfig";
 import type { BrowserOperationProjection } from "./browserOperation";
 import type { FilePairMetadata } from "./agentDiff";
-import type { UserInputRequest } from "./acpPermission";
+import type { UserInputAnswer, UserInputRequest } from "./acpPermission";
 import type {
   ActivityState,
   AgentSessionState,
@@ -205,6 +205,12 @@ export type AcpItem =
         alwaysAllowScopes?: readonly { id: string; label: string }[] | null;
         /** Questions for the user, rather than a request for approval. */
         userInput?: UserInputRequest | null;
+        /**
+         * The answers the user sent, once the host keeps them durably. Absent
+         * today: a settled question then shows its questions only. Secret
+         * answers are never kept.
+         */
+        answers?: readonly UserInputAnswer[] | null;
       }
     >
   | PlainItem<
