@@ -50,20 +50,13 @@ export const SourceChangeRow = memo(function SourceChangeRow({
     ? { ...change, worktreeStatus: "unchanged" as const }
     : change;
   const readOnly = repository !== undefined && !isRootRepository(repository);
-  const canStage =
-    !readOnly &&
-    !stagedGroup &&
-    !conflicted &&
-    change.worktreeStatus !== "unchanged" &&
-    change.worktreeStatus !== "unknown";
-  const canUnstage =
-    !readOnly &&
-    !conflicted &&
-    change.indexStatus !== "unchanged" &&
-    change.indexStatus !== "unknown";
+  const status = stagedGroup ? change.indexStatus : change.worktreeStatus;
+  const canToggleStage =
+    !readOnly && !conflicted && status !== "unchanged" && status !== "unknown";
   const canDiscard = !stagedGroup && !readOnly && isSafeDiscardChange(change);
-  const canResolve = !readOnly && conflicted;
   const path = change.resource.relativePath;
+  const inRoot = `${path} in ${rootName}`;
+  const confirmDiscardLabel = `Confirm discard of ${inRoot}`;
   const slash = path.lastIndexOf("/");
   const name = path.slice(slash + 1);
   const folder = slash < 0 ? "" : path.slice(0, slash);
@@ -100,7 +93,7 @@ export const SourceChangeRow = memo(function SourceChangeRow({
         <div
           className="source-change__discard-confirmation"
           role="group"
-          aria-label={`Confirm discard of ${path} in ${rootName}`}
+          aria-label={confirmDiscardLabel}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.preventDefault();
@@ -110,14 +103,13 @@ export const SourceChangeRow = memo(function SourceChangeRow({
           }}
         >
           <span id={discardWarningId}>
-            Discard unstaged changes to {path} in {rootName}? This cannot be
-            undone.
+            Discard unstaged changes to {inRoot}? This cannot be undone.
           </span>
           <span className="source-change__confirmation-actions">
             <button
               className="source-change__confirmation-button source-change__confirmation-button--danger"
               type="button"
-              aria-label={`Confirm discard of ${path} in ${rootName}`}
+              aria-label={confirmDiscardLabel}
               aria-describedby={discardWarningId}
               disabled={controlsDisabled}
               onClick={() => {
@@ -130,7 +122,7 @@ export const SourceChangeRow = memo(function SourceChangeRow({
             <button
               className="source-change__confirmation-button"
               type="button"
-              aria-label={`Cancel discard of ${path} in ${rootName}`}
+              aria-label={`Cancel discard of ${inRoot}`}
               aria-describedby={discardWarningId}
               autoFocus
               onClick={cancelDiscard}
@@ -141,34 +133,28 @@ export const SourceChangeRow = memo(function SourceChangeRow({
         </div>
       ) : (
         <span className="source-change__actions">
-          {canResolve ? (
-            <>
-              <button
-                className="source-change__resolve"
-                type="button"
-                aria-label={`Keep ours for ${path} in ${rootName}`}
-                title="Keep ours"
-                disabled={controlsDisabled}
-                onClick={() =>
-                  void mutateRepositoryFile(change.resource, "keepOurs")
-                }
-              >
-                Ours
-              </button>
-              <button
-                className="source-change__resolve"
-                type="button"
-                aria-label={`Keep theirs for ${path} in ${rootName}`}
-                title="Keep theirs"
-                disabled={controlsDisabled}
-                onClick={() =>
-                  void mutateRepositoryFile(change.resource, "keepTheirs")
-                }
-              >
-                Theirs
-              </button>
-            </>
-          ) : null}
+          {!readOnly && conflicted
+            ? (
+                [
+                  ["ours", "Ours", "keepOurs"],
+                  ["theirs", "Theirs", "keepTheirs"],
+                ] as const
+              ).map(([side, label, action]) => (
+                <button
+                  key={action}
+                  className="source-change__resolve"
+                  type="button"
+                  aria-label={`Keep ${side} for ${inRoot}`}
+                  title={`Keep ${side}`}
+                  disabled={controlsDisabled}
+                  onClick={() =>
+                    void mutateRepositoryFile(change.resource, action)
+                  }
+                >
+                  {label}
+                </button>
+              ))
+            : null}
           <span className="source-change__row-actions">
             <button
               className="source-change__action"
@@ -183,7 +169,7 @@ export const SourceChangeRow = memo(function SourceChangeRow({
               <button
                 className="source-change__action"
                 type="button"
-                aria-label={`Discard unstaged changes to ${path} in ${rootName}`}
+                aria-label={`Discard unstaged changes to ${inRoot}`}
                 title="Discard unstaged changes"
                 ref={discardTriggerRef}
                 disabled={controlsDisabled}
@@ -192,39 +178,32 @@ export const SourceChangeRow = memo(function SourceChangeRow({
                 <RotateCcw size={14} aria-hidden="true" />
               </button>
             ) : null}
-            {canStage ? (
+            {canToggleStage ? (
               <button
                 className="source-change__action"
                 type="button"
-                aria-label={`Stage ${path} in ${rootName}`}
-                title="Stage file"
+                aria-label={`${stagedGroup ? "Unstage" : "Stage"} ${inRoot}`}
+                title={`${stagedGroup ? "Unstage" : "Stage"} file`}
                 disabled={controlsDisabled}
                 onClick={() =>
-                  void mutateRepositoryFile(change.resource, "stage")
+                  void mutateRepositoryFile(
+                    change.resource,
+                    stagedGroup ? "unstage" : "stage",
+                  )
                 }
               >
-                <Plus size={14} aria-hidden="true" />
-              </button>
-            ) : null}
-            {canUnstage && stagedGroup ? (
-              <button
-                className="source-change__action"
-                type="button"
-                aria-label={`Unstage ${path} in ${rootName}`}
-                title="Unstage file"
-                disabled={controlsDisabled}
-                onClick={() =>
-                  void mutateRepositoryFile(change.resource, "unstage")
-                }
-              >
-                <Minus size={14} aria-hidden="true" />
+                {stagedGroup ? (
+                  <Minus size={14} aria-hidden="true" />
+                ) : (
+                  <Plus size={14} aria-hidden="true" />
+                )}
               </button>
             ) : null}
           </span>
         </span>
       )}
       <span
-        className={`source-change__status source-change__status--${stagedGroup ? change.indexStatus : change.worktreeStatus}${conflicted ? " source-change__status--conflict" : ""}`}
+        className={`source-change__status source-change__status--${status}${conflicted ? " source-change__status--conflict" : ""}`}
       >
         {sourceChangeStatusChip(displayChange)}
       </span>

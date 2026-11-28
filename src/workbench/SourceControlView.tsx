@@ -2,7 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { RefreshCw } from "../ui/leanIcons";
 
 import { useWorkbenchStore } from "../app/store";
-import { isRootRepository, repositoryKey } from "../domain/repositoryInventory";
+import {
+  isRootRepository,
+  repositoryKey,
+  rootRepositoryStatus,
+} from "../domain/repositoryInventory";
 import { SourceChangeGroups } from "./SourceChangeGroups";
 import { SourceRepositoryControl } from "./SourceRepositoryControl";
 import { SourceRepositoryList } from "./SourceRepositoryList";
@@ -10,31 +14,20 @@ import type { RepositoryRef } from "../domain/workbench";
 import { SearchablePicker } from "../ui/SearchablePicker";
 import {
   mutateSourceGroup,
+  refreshSourceControl,
   type SourceGroupAction,
 } from "../features/git/sourceControlActions";
 import { Notice } from "../ui/Notice";
 import { ResourceStateNotice } from "../ui/ResourceStateNotice";
 import { RepositoryMutationNotice } from "./RepositoryMutationNotice";
 
-function disambiguatedRootLabel(
-  rootName: string,
-  ordinal: number,
-  rootNameCounts: ReadonlyMap<string, number>,
-): string {
-  return (rootNameCounts.get(rootName) ?? 0) > 1
-    ? `${rootName} (root ${ordinal + 1})`
-    : rootName;
-}
-
 export function SourceControlView() {
-  const project = useWorkbenchStore((state) => state.project);
-  const projectGeneration = useWorkbenchStore(
-    (state) => state.projectGeneration,
+  const projectRoots = useWorkbenchStore((state) => state.project?.roots);
+  const inventoryScope = useWorkbenchStore(
+    (state) =>
+      `${state.project?.id}\0${state.projectGeneration}\0${state.nativeTransitionEpoch}\0${state.projectTransitioning}`,
   );
-  const nativeTransitionEpoch = useWorkbenchStore(
-    (state) => state.nativeTransitionEpoch,
-  );
-  const repositories = useWorkbenchStore((state) => state.repositories);
+  const rootStatuses = useWorkbenchStore((state) => state.repositories.roots);
   const repositoryRefs = useWorkbenchStore((state) => state.repositoryRefs);
   const repositorySummaries = useWorkbenchStore(
     (state) => state.repositorySummaries,
@@ -51,120 +44,120 @@ export function SourceControlView() {
   const inventoryPhase = useWorkbenchStore(
     (state) => state.repositoryInventoryPhase,
   );
-  const inventoryError = useWorkbenchStore(
-    (state) => state.repositoryInventoryError,
+  const statusLoading = useWorkbenchStore(
+    (state) => state.repositoryStatusPhase === "loading",
   );
-  const statusPhase = useWorkbenchStore((state) => state.repositoryStatusPhase);
-  const statusError = useWorkbenchStore((state) => state.repositoryStatusError);
+  const statusError = useWorkbenchStore(
+    (state) => state.repositoryInventoryError || state.repositoryStatusError,
+  );
   const selected = useWorkbenchStore((state) => state.selectedResource);
-  const refreshing = useWorkbenchStore((state) => state.repositoryRefreshing);
-  const mutation = useWorkbenchStore((state) => state.repositoryMutation);
+  const storeBusy = useWorkbenchStore(
+    (state) =>
+      state.repositoryRefreshing ||
+      state.projectTransitioning ||
+      !!state.repositoryMutation ||
+      !!state.repositoryCommit ||
+      !!state.repositoryCheckout ||
+      !!state.repositoryRemote,
+  );
   const mutationError = useWorkbenchStore(
     (state) => state.repositoryMutationError,
   );
-  const commit = useWorkbenchStore((state) => state.repositoryCommit);
-  const checkout = useWorkbenchStore((state) => state.repositoryCheckout);
   const checkoutError = useWorkbenchStore(
     (state) => state.repositoryCheckoutError,
   );
-  const remote = useWorkbenchStore((state) => state.repositoryRemote);
   const remoteError = useWorkbenchStore((state) => state.repositoryRemoteError);
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
-  const refresh = useWorkbenchStore((state) => state.refreshRepository);
-  const loadRepositoryInventory = useWorkbenchStore(
-    (state) => state.loadRepositoryInventory,
-  );
-  const selectRepository = useWorkbenchStore((state) => state.selectRepository);
   const mutateRepositoryFile = useWorkbenchStore(
     (state) => state.mutateRepositoryFile,
   );
   const openDiff = useWorkbenchStore((state) => state.openDiff);
   const [batchPending, setBatchPending] = useState(false);
-  const controlsDisabled =
-    batchPending ||
-    refreshing ||
-    transitioning ||
-    mutation !== null ||
-    commit !== null ||
-    checkout !== null ||
-    remote !== null;
+  const controlsDisabled = batchPending || storeBusy;
+  const nestedSelected =
+    selectedRepository !== null && !isRootRepository(selectedRepository);
+  const selectedKey = selectedRepository
+    ? repositoryKey(selectedRepository)
+    : null;
   const selectedRootStatus =
-    selectedRepository && isRootRepository(selectedRepository)
-      ? (repositories.roots.find(
-          (repository) => repository.rootId === selectedRepository.rootId,
-        ) ?? null)
-      : selectedRepositoryStatus;
+    selectedRepository === null
+      ? null
+      : nestedSelected
+        ? selectedRepositoryStatus
+        : rootRepositoryStatus(selectedRepository, rootStatuses);
   const selectedRepositories =
     selectedRepository === null
-      ? repositories.roots
+      ? rootStatuses
       : selectedRootStatus
         ? [selectedRootStatus]
         : [];
 
   useEffect(() => {
-    void loadRepositoryInventory();
-  }, [
-    loadRepositoryInventory,
-    nativeTransitionEpoch,
-    project?.id,
-    projectGeneration,
-    transitioning,
-  ]);
-  const projectRoots = useMemo(
-    () => new Map(project?.roots.map((root) => [root.id, root]) ?? []),
-    [project?.roots],
-  );
-  const rootNameCounts = useMemo(() => {
+    if (inventoryScope) {
+      void useWorkbenchStore.getState().loadRepositoryInventory();
+    }
+  }, [inventoryScope]);
+  const rootInfo = useMemo(() => {
+    const roots = projectRoots ?? [];
     const counts = new Map<string, number>();
-    for (const root of project?.roots ?? []) {
+    for (const root of roots) {
       counts.set(root.name, (counts.get(root.name) ?? 0) + 1);
     }
-    return counts;
-  }, [project?.roots]);
+    return new Map(
+      roots.map((root) => [
+        root.id,
+        {
+          root,
+          label:
+            (counts.get(root.name) ?? 0) > 1
+              ? `${root.name} (root ${root.ordinal + 1})`
+              : root.name,
+        },
+      ]),
+    );
+  }, [projectRoots]);
   const repositoryOptions = useMemo(
     () =>
       repositoryRefs.map((ref) => {
-        const projectRoot = projectRoots.get(ref.rootId);
-        const rootName = projectRoot?.name ?? "Root";
-        const rootLabel = disambiguatedRootLabel(
-          rootName,
-          projectRoot?.ordinal ?? 0,
-          rootNameCounts,
-        );
+        const info = rootInfo.get(ref.rootId);
         return {
           disabledReason:
-            projectRoot?.availability === "unavailable"
-              ? (projectRoot.message ?? "Repository root is unavailable.")
+            info?.root.availability === "unavailable"
+              ? (info.root.message ?? "Repository root is unavailable.")
               : undefined,
           id: repositoryKey(ref),
-          label: `${rootLabel} — ${ref.relativePath || "Repository root"}`,
+          label: `${info?.label ?? "Root"} — ${ref.relativePath || "Repository root"}`,
         };
       }),
-    [projectRoots, repositoryRefs, rootNameCounts],
+    [repositoryRefs, rootInfo],
+  );
+  const pickerDisabled = controlsDisabled || inventoryPhase === "loading";
+  const pickRepository = useCallback(
+    (ref: RepositoryRef) => {
+      if (!pickerDisabled) {
+        void useWorkbenchStore.getState().selectRepository(ref);
+      }
+    },
+    [pickerDisabled],
   );
   const chooseRepository = useCallback(
     (key: string) => {
-      if (controlsDisabled || inventoryPhase === "loading") return;
       const next = repositoryRefs.find((ref) => repositoryKey(ref) === key);
-      if (next) void selectRepository(next);
+      if (next) pickRepository(next);
     },
-    [controlsDisabled, inventoryPhase, repositoryRefs, selectRepository],
-  );
-  const pickRepository = useCallback(
-    (ref: RepositoryRef) => chooseRepository(repositoryKey(ref)),
-    [chooseRepository],
+    [pickRepository, repositoryRefs],
   );
   const listsFolderRepositories = repositorySummaries.length > 0;
   useEffect(() => {
     // Nested repositories have no change notifications; a folder of
     // repositories re-reads its list when the window regains focus.
     if (!listsFolderRepositories) return;
-    const onFocus = () => void loadRepositoryInventory({ background: true });
+    const onFocus = () =>
+      void useWorkbenchStore
+        .getState()
+        .loadRepositoryInventory({ background: true });
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [listsFolderRepositories, loadRepositoryInventory]);
+  }, [listsFolderRepositories]);
 
   return (
     <>
@@ -175,23 +168,20 @@ export function SourceControlView() {
             type="button"
             aria-label="Refresh Source Control"
             disabled={controlsDisabled}
-            onClick={() => {
-              void refresh();
-              void loadRepositoryInventory();
-            }}
+            onClick={refreshSourceControl}
           >
             <RefreshCw size={14} aria-hidden="true" />
           </button>
         ) : null}
       </div>
       <div className="source-control-list">
-        {repositorySummaries.length > 0 ? (
+        {listsFolderRepositories ? (
           <SourceRepositoryList
             refs={repositoryRefs}
             summaries={repositorySummaries}
             selected={selectedRepository}
             truncated={discoveryTruncated}
-            disabled={controlsDisabled || inventoryPhase === "loading"}
+            disabled={pickerDisabled}
             onSelect={pickRepository}
           />
         ) : repositoryRefs.length > 1 ? (
@@ -199,22 +189,20 @@ export function SourceControlView() {
             <SearchablePicker
               ariaLabel="Select repository"
               candidates={repositoryOptions}
-              disabled={controlsDisabled || inventoryPhase === "loading"}
+              disabled={pickerDisabled}
               onSelect={chooseRepository}
-              selectedId={
-                selectedRepository ? repositoryKey(selectedRepository) : null
-              }
+              selectedId={selectedKey}
             />
           </div>
         ) : null}
-        {inventoryError || statusError ? (
+        {statusError ? (
           <Notice
-            identity={`repository-status:${selectedRepository ? repositoryKey(selectedRepository) : "all"}`}
+            identity={`repository-status:${selectedKey ?? "all"}`}
             severity="blocking"
             message="Repository status is unavailable."
-            details={inventoryError ?? statusError}
+            details={statusError}
           />
-        ) : inventoryPhase === "loading" || statusPhase === "loading" ? (
+        ) : inventoryPhase === "loading" || statusLoading ? (
           <ResourceStateNotice
             state="loading"
             title="Loading repository status"
@@ -225,7 +213,7 @@ export function SourceControlView() {
           !selectedRepositories.some((root) => root.state === "repository") ? (
           <ResourceStateNotice state="idle" title="No repositories found" />
         ) : null}
-        {selectedRepository && !isRootRepository(selectedRepository) ? (
+        {nestedSelected ? (
           <p className="sidebar__notice">
             Nested repository status is read-only in this beta.
           </p>
@@ -235,16 +223,10 @@ export function SourceControlView() {
           <RepositoryMutationNotice error={mutationError} />
         ) : null}
         {selectedRepositories.map((repository) => {
-          const projectRoot = projectRoots.get(repository.rootId);
-          const rootName = projectRoot?.name ?? "Root";
-          const rootLabel = disambiguatedRootLabel(
-            rootName,
-            projectRoot?.ordinal ?? 0,
-            rootNameCounts,
-          );
+          const rootLabel = rootInfo.get(repository.rootId)?.label ?? "Root";
           const writable =
-            repository.state === "repository" &&
-            (!selectedRepository || isRootRepository(selectedRepository));
+            repository.state === "repository" && !nestedSelected;
+          const unavailable = repository.state === "unavailable";
           const runGroupAction = async (action: SourceGroupAction) => {
             if (controlsDisabled) return;
             setBatchPending(true);
@@ -266,26 +248,17 @@ export function SourceControlView() {
                 }
                 onGroupAction={runGroupAction}
               />
-              {checkoutError?.rootId === repository.rootId ? (
-                <p className="sidebar__error" role="alert">
-                  {checkoutError.message}
-                </p>
-              ) : null}
-              {remoteError?.rootId === repository.rootId ? (
-                <p className="sidebar__error" role="alert">
-                  {remoteError.message}
-                </p>
-              ) : null}
+              {[checkoutError, remoteError].map((error, index) =>
+                error?.rootId === repository.rootId ? (
+                  <p key={index} className="sidebar__error" role="alert">
+                    {error.message}
+                  </p>
+                ) : null,
+              )}
               {repository.message ? (
                 <p
-                  className={
-                    repository.state === "unavailable"
-                      ? "sidebar__error"
-                      : "sidebar__notice"
-                  }
-                  role={
-                    repository.state === "unavailable" ? "alert" : undefined
-                  }
+                  className={unavailable ? "sidebar__error" : "sidebar__notice"}
+                  role={unavailable ? "alert" : undefined}
                 >
                   {repository.message}
                 </p>

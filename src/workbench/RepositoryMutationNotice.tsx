@@ -2,28 +2,25 @@ import type { RepositoryMutationError } from "../app/repositoryMutationSlice";
 import { resourceKey } from "../domain/resourceIdentity";
 import { Notice } from "../ui/Notice";
 
-function mutationSentence(error: RepositoryMutationError): string {
-  const path = error.resource.relativePath;
-  if (error.kind === "containment") {
-    return `Source Control containment blocked ${error.action} for ${path}.`;
-  }
-  if (error.kind === "effectUnknown") {
-    return `Source Control could not confirm ${error.action} for ${path}.`;
-  }
-  return `Source Control could not ${error.action} ${path}.`;
-}
-
 /** One explanation of a failed Git file action, above the repository list. */
 export function RepositoryMutationNotice({
   error,
 }: {
   error: RepositoryMutationError;
 }) {
+  const path = error.resource.relativePath;
+  const { action, kind } = error;
+  const detail =
+    kind === "containment"
+      ? `containment blocked ${action} for ${path}`
+      : kind === "effectUnknown"
+        ? `could not confirm ${action} for ${path}`
+        : `could not ${action} ${path}`;
   return (
     <Notice
-      identity={`repository-mutation:${resourceKey(error.resource)}:${error.action}`}
+      identity={`repository-mutation:${resourceKey(error.resource)}:${action}`}
       severity="blocking"
-      message={mutationSentence(error)}
+      message={`Source Control ${detail}.`}
       details={error.message}
     />
   );
