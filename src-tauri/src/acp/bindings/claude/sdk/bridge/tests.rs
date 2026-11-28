@@ -12,9 +12,10 @@ use crate::acp::{
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{
-        CapabilitySnapshotV1, NormalizedPlanState, ToolCategory, session_event::SessionScopedEvent,
+        CapabilitySnapshotV1, NormalizedPlanState, PermissionOptionKind, ToolCategory,
+        session_event::SessionScopedEvent,
     },
-    permissions::{PermissionDecision, PermissionOptionKind},
+    permissions::PermissionDecision,
 };
 
 pub(super) const SESSION: &str = "0b7d6c8e-3c1a-4f7e-9a51-2f6d8c1e4b90";

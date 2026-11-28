@@ -79,9 +79,13 @@ impl ClaudeSdkRuntime {
                 .filter(|record| record.state == DenialState::Pending)
                 .map(|record| record.tool_id.clone())
                 .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
-            let identity = self
-                .turn_ids()
-                .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
+            let identity = super::turn_ids_of(
+                &self.binding,
+                self.epoch,
+                &self.session_id,
+                self.active.as_ref(),
+            )
+            .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
             let events = self
                 .translator
                 .settle_tool_permission(
@@ -121,9 +125,13 @@ impl ClaudeSdkRuntime {
             .map(|record| (record.state, record.tool_id.clone()))
             .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
         if state == DenialState::Pending {
-            let identity = self
-                .turn_ids()
-                .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
+            let identity = super::turn_ids_of(
+                &self.binding,
+                self.epoch,
+                &self.session_id,
+                self.active.as_ref(),
+            )
+            .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
             let events = self
                 .translator
                 .settle_tool_permission(

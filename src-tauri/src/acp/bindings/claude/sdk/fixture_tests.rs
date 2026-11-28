@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{
     bridge::{BridgeCommand, BridgeEvent, SdkBridge, TurnOutcome},

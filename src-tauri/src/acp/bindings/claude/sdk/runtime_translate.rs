@@ -5,10 +5,13 @@ use std::collections::BTreeMap;
 
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
-    intent::{ExternalId, NormalizedPayload, NormalizedPlanEntry, ToolCategory, ToolExecution},
+    intent::{
+        ExternalId, NormalizedPayload, NormalizedPlanEntry, SafeResourceLocation, ToolCategory,
+        ToolExecution,
+    },
     lifecycle::{ItemLifecycle, ToolState},
 };
-use sage_core::limits::LIMITS;
+use sage_core::limits::{COMMAND_RESOURCE_LIMIT, LIMITS};
 
 use crate::acp::bindings::adapter::{AdapterEvent, AdapterIdentity, AdapterRuntimeError};
 use crate::acp::redaction::text::ReplyStream;

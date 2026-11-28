@@ -167,13 +167,13 @@ fn auth_failures_and_auth_status_map_to_sign_in_required_and_idle_warning() {
             &frame(json!({"type":"result","subtype":"success","is_error":true,"usage":{}})),
             &Mapper,
         );
-        assert!(
-            matches!(err, Err(AdapterRuntimeError::SignInRequired)),
-            "{err:?}"
-        );
+        assert!(matches!(err, Err(AdapterRuntimeError::SignInRequired)));
         let detail = runtime.refusal_detail().expect("refusal detail");
         assert!(
-            detail.message().as_str().contains(expected_msg),
+            detail
+                .message()
+                .expect("detail message")
+                .contains(expected_msg),
             "{:?}",
             detail.message()
         );
@@ -185,16 +185,13 @@ fn auth_failures_and_auth_status_map_to_sign_in_required_and_idle_warning() {
         &frame(json!({"type":"auth_status","isAuthenticating":false,"error":"SSO token expired"})),
         &Mapper,
     );
-    assert!(
-        matches!(err, Err(AdapterRuntimeError::SignInRequired)),
-        "{err:?}"
-    );
+    assert!(matches!(err, Err(AdapterRuntimeError::SignInRequired)));
     assert!(
         runtime
             .refusal_detail()
             .expect("detail")
             .message()
-            .as_str()
+            .expect("detail message")
             .contains("SSO token expired")
     );
 
@@ -217,7 +214,7 @@ fn auth_failures_and_auth_status_map_to_sign_in_required_and_idle_warning() {
     );
 
     // Pending NewSession + auth_status triggers SignInRequired.
-    let mut opening = runtime();
+    let mut opening = super::runtime();
     let initialize = send(&mut opening, AdapterCommand::Initialize);
     reply(
         &mut opening,
@@ -235,10 +232,7 @@ fn auth_failures_and_auth_status_map_to_sign_in_required_and_idle_warning() {
         &frame(json!({"type":"auth_status","isAuthenticating":false,"error":"Org disabled OAuth"})),
         &Mapper,
     );
-    assert!(
-        matches!(err, Err(AdapterRuntimeError::SignInRequired)),
-        "{err:?}"
-    );
+    assert!(matches!(err, Err(AdapterRuntimeError::SignInRequired)));
 }
 
 #[test]

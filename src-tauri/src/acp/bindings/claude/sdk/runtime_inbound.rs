@@ -141,7 +141,12 @@ impl ClaudeSdkRuntime {
         }
         if !inbound.children.is_empty() {
             let mut out = Vec::new();
-            let ids = self.turn_ids()?;
+            let ids = super::turn_ids_of(
+                &self.binding,
+                self.epoch,
+                &self.session_id,
+                self.active.as_ref(),
+            )?;
             for child in inbound.children {
                 self.translator
                     .translate_child_event(child, &ids, resources, &mut out)?;
@@ -269,7 +274,12 @@ impl ClaudeSdkRuntime {
                 }
                 let mut out = Vec::new();
                 let refusal = {
-                    let ids = self.turn_ids()?;
+                    let ids = super::turn_ids_of(
+                        &self.binding,
+                        self.epoch,
+                        &self.session_id,
+                        self.active.as_ref(),
+                    )?;
                     self.translator
                         .translate_turn_end(outcome, &ids, resources, &mut out)?
                 };
@@ -291,7 +301,12 @@ impl ClaudeSdkRuntime {
             }
             turn_event => {
                 let mut out = Vec::new();
-                let ids = self.turn_ids()?;
+                let ids = super::turn_ids_of(
+                    &self.binding,
+                    self.epoch,
+                    &self.session_id,
+                    self.active.as_ref(),
+                )?;
                 match turn_event {
                     BridgeEvent::Text {
                         item_id,

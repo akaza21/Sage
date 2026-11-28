@@ -101,7 +101,7 @@ mod tests {
 
     fn limit(frame: Value) -> (SessionNoticeLevel, String, Option<UsageLimitNotice>) {
         let mut bridge = initialized();
-        let inbound = bridge.inbound(frame).unwrap();
+        let inbound = bridge.inbound(&frame).unwrap();
         let [SessionScopedEvent::Notice(notice)] = &inbound.session[..] else {
             panic!("one notice: {:?}", inbound.session)
         };
@@ -151,7 +151,7 @@ mod tests {
 
         let mut bridge = initialized();
         let quiet = bridge
-            .inbound(json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}))
+            .inbound(&json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}))
             .unwrap();
         assert!(quiet.session.is_empty());
     }

@@ -32,6 +32,7 @@ fn plans(inbound: &Inbound) -> Vec<Vec<(&str, &str)>> {
                             NormalizedPlanState::Pending => "pending",
                             NormalizedPlanState::InProgress => "in_progress",
                             NormalizedPlanState::Completed => "completed",
+                            NormalizedPlanState::Failed | NormalizedPlanState::Skipped => "other",
                         };
                         (entry.label.as_str(), status)
                     })

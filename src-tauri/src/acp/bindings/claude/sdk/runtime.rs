@@ -167,18 +167,32 @@ impl ClaudeSdkRuntime {
     }
 
     pub(super) fn turn_ids(&self) -> Result<TurnIds<'_>, AdapterRuntimeError> {
-        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
-        Ok(TurnIds {
-            binding_digest: self.binding.binding_digest(),
-            runtime_epoch: self.epoch,
-            session_id: &self.session_id,
-            external_session_id: &active.external_id,
-            turn: active
-                .turn
-                .as_ref()
-                .map(|turn| (&turn.external_turn_id, &turn.client_message_id)),
-        })
+        turn_ids_of(
+            &self.binding,
+            self.epoch,
+            &self.session_id,
+            self.active.as_ref(),
+        )
     }
+}
+
+pub(super) fn turn_ids_of<'a>(
+    binding: &AdmittedClaudeSdkBinding,
+    epoch: RuntimeEpoch,
+    session_id: &'a SageAgentSessionId,
+    active: Option<&'a ActiveSdkSession>,
+) -> Result<TurnIds<'a>, AdapterRuntimeError> {
+    let active = active.ok_or(AdapterRuntimeError::Frame)?;
+    Ok(TurnIds {
+        binding_digest: binding.binding_digest(),
+        runtime_epoch: epoch,
+        session_id,
+        external_session_id: &active.external_id,
+        turn: active
+            .turn
+            .as_ref()
+            .map(|turn| (&turn.external_turn_id, &turn.client_message_id)),
+    })
 }
 
 /// Deliveries the pump settles before more egress; beyond this, undelivered

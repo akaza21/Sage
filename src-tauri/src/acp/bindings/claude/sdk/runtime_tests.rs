@@ -62,6 +62,7 @@ fn runtime_at(native_root: &str) -> ClaudeSdkRuntime {
         translator: SdkTranslator::default(),
         capabilities: None,
         active: None,
+        next_turn_seq: 0,
         denials: BTreeMap::new(),
         next_denial_sequence: 0,
         next_egress_id: 0,
