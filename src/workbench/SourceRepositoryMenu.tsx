@@ -7,7 +7,6 @@ import {
   visibleRemotes,
 } from "../features/git/remotes";
 import {
-  sourceActionChanges,
   sourceActionCandidates,
   type SourceGroupAction,
 } from "../features/git/sourceControlActions";
@@ -39,9 +38,26 @@ export function SourceRepositoryMenu({
   const [open, setOpen] = useState(false);
   const [discard, setDiscard] = useState(false);
   const [commits, setCommits] = useState(false);
-  const fetch = useWorkbenchStore((state) => state.fetchRemote);
-  const push = useWorkbenchStore((state) => state.pushRemote);
-  const pull = useWorkbenchStore((state) => state.pullRepository);
+  const locked = controlsDisabled || !writable;
+  const item = (
+    label: string,
+    onClick: () => void,
+    disabled?: boolean,
+    close = true,
+  ) => (
+    <button
+      className="menu-item"
+      role="menuitem"
+      type="button"
+      disabled={disabled}
+      onClick={() => {
+        if (close) setOpen(false);
+        onClick();
+      }}
+    >
+      {label}
+    </button>
+  );
   return (
     <>
       <button
@@ -89,80 +105,44 @@ export function SourceRepositoryMenu({
                   />
                 </Suspense>
               ) : null}
-              <button
-                className="menu-item"
-                role="menuitem"
-                type="button"
-                disabled={controlsDisabled || !writable || !repository.upstream}
-                onClick={() => {
-                  setOpen(false);
-                  void pull(repository.rootId);
-                }}
-              >
-                Pull
-              </button>
+              {item(
+                "Pull",
+                () =>
+                  void useWorkbenchStore
+                    .getState()
+                    .pullRepository(repository.rootId),
+                locked || !repository.upstream,
+              )}
               {visibleRemotes(repository.remotes).map((remote) => (
                 <div key={remote}>
-                  <button
-                    className="menu-item"
-                    role="menuitem"
-                    type="button"
-                    disabled={
-                      controlsDisabled ||
-                      !writable ||
-                      !canFetchRemote(repository, remote)
-                    }
-                    onClick={() => {
-                      setOpen(false);
-                      void fetch(repository.rootId, remote);
-                    }}
-                  >
-                    Fetch {remote}
-                  </button>
-                  <button
-                    className="menu-item"
-                    role="menuitem"
-                    type="button"
-                    disabled={
-                      controlsDisabled ||
-                      !writable ||
-                      !canPushRemote(repository, remote)
-                    }
-                    onClick={() => {
-                      setOpen(false);
-                      void push(repository.rootId, remote);
-                    }}
-                  >
-                    Push {remote}
-                  </button>
+                  {item(
+                    `Fetch ${remote}`,
+                    () =>
+                      void useWorkbenchStore
+                        .getState()
+                        .fetchRemote(repository.rootId, remote),
+                    locked || !canFetchRemote(repository, remote),
+                  )}
+                  {item(
+                    `Push ${remote}`,
+                    () =>
+                      void useWorkbenchStore
+                        .getState()
+                        .pushRemote(repository.rootId, remote),
+                    locked || !canPushRemote(repository, remote),
+                  )}
                 </div>
               ))}
-              {sourceActionCandidates(repository.changes, "discard").length >
-              0 ? (
-                <button
-                  className="menu-item"
-                  role="menuitem"
-                  type="button"
-                  disabled={
+              {sourceActionCandidates(repository.changes, "discard").length > 0
+                ? item(
+                    "Discard All Changes…",
+                    () => setDiscard(true),
                     !writable ||
-                    sourceActionChanges(repository, "discard").length === 0
-                  }
-                  onClick={() => {
-                    setOpen(false);
-                    setDiscard(true);
-                  }}
-                >
-                  Discard All Changes…
-                </button>
-              ) : null}
-              <button
-                className="menu-item"
-                role="menuitem"
-                type="button"
-                onClick={() => setCommits(true)}
-              >
-                Recent commits…
-              </button>
+                      repository.truncated ||
+                      repository.changes.length > 300,
+                  )
+                : null}
+              {item("Recent commits…", () => setCommits(true), false, false)}
             </>
           )}
         </MenuPopover>

@@ -59,20 +59,6 @@ export function SourceChangeGroups({
       ([conflicts, staged, unstaged].filter((entries) => entries.length)
         .length || 1),
   );
-  const renderChange = (change: FileChange, stagedGroup: boolean) => (
-    <SourceChangeRow
-      key={`${resourceKey(change.resource)}:${change.indexStatus}:${change.worktreeStatus}:${change.originalResource ? resourceKey(change.originalResource) : ""}`}
-      change={change}
-      stagedGroup={stagedGroup}
-      repository={repository}
-      rootName={rootName}
-      isSelected={sameResource(selected, change.resource)}
-      controlsDisabled={controlsDisabled}
-      mutateRepositoryFile={mutateRepositoryFile}
-      openDiff={openDiff}
-      openFile={openFile}
-    />
-  );
   const group = (
     label: string,
     entries: readonly FileChange[],
@@ -90,7 +76,7 @@ export function SourceChangeGroups({
               type="button"
               className="source-change__action"
               aria-label={staging ? "Stage changes" : "Unstage All Changes"}
-              title={staging ? "Stage All Changes" : "Unstage All Changes"}
+              title={`${staging ? "Stage" : "Unstage"} All Changes`}
               disabled={controlsDisabled}
               onClick={() => onGroupAction(action)}
             >
@@ -103,7 +89,20 @@ export function SourceChangeGroups({
           ) : null
         }
       >
-        {(change) => renderChange(change, action === "unstage")}
+        {(change) => (
+          <SourceChangeRow
+            key={`${resourceKey(change.resource)}:${change.indexStatus}:${change.worktreeStatus}:${change.originalResource ? resourceKey(change.originalResource) : ""}`}
+            change={change}
+            stagedGroup={action === "unstage"}
+            repository={repository}
+            rootName={rootName}
+            isSelected={sameResource(selected, change.resource)}
+            controlsDisabled={controlsDisabled}
+            mutateRepositoryFile={mutateRepositoryFile}
+            openDiff={openDiff}
+            openFile={openFile}
+          />
+        )}
       </SourceChangeGroup>
     ) : null;
   };
@@ -160,27 +159,31 @@ function SourceChangeGroup({
         {action}
         <span className="source-change-group__count">{entries.length}</span>
       </summary>
-      {expanded && entries.slice(offset, offset + pageSize).map(children)}
-      {expanded && lastPage > 0 && (
-        <div className="source-change__confirmation-actions">
-          <button
-            type="button"
-            className="source-change__confirmation-button"
-            disabled={currentPage === 0}
-            onClick={() => setPage(currentPage - 1)}
-          >
-            Previous
-          </button>
-          <button
-            type="button"
-            className="source-change__confirmation-button"
-            disabled={currentPage === lastPage}
-            onClick={() => setPage(currentPage + 1)}
-          >
-            Show more
-          </button>
-        </div>
-      )}
+      {expanded ? (
+        <>
+          {entries.slice(offset, offset + pageSize).map(children)}
+          {lastPage > 0 ? (
+            <div className="source-change__confirmation-actions">
+              {(
+                [
+                  [currentPage === 0, -1, "Previous"],
+                  [currentPage === lastPage, 1, "Show more"],
+                ] as const
+              ).map(([disabled, delta, text]) => (
+                <button
+                  key={text}
+                  type="button"
+                  className="source-change__confirmation-button"
+                  disabled={disabled}
+                  onClick={() => setPage(currentPage + delta)}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </>
+      ) : null}
     </details>
   );
 }
