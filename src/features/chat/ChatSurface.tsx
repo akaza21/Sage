@@ -333,6 +333,10 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         selectedHarnessId={selectedHarnessId}
         selectedModelId={selectedModelId}
         sessionPromptUnavailable={sessionPromptUnavailable}
+        modelChangeDuringTurn={
+          !!boundSession?.runtimeEpoch &&
+          boundSession.capabilities.modelChangeDuringTurn === true
+        }
         sessionConfig={withSessionConfigNotice(
           acpPage?.sessionConfig ??
             restoredSessionConfigView(

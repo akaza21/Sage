@@ -36,6 +36,8 @@ export interface ChatHarnessControlsProps {
   projectName: string | null;
   projectReadOnly?: boolean;
   turnBusy: boolean;
+  /** The harness takes a model or effort pick while a turn runs. */
+  modelChangeDuringTurn?: boolean;
   sessionConfig: AcpSessionConfig | null;
   modePending: boolean;
   modeError?: string | null;

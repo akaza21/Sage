@@ -75,8 +75,8 @@ describe("AnsweredQuestions", () => {
           "resolvedAllowed",
           [framework, token],
           [
-            { questionId: "framework", selectedOption: "Vitest" },
             { questionId: "token", text: "s3cret-value" },
+            { questionId: "framework", selectedOption: "Vitest" },
           ],
         )}
       />,
@@ -93,8 +93,10 @@ describe("AnsweredQuestions", () => {
     fireEvent.click(screen.getByText("2 questions"));
     expect(details.open).toBe(true);
     expect(row).toHaveTextContent("Which test framework should I use?");
-    expect(row).toHaveTextContent("Vitest");
-    expect(row).toHaveTextContent("Paste the deploy token.");
+    // Matched by questionId, not by position.
+    expect(row).toHaveTextContent(
+      "Which test framework should I use?VitestPaste the deploy token.",
+    );
     expect(row.innerHTML).not.toContain("s3cret-value");
   });
 

@@ -206,9 +206,9 @@ export type AcpItem =
         /** Questions for the user, rather than a request for approval. */
         userInput?: UserInputRequest | null;
         /**
-         * The answers the user sent, once the host keeps them durably. Absent
-         * today: a settled question then shows its questions only. Secret
-         * answers are never kept.
+         * The non-secret answers the host kept with a settled question,
+         * matched to its questions by `questionId`. Absent on older items:
+         * the summary then shows the questions only.
          */
         answers?: readonly UserInputAnswer[] | null;
       }
