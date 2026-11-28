@@ -85,7 +85,10 @@ async fn remember_with_probe(
 /// `revision` (Settings chose or reset one while the dialog was open). Returns
 /// whether it saved.
 // Called by the WebView2 download handler, which only Windows builds.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows build uses it")
+)]
 pub(crate) async fn remember_first_choice(
     store: &SettingsStore,
     revision: i64,

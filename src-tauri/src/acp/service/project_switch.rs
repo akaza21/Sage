@@ -5,29 +5,24 @@ use sage_acp_protocol::contract::SageProjectId;
 
 use super::{AcpService, shutdown::map_discovery_shutdown};
 
-/// P-02 settlement receives the original deadline, discovery receives only
-/// the remainder, and the runtime receives the same original deadline so its
-/// command executor derives the remainder itself. Projection advancement is
+/// Discovery receives the original deadline, and the runtime receives the
+/// same deadline plus the remaining budget so its command executor derives
+/// the remainder itself. Projection advancement is
 /// deliberately last: no scheduler, auth, or notifier state changes survive a
 /// failed phase.
-pub(super) fn coordinate_project_switch<Now, Settle, Discovery, Runtime, Advance>(
+pub(super) fn coordinate_project_switch<Now, Discovery, Runtime, Advance>(
     deadline: Instant,
     mut now: Now,
-    settle: Settle,
     discovery: Discovery,
     runtime: Runtime,
     advance: Advance,
 ) -> Result<(), HostError>
 where
     Now: FnMut() -> Instant,
-    Settle: FnOnce(Instant) -> bool,
     Discovery: FnOnce(Instant) -> Result<(), HostError>,
     Runtime: FnOnce(Instant, Duration) -> Result<(), HostError>,
     Advance: FnOnce(),
 {
-    if !settle(deadline) {
-        return Err(HostError::Deadline);
-    }
     if deadline.saturating_duration_since(now()).is_zero() {
         return Err(HostError::Deadline);
     }
@@ -51,13 +46,10 @@ impl AcpService {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear_chats();
         self.revoke_browser_other_projects(active_project);
-        // P-02 has no live adapter pump, but its conformance receivers are
-        // owner-bound native work and must not survive a project replacement.
         let deadline = Instant::now() + crate::acp::process::graceful_exit::close_budget();
         coordinate_project_switch(
             deadline,
             Instant::now,
-            |deadline| self.read_text_files.terminalize_all().wait_until(deadline),
             |deadline| {
                 self.codex_discovery
                     .project_switched_until(deadline)
@@ -130,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn p02_settlement_consumes_budget_then_discovery_receives_only_remaining_deadline() {
+    fn a_discovery_failure_stops_the_switch_before_the_runtime() {
         let deadline = deadline();
         let clock = ControlledMonotonicClock::new([deadline - Duration::from_millis(6)]);
         let executor = Arc::new(Mutex::new(FakeCommandExecutor::default()));
@@ -138,7 +130,6 @@ mod tests {
         let result = coordinate_project_switch(
             deadline,
             || clock.now(),
-            |_| true,
             move |received_deadline| {
                 let mut executor = discovery_executor.lock().unwrap();
                 executor.calls.push("discovery");
@@ -164,7 +155,6 @@ mod tests {
         let result = coordinate_project_switch(
             deadline,
             || clock.now(),
-            |_| true,
             move |received_deadline| {
                 let mut executor = discovery_executor.lock().unwrap();
                 executor.calls.push("discovery");
@@ -194,7 +184,6 @@ mod tests {
         let result = coordinate_project_switch(
             deadline,
             || clock.now(),
-            |_| true,
             move |received_deadline| {
                 let mut executor = discovery_executor.lock().unwrap();
                 executor.calls.push("discovery");
@@ -238,7 +227,6 @@ mod tests {
             coordinate_project_switch(
                 deadline,
                 || clock.now(),
-                |_| true,
                 move |received_deadline| {
                     let mut executor = discovery_executor.lock().unwrap();
                     executor.calls.push("discovery");

@@ -77,9 +77,15 @@ pub(crate) enum ReaderTerminal {
 
 pub(crate) enum ControlMessage {
     StdoutChunk(Vec<u8>),
-    #[allow(dead_code, reason = "only tests construct this variant so far")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only the test mailbox submits prompts here")
+    )]
     Prompt(PromptIntent),
-    #[allow(dead_code, reason = "only tests construct this variant so far")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only the test mailbox submits cancels here")
+    )]
     Cancel(CancelIntent),
     Worker(super::WorkerEnvelope),
     ReaderTerminal(ReaderTerminal),

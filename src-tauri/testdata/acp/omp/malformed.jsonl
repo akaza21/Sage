@@ -1,3 +1,0 @@
-{"jsonrpc":"2.0","method":"session/update","method":"duplicate","params":{}}
-{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"foreign","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"late"}}}}
-{"jsonrpc":"2.0","method":"unknown/request","id":9,"params":{}}

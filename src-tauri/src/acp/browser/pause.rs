@@ -1,4 +1,7 @@
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(
+    not(windows),
+    expect(dead_code, reason = "only the Windows build uses it")
+)]
 
 use std::time::{Duration, Instant};
 

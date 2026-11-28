@@ -26,7 +26,10 @@ const UNAVAILABLE_REASON: Option<&str> = Some("Device toolbar is unavailable on 
 const UNAVAILABLE_REASON: Option<&str> = None;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows build and tests use it")
+)]
 enum Agent {
     Engine,
     Apple { device: &'static str },
@@ -34,7 +37,10 @@ enum Agent {
 }
 
 #[derive(Debug, PartialEq)]
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows build and tests use it")
+)]
 pub(crate) struct DevicePreset {
     pub(crate) id: &'static str,
     pub(crate) label: &'static str,
@@ -202,7 +208,10 @@ impl DeviceHeld {
 #[derive(Default)]
 pub(crate) struct TabDevice {
     held: DeviceHeld,
-    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    #[cfg_attr(
+        not(any(windows, test)),
+        expect(dead_code, reason = "only the Windows build and tests use it")
+    )]
     requests: u64,
 }
 
@@ -259,7 +268,10 @@ impl DeviceFailure {
         }
     }
 
-    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    #[cfg_attr(
+        not(any(windows, test)),
+        expect(dead_code, reason = "only the Windows build and tests use it")
+    )]
     pub(crate) fn held(&self) -> DeviceHeld {
         self.held
     }

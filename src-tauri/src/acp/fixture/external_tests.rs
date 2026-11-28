@@ -30,13 +30,19 @@ use super::{
 };
 
 #[test]
-#[ignore = "requires the separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn turn_text_success_runs_through_supervisor_driver_and_sqlite() {
     run_external_case(ExternalCase::TurnTextSuccess);
 }
 
 #[test]
-#[ignore = "requires the separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn native_activity_commit_and_failure_hold_the_real_child_through_teardown() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         for case_id in [
