@@ -546,7 +546,8 @@ describe("SubagentSurface", () => {
     );
     expect(await screen.findByText("From an earlier session")).toBeVisible();
     expect(screen.getByText("Legacy note")).toBeVisible();
-    expect(screen.queryByText("Reviewing")).not.toBeInTheDocument();
+    // Settled reasoning folds into a closed "Thought" row.
+    expect(screen.getByText("Reviewing")).not.toBeVisible();
     expect(screen.getByRole("region", { name: "Agent plan" })).toHaveAttribute(
       "data-activity-kind",
       "plan",
