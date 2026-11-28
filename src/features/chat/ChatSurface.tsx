@@ -235,8 +235,6 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
       {!setAgentSessionChrome ? (
         <SessionHeaderPart
           part="ChatSessionHeader"
-          page={useNativeAcp ? acpPage : null}
-          messages={messages}
           workingTurnCount={workingTurnCount}
           projectTransitioning={projectTransitioning}
           busy={actionBusy || Boolean(activeAcpTurn)}
@@ -245,7 +243,6 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
           closeSession={closeSession}
           endSession={endSession}
           harnessStatus={harnessStatus}
-          onCommitted={() => queueMicrotask(() => composerRef.current?.focus())}
         />
       ) : null}
 
