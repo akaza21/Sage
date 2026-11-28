@@ -29,6 +29,7 @@ import { AcpChatProjection as Projection } from "./AcpChatProjection";
 import { page, textItem } from "./acpProjection.fixture";
 import { MAX_AGENT_EDIT_SUMMARY_FILES } from "./agentEditSummary";
 import { projectTaskResources } from "../../../workbench/taskResourceProjection";
+import { useAgentPaneViews } from "../../../workbench/agentPaneViews";
 import createdFileEvent from "./createdFileEvent.fixture.json";
 
 function AcpChatProjection(props: ComponentProps<typeof Projection>) {
@@ -1240,19 +1241,30 @@ describe("AcpChatProjection", () => {
     }
   });
 
-  it("renders mermaid fences as a copyable diagram instead of a raw fence only", async () => {
+  it("renders mermaid fences as a diagram card that opens the diagram in this Chat's side pane", async () => {
     const next = page("completed");
     const item = textItem();
     item.payload.text = "```mermaid\ngraph TD\nA --> B\n```";
     next.turns[0].items = [item];
     await renderProjection(<AcpChatProjection page={next} active />);
-    expect(
-      await screen.findByRole("img", { name: "Mermaid diagram" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Copy diagram source" }),
-    ).toBeNull();
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Open Flowchart in the side pane",
+      }),
+    );
+    expect(screen.queryByRole("img", { name: /Mermaid/ })).toBeNull();
     expect(screen.queryByText(/```mermaid/)).toBeNull();
+    const { views, selected } = useAgentPaneViews.getState();
+    expect(views).toMatchObject([
+      {
+        chatId: next.chatId,
+        kind: "diagram",
+        title: "Flowchart",
+        source: "graph TD\nA --> B",
+      },
+    ]);
+    expect(selected).toBe(views[0]!.id);
+    useAgentPaneViews.setState({ views: [], selected: null, opened: 0 });
   });
 
   it("opens an admitted harness browse URL without a click", () => {

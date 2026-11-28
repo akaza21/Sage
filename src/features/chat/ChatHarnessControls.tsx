@@ -257,7 +257,7 @@ export function ChatHarnessControls({
         <IconButton
           ref={optionsTriggerRef}
           id={optionsTriggerId}
-          className="composer__plus"
+          className="pill-button composer__plus"
           aria-label="Composer options"
           title={hasActions ? undefined : "No options for this harness"}
           aria-controls={optionsId}

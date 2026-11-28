@@ -1678,7 +1678,7 @@ describe("ChatSurface ACP resource integration", () => {
       screen.getByRole("button", {
         name: "Send now: Check the result",
       }),
-    ).toHaveAttribute("title", "Retry with the same message ID");
+    ).toHaveAttribute("data-tooltip", "Retry with the same message ID");
     const queuedId =
       useWorkbenchStore.getState().chatUiById["chat-a"].queuedPrompts![0].id;
     expect(hooks.actions.steer).toHaveBeenCalledWith(
