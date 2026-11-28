@@ -21,6 +21,7 @@ import { whenIdle } from "../ui/whenIdle";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import "./harness-browser-mode.css";
 import { registerWorkbenchSurfaces } from "./registeredSurfaces";
+import { AgentChatToolbarContext } from "./AgentChatRuntimeContext";
 import { RightSidebar } from "./RightSidebar";
 import { StatusBar } from "./StatusBar";
 import { WorkbenchNotices } from "./WorkbenchNotices";
@@ -201,14 +202,12 @@ export function Workbench() {
       onAgentArtifactWidthChange: (width: number) =>
         changeAgentSidebarWidth("artifact", width),
       onEnterEditor: enterEditor,
-      chatToolbar,
     }),
     [
       agentArtifactExpanded,
       artifactMaximized,
       agentCenterVisible,
       agentLayout,
-      chatToolbar,
       changeAgentArtifact,
       changeAgentSidebarWidth,
       enterEditor,
@@ -272,10 +271,12 @@ export function Workbench() {
           label="Agent workspace"
           load={loadAgentWorkbenchBody}
           render={(Host) => (
-            <Host
-              {...agentBodyProps}
-              visible={agentVisible && documentVisible}
-            />
+            <AgentChatToolbarContext value={chatToolbar}>
+              <Host
+                {...agentBodyProps}
+                visible={agentVisible && documentVisible}
+              />
+            </AgentChatToolbarContext>
           )}
         />
       ) : null}

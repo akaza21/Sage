@@ -34,7 +34,10 @@ import { lazyParts } from "../features/chat/lazyParts";
 import { TranscriptPart } from "../features/chat/transcriptLazy";
 import { type HarnessBrowseOwner } from "../features/preview/harnessBrowse";
 import { AgentChatCenterHeader as ChatCenterHeader } from "./AgentChatCenterHeader";
-import { AgentChatRuntimeContext } from "./AgentChatRuntimeContext";
+import {
+  AgentChatRuntimeContext,
+  AgentChatToolbarContext,
+} from "./AgentChatRuntimeContext";
 import { AgentChatPane } from "./AgentChatPane";
 import type * as SplitterChunk from "./AgentChatSplitter";
 import { canShowAgentChatSplit } from "./agentChatSplit";
@@ -60,13 +63,11 @@ export function AgentChatPanes({
   compact = false,
   navigationCollapsed = false,
   onArtifactHeaderMount,
-  toolbarNode = null,
 }: {
   visible?: boolean;
   compact?: boolean;
   navigationCollapsed?: boolean;
   onArtifactHeaderMount?: (node: HTMLDivElement | null) => void;
-  toolbarNode?: HTMLElement | null;
 }) {
   const draftOpened = useWorkbenchStore(
     (state) => state.agentCenter === "draft",
@@ -82,6 +83,7 @@ export function AgentChatPanes({
     [visible],
   );
   const runtime = useContext(AgentChatRuntimeContext);
+  const toolbarNode = useContext(AgentChatToolbarContext);
   const tabs = useWorkbenchStore((state) => state.tabs);
   const activeTabId = useWorkbenchStore((state) => state.activeTabId);
   const activateTab = useWorkbenchStore((state) => state.activateTab);
