@@ -164,13 +164,9 @@ afterEach(() => {
 describe("AgentChatPanes measured focus-only fallback", () => {
   it("keeps the project home free of header chrome when no Chat is open", () => {
     useWorkbenchStore.setState({ tabs: [], activeTabId: null });
-    const onArtifactHeaderMount = vi.fn();
-    const { container } = render(
-      <AgentChatPanes onArtifactHeaderMount={onArtifactHeaderMount} />,
-    );
+    const { container } = render(<AgentChatPanes />);
     expect(screen.getByRole("tabpanel")).toHaveClass("active-canvas");
     expect(container.querySelector(".agent-chat-center__header")).toBeNull();
-    expect(onArtifactHeaderMount).not.toHaveBeenCalled();
   });
 
   it("uses the sidebar for chat switching without a duplicate chat tab row", () => {

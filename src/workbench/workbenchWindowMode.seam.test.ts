@@ -429,7 +429,7 @@ describe("D0 workbench window mode seam", () => {
     expect(
       screen
         .getByRole("button", { name: "Show files and preview · Waiting" })
-        .closest(".agent-chat-center__header"),
+        .closest(".title-bar"),
     ).not.toBeNull();
     expect(
       screen.queryByRole("complementary", { name: "Agent artifacts" }),

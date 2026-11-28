@@ -62,12 +62,10 @@ export function AgentChatPanes({
   visible = true,
   compact = false,
   navigationCollapsed = false,
-  onArtifactHeaderMount,
 }: {
   visible?: boolean;
   compact?: boolean;
   navigationCollapsed?: boolean;
-  onArtifactHeaderMount?: (node: HTMLDivElement | null) => void;
 }) {
   const draftOpened = useWorkbenchStore(
     (state) => state.agentCenter === "draft",
@@ -289,7 +287,6 @@ export function AgentChatPanes({
       chatCount={chatIds.length}
       sessionChromeById={sessionChromeById}
       splitPercent={splitPercent}
-      onArtifactHeaderMount={onArtifactHeaderMount}
       navigationCollapsed={navigationCollapsed}
     />
   );

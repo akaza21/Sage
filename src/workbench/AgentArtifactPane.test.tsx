@@ -2488,10 +2488,7 @@ describe("Agent artifact file chips", () => {
     const toggle = screen.getByRole("button", {
       name: "Show files and preview · Ready · 1 resource",
     });
-    expect(toggle).toHaveAttribute(
-      "title",
-      "Show files and preview · Ready · 1 resource",
-    );
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(within(toggle).getByText("1")).toBeInTheDocument();
   });
 
@@ -2502,10 +2499,7 @@ describe("Agent artifact file chips", () => {
     const toggle = screen.getByRole("button", {
       name: /Show files and preview · Ready · 1 resource/,
     });
-    expect(toggle).toHaveAttribute(
-      "title",
-      "Show files and preview · Ready · 1 resource",
-    );
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle.querySelector(".agent-artifact-pane__edge-copy")).toBeNull();
     expect(toggle).not.toHaveTextContent("Ready");
     expect(within(toggle).getByText("1")).toBeInTheDocument();
@@ -2929,6 +2923,37 @@ describe("Agent pane launcher, diagram views and Ask pill", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Flowchart" }));
     fireEvent.click(screen.getByRole("button", { name: "Close Flowchart" }));
     expect(screen.queryByRole("tab", { name: "Flowchart" })).toBeNull();
+  });
+
+  it("shows the focused chat's own views beside a second chat, and its toggle hides that pane", async () => {
+    const onExpandedChange = vi.fn();
+    render(
+      <AgentArtifactPane
+        expanded
+        headerNode={mountArtifactHeader()}
+        onExpandedChange={onExpandedChange}
+      />,
+    );
+    act(() =>
+      openAgentPaneView(
+        { chatId: "chat-focused", kind: "backgroundTask", title: "npm test" },
+        "task-1",
+      ),
+    );
+    expect(await screen.findByRole("tab", { name: "npm test" })).toBeVisible();
+    // Focus moves to the side-by-side chat: its pane has none of the first
+    // chat's views and opens on the launcher.
+    act(() => pinAgentChatOwner("chat-second"));
+    expect(screen.queryByRole("tab", { name: "npm test" })).toBeNull();
+    expect(
+      await screen.findByRole("region", { name: "New tab" }),
+    ).toBeVisible();
+    act(() => pinAgentChatOwner("chat-focused"));
+    expect(await screen.findByRole("tab", { name: "npm test" })).toBeVisible();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Hide files and preview" }),
+    );
+    expect(onExpandedChange).toHaveBeenLastCalledWith(false);
   });
 
   it("shows a placeholder for a background task until its output is wired", async () => {

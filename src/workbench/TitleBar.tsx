@@ -45,6 +45,7 @@ export function TitleBar({
   agentNavigationCollapsed = false,
   onToggleAgentNavigation,
   chatSlotRef,
+  artifactSlotRef,
   notices,
   terminalControls,
 }: {
@@ -55,6 +56,8 @@ export function TitleBar({
   onToggleAgentNavigation?: () => void;
   /** Agent only: where the shown chat's header renders. */
   chatSlotRef?: (node: HTMLDivElement | null) => void;
+  /** Agent only: where the right-pane toggle renders, for any chat. */
+  artifactSlotRef?: (node: HTMLDivElement | null) => void;
   /** Agent only: what the status bar carries in Editor. */
   notices?: ReactNode;
   terminalControls?: ReactNode;
@@ -138,7 +141,8 @@ export function TitleBar({
   );
 
   // Agent: one 40 px toolbar row. The shown chat's header (title, status,
-  // more, resources and the right-pane button) is portaled into its slot.
+  // more and resources) is portaled into its slot; the right-pane toggle
+  // has its own slot so it is there for drafts too.
   return (
     <header
       is="sage-titlebar"
@@ -234,6 +238,14 @@ export function TitleBar({
           </button>
         )}
       </div>
+      {/* Kept mounted in Editor so the sleeping Agent body keeps its props. */}
+      {artifactSlotRef ? (
+        <div
+          className="agent-artifact-header-slot"
+          ref={artifactSlotRef}
+          hidden={!isAgent}
+        />
+      ) : null}
     </header>
   );
 }

@@ -3,7 +3,6 @@ import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import type { PreviewTargetRef } from "../domain/previewProjection";
 
 import { AgentChatOwnerScopeContext } from "../app/agentChatOwner";
-import { useRetainedElement } from "../ui/useRetainedElement";
 import { AgentArtifactPane } from "./AgentArtifactPane";
 import { AgentChatPanes } from "./AgentChatPanes";
 import { AgentToolsProvider } from "./AgentToolsProvider";
@@ -35,7 +34,10 @@ export default function AgentWorkbenchBodyView({
   onOpenTerminal,
   onPreviewTargetChange,
   bottomPanel,
+  artifactToggleSlot = null,
 }: {
+  /** The toolbar cell the right-pane toggle renders into. */
+  artifactToggleSlot?: HTMLElement | null;
   layout: ReturnType<typeof agentWorkbenchLayout>;
   style: CSSProperties | undefined;
   drawerOpen: boolean;
@@ -55,15 +57,18 @@ export default function AgentWorkbenchBodyView({
 }) {
   const backgroundInert =
     layout.artifactModal || (artifactExpanded && artifactMaximized);
-  const [artifactHeader, setArtifactHeader] =
-    useRetainedElement<HTMLDivElement>();
   const navigationOverlay = layout.navigationOverlay;
   const railDocked = navigationCollapsed && !navigationOverlay;
   const railRef = useNavigationFocusCarry(railDocked);
   useNavigationOverlayDismiss(navigationOverlay, onExpandNavigation);
   const draftShown = useDraftShown();
+  // Opening a draft dismisses an overlaid pane once; the toolbar toggle can
+  // still open it over the draft.
+  const draftWasShown = useRef(draftShown);
   useEffect(() => {
-    if (draftShown && layout.artifactOverlay) onArtifactExpandedChange(false);
+    const opened = draftShown && !draftWasShown.current;
+    draftWasShown.current = draftShown;
+    if (opened && layout.artifactOverlay) onArtifactExpandedChange(false);
   }, [draftShown, layout.artifactOverlay, onArtifactExpandedChange]);
   const homeFocusPending = useRef(false);
   useEffect(() => {
@@ -123,7 +128,6 @@ export default function AgentWorkbenchBodyView({
               visible={centerVisible}
               compact={layout.compact}
               navigationCollapsed={navigationCollapsed}
-              onArtifactHeaderMount={setArtifactHeader}
             />
             {bottomPanel}
           </div>
@@ -153,7 +157,7 @@ export default function AgentWorkbenchBodyView({
             focusOnExpand={layout.artifactOverlay}
             modal={layout.artifactModal}
             overlayOnExpand={layout.artifactOverlayOnExpand}
-            headerNode={artifactHeader}
+            headerNode={artifactToggleSlot}
             onExpandedChange={onArtifactExpandedChange}
             onOpenInEditor={onOpenArtifactInEditor}
           />
