@@ -865,6 +865,7 @@ fn native_chat_page_serializes_the_typescript_wire_shape() {
             child_conversation_projection: false,
             child_transcript_read: false,
             permission_reject_reason: false,
+            model_change_during_turn: false,
             collaboration_event_projection: false,
             multi_root_extension_schema_id: None,
             model_count: 1,

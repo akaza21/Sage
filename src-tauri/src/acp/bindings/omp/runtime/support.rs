@@ -73,6 +73,7 @@ pub(super) fn capabilities(runtime: &OmpRuntime) -> CapabilitySnapshotV1 {
         child_conversation_projection: false,
         child_transcript_read: false,
         permission_reject_reason: false,
+        model_change_during_turn: false,
         collaboration_event_projection: false,
         multi_root_extension_schema_id: None,
         model_count: runtime.model_count,

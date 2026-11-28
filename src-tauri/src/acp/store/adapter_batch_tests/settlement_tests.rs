@@ -118,6 +118,7 @@ fn resolution(owner: &AdapterStoreOwner, intent: &PermissionIntent) -> AdapterIn
         runtime_epoch: owner.runtime_epoch,
         request_id: intent.request_id.clone(),
         state: ServerRequestState::Cancelled,
+        kept_answers: None,
         now_millis: 10,
     })
 }

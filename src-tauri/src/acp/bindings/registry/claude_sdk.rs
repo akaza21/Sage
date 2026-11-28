@@ -94,6 +94,7 @@ fn ceiling(version: &str) -> Result<CapabilitySnapshotV1, RegistryAdmissionUnava
         child_conversation_projection: false,
         child_transcript_read: true,
         permission_reject_reason: true,
+        model_change_during_turn: true,
         collaboration_event_projection: false,
         multi_root_extension_schema_id: None,
         model_count: 0,

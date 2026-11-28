@@ -191,6 +191,9 @@ export interface AcpCapabilitySet {
   childTranscriptRead: boolean;
   /** The harness takes a written reason with a refusal; absent means not. */
   permissionRejectReason?: boolean;
+  /** The model may be picked while a turn runs; it applies from the next
+   * turn. Absent means not. */
+  modelChangeDuringTurn?: boolean;
   collaborationEventProjection: boolean;
   multiRootExtensionSchemaId: string | null;
   modelCount: number;

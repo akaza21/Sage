@@ -17,6 +17,7 @@ fn request_identity_mismatch_never_becomes_a_same_content_duplicate() {
         runtime_epoch: RuntimeEpoch::new(1).unwrap(),
         request_id: SageServerRequestId::parse("request-one").unwrap(),
         state: ServerRequestState::Asked,
+        kept_answers: None,
         now_millis: 5,
     };
     let before = request_snapshot(&connection);

@@ -118,6 +118,7 @@ fn apply_request_state_in(
         projection,
         command.now_millis,
     )?;
+    super::kept_answers::append(transaction, command, projection)?;
     publish_projection(
         transaction,
         command.project_id.as_str(),

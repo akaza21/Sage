@@ -373,6 +373,7 @@ impl super::AcpService {
                         runtime_epoch: owner.runtime_epoch,
                         request_id: request_id.clone(),
                         state: *state,
+                        kept_answers: None,
                         now_millis: now,
                     }),
                     u64::try_from(now)

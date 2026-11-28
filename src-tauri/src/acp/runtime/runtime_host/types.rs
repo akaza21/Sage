@@ -337,6 +337,8 @@ pub(crate) trait RuntimeShutdownRecovery: Send + Sync {
 
 pub(super) enum HostCommand {
     ConfigureSession(sage_acp_protocol::session_config::ConfigIntent),
+    /// A change that, while a turn runs, waits for the next turn.
+    ConfigureNextTurn(sage_acp_protocol::session_config::ConfigIntent),
     NativeRpc(crate::acp::goal::NativeRpcIntent),
     ResolvePermission {
         owner: RuntimeOwner,

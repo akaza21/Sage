@@ -311,3 +311,46 @@ fn a_refusal_reason_reaches_only_a_request_that_accepts_one() {
     assert_eq!(reasons, [None, Some("use the fixture data".to_owned())]);
     service.shutdown_blocking().unwrap();
 }
+
+#[test]
+fn an_answer_keeps_only_its_non_secret_fields_with_the_request() {
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let (service, owner) = service_with_pending_requests(Arc::clone(&commands));
+    service
+        .resolve_permission_decision(PermissionDecisionIntent {
+            project_id: owner.project_id.clone(),
+            chat_id: owner.chat_id.clone(),
+            session_id: owner.session_id.clone(),
+            turn_id: SageTurnId::parse("turn-permission").unwrap(),
+            runtime_epoch: owner.runtime_epoch,
+            request_id: SageServerRequestId::parse("request-question").unwrap(),
+            decision: PermissionDecision::Answer(
+                serde_json::from_value(serde_json::json!([
+                    {"questionId": "framework", "selectedOption": "Vitest"},
+                    {"questionId": "token", "text": "s3cret-value"}
+                ]))
+                .unwrap(),
+            ),
+        })
+        .unwrap();
+    let connection = service.database.connection();
+    let stored: Vec<String> = connection
+        .prepare("SELECT payload_json FROM session_facts")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(stored.iter().all(|fact| !fact.contains("s3cret")));
+    let kept = crate::acp::store::kept_answers_for_tests(
+        &connection,
+        "session-permission",
+        &SageServerRequestId::parse("request-question").unwrap(),
+    );
+    assert_eq!(
+        serde_json::to_value(kept).unwrap(),
+        serde_json::json!([{"questionId": "framework", "selectedOption": "Vitest"}])
+    );
+    drop(connection);
+    service.shutdown_blocking().unwrap();
+}

@@ -72,6 +72,21 @@ impl RuntimeHost {
             || std::thread::sleep(USER_COMMAND_RETRY),
         )
     }
+    /// A change that, while a turn runs, waits for the next turn (the
+    /// harness takes it between turns); outside a turn it is sent at once.
+    pub(crate) fn configure_session_next_turn(
+        &self,
+        intent: sage_acp_protocol::session_config::ConfigIntent,
+    ) -> Result<HostOutcome, HostError> {
+        yield_to_background_read(
+            || {
+                let _hold = self.hold_control()?;
+                self.outcome(HostCommand::ConfigureNextTurn(intent.clone()))
+                    .map_err(dispatched_or_deadline)
+            },
+            || std::thread::sleep(USER_COMMAND_RETRY),
+        )
+    }
     /// The same change, answered by `deadline` at the latest. Unlike
     /// `configure_session`, a deadline that passes before the change is sent
     /// is reported as `NotDispatched`.

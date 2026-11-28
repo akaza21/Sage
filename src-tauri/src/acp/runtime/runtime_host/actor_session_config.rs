@@ -8,11 +8,56 @@ use super::super::{
 use super::Actor;
 
 impl<E: RuntimeEngine> Actor<E> {
+    /// A change asked while a turn runs waits for the turn's end in one
+    /// slot, where a later pick replaces an earlier one; it is then sent
+    /// like any other. Outside a turn it is sent at once.
+    fn queue_for_next_turn(&mut self, envelope: Envelope) -> Option<Envelope> {
+        let super::super::types::HostCommand::ConfigureNextTurn(intent) = envelope.command else {
+            return Some(envelope);
+        };
+        if self.state == HostState::Running && self.matches_owner(&intent.owner) {
+            self.queued_config = Some(intent);
+            let _ = envelope
+                .reply
+                .send(Ok(HostReply::Outcome(HostOutcome::SessionConfigured)));
+            return None;
+        }
+        Some(Envelope {
+            command: super::super::types::HostCommand::ConfigureSession(intent),
+            ..envelope
+        })
+    }
+
+    /// Sends the waiting change once the turn has ended. Its asker was
+    /// answered when it was queued, so the outcome has no one to reach.
+    pub(super) fn apply_queued_config(&mut self, mailbox: &std::sync::Arc<HostMailbox>) {
+        if self.state != HostState::Idle || self.pending_config.is_some() {
+            return;
+        }
+        let Some(intent) = self.queued_config.take() else {
+            return;
+        };
+        let (reply, _answer) = std::sync::mpsc::sync_channel(1);
+        let deadline = std::time::Instant::now()
+            + std::time::Duration::from_millis(sage_core::limits::LIMITS.deadlines_ms.ordinary_rpc);
+        self.begin_configure_session(
+            Envelope {
+                command: super::super::types::HostCommand::ConfigureSession(intent),
+                reply,
+                deadline,
+            },
+            mailbox,
+        );
+    }
+
     pub(super) fn begin_configure_session(
         &mut self,
         envelope: Envelope,
         mailbox: &std::sync::Arc<HostMailbox>,
     ) {
+        let Some(envelope) = self.queue_for_next_turn(envelope) else {
+            return;
+        };
         let Envelope {
             command,
             reply,

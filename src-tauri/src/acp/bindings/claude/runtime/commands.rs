@@ -94,7 +94,7 @@ impl ClaudeRuntime {
                 request_id,
                 decision,
             } => {
-                let refusal_reason = self.refusal_reason;
+                let sdk_bridge = self.sdk_bridge;
                 let record = self
                     .denials
                     .get_mut(request_id.as_str())
@@ -143,7 +143,7 @@ impl ClaudeRuntime {
                             request_id.as_str(),
                         )
                         .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?;
-                        let reason = reason.as_ref().filter(|_| refusal_reason);
+                        let reason = reason.as_ref().filter(|_| sdk_bridge);
                         super::denial(&external, &record.wire_id, false, reason)?
                     }
                 };

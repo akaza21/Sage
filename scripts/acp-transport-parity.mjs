@@ -18,6 +18,7 @@ export const FROZEN_ACP_TRANSPORT_FIELDS = Object.freeze({
     "configCount",
     "goal",
     "loadSession",
+    "modelChangeDuringTurn",
     "modelCount",
     "multiRootExtensionSchemaId",
     "nativeBackgroundTerminals",
