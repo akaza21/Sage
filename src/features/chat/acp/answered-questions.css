@@ -39,8 +39,8 @@
 }
 
 .acp-answered-questions details[open] summary {
-  border-end-start-radius: 0;
-  border-end-end-radius: 0;
+  border-end-start-radius: var(--radius-none);
+  border-end-end-radius: var(--radius-none);
   border-block-end: 1px solid var(--color-hairline);
 }
 
