@@ -486,9 +486,7 @@ describe("AgentTaskHeader working status", () => {
 
   it("opens and dismisses the Outputs, Subagents, and Sources panel", async () => {
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Overview" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(
       await screen.findByRole("dialog", { name: "Overview" }),
     ).toBeInTheDocument();
@@ -502,9 +500,7 @@ describe("AgentTaskHeader working status", () => {
       key: "Escape",
     });
     expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
-    expect(
-      screen.getByRole("button", { name: "Overview" }),
-    ).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Overview" })).toHaveFocus();
   });
 
   function itemIdentity(id: string, ordinal: number): AcpItemIdentity {
@@ -640,9 +636,7 @@ describe("AgentTaskHeader working status", () => {
       ),
     ]);
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Overview" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(
       await screen.findByLabelText("Recent subagents working: 1"),
     ).toBeInTheDocument();
@@ -674,9 +668,7 @@ describe("AgentTaskHeader working status", () => {
       ),
     ]);
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Overview" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     const section = await screen.findByRole("region", { name: "Subagents" });
     expect(section).toHaveTextContent("1 working");
     expect(section).toHaveTextContent("1 done");
@@ -722,9 +714,7 @@ describe("AgentTaskHeader working status", () => {
       },
     ]);
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Overview" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(
       within(screen.getByRole("region", { name: "Outputs" })).queryByText("1"),
     ).toBeNull();
@@ -790,9 +780,7 @@ describe("AgentTaskHeader working status", () => {
       });
     });
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Overview" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(
       screen.queryByRole("button", { name: "Open output old-report.md" }),
     ).toBeNull();
@@ -844,9 +832,7 @@ describe("AgentTaskHeader working status", () => {
       });
     });
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Overview" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(
       within(screen.getByRole("region", { name: "Sources" })).queryByText("1"),
     ).toBeNull();
@@ -879,9 +865,7 @@ describe("AgentTaskHeader working status", () => {
       subagentTool("tool-cancelled", 6, "cancelled"),
     ]);
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Overview" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(
       screen.getByLabelText("Recent subagents working: 1"),
     ).toBeInTheDocument();
@@ -932,9 +916,7 @@ describe("AgentTaskHeader working status", () => {
       });
     });
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Overview" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(screen.queryByRole("region", { name: "Subagents" })).toBeNull();
   });
 
@@ -951,9 +933,7 @@ describe("AgentTaskHeader working status", () => {
       collaborationItem("started-1", 2, "started", [], [], "child-1"),
     ]);
     renderHeader(null);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Overview" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(
       screen.getByLabelText("Recent subagents working: 0"),
     ).toBeInTheDocument();

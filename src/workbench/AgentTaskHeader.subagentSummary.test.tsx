@@ -388,9 +388,7 @@ it.each([
       ),
     );
     render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Overview" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     const section = await screen.findByRole("region", { name: "Subagents" });
     expect(
       within(section).getByLabelText("Recent subagents working: 2"),
@@ -749,9 +747,7 @@ it.each([
       { ...native, payload: { ...native.payload, agentKey: "private-child" } },
     ]);
     render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Overview" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     const row = await screen.findByRole("button", {
       name: "Open subagent Reviewer",
     });
@@ -886,9 +882,7 @@ it.each([
       },
     );
     render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Overview" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     const section = await screen.findByRole("region", { name: "Subagents" });
     await waitFor(() =>
       expect(

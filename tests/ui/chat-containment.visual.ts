@@ -544,9 +544,7 @@ for (const profile of profiles) {
               await expect(queue).toBeFocused();
             }
           }
-          await header
-            .getByRole("button", { name: "Overview" })
-            .click();
+          await header.getByRole("button", { name: "Overview" }).click();
           await expectOverlay(
             page.getByRole("dialog", { name: "Overview", exact: true }),
             viewport,

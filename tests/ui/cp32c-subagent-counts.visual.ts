@@ -129,9 +129,7 @@ for (const width of [1888, 720, 480]) {
   }) => {
     await page.setViewportSize({ width, height: 1048 });
     await installSubagents(page, "children");
-    const trigger = page
-      .getByRole("button", { name: "Overview" })
-      .first();
+    const trigger = page.getByRole("button", { name: "Overview" }).first();
     await expect(page.locator(".subagent-surface")).toHaveCount(0);
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
     await trigger.focus();
@@ -206,10 +204,7 @@ for (const width of [1888, 720, 480]) {
   }) => {
     await page.setViewportSize({ width, height: 1048 });
     await installSubagents(page, "tasks");
-    await page
-      .getByRole("button", { name: "Overview" })
-      .first()
-      .click();
+    await page.getByRole("button", { name: "Overview" }).first().click();
     const region = page.getByRole("region", { name: "Subagents" });
     await expect(region).toContainText("1 working");
     await expect(region).toContainText("1 done");
@@ -229,10 +224,7 @@ for (const width of [1888, 720, 480]) {
     }) => {
       await page.setViewportSize({ width, height: 1048 });
       await installSubagents(page, harness);
-      await page
-        .getByRole("button", { name: "Overview" })
-        .first()
-        .click();
+      await page.getByRole("button", { name: "Overview" }).first().click();
       await expect(
         page.getByRole("dialog", { name: "Overview" }),
       ).toBeVisible();
