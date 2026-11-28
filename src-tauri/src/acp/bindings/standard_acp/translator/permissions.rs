@@ -120,6 +120,10 @@ impl StandardAcpTranslator {
                 category,
                 summary,
                 offered_option_kinds,
+                // An adapter that offers scopes names them; a plain ACP
+                // agent's single allow-always stays unnamed.
+                always_allow_scopes: Default::default(),
+                accepts_deny_reason: false,
                 reason: None,
             },
         });

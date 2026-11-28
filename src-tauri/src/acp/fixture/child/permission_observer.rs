@@ -245,7 +245,7 @@ async fn drive_stdout(
         if resolve_first_permission && !permission_resolved {
             let request_id = fixture.record_deny_decision(11);
             if let Err(error) = driver
-                .resolve_permission(&request_id, PermissionDecision::Deny)
+                .resolve_permission(&request_id, PermissionDecision::DENY)
                 .await
             {
                 return Some(error);

@@ -19,7 +19,6 @@ export interface AgentChatCenterHeaderProps {
   chatCount: number;
   sessionChromeById: Readonly<Record<string, AgentSessionChrome>>;
   splitPercent: number;
-  onArtifactHeaderMount?: (node: HTMLDivElement | null) => void;
   navigationCollapsed?: boolean;
 }
 
@@ -32,7 +31,6 @@ export function AgentChatCenterHeader(props: AgentChatCenterHeaderProps) {
     chatCount,
     sessionChromeById,
     splitPercent,
-    onArtifactHeaderMount,
     navigationCollapsed,
   } = props;
   const split = Boolean(paneIds && paneIds.length > 1);
@@ -67,13 +65,6 @@ export function AgentChatCenterHeader(props: AgentChatCenterHeaderProps) {
       ) : null}
       {paneIds ? (
         <SideHeadersPart part="AgentSideChatHeaders" {...props} />
-      ) : null}
-      {onArtifactHeaderMount ? (
-        <div
-          key="artifact-slot"
-          className="agent-artifact-header-slot"
-          ref={onArtifactHeaderMount}
-        />
       ) : null}
     </div>
   );

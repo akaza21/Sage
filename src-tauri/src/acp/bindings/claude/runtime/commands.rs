@@ -94,6 +94,7 @@ impl ClaudeRuntime {
                 request_id,
                 decision,
             } => {
+                let refusal_reason = self.refusal_reason;
                 let record = self
                     .denials
                     .get_mut(request_id.as_str())
@@ -115,8 +116,14 @@ impl ClaudeRuntime {
                         chosen = Some(option_id);
                         selected
                     }
-                    PermissionDecision::AllowAlways => {
-                        let option_id = record.allow_always_option_id.clone().ok_or(AdapterRuntimeError::Operation)?;
+                    PermissionDecision::AllowAlways(ref scope) => {
+                        let ids = &record.allow_always_option_ids;
+                        let option_id = match scope {
+                            None => ids.first(),
+                            Some(scope) => ids.iter().find(|id| id.as_str() == scope.as_str()),
+                        }
+                        .cloned()
+                        .ok_or(AdapterRuntimeError::Operation)?;
                         let selected = permission_selected(&record.wire_id, &option_id)?;
                         record.reply = PermissionReply::AllowAlways;
                         chosen = Some(option_id);
@@ -129,14 +136,15 @@ impl ClaudeRuntime {
                         record.reply = PermissionReply::AllowOnce;
                         answered(&record.wire_id, answers)?
                     }
-                    PermissionDecision::Deny => {
+                    PermissionDecision::Deny(ref reason) => {
                         record.reply = PermissionReply::Deny;
                         let external = sage_acp_protocol::intent::ExternalId::new(
                             "permissionRequest",
                             request_id.as_str(),
                         )
                         .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?;
-                        super::denial(&external, &record.wire_id, false)?
+                        let reason = reason.as_ref().filter(|_| refusal_reason);
+                        super::denial(&external, &record.wire_id, false, reason)?
                     }
                 };
                 if let Some(option_id) = chosen {

@@ -212,7 +212,7 @@ for (const width of [1888, 720, 480]) {
         await expect(trigger).toBeFocused();
       }
       const resources = page.getByRole("button", {
-        name: "Show chat resources",
+        name: "Overview",
       });
       if (profile.subagents)
         await page.evaluate(
@@ -294,7 +294,7 @@ for (const height of [320, 400]) {
     await openPopoverScenario(page);
     await page.evaluate(() => window.popoverWorkbench.subagents("children"));
     for (const [name, role, label] of [
-      ["Show chat resources", "dialog", "Overview"],
+      ["Overview", "dialog", "Overview"],
       ["Chat actions for", "menu", "Chat tools"],
     ] as const) {
       const trigger = page

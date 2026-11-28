@@ -8,7 +8,7 @@ use super::{
 use crate::acp::bindings::claude::runtime::ChildOutcome;
 use crate::acp::bindings::claude::sdk::{
     config::{EFFORT_ID, MODE_ID, MODEL_ID, SessionSettings},
-    tools::{plan_entries, result_text, text_content, tool_fields},
+    tools::{command_exit_code, plan_entries, result_text, text_content, tool_fields},
 };
 
 /// The JSON-RPC code for a failed request; `acp_auth_error` carries the
@@ -328,17 +328,28 @@ impl SdkBridge {
             let Some(name) = self.tools.remove(id) else {
                 continue;
             };
+            // A tool the user's stop killed stays open; the turn's cancelled
+            // end settles it as cancelled, not failed.
+            if failed && self.interrupted {
+                continue;
+            }
             let mut update = json!({
                 "sessionUpdate": "tool_call_update",
                 "toolCallId": id,
                 "status": status,
                 "_meta": {"claudeCode": {"toolName": name}},
             });
-            let edits = tool_fields(&name, &Value::Null)["kind"] == "edit";
-            if (failed || !edits)
-                && let Some(text) = result_text(block.get("content"))
-            {
-                update["content"] = json!([text_content(&text)]);
+            let kind = &tool_fields(&name, &Value::Null)["kind"];
+            if let Some(text) = result_text(block.get("content")) {
+                if let Some(code) = (failed && kind == "execute")
+                    .then(|| command_exit_code(&text))
+                    .flatten()
+                {
+                    update["rawOutput"] = json!({"exitCode": code});
+                }
+                if failed || kind != "edit" {
+                    update["content"] = json!([text_content(&text)]);
+                }
             }
             inbound.acp.push(self.update(update));
         }
@@ -353,6 +364,10 @@ impl SdkBridge {
         };
         self.end_steers(inbound);
         for (tool, name, status) in self.unfinished_tools() {
+            // A stopped turn's open rows end cancelled with it.
+            if self.interrupted && status == "failed" {
+                continue;
+            }
             inbound.acp.push(self.update(json!({
                 "sessionUpdate": "tool_call_update", "toolCallId": tool, "status": status,
                 "_meta": {"claudeCode": {"toolName": name}},

@@ -4,42 +4,30 @@ import { currentLocalBranchName } from "./localBranches";
 
 export const MAX_REMOTES = 16;
 
+const INVALID_REMOTE = /^[-./]|[./]$|\.\.|[\\@\s~^:?*[]/;
+
 export function admitRemoteName(name: string): string | null {
   const trimmed = name.trim();
-  if (
-    !trimmed ||
-    trimmed.length > 255 ||
-    trimmed.startsWith("-") ||
-    trimmed.startsWith(".") ||
-    trimmed.startsWith("/") ||
-    trimmed.endsWith(".") ||
-    trimmed.endsWith("/") ||
-    trimmed.includes("..") ||
-    trimmed.includes("\\") ||
-    trimmed.includes("@") ||
-    /[\s~^:?*[]/.test(trimmed)
-  ) {
-    return null;
-  }
-  return trimmed;
+  return !trimmed || trimmed.length > 255 || INVALID_REMOTE.test(trimmed)
+    ? null
+    : trimmed;
 }
 
 export function visibleRemotes(names: readonly string[] | undefined): string[] {
   const visible: string[] = [];
   for (const name of names ?? []) {
     const admitted = admitRemoteName(name);
-    if (!admitted || visible.includes(admitted)) {
-      continue;
-    }
-    visible.push(admitted);
-    if (visible.length === MAX_REMOTES) {
+    if (
+      admitted &&
+      !visible.includes(admitted) &&
+      visible.push(admitted) === MAX_REMOTES
+    )
       break;
-    }
   }
   return visible;
 }
 
-function repositoryHistoryBusy(root: RootRepositoryStatus): boolean {
+export function repositoryHistoryBusy(root: RootRepositoryStatus): boolean {
   return (
     root.mergeInProgress === true ||
     root.rebaseInProgress === true ||

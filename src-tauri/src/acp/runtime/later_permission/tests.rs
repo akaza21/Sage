@@ -46,7 +46,7 @@ fn request_id_is_the_permission_allow_token_identity() {
 #[test]
 fn request_id_is_the_permission_deny_token_identity() {
     let request = sage_acp_protocol::contract::SageServerRequestId::parse("pi-request-1").unwrap();
-    let egress = resolve_later_permission(&request, &PermissionDecision::Deny, Some(reply()))
+    let egress = resolve_later_permission(&request, &PermissionDecision::DENY, Some(reply()))
         .unwrap()
         .unwrap();
     assert_eq!(egress.token().deny_request(), Some(("pi-request-1", false)));
@@ -55,7 +55,7 @@ fn request_id_is_the_permission_deny_token_identity() {
 #[test]
 fn missing_pending_request_is_a_typed_later_decision_miss() {
     assert!(matches!(
-        resolve_later_permission(&request(), &PermissionDecision::Deny, None),
+        resolve_later_permission(&request(), &PermissionDecision::DENY, None),
         Err(LaterPermissionError::PendingRequestMiss)
     ));
 }

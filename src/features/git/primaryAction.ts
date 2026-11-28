@@ -4,7 +4,11 @@ import {
 } from "../../domain/gitCommit";
 import { isConflictedChange } from "../../domain/gitMutation";
 import type { RootRepositoryStatus } from "../../domain/workbench";
-import { canPushRemote, visibleRemotes } from "./remotes";
+import {
+  canPushRemote,
+  repositoryHistoryBusy,
+  visibleRemotes,
+} from "./remotes";
 
 export type RepositoryPrimaryAction =
   | { kind: "commit"; label: "Commit"; reason: null }
@@ -13,21 +17,6 @@ export type RepositoryPrimaryAction =
   | { kind: "pull"; label: "Pull"; reason: null }
   | { kind: "sync"; label: "Sync Changes"; reason: string }
   | null;
-
-function upstreamRemote(upstream: string, remotes: readonly string[]) {
-  let match: string | null = null;
-  for (const remote of remotes) {
-    if (
-      upstream.startsWith(`${remote}/`) &&
-      upstream.length > remote.length + 1
-    ) {
-      // A display upstream cannot disambiguate remote and branch slashes.
-      if (match !== null) return null;
-      match = remote;
-    }
-  }
-  return match;
-}
 
 export function repositoryPrimaryAction(
   repository: RootRepositoryStatus,
@@ -42,8 +31,8 @@ export function repositoryPrimaryAction(
 export function repositoryTransportAction(
   repository: RootRepositoryStatus,
 ): RepositoryPrimaryAction {
-  if (repository.state !== "repository") return null;
   if (
+    repository.state !== "repository" ||
     exclusiveGitSequence(repository) !== null ||
     repository.changes.some(isConflictedChange)
   ) {
@@ -51,55 +40,39 @@ export function repositoryTransportAction(
   }
   const ahead = repository.ahead ?? 0;
   const behind = repository.behind ?? 0;
+  const namedBranch =
+    !!repository.branch && !repository.branch.endsWith("(detached)");
   if (behind > 0) {
-    if (ahead > 0) {
-      return {
-        kind: "sync",
-        label: "Sync Changes",
-        reason:
-          "This branch has diverged from its upstream. Sage cannot yet choose a merge or rebase safely.",
-      };
-    }
-    if (
-      !repository.upstream ||
-      !repository.branch ||
-      repository.branch.endsWith("(detached)") ||
-      repository.truncated ||
-      repository.changes.length > 0 ||
-      repository.mergeInProgress ||
-      repository.rebaseInProgress ||
-      repository.cherryPickInProgress ||
-      repository.revertInProgress
-    ) {
-      return {
-        kind: "sync",
-        label: "Sync Changes",
-        reason:
-          "Pull requires a clean, complete repository projection with a current upstream branch.",
-      };
-    }
-    return {
-      kind: "pull",
-      label: "Pull",
-      reason: null,
-    };
+    const reason =
+      ahead > 0
+        ? "This branch has diverged from its upstream. Sage cannot yet choose a merge or rebase safely."
+        : !repository.upstream ||
+            !namedBranch ||
+            repository.truncated ||
+            repository.changes.length > 0 ||
+            repositoryHistoryBusy(repository)
+          ? "Pull requires a clean, complete repository projection with a current upstream branch."
+          : null;
+    return reason
+      ? { kind: "sync", label: "Sync Changes", reason }
+      : { kind: "pull", label: "Pull", reason: null };
   }
   if (ahead > 0 && repository.upstream) {
-    const remote = upstreamRemote(
-      repository.upstream,
-      repository.remotes ?? [],
+    const upstream = repository.upstream;
+    // A display upstream cannot disambiguate remote and branch slashes.
+    const matches = (repository.remotes ?? []).filter(
+      (remote) =>
+        upstream.startsWith(`${remote}/`) &&
+        upstream.length > remote.length + 1,
     );
+    const remote = matches.length === 1 ? matches[0] : null;
     return remote &&
-      repository.upstream.slice(remote.length + 1) === repository.branch &&
+      upstream.slice(remote.length + 1) === repository.branch &&
       canPushRemote(repository, remote)
       ? { kind: "push", label: "Push", remote, reason: null }
       : null;
   }
-  if (
-    !repository.upstream &&
-    repository.branch &&
-    !repository.branch.endsWith("(detached)")
-  ) {
+  if (!repository.upstream && namedBranch) {
     const remotes = visibleRemotes(repository.remotes);
     const remote = remotes.includes("origin")
       ? "origin"

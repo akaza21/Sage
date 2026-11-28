@@ -321,7 +321,7 @@ fn a_form_elicitation_is_answered_with_the_typed_content() {
             .runtime
             .command(AdapterCommand::ResolvePermission {
                 request_id: request,
-                decision: PermissionDecision::Deny,
+                decision: PermissionDecision::DENY,
             })
             .is_err(),
         "an answered question cannot be answered again"
@@ -357,7 +357,7 @@ fn a_url_elicitation_is_accepted_without_content_and_a_deny_declines() {
         .runtime
         .command(AdapterCommand::ResolvePermission {
             request_id: request,
-            decision: PermissionDecision::Deny,
+            decision: PermissionDecision::DENY,
         })
         .expect("deny");
     assert!(reply.token().deny_request().is_some());

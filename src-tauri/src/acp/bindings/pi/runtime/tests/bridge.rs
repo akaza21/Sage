@@ -202,7 +202,7 @@ fn extension_tool_approvals_work_in_both_access_modes_and_free_the_pending_slot(
             .runtime
             .command(AdapterCommand::ResolvePermission {
                 request_id: SageServerRequestId::parse("prepare-2").unwrap(),
-                decision: PermissionDecision::Deny,
+                decision: PermissionDecision::DENY,
             })
             .unwrap();
         j.runtime.commit_mandatory_egress(deny.token()).unwrap();
@@ -307,7 +307,7 @@ fn pi_bridge_journey_denied_permission_and_cancel_clear_pending_bytes() {
         .runtime
         .command(AdapterCommand::ResolvePermission {
             request_id: SageServerRequestId::parse("prepare-1").unwrap(),
-            decision: PermissionDecision::Deny,
+            decision: PermissionDecision::DENY,
         })
         .unwrap();
     j.runtime.commit_mandatory_egress(deny.token()).unwrap();
@@ -321,6 +321,41 @@ fn pi_bridge_journey_denied_permission_and_cancel_clear_pending_bytes() {
     j.prepare("write", json!({"path":"a.txt","content":"agent"}));
     j.runtime.command(AdapterCommand::Cancel).unwrap();
     assert!(j.runtime.bridge.as_ref().unwrap().pending.is_none());
+}
+
+#[test]
+fn a_written_refusal_reason_reaches_the_bridge_after_sages_fixed_lead() {
+    let mut j = Journey::new(SessionAccessMode::WorkspaceWrite);
+    assert!(j.runtime.snapshot().permission_reject_reason);
+    let card = j.prepare("write", json!({"path":"a.txt","content":"agent"}));
+    assert!(card.events().iter().any(|event| matches!(
+        event,
+        AdapterEvent::PermissionRequest {
+            payload: sage_acp_protocol::intent::NormalizedPayload::PermissionRequest {
+                accepts_deny_reason: true,
+                ..
+            },
+            ..
+        }
+    )));
+    let deny = j
+        .runtime
+        .command(AdapterCommand::ResolvePermission {
+            request_id: SageServerRequestId::parse("prepare-1").unwrap(),
+            decision: PermissionDecision::Deny(
+                sage_acp_protocol::permissions::DenyReason::parse("approved").unwrap(),
+            ),
+        })
+        .unwrap();
+    j.runtime.commit_mandatory_egress(deny.token()).unwrap();
+    // A reason that reads "approved" still reaches Pi as a refusal.
+    assert_eq!(
+        deliver(&mut j.runtime, deny)["value"],
+        format!("{}: approved", Refusal::Denied.message())
+    );
+    assert!(!j.root.join("a.txt").exists());
+    let plain = Journey::with_bridge(SessionAccessMode::WorkspaceWrite, false);
+    assert!(!plain.runtime.snapshot().permission_reject_reason);
 }
 
 #[test]

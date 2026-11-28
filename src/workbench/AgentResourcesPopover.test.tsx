@@ -77,7 +77,7 @@ it("counts deleted display resources without offering them as file outputs", asy
       snapshot={null}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   expect(
     await screen.findByRole("button", { name: "Changes" }),
   ).toHaveTextContent("1");
@@ -140,7 +140,7 @@ it("disables retained Outputs from an earlier session with an explanation", asyn
       snapshot={null}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   const output = await screen.findByRole("button", {
     name: "Open output src/a.ts",
   });
@@ -171,7 +171,7 @@ it("lists edited files through Changes rather than pretending updates are create
       />
     </AgentToolsContext>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   expect(
     await screen.findByRole("button", { name: "Changes" }),
   ).toHaveTextContent("1");
@@ -228,11 +228,11 @@ it("selects an output instead of leaving Changes in front", async () => {
       snapshot={null}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   fireEvent.click(
     await screen.findByRole("button", { name: "Open output src/a.ts" }),
   );
-  await screen.findByRole("button", { name: "Show chat resources" });
+  await screen.findByRole("button", { name: "Overview" });
   expect(openAgentArtifact).toHaveBeenCalledWith(
     expect.objectContaining({ target: "diff" }),
   );
@@ -280,7 +280,7 @@ it("lists historical browser sources without rebinding them to the current sessi
       snapshot={null}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   expect(await screen.findByText("example.com")).toBeVisible();
   expect(
     screen.getByTitle("example.com - Recorded source; not a live browser link"),
@@ -335,7 +335,7 @@ it("lists the session's background tasks under Background tasks with a count", a
       snapshot={null}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   const processes = await screen.findByRole("region", {
     name: "Background tasks",
   });
@@ -386,7 +386,7 @@ it("offers one Stop for a running background subagent and drops it once it ends"
       snapshot={null}
     />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Show chat resources" }));
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   const processes = await screen.findByRole("region", {
     name: "Background tasks",
   });

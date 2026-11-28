@@ -126,7 +126,7 @@ fn a_declined_question_cancels_only_its_dialog_and_the_turn_goes_on() {
             &mut runtime,
             json!({"type":"extension_ui_request","id":id,"method":"input","title":"Name?"}),
         );
-        let reply = resolve(&mut runtime, id, PermissionDecision::Deny);
+        let reply = resolve(&mut runtime, id, PermissionDecision::DENY);
         runtime.commit_mandatory_egress(reply.token()).unwrap();
         assert_eq!(
             deliver(&mut runtime, reply),
@@ -219,7 +219,7 @@ fn a_timed_question_waits_for_its_deadline_and_then_releases_the_next_dialog() {
     let batch = runtime.ingest(&frame(json!({"type":"extension_ui_request","id":"next","method":"input","title":"Other?"})), &Mapper).unwrap();
     assert!(matches!(batch.events(), [AdapterEvent::Absorbed]));
     assert!(batch.egress().is_empty());
-    let reply = resolve(&mut runtime, "timed", PermissionDecision::Deny);
+    let reply = resolve(&mut runtime, "timed", PermissionDecision::DENY);
     runtime.commit_mandatory_egress(reply.token()).unwrap();
     assert_eq!(
         deliver(&mut runtime, reply),
@@ -280,7 +280,7 @@ fn question_text_is_sanitised_and_unechoable_options_cancel_the_dialog() {
         .as_str()
         .to_owned();
     assert_eq!(prefill, "Saved at /home/alice/notes.txt");
-    resolve(&mut runtime, "q-editor", PermissionDecision::Deny);
+    resolve(&mut runtime, "q-editor", PermissionDecision::DENY);
     for (id, options) in [
         ("q-bidi", json!(["safe", "evil\u{202e}txt"])),
         ("q-repeat", json!(["same", "same"])),

@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
 
 use super::*;
+#[path = "runtime_cancel_tests.rs"]
+mod cancel;
 #[path = "runtime_elicitation_tests.rs"]
 mod elicitation;
 #[path = "runtime_plan_tests.rs"]
@@ -545,7 +547,7 @@ fn always_allowing_an_edit_keeps_the_turn_running_in_accept_edits() {
     let egress = runtime
         .command(AdapterCommand::ResolvePermission {
             request_id: SageServerRequestId::parse(request_id.as_str()).unwrap(),
-            decision: sage_acp_protocol::permissions::PermissionDecision::AllowAlways,
+            decision: sage_acp_protocol::permissions::PermissionDecision::ALLOW_ALWAYS,
         })
         .unwrap();
     let sdk: Value = serde_json::from_slice(egress.frame().payload()).unwrap();
@@ -563,13 +565,129 @@ fn always_allowing_an_edit_keeps_the_turn_running_in_accept_edits() {
     assert!(!format!("{events:?}").contains("Notice"), "{events:?}");
 }
 
+/// Opens a Bash card with Claude Code's suggested rules; returns the card's
+/// request id and payload.
+fn bash_card(
+    runtime: &mut ClaudeSdkRuntime,
+    suggestions: Value,
+) -> (String, sage_acp_protocol::intent::NormalizedPayload) {
+    send(
+        runtime,
+        AdapterCommand::Prompt {
+            prompt: Prompt::new("prompt", "Run tests").unwrap(),
+            client_message_id: RequiredText::new("client", "client-1").unwrap(),
+            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::Ask,
+        },
+    );
+    let input = json!({"command":"cargo test"});
+    feed(
+        runtime,
+        json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[
+        {"type":"tool_use","id":"t1","name":"Bash","input":input}]}}),
+    );
+    let events = feed(
+        runtime,
+        json!({"type":"control_request","request_id":"cli-1","request":{
+        "subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t1","input":input,
+        "permission_suggestions":suggestions}}),
+    );
+    events
+        .into_iter()
+        .find_map(|event| match event {
+            AdapterEvent::PermissionRequest {
+                external_request_id,
+                payload,
+                ..
+            } => Some((external_request_id.as_str().to_owned(), payload)),
+            _ => None,
+        })
+        .expect("bash card")
+}
+
+#[test]
+fn each_suggested_rule_destination_is_its_own_always_allow_scope() {
+    use sage_acp_protocol::{contract::SafeText, permissions::PermissionDecision};
+    let session = json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cargo test"}],
+        "behavior":"allow","destination":"session"});
+    let local = json!({"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"cargo test:*"}],
+        "behavior":"allow","destination":"localSettings"});
+    let mut runtime = ready();
+    let (request_id, payload) = bash_card(&mut runtime, json!([session, local]));
+    let sage_acp_protocol::intent::NormalizedPayload::PermissionRequest {
+        always_allow_scopes,
+        ..
+    } = payload
+    else {
+        panic!("permission payload");
+    };
+    let scopes: Vec<_> = always_allow_scopes
+        .as_slice()
+        .iter()
+        .map(|scope| (scope.id.as_str(), scope.label.as_str()))
+        .collect();
+    assert_eq!(
+        scopes,
+        [
+            (
+                "allow-always-session",
+                "Yes, and don't ask again this session"
+            ),
+            (
+                "allow-always-localSettings",
+                "Yes, and don't ask again in this project"
+            ),
+        ]
+    );
+    let egress = runtime
+        .command(AdapterCommand::ResolvePermission {
+            request_id: SageServerRequestId::parse(&request_id).unwrap(),
+            decision: PermissionDecision::AllowAlways(Some(
+                SafeText::new("scope", "allow-always-localSettings").unwrap(),
+            )),
+        })
+        .unwrap();
+    let sdk: Value = serde_json::from_slice(egress.frame().payload()).unwrap();
+    assert_eq!(
+        sdk["response"]["response"],
+        json!({"behavior":"allow","updatedInput":{"command":"cargo test"},"updatedPermissions":[local]})
+    );
+}
+
+#[test]
+fn a_written_refusal_reason_becomes_claude_codes_deny_message() {
+    use sage_acp_protocol::permissions::{DenyReason, PermissionDecision};
+    let mut runtime = ready();
+    assert!(runtime.capabilities().unwrap().permission_reject_reason);
+    let (request_id, payload) = bash_card(&mut runtime, json!([]));
+    assert!(matches!(
+        payload,
+        sage_acp_protocol::intent::NormalizedPayload::PermissionRequest {
+            accepts_deny_reason: true,
+            ..
+        }
+    ));
+    let egress = runtime
+        .command(AdapterCommand::ResolvePermission {
+            request_id: SageServerRequestId::parse(&request_id).unwrap(),
+            decision: PermissionDecision::Deny(
+                DenyReason::parse(" Run only the parser tests ").unwrap(),
+            ),
+        })
+        .unwrap();
+    let sdk: Value = serde_json::from_slice(egress.frame().payload()).unwrap();
+    assert_eq!(
+        sdk["response"]["response"],
+        json!({"behavior":"deny","message":"Run only the parser tests"})
+    );
+}
+
 #[test]
 fn approving_a_plan_leaves_plan_mode_for_the_mode_the_user_picked() {
     use sage_acp_protocol::permissions::PermissionDecision;
     for (decision, mode) in [
         (PermissionDecision::AllowOnce, "default"),
-        (PermissionDecision::AllowAlways, "acceptEdits"),
-        (PermissionDecision::Deny, "plan"),
+        (PermissionDecision::ALLOW_ALWAYS, "acceptEdits"),
+        (PermissionDecision::DENY, "plan"),
     ] {
         let mut runtime = ready();
         send(
@@ -1737,7 +1855,7 @@ fn background_card_row(
         .expect("approval card");
     let denied = matches!(
         decision,
-        sage_acp_protocol::permissions::PermissionDecision::Deny
+        sage_acp_protocol::permissions::PermissionDecision::DENY
     );
     let answer = runtime
         .command(AdapterCommand::ResolvePermission {
@@ -1774,7 +1892,7 @@ fn a_background_subagents_approval_card_row_ends_with_the_answer_not_the_turn() 
         Some(ToolState::Completed)
     );
     assert_eq!(
-        background_card_row(PermissionDecision::Deny),
+        background_card_row(PermissionDecision::DENY),
         Some(ToolState::Declined)
     );
 }

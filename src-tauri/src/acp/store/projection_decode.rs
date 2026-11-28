@@ -281,6 +281,8 @@ fn content(
             category,
             summary,
             offered_option_kinds,
+            always_allow_scopes,
+            accepts_deny_reason,
             reason,
             user_input,
         } => {
@@ -293,6 +295,8 @@ fn content(
                 summary,
                 source,
                 offered_option_kinds,
+                always_allow_scopes,
+                accepts_deny_reason,
                 category,
                 reason,
                 user_input,

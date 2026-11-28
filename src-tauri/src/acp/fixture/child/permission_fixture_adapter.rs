@@ -112,6 +112,8 @@ impl PermissionFixtureAdapter {
                         "Fixture permission request; Sage policy requires denial",
                     )
                     .map_err(|_| AdapterRuntimeError::Frame)?,
+                    always_allow_scopes: Default::default(),
+                    accepts_deny_reason: false,
                     offered_option_kinds: None,
                     reason: None,
                     user_input: None,
@@ -155,10 +157,10 @@ impl HarnessAdapter for PermissionFixtureAdapter {
                     EgressToken::permission_allow(request_id),
                 ))
             }
-            PermissionDecision::AllowAlways | PermissionDecision::Answer(_) => {
+            PermissionDecision::AllowAlways(_) | PermissionDecision::Answer(_) => {
                 Err(AdapterRuntimeError::PermissionIntent)
             }
-            PermissionDecision::Deny => decline_egress(false),
+            PermissionDecision::Deny(_) => decline_egress(false),
         }
     }
 
