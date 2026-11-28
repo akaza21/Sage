@@ -2604,3 +2604,33 @@ it("switches a just-created project-less chat to another harness from its pill",
     otherHarness.id,
   );
 });
+
+it("says plainly why the draft's harness cannot run, offers the ways out, and clears once another harness is chosen", async () => {
+  const project = useWorkbenchStore.getState().project!;
+  useWorkbenchStore.setState({
+    project: { ...project, roots: [] },
+    models: [],
+    harnessDiscoveryPhase: "error",
+    harnessDiscoveryError:
+      "Draft harness beta requires one unchanged Project root.",
+    harnessDiscoveryFailureReason: "capabilityUnavailable",
+  });
+  mount();
+  await settleLazyModules();
+  const reason = "Draft harness needs a project folder to run in.";
+  expect(screen.getAllByText(reason).length).toBeGreaterThan(0);
+  expect(
+    screen.queryByText(/cannot accept prompts|requires one unchanged/),
+  ).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Add a project folder" }),
+  ).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Switch harness" }));
+  fireEvent.click(await screen.findByRole("option", { name: /Other harness/ }));
+  await settleLazyModules();
+  await waitFor(() => expect(screen.queryByText(reason)).toBeNull());
+  expect(screen.queryByRole("button", { name: "Switch harness" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Harness" })).toHaveTextContent(
+    "Other harness",
+  );
+});

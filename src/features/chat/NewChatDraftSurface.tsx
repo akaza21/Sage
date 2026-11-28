@@ -11,6 +11,8 @@ import { useComposerFocusHotkey } from "./composerChrome";
 import { composerProblem } from "./ComposerStatusNotices";
 import { ChatComposerRegion } from "./ChatComposerRegion";
 import { preferredAvailableHarness } from "../../domain/harness";
+import { harnessBlockReason } from "./harnessBlockReason";
+import { HarnessBlockNotice } from "./HarnessBlockNotice";
 
 const unchangedSession = () => Promise.resolve();
 // Images taken just before Send join the draft before it is sent: Send waits
@@ -37,6 +39,12 @@ export function NewChatDraftSurface({
   const discoveryError = useWorkbenchStore(
     (state) => state.harnessDiscoveryError,
   );
+  const failureReason = useWorkbenchStore(
+    (state) => state.harnessDiscoveryFailureReason,
+  );
+  const projectHasFolder = useWorkbenchStore(
+    (state) => !!state.project?.roots.length,
+  );
   const transitioning = useWorkbenchStore(
     (state) => state.projectTransitioning,
   );
@@ -47,7 +55,6 @@ export function NewChatDraftSurface({
     updateNewChatDraft: update,
     selectDraftHarness: chooseHarness,
     selectDraftModel: chooseModel,
-    retryHarnessDiscovery,
   } = useWorkbenchStore.getState();
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const surfaceRef = useRef<HTMLElement>(null);
@@ -113,6 +120,18 @@ export function NewChatDraftSurface({
     harnessDiscoveryPhase: discoveryPhase,
     models,
   });
+  // Why the chosen harness cannot take the prompt, with its ways out. Its
+  // discovery facts count only while it is the one discovery describes.
+  const block =
+    !available || selectedHarnessId === draft.harnessId
+      ? harnessBlockReason({
+          harness,
+          phase: available ? discoveryPhase : "ready",
+          error: discoveryError,
+          failureReason,
+          projectHasFolder,
+        })
+      : null;
   const errorNotice =
     draft.error || unconfirmed ? (
       <>
@@ -129,19 +148,12 @@ export function NewChatDraftSurface({
           </button>
         ) : null}
       </>
-    ) : available && discoveryError ? (
-      // A harness that did not list its models in time is asked again.
-      <>
-        {discoveryError}
-        <button
-          type="button"
-          className="button button--compact"
-          disabled={transitioning}
-          onClick={() => void retryHarnessDiscovery()}
-        >
-          Retry
-        </button>
-      </>
+    ) : block ? (
+      <HarnessBlockNotice
+        block={block}
+        surfaceRef={surfaceRef}
+        disabled={transitioning}
+      />
     ) : null;
   return (
     <div
@@ -244,7 +256,7 @@ export function NewChatDraftSurface({
           disabledReason={
             // The notice above already shows a discovery error with Retry.
             !available
-              ? "Choose an available harness before sending."
+              ? (block?.text ?? "Choose an available harness before sending.")
               : draft.error || unconfirmed
                 ? discoveryError
                 : null
