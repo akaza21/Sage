@@ -20,6 +20,8 @@ import { Folders } from "../ui/leanIconNodesLazy";
 import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
 import { validFocusedSubagentPage } from "../app/subagentPaneStore";
 import { useWorkbenchStore } from "../app/store";
+import { useTerminalDockStore } from "../app/terminalDockStore";
+import { resolveBrowserAddress } from "../features/browser/browserAddress";
 import { NoticePart } from "../features/chat/lazyParts";
 import {
   liveAgent,
@@ -32,7 +34,11 @@ import {
 } from "./AgentArtifactPaneControls";
 import { useAgentChangesState } from "./agentChangesState";
 import { selectAgentPaneView } from "./agentPaneViews";
-import { AgentToolsContext } from "./AgentToolsProvider";
+import {
+  AgentToolsContext,
+  AgentToolsPart,
+  type AgentTool,
+} from "./AgentToolsProvider";
 import { loadSubagentSurface } from "./loadSubagentSurface";
 import { projectTaskResources } from "./taskResourceProjection";
 
@@ -61,6 +67,8 @@ export function useOverviewPage(chatId: string) {
   return { page, validPage };
 }
 
+const NO_SUGGESTIONS: never[] = [];
+
 const countBadge = (count: number) => (
   <span className="agent-overview__badge">{count}</span>
 );
@@ -75,11 +83,14 @@ export function AgentOverviewEntries({
   onDone,
   focusReturn,
   children,
+  openEntries = true,
 }: {
   chatId: string;
   onDone: () => void;
   focusReturn?: RefObject<HTMLButtonElement | null>;
   children?: ReactNode;
+  /** The launcher shows the Tools grid in place of these entries. */
+  openEntries?: boolean;
 }) {
   const { page, validPage } = useOverviewPage(chatId);
   const { launch, terminalAvailable } = useContext(AgentToolsContext);
@@ -154,36 +165,38 @@ export function AgentOverviewEntries({
   };
   return (
     <>
-      <section aria-label="Open" className="agent-overview__entries">
-        {entry(
-          "Changes",
-          <FileDiff size={16} aria-hidden="true" />,
-          () => launch("changes", chatId),
-          changesCount > 0 ? countBadge(changesCount) : null,
-          noSession,
-        )}
-        {entry(
-          "Open file",
-          <Folders size={16} aria-hidden="true" />,
-          () => launch("files", chatId),
-          null,
-          noSession,
-        )}
-        {entry(
-          "Browser",
-          <Globe2 size={16} aria-hidden="true" />,
-          () => openPaneBrowser(),
-          null,
-          browserDisabled,
-        )}
-        {terminalAvailable
-          ? entry(
-              "Terminal",
-              <TerminalSquare size={16} aria-hidden="true" />,
-              () => launch("terminal", chatId),
-            )
-          : null}
-      </section>
+      {openEntries ? (
+        <section aria-label="Open" className="agent-overview__entries">
+          {entry(
+            "Changes",
+            <FileDiff size={16} aria-hidden="true" />,
+            () => launch("changes", chatId),
+            changesCount > 0 ? countBadge(changesCount) : null,
+            noSession,
+          )}
+          {entry(
+            "Open file",
+            <Folders size={16} aria-hidden="true" />,
+            () => launch("files", chatId),
+            null,
+            noSession,
+          )}
+          {entry(
+            "Browser",
+            <Globe2 size={16} aria-hidden="true" />,
+            () => openPaneBrowser(),
+            null,
+            browserDisabled,
+          )}
+          {terminalAvailable
+            ? entry(
+                "Terminal",
+                <TerminalSquare size={16} aria-hidden="true" />,
+                () => launch("terminal", chatId),
+              )
+            : null}
+        </section>
+      ) : null}
       {children}
       {recentAgents.length > 0 ? (
         <Suspense fallback={agentCounts(recentAgents)}>
@@ -216,19 +229,26 @@ export function AgentOverviewEntries({
   );
 }
 
-/** The pane's "+" page: a search-or-URL field above the Overview entries. */
+/**
+ * The pane's "+" page: a search-or-URL field, the browser new-tab page's
+ * Tools grid (Changes, Terminal, Files, Side chat, New page, with their
+ * shortcuts), then this Chat's subagent and background task counts.
+ */
 export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
   const [error, setError] = useState<string | null>(null);
+  const { launch, chatAvailable, terminalAvailable } =
+    useContext(AgentToolsContext);
+  const newPageDisabled = useBrowserPaneDisabled();
+  const terminalError = useTerminalDockStore((state) => state.error);
   const done = () => selectAgentPaneView(null);
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
+  const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const field = event.currentTarget.elements.namedItem("address");
     const text = field instanceof HTMLInputElement ? field.value.trim() : "";
     if (!text) return;
     try {
-      // The browser it opens owns address rules; load them with it.
-      const { resolveBrowserAddress } =
-        await import("../features/browser/BrowserSurface");
+      // The address rules are small; waiting on the browser chunk delayed
+      // the first submit.
       openPaneBrowser(resolveBrowserAddress(text));
       done();
     } catch (failure) {
@@ -237,10 +257,7 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
   };
   return (
     <section className="agent-pane-launcher" aria-label="New tab">
-      <form
-        className="agent-pane-launcher__address"
-        onSubmit={(event) => void submit(event)}
-      >
+      <form className="agent-pane-launcher__address" onSubmit={submit}>
         <Search size={16} aria-hidden="true" />
         <input
           name="address"
@@ -253,8 +270,34 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
         />
       </form>
       {error ? <p role="alert">{error}</p> : null}
-      {/* A draft has no session: Changes and Open file show disabled. */}
-      <AgentOverviewEntries chatId={chatId ?? ""} onDone={done} />
+      <AgentToolsPart
+        part="BrowserNewTab"
+        fallback={null}
+        suggestions={NO_SUGGESTIONS}
+        chatAvailable={chatAvailable}
+        terminalAvailable={terminalAvailable}
+        newPageDisabled={newPageDisabled}
+        onNavigate={(url: string) => {
+          openPaneBrowser(url);
+          done();
+        }}
+        onNewTab={() => {
+          openPaneBrowser();
+          done();
+        }}
+        onTool={(tool: AgentTool) => {
+          useAgentChangesState.getState().select(false);
+          launch(tool, tool === "sideChat" ? undefined : (chatId ?? undefined));
+          done();
+        }}
+      />
+      {/* Agent opens Terminal here, so its dock errors show here too. */}
+      {terminalError ? <p role="status">{terminalError}</p> : null}
+      <AgentOverviewEntries
+        chatId={chatId ?? ""}
+        onDone={done}
+        openEntries={false}
+      />
     </section>
   );
 }

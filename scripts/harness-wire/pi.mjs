@@ -66,7 +66,9 @@ export async function run(scenario, { cwd, env, image }) {
         gap = `the prompt was refused: ${String(reply.error).split("\n")[0]}`;
       return reply;
     }
-    return wire.until((frame) => frame.type === "agent_end", { serve });
+    // `agent_settled`, not `agent_end`, closes a turn (retries and compaction
+    // start new runs after an `agent_end`).
+    return wire.until((frame) => frame.type === "agent_settled", { serve });
   };
   let outcome = "completed";
   let gap;

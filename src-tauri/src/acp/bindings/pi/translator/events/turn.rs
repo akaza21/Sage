@@ -206,7 +206,11 @@ impl PiTranslator {
 }
 
 pub(super) fn failure_detail(value: Option<&Value>) -> Option<String> {
-    let detail = value?.as_str()?;
+    failure_text(value?.as_str()?)
+}
+
+/// Pi's words for a failure, sanitized and bounded for display.
+pub(in crate::acp::bindings::pi::translator) fn failure_text(detail: &str) -> Option<String> {
     let detail: String = detail
         .chars()
         .filter_map(|character| {

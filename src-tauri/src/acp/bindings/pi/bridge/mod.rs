@@ -22,6 +22,8 @@ pub(crate) struct Bridge {
     /// The last tool whose approval reached Pi. Pi may have expired the
     /// dialog first and ask again by withdrawing; the approval still stands.
     pub approved_tool: Option<String>,
+    /// Tools whose approval the user declined this turn; at most `used`.
+    pub declined: std::collections::BTreeSet<String>,
 }
 pub(crate) struct Pending {
     pub request_id: String,
@@ -39,6 +41,7 @@ impl Bridge {
             writes: 0,
             used: std::collections::BTreeSet::new(),
             approved_tool: None,
+            declined: std::collections::BTreeSet::new(),
         }
     }
     pub(crate) fn begin_turn(&mut self, mode: SessionAccessMode) {
@@ -47,6 +50,7 @@ impl Bridge {
         self.writes = 0;
         self.used.clear();
         self.approved_tool = None;
+        self.declined.clear();
     }
 }
 

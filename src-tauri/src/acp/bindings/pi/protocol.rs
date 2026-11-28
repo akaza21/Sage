@@ -299,6 +299,8 @@ pub enum AdapterOutput {
         external_id: String,
         name: String,
         path: Option<String>,
+        /// A shell tool's command as Pi sent it; the runtime sanitizes it.
+        command: Option<String>,
     },
     ToolUpdated {
         external_id: String,
@@ -308,6 +310,8 @@ pub enum AdapterOutput {
         external_id: String,
         outcome: ToolOutcome,
         output: Option<String>,
+        /// A shell command's exit code from Pi's structured result.
+        exit_code: Option<i32>,
     },
     Image {
         media_type: String,
@@ -348,6 +352,8 @@ pub enum AdapterOutput {
     },
     Error {
         code: &'static str,
+        /// Pi's own reason, sanitized and bounded, when it gave one.
+        message: Option<String>,
     },
     Unsupported {
         kind: String,

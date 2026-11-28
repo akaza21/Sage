@@ -6,7 +6,8 @@ mod message;
 mod permission;
 mod tool_result;
 mod turn;
-use tool_result::{tool_images, tool_text};
+use tool_result::{shell_command, tool_exit_code, tool_images, tool_text};
+pub(super) use turn::failure_text;
 
 use super::{ActiveTurn, PiTranslator, TOOLS_PER_TURN, TurnPhase};
 use crate::acp::bindings::pi::{
@@ -263,6 +264,7 @@ impl PiTranslator {
                     && !path.contains('\0')
             })
             .map(str::to_owned);
+        let command = shell_command(&name, value.get("args"));
         let turn = self.live_turn()?;
         if turn.tools.contains_key(&id) {
             return Ok(vec![AdapterOutput::DuplicateIgnored]);
@@ -275,6 +277,7 @@ impl PiTranslator {
             external_id: id,
             name,
             path,
+            command,
         }])
     }
 
@@ -301,17 +304,19 @@ impl PiTranslator {
 
     fn tool_end(&mut self, value: &Value) -> Result<Vec<AdapterOutput>, AdapterError> {
         let id = required_tool_id(value)?;
-        let outcome = if value
+        let failed = value
             .get("isError")
             .or_else(|| value.get("is_error"))
             .and_then(Value::as_bool)
-            .unwrap_or(false)
-        {
-            ToolOutcome::Failed
-        } else {
-            ToolOutcome::Completed
+            .unwrap_or(false);
+        // A tool the user stopped ends in error; that is a cancellation.
+        let outcome = match (failed, self.live_turn()?.lifecycle.stopping()) {
+            (false, _) => ToolOutcome::Completed,
+            (true, true) => ToolOutcome::Cancelled,
+            (true, false) => ToolOutcome::Failed,
         };
         let output = tool_text(value.get("result"))?;
+        let exit_code = tool_exit_code(value.get("result"));
         let images = tool_images(value.get("result"))?;
         let state = self
             .live_turn()?
@@ -319,7 +324,12 @@ impl PiTranslator {
             .get_mut(&id)
             .ok_or(AdapterError::Correlation)?;
         match state {
-            Some(current) if *current == outcome => Ok(vec![AdapterOutput::DuplicateIgnored]),
+            // A repeat after Stop still repeats the first end.
+            Some(current)
+                if (*current == ToolOutcome::Completed) == (outcome == ToolOutcome::Completed) =>
+            {
+                Ok(vec![AdapterOutput::DuplicateIgnored])
+            }
             Some(_) => Err(AdapterError::TerminalConflict),
             slot @ None => {
                 *slot = Some(outcome);
@@ -327,6 +337,7 @@ impl PiTranslator {
                     external_id: id,
                     outcome,
                     output,
+                    exit_code,
                 }];
                 outputs.extend(images);
                 Ok(outputs)

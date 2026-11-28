@@ -339,6 +339,10 @@ impl PiRuntime {
         }
         let allowed = *decision == PermissionDecision::AllowOnce;
         pending.approved = allowed;
+        let tool_id = pending.prepared.tool_id().to_owned();
+        if let Some(bridge) = self.bridge.as_mut().filter(|_| !allowed) {
+            bridge.declined.insert(tool_id);
+        }
         self.translator.take_pending_ui();
         // The bridge extension hands any answer but "approved" or "written"
         // to the model as the tool's error, so the user's reason is sent
