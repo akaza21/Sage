@@ -109,21 +109,16 @@ export function HarnessAccountMenu({
   const menuId = useId();
   if (!needsSignIn.length) {
     if (open) setOpen(false);
-    return onShowHarnesses ? (
+    return (
       <button
         type="button"
         className="account-avatar harness-account"
         aria-label="Harnesses: signed in"
-        title="Harnesses: signed in"
         onClick={onShowHarnesses}
       >
         {avatar}
         <span className="harness-account__attention harness-account__attention--ok" />
       </button>
-    ) : (
-      <span className="account-avatar" aria-hidden="true">
-        {avatar}
-      </span>
     );
   }
   return (

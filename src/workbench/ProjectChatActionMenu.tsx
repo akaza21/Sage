@@ -18,11 +18,11 @@ import type { MenuDismissReason } from "../ui/MenuPopover";
 import { ResourceStateNotice } from "../ui/ResourceStateNotice";
 import { whenIdle } from "../ui/whenIdle";
 import {
-  railChatAge,
   railMinuteNow,
   subscribeRailMinute,
   type AgentRailTrailingState,
 } from "./agentRailStatusView";
+import { agentRailHoverAge } from "./agentRailHoverAge";
 import type * as ActionsChunk from "./ProjectChatActionPopover";
 import {
   AgentHeaderMenuPart as MenuPart,
@@ -246,7 +246,7 @@ export function ProjectChatTrailingState({
 }) {
   const now = useSyncExternalStore(subscribeRailMinute, railMinuteNow);
   if (!awaitingApproval && !state) {
-    const age = railChatAge(updatedAt, now);
+    const age = agentRailHoverAge(updatedAt, now);
     return age ? (
       <span className="project-chat__state project-chat__age">{age}</span>
     ) : null;
