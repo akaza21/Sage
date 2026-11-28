@@ -16,8 +16,8 @@
     "Models {\"models\":[],\"next_cursor\":null}",
     "SessionReady {\"id\":\"#1\",\"loaded\":false}",
     "Absorbed",
-    "Error {\"kind\":\"error\",\"payload\":{\"code\":\"command_failed\",\"message\":\"No API key found for the selected model.\\n\\nUse [p…\",\"retryable\":false}}",
-    "TerminalReason {\"id\":\"#2\",\"reason\":\"authRequired\",\"message\":\"No API key found for the selected model.\\n\\nUse [p…\"}",
+    "Error {\"kind\":\"error\",\"payload\":{\"code\":\"command_failed\",\"message\":\"No API key found for the selected model.\\n\\nUse /l…\",\"retryable\":false}}",
+    "TerminalReason {\"id\":\"#2\",\"reason\":\"authRequired\",\"message\":\"No API key found for the selected model.\\n\\nUse /l…\"}",
     "Turn {\"id\":\"#2\",\"state\":\"failed\"}"
   ]
 }
