@@ -85,6 +85,7 @@ fn ceiling(version: &str) -> Result<CapabilitySnapshotV1, RegistryAdmissionUnava
         native_session_import: false,
         native_review: false,
         native_background_terminals: false,
+        background_task_output_read: true,
         goal: sage_acp_protocol::intent::GoalCapabilities {
             set: true,
             clear: true,

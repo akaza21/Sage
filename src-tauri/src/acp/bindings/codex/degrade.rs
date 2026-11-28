@@ -176,6 +176,8 @@ pub(crate) fn projected_capabilities(
         native_session_import: optional.native_session_import,
         native_review: optional.native_review,
         native_background_terminals: optional.native_background_terminals,
+        // Sage serves a terminal's output from the command row it stored.
+        background_task_output_read: optional.native_background_terminals,
         goal: if optional.goals {
             sage_acp_protocol::intent::GoalCapabilities {
                 observes: true,

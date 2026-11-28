@@ -135,6 +135,9 @@ export interface WorkbenchState
   repositories: ProjectRepositoryStatus;
   turnChanges: FileChange[];
   recoveryNotice: string | null;
+  /** The stored workbench layout the native bootstrap carried; read once, at
+   *  the workbench's first paint (workbenchLayoutStorage). */
+  bootstrapWorkbenchLayout?: unknown;
   composerText: string;
   sending: boolean;
   sendRequestGeneration: number;

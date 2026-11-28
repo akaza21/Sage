@@ -34,6 +34,19 @@ pub fn set_terminal_dock_visible(
         .map_err(|error| error.to_string())
 }
 
+/// The stored layout reaches the WebView with the bootstrap reply; this
+/// stores a change and answers the clamped record.
+#[tauri::command]
+pub fn set_workbench_layout(
+    state: State<'_, AppState>,
+    layout: crate::settings_store::WorkbenchLayout,
+) -> Result<crate::settings_store::WorkbenchLayout, String> {
+    state
+        .settings
+        .set_workbench_layout(layout)
+        .map_err(|error| error.to_string())
+}
+
 pub(crate) fn access_preferences(
     state: &AppState,
 ) -> sage_core::error::AppResult<SessionAccessModes> {

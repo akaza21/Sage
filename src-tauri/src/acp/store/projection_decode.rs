@@ -192,6 +192,9 @@ fn content(
                             sage_acp_protocol::intent::NormalizedPlanState::Failed => {
                                 PlanEntryState::Failed
                             }
+                            sage_acp_protocol::intent::NormalizedPlanState::Skipped => {
+                                PlanEntryState::Skipped
+                            }
                         },
                     })
                     .collect(),

@@ -42,6 +42,7 @@ const OPTIONAL_CAPABILITIES = [
   "nativeSessionImport",
   "nativeReview",
   "nativeBackgroundTerminals",
+  "backgroundTaskOutputRead",
   "permissionRejectReason",
   "modelChangeDuringTurn",
 ] as const;

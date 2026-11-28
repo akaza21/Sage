@@ -6,7 +6,7 @@ use sage_domain::{
     project::BootstrapSnapshot,
 };
 
-use crate::settings_store::SettingsStore;
+use crate::settings_store::{SettingsStore, WorkbenchLayout};
 
 /// The snapshot, with the listing its selected harness gave when last asked:
 /// a new chat shows it at once while the live listing answers, and never
@@ -18,6 +18,10 @@ pub struct BootstrapReply {
     snapshot: BootstrapSnapshot,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     remembered_models: Vec<ModelOption>,
+    /// The workbench layout, so the first paint draws it; absent until one
+    /// is stored.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workbench_layout: Option<WorkbenchLayout>,
 }
 
 impl BootstrapReply {
@@ -34,6 +38,7 @@ impl BootstrapReply {
         Self {
             snapshot,
             remembered_models,
+            workbench_layout: settings.workbench_layout().ok().flatten(),
         }
     }
 }

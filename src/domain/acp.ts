@@ -185,6 +185,8 @@ export interface AcpCapabilitySet {
   nativeSessionCompact?: boolean;
   nativeReview?: boolean;
   nativeBackgroundTerminals?: boolean;
+  /** Sage reads one background task's output, a bounded tail at a time. */
+  backgroundTaskOutputRead?: boolean;
   goal?: AcpGoalCapabilities;
   activeTurnSteer: boolean;
   childConversationProjection: boolean;

@@ -67,6 +67,10 @@ pub struct CapabilitySnapshotV1 {
     /// The harness lists and stops the commands it left running.
     #[serde(skip_serializing_if = "is_false")]
     pub native_background_terminals: bool,
+    /// Sage reads one background task's output from what the harness
+    /// reported for it, a bounded tail at a time.
+    #[serde(skip_serializing_if = "is_false")]
+    pub background_task_output_read: bool,
     #[serde(skip_serializing_if = "no_goals")]
     pub goal: GoalCapabilities,
     pub active_turn_steer: bool,
@@ -115,6 +119,8 @@ struct CapabilitySnapshotWire {
     #[serde(default)]
     native_background_terminals: bool,
     #[serde(default)]
+    background_task_output_read: bool,
+    #[serde(default)]
     goal: GoalCapabilities,
     active_turn_steer: bool,
     child_conversation_projection: bool,
@@ -158,6 +164,7 @@ impl<'de> Deserialize<'de> for CapabilitySnapshotV1 {
             native_session_import: wire.native_session_import,
             native_review: wire.native_review,
             native_background_terminals: wire.native_background_terminals,
+            background_task_output_read: wire.background_task_output_read,
             goal: wire.goal,
             active_turn_steer: wire.active_turn_steer,
             child_conversation_projection: wire.child_conversation_projection,

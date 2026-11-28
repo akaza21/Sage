@@ -25,6 +25,7 @@ mod questions;
 mod runs;
 mod steer;
 mod subagents;
+mod task_plan;
 mod tasks;
 mod usage;
 
@@ -209,6 +210,7 @@ pub(super) struct SdkBridge {
     retrying: bool,
     compacting: bool,
     tasks: tasks::Tasks,
+    task_plan: task_plan::TaskPlan,
     /// Mid-turn messages Claude Code has not yet taken up.
     steers: Vec<String>,
     /// The prompt Sage wrote, by its `uuid`, until Claude Code reports a
@@ -280,6 +282,7 @@ impl SdkBridge {
             retrying: false,
             compacting: false,
             tasks: tasks::Tasks::default(),
+            task_plan: task_plan::TaskPlan::default(),
             steers: Vec::new(),
             waiting_prompt: None,
             requeuable: None,

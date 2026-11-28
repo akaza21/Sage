@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 use super::*;
 #[path = "runtime_cancel_tests.rs"]
 mod cancel;
+#[path = "runtime_child_store_tests.rs"]
+mod child_store;
 #[path = "runtime_elicitation_tests.rs"]
 mod elicitation;
 #[path = "runtime_plan_tests.rs"]

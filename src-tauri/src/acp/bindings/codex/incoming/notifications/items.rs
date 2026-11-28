@@ -91,6 +91,20 @@ pub(super) fn item_event<M: ResourceMapper>(
         return Ok(IngressDisposition::IgnoredLate);
     }
     if let Some(command) = command {
+        // A command with a process can be left running as a background
+        // terminal, listed by that process; its row holds what it printed.
+        if let (Some(process), Some(thread)) = (
+            item.get("processId").and_then(Value::as_str),
+            params.get("threadId").and_then(Value::as_str),
+        ) {
+            crate::acp::background_output::remember(
+                thread,
+                process,
+                crate::acp::background_output::OutputSource::CommandItem {
+                    external_item_id: external.to_owned(),
+                },
+            );
+        }
         if lifecycle.is_terminal() {
             adapter.remove_command_item(external);
         } else {
