@@ -39,6 +39,7 @@ import {
   AgentChatToolbarContext,
 } from "./AgentChatRuntimeContext";
 import { AgentChatPane } from "./AgentChatPane";
+import { AgentTaskHeader } from "./AgentTaskHeader";
 import type * as SplitterChunk from "./AgentChatSplitter";
 import { canShowAgentChatSplit } from "./agentChatSplit";
 import { isSideChatId, useSideChatState } from "./sideChatState";
@@ -243,10 +244,26 @@ export function AgentChatPanes({
 
   if (draftShown)
     return visible ? (
-      <DraftPart
-        part="NewChatDraftSurface"
-        navigationCollapsed={navigationCollapsed}
-      />
+      <>
+        {/* A draft's toolbar row keeps its title and an empty Overview. */}
+        {toolbarNode
+          ? createPortal(
+              <div className="agent-chat-center__header">
+                <AgentTaskHeader
+                  tab={null}
+                  draft
+                  chatCount={chatIds.length}
+                  snapshot={null}
+                />
+              </div>,
+              toolbarNode,
+            )
+          : null}
+        <DraftPart
+          part="NewChatDraftSurface"
+          navigationCollapsed={navigationCollapsed}
+        />
+      </>
     ) : null;
 
   if (!focusedId) {

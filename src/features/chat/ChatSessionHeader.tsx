@@ -1,10 +1,5 @@
-import type { AcpChatPage } from "../../domain/acp";
-import type { ChatMessage } from "../../domain/workbench";
 import { SessionWorkingPill } from "./SessionWorkingPill";
-import { ChatHandoffControl } from "./lazyParts";
 export function ChatSessionHeader({
-  page,
-  messages,
   workingTurnCount,
   projectTransitioning,
   busy,
@@ -13,10 +8,7 @@ export function ChatSessionHeader({
   closeSession,
   endSession,
   harnessStatus,
-  onCommitted,
 }: {
-  page: AcpChatPage | null;
-  messages: ChatMessage[];
   workingTurnCount: number;
   projectTransitioning: boolean;
   busy: boolean;
@@ -25,7 +17,6 @@ export function ChatSessionHeader({
   closeSession: () => void;
   endSession: () => void;
   harnessStatus: string;
-  onCommitted: () => void;
 }) {
   return (
     <header className="surface-header">
@@ -34,12 +25,6 @@ export function ChatSessionHeader({
         hidden={projectTransitioning}
       />
       <div className="session-controls">
-        <ChatHandoffControl
-          acpPage={page}
-          messages={messages}
-          busy={busy}
-          onCommitted={onCommitted}
-        />
         {canCloseSession ? (
           <button
             className="button button--compact"

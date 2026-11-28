@@ -24,7 +24,9 @@ import {
   clearAcpProjectionRegistry,
 } from "../../app/acpProjectionRegistry";
 import { useAgentArtifactAdmissionStore } from "../../app/agentArtifactAdmissionStore";
+import { useCallback, useState } from "react";
 import {
+  type AgentSessionChrome,
   AgentSessionChromeContext,
   clearAgentChatOwner,
   pinAgentChatOwner,
@@ -48,6 +50,7 @@ import { useSideChatState } from "../../workbench/sideChatState";
 import { Workbench } from "../../workbench/Workbench";
 import { AgentChatRuntimeHarness } from "../../test/AgentChatRuntimeHarness";
 import { AgentChatPanes } from "../../workbench/AgentChatPanes";
+import { AgentTaskHeader } from "../../workbench/AgentTaskHeader";
 import { useAgentSettingsState } from "../settings/agentSettingsState";
 import type * as AcpModule from "./acp";
 import type * as ChatSignInRecovery from "./chatSignInRecovery";
@@ -127,6 +130,39 @@ function ChatSurface(props: { chatId?: string }) {
       {pending ? <ChatQueueOwner chatId={props.chatId} /> : null}
       <ChatPresentation {...props} />
     </>
+  );
+}
+
+/** A Chat under its Agent header, where Hand off lives in the More menu. */
+function HandoffSurface({ chatId }: { chatId: string }) {
+  const [chrome, setChrome] = useState<AgentSessionChrome | null>(null);
+  const publish = useCallback(
+    (_id: string, next: AgentSessionChrome | null) => setChrome(next),
+    [],
+  );
+  const tab = useWorkbenchStore(
+    (state) => state.tabs.find((candidate) => candidate.id === chatId) ?? null,
+  );
+  return (
+    <AgentSessionChromeContext.Provider value={publish}>
+      <AgentTaskHeader
+        tab={tab}
+        chatCount={2}
+        snapshot={null}
+        sessionChrome={chrome}
+      />
+      <ChatSurface chatId={chatId} />
+    </AgentSessionChromeContext.Provider>
+  );
+}
+
+async function openHandoff() {
+  fireEvent.click(screen.getByRole("button", { name: /Chat actions for/ }));
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /More chat actions in/ }),
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Hand off chat" }),
   );
 }
 
@@ -3803,10 +3839,11 @@ describe("ChatSurface ACP resource integration", () => {
       composerText: "source-only draft",
       handoffChat,
     });
-    render(<ChatSurface />);
+    pinAgentChatOwner("chat-a");
+    render(<HandoffSurface chatId="chat-a" />);
 
-    const trigger = screen.getByRole("button", { name: "Hand off chat" });
-    fireEvent.click(trigger);
+    await openHandoff();
+    const trigger = screen.getByRole("button", { name: /Chat actions for/ });
     // The dialog loads in its own lazy chunk on the first Hand off: wait for
     // it rather than race a cold import against findByRole's clock.
     await settleLazyModules();
@@ -3851,12 +3888,12 @@ describe("ChatSurface ACP resource integration", () => {
     expect(useWorkbenchStore.getState().composerText).toBe("source-only draft");
     await waitFor(() => expect(trigger).toHaveFocus());
 
-    fireEvent.click(trigger);
+    await openHandoff();
     act(() => useWorkbenchStore.setState({ projectTransitioning: true }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(handoffChat).not.toHaveBeenCalled();
     act(() => useWorkbenchStore.setState({ projectTransitioning: false }));
-    fireEvent.click(trigger);
+    await openHandoff();
     const reopened = screen.getByRole("dialog", { name: "Hand off this chat" });
     fireEvent.click(
       within(reopened).getByRole("button", { name: "Target chat" }),
@@ -3947,9 +3984,10 @@ describe("ChatSurface ACP resource integration", () => {
       ],
       activeTabId: "chat-a",
     });
-    render(<ChatSurface />);
+    pinAgentChatOwner("chat-a");
+    render(<HandoffSurface chatId="chat-a" />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Hand off chat" }));
+    await openHandoff();
     const preview = await screen.findByRole("textbox", {
       name: "Handoff prompt",
     });
@@ -3990,10 +4028,11 @@ describe("ChatSurface ACP resource integration", () => {
       activeTabId: "chat-a",
       messages: [],
     });
-    render(<ChatSurface />);
+    pinAgentChatOwner("chat-a");
+    render(<HandoffSurface chatId="chat-a" />);
 
-    const trigger = screen.getByRole("button", { name: "Hand off chat" });
-    fireEvent.click(trigger);
+    await openHandoff();
+    const trigger = screen.getByRole("button", { name: /Chat actions for/ });
     const dialog = await screen.findByRole("dialog", {
       name: "Hand off this chat",
     });
@@ -4034,7 +4073,7 @@ describe("ChatSurface ACP resource integration", () => {
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(trigger).toHaveFocus());
-    fireEvent.click(trigger);
+    await openHandoff();
     fireEvent.click(screen.getByRole("button", { name: "Target chat" }));
     await waitFor(() =>
       expect(
@@ -4109,10 +4148,11 @@ describe("ChatSurface ACP resource integration", () => {
       ],
       handoffChat,
     });
-    render(<ChatSurface />);
+    pinAgentChatOwner("chat-a");
+    render(<HandoffSurface chatId="chat-a" />);
 
-    const trigger = screen.getByRole("button", { name: "Hand off chat" });
-    fireEvent.click(trigger);
+    await openHandoff();
+    const trigger = screen.getByRole("button", { name: /Chat actions for/ });
     const constructionAlert = screen.getByRole("alert");
     expect(constructionAlert).toHaveTextContent(
       "Chat Handoff message bytes exceed 2048",
@@ -4126,7 +4166,7 @@ describe("ChatSurface ACP resource integration", () => {
         error: null,
       }),
     );
-    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Hand off chat" }));
     fireEvent.click(
       await screen.findByRole("button", { name: "Place in target" }),
     );

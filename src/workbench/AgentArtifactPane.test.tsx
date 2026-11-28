@@ -102,12 +102,12 @@ function AgentArtifactPane(props: ComponentProps<typeof Pane>) {
   return <Pane {...props} onPreviewTargetChange={publish} />;
 }
 
-/** The "+" launcher's Browser entry, which opens a browser tab. */
+/** The "+" launcher's New page entry, which opens a browser tab. */
 async function launcherBrowser() {
   fireEvent.click(screen.getByRole("button", { name: "New tab" }));
   return within(
     await screen.findByRole("region", { name: "New tab" }),
-  ).getByRole("button", { name: "Browser" });
+  ).findByRole("button", { name: "New page" });
 }
 
 function mountArtifactHeader() {
@@ -2851,9 +2851,23 @@ describe("Agent pane launcher, diagram views and Ask pill", () => {
       "aria-pressed",
       "true",
     );
+    // Main's new-tab Tools grid, with its shortcuts, stays in the launcher.
+    const tools: [string, string][] = [
+      ["Changes", "Control+Shift+G"],
+      ["Terminal", "Control+`"],
+      ["Files", "Control+P"],
+      ["Side chat", "Control+Alt+S"],
+    ];
+    for (const [name, shortcut] of tools)
+      expect(
+        await within(launcher).findByRole("button", { name }),
+      ).toHaveAttribute("aria-keyshortcuts", expect.stringContaining(shortcut));
     expect(
-      within(launcher).getByRole("button", { name: "Open file" }),
+      within(launcher).getByRole("button", { name: "Terminal options" }),
     ).toBeInTheDocument();
+    expect(
+      within(launcher).getByRole("button", { name: "New page" }),
+    ).toBeEnabled();
     const address = within(launcher).getByRole("textbox", {
       name: "Search or enter a URL",
     });

@@ -47,7 +47,6 @@ export function TitleBar({
   chatSlotRef,
   artifactSlotRef,
   notices,
-  terminalControls,
 }: {
   inert?: boolean;
   mode: WorkbenchWindowMode;
@@ -60,7 +59,6 @@ export function TitleBar({
   artifactSlotRef?: (node: HTMLDivElement | null) => void;
   /** Agent only: what the status bar carries in Editor. */
   notices?: ReactNode;
-  terminalControls?: ReactNode;
 }) {
   const project = useWorkbenchStore((state) => state.project);
   const projectTransitioning = useWorkbenchStore(
@@ -223,7 +221,6 @@ export function TitleBar({
         {isAgent ? (
           <>
             {notices}
-            {terminalControls}
             {modes}
           </>
         ) : (

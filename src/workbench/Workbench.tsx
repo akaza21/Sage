@@ -257,7 +257,6 @@ export function Workbench() {
         chatSlotRef={chatToolbarRef}
         artifactSlotRef={artifactToggleRef}
         notices={<WorkbenchNotices />}
-        terminalControls={terminal.controls}
       />
       {isTauriRuntime() ? (
         <LazyModuleBoundary
