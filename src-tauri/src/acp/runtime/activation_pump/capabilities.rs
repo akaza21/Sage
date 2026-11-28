@@ -56,6 +56,9 @@ pub(crate) fn intersect(
             && advertised.native_session_import
             && policy.native_session_import,
         native_review: curated.native_review && advertised.native_review && policy.native_review,
+        background_task_output_read: curated.background_task_output_read
+            && advertised.background_task_output_read
+            && policy.background_task_output_read,
         native_background_terminals: curated.native_background_terminals
             && advertised.native_background_terminals
             && policy.native_background_terminals,
@@ -117,6 +120,7 @@ mod tests {
             native_session_import: false,
             native_review: false,
             native_background_terminals: false,
+            background_task_output_read: false,
             goal: Default::default(),
             active_turn_steer: false,
             child_conversation_projection: false,

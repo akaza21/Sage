@@ -187,6 +187,23 @@ describe("workbench layout in the native store", () => {
     expect(localStorage.getItem(WORKBENCH_LAYOUT_STORAGE_KEY)).toBe(stored);
   });
 
+  it("keeps the right pane open and maximised only together", async () => {
+    writeWorkbenchLayout({ agentPaneOpen: true, agentPaneMaximized: true });
+    await workbenchLayoutWritesIdle();
+    expect(native.writes.at(-1)).toEqual({
+      editorToolRailWidth: 272,
+      windowMode: "agent",
+      agentPaneOpen: true,
+      agentPaneMaximized: true,
+    });
+    writeWorkbenchLayout({ agentPaneOpen: false });
+    await workbenchLayoutWritesIdle();
+    expect(native.writes.at(-1)).toEqual({
+      editorToolRailWidth: 272,
+      windowMode: "agent",
+    });
+  });
+
   it("stores each change natively and never in WebView storage", async () => {
     expect(readWorkbenchLayout()).toEqual({
       editorToolRailWidth: 272,

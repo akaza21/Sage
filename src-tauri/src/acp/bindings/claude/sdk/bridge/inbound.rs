@@ -278,6 +278,9 @@ impl SdkBridge {
         if self.spawn(id, name, input, inbound) {
             return;
         }
+        if self.task_call(id, name, input) {
+            return;
+        }
         if let Some(entries) = plan_entries(name, input) {
             inbound
                 .acp
@@ -316,6 +319,9 @@ impl SdkBridge {
                 if !self.keeps_open_after_launch(id, sdk.get("tool_use_result")) {
                     self.end_child(id, ChildOutcome::settled(Some(status)), inbound);
                 }
+                continue;
+            }
+            if self.task_result(id, failed, sdk.get("tool_use_result"), inbound) {
                 continue;
             }
             let Some(name) = self.tools.remove(id) else {

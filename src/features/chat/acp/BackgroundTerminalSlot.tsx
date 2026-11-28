@@ -7,6 +7,7 @@ import {
   type BackgroundTerminal,
 } from "../../../services/acpBackgroundTerminals";
 import { lazyParts } from "../lazyParts";
+import { openBackgroundTaskView } from "../../../workbench/agentPaneViewOpen";
 import type * as StripChunk from "./BackgroundTerminals";
 import { terminalTurnStates } from "./statusSemantics";
 import { useUsageRequest } from "./useUsageRequest";
@@ -35,6 +36,9 @@ export function BackgroundTerminalSlot({
     page.sessions.find(({ id }) => id === page.currentSessionId)?.capabilities
       ?.nativeBackgroundTerminals ?? false,
   );
+  const readable =
+    page.sessions.find(({ id }) => id === page.currentSessionId)?.capabilities
+      ?.backgroundTaskOutputRead === true;
   const settled = lastSettledTurn(page.turns);
   const [listed, setListed] = useState<Listed | null>(null);
   const [stops, setStops] = useState(0);
@@ -58,6 +62,16 @@ export function BackgroundTerminalSlot({
       part="BackgroundTerminals"
       terminals={listed.terminals}
       rootLabels={rootLabels}
+      onShowOutput={
+        readable
+          ? (terminal: BackgroundTerminal) =>
+              openBackgroundTaskView(
+                page.chatId,
+                terminal.handle,
+                terminal.command,
+              )
+          : undefined
+      }
       onStop={(handle: string | null) => {
         sequence.current++;
         return acpBackgroundTerminals

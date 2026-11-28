@@ -21,10 +21,13 @@ export function BackgroundTerminals({
   terminals,
   rootLabels,
   onStop,
+  onShowOutput,
 }: {
   terminals: readonly BackgroundTerminal[];
   rootLabels: Readonly<Record<string, string>>;
   onStop: (handle: string | null) => Promise<void>;
+  /** Opens a terminal's output; absent where the harness offers none. */
+  onShowOutput?: (terminal: BackgroundTerminal) => void;
 }) {
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,6 +48,16 @@ export function BackgroundTerminals({
             <li key={terminal.handle}>
               <code title={terminal.command}>{terminal.command}</code>
               {where ? <span>{where}</span> : null}
+              {onShowOutput ? (
+                <button
+                  className="button button--compact"
+                  type="button"
+                  aria-label={`Show output of ${terminal.command}`}
+                  onClick={() => onShowOutput(terminal)}
+                >
+                  Output
+                </button>
+              ) : null}
               <button
                 className="button button--compact"
                 type="button"

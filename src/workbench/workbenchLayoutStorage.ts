@@ -22,6 +22,9 @@ export type WorkbenchLayout = {
   /** The Agent chat and project panel, without the icon rail; absent until
    *  the person drags it. */
   agentSidebarWidth?: number;
+  /** The Agent right pane is open, and whether it fills the window. */
+  agentPaneOpen?: boolean;
+  agentPaneMaximized?: boolean;
 };
 
 export function defaultWorkbenchLayout(): WorkbenchLayout {
@@ -123,7 +126,9 @@ function sameLayout(left: WorkbenchLayout, right: WorkbenchLayout) {
   return (
     left.editorToolRailWidth === right.editorToolRailWidth &&
     left.windowMode === right.windowMode &&
-    left.agentSidebarWidth === right.agentSidebarWidth
+    left.agentSidebarWidth === right.agentSidebarWidth &&
+    left.agentPaneOpen === right.agentPaneOpen &&
+    left.agentPaneMaximized === right.agentPaneMaximized
   );
 }
 
@@ -137,6 +142,12 @@ function normalizeWorkbenchLayout(layout: WorkbenchLayout): WorkbenchLayout {
       ? layout.windowMode
       : DEFAULT_WORKBENCH_WINDOW_MODE,
   };
+  if (layout.agentPaneOpen === true) {
+    normalized.agentPaneOpen = true;
+    // Only an open pane can fill the window.
+    if (layout.agentPaneMaximized === true)
+      normalized.agentPaneMaximized = true;
+  }
   // An untouched panel keeps no record.
   if (typeof layout.agentSidebarWidth === "number")
     normalized.agentSidebarWidth = clampWorkbenchSidebarWidth(

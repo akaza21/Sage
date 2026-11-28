@@ -97,8 +97,12 @@ export function Workbench() {
   const [agentVisited, setAgentVisited] = useState(windowMode === "agent");
   if (windowMode === "agent" && !agentVisited) setAgentVisited(true);
   const documentVisible = useDocumentVisible();
-  const [agentArtifactExpanded, changeAgentArtifact] = useState(false);
-  const [artifactMaximized, setArtifactMaximized] = useState(false);
+  const [agentArtifactExpanded, changeAgentArtifact] = useState(
+    initialLayout.agentPaneOpen === true,
+  );
+  const [artifactMaximized, setArtifactMaximized] = useState(
+    initialLayout.agentPaneMaximized === true,
+  );
   if (!agentArtifactExpanded && artifactMaximized) setArtifactMaximized(false);
   // The docked preference survives the auto-hidden band; the overlay does not.
   const [navigationCollapsed, setNavigationCollapsed] = useState(false);
@@ -162,8 +166,15 @@ export function Workbench() {
     writeWorkbenchLayout({
       editorToolRailWidth,
       windowMode,
+      agentPaneOpen: agentArtifactExpanded,
+      agentPaneMaximized: artifactMaximized,
     });
-  }, [editorToolRailWidth, windowMode]);
+  }, [
+    editorToolRailWidth,
+    windowMode,
+    agentArtifactExpanded,
+    artifactMaximized,
+  ]);
   const enterEditor = useCallback(() => setWindowMode("editor"), []);
   const enterNotificationChat = useCallback(() => {
     changeAgentArtifact(false);

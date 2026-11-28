@@ -53,7 +53,11 @@ export function PlanActivity({ item }: { item: PlanItem }) {
           <li key={`${index}:${entry.label}`} data-plan-state={entry.state}>
             <PlanMark state={entry.state} />
             <span>{entry.label}</span>
-            <span className="sr-only">{toolStateLabels[entry.state]}</span>
+            <span className="sr-only">
+              {entry.state === "skipped"
+                ? "Skipped"
+                : toolStateLabels[entry.state]}
+            </span>
           </li>
         ))}
       </ol>

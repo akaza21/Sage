@@ -240,6 +240,7 @@ fn fixture_with_observation(
                     native_session_import: false,
                     native_review: false,
                     native_background_terminals: false,
+                    background_task_output_read: false,
                     goal: sage_acp_protocol::intent::GoalCapabilities {
                         observes,
                         pause: true,
