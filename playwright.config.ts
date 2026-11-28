@@ -1,47 +1,47 @@
 import { defineConfig } from "@playwright/test";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveUiPort } from "./scripts/lib/ui-test-port.mjs";
+import {
+  journeyBackendPaths,
+  journeyUiPort,
+} from "./scripts/lib/journey-backend.mjs";
 
-const port = resolveUiPort();
+// User journeys against the real debug backend: each test starts the Sage
+// app built by scripts/build-journey-backend.mjs on a throwaway profile and
+// a temporary git workspace, and pairs this browser with it through the dev
+// bridge. The only stand-in is the fake ACP agent at the process edge.
+const root = path.dirname(fileURLToPath(import.meta.url));
+const port = journeyUiPort();
 const baseURL = `http://127.0.0.1:${port}`;
+const { runFile } = journeyBackendPaths(root);
 
 export default defineConfig({
-  testDir: "./tests/ui",
-  testMatch: ["**/*.visual.ts", "**/agent-turn-journeys.spec.ts"],
-  snapshotPathTemplate:
-    "{testDir}/workbench.visual.spec.ts-snapshots/{arg}-{projectName}-{platform}{ext}",
+  testDir: "./tests/journeys",
+  testMatch: "**/*.journey.ts",
+  globalSetup: "./tests/journeys/support/globalSetup.ts",
+  // One backend at a time: every test owns the profile and the workspace.
   fullyParallel: false,
   workers: 1,
-  timeout: 30_000,
-  expect: {
-    timeout: 5_000,
-    toHaveScreenshot: {
-      animations: "disabled",
-      caret: "hide",
-      stylePath: fileURLToPath(
-        new URL("./tests/ui/shared/visualScreenshot.css", import.meta.url),
-      ),
-      maxDiffPixelRatio: 0.002,
-    },
-  },
+  timeout: 60_000,
+  expect: { timeout: 10_000 },
   forbidOnly: Boolean(process.env.CI),
   retries: 0,
   reporter: process.env.CI ? [["line"], ["html", { open: "never" }]] : "line",
-  outputDir: "output/playwright",
+  outputDir: "output/journeys",
   use: {
     baseURL,
     browserName: "chromium",
     colorScheme: "dark",
     locale: "en-US",
-    timezoneId: "Asia/Calcutta",
-    trace: "off",
+    viewport: { width: 1380, height: 880 },
+    trace: "retain-on-failure",
     screenshot: "only-on-failure",
     video: "off",
   },
-  projects: [{ name: "chromium" }],
   webServer: {
-    command: `npm run dev:ui-fixture -- --mode ui-fixture --port ${port} --strictPort`,
+    command: `node node_modules/vite/bin/vite.js --host 127.0.0.1 --port ${port} --strictPort --logLevel warn`,
     url: baseURL,
+    env: { SAGE_DEV_BRIDGE_RUN_FILE: runFile },
     reuseExistingServer: false,
     timeout: 120_000,
     stdout: "pipe",

@@ -6,10 +6,12 @@ export const BROWSER_POLICY_LIMITS = Object.freeze({
   depth: 16,
   fileBytes: 512 * 1024,
 });
-const SCAN_ROOTS = ["src", "src-tauri/src", "src-tauri/tests", "tests/ui"];
+const SCAN_ROOTS = ["src", "src-tauri/src", "src-tauri/tests", "tests"];
 const TEST_FILE =
-  /(\.test\.tsx?|\.visual\.ts|\.spec\.ts|(^|\/)tests?\.rs|_tests?\.rs)$|^src-tauri\/tests\/|^tests\/ui\/shared\//u;
+  /(\.test\.tsx?|\.visual\.ts|\.spec\.ts|(^|\/)tests?\.rs|_tests?\.rs)$|^src-tauri\/tests\//u;
 const BROWSER_PATH = /browser/iu;
+// Every file of the real-backend journeys, whatever its name.
+const JOURNEY_PATH = /^tests\/journeys\//u;
 const TS_BYPASS = [
   [
     /\b(?:test|it|describe)(?:\.describe)?\.(?:skip|only|fixme|todo|fails?|skipIf|runIf)\b/u,
@@ -22,23 +24,6 @@ const TS_BYPASS = [
 const RUST_BYPASS = [
   [/#\[(?:cfg_attr\([^\]]*)?\bignore\b/u, "ignores a Rust test"],
 ];
-export const RETRY_GUARD = "forbidBrowserRetries(";
-export const UI_RULE_DIRECTORY = "tests/ui/browser-ui-rules";
-export const UI_RULE_MAX_TOLERANCE_PX = 4;
-const UI_RULE_MEASURES = {
-  height: "number",
-  width: "number",
-  "background-color": "string",
-  "border-radius": "string",
-  "text-align": "string",
-  placeholder: "string",
-  "left-of": "other",
-  below: "other",
-  "right-inset": "number",
-  "left-inset": "number",
-  "gap-below": "number",
-};
-
 async function filesBelow(root, relativeDirectory, budget, depth = 0) {
   if (depth > BROWSER_POLICY_LIMITS.depth)
     throw new Error(`${relativeDirectory} exceeds the policy walk depth.`);
@@ -93,84 +78,19 @@ export function bypassErrors(relativePath, source) {
   return errors;
 }
 
-export function retryGuardErrors(relativePath, source) {
-  return /^tests\/ui\/browser-[^/]+\.visual\.ts$/u.test(relativePath) &&
-    !source.includes(RETRY_GUARD)
-    ? [
-        `${relativePath} must call ${RETRY_GUARD}) so CI retries cannot hide a failure.`,
-      ]
-    : [];
-}
-
-export function uiRuleErrors(relativePath, ruleSet) {
-  const errors = [];
-  const ids = new Set();
-  const fail = (rule, message) =>
-    errors.push(`${relativePath} rule ${rule.id ?? "?"} ${message}`);
-  for (const rule of ruleSet.rules ?? []) {
-    if (ids.has(rule.id)) fail(rule, "is repeated.");
-    ids.add(rule.id);
-    if (typeof rule.source !== "string" || rule.source.trim() === "")
-      fail(rule, "does not say where its value was measured.");
-    if (typeof rule.selector !== "string" || rule.selector.trim() === "")
-      fail(rule, "has no selector.");
-    const kind = UI_RULE_MEASURES[rule.measure];
-    if (!kind) fail(rule, `uses unknown measure ${rule.measure}.`);
-    else if (
-      kind === "other"
-        ? typeof rule.other !== "string"
-        : typeof rule.expected !== kind
-    )
-      fail(
-        rule,
-        `needs a ${kind === "other" ? "comparison selector" : `${kind} expectation`}.`,
-      );
-    if (
-      (rule.measure === "right-inset" || rule.measure === "left-inset") &&
-      typeof rule.within !== "string"
-    )
-      fail(rule, "needs a containing selector.");
-    if (rule.measure === "gap-below" && typeof rule.other !== "string")
-      fail(rule, "needs a comparison selector.");
-    const tolerance = rule.tolerancePx ?? 0;
-    if (
-      !Number.isFinite(tolerance) ||
-      tolerance < 0 ||
-      tolerance > UI_RULE_MAX_TOLERANCE_PX
-    )
-      fail(
-        rule,
-        `allows ${tolerance} px (limit 0 to ${UI_RULE_MAX_TOLERANCE_PX}).`,
-      );
-  }
-  return errors;
-}
-
 export async function browserTestPolicyErrors(root) {
   const errors = [];
   const budget = { files: 0 };
   for (const directory of SCAN_ROOTS) {
     for (const file of await filesBelow(root, directory, budget)) {
-      if (!BROWSER_PATH.test(file)) continue;
-      const rustUnderBrowser = file.endsWith(".rs");
-      if (!TEST_FILE.test(file) && !rustUnderBrowser) continue;
+      if (!JOURNEY_PATH.test(file)) {
+        if (!BROWSER_PATH.test(file)) continue;
+        const rustUnderBrowser = file.endsWith(".rs");
+        if (!TEST_FILE.test(file) && !rustUnderBrowser) continue;
+      }
       const source = await readBounded(root, file);
-      errors.push(
-        ...bypassErrors(file, source),
-        ...retryGuardErrors(file, source),
-      );
+      errors.push(...bypassErrors(file, source));
     }
-  }
-  for (const file of await filesBelow(root, UI_RULE_DIRECTORY, { files: 0 })) {
-    if (!file.endsWith(".json")) continue;
-    let ruleSet;
-    try {
-      ruleSet = JSON.parse(await readBounded(root, file));
-    } catch (error) {
-      errors.push(`${file} is not valid JSON: ${error.message}`);
-      continue;
-    }
-    errors.push(...uiRuleErrors(file, ruleSet));
   }
   return errors;
 }

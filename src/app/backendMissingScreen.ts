@@ -1,5 +1,5 @@
 // Shown by the dev server when a plain browser tab has no Sage backend: no
-// desktop shell, no dev bridge, and not the Playwright `ui-fixture` mode.
+// desktop shell, no dev bridge, and not the smoke walk's `ui-fixture` mode.
 // Plain DOM with inline style properties, so it needs no app stylesheet.
 export function renderBackendMissing(root: HTMLElement): void {
   const panel = document.createElement("main");

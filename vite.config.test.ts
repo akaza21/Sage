@@ -763,7 +763,7 @@ describe("desktop-native chunk topology", () => {
       "tsconfig.json",
       "src/app/store.ts",
       "src/features/work/Surface.tsx",
-      "tests/ui/fixtures/visualScenarios.ts",
+      "tests/journeys/support/fixtures.ts",
     ]) {
       expect(ignores(path.join(root, source)), source).toBe(false);
     }

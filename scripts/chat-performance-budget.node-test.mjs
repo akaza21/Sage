@@ -18,7 +18,7 @@ test("CP-24 retained Chat envelope stays within browser performance budgets", ()
       "test",
       "tests/ui/chat-performance.visual.ts",
       "--config",
-      "playwright.config.ts",
+      "playwright.perf.config.ts",
       "--grep",
       "cap chat performance envelope",
     ],

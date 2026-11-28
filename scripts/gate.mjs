@@ -4,7 +4,7 @@
 //   node scripts/gate.mjs fast     pull-request CI, less the Rust tests
 //   node scripts/gate.mjs changed  everything pull-request CI runs
 //   node scripts/gate.mjs full     changed, plus this host's after-merge
-//                                  lanes and the visual suite
+//                                  lanes and the real-backend journeys
 //
 // The tiers follow CI's split; see "How changes ship" in README.md.
 //

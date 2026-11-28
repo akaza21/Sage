@@ -39,7 +39,7 @@ test("Rust gates rebuild the fixture before the existing test phases", () => {
 test("the local tiers follow the pull-request and after-merge split", () => {
   assert.deepEqual(Object.keys(plans), ["fast", "changed", "full"]);
   // fast is pull-request CI less the Rust tests; changed is all of it; full
-  // adds this host's after-merge lanes and the visual suite.
+  // adds this host's after-merge lanes and the real-backend journeys.
   assert.deepEqual(plans.fast, [
     "policy",
     "prettier",
@@ -51,7 +51,7 @@ test("the local tiers follow the pull-request and after-merge split", () => {
     ...rustLane.slice(0, 4),
   ]);
   assert.deepEqual(plans.changed, [...plans.fast, ...rustLane.slice(4)]);
-  assert.deepEqual(plans.full, [...plans.changed, "ui"]);
+  assert.deepEqual(plans.full, [...plans.changed, "journeys"]);
   // The policy step is CI's policy command, and the release check mirrors
   // CI's bridge-and-release job.
   assert.deepEqual(stepConfiguration("policy").command, [

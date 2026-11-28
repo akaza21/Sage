@@ -3,10 +3,10 @@ import { isTauriRuntime } from "../../../src/ports/nativeInvoke";
 import type { WorkbenchPorts } from "../../../src/ports/workbenchPorts";
 import { createBrowserWorkbenchPorts } from "./browserWorkbenchPorts";
 
-// Test-only stand-in for src/ports/workbenchRuntime.ts. Vite resolves the app's
-// runtime import here only in the `ui-fixture` mode and under
-// Vitest. A page with a fake Tauri IPC surface still reaches the
-// native adapter; a plain page gets the in-page simulator.
+// Test-only stand-in for src/ports/workbenchRuntime.ts, used only by Vitest
+// and the smoke walk (Vite `ui-fixture` mode). A page with a fake Tauri IPC
+// surface still reaches the native adapter; otherwise the in-page simulator
+// answers.
 let ports: WorkbenchPorts | null = null;
 
 // The simulator stands in for a backend, so the app always mounts.
