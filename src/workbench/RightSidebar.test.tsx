@@ -50,6 +50,89 @@ describe("RightSidebar beta tool rail", () => {
     expect(screen.queryByRole("button", { name: "Problems" })).toBeNull();
     expect(screen.getByRole("button", { name: "Outline" })).toBeInTheDocument();
   });
+
+  it("hides and reshows the docked side bar from the shown view's item", () => {
+    useWorkbenchStore.setState({ sidebarOpen: true, sidebarView: "search" });
+    render(<RightSidebar compact={false} />);
+    const search = screen.getByRole("button", { name: "Search" });
+
+    fireEvent.click(search);
+    expect(screen.queryByLabelText("Search project tools")).toBeNull();
+    expect(search).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(search);
+    expect(screen.getByLabelText("Search project tools")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Outline" }));
+    expect(screen.getByLabelText("Outline project tools")).toBeInTheDocument();
+  });
+
+  it("counts pending changes across roots and nested repositories", () => {
+    const root = (rootId: string, paths: string[]): RootRepositoryStatus => ({
+      rootId,
+      state: "repository",
+      branch: "main",
+      changes: paths.map((relativePath) => ({
+        resource: { rootId, relativePath },
+        indexStatus: "unchanged",
+        worktreeStatus: "modified",
+        additions: 1,
+        deletions: 0,
+      })),
+      truncated: false,
+      changesOverflowed: false,
+      elapsedMs: 1,
+      message: null,
+    });
+    const repositories = (roots: RootRepositoryStatus[]) => ({
+      repositories: { roots, truncated: false, elapsedMs: 1 },
+    });
+    useWorkbenchStore.setState(
+      repositories([root("a", ["one.ts", "two.ts"]), root("b", ["three.ts"])]),
+    );
+    const { container } = render(<RightSidebar compact={false} />);
+    const scm = screen.getByRole("button", { name: "Source Control" });
+    expect(scm).toHaveTextContent("3");
+
+    act(() =>
+      useWorkbenchStore.setState({
+        ...repositories([root("a", [])]),
+        repositorySummaries: [
+          {
+            ref: { rootId: "a", relativePath: "api" },
+            state: "repository",
+            branch: "main",
+            changeCount: 4,
+            changesOverflowed: false,
+            message: null,
+          },
+        ],
+      }),
+    );
+    expect(scm).toHaveTextContent("4");
+
+    act(() =>
+      useWorkbenchStore.setState({
+        ...repositories([root("a", [])]),
+        repositorySummaries: [],
+      }),
+    );
+    expect(container.querySelector(".activity-rail__badge")).toBeNull();
+  });
+
+  it("opens the Editor Settings tab from the activity bar's foot", async () => {
+    render(<RightSidebar compact={false} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Editor settings" }));
+
+    await vi.waitFor(() => {
+      const state = useWorkbenchStore.getState();
+      expect(state.activeTabId).toBe("settings:appearance");
+      expect(
+        state.tabs.filter((tab) => tab.kind === "settings").map((t) => t.id),
+      ).toEqual(["settings:appearance"]);
+    });
+  });
 });
 
 describe("RightSidebar Search", () => {

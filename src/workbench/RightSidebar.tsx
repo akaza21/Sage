@@ -1,7 +1,13 @@
-import { FileSearch, Files, GitBranch, ListTree } from "../ui/leanIcons";
+import {
+  FileSearch,
+  Files,
+  GitBranch,
+  ListTree,
+  Settings,
+} from "../ui/leanIcons";
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 
-import type { SidebarView } from "../app/store";
+import type { SidebarView, WorkbenchState } from "../app/store";
 import { useWorkbenchStore } from "../app/store";
 import { renderRegisteredTool } from "./surfaceRegistry";
 import { registerWorkbenchSurfaces } from "./registeredSurfaces";
@@ -21,21 +27,27 @@ const views: Array<{
 
 const sidebarPanelId = "project-tools-panel";
 
+/** VS Code's Source Control count: the listed changes across the roots and
+ * the repositories found one level down. */
+function pendingChanges({ repositories, repositorySummaries }: WorkbenchState) {
+  let count = 0;
+  for (const root of repositories.roots) count += root.changes.length;
+  for (const summary of repositorySummaries) count += summary.changeCount;
+  return count;
+}
+
 function SidebarContent({ view }: { view: SidebarView }) {
   return renderRegisteredTool(view);
 }
 
-export function RightSidebar({
-  compact,
-  railFirst = false,
-}: {
-  compact: boolean;
-  railFirst?: boolean;
-}) {
+/** Editor's activity bar and side bar, the rail leading. */
+export function RightSidebar({ compact }: { compact: boolean }) {
   const sidebarOpen = useWorkbenchStore((state) => state.sidebarOpen);
   const sidebarView = useWorkbenchStore((state) => state.sidebarView);
   const setSidebarView = useWorkbenchStore((state) => state.setSidebarView);
   const toggleSidebar = useWorkbenchStore((state) => state.toggleSidebar);
+  const openSettings = useWorkbenchStore((state) => state.openSettings);
+  const changesBadge = useWorkbenchStore(pendingChanges);
   const panelRef = useRef<HTMLElement>(null);
   const railButtonRefs = useRef(new Map<SidebarView, HTMLButtonElement>());
   const restoreRailFocus = useRef<SidebarView | null>(null);
@@ -62,8 +74,10 @@ export function RightSidebar({
   }, [sidebarOpen]);
 
   function selectView(id: SidebarView) {
-    if (compact && sidebarOpen && sidebarView === id) {
-      panelRef.current?.focus();
+    if (sidebarOpen && sidebarView === id) {
+      // As in VS Code, the shown view's item hides the docked side bar.
+      if (compact) panelRef.current?.focus();
+      else toggleSidebar();
       return;
     }
     setSidebarView(id);
@@ -109,31 +123,36 @@ export function RightSidebar({
           title={label}
           onClick={() => selectView(id)}
         >
-          <Icon size={19} strokeWidth={1.7} aria-hidden="true" />
+          <Icon size={24} strokeWidth={1.5} aria-hidden="true" />
+          {id === "sourceControl" && changesBadge ? (
+            <span className="activity-rail__badge" aria-hidden="true">
+              {changesBadge}
+            </span>
+          ) : null}
         </button>
       ))}
+      <button
+        className="activity-rail__button activity-rail__button--end"
+        type="button"
+        aria-label="Editor settings"
+        title="Editor settings"
+        onClick={() => void openSettings()}
+      >
+        <Settings size={24} strokeWidth={1.5} aria-hidden="true" />
+      </button>
     </nav>
   );
 
   return (
     <aside
-      className={`right-region ${sidebarOpen ? "" : "right-region--collapsed"}${
-        railFirst ? " right-region--leading" : ""
+      className={`right-region right-region--leading${
+        sidebarOpen ? "" : " right-region--collapsed"
       }`}
       aria-label="Project tools"
       onKeyDown={handleDrawerKeyDown}
     >
-      {railFirst ? (
-        <>
-          {rail}
-          {panel}
-        </>
-      ) : (
-        <>
-          {panel}
-          {rail}
-        </>
-      )}
+      {rail}
+      {panel}
     </aside>
   );
 }
