@@ -2551,3 +2551,56 @@ it("changes the visible chat's project while a right-pane File is active", async
   );
   expect((await ports.project.getBootstrapSnapshot()).activeTabId).toBe(chatId);
 });
+
+it("switches the new-chat draft's harness from its pill", async () => {
+  mount();
+  await settleLazyModules();
+  const pill = () => screen.getByRole("button", { name: "Harness" });
+  expect(pill()).toHaveTextContent("Draft harness");
+  fireEvent.click(pill());
+  fireEvent.click(await screen.findByRole("option", { name: /Other harness/ }));
+  await settleLazyModules();
+  expect(pill()).toHaveTextContent("Other harness");
+  expect(useWorkbenchStore.getState().newChatDraft?.harnessId).toBe(
+    otherHarness.id,
+  );
+});
+
+it("switches a just-created chat to another harness from its pill after the first send", async () => {
+  mount();
+  await settleLazyModules();
+  fireEvent.change(composer(), { target: { value: "First prompt" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() => expect(prompts).toHaveLength(1));
+  await settleLazyModules();
+  const chatId = (await ports.project.getBootstrapSnapshot()).activeTabId!;
+  const pill = () => screen.getByRole("button", { name: "Harness" });
+  expect(pill()).toHaveTextContent("Draft harness");
+  fireEvent.click(pill());
+  fireEvent.click(await screen.findByRole("option", { name: /Other harness/ }));
+  await settleLazyModules();
+  await waitFor(() => expect(pill()).toHaveTextContent("Other harness"));
+  expect(useWorkbenchStore.getState().chatUiById[chatId]?.harnessId).toBe(
+    otherHarness.id,
+  );
+});
+
+it("switches a just-created project-less chat to another harness from its pill", async () => {
+  await act(async () => useWorkbenchStore.getState().openNewChatDraft(null));
+  mount();
+  await settleLazyModules();
+  fireEvent.change(composer(), { target: { value: "First prompt" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() => expect(prompts).toHaveLength(1));
+  await settleLazyModules();
+  const chatId = prompts[0]!.chatId;
+  const pill = () => screen.getByRole("button", { name: "Harness" });
+  expect(pill()).toHaveTextContent("Draft harness");
+  fireEvent.click(pill());
+  fireEvent.click(await screen.findByRole("option", { name: /Other harness/ }));
+  await settleLazyModules();
+  await waitFor(() => expect(pill()).toHaveTextContent("Other harness"));
+  expect(useWorkbenchStore.getState().chatUiById[chatId]?.harnessId).toBe(
+    otherHarness.id,
+  );
+});

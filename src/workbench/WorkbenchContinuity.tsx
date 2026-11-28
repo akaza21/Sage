@@ -51,6 +51,11 @@ export function EditorContinuityKeeper({
   return null;
 }
 
+// With no project open yet (a fresh profile), Home still shows the
+// project-less new-chat draft; opening it creates the local project. Without
+// it the center falls back to a chat-less surface no harness can serve.
+const NO_PROJECT = "";
+
 export function AgentCenterKeeper({
   windowMode,
 }: {
@@ -61,18 +66,18 @@ export function AgentCenterKeeper({
   );
   const projectId = useWorkbenchStore((state) =>
     windowMode === "agent" &&
-    state.project &&
+    (state.project || state.phase === "ready") &&
     !state.projectTransitioning &&
     state.agentCenter !== "draft" &&
     agentCenterNeedsDraft(state.tabs, state.activeTabId)
-      ? state.project.id
+      ? (state.project?.id ?? NO_PROJECT)
       : null,
   );
   useEffect(() => {
     const state = useWorkbenchStore.getState();
     if (
-      projectId &&
-      state.project?.id === projectId &&
+      projectId !== null &&
+      (state.project?.id ?? NO_PROJECT) === projectId &&
       !state.projectTransitioning &&
       state.agentCenter !== "draft" &&
       agentCenterNeedsDraft(state.tabs, state.activeTabId) &&
@@ -80,7 +85,11 @@ export function AgentCenterKeeper({
       state.newChatDraftOpenOutcome !== "failed"
     )
       void state.openNewChatDraft(
-        state.project.isInternal ? undefined : projectId,
+        !state.project
+          ? null
+          : state.project.isInternal
+            ? undefined
+            : projectId,
         { requestFocus: false },
       );
   }, [projectId, newChatDraftOpenOutcome]);
