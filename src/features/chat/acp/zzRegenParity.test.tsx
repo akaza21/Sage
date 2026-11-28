@@ -187,7 +187,6 @@ const scenarios = Object.entries(parity.scenarios) as [
 
 it("regenerates outlines", async () => {
   for (const [, scenario] of scenarios) scenario.outline = await rendered(scenario.projection);
-  writeFileSync("src/features/chat/acp/harnessRenderParity.fixture.json", JSON.stringify(parity, null, 2) + "
-");
+  writeFileSync("src/features/chat/acp/harnessRenderParity.fixture.json", JSON.stringify(parity, null, 2) + "\n");
   expect(true).toBe(true);
 });
