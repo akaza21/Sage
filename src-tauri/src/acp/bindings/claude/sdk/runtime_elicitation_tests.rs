@@ -32,7 +32,7 @@ fn answer(
     request_id: &str,
     decision: PermissionDecision,
 ) -> (Value, Vec<AdapterEvent>) {
-    let denied = matches!(decision, PermissionDecision::Deny);
+    let denied = matches!(decision, PermissionDecision::Deny(_));
     let egress = runtime
         .command(AdapterCommand::ResolvePermission {
             request_id: SageServerRequestId::parse(request_id).unwrap(),
@@ -188,7 +188,7 @@ fn a_declined_elicitation_tells_the_mcp_server_the_user_declined() {
     let mut runtime = prompted();
     let (events, _) = elicit(&mut runtime, token_form());
     let (request_id, _) = card(&events).expect("question card");
-    let (reply, _) = answer(&mut runtime, &request_id, PermissionDecision::Deny);
+    let (reply, _) = answer(&mut runtime, &request_id, PermissionDecision::Deny(None));
     assert_eq!(reply["response"], json!({"action":"decline"}));
 }
 
