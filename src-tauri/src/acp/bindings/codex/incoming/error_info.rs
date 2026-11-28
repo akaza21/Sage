@@ -43,12 +43,16 @@ pub(super) fn failure_reason(
 ) -> Option<FailureReason> {
     let info = error.get("codexErrorInfo").filter(|info| !info.is_null())?;
     // A data-carrying variant is a one-member object keyed by its name.
-    let variant = match info {
-        Value::String(name) => Some(name.as_str()),
-        Value::Object(map) if map.len() == 1 => map.keys().next().map(String::as_str),
-        _ => None,
+    let (variant, http_status) = match info {
+        Value::String(name) => (Some(name.as_str()), None),
+        Value::Object(map) if map.len() == 1 => {
+            let (name, body) = map.iter().next().expect("single variant entry");
+            let status = body.get("httpStatusCode").and_then(Value::as_u64);
+            (Some(name.as_str()), status)
+        }
+        _ => (None, None),
     };
-    let (reason, remediation) = classify(variant.unwrap_or_default());
+    let (reason, remediation) = classify(variant.unwrap_or_default(), http_status);
     Some(FailureReason {
         id,
         reason,
@@ -57,7 +61,7 @@ pub(super) fn failure_reason(
     })
 }
 
-fn classify(variant: &str) -> (TurnTerminalReason, Option<&'static str>) {
+fn classify(variant: &str, http_status: Option<u64>) -> (TurnTerminalReason, Option<&'static str>) {
     use TurnTerminalReason::{AuthRequired, Other};
     match variant {
         "unauthorized" => (AuthRequired, Some(SIGN_IN)),
@@ -68,6 +72,14 @@ fn classify(variant: &str) -> (TurnTerminalReason, Option<&'static str>) {
         | "organizationSpendLimitExceeded" => (Other, Some(SPEND_LIMIT)),
         "rateLimitExceeded" => (Other, Some(RATE_LIMIT)),
         "contextWindowExceeded" => (Other, Some(CONTEXT_WINDOW)),
+        "httpConnectionFailed"
+        | "responseStreamConnectionFailed"
+        | "responseStreamDisconnected"
+        | "responseTooManyFailedAttempts"
+            if http_status == Some(401) =>
+        {
+            (AuthRequired, Some(SIGN_IN))
+        }
         "httpConnectionFailed"
         | "responseStreamConnectionFailed"
         | "responseStreamDisconnected"

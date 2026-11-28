@@ -1,9 +1,9 @@
 //! A failed Codex Turn's `codexErrorInfo`, as Codex 0.172.0 sends it, reaches
 //! SQLite as the shared terminal reason.
 
-use super::sign_in_tests::migrated_database_with_session;
+use super::sign_in_tests::migrated_database;
+use super::terminal_error_tests::{JournalShutdown, started_codex_turn};
 use super::*;
-use crate::acp::bindings::codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
 use crate::acp::{
     projection::TurnTerminalReasonProjection,
     runtime::{JournalHandle, ProjectionMailbox, SqliteAdapterBatchJournal},
@@ -11,8 +11,8 @@ use crate::acp::{
 };
 use sage_acp_protocol::lifecycle::TurnTerminalReason;
 
-/// Runs one Codex Turn that fails with `info`, returning what the last frame
-/// did and the stored state and reason.
+/// Runs one started Codex Turn that fails with `info`, returning what the
+/// last frame did and the stored state and reason.
 fn fail_turn(
     info: serde_json::Value,
 ) -> (
@@ -21,108 +21,43 @@ fn fail_turn(
     Option<TurnTerminalReasonProjection>,
 ) {
     runtime().block_on(async {
-        let database = migrated_database_with_session("sending", "external-session");
-        let mut codex =
-            CodexRuntime::fixture_with_identity(Platform::WindowsX86_64, [7; 32], session("one"));
-        let init = codex.command(AdapterCommand::Initialize).unwrap();
-        codex
-            .resolve_egress(init.into_token(), EgressResolution::Queued)
-            .unwrap();
-        let initialized = codex
-            .ingest(
-                &codex_frame(serde_json::json!({"id":1,"result":{
-                    "userAgent":user_agent("sage", "unknown"),
-                    "codexHome":MANAGED_CODEX_HOME,
-                    "platformFamily":"windows","platformOs":"windows"
-                }})),
-                &Mapper,
-            )
-            .unwrap();
-        codex
-            .resolve_egress(
-                initialized.egress()[0].token().clone(),
-                EgressResolution::Queued,
-            )
-            .unwrap();
-        let start = codex
-            .command(AdapterCommand::NewSession {
-                native_root: r"C:\repo".into(),
-                model: None,
-            })
-            .unwrap();
-        codex
-            .ingest(
-                &codex_frame(serde_json::json!({
-                    "id":codex_request_id(&start),"result":{"thread":{"id":"external-session"}}
-                })),
-                &Mapper,
-            )
-            .unwrap();
-        let prompt = codex
-            .command(AdapterCommand::Prompt {
-                prompt: Prompt::new("prompt", "Inspect only").unwrap(),
-                client_message_id: message(),
-                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            })
-            .unwrap();
+        let database = migrated_database();
         let intent = session_intent().bind_turn(ActiveTurnIntent {
             turn_id: turn("one"),
-            external_turn_id: None,
+            external_turn_id: Some(ExternalId::new("turn", "external-turn").unwrap()),
             client_message_id: message(),
         });
         let (handle, runner) = JournalHandle::new(DatabaseAcpStore::new(database.clone()));
+        let shutdown = JournalShutdown(handle.clone());
         let task = runner.spawn();
         let mut pump = AdapterPump::new(
-            codex,
+            started_codex_turn(),
             SqliteAdapterBatchJournal::new(handle.clone(), intent.clone()),
             Mapper,
             Arc::new(ProjectionMailbox::default()),
             intent,
         )
         .unwrap();
-        let turn = serde_json::json!({"id":"turn-B","rootTurnId":null,"items":[],
-            "itemsView":"notLoaded","status":"inProgress","error":null,
-            "startedAt":1795300000,"completedAt":null,"durationMs":null});
-        for (index, frame) in [
-            serde_json::json!({"id":codex_request_id(&prompt),"result":{"turn":turn}}),
-            serde_json::json!({"method":"turn/started","params":{
-                "threadId":"external-session","turn":turn}}),
-            serde_json::json!({"method":"item/started","params":{
-                "threadId":"external-session","turnId":"turn-B",
-                "item":{"id":"echo-1","type":"userMessage","clientId":"message-one"}}}),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            pump.push_stdout_chunk(&codex_line(frame), index as i64 + 2)
-                .await
-                .unwrap();
-        }
         let error = serde_json::json!({"message":"The turn failed upstream.",
             "codexErrorInfo":info,"additionalDetails":null,"misalignment":null});
-        pump.push_stdout_chunk(
-            &codex_line(serde_json::json!({"method":"error","params":{
-                "error":error,"willRetry":false,"threadId":"external-session","turnId":"turn-B"
-            }})),
-            8,
-        )
-        .await
-        .unwrap();
-        let mut failed = turn;
-        failed["status"] = "failed".into();
-        failed["error"] = error;
-        failed["completedAt"] = 1795300009.into();
-        failed["durationMs"] = 9000.into();
+        pump.push_stdout_chunk(&codex_line(serde_json::json!({"method":"error","params":{
+            "error":error,"willRetry":false,"threadId":"external-session","turnId":"external-turn"
+        }})), 8).await.unwrap();
         let last = pump
             .push_stdout_chunk(
                 &codex_line(serde_json::json!({
-                    "method":"turn/completed","params":{"threadId":"external-session","turn":failed}
+                    "method":"turn/completed","params":{"threadId":"external-session","turn":{
+                        "id":"external-turn","rootTurnId":null,"items":[],"itemsView":"notLoaded",
+                        "status":"failed","error":error,"startedAt":1795300000,
+                        "completedAt":1795300009,"durationMs":9000}}
                 })),
                 9,
             )
             .await;
+        drop(pump);
         handle.close_when_drained();
         task.await.unwrap();
+        drop(shutdown);
         let connection = database.connection();
         let state = connection
             .query_row("SELECT state FROM turns WHERE id='turn-one'", [], |row| {
@@ -172,20 +107,25 @@ fn a_codex_stream_disconnect_is_stored_as_a_connection_failure() {
 
 #[test]
 fn a_codex_sign_in_lost_mid_turn_is_the_shared_sign_in_refusal() {
-    let (last, state, reason) = fail_turn(serde_json::json!("unauthorized"));
-    assert!(matches!(
-        last,
-        Err(AdapterPumpError::Refused(NonfatalRefusal::SignIn))
-    ));
-    assert_eq!(state, "failed");
-    assert_eq!(
-        reason,
-        Some(TurnTerminalReasonProjection {
-            kind: TurnTerminalReason::AuthRequired,
-            message: Some("The turn failed upstream.".to_owned()),
-            remediation: Some("Sign in to Codex again, then retry.".to_owned()),
-        })
-    );
+    for info in [
+        serde_json::json!("unauthorized"),
+        serde_json::json!({"httpConnectionFailed": {"httpStatusCode": 401}}),
+    ] {
+        let (last, state, reason) = fail_turn(info);
+        assert!(matches!(
+            last,
+            Err(AdapterPumpError::Refused(NonfatalRefusal::SignIn))
+        ));
+        assert_eq!(state, "failed");
+        assert_eq!(
+            reason,
+            Some(TurnTerminalReasonProjection {
+                kind: TurnTerminalReason::AuthRequired,
+                message: Some("The turn failed upstream.".to_owned()),
+                remediation: Some("Sign in to Codex again, then retry.".to_owned()),
+            })
+        );
+    }
 }
 
 #[test]

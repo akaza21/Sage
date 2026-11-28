@@ -24,7 +24,7 @@ impl Drop for TempRoot {
     }
 }
 
-struct JournalShutdown(JournalHandle);
+pub(super) struct JournalShutdown(pub(super) JournalHandle);
 
 impl Drop for JournalShutdown {
     fn drop(&mut self) {
@@ -199,7 +199,7 @@ fn last_reply(database: &Database) -> String {
         .unwrap()
 }
 
-fn started_codex_turn() -> CodexRuntime {
+pub(super) fn started_codex_turn() -> CodexRuntime {
     let mut codex =
         CodexRuntime::fixture_with_identity(Platform::WindowsX86_64, [7; 32], session("one"));
     let init = codex.command(AdapterCommand::Initialize).unwrap();
