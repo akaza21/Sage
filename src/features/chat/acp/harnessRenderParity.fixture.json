@@ -403,6 +403,8 @@
         "  Starting on lib.rs.",
         "article",
         "  Use main.rs instead.",
+        "button",
+        "  Expand",
         "article",
         "  Switching to main.rs.",
         "group \"Message actions\"",
