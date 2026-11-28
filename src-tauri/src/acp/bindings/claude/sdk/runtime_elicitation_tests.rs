@@ -44,9 +44,9 @@ fn answer(
     if denied {
         runtime.commit_mandatory_egress(&token).unwrap();
     }
-    runtime
-        .resolve_egress(token, EgressResolution::Written)
-        .unwrap();
+    for resolution in [EgressResolution::Queued, EgressResolution::Written] {
+        runtime.resolve_egress(token.clone(), resolution).unwrap();
+    }
     let delivered = runtime
         .answers_delivered(&Mapper)
         .unwrap()
@@ -96,6 +96,10 @@ fn an_approval_that_opened_its_row_runs_it_once_allowed_and_a_late_delivery_leav
             decision: PermissionDecision::AllowOnce,
         })
         .unwrap();
+    let token = egress.into_token();
+    runtime
+        .resolve_egress(token.clone(), EgressResolution::Queued)
+        .unwrap();
     // Claude Code finished the tool before Sage heard the answer arrived.
     let done = feed(
         &mut runtime,
@@ -104,7 +108,7 @@ fn an_approval_that_opened_its_row_runs_it_once_allowed_and_a_late_delivery_leav
     );
     assert_eq!(row_state(&done), Some(ToolState::Completed));
     runtime
-        .resolve_egress(egress.into_token(), EgressResolution::Written)
+        .resolve_egress(token, EgressResolution::Written)
         .unwrap();
     assert!(runtime.answers_delivered(&Mapper).unwrap().is_none());
 }
