@@ -3365,7 +3365,7 @@ fn permission_request_waits_for_a_later_deny_and_never_emits_ingress_egress() {
                 "string:approval-1",
             )
             .unwrap(),
-            decision: PermissionDecision::Deny,
+            decision: PermissionDecision::DENY,
         })
         .expect("later deny");
     assert!(egress.token().is_mandatory());
@@ -3403,7 +3403,7 @@ fn permission_request_waits_for_a_later_deny_and_never_emits_ingress_egress() {
                 "string:approval-1",
             )
             .unwrap(),
-            decision: PermissionDecision::Deny,
+            decision: PermissionDecision::DENY,
         })
         .expect("later deny");
     assert_eq!(
@@ -3524,7 +3524,7 @@ fn codex_always_allow_uses_session_decision_only_for_supported_requests() {
                     "string:limited-command"
                 )
                 .unwrap(),
-                decision: PermissionDecision::AllowAlways,
+                decision: PermissionDecision::ALLOW_ALWAYS,
             })
             .is_err()
     );
@@ -3562,7 +3562,7 @@ fn codex_always_allow_uses_session_decision_only_for_supported_requests() {
                     "string:malformed-command"
                 )
                 .unwrap(),
-                decision: PermissionDecision::AllowAlways,
+                decision: PermissionDecision::ALLOW_ALWAYS,
             })
             .is_err()
     );
@@ -3638,7 +3638,7 @@ fn codex_always_allow_uses_session_decision_only_for_supported_requests() {
                     "string:approval-session",
                 )
                 .unwrap(),
-                decision: PermissionDecision::AllowAlways,
+                decision: PermissionDecision::ALLOW_ALWAYS,
             })
             .expect("session approval");
         let response: serde_json::Value = serde_json::from_slice(reply.frame().payload()).unwrap();
@@ -3681,7 +3681,7 @@ fn codex_always_allow_uses_session_decision_only_for_supported_requests() {
                     "string:approval-profile"
                 )
                 .unwrap(),
-                decision: PermissionDecision::AllowAlways,
+                decision: PermissionDecision::ALLOW_ALWAYS,
             })
             .is_err()
     );

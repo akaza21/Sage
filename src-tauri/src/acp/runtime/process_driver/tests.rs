@@ -96,9 +96,9 @@ impl HarnessAdapter for FakeAdapter {
             let token = match decision {
                 PermissionDecision::Ask => EgressToken::protocol_notification(),
                 PermissionDecision::AllowOnce
-                | PermissionDecision::AllowAlways
+                | PermissionDecision::AllowAlways(_)
                 | PermissionDecision::Answer(_) => EgressToken::permission_allow(external),
-                PermissionDecision::Deny => EgressToken::mandatory_deny(external, false),
+                PermissionDecision::Deny(_) => EgressToken::mandatory_deny(external, false),
             };
             return Ok(AdapterEgress::new(
                 OutboundFrame::new(br#"{"permission":true}"#.to_vec())
@@ -1011,6 +1011,8 @@ fn permission_write_settles_the_durable_decision() {
                 user_input: None,
                 category: sage_acp_protocol::intent::ToolCategory::Other,
                 summary: SafeText::new("summary", "permission").expect("summary"),
+                always_allow_scopes: Default::default(),
+                accepts_deny_reason: false,
                 offered_option_kinds: None,
                 reason: None,
             },
@@ -1074,6 +1076,8 @@ fn a_turn_that_only_waited_on_an_approval_ends_once_its_answer_is_written() {
                 user_input: None,
                 category: sage_acp_protocol::intent::ToolCategory::Other,
                 summary: SafeText::new("summary", "permission").expect("summary"),
+                always_allow_scopes: Default::default(),
+                accepts_deny_reason: false,
                 offered_option_kinds: None,
                 reason: None,
             },
@@ -1136,6 +1140,8 @@ fn raw_external_permission_id_tears_down_without_writing_a_decision() {
                 user_input: None,
                 category: sage_acp_protocol::intent::ToolCategory::Other,
                 summary: SafeText::new("summary", "permission").expect("summary"),
+                always_allow_scopes: Default::default(),
+                accepts_deny_reason: false,
                 offered_option_kinds: None,
                 reason: None,
             },
@@ -1783,6 +1789,8 @@ fn permission_resolution_after_process_exit_never_writes_to_dead_stdin() {
                 user_input: None,
                 category: sage_acp_protocol::intent::ToolCategory::Other,
                 summary: SafeText::new("summary", "permission").expect("summary"),
+                always_allow_scopes: Default::default(),
+                accepts_deny_reason: false,
                 offered_option_kinds: None,
                 reason: None,
             },

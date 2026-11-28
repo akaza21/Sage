@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -129,7 +130,7 @@ it("auto-hides under 800px, returns as an overlay, and restores the docked panel
   ).toBeInTheDocument();
   // The overlay floats over the chat; the grid keeps only the icon rail.
   expect((body() as HTMLElement).style.gridTemplateColumns).toBe(
-    "46px minmax(0, 1fr)",
+    "48px minmax(0, 1fr)",
   );
   // A press outside the panel, or Escape, puts it away; inside it stays.
   fireEvent.pointerDown(
@@ -220,6 +221,59 @@ it("starts a fresh profile in Agent, and never adds a chat when resources collap
   expect(useWorkbenchStore.getState().tabs).toEqual(tabs);
 });
 
+it("keeps the right-pane toggle in the toolbar for a new chat and opens the launcher", async () => {
+  const { container } = render(<Workbench />);
+  await settleLazyModules();
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+  await settleLazyModules();
+  expect(
+    screen.getByRole("heading", { name: "What should we work on?" }),
+  ).toBeVisible();
+  const toolbar = container.querySelector(".title-bar") as HTMLElement;
+  const toggle = within(toolbar).getByRole("button", {
+    name: /Show files and preview/,
+  });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(toggle).toHaveClass("pill-button");
+  fireEvent.click(toggle);
+  await settleLazyModules();
+  const pane = screen.getByRole("complementary", { name: "Agent artifacts" });
+  const launcher = within(pane).getByRole("region", { name: "New tab" });
+  // A draft has no session to review yet; the browser is a click away.
+  expect(
+    within(launcher).getByRole("button", { name: "Changes" }),
+  ).toBeDisabled();
+  expect(
+    within(launcher).getByRole("button", { name: "Browser" }),
+  ).toBeInTheDocument();
+  const hide = within(toolbar).getByRole("button", {
+    name: "Hide files and preview",
+  });
+  expect(hide).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(hide);
+  expect(
+    within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+  ).toHaveAttribute("aria-expanded", "false");
+});
+
+it("opens a chat's pane with Changes and Browser one click away", async () => {
+  const { container } = render(<Workbench />);
+  await settleLazyModules();
+  const toolbar = container.querySelector(".title-bar") as HTMLElement;
+  fireEvent.click(
+    within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+  );
+  await settleLazyModules();
+  const pane = screen.getByRole("complementary", { name: "Agent artifacts" });
+  const launcher = within(pane).getByRole("region", { name: "New tab" });
+  expect(
+    within(launcher).getByRole("button", { name: "Changes" }),
+  ).toBeInTheDocument();
+  expect(
+    within(launcher).getByRole("button", { name: "Browser" }),
+  ).toBeInTheDocument();
+});
+
 it("collapses navigation to its icon rail, keeps header New chat usable, and restores the user's divider width", async () => {
   const { container } = render(<Workbench />);
   await settleLazyModules();
@@ -229,7 +283,7 @@ it("collapses navigation to its icon rail, keeps header New chat usable, and res
   fireEvent.keyDown(splitter, { key: "End" });
   const body = container.querySelector(".workbench__body") as HTMLElement;
   const columns = body.style.gridTemplateColumns;
-  expect(columns).toMatch(/^502px /);
+  expect(columns).toMatch(/^504px /);
   fireEvent.click(
     screen.getByRole("button", { name: "Hide projects and chats" }),
   );
@@ -246,7 +300,7 @@ it("collapses navigation to its icon rail, keeps header New chat usable, and res
   expect(container.querySelector(".project-sidebar__scroll")).toBeNull();
   expect(container.querySelector(".project-sidebar__actions")).toBeNull();
   expect(container.querySelector(".project-sidebar__account")).toBeNull();
-  expect(body.style.gridTemplateColumns).toBe("46px minmax(0, 1fr)");
+  expect(body.style.gridTemplateColumns).toBe("48px minmax(0, 1fr)");
   expect(
     screen.queryByRole("separator", { name: "Resize project and chat rail" }),
   ).toBeNull();

@@ -102,6 +102,7 @@ impl ClaudeRuntime {
         // does not carry. Intersect the source offer with Sage's safe surface.
         capabilities.load_session = false;
         capabilities.child_transcript_read = self.stores_children;
+        capabilities.permission_reject_reason = self.refusal_reason;
         let default_model = models.first().map(|model| model.id.clone());
         let mut batch = AdapterBatchBuilder::new();
         batch.push_event(SharedEvent::Initialized {

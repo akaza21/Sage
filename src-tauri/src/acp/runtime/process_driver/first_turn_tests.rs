@@ -3717,6 +3717,7 @@ fn capabilities() -> CapabilitySnapshotV1 {
         active_turn_steer: false,
         child_conversation_projection: false,
         child_transcript_read: false,
+        permission_reject_reason: false,
         collaboration_event_projection: false,
         multi_root_extension_schema_id: None,
         model_count: 0,

@@ -119,3 +119,21 @@ textarea.acp-user-input__text {
   color: var(--color-danger);
   font-size: var(--font-size-xs);
 }
+
+/* Collapse and cancel sit at the right of the question card's header;
+   collapsed, the card keeps only its header (fields stay mounted). */
+.acp-user-input__head-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
+.acp-permission-prompt__kind > span ~ .acp-user-input__head-actions {
+  margin-inline-start: 0;
+}
+
+.acp-user-input[data-collapsed]
+  > :not(header, [role="status"], [role="alert"]) {
+  display: none;
+}

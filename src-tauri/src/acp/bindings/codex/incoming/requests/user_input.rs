@@ -33,6 +33,8 @@ pub(super) fn request(
         category: ToolCategory::Other,
         summary: SafeText::new("permissionSummary", "Answer the agent's questions")
             .expect("fixed summary"),
+        always_allow_scopes: Default::default(),
+        accepts_deny_reason: false,
         offered_option_kinds: Some(
             BoundedVec::new(
                 "permissionOptionKinds",
@@ -57,7 +59,7 @@ pub(super) fn request(
         PendingServerRequest {
             object,
             method: USER_INPUT_METHOD,
-            allow_always: false,
+            always: Vec::new(),
             turn,
             item,
             bytes,

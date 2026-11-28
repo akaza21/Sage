@@ -21,8 +21,10 @@ import { whenIdle } from "../ui/whenIdle";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import "./harness-browser-mode.css";
 import { registerWorkbenchSurfaces } from "./registeredSurfaces";
+import { AgentChatToolbarContext } from "./AgentChatRuntimeContext";
 import { RightSidebar } from "./RightSidebar";
 import { StatusBar } from "./StatusBar";
+import { WorkbenchNotices } from "./WorkbenchNotices";
 import type { TabStripProps } from "./TabStrip";
 import { TitleBar } from "./TitleBar";
 import { useAgentDesktopSidebarWidths } from "./useAgentDesktopSidebarWidths";
@@ -171,6 +173,9 @@ export function Workbench() {
     setWindowMode("agent");
   }, []);
   useNotificationNavigation(enterNotificationChat);
+  const [chatToolbar, chatToolbarRef] = useRetainedElement<HTMLDivElement>();
+  const [artifactToggleSlot, artifactToggleRef] =
+    useRetainedElement<HTMLDivElement>();
   const [terminalContainer, terminalSlotRef] =
     useRetainedElement<HTMLDivElement>();
   const dockSlot = useMemo(
@@ -182,6 +187,7 @@ export function Workbench() {
   const agentBodyProps = useMemo(
     () => ({
       bottomPanel: terminalDockSlot,
+      artifactToggleSlot,
       onPreviewTargetChange,
       layout: agentLayout,
       style: { gridTemplateColumns: agentLayout.gridTemplateColumns },
@@ -203,6 +209,7 @@ export function Workbench() {
     [
       agentArtifactExpanded,
       artifactMaximized,
+      artifactToggleSlot,
       agentCenterVisible,
       agentLayout,
       changeAgentArtifact,
@@ -231,7 +238,10 @@ export function Workbench() {
   const bodyStyle = compact
     ? undefined
     : {
-        gridTemplateColumns: `${editorToolRailWidth + EDITOR_ACTIVITY_BAR_WIDTH}px 8px minmax(0, 1fr)`,
+        // A hidden side bar gives its width back to the editor, as in VS Code.
+        gridTemplateColumns: sidebarOpen
+          ? `${editorToolRailWidth + EDITOR_ACTIVITY_BAR_WIDTH}px 8px minmax(0, 1fr)`
+          : `${EDITOR_ACTIVITY_BAR_WIDTH}px 0 minmax(0, 1fr)`,
       };
   return (
     <main
@@ -244,6 +254,10 @@ export function Workbench() {
         inert={resourceModal}
         agentNavigationCollapsed={!agentNavigationShown}
         onToggleAgentNavigation={toggleAgentNavigation}
+        chatSlotRef={chatToolbarRef}
+        artifactSlotRef={artifactToggleRef}
+        notices={<WorkbenchNotices />}
+        terminalControls={terminal.controls}
       />
       {isTauriRuntime() ? (
         <LazyModuleBoundary
@@ -265,10 +279,12 @@ export function Workbench() {
           label="Agent workspace"
           load={loadAgentWorkbenchBody}
           render={(Host) => (
-            <Host
-              {...agentBodyProps}
-              visible={agentVisible && documentVisible}
-            />
+            <AgentChatToolbarContext value={chatToolbar}>
+              <Host
+                {...agentBodyProps}
+                visible={agentVisible && documentVisible}
+              />
+            </AgentChatToolbarContext>
           )}
         />
       ) : null}
@@ -277,7 +293,14 @@ export function Workbench() {
           label="Agent settings"
           load={loadAgentSettings}
           render={(AgentSettingsSurface) => (
-            <AgentSettingsSurface chatRuntimeOwned={agentVisited} />
+            <AgentSettingsSurface
+              chatRuntimeOwned={agentVisited}
+              onOpenEditorSettings={() => {
+                useAgentSettingsState.getState().close();
+                setWindowMode("editor");
+                void useWorkbenchStore.getState().openSettings();
+              }}
+            />
           )}
         />
       ) : null}
@@ -289,7 +312,7 @@ export function Workbench() {
             data-editor-tools={editorToolMode}
           >
             <ExplorerReleasesOpenFiles.Provider value={true}>
-              <RightSidebar compact={compact} railFirst />
+              <RightSidebar compact={compact} />
             </ExplorerReleasesOpenFiles.Provider>
             {!compact ? (
               <WorkbenchSidebarSplitter
@@ -357,13 +380,9 @@ export function Workbench() {
           )}
         />
       ) : null}
-      <StatusBar
-        inert={resourceModal}
-        railLeading={windowMode === "editor"}
-        showSidebarToggle={windowMode === "editor"}
-        showEditorSettings={windowMode === "editor"}
-        terminalControls={terminal.controls}
-      />
+      {windowMode === "editor" ? (
+        <StatusBar terminalControls={terminal.controls} />
+      ) : null}
       {pendingClose ? (
         <LazyModuleBoundary
           label="Unsaved file confirmation"

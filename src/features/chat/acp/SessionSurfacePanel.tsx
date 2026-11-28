@@ -137,7 +137,7 @@ export function SessionSurfacePanel({
     isSideChatId(chatId)
       ? null
       : document.querySelector<HTMLButtonElement>(
-          'button[aria-label="Show chat resources"]',
+          'button[aria-label="Overview"]',
         );
   return (
     <section className="acp-session-surface" aria-label="Session activity">

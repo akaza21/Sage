@@ -83,12 +83,14 @@ export function AgentToolsProvider({
   const terminalAvailable = isTauriRuntime() && Boolean(onOpenTerminal);
   const launch = useCallback(
     (tool: AgentTool | "sessionImport", explicitId?: string) => {
-      const owner = agentToolOwner(explicitId);
-      if (!owner) return;
+      // The terminal dock is the window's, as the toolbar toggle: a draft
+      // can open it too.
       if (tool === "terminal") {
         if (terminalAvailable) onOpenTerminal?.();
         return;
       }
+      const owner = agentToolOwner(explicitId);
+      if (!owner) return;
       setLaunched({
         tool,
         chatId: owner,

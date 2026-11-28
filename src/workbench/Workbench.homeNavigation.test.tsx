@@ -366,9 +366,10 @@ it.each(["approval", "disabled"] as const)(
       expect(
         await screen.findByRole("group", { name: "Permission request" }),
       ).toBeVisible();
+      // The approval card sits above the composer, which stays mounted.
       expect(
-        screen.queryByRole("combobox", { name: "Message agent" }),
-      ).toBeNull();
+        screen.getByRole("combobox", { name: "Message agent" }),
+      ).toBeInTheDocument();
     } else {
       expect(
         screen.getByRole("combobox", { name: "Message agent" }),
@@ -516,7 +517,7 @@ it.each([false, true])(
     fireEvent.change(composer, { target: { value: "Keep this unsent text" } });
     for (let click = 0; click < 3; click += 1) {
       const navigation = screen.getByRole("navigation", {
-        name: "Primary navigation",
+        name: "Sidebar sections",
       });
       await act(async () =>
         fireEvent.click(within(navigation).getAllByRole("button")[0]!),
@@ -592,11 +593,7 @@ it.each([false, true])(
     const ensureLocal = vi.spyOn(ports.project, "ensureLocalProject");
     render(
       collapsed ? (
-        <AgentCollapsedNavigation
-          inert={false}
-          onOpenSettings={() => undefined}
-          onExpand={() => undefined}
-        />
+        <AgentCollapsedNavigation inert={false} onExpand={() => undefined} />
       ) : (
         <LeftSidebar />
       ),

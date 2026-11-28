@@ -25,6 +25,7 @@ export const FROZEN_ACP_TRANSPORT_FIELDS = Object.freeze({
     "nativeSessionCompact",
     "nativeSessionImport",
     "newSession",
+    "permissionRejectReason",
     "prompt",
     "promptImages",
     "promptResources",

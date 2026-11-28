@@ -603,11 +603,11 @@ impl HarnessAdapter for FakeAdapter {
                     EgressToken::protocol_notification()
                 }
                 sage_acp_protocol::permissions::PermissionDecision::AllowOnce
-                | sage_acp_protocol::permissions::PermissionDecision::AllowAlways
+                | sage_acp_protocol::permissions::PermissionDecision::AllowAlways(_)
                 | sage_acp_protocol::permissions::PermissionDecision::Answer(_) => {
                     EgressToken::permission_allow(request_id)
                 }
-                sage_acp_protocol::permissions::PermissionDecision::Deny => {
+                sage_acp_protocol::permissions::PermissionDecision::Deny(_) => {
                     EgressToken::mandatory_deny(request_id, false)
                 }
             };
@@ -1340,7 +1340,7 @@ fn later_deny_resolves_only_after_complete_write() {
         };
         pump.resolve_permission(
             &request_id,
-            sage_acp_protocol::permissions::PermissionDecision::Deny,
+            sage_acp_protocol::permissions::PermissionDecision::DENY,
             21,
         )
         .await
@@ -1379,7 +1379,7 @@ fn mandatory_deny_state_failures_block_or_tear_down_at_the_exact_boundary() {
             queue_failure
                 .resolve_permission(
                     &request_id,
-                    sage_acp_protocol::permissions::PermissionDecision::Deny,
+                    sage_acp_protocol::permissions::PermissionDecision::DENY,
                     21,
                 )
                 .await,
@@ -1405,7 +1405,7 @@ fn mandatory_deny_state_failures_block_or_tear_down_at_the_exact_boundary() {
         resolution_failure
             .resolve_permission(
                 &request_id,
-                sage_acp_protocol::permissions::PermissionDecision::Deny,
+                sage_acp_protocol::permissions::PermissionDecision::DENY,
                 21,
             )
             .await
@@ -2455,6 +2455,8 @@ fn permission() -> NormalizedPayload {
         user_input: None,
         category: ToolCategory::Other,
         summary: SafeText::new("summary", "denied by policy").unwrap(),
+        always_allow_scopes: Default::default(),
+        accepts_deny_reason: false,
         offered_option_kinds: None,
         reason: None,
     }
@@ -2557,6 +2559,8 @@ fn question_pump(
         payload: NormalizedPayload::PermissionRequest {
             category: ToolCategory::Other,
             summary: SafeText::new("summary", "Answer the agent's questions").unwrap(),
+            always_allow_scopes: Default::default(),
+            accepts_deny_reason: false,
             offered_option_kinds: None,
             reason: None,
             user_input: Some(Box::new(request)),

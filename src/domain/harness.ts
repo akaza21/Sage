@@ -124,11 +124,18 @@ export const harnessSettling = (harness: HarnessDefinition) =>
   harness.installState === "detecting" ||
   (!!harness.versionChecking && harness.installState !== "available");
 
+/**
+ * The remembered harness when it can start, else the first that can. With
+ * `signedOut` (a new chat's default), a harness Sage knows is signed out is
+ * passed over while another can start; it stays the fallback.
+ */
 export function preferredAvailableHarness(
   harnesses: readonly HarnessDefinition[],
   rememberedId?: string | null,
+  signedOut?: (harness: HarnessDefinition) => boolean,
 ): HarnessDefinition | null {
   let best: HarnessDefinition | null = null;
+  let fallback: HarnessDefinition | null = null;
   for (const harness of harnesses) {
     // Kept while it is checked, so a harness answering first never takes
     // the remembered one's place.
@@ -138,10 +145,14 @@ export function preferredAvailableHarness(
       (harness.transport === "acp" && !harness.bindingId)
     )
       continue;
+    if (signedOut?.(harness)) {
+      if (harness.id === rememberedId || !fallback) fallback = harness;
+      continue;
+    }
     if (harness.id === rememberedId) return harness;
     best ??= harness;
   }
-  return best;
+  return best ?? fallback;
 }
 
 export interface ModelOption {

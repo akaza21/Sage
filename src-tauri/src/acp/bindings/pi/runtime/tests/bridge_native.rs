@@ -129,7 +129,7 @@ fn installed_pi_discovers_commands_and_gates_extension_execution_in_both_modes()
             SessionAccessMode::ReadOnly,
             SessionAccessMode::WorkspaceWrite,
         ] {
-            for decision in [PermissionDecision::Deny, PermissionDecision::AllowOnce] {
+            for decision in [PermissionDecision::DENY, PermissionDecision::AllowOnce] {
                 if ["concurrent", "overflow", "cancel", "abandoned"].contains(&scenario)
                     && (mode != SessionAccessMode::WorkspaceWrite
                         || decision != PermissionDecision::AllowOnce)
@@ -336,7 +336,7 @@ fn installed_pi_discovers_commands_and_gates_extension_execution_in_both_modes()
                         }
                     }
                     assert!(settled_seen, "Pi must finish the turn");
-                    let denied = decision == PermissionDecision::Deny;
+                    let denied = decision == PermissionDecision::DENY;
                     if scenario == "abandoned" {
                         assert_eq!(cards, 3);
                         let nested: Vec<_> = results

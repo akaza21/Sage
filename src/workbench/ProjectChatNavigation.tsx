@@ -26,10 +26,8 @@ import {
   useRailHoverCard,
 } from "./agentRailInteractions";
 import { agentRailTrailingState } from "./agentRailStatusView";
-import {
-  ProjectChatActionMenu,
-  ProjectChatTrailingState,
-} from "./ProjectChatActionMenu";
+import { ProjectChatActionMenu } from "./ProjectChatActionMenu";
+import { ProjectChatTrailingState } from "./ProjectChatTrailingState";
 import type * as HoverChunk from "./ProjectChatHoverCard";
 import type * as RenameChunk from "./ProjectChatRename";
 import { chatRowErrorId } from "./chatRowError";
@@ -286,6 +284,7 @@ export function ProjectChatNavigation({
                   awaitingApproval={Boolean(approvalLabel)}
                   focused={focused}
                   state={trailingState}
+                  updatedAt={tab.updatedAt}
                 />
                 <div className="project-chat__quick-actions">
                   <button

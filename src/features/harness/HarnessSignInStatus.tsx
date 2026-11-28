@@ -92,7 +92,16 @@ export function HarnessSignInRecovery({
   );
 }
 
-export function HarnessAccountMenu({ avatar }: { avatar: string }) {
+/** With `onShowHarnesses` this is the Agent rail's harness button: a green
+ *  dot when no checked harness needs sign-in, amber with the sign-in menu
+ *  when one does. */
+export function HarnessAccountMenu({
+  avatar,
+  onShowHarnesses,
+}: {
+  avatar: ReactNode;
+  onShowHarnesses?: () => void;
+}) {
   useHarnessSignIn();
   const needsSignIn = harnessesNeedingSignIn();
   const [open, setOpen] = useState(false);
@@ -101,9 +110,15 @@ export function HarnessAccountMenu({ avatar }: { avatar: string }) {
   if (!needsSignIn.length) {
     if (open) setOpen(false);
     return (
-      <span className="account-avatar" aria-hidden="true">
+      <button
+        type="button"
+        className="account-avatar harness-account"
+        aria-label="Harnesses: signed in"
+        onClick={onShowHarnesses}
+      >
         {avatar}
-      </span>
+        <span className="harness-account__attention harness-account__attention--ok" />
+      </button>
     );
   }
   return (
