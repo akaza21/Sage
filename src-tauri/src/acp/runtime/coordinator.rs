@@ -73,12 +73,12 @@ pub(crate) struct SendCoordinator<A> {
     publisher: Arc<dyn ProjectionPublisher>,
 }
 
+#[expect(
+    dead_code,
+    reason = "callers treat a duplicate as settled and never read its stored turn"
+)]
 pub(crate) enum PrepareDispatch {
     Applied(ActiveDispatch),
-    #[allow(
-        dead_code,
-        reason = "callers treat a duplicate as settled and do not inspect the stored turn"
-    )]
     Duplicate(PreparedTurn),
 }
 

@@ -1208,43 +1208,6 @@ fn managed_staging_prerequisite_rejects_a_different_package_and_state_binding() 
     }
 }
 
-#[cfg(windows)]
-#[test]
-#[ignore = "requires exact SAGE_CODEX_PACKAGE_ROOT and SAGE_CODEX_STATE_ROOT managed roots"]
-fn exact_registry_package_and_state_satisfy_managed_prerequisite_without_launch_authority() {
-    let package_root = std::env::var("SAGE_CODEX_PACKAGE_ROOT")
-        .expect("set SAGE_CODEX_PACKAGE_ROOT to the extracted pinned win32-x64 package");
-    let mut packet = packet_value();
-    relocate_package_root(&mut packet, &package_root);
-    let state_root = std::env::var("SAGE_CODEX_STATE_ROOT")
-        .expect("set SAGE_CODEX_STATE_ROOT to the exact existing isolated state root");
-    relocate_codex_home(&mut packet, &state_root);
-    let packet = parse_packet_metadata(&serde_json::to_vec(&packet).unwrap()).unwrap();
-    let requirements = parse_reproduction_requirements(REPRODUCTION_FIXTURE, &packet).unwrap();
-    let configured_root =
-        ConfiguredManagedPackageRoot::new(std::path::PathBuf::from(package_root)).unwrap();
-    let inspection = inspect_managed_package(&packet, &configured_root).unwrap();
-    let reproduced = bind_reproduced_package(requirements, &packet, inspection).unwrap();
-    let managed_staging = inspect_managed_staging(&packet, &reproduced).unwrap();
-    let mut security_policy = security_policy_value();
-    security_policy["codexHome"] = json!(state_root);
-    let security_policy =
-        parse_security_policy(&serde_json::to_vec(&security_policy).unwrap(), &packet).unwrap();
-
-    assert!(matches!(
-        CodexRuntime::from_metadata_packet(
-            &packet,
-            &security_policy,
-            &reproduced,
-            &managed_staging,
-            [7; 32],
-            RuntimeEpoch::new(1).unwrap(),
-            SageAgentSessionId::parse("real-package-reproduction").unwrap(),
-        ),
-        Err(crate::acp::bindings::adapter::AdapterRuntimeError::LaunchUnavailable)
-    ));
-}
-
 #[test]
 fn pinned_codex_uses_captured_read_only_spellings_per_request_shape() {
     let mut candidate = adapter();

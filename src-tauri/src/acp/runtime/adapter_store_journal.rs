@@ -264,8 +264,7 @@ impl JournalRejectionContext {
                     kind: "agentWrite",
                     external_item_id: "turn-scoped".to_owned(),
                 }),
-                DurableAdapterEvent::PermissionRequest { intent, .. }
-                | DurableAdapterEvent::PermissionDeny { intent, .. } => {
+                DurableAdapterEvent::PermissionRequest { intent, .. } => {
                     Some(JournalRejectionItem {
                         kind: "permissionRequest",
                         external_item_id: intent.external_request_id.as_str().to_owned(),

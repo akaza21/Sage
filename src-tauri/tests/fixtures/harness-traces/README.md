@@ -39,7 +39,6 @@ Required keys:
 | codex | `fork-notifications` | captured from the Linux build of the pinned 0.167.0 app-server with no prompt (initialize, thread/start, thread/name/set, thread/fork without turns, five seconds of frames, thread/unsubscribe); app-server is not ACP, so the contract declares a blocker and `codex/runtime/tests/fork_tests.rs` replays the frames |
 | codex | `review-inline`, `compact` | captured from the same build against a local model provider that refuses every request, so no credentials are involved: an inline `review/start` of uncommitted changes, and a prompt followed by `thread/compact/start`; both contracts declare a blocker and `codex/tests/session_action_tests.rs` replays the frames |
 | pi | — | pending, native rpc protocol needs its own capture driver |
-| omp | — | pending |
 
 ## Unexercised by real traces
 

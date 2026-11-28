@@ -14,10 +14,6 @@ impl AcpService {
         let budget = crate::acp::process::graceful_exit::close_budget();
         self.close_agent_tabs_for_shutdown(started + budget);
         self.clear_lane_channels();
-        let settlement = self.read_text_files.terminalize_all();
-        if !settlement.wait_until(started + budget) {
-            return Err(crate::acp::runtime::HostError::Deadline);
-        }
         let mut failure = None;
         #[cfg(all(test, windows))]
         self.record_shutdown_stage("discovery");
@@ -147,14 +143,8 @@ impl Drop for AcpService {
         self.browser_attachments.retire_all();
         self.clear_lane_channels();
         let started = Instant::now();
-        let settlement = self.read_text_files.terminalize_all();
         let budget = crate::acp::process::graceful_exit::close_budget();
         let recovery_deadline = started + budget;
-        // A timed-out writer retains Arc-owned state and may still emit. Drop
-        // must not claim a completed ACP teardown in that effect-unknown case.
-        if !settlement.wait_until(recovery_deadline) {
-            return;
-        }
         let mut recovery_attempts = 0_u8;
         while recovery_attempts < 2
             && Instant::now() < recovery_deadline

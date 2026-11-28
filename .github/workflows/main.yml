@@ -1,7 +1,8 @@
 name: After merge
 
 # The heavy and cross-platform checks that pull requests skip. Every push to
-# main runs the Rust lanes on Windows and macOS and the Windows budget lane;
+# main runs the Rust lanes on Windows and macOS, the Windows budget lane and
+# the real-browser native (WebView2) and CDP (Chromium) lanes;
 # the nightly and requested runs also build the desktop packages. Each push
 # and nightly run then sets one issue per job from the latest results on
 # main: open while the job fails, closed once it passes
@@ -93,6 +94,36 @@ jobs:
       - name: Run the Windows budget lane
         run: npm run test:budgets:windows
 
+  # The real-browser security lanes. Each drives a browser that the Rust test
+  # phases cannot: WebView2 (a remote page probing Tauri IPC, popups, TLS,
+  # downloads and DevTools) and headless Chromium (isolated worlds against a
+  # hostile page).
+  native-lane:
+    name: Native lane (WebView2)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust-setup
+      - name: Run the WebView2 native lane
+        run: npm run test:native-lane
+
+  cdp-lane:
+    name: CDP lane (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/rust-setup
+      # Ubuntu 24.04 blocks the unprivileged user namespaces that Chrome's
+      # sandbox needs; the lane keeps the sandbox on.
+      - name: Allow Chrome's sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Run the Chromium CDP lane
+        env:
+          SAGE_TEST_CHROMIUM: /usr/bin/google-chrome
+        run: npm run test:cdp-lane
+
   # Packages build nightly and on request, not per push (as Zed bundles).
   packages:
     name: Desktop packages
@@ -104,6 +135,8 @@ jobs:
     needs:
       - rust
       - windows-budget
+      - native-lane
+      - cdp-lane
       - packages
     # A requested branch run reports in its own checks, not in issues.
     if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' }}

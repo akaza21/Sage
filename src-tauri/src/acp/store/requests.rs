@@ -3,11 +3,10 @@ use rusqlite::{Transaction, params};
 #[cfg(test)]
 use sage_acp_protocol::lifecycle::ServerRequestState;
 #[cfg(test)]
+use sage_acp_protocol::permissions::DeclineCommit;
+#[cfg(test)]
 use sage_acp_protocol::permissions::{PermissionError, PermissionJournal};
-use sage_acp_protocol::{
-    contract::SageItemId,
-    permissions::{DeclineCommit, PermissionIntent},
-};
+use sage_acp_protocol::{contract::SageItemId, permissions::PermissionIntent};
 
 use super::{
     EntityMutation, MutationDisposition, StoreError,
@@ -192,7 +191,8 @@ fn commit_decline(
     Ok(result)
 }
 
-pub(super) fn commit_decline_in(
+#[cfg(test)]
+fn commit_decline_in(
     transaction: &Transaction<'_>,
     intent: &PermissionIntent,
     now: i64,
@@ -324,6 +324,7 @@ fn duplicate(
         disposition: MutationDisposition::Duplicate,
     })
 }
+#[cfg(test)]
 fn ensure_one(changed: usize, resource: &'static str) -> Result<(), StoreError> {
     if changed == 1 {
         Ok(())

@@ -231,12 +231,6 @@ impl PiTranslator {
                     .resolve_abort(true);
                 Ok(vec![AdapterOutput::CommandAccepted { command: "abort" }])
             }
-            PendingKind::Messages => Ok(vec![AdapterOutput::Messages(parse_messages(
-                &response.data,
-            )?)]),
-            PendingKind::Entries => {
-                Ok(vec![AdapterOutput::Entries(parse_entries(&response.data)?)])
-            }
             PendingKind::Native(command) => Ok(vec![AdapterOutput::NativeReply {
                 command_id: response.id,
                 command,

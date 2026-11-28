@@ -30,11 +30,10 @@ pub struct PreviewLimits {
     pub revision_max: u64,
 }
 
-/// ACP P-02 whole-source cap, its exact `+1` disk probe, and the sole
-/// expanded response ceiling (six JSON bytes per input byte plus envelope).
+/// Whole-source cap for a bounded workspace text read, and its exact `+1`
+/// disk probe.
 pub const P02_READ_TEXT_SOURCE_BYTES: usize = 2 * 1024 * 1024;
 pub const P02_READ_TEXT_PROBE_BYTES: usize = P02_READ_TEXT_SOURCE_BYTES + 1;
-pub const P02_READ_TEXT_RESPONSE_BYTES: usize = P02_READ_TEXT_SOURCE_BYTES * 6 + 65_536;
 
 pub const PREVIEW_LIMITS: PreviewLimits = PreviewLimits {
     identifier_bytes: 512,

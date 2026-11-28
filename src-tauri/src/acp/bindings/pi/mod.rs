@@ -21,17 +21,12 @@ mod title_reply;
 mod title_request;
 mod translator;
 
-#[allow(unused_imports)]
-pub use manifest::{
-    ArtifactCandidate, ArtifactIdentity, CuratedPiBinding, PI_LICENSE, PI_NODE_MINIMUM, PI_PACKAGE,
-    PI_RPC_ARGS, PI_SOURCE_COMMIT, PI_VERSION, PiBindingCapabilities, PiBindingError, PiPlatform,
-    ResearchPiBinding,
-};
-#[allow(unused_imports)]
+#[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
+pub use manifest::PI_SOURCE_COMMIT;
+pub use manifest::{PI_PACKAGE, PI_VERSION};
 pub use protocol::{
-    AdapterError, AdapterOutput, EntrySummary, HistoryMessage, HistoryRole, ModelSummary,
-    NativeCommand, NativeRequest, Operation, Outbound, StateSnapshot, TerminalOutcome, ToolOutcome,
-    session_file_key,
+    AdapterError, AdapterOutput, ModelSummary, NativeCommand, NativeRequest, Operation, Outbound,
+    StateSnapshot, TerminalOutcome, ToolOutcome, session_file_key,
 };
 pub(crate) use runtime::{PiLaunch, PiRuntime};
 pub use translator::PiTranslator;

@@ -12,7 +12,7 @@ use sage_process::error::LaunchError;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EntryPointKind {
     NativeExecutable,
-    #[cfg_attr(not(windows), allow(dead_code, reason = "Windows-only"))]
+    #[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "Windows-only"))]
     WindowsBatchLauncher,
 }
 
@@ -23,11 +23,15 @@ pub(crate) enum RequiredContainment {
 }
 
 pub(crate) struct ArtifactExpectation {
-    #[cfg_attr(not(windows), allow(dead_code, reason = "Windows-only"))]
+    #[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "Windows-only"))]
     pub(crate) artifact_id: Uuid,
     pub(crate) canonical_absolute_path: PathBuf,
     pub(crate) sha256: [u8; 32],
     pub(crate) byte_len: u64,
+    #[cfg_attr(
+        not(any(windows, debug_assertions, feature = "diagnostics")),
+        expect(dead_code, reason = "only diagnostics report the process identity")
+    )]
     pub(crate) entrypoint_kind: EntryPointKind,
     pub(crate) manifest: Option<super::manifest::ManifestExpectation>,
 }
@@ -58,7 +62,7 @@ impl ArtifactExpectation {
         self
     }
 
-    #[cfg_attr(not(windows), allow(dead_code, reason = "Windows-only"))]
+    #[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "Windows-only"))]
     pub(crate) fn windows_batch_launcher(
         artifact_id: Uuid,
         canonical_absolute_path: PathBuf,
@@ -191,7 +195,7 @@ impl ProcessDeadlines {
 }
 
 pub(crate) struct LaunchSpec {
-    #[cfg_attr(not(windows), allow(dead_code, reason = "Windows-only"))]
+    #[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "Windows-only"))]
     pub(crate) binding_id: Uuid,
     pub(crate) runtime_epoch: u64,
     pub(crate) artifact: ArtifactExpectation,
@@ -208,15 +212,9 @@ pub(crate) struct LaunchSpec {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TreeExit {
-    Exited {
-        code: Option<i32>,
-    },
+    Exited { code: Option<i32> },
     Cancelled,
     Deadline,
-    #[allow(dead_code, reason = "only tests construct this variant so far")]
-    IdentityMismatch,
-    #[allow(dead_code, reason = "only tests construct this variant so far")]
-    ContainmentFailure,
     ProtocolFailure,
     ParentShutdown,
 }
@@ -334,8 +332,6 @@ impl ZeroProcessToken {
 /// zero-process proofs. Native resources remain owned by the platform layer.
 pub(super) struct LaunchFailureTracker {
     runtime_epoch: u64,
-    #[allow(dead_code, reason = "only tests read whether a child was created")]
-    child_created: bool,
     zero_confirmed: bool,
     token_minted: bool,
 }
@@ -344,17 +340,15 @@ impl LaunchFailureTracker {
     pub(super) fn pre_spawn(runtime_epoch: u64) -> Self {
         Self {
             runtime_epoch,
-            child_created: false,
             zero_confirmed: true,
             token_minted: false,
         }
     }
 
-    #[cfg_attr(not(windows), allow(dead_code, reason = "Windows-only"))]
+    #[cfg_attr(not(any(windows, test)), expect(dead_code, reason = "Windows-only"))]
     pub(super) fn child_created(runtime_epoch: u64) -> Self {
         Self {
             runtime_epoch,
-            child_created: true,
             zero_confirmed: false,
             token_minted: false,
         }
@@ -382,14 +376,9 @@ impl LaunchFailureTracker {
         Some(ZeroProcessToken::new(self.runtime_epoch))
     }
 
-    #[cfg_attr(not(windows), allow(dead_code, reason = "Windows-only"))]
+    #[cfg_attr(not(windows), expect(dead_code, reason = "Windows-only"))]
     pub(super) fn runtime_epoch(&self) -> u64 {
         self.runtime_epoch
-    }
-
-    #[cfg(test)]
-    pub(super) fn child_was_created(&self) -> bool {
-        self.child_created
     }
 }
 

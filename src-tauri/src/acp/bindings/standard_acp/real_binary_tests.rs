@@ -22,83 +22,19 @@ const SCRATCH_REMOVE_BACKOFF: Duration = Duration::from_millis(100);
 const PROMPT_SETTLE_GRACE: Duration = Duration::from_millis(2500);
 const DRAIN_POLL: Duration = Duration::from_millis(100);
 
-#[test]
-#[ignore = "requires exact SAGE_STANDARD_ACP_GEMINI_NODE and SAGE_STANDARD_ACP_GEMINI_ENTRYPOINT"]
-fn real_gemini_initialize_then_session_new_reports_sign_in_required() {
-    run_auth_refusal_probe(
-        "gemini-cli",
-        "SAGE_STANDARD_ACP_GEMINI_NODE",
-        "SAGE_STANDARD_ACP_GEMINI_ENTRYPOINT",
-    );
-}
-
-#[test]
-#[ignore = "requires exact SAGE_STANDARD_ACP_CURSOR_NODE and SAGE_STANDARD_ACP_CURSOR_ENTRYPOINT"]
-fn real_cursor_initialize_then_session_new_reports_sign_in_required() {
-    run_auth_refusal_probe(
-        "cursor-agent",
-        "SAGE_STANDARD_ACP_CURSOR_NODE",
-        "SAGE_STANDARD_ACP_CURSOR_ENTRYPOINT",
-    );
-}
-
-fn run_auth_refusal_probe(harness_id: &str, runtime_key: &str, entrypoint_key: &str) {
-    let profile = profile_for(harness_id).expect("curated standard ACP profile");
-    let runtime_path = required_path(runtime_key);
-    let entrypoint_path = required_path(entrypoint_key);
-    let root = scratch_root(harness_id);
-    let mut command = isolated_command(runtime_path, &root);
-    command.arg(entrypoint_path);
-    let mut child = spawn_acp(command, profile);
-    let responses = response_stream(&mut child);
-    let mut runtime = StandardAcpHandshake::new(profile);
-    send(
-        &mut child,
-        runtime.initialize().expect("initialize request"),
-    );
-    let initialized = receive(&responses, 1);
-    runtime
-        .accept_initialize(&initialized)
-        .expect("real binary initialize response");
-    send(
-        &mut child,
-        runtime
-            .new_session(root.to_str().expect("scratch path"))
-            .expect("session request"),
-    );
-    let session_new = receive(&responses, 2);
-    let result = runtime.accept_new_session(&session_new);
-    finish(child, root);
-    assert_eq!(result, Err(StandardAcpHandshakeError::SignInRequired));
-}
-
-#[test]
-#[ignore = "requires exact SAGE_STANDARD_ACP_CURSOR_NODE and SAGE_STANDARD_ACP_CURSOR_ENTRYPOINT"]
-fn real_cursor_still_answers_its_undocumented_acp_subcommand() {
-    let root = scratch_root("cursor-handshake");
-    let mut command = isolated_command(required_path("SAGE_STANDARD_ACP_CURSOR_NODE"), &root);
-    command.arg(required_path("SAGE_STANDARD_ACP_CURSOR_ENTRYPOINT"));
-    assert_acp_subcommand_survives("cursor-agent", command, root);
-}
-
-#[test]
-#[ignore = "requires exact SAGE_STANDARD_ACP_OPENCODE_EXECUTABLE"]
-fn real_opencode_still_answers_its_undocumented_acp_subcommand() {
-    let root = scratch_root("opencode-handshake");
-    let command = isolated_command(
-        required_path("SAGE_STANDARD_ACP_OPENCODE_EXECUTABLE"),
-        &root,
-    );
-    assert_acp_subcommand_survives("opencode", command, root);
-}
-
-#[test]
-#[ignore = "requires the observed Windows global npm OpenCode installation"]
-fn real_opencode_global_npm_shim_resolves_to_the_admitted_native_executable() {
+/// The global npm shim and the version it reports.
+fn installed_opencode_shim() -> (PathBuf, String) {
     let app_data = std::env::var_os("APPDATA").expect("APPDATA");
     let shim = PathBuf::from(app_data).join("npm").join("opencode.cmd");
     let reported_version = crate::harness_discovery::revalidate_harness_version("opencode", &shim)
         .expect("OpenCode shim version");
+    (shim, reported_version)
+}
+
+#[test]
+#[cfg_attr(not(feature = "e2e"), ignore = "needs OpenCode installed with npm")]
+fn real_opencode_global_npm_shim_resolves_to_the_admitted_native_executable() {
+    let (shim, reported_version) = installed_opencode_shim();
     let candidate = candidate_from_global_npm_shim(&shim, reported_version)
         .expect("global npm OpenCode candidate");
     let expected = shim
@@ -158,21 +94,13 @@ fn real_opencode_global_npm_shim_resolves_to_the_admitted_native_executable() {
     assert_acp_subcommand_survives("opencode", command, root);
 }
 
-fn required_path(key: &str) -> OsString {
-    std::env::var_os(key)
-        .unwrap_or_else(|| panic!("{key} must name an installed binary before this probe can run"))
-}
-
 #[cfg(windows)]
 #[test]
-#[ignore = "requires the observed Windows global npm OpenCode installation"]
+#[cfg_attr(not(feature = "e2e"), ignore = "needs OpenCode installed with npm")]
 fn real_opencode_survives_its_production_launch_spec_environment() {
     use crate::acp::bindings::runtime::RuntimeFactory;
 
-    let app_data = std::env::var_os("APPDATA").expect("APPDATA");
-    let shim = PathBuf::from(app_data).join("npm").join("opencode.cmd");
-    let reported_version = crate::harness_discovery::revalidate_harness_version("opencode", &shim)
-        .expect("OpenCode shim version");
+    let (shim, reported_version) = installed_opencode_shim();
     let root = scratch_root("opencode-production-launch");
     let project_root = crate::project_registry::ProjectRootAuthority::for_test(
         sage_acp_protocol::contract::SageProjectId::parse("project-opencode-launch")
@@ -234,14 +162,14 @@ fn real_opencode_survives_its_production_launch_spec_environment() {
 }
 
 #[test]
-#[ignore = "requires exact SAGE_STANDARD_ACP_OPENCODE_EXECUTABLE"]
+#[cfg_attr(not(feature = "e2e"), ignore = "needs OpenCode installed with npm")]
 fn real_opencode_routes_the_standard_acp_cancel_and_close_session_surface() {
     let profile = profile_for("opencode").expect("curated standard ACP profile");
     let root = scratch_root("opencode-session-core");
-    let command = isolated_command(
-        required_path("SAGE_STANDARD_ACP_OPENCODE_EXECUTABLE"),
-        &root,
-    );
+    let (shim, reported_version) = installed_opencode_shim();
+    let candidate = candidate_from_global_npm_shim(&shim, reported_version)
+        .expect("global npm OpenCode candidate");
+    let command = isolated_command(candidate.runtime.path.into_os_string(), &root);
     let mut child = spawn_acp(command, profile);
     let responses = response_stream(&mut child);
     let mut runtime = StandardAcpHandshake::new(profile);
@@ -372,8 +300,6 @@ fn isolated_command(program: OsString, root: &PathBuf) -> Command {
         root.join("home"),
         root.join("home").join("config"),
         root.join("home").join("data"),
-        root.join("gemini"),
-        root.join("cursor"),
     ] {
         std::fs::create_dir_all(state).expect("create isolated state");
     }
@@ -386,12 +312,7 @@ fn isolated_command(program: OsString, root: &PathBuf) -> Command {
         .env("HOME", root.join("home"))
         .env("XDG_CONFIG_HOME", root.join("home").join("config"))
         .env("XDG_DATA_HOME", root.join("home").join("data"))
-        .env("GEMINI_CLI_HOME", root.join("gemini"))
-        .env("GEMINI_CLI_NO_RELAUNCH", "true")
-        .env("CURSOR_CONFIG_DIR", root.join("cursor"))
-        .env("NO_OPEN_BROWSER", "1")
-        .env_remove("GEMINI_API_KEY")
-        .env_remove("GOOGLE_API_KEY");
+        .env("NO_OPEN_BROWSER", "1");
     command
 }
 

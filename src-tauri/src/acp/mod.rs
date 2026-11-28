@@ -3,7 +3,7 @@ pub(crate) mod background_terminals;
 pub(crate) mod bindings;
 #[cfg_attr(
     not(windows),
-    allow(dead_code, reason = "the in-app browser runtime is WebView2-only")
+    expect(dead_code, reason = "the in-app browser runtime is WebView2-only")
 )]
 pub mod browser;
 #[cfg(feature = "acp-fixture")]
@@ -23,7 +23,6 @@ pub mod projection;
 pub(crate) mod prompt_files;
 pub(crate) mod prompt_mentions;
 pub(crate) mod prompt_send;
-pub(crate) mod read_text_file;
 pub(crate) mod recovery;
 pub(crate) mod redaction;
 pub(crate) mod resource_mapper;

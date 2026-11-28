@@ -3,7 +3,7 @@ use crate::acp::bindings::adapter::{
 };
 use sage_acp_protocol::{
     contract::SafeText,
-    intent::{ExternalId, NormalizedPayload},
+    intent::NormalizedPayload,
     lifecycle::{ItemLifecycle, TurnState},
 };
 use sage_core::limits::LIMITS;
@@ -44,8 +44,8 @@ mod tool_cache;
 mod tool_output;
 use capabilities::capabilities;
 pub(super) use errors::map_pi;
+use identity::text_payload;
 pub(super) use identity::unsupported;
-use identity::{external, text_payload};
 
 impl PiRuntime {
     pub(super) fn translate_outputs(
@@ -163,23 +163,6 @@ impl PiRuntime {
             AdapterOutput::AutoCompactionSelected(enabled) => {
                 self.auto_compaction = Some(enabled);
                 (Some(AdapterEvent::IgnoredDuplicate), None)
-            }
-            AdapterOutput::Messages(messages) => {
-                let _ = messages;
-                (
-                    Some(unsupported(
-                        "pi_messages",
-                        "Pi history page is not projected",
-                    )),
-                    None,
-                )
-            }
-            AdapterOutput::Entries(entries) => {
-                let _ = entries;
-                (
-                    Some(unsupported("pi_entries", "Pi entry page is not projected")),
-                    None,
-                )
             }
             AdapterOutput::TurnRunning { turn_key } => {
                 self.require_turn(&turn_key)?;

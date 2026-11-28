@@ -15,8 +15,6 @@ pub(super) const ITEM_BYTES: usize = 262_144;
 pub(super) const MODEL_ENTRIES: usize = 128;
 pub(super) const MODEL_BYTES: usize = 262_144;
 pub(super) const MODEL_NAME_BYTES: usize = 8_192;
-pub(super) const PAGE_ENTRIES: usize = 256;
-pub(super) const PAGE_BYTES: usize = 2_097_152;
 
 const JSON_DEPTH: usize = 32;
 const JSON_NODES: usize = 16_384;
@@ -37,6 +35,7 @@ pub(super) enum Record {
     Event { kind: String, value: Value },
 }
 
+#[cfg(test)]
 pub(super) fn decode_record(bytes: &[u8]) -> Result<Record, AdapterError> {
     decode_record_with_optional_request(bytes, |_| None)
 }

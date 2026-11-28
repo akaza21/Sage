@@ -98,7 +98,6 @@ impl SettingsStore {
 
     /// Saves only while the record is still at `revision`, read and written under
     /// one lock.
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn set_browser_download_folder_if(&self, revision: i64, folder: &Path) -> AppResult<bool> {
         let text = admitted_text(folder)?;
         let connection = self.download_lock();

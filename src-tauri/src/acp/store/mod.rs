@@ -191,7 +191,10 @@ pub(crate) enum SendObservation {
     ZeroBytes,
     PossibleBytes,
     CompleteBytes,
-    #[allow(dead_code, reason = "only tests construct this variant so far")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only tests observe a correlated send so far")
+    )]
     Correlated,
     ProcessLost,
 }

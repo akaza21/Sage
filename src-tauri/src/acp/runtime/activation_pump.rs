@@ -126,12 +126,6 @@ pub(crate) enum ActivationPumpError {
     Backpressure,
     #[error("activation stdout is malformed")]
     Frame,
-    #[allow(
-        dead_code,
-        reason = "consumers handle this variant; nothing produces it yet"
-    )]
-    #[error("activation delivery may have written bytes and cannot be replayed")]
-    DeliveryUnknown,
     #[error("activation zero-byte retry is exhausted")]
     RetryExhausted,
     #[error("activation is blocked pending authoritative projection bootstrap")]

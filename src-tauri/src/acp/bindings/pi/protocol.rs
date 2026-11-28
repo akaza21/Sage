@@ -33,18 +33,10 @@ pub enum Operation {
     ClearQueue,
     Abort,
     GetState,
-    GetMessages,
-    GetEntries {
-        since: Option<String>,
-    },
     Resume {
         session_id: String,
         path: String,
     },
-    Load,
-    Close,
-    MultiRoot,
-    ForkOrClone,
     /// A request outside any Turn whose answer goes back to the caller that
     /// asked for it, never into the transcript.
     Native(NativeRequest),
@@ -193,25 +185,6 @@ pub fn is_session_key(key: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HistoryMessage {
-    pub role: HistoryRole,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HistoryRole {
-    User,
-    Assistant,
-    Tool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EntrySummary {
-    pub external_id: String,
-    pub kind: String,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TerminalOutcome {
     Completed,
@@ -226,8 +199,6 @@ pub enum TerminalOutcome {
 pub enum ToolOutcome {
     Completed,
     Failed,
-    Declined,
-    Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,8 +221,6 @@ pub enum AdapterOutput {
     Commands(serde_json::Value),
     ThinkingSelected(String),
     AutoCompactionSelected(bool),
-    Messages(Vec<HistoryMessage>),
-    Entries(Vec<EntrySummary>),
     TurnRunning {
         turn_key: String,
     },
@@ -368,8 +337,6 @@ pub enum AdapterOutput {
 pub enum AdapterError {
     #[error("Pi rejected the session configuration mutation")]
     ConfigMutationRejected,
-    #[error("Pi operation is not supported by the pinned RPC binding: {0}")]
-    UnsupportedOperation(&'static str),
     #[error("Pi prompting is unavailable until the curated artifact graph is admitted")]
     LaunchNotAdmitted,
     #[error("Pi command capacity is exhausted")]
@@ -392,6 +359,4 @@ pub enum AdapterError {
     EventSequence,
     #[error("Pi emitted a conflicting terminal update")]
     TerminalConflict,
-    #[error("Pi attempted a tool outside the verified read-only allowlist")]
-    PermissionViolation,
 }
