@@ -25,6 +25,7 @@ import type { TabKind } from "../domain/chat";
 import type { EditorDocument } from "../domain/workbench";
 import { contentText } from "../features/files/editorContent";
 import { settleLazyModules } from "../test/settleLazyModules";
+import { compactQuery, stubMatchMedia } from "../test/viewport";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
 import {
@@ -33,16 +34,12 @@ import {
   WORKBENCH_WINDOW_MODES,
 } from "./workbenchWindowMode";
 
-vi.mock("../features/chat/ChatSurface", () => ({
-  ChatSurface: () =>
-    createElement("section", { "aria-label": "Agent chat" }, "Active chat"),
-}));
-
 let compactViewport = false;
 
-vi.mock("./useCompactWorkbenchLayout", () => ({
-  useCompactWorkbenchLayout: () => compactViewport,
-}));
+// jsdom has no matchMedia; the compact breakpoint follows compactViewport.
+beforeEach(() => {
+  stubMatchMedia((query) => compactQuery(compactViewport)(query));
+});
 
 const initialState = useWorkbenchStore.getState();
 
@@ -54,6 +51,7 @@ beforeEach(() => writeWorkbenchLayout({ windowMode: "editor" }));
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   useAgentSettingsState.getState().close();
   localStorage.clear();
   compactViewport = false;

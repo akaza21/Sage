@@ -1,10 +1,10 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
 import type { ComponentProps } from "react";
-import type * as ConflictPresentation from "../features/git/conflictPresentation";
 import type { FileChange, ResourceRef } from "../domain/workbench";
 import { SourceChangeGroups } from "./SourceChangeGroups";
+import { SourceChangeRow as MemoisedRow } from "./SourceChangeRow";
 
 function SourceChangeRow({
   change,
@@ -29,15 +29,6 @@ function SourceChangeRow({
     />
   );
 }
-
-const { sourceChangeStatusChip } = vi.hoisted(() => ({
-  sourceChangeStatusChip: vi.fn(() => "M"),
-}));
-
-vi.mock("../features/git/conflictPresentation", async (importOriginal) => ({
-  ...(await importOriginal<typeof ConflictPresentation>()),
-  sourceChangeStatusChip,
-}));
 
 afterEach(cleanup);
 
@@ -111,12 +102,22 @@ it("updates only selected Source Change rows without staling their actions", () 
       revertInProgress={false}
     />
   );
+  // Performance guard: count renders of the production row through its
+  // memoised render function, so React's own memo bail-out decides what
+  // is counted.
+  const memoised = MemoisedRow as unknown as {
+    type: (props: { change: FileChange }) => unknown;
+  };
+  const renders = vi.spyOn(memoised, "type");
+  onTestFinished(() => renders.mockRestore());
   const { rerender } = render(<ChangeRows selected={resource} />);
-  sourceChangeStatusChip.mockClear();
+  renders.mockClear();
 
   rerender(<ChangeRows selected={secondResource} />);
 
-  expect(sourceChangeStatusChip).toHaveBeenCalledTimes(2);
+  expect(
+    renders.mock.calls.map(([row]) => row.change.resource.relativePath),
+  ).toEqual(["src/main.ts", "src/second.ts"]);
   fireEvent.click(
     screen.getByRole("button", { name: "Open diff for src/second.ts" }),
   );

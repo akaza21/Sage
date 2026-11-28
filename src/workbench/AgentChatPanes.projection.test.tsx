@@ -1,4 +1,3 @@
-import { useState } from "react";
 import {
   act,
   cleanup,
@@ -16,38 +15,21 @@ import {
 import { clearAgentChatOwner } from "../app/agentChatOwner";
 import { useWorkbenchStore } from "../app/store";
 import { agentSessionFixture } from "../domain/acpProjection.fixture";
-import type { AcpChatPage, AcpProjectionChangedEvent } from "../domain/acp";
-import { acpDesktop } from "../services/acpDesktop";
-import { useAcpChatProjection } from "../features/chat/acp/useAcpChatProjection";
+import type { AcpChatPage } from "../domain/acp";
+import { ACP_PROJECTION_CHANGED_EVENT } from "../services/acpDesktop";
+import { fakeNativeEachTest } from "../test/fakeNative";
+import { settleLazyModules } from "../test/settleLazyModules";
 import { AgentChatRuntimeHarness } from "../test/AgentChatRuntimeHarness";
 import { AgentChatPanes } from "./AgentChatPanes";
+import { registerWorkbenchSurfaces } from "./registeredSurfaces";
+// The chat surface the pane loads lazily, evaluated with the file so a cold
+// import does not run inside a one-second query.
+import "../features/chat/ChatSurface";
 
-vi.mock("./AgentChatCenterHeader", () => ({
-  AgentChatCenterHeader: () => null,
-}));
-vi.mock("../features/chat/transcriptLazy", () => ({
-  TranscriptPart: () => null,
-}));
-vi.mock("./surfaceRegistry", () => ({
-  renderRegisteredCanvas: (_kind: string, tab: { id: string }) => (
-    <ChatReader chatId={tab.id} />
-  ),
-}));
+// The Workbench registers its surfaces at startup; panes render through them.
+registerWorkbenchSurfaces();
 
-function ChatReader({ chatId }: { chatId: string }) {
-  const page = useAcpChatProjection(true, chatId);
-  const [draft, setDraft] = useState("");
-  return (
-    <>
-      <p>Chat session: {page?.currentSessionId}</p>
-      <input
-        aria-label="Draft"
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-      />
-    </>
-  );
-}
+/** A reader of the shared projection store, standing in for the artifact pane. */
 function Artifacts() {
   const page = useStore(acpProjectionStoreFor("chat-1"), (state) => state.page);
   return (
@@ -56,6 +38,7 @@ function Artifacts() {
     </aside>
   );
 }
+const native = fakeNativeEachTest();
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
   cleanup();
@@ -100,19 +83,11 @@ it("updates visible artifacts from native revisions while Chat sleeps, then rest
     turns: [],
     nextCursor: null,
   };
-  const listeners = new Set<(event: AcpProjectionChangedEvent) => void>();
-  vi.spyOn(acpDesktop, "subscribeProjectionChanges").mockImplementation(
-    async (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  );
-  vi.spyOn(acpDesktop, "subscribeSessionConfigChanges").mockResolvedValue(
-    () => undefined,
-  );
-  vi.spyOn(acpDesktop, "getChatPage").mockImplementation(async () => page);
+  // Rust answers with its current page for chat-1.
+  native.handle("get_acp_chat_page", () => page);
+  // jsdom has no layout scrolling (a platform edge).
+  Element.prototype.scrollIntoView = vi.fn();
+  Element.prototype.scrollTo = vi.fn();
   const tree = (visible: boolean) => (
     <AgentChatRuntimeHarness>
       <AgentChatPanes visible={visible} />
@@ -126,7 +101,8 @@ it("updates visible artifacts from native revisions while Chat sleeps, then rest
   await waitFor(() =>
     expect(artifacts).toHaveTextContent("Artifact session: session-1"),
   );
-  const draft = screen.getByRole("textbox", { name: "Draft" });
+  await settleLazyModules();
+  const draft = await screen.findByRole("combobox", { name: "Message agent" });
   fireEvent.change(draft, { target: { value: "Keep this draft" } });
   view.rerender(tree(false));
   expect(draft).not.toBeVisible();
@@ -141,21 +117,21 @@ it("updates visible artifacts from native revisions while Chat sleeps, then rest
     currentSessionId: nextSession.id,
     sessions: [nextSession],
   };
-  act(() => {
-    for (const listener of listeners)
-      listener({
-        projectId: "project-1",
-        chatId: "chat-1",
-        sessionId: "session-2",
-        projectionRevision: "2",
-      } as AcpProjectionChangedEvent);
-  });
+  act(() =>
+    native.emit(ACP_PROJECTION_CHANGED_EVENT, {
+      projectId: "project-1",
+      chatId: "chat-1",
+      sessionId: "session-2",
+      projectionRevision: "2",
+    }),
+  );
   await waitFor(() =>
     expect(artifacts).toHaveTextContent("Artifact session: session-2"),
   );
   expect(draft).not.toBeVisible();
   view.rerender(tree(true));
-  await screen.findByText("Chat session: session-2");
-  expect(screen.getByRole("textbox", { name: "Draft" })).toBe(draft);
+  await settleLazyModules();
+  expect(screen.getByRole("combobox", { name: "Message agent" })).toBe(draft);
+  expect(draft).toBeVisible();
   expect(draft).toHaveValue("Keep this draft");
 });

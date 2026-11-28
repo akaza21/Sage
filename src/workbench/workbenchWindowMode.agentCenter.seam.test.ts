@@ -1,4 +1,4 @@
-import { createElement, type ReactNode } from "react";
+import { createElement } from "react";
 import {
   act,
   cleanup,
@@ -18,24 +18,16 @@ import { useWorkbenchStore } from "../app/store";
 import type { AcpChatPage, ProjectGeneration } from "../domain/acp";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import { settleLazyModules } from "../test/settleLazyModules";
+import { compactQuery, stubMatchMedia } from "../test/viewport";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
 
-vi.mock("../features/chat/ChatSurface", () => ({
-  ChatSurface: ({ paneHeader }: { paneHeader?: ReactNode }) =>
-    createElement(
-      "section",
-      { "aria-label": "Agent chat" },
-      paneHeader,
-      "Active chat",
-    ),
-}));
-
 let compactViewport = false;
 
-vi.mock("./useCompactWorkbenchLayout", () => ({
-  useCompactWorkbenchLayout: () => compactViewport,
-}));
+// jsdom has no matchMedia; the compact breakpoint follows compactViewport.
+beforeEach(() => {
+  stubMatchMedia((query) => compactQuery(compactViewport)(query));
+});
 
 const initialState = useWorkbenchStore.getState();
 const project = { id: "project-a", name: "A", roots: [] };

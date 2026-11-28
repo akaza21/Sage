@@ -5,7 +5,7 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { clearAgentChatOwner, pinAgentChatOwner } from "../app/agentChatOwner";
 import { useWorkbenchStore } from "../app/store";
@@ -13,11 +13,7 @@ import type { WorkbenchTab } from "../domain/workbench";
 import { resetAgentChatHistory } from "./agentChatHistory";
 import { TitleBar } from "./TitleBar";
 import { useHistoryKeys } from "./useHistoryKeys";
-
-vi.mock("../ui/shortcutLabel", () => ({
-  shortcutLabel: (key: string) => `Ctrl+${key.toUpperCase()}`,
-  usesMetaModifier: () => false,
-}));
+import { stubPlatform } from "../test/viewport";
 
 const initialState = useWorkbenchStore.getState();
 
@@ -54,7 +50,10 @@ const shown = () => {
 };
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve)));
 
+// A Windows WebView: history keys use Ctrl.
+let restorePlatform = () => {};
 beforeEach(() => {
+  restorePlatform = stubPlatform("Win32");
   useWorkbenchStore.setState({
     phase: "ready",
     projectTransitioning: false,
@@ -72,6 +71,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  restorePlatform();
   cleanup();
   resetAgentChatHistory();
   clearAgentChatOwner();

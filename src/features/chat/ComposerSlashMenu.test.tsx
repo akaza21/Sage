@@ -13,8 +13,10 @@ import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
 } from "../../app/acpProjectionRegistry";
+import { useWorkbenchStore } from "../../app/store";
 import type {
   AcpChatPage,
+  ProjectGeneration,
   ProjectionRevision,
   RuntimeEpoch,
   SageChatId,
@@ -69,16 +71,8 @@ const mcp = vi.hoisted(() => ({
 }));
 const CODEX_MCP = { reload: true, signIn: true, reconnect: false };
 vi.mock("../../services/acpMcpDesktop", () => ({ acpMcpDesktop: mcp }));
-vi.mock("./acp/useAcpChatActions", async (original) => ({
-  ...(await original<object>()),
-  currentContext: () => ({
-    scope: { projectId: "project-a", chatId: "chat-a" },
-    ownershipEpoch: 1,
-    commandProjectGeneration: "1",
-    page: { projectionRevision: "4" },
-  }),
-}));
 
+const initialWorkbench = useWorkbenchStore.getState();
 const commands: AvailableAcpCommand[] = [
   {
     name: "compact",
@@ -198,11 +192,37 @@ beforeEach(() => {
   native.hold = null;
   native.refreshHold = null;
   native.listeners.clear();
-  acpProjectionStoreFor("chat-a").setState({ page: livePage() });
+  // chat-a is the active Chat of project-a, its projection current.
+  useWorkbenchStore.setState({
+    project: { id: "project-a", name: "Project", roots: [] },
+    projectGeneration: 1,
+    nativeTransitionEpoch: 1,
+    projectTransitioning: false,
+    tabs: [
+      {
+        id: "chat-a",
+        kind: "chat",
+        title: "Chat",
+        position: 0,
+        pinned: false,
+        dirty: false,
+      },
+    ],
+    activeTabId: "chat-a",
+  });
+  const scope = {
+    projectId: "project-a" as SageProjectId,
+    projectGeneration: "1" as ProjectGeneration,
+    chatId: "chat-a" as SageChatId,
+  };
+  const projection = acpProjectionStoreFor("chat-a").getState();
+  projection.activateScope(scope);
+  projection.applyAuthoritativePage(scope, livePage());
 });
 afterEach(() => {
   cleanup();
   clearAcpProjectionRegistry();
+  useWorkbenchStore.setState(initialWorkbench, true);
   onSubmit.mockClear();
 });
 

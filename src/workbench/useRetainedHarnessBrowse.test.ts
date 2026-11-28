@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import {
   acpProjectionStoreFor,
   clearAcpProjectionRegistry,
@@ -14,8 +14,6 @@ import {
   type HarnessBrowseOwner,
 } from "../features/preview/harnessBrowse";
 import { AgentChatPanes } from "./AgentChatPanes";
-vi.mock("./surfaceRegistry", () => ({ renderRegisteredCanvas: () => null }));
-vi.mock("../features/chat/ChatSurface", () => ({ ChatSurface: () => null }));
 const initial = useWorkbenchStore.getState();
 function owner(chatId: string): HarnessBrowseOwner {
   return {

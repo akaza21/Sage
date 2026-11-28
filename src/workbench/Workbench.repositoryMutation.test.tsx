@@ -7,68 +7,54 @@ import {
 } from "@testing-library/react";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
+import { resetBrowserDesktopForTests } from "../../tests/ui/simulator/browserDesktop";
+import { browserRef } from "../../tests/ui/simulator/browserWorkspaceFixture";
 import { useWorkbenchStore } from "../app/store";
-import type { WorkbenchTab } from "../domain/workbench";
 import { settleLazyModules } from "../test/settleLazyModules";
-
-vi.mock("../features/chat/ChatSurface", () => ({
-  ChatSurface: () => <div>Chat surface</div>,
-}));
-vi.mock("../features/diff/DiffSurface", () => ({
-  DiffSurface: () => <div>Diff surface</div>,
-}));
-vi.mock("../features/files/FileSurface", () => ({
-  default: () => <div>File surface</div>,
-}));
-vi.mock("./DirtyTabDialog", () => ({ default: () => null }));
-vi.mock("./LeftSidebar", () => ({ LeftSidebar: () => null }));
-vi.mock("./RightSidebar", () => ({ RightSidebar: () => null }));
-vi.mock("./StatusBar", () => ({ StatusBar: () => null }));
-vi.mock("./TabStrip", () => ({ default: () => null }));
-vi.mock("./useCompactWorkbenchLayout", () => ({
-  useCompactWorkbenchLayout: () => false,
-}));
-
+import { stubMatchMedia } from "../test/viewport";
 import { Workbench } from "./Workbench";
 import { SourceControlView } from "./SourceControlView";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
 
 const initialState = useWorkbenchStore.getState();
-const resource = { rootId: "root-a", relativePath: "src/file.txt" };
+// A modified file in the simulated repository.
+const resource = browserRef("src/workbench/Workbench.tsx");
 
-function tab(kind: WorkbenchTab["kind"]): WorkbenchTab {
-  return {
-    id: `${kind}:src/file.txt`,
-    kind,
-    title: "file.txt",
-    position: 0,
-    pinned: false,
-    dirty: false,
-    resource: kind === "chat" ? undefined : resource,
-  };
+async function open(kind: "file" | "diff" | "chat") {
+  const state = useWorkbenchStore.getState();
+  if (kind === "file") await state.openFile(resource);
+  else if (kind === "diff") await state.openDiff(resource);
+  else await state.activateTab("tab-chat");
 }
 
-beforeEach(() => writeWorkbenchLayout({ windowMode: "editor" }));
+beforeEach(async () => {
+  localStorage.clear();
+  resetBrowserDesktopForTests();
+  stubMatchMedia();
+  // jsdom has no layout scrolling (a platform edge).
+  Element.prototype.scrollIntoView = vi.fn();
+  writeWorkbenchLayout({ windowMode: "editor" });
+  await useWorkbenchStore.getState().initialize();
+});
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   useWorkbenchStore.setState(initialState, true);
-  vi.restoreAllMocks();
+  resetBrowserDesktopForTests();
+  localStorage.clear();
 });
 
 describe("Workbench repository mutation errors", () => {
   it("owns the mutation explanation once in Source Control with no editor overlay", async () => {
-    const activeTab = tab("file");
+    await open("file");
     useWorkbenchStore.setState({
-      tabs: [activeTab],
-      activeTabId: activeTab.id,
       repositoryMutationError: {
         resource,
         action: "stage",
         kind: "failed",
         message: "Git index is locked",
       },
-      loadRepositoryInventory: async () => undefined,
     });
     const { container } = render(
       <>
@@ -84,7 +70,7 @@ describe("Workbench repository mutation errors", () => {
     );
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(sidebar.getByRole("alert")).toHaveTextContent(
-      "Source Control could not stage src/file.txt.",
+      "Source Control could not stage src/workbench/Workbench.tsx.",
     );
     fireEvent.click(sidebar.getByRole("button", { name: "Details" }));
     expect(screen.getAllByText("Git index is locked")).toHaveLength(1);
@@ -93,10 +79,8 @@ describe("Workbench repository mutation errors", () => {
   it.each(["file", "diff"] as const)(
     "links the active %s to the Source Control issue without an editor alert",
     async (kind) => {
-      const activeTab = tab(kind);
+      await open(kind);
       useWorkbenchStore.setState({
-        tabs: [activeTab],
-        activeTabId: activeTab.id,
         repositoryMutationError: {
           resource,
           action: "stage",
@@ -126,10 +110,8 @@ describe("Workbench repository mutation errors", () => {
   );
 
   it("does not project a repository mutation error into an active Chat", async () => {
-    const activeTab = tab("chat");
+    await open("chat");
     useWorkbenchStore.setState({
-      tabs: [activeTab],
-      activeTabId: activeTab.id,
       repositoryMutationError: {
         resource,
         action: "stage",
@@ -146,10 +128,8 @@ describe("Workbench repository mutation errors", () => {
   });
 
   it("links containment failures without repeating their explanation in the editor", async () => {
-    const activeTab = tab("file");
+    await open("file");
     useWorkbenchStore.setState({
-      tabs: [activeTab],
-      activeTabId: activeTab.id,
       repositoryMutationError: {
         resource,
         action: "stage",

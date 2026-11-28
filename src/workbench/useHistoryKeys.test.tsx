@@ -7,9 +7,7 @@ import type { FileLocationNavigationRequest } from "../app/fileNavigationSlice";
 import { useWorkbenchStore, type WorkbenchState } from "../app/store";
 import type { ResourceRef, WorkbenchTab } from "../domain/workbench";
 import { settleLazyModules } from "../test/settleLazyModules";
-
-const apple = vi.hoisted(() => ({ value: false }));
-vi.mock("../ui/shortcutLabel", () => ({ usesMetaModifier: () => apple.value }));
+import { stubPlatform } from "../test/viewport";
 
 import { useHistoryKeys } from "./useHistoryKeys";
 import type { WorkbenchWindowMode } from "./workbenchWindowMode";
@@ -76,7 +74,9 @@ async function expectNoTrip() {
   await vi.waitFor(() => expect(where()).toEqual(oneBack));
 }
 
+let restorePlatform = () => {};
 beforeEach(() => {
+  restorePlatform = stubPlatform("Win32");
   useWorkbenchStore.setState({
     project: { id: "project" } as WorkbenchState["project"],
     nativeTransitionEpoch: 4,
@@ -97,7 +97,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  apple.value = false;
+  restorePlatform();
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
   resetEditorHistory();
@@ -130,7 +130,7 @@ describe("editor history keys (ED-2b)", () => {
   });
 
   it("uses Ctrl+- and Ctrl+Shift+- on macOS, whatever Shift makes of the key", async () => {
-    apple.value = true;
+    stubPlatform("MacIntel");
     renderHook(() => useHistoryKeys("editor"));
 
     expect(press(altLeft).defaultPrevented).toBe(false);

@@ -3,14 +3,12 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { Profiler, type ComponentType, type ReactNode } from "react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 
+import { resetBrowserDesktopForTests } from "../../tests/ui/simulator/browserDesktop";
+import { browserRef } from "../../tests/ui/simulator/browserWorkspaceFixture";
 import { useWorkbenchStore } from "../app/store";
-import type {
-  BufferSnapshotRequest,
-  EditorDocument,
-  WorkbenchTab,
-} from "../domain/workbench";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { settleLazyModules } from "../test/settleLazyModules";
+import { stubMatchMedia } from "../test/viewport";
 import type * as DirtyTabDialogModule from "./DirtyTabDialog";
 import type * as RightSidebarModule from "./RightSidebar";
 import type * as StatusBarModule from "./StatusBar";
@@ -74,84 +72,36 @@ vi.mock("./DirtyTabDialog", async (original) => {
   const Dialog = profiled("DirtyTabDialog", module.DirtyTabDialog);
   return { DirtyTabDialog: Dialog, default: Dialog };
 });
-vi.mock("../features/chat/ChatSurface", () => ({
-  ChatSurface: () => <section>Active chat</section>,
-}));
-vi.mock("./useCompactWorkbenchLayout", () => ({
-  useCompactWorkbenchLayout: () => false,
-}));
 
 const initialState = useWorkbenchStore.getState();
-const resource = { rootId: "root-a", relativePath: "src/current.ts" };
-const version = { fingerprint: "base", byteLen: 18, modifiedAt: null };
-const document: EditorDocument = {
-  resource,
-  disk: version,
-  base: version,
-  buffer: {
-    fingerprint: "base",
-    byteLen: 18,
-    revision: 0,
-    content: "const current = 1;",
-  },
-  lineEnding: "lf",
-  dirty: false,
-  conflict: null,
-};
-const tabs: WorkbenchTab[] = [
-  {
-    id: "file:current",
-    kind: "file",
-    title: "current.ts",
-    position: 0,
-    pinned: false,
-    dirty: false,
-    resource,
-  },
-];
+const resource = browserRef("src/current.ts");
+const disk = "// Browser projection for src/current.ts\n";
 
-beforeEach(() => writeWorkbenchLayout({ windowMode: "editor" }));
+beforeEach(async () => {
+  localStorage.clear();
+  resetBrowserDesktopForTests();
+  stubMatchMedia();
+  writeWorkbenchLayout({ windowMode: "editor" });
+  await useWorkbenchStore.getState().initialize();
+});
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   useWorkbenchStore.setState(initialState, true);
+  resetBrowserDesktopForTests();
+  localStorage.clear();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
 it("re-renders nothing outside the File surface for keystrokes after the first, and loses no edit", async () => {
-  const persisted: BufferSnapshotRequest[] = [];
-  vi.spyOn(
-    getWorkbenchPorts().editor,
-    "snapshotEditorBuffer",
-  ).mockImplementation(async (request) => {
-    persisted.push(request);
-    return {
-      revision: request.revision,
-      applied: true,
-      persistedAt: 1,
-      dirty: true,
-    };
-  });
-  useWorkbenchStore.setState({
-    tabs,
-    activeTabId: "file:current",
-    sidebarOpen: true,
-    sidebarView: "explorer",
-    loadEditor: vi.fn(async () => undefined),
-    activeEditor: {
-      phase: "ready",
-      resource,
-      document,
-      content: document.buffer.content,
-      revision: 0,
-      persistedRevision: 0,
-      persisting: false,
-      saving: false,
-      message: null,
-    },
-  });
+  // The simulated desktop persists the snapshot; record what reached it.
+  const snapshot = vi.spyOn(getWorkbenchPorts().editor, "snapshotEditorBuffer");
+  useWorkbenchStore.setState({ sidebarOpen: true, sidebarView: "explorer" });
   render(<Workbench />);
+  await settleLazyModules();
+  await act(() => useWorkbenchStore.getState().openFile(resource));
   await settleLazyModules();
   const editor = await screen.findByRole("textbox", {
     name: "Edit src/current.ts",
@@ -166,7 +116,9 @@ it("re-renders nothing outside the File surface for keystrokes after the first, 
     });
 
   type("a");
-  expect(useWorkbenchStore.getState().tabs[0]?.dirty).toBe(true);
+  expect(
+    useWorkbenchStore.getState().tabs.find((tab) => tab.kind === "file")?.dirty,
+  ).toBe(true);
   for (const region of ["TabStrip", "TitleBar", "StatusBar", "RightSidebar"]) {
     expect(commits.get(region), `${region} mounted`).toBeGreaterThan(0);
   }
@@ -183,13 +135,13 @@ it("re-renders nothing outside the File surface for keystrokes after the first, 
   expect(others).toEqual({});
   expect(statusCommits).toBeLessThanOrEqual(4);
 
-  const typed = "abcdeconst current = 1;";
+  const typed = `abcde${disk}`;
   expect(view.state.doc.toString()).toBe(typed);
-  expect(editor).toHaveTextContent(typed);
+  expect(editor).toHaveTextContent(typed.trim());
   expect(screen.getByTitle("Caret position")).toHaveTextContent("Ln 1, Col 6");
   expect(screen.getByTitle("Unsaved changes")).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(EDITOR_SNAPSHOT_DELAY_MS));
-  expect(persisted.at(-1)).toMatchObject({
+  expect(snapshot.mock.calls.at(-1)?.[0]).toMatchObject({
     resource,
     content: typed,
     revision: 5,

@@ -1,19 +1,21 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 
 import type { AgentSessionChrome } from "../app/agentChatOwner";
 import { useWorkbenchStore } from "../app/store";
+import { fakeNativeEachTest } from "../test/fakeNative";
+import { nativeChatPage } from "../test/nativeChatPage";
 import { settleLazyModules } from "../test/settleLazyModules";
 import type { WorkbenchTab } from "../domain/workbench";
 import type { ChatLiveSnapshot } from "../features/chat/acp/chatLiveSnapshot";
 import { AgentChatCenterHeader } from "./AgentChatCenterHeader";
 import { preloadAgentHeaderMenu } from "./agentTaskHeaderLazy";
-
-vi.mock("../features/chat/transcriptLazy", () => ({
-  TranscriptPart: ({ chatId }: { chatId: string }) => (
-    <span>Side tab {chatId}</span>
-  ),
-}));
 
 const snapshot = (chatId: string, working: boolean): ChatLiveSnapshot => ({
   chatId,
@@ -24,10 +26,6 @@ const snapshot = (chatId: string, working: boolean): ChatLiveSnapshot => ({
   waiting: false,
   working,
 });
-
-vi.mock("../features/chat/acp/useAcpChatLiveSnapshot", () => ({
-  useAcpChatLiveSnapshot: (chatId: string) => snapshot(chatId, true),
-}));
 
 beforeAll(() => preloadAgentHeaderMenu());
 
@@ -61,7 +59,16 @@ function chrome(chatId: string, harnessStatus: string): AgentSessionChrome {
   };
 }
 
+const native = fakeNativeEachTest();
+
 beforeEach(() => {
+  // Rust reports the parent's Turn still running.
+  native.handle("get_acp_chat_page", ({ request }) => {
+    const { chatId } = request as { chatId: string };
+    return nativeChatPage(chatId, [{ id: "turn-a", state: "running" }], {
+      projectId: "project-a",
+    });
+  });
   useWorkbenchStore.setState({
     project: { id: "project-a", name: "Sage", roots: [] },
     projects: [{ id: "project-a", name: "Sage", roots: [] }],
@@ -91,8 +98,10 @@ it("keeps the parent's own live session chrome while its side chat is focused", 
     />,
   );
   await settleLazyModules();
-  expect(screen.getByRole("status")).toHaveAccessibleName(
-    "Chat status: Working",
+  await waitFor(() =>
+    expect(screen.getByRole("status")).toHaveAccessibleName(
+      "Chat status: Running",
+    ),
   );
   expect(screen.getByLabelText("Harness status: Parent live")).toBeVisible();
   expect(screen.queryByLabelText("Harness status: Side live")).toBeNull();

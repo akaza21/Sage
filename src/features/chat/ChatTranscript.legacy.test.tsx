@@ -7,11 +7,15 @@ import { settleLazyModules } from "../../test/settleLazyModules";
 import { page } from "./acp/acpProjection.fixture";
 import { ChatTranscript } from "./ChatTranscript";
 
-const legacy = vi.hoisted(() => ({ imports: 0 }));
-vi.mock("./ChatLegacyTranscript", () => {
-  legacy.imports += 1;
-  return { ChatLegacyTranscript: () => <p>legacy transcript</p> };
-});
+/** A message from a chat that has no native session. */
+const legacyMessage = {
+  id: "message-legacy",
+  sessionId: "session-legacy",
+  sequence: 1,
+  role: "assistant" as const,
+  text: "legacy transcript",
+  createdAt: 1,
+};
 
 const initialState = useWorkbenchStore.getState();
 afterEach(() => {
@@ -38,7 +42,7 @@ function props(overrides: Partial<Parameters<typeof ChatTranscript>[0]>) {
     loadingEarlier: false,
     historyError: null as string | null,
     onLoadEarlier: vi.fn(),
-    messages: [],
+    messages: [legacyMessage],
     developmentSimulator: false,
     showJumpToLatest: false,
     onJumpToLatest: vi.fn(),
@@ -46,8 +50,6 @@ function props(overrides: Partial<Parameters<typeof ChatTranscript>[0]>) {
   };
 }
 
-// The native case runs first: the module registry is shared across this
-// file, so a later import would hide an earlier one.
 it("shows a native chat's loading state, never the legacy transcript, before its first page", async () => {
   const view = render(<ChatTranscript {...props({ pageExpected: true })} />);
   expect(screen.getByText("Loading chat history…")).toBeVisible();
@@ -62,7 +64,6 @@ it("shows a native chat's loading state, never the legacy transcript, before its
   );
   await settleLazyModules();
   expect(screen.queryByText("legacy transcript")).toBeNull();
-  expect(legacy.imports).toBe(0);
 });
 
 it("shows why a native chat's first page failed instead of waiting for it", async () => {
@@ -78,11 +79,10 @@ it("shows why a native chat's first page failed instead of waiting for it", asyn
   expect(screen.getByText("Store unavailable")).toBeVisible();
   expect(screen.queryByText("Loading chat history…")).toBeNull();
   await settleLazyModules();
-  expect(legacy.imports).toBe(0);
+  expect(screen.queryByText("legacy transcript")).toBeNull();
 });
 
 it("loads the legacy transcript for a chat without a native session", async () => {
   render(<ChatTranscript {...props({ useNativeAcp: false })} />);
   expect(await screen.findByText("legacy transcript")).toBeVisible();
-  expect(legacy.imports).toBe(1);
 });

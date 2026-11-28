@@ -25,19 +25,16 @@ import { useWorkbenchStore } from "../app/store";
 import type { AcpChatPage, ProjectGeneration } from "../domain/acp";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import { settleLazyModules } from "../test/settleLazyModules";
+import { compactQuery, stubMatchMedia } from "../test/viewport";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
 
-vi.mock("../features/chat/ChatSurface", () => ({
-  ChatSurface: () =>
-    createElement("section", { "aria-label": "Agent chat" }, "Active chat"),
-}));
-
 let compactViewport = false;
 
-vi.mock("./useCompactWorkbenchLayout", () => ({
-  useCompactWorkbenchLayout: (query?: string) => !query && compactViewport,
-}));
+// jsdom has no matchMedia; the compact breakpoint follows compactViewport.
+beforeEach(() => {
+  stubMatchMedia((query) => compactQuery(compactViewport)(query));
+});
 
 const initialState = useWorkbenchStore.getState();
 const project = { id: "project-a", name: "A", roots: [] };
@@ -71,6 +68,7 @@ beforeEach(() => writeWorkbenchLayout({ windowMode: "editor" }));
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   localStorage.clear();
   compactViewport = false;
   clearAcpProjectionRegistry();

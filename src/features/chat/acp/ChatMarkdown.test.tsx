@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -13,22 +14,81 @@ import {
   renderMarkdownPreview,
 } from "../../files/markdownPreview";
 import * as markdownPreview from "../../files/markdownPreview";
-import { acpDesktop } from "../../../services/acpDesktop";
+import { resetBrowserDesktopForTests } from "../../../../tests/ui/simulator/browserDesktop";
 import {
-  agentArtifactOwnerIsCurrent,
-  openAgentArtifact,
-} from "../../../app/openAgentArtifact";
+  browserRef,
+  browserSnapshot,
+} from "../../../../tests/ui/simulator/browserWorkspaceFixture";
+import {
+  acpProjectionStoreFor,
+  clearAcpProjectionRegistry,
+} from "../../../app/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../../app/store";
+import type {
+  AcpChatPage,
+  ProjectGeneration,
+  SageChatId,
+  SageProjectId,
+} from "../../../domain/acp";
 import type { AgentArtifactOwner } from "../../../domain/agentArtifact";
+import { getWorkbenchPorts } from "../../../ports/workbenchRuntime";
+import { fakeNativeForTest } from "../../../test/fakeNative";
 
-vi.mock("../../../app/openAgentArtifact", () => ({
-  openAgentArtifact: vi.fn().mockResolvedValue(true),
-  agentArtifactOwnerIsCurrent: vi.fn().mockReturnValue(true),
-}));
+const initialWorkbench = useWorkbenchStore.getState();
+const readme = browserRef("README.md");
+const owner = {
+  projectId: browserSnapshot.project!.id,
+  chatId: browserSnapshot.activeTabId!,
+  sessionId: "session-a",
+} as AgentArtifactOwner;
+
+/** The chat that owns the answer is current in its open project. */
+function seedOwnerChat(sessionId: string = owner.sessionId) {
+  const scope = {
+    projectId: owner.projectId as SageProjectId,
+    projectGeneration: String(
+      useWorkbenchStore.getState().projectGeneration,
+    ) as ProjectGeneration,
+    chatId: owner.chatId as SageChatId,
+  };
+  const store = acpProjectionStoreFor(owner.chatId).getState();
+  store.activateScope(scope);
+  store.applyAuthoritativePage(scope, {
+    projectId: owner.projectId,
+    chatId: owner.chatId,
+    title: "Chat",
+    projectionRevision: sessionId === owner.sessionId ? "1" : "2",
+    currentSessionId: sessionId,
+    sessions: [],
+    turns: [],
+    nextCursor: null,
+  } as unknown as AcpChatPage);
+}
+
+/** Rust resolves README.md links in the answer to a line of the project file. */
+async function resolvingReadme(lineNumber: number | null) {
+  const native = fakeNativeForTest();
+  native.handle("resolve_chat_file_reference", () => ({
+    resource: readme,
+    lineNumber,
+  }));
+  resetBrowserDesktopForTests();
+  await useWorkbenchStore.getState().initialize();
+  seedOwnerChat();
+  return native;
+}
+
+const openReadmeTab = () =>
+  useWorkbenchStore
+    .getState()
+    .tabs.find((tab) => tab.resource?.relativePath === "README.md");
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  clearAcpProjectionRegistry();
+  useWorkbenchStore.setState(initialWorkbench, true);
+  resetBrowserDesktopForTests();
 });
 
 describe("ChatMarkdown stream fade", () => {
@@ -161,38 +221,48 @@ describe("ChatMarkdown code blocks", () => {
     expect(await screen.findByText("Copied")).toBeVisible();
   });
 
-  it.each(["denied", "stale"])(
-    "does not jump to a line after %s file admission",
-    async (outcome) => {
-      vi.spyOn(acpDesktop, "resolveChatFileReference").mockResolvedValue({
-        resource: { rootId: "root-a", relativePath: "README.md" },
-        lineNumber: 12,
-      });
-      if (outcome === "denied")
-        vi.mocked(openAgentArtifact).mockResolvedValueOnce(false);
-      else vi.mocked(agentArtifactOwnerIsCurrent).mockReturnValueOnce(false);
-      const jump = vi
-        .spyOn(useWorkbenchStore.getState(), "openFileLocation")
-        .mockResolvedValue();
-      render(
-        <ChatMarkdown
-          text="**[readme](README.md:12)**"
-          fileReferenceOwner={
-            {
-              projectId: "project-a",
-              chatId: "chat-a",
-              sessionId: "session-a",
-            } as AgentArtifactOwner
-          }
-        />,
-      );
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Open README.md" }),
-      );
-      await Promise.resolve();
-      expect(jump).not.toHaveBeenCalled();
-    },
-  );
+  it("opens nothing for an answer whose chat has moved to another session (denied admission)", async () => {
+    const native = await resolvingReadme(12);
+    seedOwnerChat("session-later");
+    render(
+      <ChatMarkdown
+        text="**[readme](README.md:12)**"
+        fileReferenceOwner={owner}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open README.md" }),
+    );
+    expect(native.argsOf("resolve_chat_file_reference")).toHaveLength(1);
+    await act(async () => undefined);
+    expect(openReadmeTab()).toBeUndefined();
+    expect(useWorkbenchStore.getState().fileNavigationTarget).toBeNull();
+  });
+
+  it("does not jump to a line when the chat moves on while the file opens (stale admission)", async () => {
+    await resolvingReadme(12);
+    const editor = getWorkbenchPorts().editor;
+    const open = editor.openEditorDocument.bind(editor);
+    // The chat starts a new session while the file is being read.
+    vi.spyOn(editor, "openEditorDocument").mockImplementationOnce(
+      async (resource) => {
+        seedOwnerChat("session-later");
+        return open(resource);
+      },
+    );
+    render(
+      <ChatMarkdown
+        text="**[readme](README.md:12)**"
+        fileReferenceOwner={owner}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open README.md" }),
+    );
+    await waitFor(() => expect(openReadmeTab()).toBeDefined());
+    await act(async () => undefined);
+    expect(useWorkbenchStore.getState().fileNavigationTarget).toBeNull();
+  });
   it("preserves adjacent literal inline code in Chat and Editor", async () => {
     const { FileMarkdownPreview } =
       await import("../../files/FileMarkdownPreview");
@@ -275,15 +345,7 @@ describe("ChatMarkdown code blocks", () => {
   });
 
   it("preserves resolved links inside strong text and table cells", async () => {
-    vi.spyOn(acpDesktop, "resolveChatFileReference").mockResolvedValue({
-      resource: { rootId: "root-a", relativePath: "README.md" },
-      lineNumber: 7,
-    });
-    const owner = {
-      projectId: "project-a",
-      chatId: "chat-a",
-      sessionId: "session-a",
-    } as AgentArtifactOwner;
+    await resolvingReadme(7);
     render(
       <ChatMarkdown
         text={
@@ -300,19 +362,7 @@ describe("ChatMarkdown code blocks", () => {
     expect(links[1].closest("td")?.querySelector("em")).not.toBeNull();
   });
   it("opens a natively resolved assistant file link through Chat admission", async () => {
-    const resource = { rootId: "root-a", relativePath: "README.md" };
-    vi.spyOn(acpDesktop, "resolveChatFileReference").mockResolvedValue({
-      resource,
-      lineNumber: 12,
-    });
-    const owner = {
-      projectId: "project-a",
-      chatId: "chat-a",
-      sessionId: "session-a",
-    } as AgentArtifactOwner;
-    const openFileLocation = vi
-      .spyOn(useWorkbenchStore.getState(), "openFileLocation")
-      .mockResolvedValue();
+    const native = await resolvingReadme(12);
     render(
       <ChatMarkdown
         text="See [README.md](README.md:12)"
@@ -323,36 +373,20 @@ describe("ChatMarkdown code blocks", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Open README.md" }),
     );
-    expect(acpDesktop.resolveChatFileReference).toHaveBeenCalledWith(
-      "project-a",
-      "README.md:12",
-    );
-    expect(openAgentArtifact).toHaveBeenCalledWith({
-      owner,
-      target: "file",
-      resource,
-    });
+    expect(native.argsOf("resolve_chat_file_reference")).toEqual([
+      { request: { projectId: owner.projectId, destination: "README.md:12" } },
+    ]);
     await waitFor(() =>
-      expect(openFileLocation).toHaveBeenCalledWith({
-        projectId: "project-a",
-        transitionEpoch: useWorkbenchStore.getState().nativeTransitionEpoch,
-        resource,
+      expect(useWorkbenchStore.getState().fileNavigationTarget).toMatchObject({
+        resource: readme,
         lineNumber: 12,
         columnNumber: 1,
-        selection: { kind: "caret" },
       }),
     );
+    expect(useWorkbenchStore.getState().activeTabId).toBe(openReadmeTab()?.id);
   });
   it("keeps a repeated plain label inert before the inline link", async () => {
-    vi.spyOn(acpDesktop, "resolveChatFileReference").mockResolvedValue({
-      resource: { rootId: "root-a", relativePath: "README.md" },
-      lineNumber: null,
-    });
-    const owner = {
-      projectId: "project-a",
-      chatId: "chat-a",
-      sessionId: "session-a",
-    } as AgentArtifactOwner;
+    await resolvingReadme(null);
     render(
       <ChatMarkdown
         text="README.md then [README.md](README.md)"

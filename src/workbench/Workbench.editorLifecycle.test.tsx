@@ -1,135 +1,78 @@
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { resetBrowserDesktopForTests } from "../../tests/ui/simulator/browserDesktop";
+import { browserRef } from "../../tests/ui/simulator/browserWorkspaceFixture";
 import { useWorkbenchStore } from "../app/store";
-import type { EditorDocument, WorkbenchTab } from "../domain/workbench";
 import { settleLazyModules } from "../test/settleLazyModules";
+import { compactQuery, stubMatchMedia } from "../test/viewport";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
-import { useCompactWorkbenchLayout } from "./useCompactWorkbenchLayout";
-
-vi.mock("../features/chat/ChatSurface", () => ({
-  ChatSurface: () => <section>Active chat</section>,
-}));
-vi.mock("../features/diff/DiffSurface", () => ({
-  DiffSurface: () => <section>Diff</section>,
-}));
-vi.mock("./DirtyTabDialog", () => ({ default: () => null }));
-vi.mock("./LeftSidebar", () => ({ LeftSidebar: () => null }));
-vi.mock("./RightSidebar", () => ({ RightSidebar: () => null }));
-vi.mock("./StatusBar", () => ({ StatusBar: () => null }));
-vi.mock("./TabStrip", () => ({ default: () => null }));
-vi.mock("./useCompactWorkbenchLayout", () => ({
-  useCompactWorkbenchLayout: vi.fn(() => false),
-}));
 
 const initialState = useWorkbenchStore.getState();
-const resource = { rootId: "root-a", relativePath: "src/current.ts" };
-const version = { fingerprint: "base", byteLen: 18, modifiedAt: null };
-const document: EditorDocument = {
-  resource,
-  disk: version,
-  base: version,
-  buffer: {
-    fingerprint: "base",
-    byteLen: 18,
-    revision: 0,
-    content: "const current = 1;",
-  },
-  lineEnding: "lf",
-  dirty: false,
-  conflict: null,
-};
-const tabs: WorkbenchTab[] = [
-  {
-    id: "file:current",
-    kind: "file",
-    title: "current.ts",
-    position: 0,
-    pinned: false,
-    dirty: false,
-    resource,
-  },
-  {
-    id: "chat:next",
-    kind: "chat",
-    title: "Next",
-    position: 1,
-    pinned: false,
-    dirty: false,
-  },
-];
+const resource = browserRef("src/current.ts");
+const disk = "// Browser projection for src/current.ts";
 
-beforeEach(() => {
+beforeEach(async () => {
+  localStorage.clear();
+  resetBrowserDesktopForTests();
   writeWorkbenchLayout({ windowMode: "editor" });
-  vi.mocked(useCompactWorkbenchLayout).mockReturnValue(false);
+  await useWorkbenchStore.getState().initialize();
 });
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   useWorkbenchStore.setState(initialState, true);
+  resetBrowserDesktopForTests();
+  localStorage.clear();
 });
 
-it("destroys the heavy editor when a non-File tab becomes active", async () => {
-  useWorkbenchStore.setState({
-    tabs,
-    activeTabId: "file:current",
-    loadEditor: vi.fn(async () => undefined),
-    activeEditor: {
-      phase: "ready",
-      resource,
-      document,
-      content: document.buffer.content,
-      revision: 0,
-      persistedRevision: 0,
-      persisting: false,
-      saving: false,
-      message: null,
-    },
-  });
+async function openCurrentFile() {
+  await act(() => useWorkbenchStore.getState().openFile(resource));
+  await settleLazyModules();
+  return screen.findByRole("textbox", { name: "Edit src/current.ts" });
+}
+
+const fileTabId = () =>
+  useWorkbenchStore
+    .getState()
+    .tabs.find((tab) => tab.resource?.relativePath === resource.relativePath)
+    ?.id;
+
+it("mounts the editor only while a File is active and destroys it when Chat becomes active", async () => {
+  stubMatchMedia(compactQuery(false));
   const { container } = render(<Workbench />);
   await settleLazyModules();
-  const editor = await screen.findByRole("textbox", {
-    name: "Edit src/current.ts",
-  });
+  const editor = await openCurrentFile();
   const view = EditorView.findFromDOM(editor);
-  if (!view) {
-    throw new Error("Expected a mounted CodeMirror editor");
-  }
+  if (!view) throw new Error("Expected a mounted CodeMirror editor");
   const destroy = vi.spyOn(view, "destroy");
+  const fileTab = fileTabId();
 
-  act(() => useWorkbenchStore.setState({ activeTabId: "chat:next" }));
+  await act(() => useWorkbenchStore.getState().activateTab("tab-chat"));
+  await settleLazyModules();
 
   expect(screen.getByRole("region", { name: "Editor welcome" })).toBeVisible();
   expect(container.querySelector(".cm-editor")).toBeNull();
   expect(destroy).toHaveBeenCalledOnce();
+
+  await act(() => useWorkbenchStore.getState().activateTab(fileTab!));
+  await settleLazyModules();
+  const reopened = await screen.findByRole("textbox", {
+    name: "Edit src/current.ts",
+  });
+  expect(reopened).toHaveTextContent(disk);
+  expect(EditorView.findFromDOM(reopened)).not.toBe(view);
 });
 
 it("releases the fully covered editor and restores its document when the drawer closes", async () => {
-  vi.mocked(useCompactWorkbenchLayout).mockReturnValue(true);
-  useWorkbenchStore.setState({
-    tabs,
-    sidebarOpen: false,
-    activeTabId: "file:current",
-    loadEditor: async () => undefined,
-    activeEditor: {
-      phase: "ready",
-      resource,
-      document,
-      content: document.buffer.content,
-      revision: 0,
-      persistedRevision: 0,
-      persisting: false,
-      saving: false,
-      message: null,
-    },
-  });
+  stubMatchMedia(compactQuery(true));
+  useWorkbenchStore.setState({ sidebarOpen: false });
   const { container } = render(<Workbench />);
   await settleLazyModules();
-  const editor = await screen.findByRole("textbox", {
-    name: "Edit src/current.ts",
-  });
+  const editor = await openCurrentFile();
   const view = EditorView.findFromDOM(editor);
   if (!view) throw new Error("Expected a mounted CodeMirror editor");
 
@@ -144,6 +87,6 @@ it("releases the fully covered editor and restores its document when the drawer 
     name: "Edit src/current.ts",
   });
   expect(restored).toBeVisible();
-  expect(restored).toHaveTextContent("const current = 1;");
+  expect(restored).toHaveTextContent(disk);
   expect(EditorView.findFromDOM(restored)).not.toBe(view);
 });

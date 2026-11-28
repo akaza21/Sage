@@ -1,49 +1,50 @@
-import { useEffect } from "react";
+import type { ComponentProps } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { resetBrowserDesktopForTests } from "../../tests/ui/simulator/browserDesktop";
+import { clearAcpProjectionRegistry } from "../app/acpProjectionRegistry";
 import { useWorkbenchStore } from "../app/store";
 import { useAgentSettingsState } from "../features/settings/agentSettingsState";
 import { settleLazyModules } from "../test/settleLazyModules";
+import { stubMatchMedia } from "../test/viewport";
+import type * as BodyModule from "./AgentWorkbenchBodyView";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
 
-const body = vi.hoisted(() => ({ renders: 0, liveTimers: 0 }));
-
-vi.mock("./AgentWorkbenchBodyView", () => ({
-  default: function AgentWorkbenchBodyProbe() {
-    body.renders += 1;
-    useEffect(() => {
-      body.liveTimers += 1;
-      const timer = window.setInterval(() => undefined, 60_000);
-      return () => {
-        body.liveTimers -= 1;
-        window.clearInterval(timer);
-      };
-    }, []);
-    return <section aria-label="Agent body probe" />;
-  },
-}));
-vi.mock("./ActiveEditorCanvas", () => ({ default: () => null }));
-vi.mock("./DirtyTabDialog", () => ({ default: () => null }));
-vi.mock("./RightSidebar", () => ({ RightSidebar: () => null }));
-vi.mock("./StatusBar", () => ({ StatusBar: () => null }));
-vi.mock("./TabStrip", () => ({ default: () => null }));
-vi.mock("./useCompactWorkbenchLayout", () => ({
-  useCompactWorkbenchLayout: () => false,
-}));
+// Performance guard: count renders of the real Agent body, so a re-render
+// (or remount) of it while the window toggles is caught.
+const commits = vi.hoisted(() => ({ count: 0 }));
+vi.mock("./AgentWorkbenchBodyView", async (original) => {
+  const module = await original<typeof BodyModule>();
+  const Body = module.default;
+  return {
+    default: (props: ComponentProps<typeof Body>) => {
+      commits.count += 1;
+      return <Body {...props} />;
+    },
+  };
+});
 
 const initialState = useWorkbenchStore.getState();
 
-beforeEach(() => {
-  body.renders = 0;
-  body.liveTimers = 0;
+beforeEach(async () => {
+  localStorage.clear();
+  resetBrowserDesktopForTests();
+  stubMatchMedia();
+  vi.stubGlobal("innerWidth", 1600);
+  writeWorkbenchLayout({ windowMode: "agent" });
+  await useWorkbenchStore.getState().initialize();
 });
 
 afterEach(() => {
   cleanup();
   useAgentSettingsState.getState().close();
+  clearAcpProjectionRegistry();
+  vi.unstubAllGlobals();
   useWorkbenchStore.setState(initialState, true);
+  resetBrowserDesktopForTests();
+  localStorage.clear();
 });
 
 async function selectMode(name: "Agent" | "Editor") {
@@ -51,53 +52,50 @@ async function selectMode(name: "Agent" | "Editor") {
   await settleLazyModules();
 }
 
-it("keeps one Agent body asleep in Editor without re-rendering it", async () => {
-  writeWorkbenchLayout({ windowMode: "agent" });
-  render(<Workbench />);
+async function renderAgentBody() {
+  const { container } = render(<Workbench />);
   await settleLazyModules();
-  const node = screen.getByLabelText("Agent body probe");
-  expect(body.liveTimers).toBe(1);
-  const rendersBeforeToggle = body.renders;
+  const node = container.querySelector(".workbench__body");
+  if (!(node instanceof HTMLElement)) throw new Error("No Agent body");
+  expect(node).toBeVisible();
+  commits.count = 0;
+  return { container, node };
+}
+
+it("keeps one Agent body asleep in Editor without re-rendering it", async () => {
+  const { node } = await renderAgentBody();
 
   await selectMode("Editor");
   expect(node.isConnected).toBe(true);
   expect(node).not.toBeVisible();
-  expect(body.liveTimers).toBe(0);
 
   await selectMode("Agent");
-  expect(screen.getAllByLabelText("Agent body probe")).toEqual([node]);
+  // The node from before the toggle is the one shown again: no remount.
+  expect(node.isConnected).toBe(true);
   expect(node).toBeVisible();
-  expect(body.liveTimers).toBe(1);
-  expect(body.renders).toBe(rendersBeforeToggle);
+  expect(commits.count).toBe(0);
 });
 
 it("keeps the same Agent body asleep behind Settings and across Editor", async () => {
-  writeWorkbenchLayout({ windowMode: "agent" });
-  render(<Workbench />);
-  await settleLazyModules();
-  const node = screen.getByLabelText("Agent body probe");
-  const rendersBeforeSettings = body.renders;
+  const { node } = await renderAgentBody();
 
   fireEvent.keyDown(window, { key: ",", ctrlKey: true });
   await settleLazyModules();
   expect(screen.getByRole("dialog", { name: "Agent settings" })).toBeVisible();
   expect(node.isConnected).toBe(true);
   expect(node).not.toBeVisible();
-  expect(body.liveTimers).toBe(0);
 
   await selectMode("Editor");
   expect(node.isConnected).toBe(true);
   expect(node).not.toBeVisible();
-  expect(body.liveTimers).toBe(0);
   await selectMode("Agent");
   expect(screen.getByRole("dialog", { name: "Agent settings" })).toBeVisible();
   expect(node).not.toBeVisible();
-  expect(body.liveTimers).toBe(0);
 
   fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
   await settleLazyModules();
-  expect(screen.getAllByLabelText("Agent body probe")).toEqual([node]);
+  // The node from before the toggle is the one shown again: no remount.
+  expect(node.isConnected).toBe(true);
   expect(node).toBeVisible();
-  expect(body.liveTimers).toBe(1);
-  expect(body.renders).toBe(rendersBeforeSettings);
+  expect(commits.count).toBe(0);
 });

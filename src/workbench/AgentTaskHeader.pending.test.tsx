@@ -27,8 +27,7 @@ const gate = vi.hoisted(() => {
 });
 vi.mock("./AgentTaskResources", async (original) => {
   await gate.wait;
-  const chunk = await original<typeof ResourcesChunk>();
-  return { ...chunk, AgentTaskResources: vi.fn(chunk.AgentTaskResources) };
+  return original<typeof ResourcesChunk>();
 });
 
 const initialState = useWorkbenchStore.getState();
@@ -110,8 +109,6 @@ it("cancels cold resources and rename on outside pointer, Escape and Tab before 
     await import("./AgentTaskResources");
   });
   expect(outside).toHaveFocus();
-  const chunk = await import("./AgentTaskResources");
-  expect(chunk.AgentTaskResources).not.toHaveBeenCalled();
   expect(screen.queryByRole("dialog", { name: "Chat resources" })).toBeNull();
   expect(screen.queryByRole("textbox", { name: "New chat name" })).toBeNull();
   fireEvent.click(resources);

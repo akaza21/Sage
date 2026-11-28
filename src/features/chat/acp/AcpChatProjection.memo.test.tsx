@@ -5,7 +5,15 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import type { AcpItem } from "../../../domain/acp";
 import { createAcpProjectionStore } from "../../../app/acpProjectionStore";
@@ -15,6 +23,8 @@ import {
 } from "../../preview/harnessBrowse";
 import type { HarnessBrowseOwner } from "../../preview/harnessBrowse";
 import { page, textItem } from "./acpProjection.fixture";
+import { AcpChatProjection } from "./AcpChatProjection";
+import { Turn } from "./AcpChatPresentation";
 
 const browseOwner = {
   projectId: "project-1",
@@ -34,19 +44,14 @@ afterEach(() => {
 
 describe("AcpChatProjection", () => {
   it("replaces only a revised immutable Turn row", async () => {
-    const chatMarkdown = vi.fn(({ text }: { text: string }) => (
-      <span>{text}</span>
-    ));
-    const turnEditSummary = vi.fn(() => null);
-    const turnHeader = vi.fn(() => null);
-    vi.resetModules();
-    vi.doMock("./ChatMarkdown", () => ({ ChatMarkdown: chatMarkdown }));
-    vi.doMock("./TurnHeader", () => ({ TurnHeader: turnHeader }));
-    vi.doMock("./TurnEditSummary", () => ({
-      TurnEditSummary: turnEditSummary,
-    }));
-    const { AcpChatProjection: MemoProjection } =
-      await import("./AcpChatProjection");
+    // Performance guard: count renders of the production Turn row through
+    // its memoised render function, so React's own memo bail-out decides
+    // which rows are counted.
+    const memoised = Turn as unknown as {
+      type: (props: { turn: { id: string } }) => unknown;
+    };
+    const turnRenders = vi.spyOn(memoised, "type");
+    onTestFinished(() => turnRenders.mockRestore());
     const initial = page("completed");
     initial.turns = Array.from({ length: 14 }, (_, index) => {
       const turn = structuredClone(initial.turns[0]);
@@ -85,7 +90,7 @@ describe("AcpChatProjection", () => {
       "accepted",
     );
     const { container, rerender } = render(
-      <MemoProjection
+      <AcpChatProjection
         page={store.getState().page!}
         active
         editSummaryContainer={document.body}
@@ -103,9 +108,7 @@ describe("AcpChatProjection", () => {
       fireEvent.click(work);
     }
     await screen.findByText("Retained row 14");
-    chatMarkdown.mockClear();
-    turnHeader.mockClear();
-    turnEditSummary.mockClear();
+    turnRenders.mockClear();
     const before = Array.from(
       container.querySelectorAll<HTMLElement>(".acp-turn"),
     );
@@ -129,7 +132,7 @@ describe("AcpChatProjection", () => {
       "accepted",
     );
     rerender(
-      <MemoProjection
+      <AcpChatProjection
         page={store.getState().page!}
         active
         editSummaryContainer={document.body}
@@ -140,16 +143,12 @@ describe("AcpChatProjection", () => {
       container.querySelectorAll<HTMLElement>(".acp-turn"),
     );
     expect(after).toHaveLength(14);
-    expect(chatMarkdown).toHaveBeenCalledOnce();
-    expect(turnHeader).toHaveBeenCalledOnce();
-    expect(turnEditSummary).toHaveBeenCalledOnce();
+    expect(turnRenders.mock.calls.map(([props]) => props.turn.id)).toEqual([
+      "turn-7",
+    ]);
     expect(after[0]).toBe(before[0]);
     expect(after[6]).toBe(before[6]);
     expect(after[6]).toHaveTextContent("Revised row 7");
     expect(after[13]).toBe(before[13]);
-    vi.doUnmock("./ChatMarkdown");
-    vi.doUnmock("./TurnHeader");
-    vi.doUnmock("./TurnEditSummary");
-    vi.resetModules();
   });
 });

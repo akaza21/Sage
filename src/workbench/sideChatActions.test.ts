@@ -1,107 +1,28 @@
-import { beforeEach, expect, it, vi } from "vitest";
-import type * as InheritedComposerModel from "../features/chat/inheritedComposerModel";
+/**
+ * Side chats on the real store, transitions and projection registry. Only
+ * Rust's side-chat commands are faked, at the IPC edge.
+ */
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const fake = vi.hoisted(() => {
-  const state = {
-    project: { id: "project" },
-    projectGeneration: 0,
-    nativeTransitionEpoch: 0,
-    chatOwnershipEpoch: 0,
-    projectTransitioning: false,
-    tabs: [{ id: "parent", kind: "chat", title: "Parent" }],
-    activeTabId: "parent",
-    selectedHarnessId: "custom-acp",
-    chatUiById: {},
-    harnesses: [
-      { id: "custom-acp", transport: "acp", bindingId: "binding-custom" },
-    ],
-    captureChatOwnership: vi.fn((chatId: string) => ({ chatId })),
-    setChatHarnessSelection: vi.fn(() => true),
-    attachChatContext: vi.fn(() => true),
-  };
-  const parentPage = {
-    currentSessionId: "parent-session",
-    sessions: [
-      {
-        id: "parent-session",
-        bindingId: "binding-custom",
-        modelId: "model-selected",
-      },
-    ],
-    sessionConfig: { sageAgentSessionId: "parent-session", configOptions: [] },
-  };
-  const sidePage = { projectionRevision: "2" };
-  const projection = {
-    activateScope: vi.fn(),
-    applyAuthoritativePage: vi.fn(),
-  };
-  return {
-    state,
-    parentPage,
-    sidePage,
-    projection,
-    native: vi.fn(),
-    bootstrap: vi.fn(),
-    start: vi.fn(),
-    inherit: vi.fn(),
-    attach: state.attachChatContext,
-  };
-});
-vi.mock("../app/store", () => ({
-  useWorkbenchStore: {
-    getState: () => fake.state,
-    setState: (patch: Partial<typeof fake.state>) =>
-      Object.assign(fake.state, patch),
-  },
-}));
-vi.mock("../ports/nativeInvoke", () => ({
-  isTauriRuntime: () => true,
-  invokeNative: fake.native,
-}));
-vi.mock("../ports/workbenchRuntime", () => ({
-  getWorkbenchPorts: () => ({
-    project: {
-      getBootstrapSnapshot: fake.bootstrap,
-    },
-  }),
-}));
-vi.mock("../app/projectProjection", () => ({
-  currentProjectLayout: () => ({
-    projectId: fake.state.project.id,
-    tabs: fake.state.tabs,
-    activeTabId: fake.state.activeTabId,
-  }),
-}));
-vi.mock("../app/chatTransitions", () => ({
-  createChatTransitionContext: () => ({
-    applyProjection: async (snapshot: {
-      tabs: typeof fake.state.tabs;
-      activeTabId: string;
-      transitionEpoch: number;
-    }) => {
-      fake.state.tabs = snapshot.tabs;
-      fake.state.activeTabId = snapshot.activeTabId;
-      fake.state.nativeTransitionEpoch = snapshot.transitionEpoch;
-    },
-  }),
-}));
-vi.mock("../app/acpProjectionRegistry", () => ({
-  acpProjectionStoreFor: (id: string) => ({
-    getState: () =>
-      id === "parent" ? { page: fake.parentPage } : fake.projection,
-  }),
-}));
-vi.mock("../features/chat/inheritedComposerModel", async (importOriginal) => ({
-  ...(await importOriginal<typeof InheritedComposerModel>()),
-  inheritComposerModel: fake.inherit,
-}));
-vi.mock("../services/acpDesktop", () => ({
-  acpDesktop: {
-    getChatPage: async () => fake.sidePage,
-    startSession: fake.start,
-  },
-}));
-
+import { resetBrowserDesktopForTests } from "../../tests/ui/simulator/browserDesktop";
+import { browserSnapshot } from "../../tests/ui/simulator/browserWorkspaceFixture";
+import {
+  acpProjectionStoreFor,
+  clearAcpProjectionRegistry,
+  pinAcpProjectionIds,
+} from "../app/acpProjectionRegistry";
+import { useWorkbenchStore } from "../app/store";
+import type {
+  AcpChatPage,
+  ProjectGeneration,
+  SageChatId,
+  SageProjectId,
+} from "../domain/acp";
+import { agentSessionFixture } from "../domain/acpProjection.fixture";
+import type { BootstrapSnapshot, WorkbenchTab } from "../domain/workbench";
+import { useInheritedStore } from "../features/chat/inheritedComposerModelState";
+import { getWorkbenchPorts } from "../ports/workbenchRuntime";
+import { fakeNativeEachTest } from "../test/fakeNative";
 import {
   cancelCloseSideChat,
   closeSideChat,
@@ -110,6 +31,10 @@ import {
 } from "./sideChatActions";
 import { useSideChatState } from "./sideChatState";
 
+const native = fakeNativeEachTest();
+const initialState = useWorkbenchStore.getState();
+const projectId = browserSnapshot.project!.id;
+const parentId = "tab-chat";
 const quote = {
   turnId: "turn",
   itemId: "answer",
@@ -117,36 +42,73 @@ const quote = {
   startOffset: 0,
   endOffset: 6,
 };
-const sideTab = { id: "side-test", kind: "chat", title: "Side chat" };
-function snapshot(open: boolean, epoch = 1) {
+const sideTab: WorkbenchTab = {
+  id: "side-test",
+  kind: "chat",
+  title: "Side chat",
+  position: 1,
+  pinned: false,
+  dirty: false,
+};
+
+type SessionConfig = Record<string, unknown>;
+
+/** The parent's durable page, on the Codex binding. */
+function seedParent(
+  modelId: string | null = "model-selected",
+  sessionConfig: SessionConfig = {
+    sageAgentSessionId: "parent-session",
+    configOptions: [],
+  },
+) {
+  pinAcpProjectionIds([parentId]);
+  const scope = {
+    projectId: projectId as SageProjectId,
+    projectGeneration: String(
+      useWorkbenchStore.getState().projectGeneration,
+    ) as ProjectGeneration,
+    chatId: parentId as SageChatId,
+  };
+  const store = acpProjectionStoreFor(parentId);
+  store.getState().activateScope(scope);
+  store.getState().applyAuthoritativePage(scope, {
+    projectId,
+    chatId: parentId,
+    title: "Parent",
+    projectionRevision: "1",
+    currentSessionId: "parent-session",
+    sessions: [
+      agentSessionFixture({
+        id: "parent-session" as never,
+        bindingId: "codex-app-server" as never,
+        modelId: modelId as never,
+      }),
+    ],
+    sessionConfig,
+    turns: [],
+    nextCursor: null,
+  } as unknown as AcpChatPage);
+}
+
+/** The project as Rust reports it after a side-chat transition. */
+function snapshot(open: boolean, epoch: number): BootstrapSnapshot {
+  const parent = useWorkbenchStore
+    .getState()
+    .tabs.find((tab) => tab.id === parentId)!;
   return {
-    tabs: open ? [fake.state.tabs[0], sideTab] : [fake.state.tabs[0]],
-    activeTabId: open ? sideTab.id : "parent",
+    ...structuredClone(browserSnapshot),
     transitionEpoch: epoch,
+    tabs: open ? [parent, sideTab] : [parent],
+    activeTabId: open ? sideTab.id : parentId,
   };
 }
-beforeEach(() => {
-  vi.clearAllMocks();
-  Object.assign(fake.state, {
-    projectGeneration: 0,
-    nativeTransitionEpoch: 0,
-    chatOwnershipEpoch: 0,
-    projectTransitioning: false,
-    activeTabId: "parent",
-    tabs: [{ id: "parent", kind: "chat", title: "Parent" }],
-  });
-  useSideChatState.setState({
-    sides: [],
-    pendingClose: null,
-    pairedId: null,
-  });
-  cancelCloseSideChat();
-  fake.start.mockResolvedValue({ projection: fake.sidePage });
-  fake.native.mockImplementation(async (command: string) => {
-    if (command === "get_confirm_close_side_chat") return true;
+
+/** Rust commits each open/close and asks before closing. */
+function nativeCommits(confirmClose = true) {
+  const commit = (open: boolean) => {
     const next = snapshot(
-      command === "open_side_chat",
-      fake.state.nativeTransitionEpoch + 1,
+      open,
+      useWorkbenchStore.getState().nativeTransitionEpoch + 1,
     );
     return {
       committed: true,
@@ -154,180 +116,192 @@ beforeEach(() => {
       snapshot: next,
       recoveryError: null,
     };
-  });
+  };
+  native.handle("open_side_chat", () => commit(true));
+  native.handle("close_side_chat", () => commit(false));
+  native.handle("get_confirm_close_side_chat", () => confirmClose);
+}
+
+const sideUi = () => useWorkbenchStore.getState().chatUiById[sideTab.id];
+const sideQuotes = () =>
+  (sideUi()?.attachedContext ?? []).map((context) =>
+    context.kind === "transcriptQuote" ? context.text : context.kind,
+  );
+
+beforeEach(async () => {
+  resetBrowserDesktopForTests();
+  await useWorkbenchStore.getState().initialize();
+  useSideChatState.setState({ sides: [], pendingClose: null, pairedId: null });
+  cancelCloseSideChat();
+  useInheritedStore.setState({}, true);
+  nativeCommits();
+});
+
+afterEach(() => {
+  clearAcpProjectionRegistry();
+  useInheritedStore.setState({}, true);
+  useWorkbenchStore.setState(initialState, true);
+  resetBrowserDesktopForTests();
 });
 
 it("creates a temporary Chat on the parent's harness and model, seeded with the selection, without fork or an eager session", async () => {
-  await openSideChat("parent", quote);
-  expect(fake.native).toHaveBeenCalledWith(
-    "open_side_chat",
-    expect.objectContaining({ parentChatId: "parent" }),
-  );
-  expect(fake.state.setChatHarnessSelection).toHaveBeenCalledWith(
-    { chatId: "side-test" },
-    { harnessId: "custom-acp", modelId: "model-selected" },
-  );
-  expect(fake.start).not.toHaveBeenCalled();
-  expect(fake.attach).toHaveBeenCalledWith(
-    { chatId: "side-test" },
+  seedParent();
+  await openSideChat(parentId, quote);
+  expect(native.argsOf("open_side_chat")).toEqual([
+    expect.objectContaining({ parentChatId: parentId }),
+  ]);
+  expect(native.calls.map((call) => call.command)).toEqual(["open_side_chat"]);
+  expect(sideUi()).toMatchObject({
+    harnessId: "codex",
+    modelId: "model-selected",
+  });
+  expect(sideUi()?.attachedContext).toEqual([
     expect.objectContaining({
       kind: "transcriptQuote",
       sourceItemId: "answer",
       text: "quoted",
     }),
-  );
-  expect(fake.state.projectTransitioning).toBe(false);
-  expect(useSideChatState.getState().sides[0].parentChatId).toBe("parent");
-  expect(useSideChatState.getState().pairedId).toBe("side-test");
+  ]);
+  expect(useWorkbenchStore.getState().projectTransitioning).toBe(false);
+  expect(useWorkbenchStore.getState().activeTabId).toBe(sideTab.id);
+  expect(useSideChatState.getState().sides[0].parentChatId).toBe(parentId);
+  expect(useSideChatState.getState().pairedId).toBe(sideTab.id);
 });
 
 it("labels the side composer only with the model it actually starts on (Codex s2/f0244)", async () => {
-  await openSideChat("parent", quote);
-  expect(fake.inherit).toHaveBeenCalledWith(
-    "side-test",
-    fake.parentPage.sessionConfig,
-    { startsOnModelId: "model-selected" },
-  );
+  // The parent shows a confirmed label with no model id, so the side chat
+  // cannot know it starts on that model: it starts on the session model and
+  // borrows no label.
+  seedParent("model-selected", {
+    sageAgentSessionId: "parent-session",
+    configOptions: [],
+    confirmedModel: { name: "Display only" },
+  });
+  await openSideChat(parentId, quote);
+  expect(sideUi()?.modelId).toBe("model-selected");
+  expect(useInheritedStore.getState()[sideTab.id]).toBeUndefined();
 });
 
 it("tells the label a side chat starts on no model when the parent's session has none", async () => {
-  const session = fake.parentPage.sessions[0] as { modelId: string | null };
-  const prior = session.modelId;
-  session.modelId = null;
-  try {
-    await openSideChat("parent", quote);
-  } finally {
-    session.modelId = prior;
-  }
-  expect(fake.inherit).toHaveBeenCalledWith(
-    "side-test",
-    fake.parentPage.sessionConfig,
-    { startsOnModelId: null },
-  );
+  seedParent(null);
+  await openSideChat(parentId, quote);
+  expect(sideUi()?.modelId).toBeNull();
+  expect(useInheritedStore.getState()[sideTab.id]).toBeUndefined();
 });
 
 it("starts the side chat on the wire-confirmed model rather than a stale request (R3-02)", async () => {
-  Object.assign(fake.parentPage.sessionConfig, {
+  seedParent("model-selected", {
+    sageAgentSessionId: "parent-session",
+    configOptions: [],
     confirmedModel: { id: "wire-model", name: "Synthetic replay" },
   });
-  try {
-    await openSideChat("parent", quote);
-    expect(fake.state.setChatHarnessSelection).toHaveBeenCalledWith(
-      { chatId: "side-test" },
-      { harnessId: "custom-acp", modelId: "wire-model" },
-    );
-    expect(fake.inherit).toHaveBeenCalledWith(
-      "side-test",
-      fake.parentPage.sessionConfig,
-      { startsOnModelId: "wire-model" },
-    );
-  } finally {
-    Reflect.deleteProperty(fake.parentPage.sessionConfig, "confirmedModel");
-  }
+  await openSideChat(parentId, quote);
+  expect(sideUi()).toMatchObject({ harnessId: "codex", modelId: "wire-model" });
+  expect(useInheritedStore.getState()[sideTab.id]).toMatchObject({
+    id: "wire-model",
+    model: "Synthetic replay",
+  });
 });
 
 it("asks before closing and passes the opt-out to Rust only on confirmation", async () => {
-  await openSideChat("parent", quote);
-  await requestCloseSideChat("side-test");
-  expect(useSideChatState.getState().pendingClose).toBe("side-test");
-  expect(
-    fake.native.mock.calls.filter(([command]) => command === "close_side_chat"),
-  ).toHaveLength(0);
+  seedParent();
+  await openSideChat(parentId, quote);
+  await requestCloseSideChat(sideTab.id);
+  expect(useSideChatState.getState().pendingClose).toBe(sideTab.id);
+  expect(native.argsOf("close_side_chat")).toEqual([]);
   cancelCloseSideChat();
   expect(useSideChatState.getState().sides).toHaveLength(1);
-  await closeSideChat("side-test", true);
-  expect(fake.native).toHaveBeenCalledWith(
-    "close_side_chat",
-    expect.objectContaining({ dontAskAgain: true }),
-  );
+  await closeSideChat(sideTab.id, true);
+  expect(native.argsOf("close_side_chat")).toEqual([
+    expect.objectContaining({ chatId: sideTab.id, dontAskAgain: true }),
+  ]);
   expect(useSideChatState.getState().sides).toHaveLength(0);
+  expect(useWorkbenchStore.getState().activeTabId).toBe(parentId);
 });
 
 it("uses the persisted native opt-out on subsequent closes", async () => {
-  await openSideChat("parent", quote);
-  fake.native.mockImplementation(async (command: string) => {
-    if (command === "get_confirm_close_side_chat") return false;
-    return {
-      committed: true,
-      transitionEpoch: 2,
-      snapshot: snapshot(false, 2),
-      recoveryError: null,
-    };
-  });
-  await requestCloseSideChat("side-test");
+  seedParent();
+  await openSideChat(parentId, quote);
+  nativeCommits(false);
+  await requestCloseSideChat(sideTab.id);
   expect(useSideChatState.getState().pendingClose).toBeNull();
   expect(useSideChatState.getState().sides).toHaveLength(0);
 });
 
 it("reconciles an ambiguous native creation without replaying it", async () => {
-  fake.native.mockRejectedValueOnce(new Error("response lost"));
-  fake.bootstrap.mockResolvedValue(snapshot(true));
-  await openSideChat("parent", quote);
-  expect(fake.native).toHaveBeenCalledTimes(1);
-  expect(useSideChatState.getState().sides[0].id).toBe("side-test");
+  seedParent();
+  native.handle("open_side_chat", () => {
+    throw new Error("response lost");
+  });
+  // Rust committed the open before the reply was lost; its snapshot says so.
+  vi.spyOn(
+    getWorkbenchPorts().project,
+    "getBootstrapSnapshot",
+  ).mockResolvedValueOnce(snapshot(true, 1));
+  await openSideChat(parentId, quote);
+  expect(native.argsOf("open_side_chat")).toHaveLength(1);
+  expect(useSideChatState.getState().sides[0].id).toBe(sideTab.id);
 });
 
 it("rethrows an IPC failure that did not commit and releases the Project lock", async () => {
-  fake.native.mockRejectedValueOnce(new Error("response lost"));
-  fake.bootstrap.mockResolvedValue(snapshot(false, 0));
-  await expect(openSideChat("parent", quote)).rejects.toThrow("response lost");
+  seedParent();
+  native.handle("open_side_chat", () => {
+    throw new Error("response lost");
+  });
+  await expect(openSideChat(parentId, quote)).rejects.toThrow("response lost");
   expect(useSideChatState.getState().sides).toHaveLength(0);
-  expect(fake.state.projectTransitioning).toBe(false);
+  expect(useWorkbenchStore.getState().projectTransitioning).toBe(false);
 });
 
 it("replaces the Project's existing side chat only after its close is confirmed", async () => {
-  await openSideChat("parent", quote);
-  await openSideChat("parent", { ...quote, text: "second" });
-  expect(useSideChatState.getState().pendingClose).toBe("side-test");
-  expect(fake.attach).toHaveBeenCalledTimes(1);
-  await closeSideChat("side-test", false);
-  expect(fake.attach).toHaveBeenLastCalledWith(
-    { chatId: "side-test" },
-    expect.objectContaining({ text: "second" }),
-  );
+  seedParent();
+  await openSideChat(parentId, quote);
+  await openSideChat(parentId, { ...quote, text: "second" });
+  expect(useSideChatState.getState().pendingClose).toBe(sideTab.id);
+  expect(sideQuotes()).toEqual(["quoted"]);
+  await closeSideChat(sideTab.id, false);
+  expect(native.argsOf("open_side_chat")).toHaveLength(2);
+  expect(sideQuotes()).toEqual(["second"]);
   expect(useSideChatState.getState().sides).toHaveLength(1);
 });
 
 it("reports a selection that could not be attached and releases the Project lock", async () => {
-  fake.attach.mockReturnValueOnce(false);
-  await expect(openSideChat("parent", quote)).rejects.toThrow(
-    "could not be attached",
-  );
-  expect(fake.start).not.toHaveBeenCalled();
-  expect(fake.state.projectTransitioning).toBe(false);
+  seedParent();
+  // An empty quote is not a valid attachment.
+  await expect(
+    openSideChat(parentId, { ...quote, text: "", endOffset: 0 }),
+  ).rejects.toThrow("could not be attached");
+  expect(sideQuotes()).toEqual([]);
+  expect(useWorkbenchStore.getState().projectTransitioning).toBe(false);
 });
 
 it("forgets a pending replacement when the close fails, so a later close never reopens it", async () => {
-  await openSideChat("parent", quote);
-  await openSideChat("parent", { ...quote, text: "second" });
-  const succeed = fake.native.getMockImplementation()!;
-  fake.native.mockImplementation(async (command: string, args: unknown) => {
-    if (command === "close_side_chat") throw new Error("close refused");
-    return succeed(command, args);
+  seedParent();
+  await openSideChat(parentId, quote);
+  await openSideChat(parentId, { ...quote, text: "second" });
+  native.handle("close_side_chat", () => {
+    throw new Error("close refused");
   });
-  fake.bootstrap.mockResolvedValue(snapshot(true, 1));
-  await expect(closeSideChat("side-test", false)).rejects.toThrow(
+  await expect(closeSideChat(sideTab.id, false)).rejects.toThrow(
     "close refused",
   );
-  fake.native.mockImplementation(succeed);
-  await closeSideChat("side-test", false);
-  expect(fake.attach).toHaveBeenCalledTimes(1);
+  nativeCommits();
+  await closeSideChat(sideTab.id, false);
+  expect(native.argsOf("open_side_chat")).toHaveLength(1);
   expect(useSideChatState.getState().sides).toHaveLength(0);
 });
 
 it("forgets a pending replacement when asking to close fails", async () => {
-  await openSideChat("parent", quote);
-  const succeed = fake.native.getMockImplementation()!;
-  fake.native.mockImplementation(async (command: string, args: unknown) => {
-    if (command === "get_confirm_close_side_chat")
-      throw new Error("preference unavailable");
-    return succeed(command, args);
+  seedParent();
+  await openSideChat(parentId, quote);
+  native.handle("get_confirm_close_side_chat", () => {
+    throw new Error("preference unavailable");
   });
   await expect(
-    openSideChat("parent", { ...quote, text: "second" }),
+    openSideChat(parentId, { ...quote, text: "second" }),
   ).rejects.toThrow("preference unavailable");
-  fake.native.mockImplementation(succeed);
-  await closeSideChat("side-test", false);
-  expect(fake.attach).toHaveBeenCalledTimes(1);
+  nativeCommits();
+  await closeSideChat(sideTab.id, false);
+  expect(native.argsOf("open_side_chat")).toHaveLength(1);
   expect(useSideChatState.getState().sides).toHaveLength(0);
 });

@@ -4,64 +4,77 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
-import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
+import { resetBrowserDesktopForTests } from "../../../tests/ui/simulator/browserDesktop";
+import {
+  browserRef,
+  browserSnapshot,
+} from "../../../tests/ui/simulator/browserWorkspaceFixture";
+import {
+  acpProjectionStoreFor,
+  clearAcpProjectionRegistry,
+} from "../../app/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage } from "../../domain/acp";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
+import { deferred, fakeNativeEachTest } from "../../test/fakeNative";
+import { nativeChatPage } from "../../test/nativeChatPage";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { page } from "./acp/acpProjection.fixture";
 import { AnswerActions } from "./AnswerActions";
 import { ForkChatDialog, forkChat } from "./ForkChat";
 import { ForkDivider } from "./ForkHistory";
 import { ForkChatDialogHost } from "./ForkChatDialogHost";
+import { useInheritedStore } from "./inheritedComposerModelState";
 
-const getGoalChatPage = vi.hoisted(() => vi.fn());
-const fakeCommit = vi.hoisted(() => ({
-  next: null as null | (() => Promise<boolean>),
-}));
-const inheritComposerModel = vi.hoisted(() => vi.fn());
-vi.mock("../../app/chatTransitions", async (importOriginal) => {
-  const actual = (await importOriginal()) as {
-    commitIdentityChatResult: (input: unknown) => Promise<boolean>;
-  };
-  return {
-    ...actual,
-    commitIdentityChatResult: (input: unknown) =>
-      fakeCommit.next
-        ? fakeCommit.next()
-        : actual.commitIdentityChatResult(input),
-  };
-});
-vi.mock("./inheritedComposerModel", async (importOriginal) => ({
-  ...((await importOriginal()) as object),
-  inheritComposerModel,
-}));
-vi.mock("../../services/acpGoalDesktop", async (importOriginal) => ({
-  ...((await importOriginal()) as object),
-  getGoalChatPage,
-}));
-// Keep the inherited-page fetch tests focused on which bounded turns render.
-vi.mock("./acp/AcpChatPresentation", () => ({
-  Turn: ({ turn }: { turn: AcpChatPage["turns"][number] }) => (
-    <li>{turn.id}</li>
-  ),
-}));
+const native = fakeNativeEachTest();
+/** What Rust answers to `get_acp_chat_page`, in order. */
+let parentPages: Array<unknown | Promise<unknown>> = [];
+
+const nativePage = (
+  chatId: string,
+  turnIds: string[],
+  nextCursor: string | null = null,
+) => nativeChatPage(chatId, turnIds, { nextCursor });
+
+/** The inherited Turns shown, by their answer text. */
+async function shownAnswers(history: HTMLElement) {
+  await settleLazyModules();
+  return within(history)
+    .getAllByText(/^Answer turn-/)
+    .map((node) => node.textContent?.replace("Answer ", ""));
+}
 
 const initial = useWorkbenchStore.getState();
 
 beforeEach(() => {
   useWorkbenchStore.setState(initial, true);
+  parentPages = [];
+  native.handle("get_acp_chat_page", () => {
+    const next = parentPages.length > 1 ? parentPages.shift() : parentPages[0];
+    if (!next) throw { kind: "rejected", message: "No such chat." };
+    return next;
+  });
 });
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  fakeCommit.next = null;
-  inheritComposerModel.mockReset();
+  clearAcpProjectionRegistry();
+  useInheritedStore.setState({}, true);
+  resetBrowserDesktopForTests();
 });
 
 function forkablePage(
@@ -245,26 +258,49 @@ describe("Fork chat from here", () => {
   });
 
   it("gives the committed fork the parent's confirmed model and effort (Codex s2/f0066)", async () => {
-    useWorkbenchStore.setState({
-      project: { id: "project-1" } as never,
-      tabs: [
-        { id: "chat-1", kind: "chat", title: "Chat: X", position: 0 },
-      ] as never,
-      activeTabId: "chat-1",
-      projectTransitioning: false,
+    resetBrowserDesktopForTests();
+    await useWorkbenchStore.getState().initialize();
+    const parentId = browserSnapshot.activeTabId!;
+    acpProjectionStoreFor(parentId).setState({
+      page: {
+        ...page("completed"),
+        chatId: parentId,
+        sessionConfig: {
+          sageAgentSessionId: "parent-session",
+          configOptions: [],
+          confirmedModel: { id: "gpt-x", name: "GPT X" },
+          confirmedEffort: "high",
+        },
+      } as never,
     });
-    const parentConfig = { sageAgentSessionId: "parent-session" };
-    acpProjectionStoreFor("chat-1").setState({
-      page: { ...page("completed"), sessionConfig: parentConfig } as never,
+    // Rust commits the fork and makes it the active Chat.
+    const parent = useWorkbenchStore.getState().tabs[0]!;
+    const forkTab = { ...parent, id: "fork-1", pinned: false, position: 1 };
+    // The simulated desktop has no fork; stand in for Rust's reply.
+    const chatPort = getWorkbenchPorts().chat;
+    onTestFinished(() => {
+      delete chatPort.forkChat;
     });
-    fakeCommit.next = async () => {
-      useWorkbenchStore.setState({ activeTabId: "fork-1" });
-      return true;
-    };
+    chatPort.forkChat = async ({ expectedTransitionEpoch }) => ({
+      committed: true,
+      transitionEpoch: expectedTransitionEpoch + 1,
+      snapshot: {
+        ...structuredClone(browserSnapshot),
+        transitionEpoch: expectedTransitionEpoch + 1,
+        tabs: [parent, forkTab],
+        activeTabId: "fork-1",
+      },
+      recoveryError: null,
+    });
     await expect(
-      forkChat({ chatId: "chat-1", turnId: "turn-1" }),
+      forkChat({ chatId: parentId, turnId: "turn-1" }),
     ).resolves.toBe(null);
-    expect(inheritComposerModel).toHaveBeenCalledWith("fork-1", parentConfig);
+    expect(useWorkbenchStore.getState().activeTabId).toBe("fork-1");
+    expect(useInheritedStore.getState()["fork-1"]).toEqual({
+      model: "GPT X",
+      effort: "High",
+      id: "gpt-x",
+    });
   });
 
   it("reports a failed fork inline and stays open for another try", async () => {
@@ -326,16 +362,9 @@ describe("Fork chat from here", () => {
 
 describe("Continued from chat", () => {
   it("shows the parent's history through the fork Turn, read-only, above the divider (P2)", async () => {
-    const parent = page("completed");
-    const turns = ["turn-a", "turn-fork", "turn-later"].map((id) => ({
-      ...parent.turns[0],
-      id,
-    }));
-    getGoalChatPage.mockResolvedValue({
-      ...parent,
-      chatId: "chat-parent",
-      turns,
-    });
+    parentPages = [
+      nativePage("chat-parent", ["turn-a", "turn-fork", "turn-later"]),
+    ];
     useWorkbenchStore.setState({
       project: { id: "project-1" } as never,
       nativeTransitionEpoch: 6,
@@ -347,18 +376,16 @@ describe("Continued from chat", () => {
     });
     await settleLazyModules();
     expect(history).not.toHaveAttribute("inert");
-    expect(
-      (await within(history).findAllByRole("listitem")).map(
-        (item) => item.textContent,
-      ),
-    ).toEqual(["turn-a", "turn-fork"]);
-    expect(getGoalChatPage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        chatId: "chat-parent",
-        projectGeneration: "6",
-        cursor: null,
-      }),
-    );
+    expect(await shownAnswers(history)).toEqual(["turn-a", "turn-fork"]);
+    expect(native.argsOf("get_acp_chat_page")).toEqual([
+      {
+        request: expect.objectContaining({
+          chatId: "chat-parent",
+          projectGeneration: "6",
+          cursor: null,
+        }),
+      },
+    ]);
     const divider = screen.getByRole("button", { name: "Continued from chat" });
     expect(
       history.compareDocumentPosition(divider) &
@@ -367,27 +394,24 @@ describe("Continued from chat", () => {
   });
 
   it("shows no inherited history when the fork Turn is outside the parent's page", async () => {
-    getGoalChatPage.mockResolvedValue({ ...page("completed"), chatId: "p" });
+    parentPages = [nativePage("p", ["turn-1"])];
     useWorkbenchStore.setState({ project: { id: "project-1" } as never });
     render(<ForkDivider parentChatId="p" forkTurnId="turn-gone" />);
-    await act(async () => undefined);
+    await waitFor(() =>
+      expect(native.argsOf("get_acp_chat_page")).toHaveLength(1),
+    );
+    await settleLazyModules();
     expect(
       screen.queryByRole("group", { name: "History from the parent chat" }),
     ).toBeNull();
   });
 
-  it("caps inherited Turns, says when earlier history isn't shown, and keeps it through a re-fetch", async () => {
-    const parent = page("completed");
-    const turns = Array.from({ length: 25 }, (_, index) => ({
-      ...parent.turns[0],
-      id: `turn-${index}`,
-    }));
-    let answer!: (value: unknown) => void;
-    getGoalChatPage
-      .mockResolvedValueOnce({ ...parent, chatId: "p", turns })
-      .mockImplementationOnce(
-        () => new Promise((resolve) => (answer = resolve)),
-      );
+  it("says when earlier history isn't shown, and keeps it through a re-fetch", async () => {
+    // Rust's bounded page holds the latest 20 Turns; older ones are behind
+    // its cursor.
+    const turns = Array.from({ length: 20 }, (_, index) => `turn-${index + 5}`);
+    const refetch = deferred();
+    parentPages = [nativePage("p", turns, "older-turns"), refetch.promise];
     useWorkbenchStore.setState({
       project: { id: "project-1" } as never,
       nativeTransitionEpoch: 1,
@@ -396,47 +420,44 @@ describe("Continued from chat", () => {
     const history = await screen.findByRole("group", {
       name: "History from the parent chat",
     });
-    const shown = (await within(history).findAllByRole("listitem")).map(
-      (item) => item.textContent,
-    );
-    expect(shown).toHaveLength(20);
-    expect(shown.at(0)).toBe("turn-3");
+    const shown = await shownAnswers(history);
+    expect(shown).toHaveLength(18);
+    expect(shown.at(0)).toBe("turn-5");
     expect(shown.at(-1)).toBe("turn-22");
     expect(
       within(history).getByText("Earlier history isn't shown."),
     ).toBeVisible();
     act(() => useWorkbenchStore.setState({ nativeTransitionEpoch: 2 }));
-    expect(getGoalChatPage).toHaveBeenCalledTimes(2);
+    await waitFor(() =>
+      expect(native.argsOf("get_acp_chat_page")).toHaveLength(2),
+    );
     expect(
       screen.getByRole("group", { name: "History from the parent chat" }),
     ).toBeVisible();
     await act(async () =>
-      answer({
-        ...parent,
-        chatId: "p",
-        nextCursor: null,
-        turns: turns.slice(20, 23),
-      }),
+      refetch.resolve(nativePage("p", ["turn-20", "turn-21", "turn-22"])),
     );
     expect(
-      await within(
+      await shownAnswers(
         screen.getByRole("group", { name: "History from the parent chat" }),
-      ).findAllByRole("listitem"),
-    ).toHaveLength(3);
+      ),
+    ).toEqual(["turn-20", "turn-21", "turn-22"]);
     expect(screen.queryByText("Earlier history isn't shown.")).toBeNull();
   });
 
-  it("returns to an open parent and names an archived one in plain text", () => {
-    const activateTab = vi.fn(async () => {});
-    useWorkbenchStore.setState({
-      tabs: [{ id: "chat-parent", kind: "chat" }] as never,
-      activateTab,
+  it("returns to an open parent and names an archived one in plain text", async () => {
+    resetBrowserDesktopForTests();
+    await useWorkbenchStore.getState().initialize();
+    const parentId = browserSnapshot.activeTabId!;
+    await act(() => useWorkbenchStore.getState().openFile(browserRef("a.ts")));
+    expect(useWorkbenchStore.getState().activeTabId).not.toBe(parentId);
+    const { rerender } = render(<ForkDivider parentChatId={parentId} />);
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Continued from chat" }),
+      );
     });
-    const { rerender } = render(<ForkDivider parentChatId="chat-parent" />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Continued from chat" }),
-    );
-    expect(activateTab).toHaveBeenCalledWith("chat-parent");
+    expect(useWorkbenchStore.getState().activeTabId).toBe(parentId);
     rerender(<ForkDivider parentChatId="chat-archived" />);
     expect(
       screen.queryByRole("button", { name: "Continued from chat" }),

@@ -8,20 +8,24 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { resetBrowserDesktopForTests } from "../../tests/ui/simulator/browserDesktop";
 import { useWorkbenchStore } from "../app/store";
+import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { useAgentSettingsState } from "../features/settings/agentSettingsState";
 import { clearChatSearchFolderRequest } from "../features/chatSearch/chatSearchScope";
 import AgentWorkbenchBody from "./AgentWorkbenchBodyView";
 import { agentWorkbenchLayout } from "./agentWorkbenchLayout";
 import { resetAgentRailViewPrefs } from "./agentRailViewPrefs";
 
-vi.mock("./AgentChatPanes", () => ({ AgentChatPanes: () => null }));
-vi.mock("./AgentArtifactPane", () => ({ AgentArtifactPane: () => null }));
-
 const initial = useWorkbenchStore.getState();
+beforeEach(async () => {
+  resetBrowserDesktopForTests();
+  await useWorkbenchStore.getState().initialize();
+});
 afterEach(() => {
   cleanup();
+  resetBrowserDesktopForTests();
   useAgentSettingsState.getState().close();
   clearChatSearchFolderRequest();
   resetAgentRailViewPrefs();
@@ -59,15 +63,15 @@ function NavigationWorkbench() {
 }
 
 it("opens Agent settings from collapsed navigation without opening an Editor tab", async () => {
-  const openSettings = vi.fn();
-  useWorkbenchStore.setState({ openSettings });
   render(<NavigationWorkbench />);
   fireEvent.click(screen.getByRole("button", { name: "Toggle navigation" }));
   fireEvent.click(
     await screen.findByRole("button", { name: "Open settings from rail" }),
   );
   expect(useAgentSettingsState.getState().page).toBe("Appearance");
-  expect(openSettings).not.toHaveBeenCalled();
+  expect(
+    useWorkbenchStore.getState().tabs.some((tab) => tab.kind === "settings"),
+  ).toBe(false);
 });
 
 it.each([
@@ -76,23 +80,11 @@ it.each([
 ] as const)(
   "%s reveals %s (section initially collapsed: %s)",
   async (control, label, initiallyCollapsed) => {
-    const loadRepositoryInventory = vi.fn(async () => undefined);
-    useWorkbenchStore.setState({
-      project: { id: "sage", name: "Sage", roots: [] },
-      projects: [{ id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 1 }],
-      projectTransitioning: false,
-      tabs: [
-        {
-          id: "chat:a",
-          kind: "chat",
-          title: "Task",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-      ],
-      loadRepositoryInventory,
-    });
+    // Repository discovery is the native call the rail makes when shown.
+    const discover = vi.spyOn(
+      getWorkbenchPorts().repository,
+      "discoverProjectRepositories",
+    );
     render(<NavigationWorkbench />);
     expect(screen.getByRole("region", { name: label })).toBeVisible();
     if (initiallyCollapsed)
@@ -102,7 +94,7 @@ it.each([
           { name: label },
         ),
       );
-    loadRepositoryInventory.mockClear();
+    discover.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "Toggle navigation" }));
     expect(screen.queryByRole("region", { name: label })).toBeNull();
     expect(document.querySelector(".project-sidebar__scroll")).toBeNull();
@@ -115,7 +107,7 @@ it.each([
         })),
       }));
     });
-    expect(loadRepositoryInventory).not.toHaveBeenCalled();
+    expect(discover).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: control }));
     const section = await screen.findByRole("region", { name: label });
     expect(section).toBeVisible();
@@ -137,6 +129,6 @@ it.each([
         })
       ).length,
     ).toBeGreaterThan(0);
-    expect(loadRepositoryInventory).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(discover).toHaveBeenCalledTimes(1));
   },
 );

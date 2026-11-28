@@ -5,53 +5,8 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { startTransition, useLayoutEffect } from "react";
+import { startTransition } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { PreviewProjectionChangedEvent } from "../domain/previewProjection";
-
-const previewBridge = vi.hoisted(() => ({
-  discover: vi.fn(async () => ({ targets: [], truncated: false })),
-  health: vi.fn(async () => ({ healthy: true, origin: null })),
-  start: vi.fn(async () => undefined),
-  stop: vi.fn(async () => undefined),
-  subscribe: vi.fn(
-    async (_callback: (event: PreviewProjectionChangedEvent) => void) => () =>
-      undefined,
-  ),
-}));
-
-vi.mock("../features/preview/previewDesktop", () => ({
-  discoverPreviewTargets: previewBridge.discover,
-  getPreviewHealth: previewBridge.health,
-  previewDesktopAvailable: () => true,
-  startPreviewTarget: previewBridge.start,
-  stopPreviewTarget: previewBridge.stop,
-}));
-vi.mock("../services/acpDesktop", () => ({
-  acpDesktop: { subscribePreviewProjectionChanges: previewBridge.subscribe },
-}));
-// The pane host keeps its real owner contract: pin on mount, release on hide.
-vi.mock("./AgentChatPanes", async () => {
-  const owner = await import("../app/agentChatOwner");
-  return {
-    AgentChatPanes: () => {
-      useLayoutEffect(() => {
-        owner.pinAgentChatOwner("chat-focused");
-        return owner.releaseAgentChatOwner;
-      }, []);
-      return null;
-    },
-  };
-});
-vi.mock("./LeftSidebar", () => ({ LeftSidebar: () => null }));
-vi.mock("./ActiveEditorCanvas", () => ({ default: () => null }));
-vi.mock("./DirtyTabDialog", () => ({ default: () => null }));
-vi.mock("./RightSidebar", () => ({ RightSidebar: () => null }));
-vi.mock("./StatusBar", () => ({ StatusBar: () => null }));
-vi.mock("./TabStrip", () => ({ default: () => null }));
-vi.mock("./useCompactWorkbenchLayout", () => ({
-  useCompactWorkbenchLayout: () => false,
-}));
 
 import {
   acpProjectionStoreFor,
@@ -73,11 +28,25 @@ import {
   type HarnessBrowseOwner,
 } from "../features/preview/harnessBrowse";
 import { useAgentSettingsState } from "../features/settings/agentSettingsState";
+import { ACP_PROJECTION_CHANGED_EVENT } from "../services/acpDesktop";
+import { fakeNativeEachTest } from "../test/fakeNative";
 import { settleLazyModules } from "../test/settleLazyModules";
+import { stubMatchMedia } from "../test/viewport";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
 
+const native = fakeNativeEachTest();
 const initialState = useWorkbenchStore.getState();
+const focusedPage = {
+  projectId: "project-a",
+  chatId: "chat-focused",
+  title: "Focused",
+  projectionRevision: "1",
+  currentSessionId: "session-a",
+  sessions: [{ id: "session-a", ordinal: 1, runtimeEpoch: "3" }],
+  turns: [],
+  nextCursor: null,
+};
 const browseOwner = {
   projectId: "project-a",
   projectGeneration: "0",
@@ -88,6 +57,14 @@ const browseOwner = {
 } as HarnessBrowseOwner;
 
 beforeEach(() => {
+  native.handle("get_acp_chat_page", () => focusedPage);
+  native.handle("discover_preview_targets", ({ request }) => ({
+    projectId: (request as { projectId: string }).projectId,
+    transitionEpoch: 0,
+    targets: [],
+    truncated: false,
+  }));
+  stubMatchMedia();
   writeWorkbenchLayout({ windowMode: "agent" });
   vi.stubGlobal("innerWidth", 1600);
   pinAcpProjectionIds(["chat-focused"]);
@@ -98,16 +75,9 @@ beforeEach(() => {
   };
   const store = acpProjectionStoreFor("chat-focused");
   store.getState().activateScope(scope);
-  store.getState().applyAuthoritativePage(scope, {
-    projectId: "project-a",
-    chatId: "chat-focused",
-    title: "Focused",
-    projectionRevision: "1",
-    currentSessionId: "session-a",
-    sessions: [{ id: "session-a", ordinal: 1, runtimeEpoch: "3" }],
-    turns: [],
-    nextCursor: null,
-  } as unknown as AcpChatPage);
+  store
+    .getState()
+    .applyAuthoritativePage(scope, focusedPage as unknown as AcpChatPage);
   setHarnessBrowseOwner(browseOwner, ["chat-focused"]);
   applyBrowseIntent({ owner: browseOwner, url: "http://127.0.0.1:5173/" });
   useWorkbenchStore.setState({
@@ -136,14 +106,13 @@ afterEach(() => {
   clearAgentChatOwner();
   vi.unstubAllGlobals();
   useWorkbenchStore.setState(initialState, true);
-  vi.clearAllMocks();
 });
 
 async function openPreview() {
   render(<Workbench />);
   await settleLazyModules();
   await act(async () => {
-    previewBridge.subscribe.mock.calls.at(-1)?.[0]({
+    native.emit(ACP_PROJECTION_CHANGED_EVENT, {
       kind: "preview",
       preview: {
         ...browseOwner,
@@ -184,7 +153,7 @@ it("keeps the Preview frame asleep behind Settings through a resize", async () =
   expect(screen.getByRole("dialog", { name: "Agent settings" })).toBeVisible();
   expect(frame.isConnected).toBe(true);
   expect(frame).not.toBeVisible();
-  expect(previewBridge.stop).not.toHaveBeenCalled();
+  expect(native.argsOf("stop_preview_target")).toEqual([]);
   await resizeWhileHidden();
   fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
   await settleLazyModules();
@@ -199,7 +168,7 @@ it("keeps the Preview frame when the layout changes while Editor is shown", asyn
   fireEvent.click(modeRadio("Editor"));
   await settleLazyModules();
   expect(frame.isConnected).toBe(true);
-  expect(previewBridge.stop).not.toHaveBeenCalled();
+  expect(native.argsOf("stop_preview_target")).toEqual([]);
   await resizeWhileHidden();
   fireEvent.click(modeRadio("Agent"));
   await settleLazyModules();
@@ -217,7 +186,7 @@ it("keeps the Preview frame across transition mode switches with a layout change
     });
   });
   await settleLazyModules();
-  expect(previewBridge.stop).not.toHaveBeenCalled();
+  expect(native.argsOf("stop_preview_target")).toEqual([]);
   await resizeWhileHidden();
   await act(async () => {
     startTransition(() => {
