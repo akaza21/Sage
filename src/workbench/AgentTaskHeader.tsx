@@ -6,6 +6,7 @@ import {
   useState,
   useContext,
   useCallback,
+  type KeyboardEvent,
 } from "react";
 
 import { useWorkbenchStore } from "../app/store";
@@ -39,12 +40,15 @@ export function AgentTaskHeader({
   snapshot,
   sessionChrome,
   showNewChat = false,
+  draft = false,
 }: {
   tab: WorkbenchTab | null;
   chatCount: number;
   snapshot: ChatLiveSnapshot | null;
   sessionChrome?: AgentSessionChrome | null;
   showNewChat?: boolean;
+  /** A new chat not yet created: its title and an empty Overview. */
+  draft?: boolean;
 }) {
   const project = useWorkbenchStore((state) => state.project);
   const { launch } = useContext(AgentToolsContext);
@@ -97,6 +101,63 @@ export function AgentTaskHeader({
   useLayoutEffect(() => {
     if (restoreFocus) resourcesTriggerRef.current?.focus();
   }, [previousScope, restoreFocus]);
+  // A draft has no chat yet: its Overview opens empty.
+  const overviewChatId = tab?.id ?? "";
+  const resources = (
+    <div className="agent-task-header__resources">
+      <button
+        ref={resourcesTriggerRef}
+        type="button"
+        aria-label="Overview"
+        aria-controls={resourcesId}
+        aria-haspopup="dialog"
+        aria-expanded={resourcesOpen}
+        title="Overview"
+        onClick={() => {
+          const page = acpProjectionStoreFor(overviewChatId).getState().page;
+          const session = page?.sessions.find(
+            (entry) => entry.id === page.currentSessionId,
+          );
+          const scope = [
+            resourcesScope,
+            page?.currentSessionId,
+            session?.runtimeEpoch,
+          ].join("\u0000");
+          if (resourcesSession.current !== scope) setShowAllSources(false);
+          resourcesSession.current = scope;
+          setResourcesOpen((open) => !open);
+        }}
+      ></button>
+      {resourcesOpen ? (
+        <AgentTaskResourcesPart
+          part="AgentTaskResources"
+          chatId={overviewChatId}
+          resourcesId={resourcesId}
+          resourcesTriggerRef={resourcesTriggerRef}
+          showAllSources={showAllSources}
+          onToggleSources={() => setShowAllSources((shown) => !shown)}
+          onDismiss={() => setResourcesOpen(false)}
+        />
+      ) : null}
+    </div>
+  );
+  const headerEvents = {
+    onPointerEnter: preloadResources,
+    onFocus: preloadResources,
+    onKeyDownCapture: (event: KeyboardEvent<HTMLElement>) => {
+      if (!["Escape", "Tab"].includes(event.key)) return;
+      dismissPending();
+    },
+  };
+  if (!tab && draft)
+    return (
+      <header className="agent-task-header" {...headerEvents}>
+        <div className="agent-task-header__breadcrumb">
+          <strong className="agent-task-header__title">New chat</strong>
+        </div>
+        {resources}
+      </header>
+    );
   if (!tab || !project) return null;
   const currentTab = tab;
   const currentProject = project;
@@ -108,15 +169,7 @@ export function AgentTaskHeader({
   );
 
   return (
-    <header
-      className="agent-task-header"
-      onPointerEnter={preloadResources}
-      onFocus={preloadResources}
-      onKeyDownCapture={(event) => {
-        if (!["Escape", "Tab"].includes(event.key)) return;
-        dismissPending();
-      }}
-    >
+    <header className="agent-task-header" {...headerEvents}>
       {showNewChat ? <AgentNavigationPart part="AgentNewChatButton" /> : null}
       <div className="agent-task-header__breadcrumb">
         <span className="agent-task-header__folder" aria-hidden="true" />
@@ -171,42 +224,7 @@ export function AgentTaskHeader({
           />
         </AgentHeaderMore>
       )}
-      <div className="agent-task-header__resources">
-        <button
-          ref={resourcesTriggerRef}
-          type="button"
-          aria-label="Overview"
-          aria-controls={resourcesId}
-          aria-haspopup="dialog"
-          aria-expanded={resourcesOpen}
-          title="Overview"
-          onClick={() => {
-            const page = acpProjectionStoreFor(currentTab.id).getState().page;
-            const session = page?.sessions.find(
-              (entry) => entry.id === page.currentSessionId,
-            );
-            const scope = [
-              resourcesScope,
-              page?.currentSessionId,
-              session?.runtimeEpoch,
-            ].join("\u0000");
-            if (resourcesSession.current !== scope) setShowAllSources(false);
-            resourcesSession.current = scope;
-            setResourcesOpen((open) => !open);
-          }}
-        ></button>
-        {resourcesOpen ? (
-          <AgentTaskResourcesPart
-            part="AgentTaskResources"
-            chatId={currentTab.id}
-            resourcesId={resourcesId}
-            resourcesTriggerRef={resourcesTriggerRef}
-            showAllSources={showAllSources}
-            onToggleSources={() => setShowAllSources((shown) => !shown)}
-            onDismiss={() => setResourcesOpen(false)}
-          />
-        ) : null}
-      </div>
+      {resources}
     </header>
   );
 }
