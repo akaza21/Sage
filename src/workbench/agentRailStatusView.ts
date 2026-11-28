@@ -44,25 +44,3 @@ export function compareAgentRailViewChats(
     left.position - right.position
   );
 }
-
-// One shared minute clock for row ages; it runs only while a row is shown.
-let minuteNow = Date.now();
-let minuteTimer: ReturnType<typeof setInterval> | undefined;
-const minuteListeners = new Set<() => void>();
-
-export function subscribeRailMinute(listener: () => void) {
-  minuteListeners.add(listener);
-  if (!minuteTimer) {
-    minuteNow = Date.now();
-    minuteTimer = setInterval(() => {
-      minuteNow = Date.now();
-      minuteListeners.forEach((notify) => notify());
-    }, 60_000);
-  }
-  return () => {
-    minuteListeners.delete(listener);
-    if (!minuteListeners.size) minuteTimer = void clearInterval(minuteTimer);
-  };
-}
-
-export const railMinuteNow = () => minuteNow;

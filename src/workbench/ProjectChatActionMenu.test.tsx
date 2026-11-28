@@ -8,10 +8,8 @@ import {
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../app/store";
-import {
-  ProjectChatActionMenu,
-  ProjectChatTrailingState,
-} from "./ProjectChatActionMenu";
+import { ProjectChatActionMenu } from "./ProjectChatActionMenu";
+import { ProjectChatTrailingState } from "./ProjectChatTrailingState";
 
 const initialState = useWorkbenchStore.getState();
 

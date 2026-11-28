@@ -17,12 +17,7 @@ import { MoreHorizontal } from "../ui/leanIcons";
 import type { MenuDismissReason } from "../ui/MenuPopover";
 import { ResourceStateNotice } from "../ui/ResourceStateNotice";
 import { whenIdle } from "../ui/whenIdle";
-import {
-  railMinuteNow,
-  subscribeRailMinute,
-  type AgentRailTrailingState,
-} from "./agentRailStatusView";
-import { agentRailHoverAge } from "./agentRailHoverAge";
+import type { AgentRailTrailingState } from "./agentRailStatusView";
 import type * as ActionsChunk from "./ProjectChatActionPopover";
 import {
   AgentHeaderMenuPart as MenuPart,
@@ -231,44 +226,6 @@ export function AgentHeaderMore({
       ) : null}
     </div>
   );
-}
-
-export function ProjectChatTrailingState({
-  awaitingApproval,
-  focused,
-  state,
-  updatedAt,
-}: {
-  awaitingApproval: boolean;
-  focused: boolean;
-  state: AgentRailTrailingState | null;
-  updatedAt?: number;
-}) {
-  const now = useSyncExternalStore(subscribeRailMinute, railMinuteNow);
-  if (!awaitingApproval && !state) {
-    const age = agentRailHoverAge(updatedAt, now);
-    return age ? (
-      <span className="project-chat__state project-chat__age">{age}</span>
-    ) : null;
-  }
-  if (awaitingApproval)
-    return (
-      <span
-        className="project-chat__state project-chat__approval-spinner"
-        aria-hidden="true"
-      >
-        <span className="spinner agent-chat-chip__spinner" />
-      </span>
-    );
-  if (focused && (state?.kind === "failed" || state?.kind === "waiting"))
-    return (
-      <span
-        className={`project-chat__state project-chat__status-chip project-chat__status-chip--${state.kind}`}
-      >
-        {state.label}
-      </span>
-    );
-  return <ProjectChatRailGlyph state={state} />;
 }
 
 const GLYPH_LABELS = {
