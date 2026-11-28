@@ -9,7 +9,7 @@ use super::super::{
 };
 use super::{FirstTurnWorkerContext, FirstTurnWorkerState};
 
-pub(super) fn accept_latest_completed<A, R, T, C, Auth>(
+pub(super) async fn accept_latest_completed<A, R, T, C, Auth>(
     active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
@@ -32,7 +32,7 @@ where
         return FirstTurnWorkerState::Active(Box::new(active));
     };
     let owner = context.owner.clone();
-    super::recovery::accept_terminal_once(active, owner, cursor, context, envelope)
+    super::turn_handoff::accept_terminal_once(active, owner, cursor, context, envelope).await
 }
 
 pub(super) async fn wait_zero_active<A, R, T, C, Auth>(

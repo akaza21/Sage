@@ -39,6 +39,10 @@ fn interrupted(thread: &str, turn: &str) -> Vec<u8> {
 struct Handoff {
     reply: Result<(), HostError>,
     reusable: bool,
+    /// Queued stdout chunks the handoff left for the reusable session.
+    left_queued: usize,
+    /// The reusable session wrote the next prompt in the same process.
+    next_prompt_written: bool,
 }
 
 /// Drives a real Codex turn through cancel, the interrupt ack and the
@@ -105,21 +109,22 @@ async fn accept_terminal_behind_late_starts(
             owner: fixture.owner.clone(),
             clock: Arc::new(SystemDriverClock),
         };
+        let authority = Arc::new(Mutex::new(IntentSnapshot {
+            project_id: fixture.project_id.clone(),
+            project_generation: ProjectGeneration::ZERO,
+            chat_id: fixture.chat_id.clone(),
+            projection_revision: fixture.ready_projection_revision,
+            intent_revision: fixture.ready_projection_revision,
+            session_id: Some(fixture.started.session_id.clone()),
+            runtime_epoch: Some(fixture.epoch),
+            turn_id: None,
+            turn_state: None,
+            turn_revision: None,
+        }));
         let context = FirstTurnWorkerContext {
             owner: fixture.owner.clone(),
             coordinator: SendCoordinator::new(
-                Arc::new(Authority(IntentSnapshot {
-                    project_id: fixture.project_id.clone(),
-                    project_generation: ProjectGeneration::ZERO,
-                    chat_id: fixture.chat_id.clone(),
-                    projection_revision: fixture.ready_projection_revision,
-                    intent_revision: fixture.ready_projection_revision,
-                    session_id: Some(fixture.started.session_id.clone()),
-                    runtime_epoch: Some(fixture.epoch),
-                    turn_id: None,
-                    turn_state: None,
-                    turn_revision: None,
-                })),
+                Arc::new(MutableAuthority(Arc::clone(&authority))),
                 fixture.journal.clone(),
                 fixture.publisher.clone(),
             ),
@@ -255,18 +260,29 @@ async fn accept_terminal_behind_late_starts(
             cursor: terminal.clone(),
         })
         .map(|_| ());
-        let queued_bytes = queued.iter().map(Vec::len).sum::<usize>();
-        assert_eq!(
-            mailbox.retained_usage(),
-            ((queued.len(), queued_bytes), (0, 0)),
-            "the handoff decision never consumes queued stdout"
-        );
-        let reusable = match state {
+        let ((left_queued, _), control) = mailbox.retained_usage();
+        assert_eq!(control, (0, 0));
+        let (reusable, next_projection_revision) = match state {
             FirstTurnWorkerState::Reusable(mut reusable) => {
-                assert_eq!(reusable.terminal_cursor(), &terminal);
-                // The reusable session reads the queued stdout as late frames,
-                // in order and without any native write.
-                for _ in 0..queued.len() {
+                assert_eq!(reusable.terminal_cursor().turn_id(), terminal.turn_id());
+                assert_eq!(reusable.terminal_cursor().state(), terminal.state());
+                assert_eq!(
+                    reusable.terminal_cursor().delivery_state(),
+                    terminal.delivery_state()
+                );
+                assert_eq!(reusable.terminal_cursor().revision(), terminal.revision());
+                if left_queued == queued.len() {
+                    assert_eq!(reusable.terminal_cursor(), &terminal);
+                } else {
+                    assert!(
+                        reusable.terminal_cursor().projection_revision()
+                            > terminal.projection_revision()
+                    );
+                }
+                let next_projection_revision = reusable.terminal_cursor().projection_revision();
+                // The reusable session reads the stdout still queued as late
+                // frames, in order and without any native write.
+                for _ in 0..left_queued {
                     let ControlMessage::StdoutChunk(chunk) = mailbox
                         .wait_next_until(None, context.clock.as_ref())
                         .unwrap()
@@ -286,10 +302,43 @@ async fn accept_terminal_behind_late_starts(
                 }
                 assert!(reusable.completed.idle_frame_aligned());
                 assert_eq!(writes.lock().unwrap().len(), written);
-                true
+                state = FirstTurnWorkerState::Reusable(reusable);
+                (true, next_projection_revision)
             }
-            FirstTurnWorkerState::Recovery(_) => false,
+            FirstTurnWorkerState::Recovery(recovery) => {
+                state = FirstTurnWorkerState::Recovery(recovery);
+                (false, terminal.projection_revision())
+            }
             _ => panic!("the terminal callback left an unexpected worker state"),
+        };
+        let next_prompt_written = reusable && {
+            authority.lock().unwrap().projection_revision = next_projection_revision;
+            let WorkerReply::Prepared(next_turn) =
+                step!(WorkerCommand::PreparePrompt(HostPromptIntent {
+                    command: PrepareTurnCommand {
+                        project_id: fixture.project_id.clone(),
+                        project_generation: ProjectGeneration::ZERO,
+                        chat_id: fixture.chat_id.clone(),
+                        session_id: fixture.started.session_id.clone(),
+                        runtime_epoch: fixture.epoch,
+                        expected_projection_revision: next_projection_revision,
+                        client_intent_id: ClientIntentId::parse("intent-after-handoff").unwrap(),
+                        prompt: Prompt::new("prompt", "next").unwrap(),
+                        now_millis: fixture.now_millis + 6,
+                    },
+                    access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+                }))
+                .unwrap()
+            else {
+                panic!("prepared next turn")
+            };
+            step!(WorkerCommand::DispatchPrompt {
+                owner: fixture.owner.clone(),
+                turn_id: next_turn,
+            })
+            .unwrap();
+            assert!(matches!(state, FirstTurnWorkerState::Active(_)));
+            writes.lock().unwrap().last().unwrap()["method"] == "turn/start"
         };
         let durable_state: String = fixture
             .database
@@ -323,7 +372,12 @@ async fn accept_terminal_behind_late_starts(
         drop(fixture.scheduler);
         drop(fixture.journal);
         fixture.journal_task.finish();
-        Handoff { reply, reusable }
+        Handoff {
+            reply,
+            reusable,
+            left_queued,
+            next_prompt_written,
+        }
     }
 }
 
@@ -348,6 +402,11 @@ fn cancelled_turn_hands_off_while_post_terminal_stdout_is_queued() {
         .await;
         assert_eq!(handoff.reply, Ok(()));
         assert!(handoff.reusable);
+        assert_eq!(
+            handoff.left_queued, 2,
+            "proven repeats stay queued for idle reading"
+        );
+        assert!(handoff.next_prompt_written);
     });
 }
 
@@ -370,20 +429,47 @@ fn queued_terminal_of_another_kind_keeps_the_handoff_closed() {
     });
 }
 
+fn token_usage(thread: &str, turn: &str) -> Vec<u8> {
+    line(json!({"method":"thread/tokenUsage/updated","params":{
+        "threadId":thread,"turnId":turn,
+        "tokenUsage":{"last":{"inputTokens":8,"outputTokens":3}}
+    }}))
+}
+
+/// A harness may write a valid session frame just after its terminal, as
+/// Claude Code writes its `command_lifecycle` and task summary after
+/// `result`. When the host's terminal callback overtakes that frame, the
+/// adapter cannot prove it repeats the terminal. The Turn reads it itself
+/// and hands the session off. Before the fix the worker answered
+/// RecoveryRequired and the runner killed a healthy harness, after any turn
+/// whose stdout raced the callback (seen live after failed tool results and
+/// cancels).
 #[test]
-fn unrelated_queued_stdout_keeps_the_handoff_closed() {
-    sage_test_support::test_wait::guarded("unrelated stdout behind the callback", async {
-        assert_not_reusable(
-            accept_terminal_behind(|thread, turn| {
-                vec![
-                    interrupted(thread, turn),
-                    line(json!({"method":"thread/tokenUsage/updated","params":{
-                        "threadId":thread,"turnId":turn,"tokenUsage":{}
-                    }})),
-                ]
-            })
-            .await,
-        );
+fn a_valid_frame_behind_the_terminal_is_read_before_the_handoff() {
+    sage_test_support::test_wait::guarded("session frame behind the callback", async {
+        let handoff = accept_terminal_behind(|thread, turn| {
+            vec![interrupted(thread, turn), token_usage(thread, turn)]
+        })
+        .await;
+        assert_eq!(handoff.reply, Ok(()));
+        assert!(handoff.reusable);
+        assert_eq!(handoff.left_queued, 0, "the Turn read its own tail");
+        assert!(handoff.next_prompt_written);
+    });
+}
+
+/// The failed-tool shape: the turn ends failed and its session frame is
+/// still queued when the terminal callback arrives.
+#[test]
+fn a_failed_turn_with_a_frame_behind_its_terminal_stays_usable() {
+    sage_test_support::test_wait::guarded("failed turn tail behind the callback", async {
+        let handoff =
+            accept_native_terminal_behind(failed, |thread, turn| vec![token_usage(thread, turn)])
+                .await;
+        assert_eq!(handoff.reply, Ok(()));
+        assert!(handoff.reusable);
+        assert_eq!(handoff.left_queued, 0);
+        assert!(handoff.next_prompt_written);
     });
 }
 
@@ -458,6 +544,8 @@ fn failed_turn_hands_off_while_its_duplicate_terminal_is_queued() {
             accept_native_terminal_behind(failed, |thread, turn| vec![failed(thread, turn)]).await;
         assert_eq!(handoff.reply, Ok(()));
         assert!(handoff.reusable);
+        assert_eq!(handoff.left_queued, 1);
+        assert!(handoff.next_prompt_written);
     });
 }
 
