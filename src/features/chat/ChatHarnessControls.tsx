@@ -35,6 +35,7 @@ import {
 } from "./useChatHarnessSelection";
 import { useComposerModelSelection } from "./useComposerModelChoices";
 import { useConfirmedModelLabel } from "./useConfirmedModelLabel";
+import { useMidTurnModelPick } from "./useMidTurnModelPick";
 
 export function ChatHarnessControls({
   modelsPending,
@@ -56,6 +57,7 @@ export function ChatHarnessControls({
   projectName,
   projectReadOnly = false,
   turnBusy,
+  modelChangeDuringTurn,
   sessionConfig,
   modePending,
   modeError,
@@ -84,7 +86,11 @@ export function ChatHarnessControls({
     toggle,
     dismiss,
     setHarnessOpen,
-  } = useComposerPopovers(projectTransitioning, turnBusy);
+  } = useComposerPopovers(
+    projectTransitioning,
+    turnBusy,
+    modelChangeDuringTurn === true,
+  );
   const globalModels = useWorkbenchStore((state) =>
     selectedHarnessId === state.selectedHarnessId ? state.models : null,
   );
@@ -133,6 +139,13 @@ export function ChatHarnessControls({
   const modelOption = findOption("model");
   const effortOption = findOption("effort") ?? findOption("thought_level");
   const hasSessionModel = modelOption?.type === "select";
+  // Mid-turn picks go through the session config call only.
+  const midTurn = useMidTurnModelPick(
+    turnBusy,
+    modelChangeDuringTurn === true && hasSessionModel,
+  );
+  const modelLocked = turnBusy && !midTurn.unlocked;
+  const setConfigOption = midTurn.track(onSetSessionConfigOption);
   const confirmedModelLabel = useConfirmedModelLabel(
     JSON.stringify([
       projectId,
@@ -197,7 +210,7 @@ export function ChatHarnessControls({
   const chooseModel = (modelId: string) => {
     if (modelId !== unchangedModelId) {
       if (modelOption?.type === "select")
-        void onSetSessionConfigOption(modelOption.id, { value: modelId });
+        void setConfigOption(modelOption.id, { value: modelId });
       else onSelectModel(modelId);
     }
     dismiss();
@@ -295,17 +308,21 @@ export function ChatHarnessControls({
             effortOption={effortOption}
             draftEffort={draftEffort}
             restored={selectedSessionConfig?.restored}
-            notice={selectedSessionConfig?.notice}
-            disabled={turnBusy || projectTransitioning || !canPrompt}
-            effortDisabled={turnBusy || projectTransitioning}
+            notice={
+              midTurn.waiting
+                ? "Applies after this turn"
+                : selectedSessionConfig?.notice
+            }
+            disabled={modelLocked || projectTransitioning || !canPrompt}
+            effortDisabled={modelLocked || projectTransitioning}
             pending={modePending || modelsLoading}
             readOnlyLabel={
               !projectTransitioning &&
               (!!inheriting ||
-                (turnBusy && (hasSessionModel || models.length > 0)))
+                (modelLocked && (hasSessionModel || models.length > 0)))
             }
             onSelectModel={chooseModel}
-            onSetOption={onSetSessionConfigOption}
+            onSetOption={setConfigOption}
           />
         </div>
         {active === "options" ? (

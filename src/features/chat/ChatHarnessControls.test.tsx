@@ -554,6 +554,53 @@ it("keeps advertised model groups and exact IDs when changing session models", a
   });
 });
 
+it("takes a model pick mid-turn only where the harness reports it, noting it waits for the turn", async () => {
+  const onSetSessionConfigOption = vi.fn().mockResolvedValue(undefined);
+  const sessionConfig = decodeSessionConfig({
+    sageAgentSessionId: "session-1",
+    runtimeEpoch: "1",
+    configRevision: "1",
+    modes: null,
+    configOptions: [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue: "model-a",
+        options: [
+          { value: "model-a", name: "Model A" },
+          { value: "model-b", name: "Model B" },
+        ],
+      },
+    ],
+  });
+  const props = { sessionConfig, onSetSessionConfigOption, turnBusy: true };
+  const view = renderControls(props);
+  const pill = () => screen.getByLabelText("Model", { exact: true });
+  expect(pill()).toBeDisabled();
+
+  view.rerenderControls({ ...props, modelChangeDuringTurn: true });
+  expect(pill()).toBeEnabled();
+  fireEvent.click(pill());
+  fireEvent.click(await screen.findByRole("option", { name: "Model B" }));
+  expect(onSetSessionConfigOption).toHaveBeenCalledExactlyOnceWith("model", {
+    value: "model-b",
+  });
+  expect(pill()).toHaveTextContent("Model A");
+  expect(screen.getByText("Applies after this turn")).toHaveAttribute(
+    "role",
+    "status",
+  );
+
+  view.rerenderControls({
+    ...props,
+    modelChangeDuringTurn: true,
+    turnBusy: false,
+  });
+  expect(screen.queryByText("Applies after this turn")).toBeNull();
+});
+
 function confirmedModelConfig() {
   return decodeSessionConfig({
     sageAgentSessionId: "session-1",
