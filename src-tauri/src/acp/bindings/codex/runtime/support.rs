@@ -106,6 +106,15 @@ pub(super) fn browser_unavailable_notice(
     ))
 }
 
+pub(super) fn terminal_reason(failure: super::super::incoming::FailureReason) -> AdapterEvent {
+    AdapterEvent::TerminalReason {
+        id: identity(failure.id),
+        reason: failure.reason,
+        message: failure.message,
+        remediation: failure.remediation,
+    }
+}
+
 pub(super) fn identity(value: ScopedExternalId) -> AdapterIdentity {
     AdapterIdentity {
         binding_digest: value.binding_digest,

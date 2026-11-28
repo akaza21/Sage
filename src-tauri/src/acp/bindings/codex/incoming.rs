@@ -34,6 +34,8 @@ pub(crate) fn normalize_transcript_item<M: ResourceMapper>(
 mod requests;
 use requests::server_request;
 
+mod error_info;
+pub(crate) use error_info::FailureReason;
 mod notifications;
 use notifications::notification;
 
@@ -137,6 +139,8 @@ pub(crate) enum IncomingEvent {
         id: ScopedExternalId,
         state: TurnState,
     },
+    /// Sent before the failed Turn it explains.
+    TerminalReason(FailureReason),
     Item {
         id: ScopedExternalId,
         lifecycle: ItemLifecycle,

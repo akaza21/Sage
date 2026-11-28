@@ -4,6 +4,7 @@ use sage_acp_protocol::lifecycle::{ItemLifecycle, TerminalUpdate, TurnState};
 
 use super::super::{
     CodexAdapter, IncomingEvent, IngressDisposition, IngressError,
+    error_info::failure_reason,
     support::{error_payload, identity, text},
 };
 use super::{hooks::cancelled_hooks, plan};
@@ -38,15 +39,17 @@ pub(super) fn turn_completed(
                     sage_core::limits::LIMITS.wire.error_bytes as usize,
                 )?;
                 let payload = error_payload("codex", message, false)?;
-                Ok::<_, IngressError>(
+                let id = adapter.scoped_turn(external).map_err(identity)?;
+                Ok::<_, IngressError>((
                     (!adapter.has_unretried_error(external, message)).then_some(payload),
-                )
+                    failure_reason(id, error, message),
+                ))
             })
             .transpose()?
-            .flatten()
     } else {
         None
     };
+    let (terminal_error, failure) = terminal_error.unwrap_or_default();
     // Only a completed Turn closes its plan; the turn sweep cancels it otherwise.
     let plan = (state == TurnState::Completed)
         .then(|| adapter.turn_plan(external))
@@ -70,6 +73,9 @@ pub(super) fn turn_completed(
             }
             if let Some(payload) = terminal_error {
                 events.push(IncomingEvent::Error(payload));
+            }
+            if let Some(failure) = failure {
+                events.push(IncomingEvent::TerminalReason(failure));
             }
             events.push(IncomingEvent::Turn { id, state });
             Ok(IngressDisposition::Events(events))

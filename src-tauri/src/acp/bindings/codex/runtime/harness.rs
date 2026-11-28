@@ -351,6 +351,9 @@ impl HarnessAdapter for CodexRuntime {
         ))
     }
 
+    fn refusal_detail(&self) -> Option<crate::acp::bindings::adapter::RefusalDetail> {
+        self.refusal_detail.clone()
+    }
     fn ingest(
         &mut self,
         frame: &Frame,

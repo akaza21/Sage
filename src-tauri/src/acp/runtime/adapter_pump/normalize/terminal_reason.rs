@@ -5,15 +5,19 @@ pub(super) fn normalize(
     scope: TurnScope,
     reason: TurnTerminalReason,
     message: Option<SafeText<8192>>,
+    remediation: Option<&'static str>,
     now_millis: i64,
 ) -> NormalizedFact {
-    let bytes = message.as_ref().map_or(0, |message| message.as_str().len());
+    let message = message.map(|message| message.as_str().to_owned());
+    let remediation = crate::acp::runtime::terminal_detail::remediation(remediation);
+    let bytes =
+        message.as_ref().map_or(0, String::len) + remediation.as_ref().map_or(0, String::len);
     NormalizedFact::new(
         DurableAdapterEvent::TerminalReason {
             scope,
             reason,
-            message: message.map(|message| message.as_str().to_owned()),
-            remediation: None,
+            message,
+            remediation,
             now_millis,
         },
         bytes,
