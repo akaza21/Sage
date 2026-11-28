@@ -292,7 +292,7 @@ export function Workbench() {
             data-editor-tools={editorToolMode}
           >
             <ExplorerReleasesOpenFiles.Provider value={true}>
-              <RightSidebar compact={compact} railFirst />
+              <RightSidebar compact={compact} />
             </ExplorerReleasesOpenFiles.Provider>
             {!compact ? (
               <WorkbenchSidebarSplitter

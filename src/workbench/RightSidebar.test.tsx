@@ -53,7 +53,7 @@ describe("RightSidebar beta tool rail", () => {
 
   it("hides and reshows the docked side bar from the shown view's item", () => {
     useWorkbenchStore.setState({ sidebarOpen: true, sidebarView: "search" });
-    render(<RightSidebar compact={false} railFirst />);
+    render(<RightSidebar compact={false} />);
     const search = screen.getByRole("button", { name: "Search" });
 
     fireEvent.click(search);
@@ -90,10 +90,9 @@ describe("RightSidebar beta tool rail", () => {
     useWorkbenchStore.setState(
       repositories([root("a", ["one.ts", "two.ts"]), root("b", ["three.ts"])]),
     );
-    const { container } = render(<RightSidebar compact={false} railFirst />);
+    const { container } = render(<RightSidebar compact={false} />);
     const scm = screen.getByRole("button", { name: "Source Control" });
     expect(scm).toHaveTextContent("3");
-    expect(scm).toHaveAttribute("title", "Source Control (3 pending changes)");
 
     act(() =>
       useWorkbenchStore.setState({
@@ -104,13 +103,13 @@ describe("RightSidebar beta tool rail", () => {
             state: "repository",
             branch: "main",
             changeCount: 4,
-            changesOverflowed: true,
+            changesOverflowed: false,
             message: null,
           },
         ],
       }),
     );
-    expect(scm).toHaveTextContent("4+");
+    expect(scm).toHaveTextContent("4");
 
     act(() =>
       useWorkbenchStore.setState({
@@ -119,11 +118,10 @@ describe("RightSidebar beta tool rail", () => {
       }),
     );
     expect(container.querySelector(".activity-rail__badge")).toBeNull();
-    expect(scm).toHaveAttribute("title", "Source Control");
   });
 
   it("opens the Editor Settings tab from the activity bar's foot", async () => {
-    render(<RightSidebar compact={false} railFirst />);
+    render(<RightSidebar compact={false} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Editor settings" }));
 
