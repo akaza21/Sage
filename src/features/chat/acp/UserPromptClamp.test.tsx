@@ -17,4 +17,3 @@ it("clamps a prompt until Expand releases it", () => {
   expect(screen.queryByRole("button", { name: "Expand" })).toBeNull();
   expect(frame).toHaveTextContent("Long prompt");
 });
-
