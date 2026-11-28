@@ -1,10 +1,28 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { useWorkbenchStore } from "../app/store";
 import {
   WORKBENCH_LAYOUT_STORAGE_KEY,
   readWorkbenchLayout,
+  resetWorkbenchLayoutCache,
+  workbenchLayoutWritesIdle,
   writeWorkbenchLayout,
 } from "./workbenchLayoutStorage";
+
+// The native IPC edge: the layout command Rust answers.
+const native = vi.hoisted(() => ({
+  writes: [] as unknown[],
+  refuse: false,
+}));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: async (command: string, args?: { layout: unknown }) => {
+    if (command !== "set_workbench_layout")
+      throw new Error(`unexpected command ${command}`);
+    if (native.refuse) throw new Error("disk full");
+    native.writes.push(args?.layout);
+    return args?.layout;
+  },
+}));
 
 afterEach(() => {
   localStorage.clear();
@@ -97,5 +115,97 @@ describe("workbench layout storage", () => {
       editorToolRailWidth: 300,
       windowMode: "agent",
     });
+  });
+});
+
+describe("workbench layout in the native store", () => {
+  beforeEach(() => {
+    Object.assign(window, { __TAURI_INTERNALS__: {} });
+    native.writes = [];
+    native.refuse = false;
+    resetWorkbenchLayoutCache();
+    useWorkbenchStore.setState({ bootstrapWorkbenchLayout: undefined });
+  });
+
+  afterEach(async () => {
+    await workbenchLayoutWritesIdle();
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    resetWorkbenchLayoutCache();
+  });
+
+  it("paints the layout the bootstrap carried without asking again", async () => {
+    useWorkbenchStore.setState({
+      bootstrapWorkbenchLayout: {
+        editorToolRailWidth: 999,
+        windowMode: "editor",
+        agentSidebarWidth: 300,
+      },
+    });
+    localStorage.setItem(
+      WORKBENCH_LAYOUT_STORAGE_KEY,
+      JSON.stringify({ editorToolRailWidth: 210, windowMode: "agent" }),
+    );
+
+    expect(readWorkbenchLayout()).toEqual({
+      editorToolRailWidth: 420,
+      windowMode: "editor",
+      agentSidebarWidth: 300,
+    });
+    writeWorkbenchLayout({ windowMode: "editor" });
+    await workbenchLayoutWritesIdle();
+    expect(native.writes).toEqual([]);
+    expect(localStorage.getItem(WORKBENCH_LAYOUT_STORAGE_KEY)).toBeNull();
+  });
+
+  it("carries a WebView-stored layout to the native store once, then drops it", async () => {
+    localStorage.setItem(
+      WORKBENCH_LAYOUT_STORAGE_KEY,
+      JSON.stringify({ editorToolRailWidth: 333, windowMode: "editor" }),
+    );
+
+    expect(readWorkbenchLayout()).toEqual({
+      editorToolRailWidth: 333,
+      windowMode: "editor",
+    });
+    await workbenchLayoutWritesIdle();
+    expect(native.writes).toEqual([
+      { editorToolRailWidth: 333, windowMode: "editor" },
+    ]);
+    expect(localStorage.getItem(WORKBENCH_LAYOUT_STORAGE_KEY)).toBeNull();
+  });
+
+  it("keeps a WebView-stored layout when the native store refuses it", async () => {
+    native.refuse = true;
+    const stored = JSON.stringify({
+      editorToolRailWidth: 333,
+      windowMode: "editor",
+    });
+    localStorage.setItem(WORKBENCH_LAYOUT_STORAGE_KEY, stored);
+
+    expect(readWorkbenchLayout().editorToolRailWidth).toBe(333);
+    await workbenchLayoutWritesIdle();
+    expect(localStorage.getItem(WORKBENCH_LAYOUT_STORAGE_KEY)).toBe(stored);
+  });
+
+  it("stores each change natively and never in WebView storage", async () => {
+    expect(readWorkbenchLayout()).toEqual({
+      editorToolRailWidth: 272,
+      windowMode: "agent",
+    });
+    writeWorkbenchLayout({ agentSidebarWidth: 999 });
+    writeWorkbenchLayout({ windowMode: "editor" });
+    await workbenchLayoutWritesIdle();
+
+    expect(readWorkbenchLayout()).toEqual({
+      editorToolRailWidth: 272,
+      windowMode: "editor",
+      agentSidebarWidth: 456,
+    });
+    expect(native.writes.at(-1)).toEqual({
+      editorToolRailWidth: 272,
+      windowMode: "editor",
+      agentSidebarWidth: 456,
+    });
+    expect(localStorage.getItem(WORKBENCH_LAYOUT_STORAGE_KEY)).toBeNull();
   });
 });

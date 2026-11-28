@@ -168,7 +168,7 @@ export type AcpItem =
       {
         entries: readonly {
           label: string;
-          state: "pending" | "inProgress" | "completed" | "failed";
+          state: "pending" | "inProgress" | "completed" | "failed" | "skipped";
         }[];
       }
     >

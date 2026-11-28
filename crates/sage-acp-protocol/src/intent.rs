@@ -205,6 +205,8 @@ pub enum NormalizedPlanState {
     InProgress,
     Completed,
     Failed,
+    /// Left undone on purpose: the harness dropped or cancelled the step.
+    Skipped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

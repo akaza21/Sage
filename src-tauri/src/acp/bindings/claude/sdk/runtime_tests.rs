@@ -1,6 +1,8 @@
 use serde_json::{Value, json};
 
 use super::*;
+#[path = "runtime_child_store_tests.rs"]
+mod child_store;
 #[path = "runtime_plan_tests.rs"]
 mod plan;
 #[path = "runtime_refresh_tests.rs"]

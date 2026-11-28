@@ -1,3 +1,6 @@
+import { createSettingWriter } from "../app/settingWriteQueue";
+import { useWorkbenchStore } from "../app/store";
+import { invokeNative, isTauriRuntime } from "../ports/nativeInvoke";
 import {
   AGENT_SIDEBAR_PANEL_WIDTH,
   EDITOR_TOOL_RAIL_WIDTH,
@@ -9,6 +12,8 @@ import {
   type WorkbenchWindowMode,
 } from "./workbenchWindowMode";
 
+/** Where builds before the native store kept the layout, and where the
+ *  browser-only simulator, which has no native store, still keeps it. */
 export const WORKBENCH_LAYOUT_STORAGE_KEY = "sage.workbench.layout.v1";
 
 export type WorkbenchLayout = {
@@ -26,34 +31,104 @@ export function defaultWorkbenchLayout(): WorkbenchLayout {
   };
 }
 
+// Rust stores the layout (settings_store/workbench_layout.rs) and the
+// bootstrap reply carries it, so the first paint reads it without waiting.
+// This is only its rendered copy.
+let nativeLayout: WorkbenchLayout | null = null;
+const writes = createSettingWriter<WorkbenchLayout | null>(null);
+
 export function readWorkbenchLayout(): WorkbenchLayout {
-  const fallback = defaultWorkbenchLayout();
-  try {
-    const stored = localStorage.getItem(WORKBENCH_LAYOUT_STORAGE_KEY);
-    if (stored === null) return fallback;
-    const parsed: unknown = JSON.parse(stored);
-    if (!isLayoutRecord(parsed)) return fallback;
-    return normalizeWorkbenchLayout(parsed);
-  } catch {
-    return fallback;
-  }
+  if (!isTauriRuntime()) return readWebViewLayout() ?? defaultWorkbenchLayout();
+  nativeLayout ??= restoreNativeLayout();
+  return nativeLayout;
 }
 
 export function writeWorkbenchLayout(layout: Partial<WorkbenchLayout>) {
+  const next = normalizeWorkbenchLayout({
+    ...readWorkbenchLayout(),
+    ...layout,
+  });
+  if (!isTauriRuntime()) {
+    try {
+      localStorage.setItem(WORKBENCH_LAYOUT_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Private or quota-limited WebViews retain a renderer-local layout.
+    }
+    return;
+  }
+  if (nativeLayout && sameLayout(next, nativeLayout)) return;
+  nativeLayout = next;
+  persist(next);
+}
+
+/** Forgets the rendered copy, so the next read takes the stored one again. */
+export function resetWorkbenchLayoutCache() {
+  nativeLayout = null;
+  writes.persisted(null);
+}
+
+/** Resolves once every queued layout write has reached the native store. */
+export function workbenchLayoutWritesIdle(): Promise<void> {
+  return writes.idle();
+}
+
+function restoreNativeLayout(): WorkbenchLayout {
+  const stored = useWorkbenchStore.getState().bootstrapWorkbenchLayout;
+  if (isLayoutRecord(stored)) {
+    const layout = normalizeWorkbenchLayout(stored);
+    writes.persisted(layout);
+    forgetWebViewLayout();
+    return layout;
+  }
+  // A layout an earlier build kept in WebView storage moves to the native
+  // store once, and leaves WebView storage when it is stored there.
+  const carried = readWebViewLayout();
+  if (!carried) return defaultWorkbenchLayout();
+  persist(carried, forgetWebViewLayout);
+  return carried;
+}
+
+function persist(layout: WorkbenchLayout, onStored?: () => void) {
+  writes.write(
+    layout,
+    async (value) => {
+      await invokeNative("set_workbench_layout", { layout: value });
+      onStored?.();
+    },
+    // The rendered layout stays; the next change stores it again.
+    () => undefined,
+  );
+}
+
+function readWebViewLayout(): WorkbenchLayout | null {
   try {
-    localStorage.setItem(
-      WORKBENCH_LAYOUT_STORAGE_KEY,
-      JSON.stringify(
-        normalizeWorkbenchLayout({ ...readWorkbenchLayout(), ...layout }),
-      ),
-    );
+    const stored = localStorage.getItem(WORKBENCH_LAYOUT_STORAGE_KEY);
+    if (stored === null) return null;
+    const parsed: unknown = JSON.parse(stored);
+    return isLayoutRecord(parsed) ? normalizeWorkbenchLayout(parsed) : null;
   } catch {
-    // Private or quota-limited WebViews retain a renderer-local layout.
+    return null;
   }
 }
 
+function forgetWebViewLayout() {
+  try {
+    localStorage.removeItem(WORKBENCH_LAYOUT_STORAGE_KEY);
+  } catch {
+    // Storage that cannot be read holds nothing to carry over.
+  }
+}
+
+function sameLayout(left: WorkbenchLayout, right: WorkbenchLayout) {
+  return (
+    left.editorToolRailWidth === right.editorToolRailWidth &&
+    left.windowMode === right.windowMode &&
+    left.agentSidebarWidth === right.agentSidebarWidth
+  );
+}
+
 function normalizeWorkbenchLayout(layout: WorkbenchLayout): WorkbenchLayout {
-  return {
+  const normalized: WorkbenchLayout = {
     editorToolRailWidth: clampWorkbenchSidebarWidth(
       EDITOR_TOOL_RAIL_WIDTH,
       layout.editorToolRailWidth,
@@ -61,15 +136,14 @@ function normalizeWorkbenchLayout(layout: WorkbenchLayout): WorkbenchLayout {
     windowMode: isWorkbenchWindowMode(layout.windowMode)
       ? layout.windowMode
       : DEFAULT_WORKBENCH_WINDOW_MODE,
-    // JSON drops an absent width, so an untouched panel keeps no record.
-    agentSidebarWidth:
-      typeof layout.agentSidebarWidth === "number"
-        ? clampWorkbenchSidebarWidth(
-            AGENT_SIDEBAR_PANEL_WIDTH,
-            layout.agentSidebarWidth,
-          )
-        : undefined,
   };
+  // An untouched panel keeps no record.
+  if (typeof layout.agentSidebarWidth === "number")
+    normalized.agentSidebarWidth = clampWorkbenchSidebarWidth(
+      AGENT_SIDEBAR_PANEL_WIDTH,
+      layout.agentSidebarWidth,
+    );
+  return normalized;
 }
 
 function isLayoutRecord(value: unknown): value is WorkbenchLayout {

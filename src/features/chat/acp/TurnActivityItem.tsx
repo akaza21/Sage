@@ -194,6 +194,7 @@ const planStateLabels = {
   inProgress: "In progress",
   completed: "Completed",
   failed: "Failed",
+  skipped: "Skipped",
 } as const;
 
 function PlanStateIcon({ state }: { state: keyof typeof planStateLabels }) {

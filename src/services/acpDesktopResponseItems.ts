@@ -144,6 +144,7 @@ export function safeItem(value: unknown): AcpItem | null {
             "inProgress",
             "completed",
             "failed",
+            "skipped",
           ] as const)
           ? { label, state: entry.state }
           : null;
@@ -157,7 +158,8 @@ export function safeItem(value: unknown): AcpItem | null {
             payload: {
               entries: entries as {
                 label: string;
-                state: "pending" | "inProgress" | "completed" | "failed";
+                state:
+                  "pending" | "inProgress" | "completed" | "failed" | "skipped";
               }[],
             },
           };

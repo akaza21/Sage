@@ -47,6 +47,7 @@ pub enum PlanEntryState {
     InProgress,
     Completed,
     Failed,
+    Skipped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
