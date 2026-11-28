@@ -289,13 +289,28 @@ test("after merge runs on main and nightly, and no push cancels another", async 
     packages,
     /^ {4}if: github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'$/m,
   );
-  for (const job of ["rust", "windows-budget"]) {
+  for (const job of ["rust", "windows-budget", "journeys"]) {
     assert.doesNotMatch(jobBlock(workflow, job), /^ {4}if:/m, job);
   }
   assert.match(
     jobBlock(workflow, "windows-budget"),
     /runs-on: windows-latest[\s\S]*run: npm run test:budgets:windows/,
   );
+  // The journeys run on Linux under xvfb, with their own Cargo cache, and
+  // keep their traces when they fail. Pull requests do not run them yet.
+  const journeys = jobBlock(workflow, "journeys");
+  assert.match(journeys, /runs-on: ubuntu-latest/);
+  assert.match(
+    journeys,
+    /uses: \.\/\.github\/actions\/rust-setup\n {8}with:\n {10}cache-key: journeys/,
+  );
+  assert.match(journeys, /run: node scripts\/build-journey-backend\.mjs/);
+  assert.match(journeys, /run: xvfb-run --auto-servernum npx playwright test/);
+  assert.match(
+    journeys,
+    /- if: failure\(\)\n {8}uses: actions\/upload-artifact@v4\n {8}with:\n {10}name: journeys\n {10}path: output\/journeys/,
+  );
+  assert.doesNotMatch(await ciWorkflow(), /journey|xvfb/);
   // Called workflows take their trigger from After merge alone.
   for (const called of [await packagesWorkflow(), await rustWorkflow()]) {
     assert.match(called, /^on:\n {2}workflow_call:/m);

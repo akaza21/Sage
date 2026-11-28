@@ -35,7 +35,9 @@ test("an ACP agent added in Settings appears in the composer until removed", asy
   await openHarnessSettings();
   await agents.getByRole("button", { name: "Remove" }).click();
   await expect(agents.getByText("My agent", { exact: true })).toHaveCount(0);
-  // The removal is saved: a fresh load no longer offers the agent.
+  // TODO(owner bug): stale harness picker. Until a reload, the picker still
+  // lists a removed ACP agent as "unavailable". Once that is fixed, check the
+  // picker without this reload. The reload also shows the removal is saved.
   await page.reload();
   await openSage(page);
   await page.getByRole("button", { name: "New chat", exact: true }).click();

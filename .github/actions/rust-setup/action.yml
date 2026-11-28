@@ -4,6 +4,14 @@ description: >-
   the stable toolchain with Clippy and rustfmt, the Cargo cache, and the empty
   frontend directory that tauri::generate_context! needs.
 
+inputs:
+  cache-key:
+    description: >-
+      Keeps a job's Cargo cache apart from the Rust lanes' when it builds
+      other features or configuration (the journeys' debug app).
+    required: false
+    default: ""
+
 runs:
   using: composite
   steps:
@@ -28,6 +36,7 @@ runs:
     - uses: Swatinem/rust-cache@v2
       with:
         workspaces: . -> target
+        key: ${{ inputs.cache-key }}
         # Branches restore main's cache instead of each writing their own,
         # which would evict it under the repository's cache quota. Only the
         # Linux caches are saved: pull requests run on Linux alone, and the

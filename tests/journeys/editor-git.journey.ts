@@ -69,7 +69,9 @@ test("an edit opened from Explorer saves to disk and commits with git", async ({
 // ED-16: Explorer renames a File on disk from its context menu.
 test("Explorer renames a File on disk", async ({ sage: page }) => {
   await switchMode(page, "Editor");
-  // Renames wait for the repository's first status read.
+  // TODO(owner bug): rename at startup. Rename refuses with "Select one
+  // visible regular file..." while the repository's first status read runs.
+  // Remove this wait once that is fixed.
   await expect(
     page.getByRole("button", { name: "Switch branch in workspace" }),
   ).toContainText("main");

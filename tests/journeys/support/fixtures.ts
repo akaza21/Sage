@@ -53,6 +53,9 @@ export async function openSage(page: Page) {
   await expect(page.locator("main.workbench")).toBeVisible({
     timeout: 60_000,
   });
+  // TODO(owner bug): draft race at startup. A new chat's draft opened before
+  // the project finishes loading is replaced by the load: the typed prompt is
+  // cleared, or Enter sends nothing. Remove this wait once that is fixed.
   await expect(
     page
       .getByRole("complementary", { name: "Projects and chats" })
@@ -101,9 +104,20 @@ export async function startChat(
   await expect(draft.getByRole("button", { name: "Harness" })).toContainText(
     agent,
   );
+  // TODO(owner bug): typing lost after a harness switch. Text typed while the
+  // draft is still switching harness (the Model picker still shows the old
+  // harness's model) never reaches the draft, so Enter sends nothing. The
+  // replay agent lists no models; wait for the picker to show that.
+  await expect(draft.getByRole("button", { name: "Model" })).toHaveText(
+    "Model",
+  );
+  await expect(draft.getByRole("button", { name: "Model" })).toBeDisabled();
   const composer = draft.getByRole("combobox", { name: "Message agent" });
   await composer.fill(prompt);
   await expect(composer).toHaveValue(prompt);
+  await expect(
+    draft.getByRole("button", { name: "Send message" }),
+  ).toBeEnabled();
   await composer.press("Enter");
   // The draft becomes the new chat.
   await expect(draft).toHaveCount(0);

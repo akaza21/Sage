@@ -1,7 +1,8 @@
 name: After merge
 
 # The heavy and cross-platform checks that pull requests skip. Every push to
-# main runs the Rust lanes on Windows and macOS and the Windows budget lane;
+# main runs the Rust lanes on Windows and macOS, the Windows budget lane and
+# the real-backend user journeys on Linux;
 # the nightly and requested runs also build the desktop packages. Each push
 # and nightly run then sets one issue per job from the latest results on
 # main: open while the job fails, closed once it passes
@@ -93,6 +94,39 @@ jobs:
       - name: Run the Windows budget lane
         run: npm run test:budgets:windows
 
+  # The user journeys (tests/journeys) against the real debug backend. The
+  # app opens a hidden native window, so it runs under xvfb. Its build has
+  # its own features and compiled-in config, so its Cargo cache has its own
+  # key. Pull requests do not run it yet.
+  journeys:
+    name: Journeys
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: journeys
+      - run: sudo apt-get install -y xvfb
+      - run: npx playwright install --with-deps chromium
+      - name: Build the journey backend
+        run: node scripts/build-journey-backend.mjs
+      - name: Run the journeys
+        run: xvfb-run --auto-servernum npx playwright test
+        env:
+          CI: "true"
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: journeys
+          path: output/journeys
+          retention-days: 14
+
   # Packages build nightly and on request, not per push (as Zed bundles).
   packages:
     name: Desktop packages
@@ -104,6 +138,7 @@ jobs:
     needs:
       - rust
       - windows-budget
+      - journeys
       - packages
     # A requested branch run reports in its own checks, not in issues.
     if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' }}
