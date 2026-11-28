@@ -2,8 +2,7 @@ use std::time::Duration;
 
 use sage_lib::{
     acp::browser::{
-        BrowserAction, BrowserCommand, BrowserResult, ElementHandle, FillSecret, SnapshotNode,
-        WaitCondition,
+        BrowserAction, BrowserCommand, BrowserResult, ElementHandle, FillSecret, WaitCondition,
     },
     native_lane::{AgentTab, Lane},
 };
@@ -215,26 +214,12 @@ fn frame_and_world(lane: &Lane, report: &mut Report, tab: &str) {
 }
 
 fn act(agent: &mut AgentTab, report: &mut Report, steps: &mut Timeline, lane: &Lane, tab: &str) {
-    let nodes = match agent.perform(BrowserCommand::SnapshotPage {}) {
-        Ok(BrowserResult::SnapshotPage { nodes, .. }) => nodes,
-        other => {
-            report.check("s8.snapshot", false, format!("{other:?}"));
+    let button = match snapshot_handle(agent, "button", "Press me") {
+        Ok(button) => button,
+        Err(error) => {
+            report.check("s8.snapshot", false, error);
             return;
         }
-    };
-    let (Some(button), Some(name)) = (
-        handle(&nodes, "button", "Press me"),
-        handle(&nodes, "textbox", "Name"),
-    ) else {
-        report.check(
-            "s8.snapshot",
-            false,
-            format!(
-                "no Press me button or Name textbox among {} nodes",
-                nodes.len()
-            ),
-        );
-        return;
     };
     let click = agent.perform(BrowserCommand::Act {
         action: BrowserAction::Click { handle: button },
@@ -246,6 +231,15 @@ fn act(agent: &mut AgentTab, report: &mut Report, steps: &mut Timeline, lane: &L
         format!("click -> {click:?}; real handler ran -> {pressed:?}"),
     );
     steps.mark(lane, tab, "click");
+    // Every dispatched mutation retires the handles of earlier snapshots, so
+    // the fill takes its handle from a snapshot made after the click.
+    let name = match snapshot_handle(agent, "textbox", "Name") {
+        Ok(name) => name,
+        Err(error) => {
+            report.check("s8.snapshot-after-click", false, error);
+            return;
+        }
+    };
     let fill = agent.perform(BrowserCommand::Act {
         action: BrowserAction::Fill {
             handle: name,
@@ -270,9 +264,15 @@ fn wait_text(agent: &mut AgentTab, text: &str, timeout_ms: u32) -> Result<bool, 
     }
 }
 
-fn handle(nodes: &[SnapshotNode], role: &str, name: &str) -> Option<ElementHandle> {
+/// The handle a fresh snapshot gives the element with this role and name.
+fn snapshot_handle(agent: &mut AgentTab, role: &str, name: &str) -> Result<ElementHandle, String> {
+    let nodes = match agent.perform(BrowserCommand::SnapshotPage {}) {
+        Ok(BrowserResult::SnapshotPage { nodes, .. }) => nodes,
+        other => return Err(format!("{other:?}")),
+    };
     nodes
         .iter()
         .find(|node| node.role == role && node.name == name)
         .map(|node| node.handle.clone())
+        .ok_or_else(|| format!("no {role} named {name:?} among {} nodes", nodes.len()))
 }

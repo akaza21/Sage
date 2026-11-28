@@ -34,7 +34,11 @@ impl ProcessGroup {
         // SAFETY: killpg only sends a signal; the id names a group this
         // process created, and callers hold its leader unreaped.
         let sent = unsafe { libc::killpg(self.0, libc::SIGKILL) };
-        reach(sent, io::Error::last_os_error().raw_os_error()) != Reach::Refused
+        let error = io::Error::last_os_error().raw_os_error();
+        match reach(sent, error) {
+            Reach::Members | Reach::Empty => true,
+            Reach::Refused => refused_only_for_exited_members(self.0, error),
+        }
     }
 
     /// True once the group has no member to signal. Signal 0 delivers
@@ -64,6 +68,70 @@ fn reach(result: libc::c_int, error: Option<i32>) -> Reach {
         (_, Some(libc::ESRCH)) => Reach::Empty,
         _ => Reach::Refused,
     }
+}
+
+/// macOS skips zombies when it signals a process group, and a group that
+/// still exists, held by its unreaped leader, but has no process it may
+/// signal answers `EPERM` (XNU `killpg1`). So a group whose members have all
+/// exited refuses the kill exactly as one with a member Sage may not signal
+/// does. True only when every member the kernel lists has exited.
+#[cfg(target_os = "macos")]
+fn refused_only_for_exited_members(group: libc::pid_t, error: Option<i32>) -> bool {
+    /// More members than a contained launch ever has; a full listing proves
+    /// nothing and counts as a refusal.
+    const LISTED: usize = 256;
+    if error != Some(libc::EPERM) {
+        return false;
+    }
+    let mut members = [0 as libc::pid_t; LISTED];
+    // SAFETY: the buffer is valid for its whole length in bytes.
+    let listed = unsafe {
+        libc::proc_listpgrppids(
+            group,
+            members.as_mut_ptr().cast(),
+            std::mem::size_of_val(&members) as libc::c_int,
+        )
+    };
+    // The listing includes zombies, so the unreaped leader is always in it:
+    // zero members means the listing failed.
+    let Ok(listed) = usize::try_from(listed) else {
+        return false;
+    };
+    (1..LISTED).contains(&listed)
+        && members[..listed]
+            .iter()
+            .filter(|&&member| member > 0)
+            .all(|&member| has_exited(member))
+}
+
+/// A process that is gone or a zombie; any other answer counts as running.
+#[cfg(target_os = "macos")]
+fn has_exited(pid: libc::pid_t) -> bool {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: the buffer holds one `proc_bsdinfo`, the size passed. A
+    // nonzero `arg` makes the kernel describe zombies too.
+    let filled = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            1,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if filled == size {
+        // SAFETY: the kernel filled the whole struct.
+        return unsafe { info.assume_init() }.pbi_status == libc::SZOMB;
+    }
+    filled <= 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+/// Elsewhere a refusal always means a member Sage may not signal: Linux
+/// counts a zombie as signalled.
+#[cfg(not(target_os = "macos"))]
+fn refused_only_for_exited_members(_: libc::pid_t, _: Option<i32>) -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -145,6 +213,34 @@ mod tests {
         leader.wait().unwrap();
         member.wait().unwrap();
 
+        assert!(group.is_empty());
+    }
+
+    /// A launch that ended on its own before teardown leaves only its
+    /// unreaped leader, a zombie: nothing is left to kill. macOS answers that
+    /// kill with `EPERM`.
+    #[test]
+    fn terminating_a_group_whose_leader_exited_unreaped_succeeds() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "exit 0"]);
+        isolate(&mut command);
+        let mut leader = command.spawn().unwrap();
+        let group = ProcessGroup::led_by(leader.id()).unwrap();
+        // SAFETY: an all-zero siginfo_t is valid; WNOWAIT leaves the
+        // leader unreaped once it has exited.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let waited = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                leader.id(),
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        assert_eq!(waited, 0, "{}", io::Error::last_os_error());
+
+        assert!(group.terminate());
+        leader.wait().unwrap();
         assert!(group.is_empty());
     }
 

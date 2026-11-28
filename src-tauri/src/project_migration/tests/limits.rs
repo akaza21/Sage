@@ -18,7 +18,8 @@ fn complete_legacy_upgrade_for_runtime(path: &Path) {
 }
 
 fn legacy_fixture() -> (std::path::PathBuf, std::path::PathBuf) {
-    let folder = std::env::temp_dir().join(format!("sage-migration-{}", Uuid::new_v4()));
+    let folder = sage_test_support::test_paths::temp_dir()
+        .join(format!("sage-migration-{}", Uuid::new_v4()));
     fs::create_dir_all(&folder).unwrap();
     let root = folder.join("root");
     fs::create_dir_all(&root).unwrap();

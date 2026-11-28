@@ -259,7 +259,8 @@ struct Folders {
 
 impl Folders {
     fn new() -> Self {
-        let base = std::env::temp_dir().join(format!("sage-projects-{}", Uuid::new_v4()));
+        let base = sage_test_support::test_paths::temp_dir()
+            .join(format!("sage-projects-{}", Uuid::new_v4()));
         fs::create_dir_all(&base).unwrap();
         Self { base }
     }

@@ -141,6 +141,9 @@ fn boot(app: &mut tauri::App, root: &Path) -> Result<(), Box<dyn std::error::Err
         .attach_site_settings(settings.clone())
         .map_err(std::io::Error::other)?;
     app.manage(browser);
+    // The shared run-event handler clears a copied password's clipboard on
+    // exit, so the lane manages the vault state the app does. It opens lazily.
+    app.manage(super::passwords::PasswordsState::new(profile.durable_dir()));
     app.manage(AppState::try_new_desktop(
         database,
         settings,

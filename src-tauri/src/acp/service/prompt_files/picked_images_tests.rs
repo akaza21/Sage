@@ -18,7 +18,8 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!("sage-pick-{}", uuid::Uuid::new_v4()));
+        let root = sage_test_support::test_paths::temp_dir()
+            .join(format!("sage-pick-{}", uuid::Uuid::new_v4()));
         let picks = root.join("picks");
         std::fs::create_dir_all(&picks).unwrap();
         std::fs::write(picks.join("shot.png"), STANDARD.decode(PNG_1X1).unwrap()).unwrap();
