@@ -16,9 +16,8 @@
   pointer-events: none;
 }
 
-/* Codex clips every title at the same point whether or not the row shows a
-   dot, so the trailing glyph sits in space the title already leaves free.
-   Beside Pin and Archive the clip moves in to clear them. */
+/* Reserve room on the right of the full-width row button so titles truncate
+   with ellipsis well before the trailing age/status label or hover actions. */
 .workbench--agent .project-chat-row > .project-chat {
   grid-column: 1 / -1;
   padding-inline-end: var(--agent-rail-title-end);
@@ -30,18 +29,8 @@
   padding-inline-end: var(--agent-rail-title-end-hover);
 }
 
-/* Titles fade out at the clip instead of ending in an ellipsis. Only a title
-   long enough to reach the clip is affected. */
-.workbench--agent .project-chat-row .project-chat__copy {
-  mask-image: linear-gradient(
-    to right,
-    currentColor calc(100% - var(--agent-rail-title-fade)),
-    transparent
-  );
-}
-
 .workbench--agent .project-chat-row .project-chat__title-label {
-  text-overflow: clip;
+  text-overflow: ellipsis;
 }
 
 .workbench--agent .project-chat__working {

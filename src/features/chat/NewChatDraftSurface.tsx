@@ -157,7 +157,7 @@ export function NewChatDraftSurface({
     ) : null;
   return (
     <div
-      className="agent-chat-center surface surface--card"
+      className={`agent-chat-center surface surface--card${navigationCollapsed ? "" : " agent-chat-center--bare"}`}
       role="tabpanel"
       data-new-chat-draft
     >

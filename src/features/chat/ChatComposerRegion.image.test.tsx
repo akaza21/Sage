@@ -255,7 +255,10 @@ describe("composer image input", () => {
   it("keeps the running prompt plain while describing queue behavior accessibly", () => {
     renderComposer({ activeTurn: true, queueAvailable: true });
     const prompt = screen.getByRole("combobox", { name: "Message agent" });
-    expect(prompt).toHaveAttribute("placeholder", "Do anything");
+    expect(prompt).toHaveAttribute(
+      "placeholder",
+      "Ask anything, @ to mention, / for commands",
+    );
     expect(prompt).toHaveAccessibleDescription(/Enter queues a message/);
   });
 
