@@ -9,18 +9,16 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { snapshotPage } from "../../../app/agentDiff.fixture";
 import { useWorkbenchStore } from "../../../app/store";
-import * as acpDesktop from "../../../services/acpDesktop";
 import { ChangesSurface } from "../../diff/ChangesSurface";
 import { AcpChatPresentation } from "./AcpChatPresentation";
+import { fakeNativeEachTest } from "../../../test/fakeNative";
 import { resetTurnWorkspaceChangesForTest } from "./turnWorkspaceChanges";
 
-vi.mock("../../../ports/desktopRuntime", () => ({
-  isTauriRuntime: () => true,
-}));
+const native = fakeNativeEachTest();
+type Request = { turnId: string };
 
 afterEach(() => {
   cleanup();
-  vi.restoreAllMocks();
   resetTurnWorkspaceChangesForTest();
 });
 
@@ -45,12 +43,12 @@ it.each(["truncated"])(
   "marks all change views incomplete when ledger attribution is %s",
   async (kind) => {
     const page = snapshotPage();
-    vi.spyOn(acpDesktop, "getTurnWorkspaceChanges").mockResolvedValue({
+    native.handle("get_acp_turn_workspace_changes", () => ({
       rootId: "root-a",
       tracked: kind !== "unavailable",
       truncated: kind === "truncated",
       changes: [],
-    });
+    }));
     const view = render(
       <>
         {chatPresentation(page, true)}
@@ -108,17 +106,15 @@ it("keeps a shell deletion after five more terminal turns and across session sel
     ...page.sessions,
     { ...page.sessions[0], id: page.currentSessionId! },
   ];
-  vi.spyOn(acpDesktop, "getTurnWorkspaceChanges").mockImplementation(
-    async ({ turnId }) => ({
-      rootId: "root-a",
-      tracked: true,
-      truncated: false,
-      changes:
-        turnId === "turn-2"
-          ? [{ relativePath: "src/a.ts", operation: "deleted" }]
-          : [],
-    }),
-  );
+  native.handle("get_acp_turn_workspace_changes", ({ request }) => ({
+    rootId: "root-a",
+    tracked: true,
+    truncated: false,
+    changes:
+      (request as Request).turnId === "turn-2"
+        ? [{ relativePath: "src/a.ts", operation: "deleted" }]
+        : [],
+  }));
   const view = render(chatPresentation(page, true));
   await act(() => vi.dynamicImportSettled());
   const summary = await screen.findByRole("region", {
@@ -142,14 +138,12 @@ it("keeps a shell deletion after five more terminal turns and across session sel
 it("shows the same shell-only ledger file in the chat summary, Edited files and Last turn", async () => {
   const page = snapshotPage();
   page.turns[0].items = [];
-  const load = vi
-    .spyOn(acpDesktop, "getTurnWorkspaceChanges")
-    .mockResolvedValue({
-      rootId: "root-a",
-      tracked: true,
-      truncated: false,
-      changes: [{ relativePath: "shell.ts", operation: "created" }],
-    });
+  native.handle("get_acp_turn_workspace_changes", () => ({
+    rootId: "root-a",
+    tracked: true,
+    truncated: false,
+    changes: [{ relativePath: "shell.ts", operation: "created" }],
+  }));
   const view = render(
     <>
       {chatPresentation(page, true)}
@@ -181,15 +175,16 @@ it("shows the same shell-only ledger file in the chat summary, Edited files and 
   expect(
     within(card).getByRole("button", { name: "View changes" }),
   ).toBeDisabled();
-  expect(load).toHaveBeenCalledOnce();
-  expect(load).toHaveBeenCalledWith(
-    expect.objectContaining({
-      projectId: page.projectId,
-      chatId: page.chatId,
-      turnId: page.turns[0].id,
-      projectGeneration: String(
-        useWorkbenchStore.getState().nativeTransitionEpoch,
-      ),
-    }),
-  );
+  expect(native.argsOf("get_acp_turn_workspace_changes")).toEqual([
+    {
+      request: {
+        projectId: page.projectId,
+        chatId: page.chatId,
+        turnId: page.turns[0].id,
+        projectGeneration: String(
+          useWorkbenchStore.getState().nativeTransitionEpoch,
+        ),
+      },
+    },
+  ]);
 });

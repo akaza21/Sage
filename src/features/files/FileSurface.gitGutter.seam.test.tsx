@@ -16,29 +16,22 @@ import { FileSurface } from "./FileSurface";
 import "./CodeMirrorEditorRuntime";
 import "./editorEditing";
 import "./gitGutter";
+import { createGutterWorkerCore } from "./gitGutter/gutterWorkerCore";
 
-// jsdom has no Worker: the shared pool runs the worker's core in-process.
-vi.mock("./gitGutter/gutterWorkerClient", async () => {
-  const { createGutterWorkerCore } =
-    await import("./gitGutter/gutterWorkerCore");
-  const core = createGutterWorkerCore();
-  let nextId = 1;
-  return {
-    sharedGutterWorkerPool: () => ({
-      connect(listener: (result: unknown) => void) {
-        const id = nextId++;
-        return {
-          id,
-          post(request: Parameters<typeof core.handle>[0]) {
-            const result = core.handle(request);
-            if (result) queueMicrotask(() => listener(result));
-          },
-          close: () => core.handle({ type: "close", id }),
-        };
-      },
-    }),
-  };
-});
+// jsdom has no Worker (a platform edge): this one runs the gutter worker's
+// own message core in-process, behind the real worker pool.
+class InProcessGutterWorker {
+  private readonly core = createGutterWorkerCore();
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  onmessageerror: (() => void) | null = null;
+  postMessage(request: Parameters<typeof this.core.handle>[0]) {
+    const result = this.core.handle(request);
+    if (result) queueMicrotask(() => this.onmessage?.({ data: result }));
+  }
+  terminate() {}
+}
+vi.stubGlobal("Worker", InProcessGutterWorker);
 
 const resource = { rootId: "root-a", relativePath: "gutter.txt" };
 const version = { fingerprint: "disk", byteLen: 9, modifiedAt: null };

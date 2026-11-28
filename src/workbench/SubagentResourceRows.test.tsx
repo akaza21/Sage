@@ -6,50 +6,40 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 
 import type { AcpChatPage } from "../domain/acpProjection";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
+import { fakeNativeEachTest } from "../test/fakeNative";
 import { SubagentResourceRows } from "./SubagentResourceRows";
 import { useChildEpoch } from "./subagentLiveness";
 
-vi.mock("../ports/nativeInvoke", async (importOriginal) => ({
-  ...((await importOriginal()) as object),
-  isTauriRuntime: () => true,
-}));
-const childNotices = vi.hoisted(
-  () => new Map<string, (epoch: number) => void>(),
-);
-vi.mock("../services/acpChildTranscript", async (importOriginal) => ({
-  ...((await importOriginal()) as object),
-  subscribeChildProjectionChanges: async (
-    projectId: string,
-    chatId: string,
-    onEpoch: (epoch: number) => void,
-  ) => {
-    childNotices.set(projectId + "/" + chatId, onEpoch);
-    return () => undefined;
-  },
-}));
+const native = fakeNativeEachTest();
+const CHILD_EVENT = "acp-child-projection-changed-v1";
+const notice = (chatId: string, childProjectionEpoch: number) =>
+  native.emit(CHILD_EVENT, {
+    projectId: "project",
+    chatId,
+    childProjectionEpoch,
+  });
 
-afterEach(() => {
-  cleanup();
-  childNotices.clear();
-});
+afterEach(() => cleanup());
 
 it("ignores a late child notice from a torn-down chat listener", async () => {
   const page = (chatId: string) =>
     ({ projectId: "project", chatId, turns: [] }) as unknown as AcpChatPage;
+  // Chat a's listener finishes registering only after the switch to b.
+  const register = native.holdListen();
   const view = renderHook(({ chat }) => useChildEpoch(page(chat)), {
     initialProps: { chat: "a" },
   });
-  await waitFor(() => expect(view.result.current).toBe(0));
-  const staleNotice = childNotices.get("project/a")!;
   view.rerender({ chat: "b" });
+  await act(async () => register());
   await waitFor(() => expect(view.result.current).toBe(0));
-  act(() => childNotices.get("project/b")!(4));
+  expect(native.listeners(CHILD_EVENT)).toBe(1);
+  act(() => notice("b", 4));
   expect(view.result.current).toBe(4);
-  act(() => staleNotice(9));
+  act(() => notice("a", 9));
   expect(view.result.current).toBe(4);
 });
 

@@ -6,7 +6,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
 import type { HarnessDefinition } from "../../domain/harness";
@@ -15,23 +15,17 @@ import {
   resetHarnessSignInForTest,
 } from "../harness/harnessSignIn";
 import { AgentSettingsSurface } from "./AgentSettingsSurface";
+import { fakeNativeEachTest } from "../../test/fakeNative";
 import { useAgentSettingsState } from "./agentSettingsState";
-import type * as AcpDesktopModule from "../../services/acpDesktop";
 
-vi.mock("../../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
-const claude = vi.hoisted(() => ({ loggedIn: true, at: 100 }));
-vi.mock("../../services/acpDesktop", async (importOriginal) => {
-  const actual = await importOriginal<typeof AcpDesktopModule>();
-  return {
-    acpDesktop: {
-      ...actual.acpDesktop,
-      getClaudeAuthStatus: async () => ({
-        loggedIn: claude.loggedIn,
-        accountReadStartedAt: ++claude.at,
-      }),
-    },
-  };
-});
+const native = fakeNativeEachTest();
+const claude = { loggedIn: true, at: 100 };
+beforeEach(() =>
+  native.handle("get_claude_auth_status", () => ({
+    loggedIn: claude.loggedIn,
+    accountReadStartedAt: ++claude.at,
+  })),
+);
 
 const workbench = useWorkbenchStore.getState();
 const base = {

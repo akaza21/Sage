@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type {
   AcpChatPage,
   ProjectionRevision,
@@ -16,32 +16,13 @@ import type {
 import { useSubagentPaneStore } from "../app/subagentPaneStore";
 import { SubagentSurface } from "./SubagentSurface";
 import { resetSubagentLiveness } from "./subagentLiveness";
+import { deferred, fakeNativeEachTest } from "../test/fakeNative";
 
-const readChild = vi.hoisted(() => vi.fn());
-const desktop = vi.hoisted(() => ({ runtime: false }));
-vi.mock("../ports/nativeInvoke", async (importOriginal) => ({
-  ...((await importOriginal()) as object),
-  invokeNative: readChild,
-  isTauriRuntime: () => desktop.runtime,
-}));
-const childNotices = vi.hoisted(
-  () => new Map<string, (epoch: number) => void>(),
-);
-const subscribeGate = vi.hoisted(() => ({
-  wait: null as Promise<void> | null,
-}));
-vi.mock("../services/acpChildTranscript", async (importOriginal) => ({
-  ...((await importOriginal()) as object),
-  subscribeChildProjectionChanges: async (
-    projectId: string,
-    chatId: string,
-    onEpoch: (epoch: number) => void,
-  ) => {
-    if (subscribeGate.wait) await subscribeGate.wait;
-    childNotices.set(projectId + "/" + chatId, onEpoch);
-    return () => childNotices.delete(projectId + "/" + chatId);
-  },
-}));
+const native = fakeNativeEachTest();
+const CHILD_EVENT = "acp-child-projection-changed-v1";
+/** Rust's `get_acp_child_transcript`, called with the command's args. */
+const readChild = vi.fn();
+beforeEach(() => native.handle("get_acp_child_transcript", readChild));
 // In the app the chat's Markdown renderer has loaded long before a subagent
 // view can open. Load it once here, so no test spends its findBy budget on a
 // cold module transform.
@@ -51,9 +32,6 @@ beforeAll(async () => {
 afterEach(() => {
   cleanup();
   readChild.mockReset();
-  childNotices.clear();
-  subscribeGate.wait = null;
-  desktop.runtime = false;
   useSubagentPaneStore.setState({ list: false });
   resetSubagentLiveness();
 });
@@ -194,20 +172,12 @@ it.each(["capability", "epoch", "child", "session"])(
 it.each(["project", "chat", "generation", "epoch", "session"])(
   "discards late success and failure after %s changes",
   async (ownerPart) => {
-    let finish!: (value: unknown) => void;
-    let reject!: (error: unknown) => void;
-    readChild.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
-    readChild.mockImplementationOnce(
-      () =>
-        new Promise((_resolve, fail) => {
-          reject = fail;
-        }),
-    );
+    const first = deferred();
+    const second = deferred();
+    const finish = first.resolve;
+    const reject = second.reject;
+    readChild.mockImplementationOnce(() => first.promise);
+    readChild.mockImplementationOnce(() => second.promise);
     readChild.mockResolvedValueOnce({ kind: "tooLarge" });
     const page = childPage();
     const view = render(
@@ -218,6 +188,8 @@ it.each(["project", "chat", "generation", "epoch", "session"])(
         agentKey="child"
       />,
     );
+    // The first read is in flight at native when the owner changes.
+    await waitFor(() => expect(readChild).toHaveBeenCalledTimes(1));
     const changed = childPage();
     if (ownerPart === "project")
       changed.projectId = "other" as typeof changed.projectId;
@@ -264,13 +236,9 @@ it.each(["project", "chat", "generation", "epoch", "session"])(
 );
 
 it("drops a pending read when the Session is superseded", async () => {
-  let finish!: (value: unknown) => void;
-  readChild.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
+  const read = deferred();
+  const finish = read.resolve;
+  readChild.mockImplementationOnce(() => read.promise);
   const page = childPage();
   const view = render(
     <SubagentSurface
@@ -280,6 +248,7 @@ it("drops a pending read when the Session is superseded", async () => {
       agentKey="child"
     />,
   );
+  await waitFor(() => expect(readChild).toHaveBeenCalledTimes(1));
   view.rerender(
     <SubagentSurface
       page={{
@@ -413,7 +382,7 @@ it("refreshes an open live child on each invalidation epoch without losing or du
   await waitFor(() => expect(readChild).toHaveBeenCalledTimes(2), {
     timeout: 3_000,
   });
-  expect(readChild.mock.lastCall?.[1].request).not.toHaveProperty(
+  expect(readChild.mock.lastCall?.[0].request).not.toHaveProperty(
     "expectedProjectionRevision",
   );
   expect(screen.getByText("Step A")).toBeVisible();
@@ -639,6 +608,8 @@ it("a fast failure after a slow good read never discards it", async () => {
   );
   readChild.mockRejectedValue({ kind: "rejected" });
   const view = render(live("7"));
+  // The slow read is in flight when the child changes again.
+  await waitFor(() => expect(readChild).toHaveBeenCalledTimes(1));
   view.rerender(live("8"));
   await sleep(1_200);
   expect(readChild).toHaveBeenCalledTimes(1);
@@ -699,8 +670,14 @@ it("a child-only notice re-reads the open child without a parent page change", a
   );
   render(live("7"));
   expect(await screen.findByText("Step A")).toBeVisible();
-  await waitFor(() => expect(childNotices.has("project/chat")).toBe(true));
-  act(() => childNotices.get("project/chat")!(1_000));
+  await waitFor(() => expect(native.listeners(CHILD_EVENT)).toBe(1));
+  act(() =>
+    native.emit(CHILD_EVENT, {
+      projectId: "project",
+      chatId: "chat",
+      childProjectionEpoch: 1_000,
+    }),
+  );
   expect(
     await screen.findByText("Step B", undefined, { timeout: 2_000 }),
   ).toBeVisible();
@@ -708,9 +685,7 @@ it("a child-only notice re-reads the open child without a parent page change", a
 }, 10_000);
 
 it("the first child read waits until child notices are subscribed", async () => {
-  let open!: () => void;
-  desktop.runtime = true;
-  subscribeGate.wait = new Promise((resolve) => (open = resolve));
+  const open = native.holdListen();
   readChild.mockResolvedValue(
     childRead([{ status: "inProgress", items: [text("a", "Step A")] }]),
   );
@@ -719,7 +694,7 @@ it("the first child read waits until child notices are subscribed", async () => 
   expect(readChild).not.toHaveBeenCalled();
   await act(async () => open());
   expect(await screen.findByText("Step A")).toBeVisible();
-  expect(childNotices.has("project/chat")).toBe(true);
+  expect(native.listeners(CHILD_EVENT)).toBe(1);
   expect(readChild).toHaveBeenCalledTimes(1);
 });
 

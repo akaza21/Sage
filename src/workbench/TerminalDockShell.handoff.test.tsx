@@ -73,7 +73,7 @@ afterEach(() => {
   backend.failWrite = false;
 });
 
-async function mount(docked = true) {
+async function mount(docked = true, pinnedChatId = "chat-1") {
   useWorkbenchStore.setState({
     project: { id: "project-1", name: "Project", roots: [] },
     projectTransitioning: false,
@@ -136,7 +136,7 @@ async function mount(docked = true) {
         {dock ? (
           <TerminalDockForWorkbench
             container={document.body}
-            pinnedChatId="chat-1"
+            pinnedChatId={pinnedChatId}
             visible={visible}
             open={visible}
             setOpen={(open) => useTerminalDockStore.getState().setVisible(open)}
@@ -158,6 +158,18 @@ const catchCommand = (command: string, chatId = "chat-1") =>
   act(() => {
     catchTerminalCommand(chatId, { input: "/hooks", name: "hooks", command });
   });
+
+it("scopes a terminal opened with no active chat to the pinned Agent chat", async () => {
+  await mount(true, "chat-2");
+  act(() => useWorkbenchStore.setState({ activeTabId: null }));
+  act(() => useTerminalDockStore.getState().setVisible(true));
+  await waitFor(() => expect(backend.sessions.size).toBe(1));
+  expect([...backend.sessions.values()][0]!.scope).toEqual({
+    projectId: "project-1",
+    projectGeneration: "2",
+    chatId: "chat-2",
+  });
+});
 
 it("never opens a dock that had not mounted for the chat the user went to, and a released choice stays gone", async () => {
   await mount(false);
