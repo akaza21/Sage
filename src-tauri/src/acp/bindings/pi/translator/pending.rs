@@ -20,8 +20,6 @@ pub(super) enum PendingKind {
     Steer,
     ClearQueue,
     Abort,
-    Messages,
-    Entries,
     Native(NativeCommand),
 }
 
@@ -77,8 +75,6 @@ impl PendingKind {
             Self::Steer => "steer",
             Self::ClearQueue => "clear_queue",
             Self::Abort => "abort",
-            Self::Messages => "get_messages",
-            Self::Entries => "get_entries",
             Self::Native(command) => command.wire(),
         }
     }

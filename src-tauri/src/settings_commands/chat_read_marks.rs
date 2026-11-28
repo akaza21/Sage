@@ -3,7 +3,6 @@
 use tauri::State;
 
 use crate::{
-    chat_read_state::ChatAttentionList,
     settings_store::{ChatReadMark, ChatReadMarkWrite, ChatReadMarks},
     state::AppState,
 };
@@ -39,19 +38,4 @@ pub(crate) fn chat_mark_unread(state: State<'_, AppState>, chat_id: String) -> R
         .settings
         .mark_chat_unread(&chat_id)
         .map_err(|error| error.to_string())
-}
-
-/// Reads every project's chats, so it runs off the main thread.
-#[tauri::command]
-pub(crate) async fn chat_attention(
-    state: State<'_, AppState>,
-) -> Result<ChatAttentionList, String> {
-    let database = state.database.clone();
-    let settings = state.settings.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        crate::chat_read_state::chat_attention(&database, &settings)
-    })
-    .await
-    .map_err(|error| error.to_string())?
-    .map_err(|error| error.to_string())
 }

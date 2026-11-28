@@ -1,6 +1,4 @@
-use super::{
-    AdapterEgress, AdapterEvent, AdapterPumpError, DurableAdapterEvent, LIMITS, NormalizedFact,
-};
+use super::{AdapterEgress, AdapterEvent, AdapterPumpError, LIMITS};
 
 pub(in crate::acp::runtime::adapter_pump) fn validate_batch(
     events: &[AdapterEvent],
@@ -26,27 +24,6 @@ pub(in crate::acp::runtime::adapter_pump) fn validate_batch(
         || actual_bytes > maximum
     {
         return Err(AdapterPumpError::BatchCapacity);
-    }
-    Ok(())
-}
-
-pub(in crate::acp::runtime::adapter_pump) fn validate_deny_pairs(
-    durable: &[NormalizedFact],
-    egress: &[AdapterEgress],
-) -> Result<(), AdapterPumpError> {
-    for fact in durable {
-        let DurableAdapterEvent::PermissionDeny { intent, .. } = &fact.event else {
-            continue;
-        };
-        let matches = egress
-            .iter()
-            .filter(|value| {
-                value.token().deny_request() == Some((intent.external_request_id.as_str(), false))
-            })
-            .count();
-        if matches != 1 {
-            return Err(AdapterPumpError::TeardownRequired);
-        }
     }
     Ok(())
 }

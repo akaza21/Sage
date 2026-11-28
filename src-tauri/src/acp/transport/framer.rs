@@ -1,3 +1,4 @@
+#[cfg(test)]
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::oversize_id::{OversizeIdScanner, Scanned};
@@ -163,7 +164,7 @@ impl IncrementalFrameDecoder {
         self.pending_cursor < self.pending.len()
     }
 
-    #[allow(dead_code, reason = "adapter framing reset seam")]
+    #[cfg(test)]
     pub(crate) fn reset(&mut self) {
         self.assembly.clear();
         self.pending.clear();
@@ -275,14 +276,14 @@ impl IncrementalFrameDecoder {
     }
 }
 
-#[allow(dead_code, reason = "adapter framing reader seam")]
+#[cfg(test)]
 pub(crate) struct FrameReader<R> {
     input: R,
     read_buffer: [u8; READ_CHUNK_BYTES],
     decoder: IncrementalFrameDecoder,
 }
 
-#[allow(dead_code, reason = "adapter framing reader seam")]
+#[cfg(test)]
 impl<R: AsyncRead + Unpin> FrameReader<R> {
     pub(crate) fn new(input: R) -> Self {
         Self {

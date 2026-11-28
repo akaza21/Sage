@@ -29,6 +29,24 @@ pub fn temp_dir() -> PathBuf {
     }
 }
 
+/// The `acp-adversarial-fixture` binary that a `--features acp-fixture`
+/// test build places beside the test executable's `deps` directory, unless
+/// `SAGE_ACP_FIXTURE_PATH` names another build.
+pub fn adversarial_fixture() -> PathBuf {
+    if let Some(path) = std::env::var_os("SAGE_ACP_FIXTURE_PATH") {
+        return PathBuf::from(path);
+    }
+    let deps = std::env::current_exe().expect("test executable");
+    let profile = deps
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("test executable sits in a profile deps directory");
+    profile.join(format!(
+        "acp-adversarial-fixture{}",
+        std::env::consts::EXE_SUFFIX
+    ))
+}
+
 #[cfg(windows)]
 pub fn volume_flags(directory: &std::path::Path) -> u32 {
     use std::fs::OpenOptions;

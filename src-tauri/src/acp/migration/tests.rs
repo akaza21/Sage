@@ -20,7 +20,11 @@ use sage_db::database::Database;
 
 struct TestDir(
     PathBuf,
-    #[allow(dead_code)] test_failpoint::AvailableBytesGuard,
+    #[expect(
+        dead_code,
+        reason = "held so the override lasts as long as the directory"
+    )]
+    test_failpoint::AvailableBytesGuard,
 );
 
 impl TestDir {

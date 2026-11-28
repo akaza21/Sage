@@ -195,7 +195,10 @@ fn node_candidate_exists(paths: &[PathBuf]) -> bool {
 /// PATH first, as a shell would, so a version manager's active Node (nvm, fnm,
 /// Volta) is the one Sage runs.
 pub(super) fn node_candidates() -> Vec<PathBuf> {
-    #[cfg_attr(not(windows), allow(unused_mut))]
+    #[cfg_attr(
+        not(windows),
+        expect(unused_mut, reason = "only the Windows build uses it")
+    )]
     let mut candidates = path_candidates_for_basename(node_basename());
     #[cfg(windows)]
     if let Some(program_files) = std::env::var_os("ProgramFiles") {
