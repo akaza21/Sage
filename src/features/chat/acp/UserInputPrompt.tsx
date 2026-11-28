@@ -221,7 +221,7 @@ export function UserInputPrompt({
             type="button"
             aria-expanded={!collapsed}
             aria-label={collapsed ? "Expand question" : "Collapse question"}
-            title={collapsed ? "Expand" : "Collapse"}
+            data-tooltip={collapsed ? "Expand" : "Collapse"}
             onClick={() => setCollapsed((value) => !value)}
           >
             {collapsed ? (
@@ -233,7 +233,7 @@ export function UserInputPrompt({
           <button
             type="button"
             aria-label={link ? "Cancel link" : "Cancel question"}
-            title="Cancel"
+            data-tooltip="Cancel"
             disabled={pending}
             onClick={decline}
           >
