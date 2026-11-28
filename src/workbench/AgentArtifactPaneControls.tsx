@@ -2,8 +2,6 @@ import { Maximize2, PanelRightClose, Plus } from "../ui/leanIcons";
 import { useWorkbenchStore } from "../app/store";
 import type { WorkbenchTab } from "../domain/workbench";
 import { isTauriRuntime } from "../ports/nativeInvoke";
-import { useAgentChangesState } from "./agentChangesState";
-import type { ComponentProps } from "react";
 import { create } from "zustand";
 
 const useBrowserPaneError = create(() => ({
@@ -38,83 +36,77 @@ export function AgentBrowserPaneStatus() {
   return message ? <p role="status">{message}</p> : null;
 }
 
-export function AgentBrowserPaneControls(
-  props: Omit<
-    ComponentProps<typeof AgentArtifactPaneControls>,
-    "disabled" | "onNewTab" | "newTabReason"
-  >,
-) {
-  const disabled = useWorkbenchStore(
+/** Whether the pane can open another browser tab right now. */
+export function useBrowserPaneDisabled() {
+  return useWorkbenchStore(
     (state) =>
       !state.project ||
       state.projectTransitioning ||
-      !browserTabCapacity(state.tabs),
-  );
-  const message = useBrowserMessage();
-  return (
-    <AgentArtifactPaneControls
-      {...props}
-      disabled={disabled || !isTauriRuntime()}
-      newTabReason={message ?? undefined}
-      onNewTab={() => {
-        useAgentChangesState.getState().select(false);
-        const projectId = useWorkbenchStore.getState().project?.id;
-        useBrowserPaneError.setState({ error: null });
-        void useWorkbenchStore
-          .getState()
-          .openBrowser()
-          .then((message) => {
-            if (message && projectId)
-              useBrowserPaneError.setState({ error: { projectId, message } });
-          });
-      }}
-    />
+      !browserTabCapacity(state.tabs) ||
+      !isTauriRuntime(),
   );
 }
+
+/** Opens a browser tab in the pane; a refusal shows in the pane status. */
+export function openPaneBrowser(url?: string) {
+  const projectId = useWorkbenchStore.getState().project?.id;
+  useBrowserPaneError.setState({ error: null });
+  void useWorkbenchStore
+    .getState()
+    .openBrowser(url)
+    .then((message) => {
+      if (message && projectId)
+        useBrowserPaneError.setState({ error: { projectId, message } });
+    });
+}
+
 export function AgentArtifactPaneControls({
   maximized,
   onMaximizedChange,
   disabled,
-  newTabReason,
+  launcherOpen = false,
   onNewTab,
   onCollapse,
 }: {
   maximized: boolean;
   onMaximizedChange: (maximized: boolean) => void;
   disabled: boolean;
-  newTabReason?: string;
+  launcherOpen?: boolean;
   onNewTab: () => void;
   onCollapse: () => void;
 }) {
   return (
     <>
       <button
-        className="agent-artifact-pane__collapse agent-artifact-pane__new-tab"
+        className={`pill-button agent-artifact-pane__collapse agent-artifact-pane__new-tab${
+          launcherOpen ? " agent-artifact-pane__new-tab--open" : ""
+        }`}
         type="button"
-        aria-label="New browser tab"
-        title={newTabReason ?? "New browser tab"}
+        aria-label="New tab"
+        aria-pressed={launcherOpen}
+        data-tooltip=""
         disabled={disabled}
         onClick={onNewTab}
       >
         <Plus size={16} aria-hidden="true" />
       </button>
       <button
-        className="agent-artifact-pane__collapse"
+        className="pill-button agent-artifact-pane__collapse"
         type="button"
         aria-label={
           maximized ? "Restore resource pane" : "Expand resource pane"
         }
-        title={maximized ? "Restore resource pane" : "Expand resource pane"}
+        data-tooltip=""
         aria-pressed={maximized}
         onClick={() => onMaximizedChange(!maximized)}
       >
         <Maximize2 size={14} aria-hidden="true" />
       </button>
       <button
-        className="agent-artifact-pane__collapse"
+        className="pill-button agent-artifact-pane__collapse"
         type="button"
         aria-label="Collapse files, changes, and preview"
-        title="Collapse resources"
+        data-tooltip="Collapse resources"
         onClick={onCollapse}
       >
         <PanelRightClose size={16} aria-hidden="true" />

@@ -34,6 +34,8 @@ it("opens downward when an upward composer menu would cover the empty-chat headi
     "above-start",
   );
   expect(result.top).toBe(307);
+  // A menu below its anchor starts its open motion 4 px up, at the anchor.
+  expect(result).toHaveProperty("--menu-shift", "-4px");
 });
 
 it.each([320, 480, 800])(

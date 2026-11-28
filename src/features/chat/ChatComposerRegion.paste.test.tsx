@@ -258,7 +258,7 @@ describe("composer large paste", { timeout: 15_000 }, () => {
     native.files = [{ id: "file-9", name: "notes.md", bytes: 2048 }];
     native.revision = "revision-9";
     render(<Composer />);
-    expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
     await screen.findByText("notes.md · 2 KB", undefined, LAZY);
     expect(native.calls).toEqual(["list_prompt_files"]);
     expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
@@ -286,7 +286,7 @@ describe("composer large paste", { timeout: 15_000 }, () => {
       event.preventDefault(),
     );
     render(<Composer onSubmit={onSubmit} />);
-    expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
     await focusField();
     paste(log);
     await screen.findByRole("button", { name: label }, LAZY);
