@@ -191,24 +191,19 @@ describe("integration results", () => {
 
 describe("Shell outcome", () => {
   it.each([
-    [0, "completed", "✓ Success", false],
-    [null, "completed", "✓ Success", false],
-    [2, "failed", "✕ Exit code 2", true],
-    [null, "failed", "Failed", false],
-  ] as const)(
-    "reads exit %s in state %s as %s",
-    (exitCode, state, outcome, danger) => {
-      const { container } = render(
-        <ToolItem
-          compact
-          item={tool(execute(exitCode), state, "ok", "npm test")}
-        />,
-      );
-      const status = container.querySelector(".acp-tool-command__outcome");
-      expect(status).toHaveTextContent(outcome);
-      expect(
-        status?.classList.contains("acp-tool-command__outcome--danger"),
-      ).toBe(danger);
-    },
-  );
+    [0, "completed", "✓ Success"],
+    [null, "completed", "✓ Success"],
+    [2, "failed", "Exited with code 2"],
+    [null, "failed", "Failed"],
+  ] as const)("reads exit %s in state %s as %s", (exitCode, state, outcome) => {
+    const { container } = render(
+      <ToolItem
+        compact
+        item={tool(execute(exitCode), state, "ok", "npm test")}
+      />,
+    );
+    expect(
+      container.querySelector(".acp-tool-command__outcome")?.textContent,
+    ).toBe(outcome);
+  });
 });

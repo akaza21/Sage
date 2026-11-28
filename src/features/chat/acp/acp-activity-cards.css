@@ -22,22 +22,13 @@
   border-left-color: var(--color-success);
 }
 
-.acp-activity-card[data-activity-state="declined"] {
-  border-left-color: var(--color-warning);
-}
-
-.acp-activity-card[data-activity-state="cancelled"] {
-  border-left-color: var(--color-text-muted);
-  border-left-style: dashed;
-}
-
-.acp-activity-card[data-activity-state="failed"] {
-  border-left-color: var(--color-danger);
-  background: linear-gradient(
-    90deg,
-    var(--color-danger-muted),
-    transparent 72%
-  );
+/* Refused, stopped and failed work stays quiet grey, never red. */
+.acp-activity-card:is(
+    [data-activity-state="declined"],
+    [data-activity-state="cancelled"],
+    [data-activity-state="failed"]
+  ) {
+  border-left-color: var(--color-hairline);
 }
 
 .acp-activity-card > header,
@@ -129,14 +120,6 @@
 
 .acp-activity[data-activity-state="completed"] > header .acp-state {
   color: var(--color-success);
-}
-
-.acp-activity[data-activity-state="declined"] > header .acp-state {
-  color: var(--color-warning);
-}
-
-.acp-activity[data-activity-state="failed"] > header .acp-state {
-  color: var(--color-danger);
 }
 
 .acp-activity p {
@@ -333,14 +316,22 @@ li[data-plan-state="inProgress"] > .acp-plan__dot {
   flex: none;
 }
 
-.acp-activity-row[data-activity-state="failed"] {
-  color: var(--color-danger);
+/* A harness or sign-in failure is a quiet grey line, like a refused or
+   cancelled row; Retry and Details stay beside it. */
+.acp-turn-failure .notice {
+  padding-inline: 0;
+  border: 0;
+  color: var(--color-text-muted);
+  background: none;
+}
+
+.acp-turn-failure .notice > svg {
+  color: inherit;
 }
 
 /* An earlier failure reads as one row until its Details open. */
 [data-latest="false"] .notice {
   padding-block: var(--space-1);
-  background: none;
 }
 
 [data-latest="false"]

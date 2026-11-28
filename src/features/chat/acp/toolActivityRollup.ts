@@ -130,7 +130,7 @@ export function toolItemLabel(
     case "execute": {
       const command = toolCommandLine(item);
       const verb = !live
-        ? "Ran"
+        ? (settledVerbs[item.toolState] ?? "Ran")
         : item.toolState === "waitingForApproval"
           ? "Awaiting approval to run"
           : "Running";
@@ -149,6 +149,33 @@ export function toolItemLabel(
     default:
       return presentation.label;
   }
+}
+
+/** A refused or stopped command names its outcome instead of "Ran". */
+const settledVerbs: Partial<Record<ToolProjectionItem["toolState"], string>> =
+  { declined: "Rejected", cancelled: "Cancelled" };
+
+/**
+ * The quiet grey suffix after a one-call row's label: a non-zero exit code,
+ * or a failure, refusal or stop the label itself does not already say.
+ */
+export function toolRollupOutcome(
+  items: readonly ToolProjectionItem[],
+): string | null {
+  if (items.length !== 1) return null;
+  const { toolState, payload } = items[0]!;
+  const presentation = payload.presentation;
+  if (presentation.kind === "execute") {
+    if (presentation.exitCode) return `Exited with code ${presentation.exitCode}`;
+    return toolState === "failed" ? "Failed" : null;
+  }
+  return toolState === "failed"
+    ? "Failed"
+    : toolState === "declined"
+      ? "Rejected"
+      : toolState === "cancelled"
+        ? "Cancelled"
+        : null;
 }
 
 function mixedClauses(items: readonly ToolProjectionItem[]): string {

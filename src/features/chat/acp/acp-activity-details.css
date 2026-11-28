@@ -71,19 +71,15 @@
   text-transform: lowercase;
 }
 
+/* A tool's error text sits in the same quiet frame as its output. */
 .acp-tool-error {
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-danger-border);
+  border: 1px solid var(--color-hairline);
   border-radius: var(--radius-md);
-  background: var(--color-danger-surface);
-  color: var(--color-danger-surface-text);
+  color: var(--color-text-muted);
   font-size: var(--font-size-sm);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-}
-
-.acp-tool-command__outcome--danger {
-  color: var(--color-danger);
 }
 
 .acp-tool-running {
@@ -114,6 +110,14 @@
   align-items: center;
   gap: var(--space-1);
   overflow: hidden;
+}
+
+/* Failure, refusal and stop read as a quiet grey suffix, never red. */
+.acp-tool-rollup__outcome {
+  flex: none;
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-regular);
+  white-space: nowrap;
 }
 
 .acp-tool-rollup__label {
@@ -228,14 +232,6 @@
   font-size: var(--font-size-xs);
   line-height: var(--line-height-normal);
   text-align: right;
-}
-
-.acp-tool-compact[data-activity-state="failed"] .acp-tool-command__outcome {
-  color: var(--color-danger);
-}
-
-.acp-tool-compact[data-activity-state="declined"] .acp-tool-command__outcome {
-  color: var(--color-warning);
 }
 
 .acp-tool-command {

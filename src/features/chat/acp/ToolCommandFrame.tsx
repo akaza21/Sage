@@ -4,14 +4,12 @@ export function ToolCommandFrame({
   output,
   descriptionId,
   outcome,
-  danger = false,
 }: {
   label: string;
   commandLine: string | null;
   output: string | null;
   descriptionId?: string;
   outcome?: string | null;
-  danger?: boolean;
 }) {
   return (
     <div className="acp-tool-command-frame">
@@ -39,7 +37,7 @@ export function ToolCommandFrame({
       ) : null}
       {outcome ? (
         <p
-          className={`acp-tool-command__outcome${danger ? " acp-tool-command__outcome--danger" : ""}`}
+          className="acp-tool-command__outcome"
           role="status"
           aria-live="off"
         >
