@@ -3,7 +3,7 @@ import { EditorView } from "@codemirror/view";
 
 /*
  * Same order as the default highlight table's specs; null keeps a spec without
- * color. tests/ui/editor-syntax.visual.ts catches dependency drift.
+ * color.
  */
 const DOCUMENT_SYNTAX_TOKENS_BY_SPEC_INDEX: readonly (string | null)[] = [
   "var(--doc-syntax-meta)",

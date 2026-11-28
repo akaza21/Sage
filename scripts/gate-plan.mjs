@@ -7,9 +7,6 @@ const cargoConfiguration = [
   testFeatures().join(","),
 ];
 const cargoTest = ["cargo", "test", ...cargoConfiguration];
-// Playwright specs share the tests/ui tree with Vitest files but run under
-// Playwright only.
-const vitestExclude = ["--exclude", "tests/ui/**/*.spec.ts"];
 
 export const steps = {
   policy: ["npm", "run", "check:policy"],
@@ -17,7 +14,7 @@ export const steps = {
   eslint: ["npx", "eslint", "."],
   rustfmt: ["cargo", "fmt", "--all", "--", "--check"],
   vitest: {
-    command: ["npx", "vitest", "run", ...vitestExclude],
+    command: ["npx", "vitest", "run"],
     env: environmentForGateStep("vitest"),
   },
   clippy: [
@@ -94,7 +91,7 @@ export const steps = {
   budgets: ["node", "scripts/budget-lanes.mjs", "--check"],
   build: ["npm", "run", "build"],
   "web-bundle": ["node", "scripts/verify-web-bundle.mjs"],
-  ui: ["npm", "run", "test:ui"],
+  journeys: ["npm", "run", "test:journeys"],
 };
 
 // The local tiers follow CI's split (README, "How changes ship"):
@@ -102,8 +99,8 @@ export const steps = {
 //   changed  everything pull-request CI runs (every pull request runs all
 //            of it: no path rule can safely skip a lane)
 //   full     changed, plus what After merge runs on this host (the Rust
-//            lanes on this OS, the native budget lane) and the visual
-//            suite, which no CI job runs
+//            lanes on this OS, the native budget lane) and the real-backend
+//            journeys, which no CI job runs yet
 // The build step runs tsc, so no tier needs a separate typescript step.
 const pullRequestLanes = [
   "policy",
@@ -134,7 +131,7 @@ const pullRequestCi = [...pullRequestLanes, ...rustLintSteps, ...rustTestSteps];
 export const plans = {
   fast: [...pullRequestLanes, ...rustLintSteps],
   changed: pullRequestCi,
-  full: [...pullRequestCi, "ui"],
+  full: [...pullRequestCi, "journeys"],
 };
 
 export function stepConfiguration(name) {

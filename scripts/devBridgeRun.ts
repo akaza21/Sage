@@ -1,4 +1,4 @@
-import { open } from "node:fs/promises";
+import { open, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
 
@@ -6,6 +6,8 @@ import type { Plugin } from "vite";
 export const BRIDGE_RUN_PATH = "/__sage/bridge-run";
 /** The page that pairs with the live backend before mounting the app. */
 export const BRIDGE_PAGE_PATH = "/src/devBridge/bridge.html";
+/** The debug app's own window reports here once it has loaded its page. */
+export const HOST_READY_PATH = "/__sage/host-ready";
 const MAX_RECORD_BYTES = 512;
 
 type BridgeRun = { run: string; bridgePort: number; code?: string };
@@ -26,6 +28,15 @@ async function readRecord(file: string): Promise<string | undefined> {
     return undefined;
   } finally {
     await handle?.close();
+  }
+}
+
+/** When the record was last written; never, if it cannot be read. */
+async function publishedAt(file: string): Promise<number> {
+  try {
+    return (await stat(file)).mtimeMs;
+  } catch {
+    return Number.POSITIVE_INFINITY;
   }
 }
 
@@ -81,6 +92,13 @@ function reply(response: ServerResponse, status: number, body: string) {
  * backend; 503: the backend has not published a run yet.
  */
 export function bridgeRunHandler(runFile: string | undefined) {
+  // Tauri admits a command only from a window showing an app page. Until the
+  // debug app's window has loaded src/devBridge/host.html it shows
+  // about:blank, so a tab paired earlier has every call refused. The window
+  // can load only after the run is published (both happen in app setup, and
+  // the window navigates once setup returns), so a pairing code is handed out
+  // only after a host page load that is newer than its record.
+  let hostReadyAt = 0;
   return async (
     request: IncomingMessage,
     response: ServerResponse,
@@ -104,6 +122,18 @@ export function bridgeRunHandler(runFile: string | undefined) {
       response.end();
       return;
     }
+    if (route === HOST_READY_PATH) {
+      if (
+        request.method !== "POST" ||
+        request.headers["sec-fetch-site"] !== "same-origin"
+      ) {
+        reply(response, 403, "{}");
+        return;
+      }
+      hostReadyAt = Date.now();
+      reply(response, 200, "{}");
+      return;
+    }
     if (route !== BRIDGE_RUN_PATH) {
       next();
       return;
@@ -122,7 +152,9 @@ export function bridgeRunHandler(runFile: string | undefined) {
     }
     const text = await readRecord(runFile);
     const run = text === undefined ? undefined : parseRun(text);
-    if (run) reply(response, 200, JSON.stringify(run));
+    const hostLoaded =
+      run?.code === undefined || hostReadyAt >= (await publishedAt(runFile));
+    if (run && hostLoaded) reply(response, 200, JSON.stringify(run));
     else reply(response, 503, "{}");
   };
 }

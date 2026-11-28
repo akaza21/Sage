@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  bypassErrors,
-  retryGuardErrors,
-  UI_RULE_MAX_TOLERANCE_PX,
-  uiRuleErrors,
-} from "./browser-test-policy.mjs";
+import { bypassErrors } from "./browser-test-policy.mjs";
 
-const spec = "tests/ui/browser-x.visual.ts";
+const spec = "tests/journeys/browser.journey.ts";
 
 test("browser tests may not be skipped, narrowed, inverted, disabled or retried", () => {
   for (const line of [
@@ -50,55 +45,4 @@ test("browser tests may not be skipped, narrowed, inverted, disabled or retried"
     ),
     [],
   );
-});
-
-test("browser visual specs must install the retry guard", () => {
-  assert.equal(retryGuardErrors(spec, 'test("x", () => {});').length, 1);
-  assert.deepEqual(retryGuardErrors(spec, "forbidBrowserRetries();"), []);
-  assert.deepEqual(retryGuardErrors("tests/ui/agent.visual.ts", ""), []);
-});
-
-test("UI rules cite a source, a known measure and a tight tolerance", () => {
-  const rule = {
-    id: "toolbar-height",
-    source: "CP-16",
-    selector: ".toolbar",
-    measure: "height",
-    expected: 44,
-    tolerancePx: 1,
-  };
-  assert.deepEqual(uiRuleErrors("rules.json", { rules: [rule] }), []);
-  assert.deepEqual(
-    uiRuleErrors("rules.json", {
-      rules: [
-        { ...rule, id: "width", measure: "width" },
-        { ...rule, id: "below", measure: "below", other: ".outline" },
-        { ...rule, id: "hint", measure: "placeholder", expected: "Add" },
-        { ...rule, id: "round", measure: "border-radius", expected: "22px" },
-      ],
-    }),
-    [],
-  );
-  for (const broken of [
-    { ...rule, source: undefined },
-    { ...rule, source: "  " },
-    { ...rule, selector: "" },
-    { ...rule, measure: "Height" },
-    { ...rule, expected: "44" },
-    { ...rule, measure: "left-of" },
-    { ...rule, measure: "below" },
-    { ...rule, measure: "placeholder" },
-    { ...rule, measure: "right-inset" },
-    { ...rule, measure: "left-inset" },
-    { ...rule, measure: "gap-below" },
-    { ...rule, tolerancePx: UI_RULE_MAX_TOLERANCE_PX + 1 },
-    { ...rule, tolerancePx: -1 },
-    { ...rule, tolerancePx: Number.NaN },
-  ])
-    assert.equal(
-      uiRuleErrors("rules.json", { rules: [broken] }).length,
-      1,
-      JSON.stringify(broken),
-    );
-  assert.equal(uiRuleErrors("rules.json", { rules: [rule, rule] }).length, 1);
 });

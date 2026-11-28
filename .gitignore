@@ -27,6 +27,7 @@ work/
 local-evidence/
 /.playwright-cli/
 /output/playwright/
+/output/journeys/
 
 # Environment and secrets
 .env

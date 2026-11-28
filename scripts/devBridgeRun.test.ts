@@ -10,6 +10,7 @@ import {
   BRIDGE_PAGE_PATH,
   BRIDGE_RUN_PATH,
   bridgeRunHandler,
+  HOST_READY_PATH,
 } from "./devBridgeRun";
 
 const servers: Server[] = [];
@@ -44,6 +45,7 @@ function get(
   port: number,
   headers: Record<string, string>,
   route = BRIDGE_RUN_PATH,
+  method = "GET",
 ) {
   return new Promise<{
     status: number;
@@ -51,7 +53,7 @@ function get(
     body: string;
   }>((resolve, reject) => {
     const outgoing = request(
-      { host: "127.0.0.1", port, path: route, headers },
+      { host: "127.0.0.1", port, path: route, headers, method },
       (response) => {
         let body = "";
         response.setEncoding("utf8");
@@ -70,9 +72,25 @@ function get(
   });
 }
 
+/**
+ * The debug app's window reports that it has loaded host.html, some time
+ * after the run it belongs to was published.
+ */
+async function hostLoaded(port: number) {
+  await new Promise((later) => setTimeout(later, 20));
+  const response = await get(
+    port,
+    { "Sec-Fetch-Site": "same-origin" },
+    HOST_READY_PATH,
+    "POST",
+  );
+  expect(response.status).toBe(200);
+}
+
 it("hands the run only to same-origin page scripts, never with CORS headers", async () => {
   writeFileSync(runFile, JSON.stringify(run));
   const port = await serve(runFile);
+  await hostLoaded(port);
 
   for (const site of ["cross-site", "same-site", "none"]) {
     const refused = await get(port, {
@@ -147,11 +165,13 @@ it("refuses a record over 512 bytes, counted in bytes rather than characters", a
     });
   };
   writeFileSync(runFile, sized("x", 512));
+  await hostLoaded(port);
   expect((await get(port, sameOrigin)).status).toBe(200);
   // Two-byte characters: fewer than 512 characters, but 514 bytes.
   const wide = sized("é", 512 + 2);
   expect(wide.length).toBeLessThan(512);
   writeFileSync(runFile, wide);
+  await hostLoaded(port);
   expect((await get(port, sameOrigin)).status).toBe(503);
 });
 
@@ -159,10 +179,51 @@ it("hides a run whose backend process has exited, as during a Rust rebuild", asy
   const sameOrigin = { "Sec-Fetch-Site": "same-origin" };
   const port = await serve(runFile);
   writeFileSync(runFile, JSON.stringify({ ...run, pid: process.pid }));
+  await hostLoaded(port);
   expect(JSON.parse((await get(port, sameOrigin)).body)).toEqual(run);
 
   const exited = spawn(process.execPath, ["-e", ""]);
   await new Promise((done) => exited.once("exit", done));
   writeFileSync(runFile, JSON.stringify({ ...run, pid: exited.pid }));
   expect((await get(port, sameOrigin)).status).toBe(503);
+});
+
+it("holds a pairing code until the app's window has loaded a page after the run", async () => {
+  const sameOrigin = { "Sec-Fetch-Site": "same-origin" };
+  const port = await serve(runFile);
+  // Loaded for an earlier run: the new run's window has not loaded yet, and
+  // Tauri would refuse every call a tab paired now makes.
+  await hostLoaded(port);
+  await new Promise((later) => setTimeout(later, 20));
+  writeFileSync(runFile, JSON.stringify(run));
+  expect((await get(port, sameOrigin)).status).toBe(503);
+  await hostLoaded(port);
+  expect(JSON.parse((await get(port, sameOrigin)).body)).toEqual(run);
+
+  // A paired run has no code left to hold back.
+  await new Promise((later) => setTimeout(later, 20));
+  writeFileSync(runFile, JSON.stringify({ run: run.run, bridgePort: 40001 }));
+  expect((await get(port, sameOrigin)).status).toBe(200);
+});
+
+it("takes the window's load report only as a same-origin POST", async () => {
+  const port = await serve(runFile);
+  expect(
+    (await get(port, { "Sec-Fetch-Site": "same-origin" }, HOST_READY_PATH))
+      .status,
+  ).toBe(403);
+  expect(
+    (
+      await get(
+        port,
+        { "Sec-Fetch-Site": "cross-site" },
+        HOST_READY_PATH,
+        "POST",
+      )
+    ).status,
+  ).toBe(403);
+  writeFileSync(runFile, JSON.stringify(run));
+  expect((await get(port, { "Sec-Fetch-Site": "same-origin" })).status).toBe(
+    503,
+  );
 });
