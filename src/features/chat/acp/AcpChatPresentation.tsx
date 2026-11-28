@@ -1,5 +1,4 @@
 import { Fragment, memo, useMemo, useRef } from "react";
-import { createPortal } from "react-dom";
 
 import type { AcpChatPage, AcpItem, TurnProjection } from "../../../domain/acp";
 import type { AgentArtifactOwner } from "../../../domain/agentArtifact";
@@ -122,7 +121,9 @@ export const Turn = memo(
         )
       : undefined;
     const liveThought = newestItems.find(
-      (item) => item.kind === "thoughtSummary",
+      (item) =>
+        item.kind === "thoughtSummary" &&
+        !terminalItemLifecycles.has(item.lifecycle),
     );
     const failureItem =
       turn.state === "failed" ? turnReasonErrorItem(turn) : undefined;
@@ -135,9 +136,8 @@ export const Turn = memo(
         item.id !== finalAnswer?.id &&
         !(terminal && item.kind === "plan") &&
         (item.kind !== "thoughtSummary" ||
-          (terminalItemLifecycles.has(item.lifecycle)
-            ? item.payload.summary.trim() !== ""
-            : !terminal && item.id === liveThought?.id)),
+          terminalItemLifecycles.has(item.lifecycle) ||
+          (!terminal && item.id === liveThought?.id)),
     );
     const text = finalAnswer?.payload.text;
     // Rust forks only the latest Turn.
@@ -203,7 +203,10 @@ export const Turn = memo(
               steered={workingItems
                 .filter((item) => item.kind === "userPrompt")
                 .map(renderWorkingItem)}
-              hasActivities={turnHasActivities(turn, workingItems.length)}
+              hasActivities={turnHasActivities(
+                turn,
+                workingItems.length + (plan ? 1 : 0),
+              )}
               aside={plan ? <PlanChip item={plan} /> : null}
             >
               {workingItems.length > 0 ? (
@@ -331,17 +334,6 @@ export function AcpChatPresentation({
   const labelsKey = projectRootLabelKey(projectRoots);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const labels = useMemo(() => projectRootLabels(projectRoots), [labelsKey]);
-  const summaryKey =
-    page.projectId + ":" + page.chatId + ":" + page.currentSessionId;
-  // The dock keeps background terminals; changed files sit in the transcript.
-  const editSummary = (
-    <EditSummaryPart
-      part="DockTerminals"
-      key={summaryKey}
-      page={page}
-      rootLabels={labels}
-    />
-  );
   const renderTurn = (turn: TurnProjection, index: number) => (
     <Fragment key={turn.id}>
       <TurnDaySeparator timestamp={dayTimestamps[index]} />
@@ -393,11 +385,13 @@ export function AcpChatPresentation({
           page.turns.map(renderTurn)
         )}
       </PromptPageContext>
+      {/* Changed files sit in the transcript; the dock keeps terminals. */}
       {editSummaryContainer !== undefined ? (
         <EditSummaryPart
           part="TurnEditSummary"
           onOpenResource={onOpenResource}
-          key={summaryKey}
+          key={page.projectId + ":" + page.chatId + ":" + page.currentSessionId}
+          dock={editSummaryContainer}
           page={page}
           rootLabels={labels}
           countIncomplete={countIncomplete}
@@ -407,9 +401,6 @@ export function AcpChatPresentation({
           onReview={onReviewChanges}
         />
       ) : null}
-      {editSummaryContainer
-        ? createPortal(editSummary, editSummaryContainer)
-        : null}
     </>
   );
 }
