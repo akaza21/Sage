@@ -1,6 +1,7 @@
 import type {
   ResolvePermissionDecisionRequest,
   ResolvePermissionDecisionResponse,
+  UserInputAnswer,
 } from "../domain/acp";
 import {
   isRecord,
@@ -10,6 +11,42 @@ import {
 } from "./acpDesktopGuards";
 
 type AlwaysAllowScope = { id: string; label: string };
+
+/** The non-secret answers the host kept with a settled question: absent is
+ * `undefined`; a malformed or over-long list is `null` (the item is refused).
+ * Bounds mirror the host's (8 answers, 4 KiB kept per request). */
+export function safeKeptAnswers(
+  value: unknown,
+): UserInputAnswer[] | undefined | null {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length > 8) return null;
+  const answers: UserInputAnswer[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry)) return null;
+    const questionId = safeText(entry.questionId, 128);
+    if (!questionId) return null;
+    const answer: UserInputAnswer = { questionId };
+    if (entry.selectedOption !== undefined) {
+      const option = safeText(entry.selectedOption, 256);
+      if (!option) return null;
+      answer.selectedOption = option;
+    }
+    if (entry.selectedOptions !== undefined) {
+      const options = entry.selectedOptions;
+      if (!Array.isArray(options) || options.length > 50) return null;
+      const labels = options.map((label) => safeText(label, 256));
+      if (labels.some((label) => !label)) return null;
+      answer.selectedOptions = labels as string[];
+    }
+    if (entry.text !== undefined) {
+      const text = safeText(entry.text, 4096);
+      if (text === null) return null;
+      answer.text = text;
+    }
+    answers.push(answer);
+  }
+  return answers;
+}
 
 /** The harness's named always-allow scopes: absent is `undefined`, a
  * malformed or over-long list is `null` (the item is refused). */

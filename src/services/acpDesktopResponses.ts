@@ -43,6 +43,7 @@ const OPTIONAL_CAPABILITIES = [
   "nativeReview",
   "nativeBackgroundTerminals",
   "permissionRejectReason",
+  "modelChangeDuringTurn",
 ] as const;
 
 function safeCapabilities(

@@ -190,6 +190,8 @@ pub(crate) fn projected_capabilities(
         child_transcript_read: optional.child_transcript_read,
         // Codex's decline decisions carry no text (app-server schema).
         permission_reject_reason: false,
+        // The model is a per-turn parameter of `turn/start`.
+        model_change_during_turn: optional.model_list,
         multi_root_extension_schema_id: None,
         model_count: 0,
         prompt_resources: true,

@@ -15,8 +15,7 @@ mod hashing;
 use bytes::owner_bytes;
 pub(super) use bytes::scope_heap_bytes;
 use hashing::CountingDigest;
-pub(super) use hashing::digest;
-pub(super) use hashing::hex;
+pub(super) use hashing::{digest, hex};
 
 pub(super) fn build_command(
     intent: &PumpIntent,
@@ -348,6 +347,7 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             runtime_epoch: scope.runtime_epoch,
             request_id,
             state,
+            kept_answers: None,
             now_millis,
         }),
         DurableAdapterEvent::RuntimePayload {

@@ -223,6 +223,35 @@ pub(crate) fn service_with_pending_requests_and_deny_id(
             },
         );
     }
+    // A question with a plain and a secret field.
+    insert_permission_request(
+        &database,
+        &owner,
+        "request-question",
+        "request-question",
+        &sage_acp_protocol::intent::NormalizedPayload::PermissionRequest {
+            user_input: Some(Box::new(
+                serde_json::from_value(serde_json::json!({"questions": [
+                    {"id": "framework", "header": "Tests", "question": "Which framework?",
+                     "options": [{"label": "Vitest", "description": ""}, {"label": "Jest", "description": ""}]},
+                    {"id": "token", "header": "Token", "question": "API token?", "secret": true}
+                ]}))
+                .unwrap(),
+            )),
+            category: sage_acp_protocol::intent::ToolCategory::Other,
+            summary: sage_acp_protocol::contract::SafeText::new("summary", "Question").unwrap(),
+            always_allow_scopes: Default::default(),
+            accepts_deny_reason: false,
+            offered_option_kinds: Some(
+                sage_acp_protocol::contract::BoundedVec::new(
+                    "offered",
+                    vec![sage_acp_protocol::intent::PermissionOptionKind::RejectOnce],
+                )
+                .unwrap(),
+            ),
+            reason: None,
+        },
+    );
     let connection = database.connection();
     connection
         .execute(

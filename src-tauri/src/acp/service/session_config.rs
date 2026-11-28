@@ -65,8 +65,10 @@ impl AcpService {
             .config
             .validate(&intent)
             .map_err(|_| crate::acp::runtime::HostError::Intent)?;
+        let next_turn = !restoring && self.model_change_waits_for_turn(&lane, &intent);
         let result = match deadline {
             Some(deadline) => host.configure_session_until(intent.clone(), deadline),
+            None if next_turn => host.configure_session_next_turn(intent.clone()),
             None => host.configure_session(intent.clone()),
         };
         // The harness confirmed this choice: it is what a resumed runtime of
@@ -88,6 +90,41 @@ impl AcpService {
             self.retain_config_effect_recovery(intent.owner.clone(), host);
         }
         result.map(|_| ())
+    }
+    /// A model pick the harness takes between turns: asked while a turn
+    /// runs, it waits for the turn's end (the host keeps one, the last).
+    fn model_change_waits_for_turn(
+        &self,
+        lane: &super::live_lanes::Lane<'_>,
+        intent: &ConfigIntent,
+    ) -> bool {
+        let sage_acp_protocol::session_config::ConfigMutation::Option { config_id, .. } =
+            &intent.mutation
+        else {
+            return false;
+        };
+        let is_model = lane
+            .runtime
+            .config
+            .live_snapshot(&intent.owner)
+            .is_some_and(|overlay| {
+                overlay
+                    .config
+                    .config_options
+                    .as_slice()
+                    .iter()
+                    .any(|option| {
+                        option.id == *config_id
+                            && option
+                                .category
+                                .as_ref()
+                                .is_some_and(|category| category.as_str() == "model")
+                    })
+            });
+        is_model
+            && self
+                .session_capabilities(&intent.owner)
+                .is_some_and(|capabilities| capabilities.model_change_during_turn)
     }
     pub(crate) fn live_owner_of(
         &self,

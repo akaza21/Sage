@@ -76,6 +76,10 @@ pub struct CapabilitySnapshotV1 {
     /// the model, so the approval card may offer one.
     #[serde(skip_serializing_if = "is_false")]
     pub permission_reject_reason: bool,
+    /// The model may be picked while a turn runs: the harness takes it
+    /// between turns, so it applies from the next turn.
+    #[serde(skip_serializing_if = "is_false")]
+    pub model_change_during_turn: bool,
     pub collaboration_event_projection: bool,
     pub multi_root_extension_schema_id: Option<RequiredText<128>>,
     pub model_count: u16,
@@ -117,6 +121,8 @@ struct CapabilitySnapshotWire {
     child_transcript_read: bool,
     #[serde(default)]
     permission_reject_reason: bool,
+    #[serde(default)]
+    model_change_during_turn: bool,
     collaboration_event_projection: bool,
     multi_root_extension_schema_id: Option<RequiredText<128>>,
     model_count: u16,
@@ -157,6 +163,7 @@ impl<'de> Deserialize<'de> for CapabilitySnapshotV1 {
             child_conversation_projection: wire.child_conversation_projection,
             child_transcript_read: wire.child_transcript_read,
             permission_reject_reason: wire.permission_reject_reason,
+            model_change_during_turn: wire.model_change_during_turn,
             collaboration_event_projection: wire.collaboration_event_projection,
             multi_root_extension_schema_id: wire.multi_root_extension_schema_id,
             model_count: wire.model_count,

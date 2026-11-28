@@ -209,6 +209,7 @@ async fn denied_extension_credentials_are_redacted_in_both_sqlite_records_and_pr
             runtime_epoch: owner().runtime_epoch,
             request_id: request_id.clone(),
             state: sage_acp_protocol::lifecycle::ServerRequestState::DeclinePending,
+            kept_answers: None,
             now_millis: 5,
         },
     )

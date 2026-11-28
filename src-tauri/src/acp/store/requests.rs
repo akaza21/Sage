@@ -273,6 +273,7 @@ fn advance(
             runtime_epoch: intent.runtime_epoch,
             request_id: intent.request_id.clone(),
             state,
+            kept_answers: None,
             now_millis: now,
         },
     )

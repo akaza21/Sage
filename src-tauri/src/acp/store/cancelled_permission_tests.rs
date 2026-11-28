@@ -20,6 +20,7 @@ fn cancelled_request_and_item_commit_atomically_and_duplicate_idempotently() {
         runtime_epoch: RuntimeEpoch::new(1).unwrap(),
         request_id: SageServerRequestId::parse("request-cancel").unwrap(),
         state: ServerRequestState::Cancelled,
+        kept_answers: None,
         now_millis: 30,
     };
 
@@ -64,6 +65,7 @@ fn a_harness_resolution_terminalizes_a_request_the_local_machine_cannot_advance(
         runtime_epoch: RuntimeEpoch::new(1).unwrap(),
         request_id: SageServerRequestId::parse("request-harness").unwrap(),
         state: ServerRequestState::ResolvedDeclined,
+        kept_answers: None,
         now_millis: 40,
     };
     assert!(!ServerRequestState::Asked.can_transition_to(ServerRequestState::ResolvedDeclined));

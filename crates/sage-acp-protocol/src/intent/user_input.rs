@@ -1,9 +1,10 @@
 //! A harness question rides the server-request pipeline beside approvals: it
 //! is journaled as a `PermissionRequest` whose payload carries
 //! `user_input`, so cancellation, turn interrupt and harness withdrawal reuse
-//! the approval lifecycle. Answers never enter the journal, transcript or
-//! diagnostics; they exist only in the in-memory decision and the reply
-//! frame.
+//! the approval lifecycle. Answers never enter diagnostics. Answers to
+//! non-secret questions are kept with the request (see `kept`), bounded;
+//! answers to secret questions exist only in the in-memory decision and the
+//! reply frame.
 
 use std::fmt;
 
@@ -12,8 +13,10 @@ use serde_json::Value;
 
 use crate::contract::{BoundedVec, RequiredText, SafeText};
 
+mod kept;
 mod limits;
 
+pub use kept::{KEPT_ANSWER_TEXT_BYTES, KEPT_ANSWERS_BYTES};
 pub use limits::UserInputLimits;
 
 pub const USER_INPUT_MAX_QUESTIONS: usize = 8;
@@ -218,24 +221,24 @@ pub struct UserInputRequest {
 }
 
 /// Unanswered questions are omitted.
-#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UserInputAnswer {
     pub question_id: RequiredText<128>,
     /// The label of the chosen option, exactly as offered.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_option: Option<RequiredText<256>>,
     /// The labels chosen for a multi-select question.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_options: Option<BoundedVec<RequiredText<256>, USER_INPUT_MAX_OPTIONS>>,
     /// Free text: the answer to a free-text, "other" or secret question.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<RequiredText<USER_INPUT_TEXT_BYTES>>,
 }
 
 /// Answer text never appears in `Debug`
 /// output, so it cannot leak through logs or error reports.
-#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(transparent)]
 pub struct UserInputAnswers(BoundedVec<UserInputAnswer, USER_INPUT_MAX_QUESTIONS>);
 

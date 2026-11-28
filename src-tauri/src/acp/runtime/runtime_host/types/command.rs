@@ -7,9 +7,10 @@ impl HostCommand {
         use sage_core::limits::LIMITS;
         match self {
             Self::NativeRpc(intent) if intent.answers_at_once() => PASSIVE_RPC_DEADLINE_MS,
-            Self::ConfigureSession(_) | Self::NativeRpc(_) | Self::ResolvePermission { .. } => {
-                LIMITS.deadlines_ms.ordinary_rpc
-            }
+            Self::ConfigureSession(_)
+            | Self::ConfigureNextTurn(_)
+            | Self::NativeRpc(_)
+            | Self::ResolvePermission { .. } => LIMITS.deadlines_ms.ordinary_rpc,
             Self::Activate(_) => LIMITS.deadlines_ms.initialize,
             Self::Cancel(_) => LIMITS.deadlines_ms.tree_termination,
             Self::TurnStarted { .. }
@@ -60,7 +61,9 @@ impl HostCommand {
                 + std::mem::size_of::<u64>()
         }
         match self {
-            Self::ConfigureSession(intent) => intent.actual_bytes(),
+            Self::ConfigureSession(intent) | Self::ConfigureNextTurn(intent) => {
+                intent.actual_bytes()
+            }
             Self::NativeRpc(intent) => intent.actual_bytes(),
             Self::ResolvePermission {
                 owner, request_id, ..

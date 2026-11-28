@@ -157,6 +157,7 @@ fn admitted_mutations() -> Vec<StoreMutation> {
             runtime_epoch: epoch,
             request_id: permission.request_id,
             state: ServerRequestState::DeclinePending,
+            kept_answers: None,
             now_millis: 1,
         }),
         StoreMutation::ItemIngress(item.clone()),

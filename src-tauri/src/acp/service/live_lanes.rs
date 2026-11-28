@@ -416,7 +416,7 @@ impl AcpService {
     }
 
     /// The capabilities the session negotiated with its harness.
-    fn session_capabilities(
+    pub(super) fn session_capabilities(
         &self,
         owner: &RuntimeOwner,
     ) -> Option<sage_acp_protocol::intent::CapabilitySnapshotV1> {
