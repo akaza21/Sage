@@ -224,7 +224,51 @@ pub(in crate::acp::bindings::pi::translator) fn failure_text(detail: &str) -> Op
     if detail.trim().is_empty() {
         return None;
     }
-    crate::acp::runtime::terminal_detail::protocol_error(detail.trim())
+    // Pi's sign-in hint names its `/login` command. That word is Pi's own
+    // command, not a path, so the text around it is redacted on its own and
+    // the command is kept; anything else that looks like a path still goes.
+    let mut shown = String::new();
+    let mut rest = detail.trim();
+    while let Some(index) = pi_command_at(rest) {
+        shown.push_str(&crate::acp::redaction::sanitize_diagnostic_text(
+            &rest[..index],
+        ));
+        shown.push_str(PI_SIGN_IN_COMMAND);
+        rest = &rest[index + PI_SIGN_IN_COMMAND.len()..];
+    }
+    shown.push_str(&crate::acp::redaction::sanitize_diagnostic_text(rest));
+    bound_detail(shown.trim())
+}
+
+const PI_SIGN_IN_COMMAND: &str = "/login";
+const DETAIL_CHARS: usize = 512;
+
+/// The next `/login` that stands as a word of its own: after the start or a
+/// space, and before the end, a space or sentence punctuation.
+fn pi_command_at(text: &str) -> Option<usize> {
+    text.match_indices(PI_SIGN_IN_COMMAND)
+        .map(|(index, _)| index)
+        .find(|&index| {
+            let before = text[..index].chars().next_back();
+            let after = text[index + PI_SIGN_IN_COMMAND.len()..].chars().next();
+            before.is_none_or(char::is_whitespace)
+                && after.is_none_or(|next| {
+                    next.is_whitespace() || matches!(next, '.' | ',' | ';' | ')')
+                })
+        })
+}
+
+/// The shared terminal-detail bound, applied after the hint is put back.
+fn bound_detail(detail: &str) -> Option<String> {
+    if detail.is_empty() {
+        return None;
+    }
+    if detail.chars().count() <= DETAIL_CHARS {
+        return Some(detail.to_owned());
+    }
+    let mut bounded: String = detail.chars().take(DETAIL_CHARS - 1).collect();
+    bounded.push('…');
+    Some(bounded)
 }
 
 pub(super) fn summary_retry(value: &Value) -> AdapterOutput {

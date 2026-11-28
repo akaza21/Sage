@@ -624,6 +624,48 @@ fn correlated_failures_are_bounded_and_never_expose_provider_payloads() {
 }
 
 #[test]
+fn pis_sign_in_refusal_keeps_its_login_command_and_hides_its_paths() {
+    let mut translator = admitted_translator(11);
+    let prompt = translator
+        .begin(Operation::Prompt {
+            turn_key: "turn-signed-out".into(),
+            message: "Reply with ok.".into(),
+            images: Vec::new(),
+        })
+        .unwrap()
+        .remove(0);
+    // Pi 1.5's refusal as recorded in the harness-wire `auth-fail` capture.
+    let refusal = serde_json::to_vec(&json!({
+        "type": "response",
+        "id": prompt.command_id,
+        "command": "prompt",
+        "success": false,
+        "error": "No API key found for the selected model.\n\nUse /login to log into a provider via OAuth or API key. See:\n  C:\\fixture-workspace\\home\\AppData\\Roaming\\npm\\node_modules\\@earendil-works\\pi-coding-agent\\docs\\providers.md\n  /home/someone/.pi/agent/models.md",
+    }))
+    .unwrap();
+    let output = translator.ingest(&refusal).unwrap();
+    let [
+        AdapterOutput::Error {
+            message: Some(shown),
+            ..
+        },
+        ..,
+    ] = output.as_slice()
+    else {
+        panic!("{output:?}");
+    };
+    assert!(
+        shown.starts_with(
+            "No API key found for the selected model.\n\nUse /login to log into a provider"
+        ),
+        "{shown}"
+    );
+    for hidden in ["fixture-workspace", "providers.md", "someone", "/home"] {
+        assert!(!shown.contains(hidden), "{hidden} in {shown}");
+    }
+}
+
+#[test]
 fn new_session_is_serialized_behind_pending_or_active_work() {
     let mut translator = admitted_translator(12);
     translator.begin(Operation::GetState).unwrap();
