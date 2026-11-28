@@ -1,43 +1,7 @@
 use serde_json::{Value, json};
 
 use super::decode::{FRAME_BYTES, ITEM_BYTES, MODEL_BYTES, MODEL_NAME_BYTES};
-use super::{
-    AdapterError, AdapterOutput, ArtifactCandidate, ArtifactIdentity, CuratedPiBinding,
-    HistoryRole, Operation, PI_LICENSE, PI_NODE_MINIMUM, PI_PACKAGE, PI_RPC_ARGS, PI_SOURCE_COMMIT,
-    PI_VERSION, PiBindingError, PiPlatform, PiTranslator, TerminalOutcome, ToolOutcome,
-};
-
-fn identity(path: &str, byte: char) -> ArtifactIdentity {
-    ArtifactIdentity {
-        relative_path: path.into(),
-        sha256: byte.to_string().repeat(64),
-        bytes: 42,
-    }
-}
-
-fn research_candidate() -> (CuratedPiBinding, ArtifactCandidate) {
-    let entrypoint = identity("pi/dist/cli.js", 'a');
-    let runtime = identity("node/node.exe", 'b');
-    (
-        CuratedPiBinding {
-            platform: PiPlatform::WindowsX64,
-            entrypoint: entrypoint.clone(),
-            runtime: runtime.clone(),
-            node_version: "22.19.0".into(),
-        },
-        ArtifactCandidate {
-            platform: PiPlatform::WindowsX64,
-            package_name: PI_PACKAGE.into(),
-            package_version: PI_VERSION.into(),
-            source_commit: PI_SOURCE_COMMIT.into(),
-            license: PI_LICENSE.into(),
-            node_version: "22.19.0".into(),
-            entrypoint,
-            runtime,
-            fixed_args: PI_RPC_ARGS.map(str::to_owned).to_vec(),
-        },
-    )
-}
+use super::{AdapterError, AdapterOutput, Operation, PiTranslator, TerminalOutcome, ToolOutcome};
 
 fn response(id: &str, command: &str, data: Value) -> Vec<u8> {
     serde_json::to_vec(&json!({
@@ -82,56 +46,6 @@ fn accept_prompt(translator: &mut PiTranslator, turn: &str) -> String {
 
 fn admitted_translator(epoch: u64) -> PiTranslator {
     PiTranslator::fixture_admitted(epoch)
-}
-
-#[test]
-fn exact_manifest_admission_is_fail_closed_and_capability_honest() {
-    assert_eq!(PI_NODE_MINIMUM, "22.19.0");
-    let _supported_platforms = [
-        PiPlatform::WindowsX64,
-        PiPlatform::LinuxX64,
-        PiPlatform::LinuxArm64,
-        PiPlatform::MacOsX64,
-        PiPlatform::MacOsArm64,
-    ];
-    let (curated, mut candidate) = research_candidate();
-    let binding = curated.validate_candidate(&candidate).unwrap();
-    let capabilities = binding.capabilities();
-    assert!(!capabilities.prompt() && !capabilities.abort() && capabilities.entries());
-    assert!(capabilities.initialize());
-    assert!(capabilities.model_discovery());
-    assert!(capabilities.new_session());
-    assert!(capabilities.state());
-    assert!(capabilities.messages());
-    assert!(!capabilities.resume());
-    assert!(!capabilities.load());
-    assert!(!capabilities.close());
-    assert!(!capabilities.multi_root());
-    assert!(!capabilities.fork_or_clone());
-    assert!(!capabilities.write_tools());
-
-    candidate.entrypoint.sha256 = "A".repeat(64);
-    assert!(matches!(
-        curated.validate_candidate(&candidate),
-        Err(PiBindingError::IdentityMismatch("entrypoint identity"))
-            | Err(PiBindingError::InvalidCuratedMetadata("sha256"))
-    ));
-    assert_eq!(
-        binding.require_launch_admission(),
-        Err(PiBindingError::ArtifactGraphNotAdmitted)
-    );
-}
-
-#[test]
-fn canonical_relative_artifact_paths_reject_aliases_and_absolute_paths() {
-    for path in ["../pi/cli.js", "pi/./cli.js", "C:/pi/cli.js", "/pi/cli.js"] {
-        let (mut curated, candidate) = research_candidate();
-        curated.entrypoint.relative_path = path.into();
-        assert!(matches!(
-            curated.validate_candidate(&candidate),
-            Err(PiBindingError::InvalidCuratedMetadata(_))
-        ));
-    }
 }
 
 #[test]
@@ -596,34 +510,7 @@ fn pending_commands_are_bounded_at_exact_and_plus_one() {
 }
 
 #[test]
-fn entry_queries_are_correlated_and_protocol_terminal_variants_remain_explicit() {
-    let mut translator = PiTranslator::unavailable(26);
-    let command = translator
-        .begin(Operation::GetEntries {
-            since: Some("cursor-1".into()),
-        })
-        .unwrap()
-        .remove(0);
-    let output = translator
-        .ingest(&response(
-            &command.command_id,
-            "get_entries",
-            json!({"entries":[{"id":"entry-1","type":"message"}]}),
-        ))
-        .unwrap();
-    assert!(matches!(
-        output.as_slice(),
-        [AdapterOutput::Entries(entries)] if entries.len() == 1
-    ));
-    let _normalized_terminal_states = [ToolOutcome::Declined, ToolOutcome::Cancelled];
-    assert!(matches!(
-        AdapterError::PermissionViolation,
-        AdapterError::PermissionViolation
-    ));
-}
-
-#[test]
-fn model_and_history_pages_reject_plus_one_and_show_paths_as_replies_do() {
+fn model_pages_reject_plus_one() {
     let mut translator = PiTranslator::unavailable(4);
     let models_command = translator.begin(Operation::Initialize).unwrap().remove(1);
     let models = (0..129)
@@ -637,38 +524,10 @@ fn model_and_history_pages_reject_plus_one_and_show_paths_as_replies_do() {
         )),
         Err(AdapterError::Limit("model count"))
     );
-
-    let mut translator = PiTranslator::unavailable(5);
-    let command = translator.begin(Operation::GetMessages).unwrap().remove(0);
-    let output = translator
-        .ingest(&response(
-            &command.command_id,
-            "get_messages",
-            json!({"messages":[{"role":"assistant","content":"See C:\\Users\\real\\secret.txt and /home/real/.env"}]})
-        ))
-        .unwrap();
-    let AdapterOutput::Messages(messages) = &output[0] else {
-        panic!("expected messages");
-    };
-    assert_eq!(messages[0].role, HistoryRole::Assistant);
-    assert!(messages[0].text.contains(r"C:\Users\real\secret.txt"));
-    assert!(messages[0].text.contains("/home/real/.env"));
-
-    let mut translator = PiTranslator::unavailable(10);
-    let command = translator.begin(Operation::GetMessages).unwrap().remove(0);
-    let output = translator
-        .ingest(&response(
-            &command.command_id,
-            "get_messages",
-            json!({"messages":[{"role":"assistant","content":"Authorization: Bearer top-secret sk-canary"}]})
-        ))
-        .unwrap();
-    assert!(!format!("{output:?}").contains("top-secret"));
-    assert!(!format!("{output:?}").contains("sk-canary"));
 }
 
 #[test]
-fn model_and_message_byte_budgets_accept_exact_and_reject_plus_one() {
+fn model_byte_budgets_accept_exact_and_reject_plus_one() {
     assert_eq!(MODEL_BYTES, 262_144);
     assert_eq!(ITEM_BYTES, 262_144);
     assert_eq!(MODEL_NAME_BYTES, 8_192);
@@ -707,37 +566,10 @@ fn model_and_message_byte_budgets_accept_exact_and_reject_plus_one() {
         )),
         Err(AdapterError::Limit("model bytes"))
     );
-
-    for (epoch, text_bytes, expected) in [
-        (24, ITEM_BYTES, None),
-        (
-            25,
-            ITEM_BYTES + 1,
-            Some(AdapterError::Limit("message bytes")),
-        ),
-    ] {
-        let mut translator = PiTranslator::unavailable(epoch);
-        let command = translator.begin(Operation::GetMessages).unwrap().remove(0);
-        let result = translator.ingest(&response(
-            &command.command_id,
-            "get_messages",
-            json!({"messages":[{"role":"assistant","content":[
-                {"type":"text","text":"x".repeat(text_bytes / 2)},
-                {"type":"text","text":"x".repeat(text_bytes - text_bytes / 2)}
-            ]}]}),
-        ));
-        match expected {
-            None => assert!(matches!(
-                result.unwrap().as_slice(),
-                [AdapterOutput::Messages(_)]
-            )),
-            Some(error) => assert_eq!(result, Err(error)),
-        }
-    }
 }
 
 #[test]
-fn frame_and_history_boundaries_accept_exact_and_reject_plus_one() {
+fn frame_boundaries_accept_exact_and_reject_plus_one() {
     let prefix = br#"{"type":"future_event","padding":""#;
     let suffix = br#""}"#;
     let mut exact = Vec::with_capacity(FRAME_BYTES);
@@ -753,34 +585,6 @@ fn frame_and_history_boundaries_accept_exact_and_reject_plus_one() {
     assert_eq!(
         translator.ingest(&exact),
         Err(AdapterError::Limit("frame bytes"))
-    );
-
-    let mut translator = PiTranslator::unavailable(15);
-    let command = translator.begin(Operation::GetMessages).unwrap().remove(0);
-    let messages = (0..256)
-        .map(|_| json!({"role":"assistant","content":"x"}))
-        .collect::<Vec<_>>();
-    let output = translator
-        .ingest(&response(
-            &command.command_id,
-            "get_messages",
-            json!({"messages":messages}),
-        ))
-        .unwrap();
-    assert!(matches!(output.as_slice(), [AdapterOutput::Messages(values)] if values.len() == 256));
-
-    let mut translator = PiTranslator::unavailable(16);
-    let command = translator.begin(Operation::GetMessages).unwrap().remove(0);
-    let messages = (0..257)
-        .map(|_| json!({"role":"assistant","content":"x"}))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        translator.ingest(&response(
-            &command.command_id,
-            "get_messages",
-            json!({"messages":messages})
-        )),
-        Err(AdapterError::Limit("message count"))
     );
 }
 
@@ -800,17 +604,6 @@ fn malformed_unknown_foreign_and_unsupported_inputs_are_deterministic() {
         translator.ingest(br#"{"type":"future_event","payload":{"secret":"sk-private"}}"#),
         Ok(vec![AdapterOutput::LateIgnored])
     );
-    for operation in [
-        Operation::Load,
-        Operation::Close,
-        Operation::MultiRoot,
-        Operation::ForkOrClone,
-    ] {
-        assert!(matches!(
-            translator.begin(operation),
-            Err(AdapterError::UnsupportedOperation(_))
-        ));
-    }
     assert!(matches!(
         translator.begin(Operation::Prompt {
             turn_key: "turn".into(),

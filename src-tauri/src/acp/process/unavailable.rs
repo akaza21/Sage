@@ -1,8 +1,9 @@
 use super::TreeCapacityLease;
 use super::platform::LaunchFailure;
 use super::supervisor::{LaunchFailureTracker, LaunchSpec, TreeExit, ZeroProcessToken};
+#[cfg(any(debug_assertions, feature = "diagnostics"))]
+use crate::acp::process::ProcessIdentityReceipt;
 use crate::acp::{
-    process::ProcessIdentityReceipt,
     redaction::{SafeDiagnostic, SafeStderrDiagnostic},
     transport::{Frame, FrameError, FrameWriteOutcome, OutboundFrame},
 };
@@ -72,6 +73,7 @@ impl StdoutEndpoint {
 }
 
 impl TreeControl {
+    #[cfg(any(debug_assertions, feature = "diagnostics"))]
     pub(crate) fn process_identity_receipt(&self) -> Result<ProcessIdentityReceipt, LaunchError> {
         Err(LaunchError::PlatformUnavailable)
     }

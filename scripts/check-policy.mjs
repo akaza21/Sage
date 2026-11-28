@@ -68,10 +68,6 @@ const reviewedSpawnModules = new Map([
     "Feature-gated redaction observer",
   ],
   [
-    "src-tauri/src/browser/devtools/cdp_lane/chromium.rs",
-    "Feature-gated Chromium measurement lane",
-  ],
-  [
     "crates/sage-test-support/src/test_executable.rs",
     "Test-only executable fixture writer",
   ],

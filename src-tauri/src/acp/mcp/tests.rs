@@ -108,7 +108,7 @@ fn stdio_wire_is_exact_and_env_debug_is_redacted() {
             .is_none()
     );
     assert_eq!(
-        admission.wire(McpCapabilities::default()),
+        admission.wire(),
         vec![json!({
             "name":"files","command":"C:\\tools\\mcp.exe",
             "args":["--root","C:\\repo"],
@@ -118,36 +118,7 @@ fn stdio_wire_is_exact_and_env_debug_is_redacted() {
 }
 
 #[test]
-fn transport_capabilities_filter_http_and_sse() {
-    let admission = McpAdmission::for_test(vec![
-        McpServerDescriptor::stdio_for_test("stdio", "/usr/bin/mcp", &[], vec![]),
-        McpServerDescriptor::http_for_test("http", "https://example.com/mcp"),
-        McpServerDescriptor::sse_for_test("sse", "https://example.com/events"),
-    ])
-    .unwrap();
-    assert_eq!(admission.wire(McpCapabilities::default()).len(), 1);
-    assert_eq!(
-        admission
-            .wire(McpCapabilities {
-                http: true,
-                sse: false
-            })
-            .len(),
-        2
-    );
-    assert_eq!(
-        admission
-            .wire(McpCapabilities {
-                http: true,
-                sse: true
-            })
-            .len(),
-        3
-    );
-}
-
-#[test]
-fn descriptor_bounds_and_invalid_credentials_are_rejected() {
+fn descriptor_bounds_and_relative_commands_are_rejected() {
     assert!(
         McpAdmission::for_test(vec![McpServerDescriptor::stdio_for_test(
             "x",
@@ -163,13 +134,6 @@ fn descriptor_bounds_and_invalid_credentials_are_rejected() {
             "relative-mcp",
             &[],
             vec![]
-        )]),
-        Err(McpDescriptorError::Invalid)
-    ));
-    assert!(matches!(
-        McpAdmission::for_test(vec![McpServerDescriptor::http_for_test(
-            "name",
-            "https://user:pass@example.com/mcp"
         )]),
         Err(McpDescriptorError::Invalid)
     ));
@@ -194,7 +158,7 @@ fn descriptor_bounds_and_invalid_credentials_are_rejected() {
 }
 
 #[test]
-fn standard_acp_session_wire_keeps_empty_array_and_gates_remote_transports() {
+fn standard_acp_session_wire_keeps_empty_array_and_lists_admitted_servers() {
     let profile = crate::acp::bindings::standard_acp::profile_for("opencode").unwrap();
     let initialize = json!({
         "jsonrpc":"2.0","id":1,"result":{
@@ -208,18 +172,18 @@ fn standard_acp_session_wire_keeps_empty_array_and_gates_remote_transports() {
     let wire = serde_json::to_string(&empty.new_session("C:/repo").unwrap()).unwrap();
     assert!(wire.contains("\"mcpServers\":[]"), "{wire}");
 
-    let admission = McpAdmission::for_test(vec![
-        McpServerDescriptor::stdio_for_test("files", "C:/tools/mcp.exe", &[], vec![]),
-        McpServerDescriptor::http_for_test("http", "https://example.com/mcp"),
-        McpServerDescriptor::sse_for_test("sse", "https://example.com/sse"),
-    ])
+    let admission = McpAdmission::for_test(vec![McpServerDescriptor::stdio_for_test(
+        "files",
+        "C:/tools/mcp.exe",
+        &[],
+        vec![],
+    )])
     .unwrap();
     let mut injected =
         crate::acp::bindings::standard_acp::StandardAcpHandshake::with_mcp(profile, admission);
     injected.initialize().unwrap();
     injected.accept_initialize(&initialize).unwrap();
     let wire = injected.new_session("C:/repo").unwrap();
-    assert_eq!(wire["params"]["mcpServers"].as_array().unwrap().len(), 2);
+    assert_eq!(wire["params"]["mcpServers"].as_array().unwrap().len(), 1);
     assert_eq!(wire["params"]["mcpServers"][0]["name"], "files");
-    assert_eq!(wire["params"]["mcpServers"][1]["type"], "http");
 }

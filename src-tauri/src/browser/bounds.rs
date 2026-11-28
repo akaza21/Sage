@@ -10,7 +10,10 @@ enum PlacementGrid {
     /// frames take fractional points.
     DevicePixel,
     /// One logical pixel: GTK 3 allocations are whole logical pixels.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(
+        not(any(target_os = "linux", test)),
+        expect(dead_code, reason = "only the Linux build uses it")
+    )]
     LogicalPixel,
 }
 

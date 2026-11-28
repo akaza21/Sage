@@ -16,8 +16,6 @@ mod agent;
 pub(super) mod cleanup;
 mod opener;
 mod settle;
-#[cfg(all(windows, feature = "native-lane"))]
-pub(super) use opener::ABANDONED;
 #[cfg(windows)]
 pub(super) use opener::navigation_admitted;
 pub(super) use opener::{INITIAL_BLANK, emit_popup_intent, enqueue_intent, opener_has_room};
@@ -42,7 +40,10 @@ enum PopupBegin {
 enum PopupState {
     Pending,
     Opening,
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(
+        not(any(windows, test)),
+        expect(dead_code, reason = "only the Windows build uses it")
+    )]
     NativeOpening,
     Opened(String),
     Quarantined(Option<String>),

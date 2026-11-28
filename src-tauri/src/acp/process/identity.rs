@@ -1,5 +1,10 @@
 /// Immutable identity observed through the retained root-process handle after
 /// the executable image has passed supervisor verification.
+#[cfg(any(
+    debug_assertions,
+    feature = "diagnostics",
+    all(windows, feature = "acp-fixture")
+))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ProcessIdentityReceipt {
     runtime_epoch: u64,
@@ -10,6 +15,11 @@ pub(crate) struct ProcessIdentityReceipt {
     canonical_image_path: std::path::PathBuf,
 }
 
+#[cfg(any(
+    debug_assertions,
+    feature = "diagnostics",
+    all(windows, feature = "acp-fixture")
+))]
 impl ProcessIdentityReceipt {
     pub(super) fn new(
         runtime_epoch: u64,
@@ -77,8 +87,8 @@ impl ProcessIdentityReceipt {
 /// stays attached to the retained process authority, so a collector cannot
 /// accidentally combine a start anchor from one epoch with another process.
 #[cfg_attr(
-    not(all(windows, feature = "acp-fixture")),
-    allow(
+    not(any(windows, test)),
+    expect(
         dead_code,
         reason = "only the Windows fixture characterization reads spawn timing"
     )
@@ -90,14 +100,11 @@ pub(crate) struct SpawnTimingReceipt {
     process_ready_tick: u64,
 }
 
-#[cfg_attr(
-    not(all(windows, feature = "acp-fixture")),
-    allow(
-        dead_code,
-        reason = "only the Windows fixture characterization reads spawn timing"
-    )
-)]
 impl SpawnTimingReceipt {
+    #[cfg_attr(
+        not(any(windows, test)),
+        expect(dead_code, reason = "only the Windows supervisor measures a launch")
+    )]
     pub(super) fn new(
         frequency_hz: u64,
         spawn_started_tick: u64,
@@ -113,14 +120,17 @@ impl SpawnTimingReceipt {
         })
     }
 
+    #[cfg(all(windows, any(test, feature = "acp-fixture")))]
     pub(crate) fn frequency_hz(&self) -> u64 {
         self.frequency_hz
     }
 
+    #[cfg(all(windows, any(test, feature = "acp-fixture")))]
     pub(crate) fn spawn_started_tick(&self) -> u64 {
         self.spawn_started_tick
     }
 
+    #[cfg(all(windows, any(test, feature = "acp-fixture")))]
     pub(crate) fn process_ready_tick(&self) -> u64 {
         self.process_ready_tick
     }
@@ -136,7 +146,7 @@ impl SpawnTimingReceipt {
         .unwrap_or(u64::MAX)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows, feature = "acp-fixture"))]
     pub(crate) fn test_only(
         frequency_hz: u64,
         spawn_started_tick: u64,

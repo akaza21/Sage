@@ -161,9 +161,11 @@ cargo test --workspace
 npm run gate:fast
 ```
 
-`--all-features` does not build: `cdp-lane` is unix-only and `native-lane` is
-Windows-only. The gate passes Clippy every feature that builds on your
-platform (`scripts/cargo-features.mjs`).
+`--all-features` does not build: `browser-bridge` cannot join `custom-protocol`.
+The gate passes Clippy the feature sets in `scripts/cargo-features.mjs`.
+
+`npm run test:e2e` runs the tests that drive installed, signed-in harnesses; run
+it in the batch real-use check.
 
 ## How changes ship
 

@@ -307,14 +307,6 @@ impl DevtoolsCapability<NativePort> {
         Ok(())
     }
 
-    #[cfg(feature = "native-lane")]
-    pub(crate) fn for_tab(
-        state: &BrowserState,
-        scope: BrowserScope,
-    ) -> Result<Self, BrowserFailure> {
-        Self::for_tab_with_diagnostics(state, scope, true)
-    }
-
     fn for_tab_with_diagnostics(
         state: &BrowserState,
         scope: BrowserScope,

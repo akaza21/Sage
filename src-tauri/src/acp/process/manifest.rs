@@ -33,7 +33,7 @@ impl ManifestExpectation {
 
     #[cfg_attr(
         not(windows),
-        allow(
+        expect(
             dead_code,
             reason = "only the Windows supervisor pins launch manifests"
         )
@@ -70,8 +70,8 @@ impl ManifestExpectation {
     }
 
     #[cfg_attr(
-        not(windows),
-        allow(
+        not(any(windows, test)),
+        expect(
             dead_code,
             reason = "only the Windows supervisor pins launch manifests"
         )
@@ -99,17 +99,29 @@ impl ManifestExpectation {
 }
 
 #[cfg_attr(
-    not(windows),
-    allow(
+    not(any(windows, test)),
+    expect(
         dead_code,
         reason = "only the Windows supervisor pins launch manifests"
     )
 )]
 #[must_use = "dropping the manifest guard reopens the substitution window"]
 pub(crate) struct ManifestGuard {
-    #[allow(dead_code, reason = "held open to deny writers until the guard drops")]
+    #[cfg_attr(
+        all(windows, not(test)),
+        expect(
+            dead_code,
+            reason = "held open so writers stay denied until the guard drops"
+        )
+    )]
     file: File,
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(
+        all(not(windows), test),
+        expect(
+            dead_code,
+            reason = "only the Windows supervisor reads the pinned bytes"
+        )
+    )]
     bytes: Vec<u8>,
 }
 
@@ -131,9 +143,12 @@ fn open_denying_writers(path: &Path) -> Result<File, LaunchError> {
 }
 
 #[cfg(not(windows))]
-#[allow(
-    dead_code,
-    reason = "only the Windows supervisor pins launch manifests"
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "only the Windows supervisor pins launch manifests"
+    )
 )]
 fn open_denying_writers(path: &Path) -> Result<File, LaunchError> {
     File::open(path).map_err(|_| LaunchError::Io)

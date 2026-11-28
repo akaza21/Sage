@@ -11,10 +11,6 @@ pub(crate) fn harness_exited(exit: Option<TreeExit>) -> Option<String> {
         }
         TreeExit::Cancelled => "harness process was terminated by Sage".to_owned(),
         TreeExit::Deadline => "harness process exceeded its shutdown deadline".to_owned(),
-        TreeExit::IdentityMismatch => {
-            "harness process identity did not match this session".to_owned()
-        }
-        TreeExit::ContainmentFailure => "harness process containment failed".to_owned(),
         TreeExit::ProtocolFailure => "harness process stream failed before a clean exit".to_owned(),
         TreeExit::ParentShutdown => {
             "harness process was stopped by Sage before this turn finished".to_owned()
@@ -121,10 +117,7 @@ fn exit_reason(exit: TreeExit) -> TurnTerminalReason {
         TreeExit::Exited { .. } => TurnTerminalReason::HarnessExited,
         TreeExit::ProtocolFailure => TurnTerminalReason::ProtocolError,
         TreeExit::Deadline => TurnTerminalReason::Timeout,
-        TreeExit::Cancelled
-        | TreeExit::ParentShutdown
-        | TreeExit::IdentityMismatch
-        | TreeExit::ContainmentFailure => TurnTerminalReason::Other,
+        TreeExit::Cancelled | TreeExit::ParentShutdown => TurnTerminalReason::Other,
     }
 }
 

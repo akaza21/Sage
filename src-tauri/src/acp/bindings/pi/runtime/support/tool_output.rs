@@ -96,8 +96,6 @@ impl PiRuntime {
         let (lifecycle, state) = match outcome {
             ToolOutcome::Completed => (ItemLifecycle::Completed, ToolState::Completed),
             ToolOutcome::Failed => (ItemLifecycle::Failed, ToolState::Failed),
-            ToolOutcome::Declined => (ItemLifecycle::Cancelled, ToolState::Declined),
-            ToolOutcome::Cancelled => (ItemLifecycle::Cancelled, ToolState::Cancelled),
         };
         self.item(id, lifecycle, Some(state), payload)
     }

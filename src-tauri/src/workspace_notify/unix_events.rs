@@ -9,8 +9,8 @@ use super::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
-    not(target_os = "linux"),
-    allow(dead_code, reason = "only inotify reports creates and renames")
+    not(any(target_os = "linux", test)),
+    expect(dead_code, reason = "only inotify reports creates and renames")
 )]
 pub(crate) enum UnixWatchKind {
     Created,

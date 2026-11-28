@@ -81,10 +81,6 @@ trait TerminalProcess: Send {
 
 enum TerminalSpawnFailure {
     Clean(TerminalError),
-    #[cfg_attr(
-        not(any(windows, target_os = "linux", target_os = "macos")),
-        allow(dead_code, reason = "only the PTY backends retain a failed spawn")
-    )]
     Retained(Box<dyn TerminalProcess>),
 }
 

@@ -12,7 +12,6 @@ const MAX_ARG: usize = 4_096;
 const MAX_ENV: usize = 32;
 const MAX_ENV_NAME: usize = 128;
 const MAX_ENV_VALUE: usize = 4_096;
-const MAX_URL: usize = 2_048;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct McpEnv {
@@ -38,26 +37,10 @@ pub(crate) enum McpServerDescriptor {
         env: Vec<McpEnv>,
     },
     #[cfg_attr(
-        not(windows),
-        allow(dead_code, reason = "the in-app browser runtime is WebView2-only")
+        not(any(windows, test)),
+        expect(dead_code, reason = "the in-app browser runtime is WebView2-only")
     )]
     BrowserStdio(BrowserStdio),
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "non-empty MCP admission awaits coordinated durable registry migration"
-        )
-    )]
-    Http { name: String, url: String },
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "non-empty MCP admission awaits coordinated durable registry migration"
-        )
-    )]
-    Sse { name: String, url: String },
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -72,8 +55,6 @@ impl fmt::Debug for McpServerDescriptor {
         let (transport, name) = match self {
             Self::Stdio { name, .. } => ("stdio", name.as_str()),
             Self::BrowserStdio(..) => ("stdio", "sage-browser"),
-            Self::Http { name, .. } => ("http", name.as_str()),
-            Self::Sse { name, .. } => ("sse", name.as_str()),
         };
         f.debug_struct("McpServerDescriptor")
             .field("transport", &transport)
@@ -114,25 +95,9 @@ impl McpServerDescriptor {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn http_for_test(name: &str, url: &str) -> Self {
-        Self::Http {
-            name: name.into(),
-            url: url.into(),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn sse_for_test(name: &str, url: &str) -> Self {
-        Self::Sse {
-            name: name.into(),
-            url: url.into(),
-        }
-    }
-
     fn name(&self) -> &str {
         match self {
-            Self::Stdio { name, .. } | Self::Http { name, .. } | Self::Sse { name, .. } => name,
+            Self::Stdio { name, .. } => name,
             Self::BrowserStdio(..) => "sage-browser",
         }
     }
@@ -168,19 +133,6 @@ impl McpServerDescriptor {
                 }
                 .validate()?;
             }
-            Self::Http { url, .. } | Self::Sse { url, .. } => {
-                if !valid_text(url, MAX_URL) {
-                    return Err(McpDescriptorError::Invalid);
-                }
-                let parsed = url::Url::parse(url).map_err(|_| McpDescriptorError::Invalid)?;
-                if !matches!(parsed.scheme(), "http" | "https")
-                    || !parsed.username().is_empty()
-                    || parsed.password().is_some()
-                    || parsed.fragment().is_some()
-                {
-                    return Err(McpDescriptorError::Invalid);
-                }
-            }
         }
         Ok(())
     }
@@ -204,8 +156,6 @@ impl McpServerDescriptor {
                 "args": browser.args,
                 "env": browser.env.iter().map(|item| json!({"name":item.name,"value":item.value})).collect::<Vec<_>>(),
             }),
-            Self::Http { name, url } => json!({"type":"http","name":name,"url":url,"headers":[]}),
-            Self::Sse { name, url } => json!({"type":"sse","name":name,"url":url,"headers":[]}),
         }
     }
 }
@@ -244,22 +194,6 @@ impl fmt::Debug for McpAdmission {
         f.debug_struct("McpAdmission")
             .field("server_count", &self.servers.len())
             .finish()
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct McpCapabilities {
-    pub(crate) http: bool,
-    pub(crate) sse: bool,
-}
-
-impl McpCapabilities {
-    pub(crate) fn from_initialize(response: &Value) -> Self {
-        let value = &response["result"]["agentCapabilities"]["mcpCapabilities"];
-        Self {
-            http: value["http"].as_bool() == Some(true),
-            sse: value["sse"].as_bool() == Some(true),
-        }
     }
 }
 
@@ -324,7 +258,6 @@ impl McpAdmission {
                     &browser.env,
                     true,
                 ),
-                _ => return Err(McpDescriptorError::Invalid),
             };
             if name == "sage-browser" && !browser {
                 return Err(McpDescriptorError::Invalid);
@@ -357,7 +290,6 @@ impl McpAdmission {
             let env = match server {
                 McpServerDescriptor::Stdio { env, .. } => env,
                 McpServerDescriptor::BrowserStdio(browser) => &browser.env,
-                _ => return Err(McpDescriptorError::Invalid),
             };
             for item in env {
                 if result
@@ -373,8 +305,8 @@ impl McpAdmission {
     }
 
     #[cfg_attr(
-        not(windows),
-        allow(dead_code, reason = "the in-app browser runtime is WebView2-only")
+        not(any(windows, test)),
+        expect(dead_code, reason = "the in-app browser runtime is WebView2-only")
     )]
     pub(crate) fn browser_stdio(
         command: String,
@@ -413,17 +345,8 @@ impl McpAdmission {
         Self::from_trusted_descriptors(servers)
     }
 
-    pub(crate) fn wire(&self, capabilities: McpCapabilities) -> Vec<Value> {
-        self.servers
-            .iter()
-            .filter(|server| match server {
-                McpServerDescriptor::Stdio { .. } => true,
-                McpServerDescriptor::BrowserStdio(..) => true,
-                McpServerDescriptor::Http { .. } => capabilities.http,
-                McpServerDescriptor::Sse { .. } => capabilities.sse,
-            })
-            .map(McpServerDescriptor::wire)
-            .collect()
+    pub(crate) fn wire(&self) -> Vec<Value> {
+        self.servers.iter().map(McpServerDescriptor::wire).collect()
     }
 }
 

@@ -458,44 +458,6 @@ fn unknown_response_server_request_rpc_error_and_wrong_id_fail_closed() {
     }
 }
 
-#[cfg(windows)]
-#[test]
-#[ignore = "requires an installed, signed-in Codex CLI"]
-fn exact_pinned_binary_discovery_hook_proves_bounded_zero_process_cleanup() {
-    use crate::{
-        acp::bindings::codex::{
-            CodexBindingRegistration, CodexDiscoveryDeadline, CodexProjectRootAuthority,
-            discover_admitted,
-        },
-        project_registry::ProjectRootAuthority,
-    };
-    use sage_acp_protocol::contract::{ProjectGeneration, RuntimeEpoch, SageProjectId, SageRootId};
-
-    let registration = CodexBindingRegistration::admitted_for_test();
-    let binding = registration.refresh().expect("exact pinned test admission");
-    let root = std::env::current_dir().expect("test checkout");
-    let authority = CodexProjectRootAuthority::for_test(
-        ProjectRootAuthority::for_test(
-            SageProjectId::parse("project-exact-discovery").unwrap(),
-            ProjectGeneration::ZERO,
-            SageRootId::parse("root-exact-discovery").unwrap(),
-            &root,
-        )
-        .unwrap(),
-    );
-    let discovery = discover_admitted(
-        binding,
-        authority,
-        RuntimeEpoch::new(9_001).unwrap(),
-        CodexDiscoveryDeadline::new().unwrap(),
-        |_| Ok(()),
-    )
-    .expect("exact binary discovery and zero-process teardown");
-
-    assert!(!discovery.content.models.is_empty());
-    discovery.revalidate().expect("authority remains current");
-}
-
 #[cfg(feature = "acp-fixture")]
 #[test]
 fn a_replay_case_offers_every_model_its_session_lists() {

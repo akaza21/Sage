@@ -78,8 +78,6 @@ impl PiTranslator {
             | PendingKind::Resume
             | PendingKind::Steer
             | PendingKind::ClearQueue
-            | PendingKind::Messages
-            | PendingKind::Entries
             | PendingKind::Native(_) => {}
         }
         Ok(())

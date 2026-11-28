@@ -4,8 +4,10 @@ use std::{
     time::Duration,
 };
 
+#[cfg(any(debug_assertions, feature = "diagnostics"))]
+use crate::acp::process::ProcessIdentityReceipt;
 use crate::acp::{
-    process::{ProcessIdentityReceipt, TreeCapacityLease},
+    process::TreeCapacityLease,
     redaction::{SafeDiagnostic, SafeStderrDiagnostic, StderrRing},
 };
 use sage_process::error::LaunchError;
@@ -27,7 +29,15 @@ pub(super) struct TreeAuthority {
     pub(super) converged: Mutex<bool>,
     pub(super) runtime_epoch: u64,
     pub(super) terminate_deadline: Duration,
+    #[cfg_attr(
+        not(any(debug_assertions, feature = "diagnostics")),
+        expect(dead_code, reason = "only diagnostics report the process identity")
+    )]
     pub(super) artifact: ArtifactIdentity,
+    #[cfg_attr(
+        not(any(debug_assertions, feature = "diagnostics")),
+        expect(dead_code, reason = "only diagnostics report the process identity")
+    )]
     pub(super) spawned_millis: u64,
 }
 
@@ -44,6 +54,7 @@ impl TreeControl {
         );
     }
 
+    #[cfg(any(debug_assertions, feature = "diagnostics"))]
     pub(crate) fn process_identity_receipt(&self) -> Result<ProcessIdentityReceipt, LaunchError> {
         Ok(ProcessIdentityReceipt::new(
             self.0.runtime_epoch,

@@ -16,10 +16,12 @@ use serde_json::{Map, Value};
 use self::fingerprint::response_fingerprint;
 use self::initialization::InitializationIntent;
 use self::lifecycle::{TurnLifecycle, TurnPhase};
-use self::payload::{parse_entries, parse_messages, parse_models, parse_state};
+use self::payload::{parse_models, parse_state};
 use self::pending::{CompletedResponse, PendingKind, PendingRequest};
+#[cfg(test)]
+use super::decode::decode_record;
 use super::{
-    decode::{EXTERNAL_ID_BYTES, Record, Response, decode_record, validate_opaque_text},
+    decode::{EXTERNAL_ID_BYTES, Record, Response, validate_opaque_text},
     manifest::LaunchAdmission,
     protocol::{
         AdapterError, AdapterOutput, NativeRequest, Operation, Outbound, TerminalOutcome,
@@ -250,19 +252,6 @@ impl PiTranslator {
                 Ok(outbound)
             }
             Operation::GetState => self.one(PendingKind::State, Map::new()),
-            Operation::GetMessages => self.one(PendingKind::Messages, Map::new()),
-            Operation::GetEntries { since } => {
-                let mut fields = Map::new();
-                if let Some(since) = since {
-                    validate_id("entry cursor", &since)?;
-                    fields.insert("since".into(), Value::String(since));
-                }
-                self.one(PendingKind::Entries, fields)
-            }
-            Operation::Load => Err(AdapterError::UnsupportedOperation("load")),
-            Operation::Close => Err(AdapterError::UnsupportedOperation("close")),
-            Operation::MultiRoot => Err(AdapterError::UnsupportedOperation("multi-root")),
-            Operation::ForkOrClone => Err(AdapterError::UnsupportedOperation("fork or clone")),
             Operation::Native(request) => {
                 if let NativeRequest::SessionName { name } = &request {
                     validate_opaque_text(name, SESSION_NAME_BYTES)
@@ -276,6 +265,7 @@ impl PiTranslator {
         }
     }
 
+    #[cfg(test)]
     pub fn ingest(&mut self, record: &[u8]) -> Result<Vec<AdapterOutput>, AdapterError> {
         self.ingest_record(decode_record(record)?)
     }
@@ -290,6 +280,7 @@ impl PiTranslator {
         }
     }
 
+    #[cfg(test)]
     pub fn pending_count(&self) -> usize {
         self.pending.len()
     }

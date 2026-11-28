@@ -18,11 +18,9 @@ pub(crate) enum CodexLaunchSetupError {
     RunnerStartSessionNew,
     RunnerStartSessionResume,
     RunnerStartSessionLoad,
-    RunnerStartPermission,
     RunnerStartActivationCommit,
     RunnerStartReadyHandoff,
     RunnerStartTimeout,
-    RunnerStartUnexpectedMethod,
     RunnerStartUnexpected,
 }
 
@@ -39,11 +37,9 @@ impl From<crate::acp::runtime::RunnerStartSubstep> for CodexLaunchSetupError {
             RunnerStartSubstep::SessionNew => Self::RunnerStartSessionNew,
             RunnerStartSubstep::SessionResume => Self::RunnerStartSessionResume,
             RunnerStartSubstep::SessionLoad => Self::RunnerStartSessionLoad,
-            RunnerStartSubstep::Permission => Self::RunnerStartPermission,
             RunnerStartSubstep::ActivationCommit => Self::RunnerStartActivationCommit,
             RunnerStartSubstep::ReadyHandoff => Self::RunnerStartReadyHandoff,
             RunnerStartSubstep::Timeout => Self::RunnerStartTimeout,
-            RunnerStartSubstep::UnexpectedMethod => Self::RunnerStartUnexpectedMethod,
             RunnerStartSubstep::Unexpected => Self::RunnerStartUnexpected,
         }
     }
@@ -75,11 +71,9 @@ impl CodexLaunchSetupError {
             Self::RunnerStartSessionNew => "starting a new harness session",
             Self::RunnerStartSessionResume => "resuming the harness session",
             Self::RunnerStartSessionLoad => "loading the harness session",
-            Self::RunnerStartPermission => "settling the harness's launch permission",
             Self::RunnerStartActivationCommit => "recording the started session",
             Self::RunnerStartReadyHandoff => "handing the ready session over",
             Self::RunnerStartTimeout => "waiting for the harness to start",
-            Self::RunnerStartUnexpectedMethod => "reading an unexpected harness request",
             Self::RunnerStartUnexpected => "starting the harness",
         }
     }

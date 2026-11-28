@@ -62,7 +62,10 @@ fn notices(events: &[SessionScopedEvent]) -> Vec<(Option<String>, String)> {
 }
 
 #[test]
-#[ignore = "requires the installed Pi package and Node.js"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the installed Pi package and Node.js"
+)]
 fn installed_pi_150_extension_status_widget_editor_text_and_title_are_bounded_chrome() {
     let _serial = sage_test_support::test_wait::serial_process_guard();
     let crate::harness_discovery::PiLaunchDiscovery::Present(launch) =

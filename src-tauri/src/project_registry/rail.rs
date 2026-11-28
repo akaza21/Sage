@@ -28,7 +28,7 @@ pub(crate) const MAX_RAIL_CHATS: usize = crate::workbench_restore::MAX_RESTORED_
 /// Every chat the rail can show, as rows of `project_id`, `tab_id` and `id`
 /// (the attached chat's id, or NULL). Ranking reads only tab and chat rows, so
 /// callers can look up Turns for these rows alone.
-pub(crate) fn rail_chat_set() -> String {
+fn rail_chat_set() -> String {
     let private_chats = crate::private_chat::visible_chat_set();
     format!(
         "(WITH private_chats AS {private_chats}
@@ -133,9 +133,6 @@ macro_rules! chat_latest_turn {
 
 /// NULL while the latest Turn runs or the chat has none.
 pub(crate) const CHAT_FINISHED_AT: &str = chat_latest_turn!("terminal_at");
-
-/// NULL when the chat has no Turn.
-pub(crate) const CHAT_LATEST_TURN_ID: &str = chat_latest_turn!("id");
 
 fn rail_chat_columns() -> String {
     format!(

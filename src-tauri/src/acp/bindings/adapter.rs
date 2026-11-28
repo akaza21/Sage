@@ -28,7 +28,10 @@ pub(crate) use model::{
 /// path or prompt text.
 pub(crate) enum AdapterCommand {
     Initialize,
-    #[allow(dead_code, reason = "only tests construct this variant so far")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only tests page the model catalog so far")
+    )]
     ModelPage {
         cursor: Option<PageCursor>,
     },
@@ -169,7 +172,13 @@ pub(crate) enum AdapterEvent {
         old_text: String,
         new_text: String,
     },
-    #[allow(dead_code, reason = "only tests construct this variant so far")]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "only the test fixture adapter emits activity items so far"
+        )
+    )]
     ActivityItem(Box<AdapterActivityItem>),
     Usage {
         turn_id: AdapterIdentity,

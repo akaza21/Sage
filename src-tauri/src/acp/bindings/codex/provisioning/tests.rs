@@ -240,31 +240,3 @@ fn source_path_bound_rejects_exact_plus_one_before_inspection() {
         ProvisioningError::SourcePath
     );
 }
-
-#[test]
-#[ignore = "requires exact SAGE_CODEX_OFFLINE_SOURCE_ROOT, explicit stage-only authorization, and absent canonical targets"]
-fn exact_production_source_prepares_and_revalidates_helper_handoff() {
-    let packet = crate::acp::bindings::codex::parse_packet_metadata(include_bytes!(
-        "../../../../../testdata/acp/codex/candidate-windows.json"
-    ))
-    .unwrap();
-    let requirements = crate::acp::bindings::codex::parse_reproduction_requirements(
-        include_bytes!("../../../../../testdata/acp/codex/package-reproduction-v1.json"),
-        &packet,
-    )
-    .unwrap();
-    let source_root = PathBuf::from(
-        std::env::var("SAGE_CODEX_OFFLINE_SOURCE_ROOT")
-            .expect("set the exact pinned offline source root"),
-    );
-    let authorization = authorize_offline_staging_from_environment().unwrap();
-    let source = verify_codex_source(requirements, &packet, source_root).unwrap();
-
-    let prepared = prepare_codex_staging(&source, &authorization).unwrap();
-
-    assert_eq!(prepared.revalidate(), Ok(()));
-    assert_eq!(
-        prepared.publish().unwrap_err(),
-        ProvisioningError::AclFinalizationUnavailable
-    );
-}

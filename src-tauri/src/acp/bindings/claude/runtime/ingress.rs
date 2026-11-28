@@ -1,7 +1,6 @@
 use super::*;
 
 mod permission;
-mod read_text_file;
 mod session_info;
 
 const MAX_CANCELLED_PROMPT_ERRORS: usize = 16;
@@ -69,7 +68,6 @@ impl ClaudeRuntime {
     }
 
     fn initialize_response(&mut self, value: Value) -> Result<AdapterBatch, AdapterRuntimeError> {
-        self.mcp_capabilities = McpCapabilities::from_initialize(&value);
         let offer = ClaudeCapabilityOffer::from_initialize_value(&value).map_err(map_capability)?;
         let mut capabilities = negotiate_capabilities(&offer).map_err(map_capability)?;
         if offer.models.len() as u64 > LIMITS.wire.models_or_config_entries
@@ -311,9 +309,6 @@ impl ClaudeRuntime {
                 AdapterEvent::Absorbed => batch.push_event(SharedEvent::Absorbed)?,
                 AdapterEvent::IgnoredDuplicate => {
                     batch.push_event(SharedEvent::IgnoredDuplicate)?
-                }
-                AdapterEvent::PermissionDecline { .. } => {
-                    return Err(AdapterRuntimeError::MandatoryDenyTeardown);
                 }
             }
         }

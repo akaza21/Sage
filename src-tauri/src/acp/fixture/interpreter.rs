@@ -88,7 +88,6 @@ pub(super) fn classify(op: &str) -> Result<StepOwner, FixtureError> {
         | "insertTerminalAgentSession"
         | "insertTerminalTurn"
         | "inspectCsp"
-        | "inspectPackage"
         | "launchShape"
         | "mapNativePath"
         | "migrateSession"

@@ -4,11 +4,17 @@ use super::ClearBrowsingDataResult;
 #[cfg(windows)]
 use super::begin_clear;
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(
+    windows,
+    expect(dead_code, reason = "only platforms without WebView2 refuse to clear")
+)]
 pub(super) const UNSUPPORTED_PLATFORM: &str = "Clearing browsing data requires Windows WebView2. Nothing was cleared and no tabs were closed.";
 
 pub(super) enum ClearStart {
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg_attr(
+        windows,
+        expect(dead_code, reason = "only platforms without WebView2 refuse to clear")
+    )]
     Refused(ClearBrowsingDataResult),
     Begun(Vec<String>),
 }

@@ -5,6 +5,7 @@ import test from "node:test";
 
 import {
   declaredCargoFeatures,
+  e2eFeatures,
   lintFeatures,
   isolatedDebugFeatures,
   platformFeatures,
@@ -129,7 +130,7 @@ test("pull requests run Rust on Linux and after merge on Windows and macOS", asy
 
 test("Clippy covers every declared Cargo feature on some runner", async () => {
   const declared = declaredCargoFeatures();
-  for (const feature of Object.keys(platformFeatures)) {
+  for (const feature of [...Object.keys(platformFeatures), ...e2eFeatures]) {
     assert.ok(declared.includes(feature), `${feature} is a declared feature`);
   }
   const linted = new Set(
@@ -164,8 +165,15 @@ test("Cargo feature parsing reads only the [features] table", () => {
     "incremental = true",
   ].join("\r\n");
   assert.deepEqual(declaredCargoFeatures(manifest), ["a", "b-lane"]);
-  assert.deepEqual(lintFeatures("win32", ["cdp-lane", "x"]), ["x"]);
-  assert.deepEqual(testFeatures("linux", ["cdp-lane", "x"]), ["x"]);
+  for (const platform of Object.values(runnerPlatforms)) {
+    assert.deepEqual(lintFeatures(platform, ["browser-bridge", "e2e", "x"]), [
+      "e2e",
+      "x",
+    ]);
+    assert.deepEqual(testFeatures(platform, ["browser-bridge", "e2e", "x"]), [
+      "x",
+    ]);
+  }
 });
 
 test("pull request CI stays on Linux with bounded jobs", async () => {

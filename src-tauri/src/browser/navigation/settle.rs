@@ -99,7 +99,7 @@ impl<T> BrowserTabs<T> {
         }
     }
 
-    #[cfg(any(test, feature = "native-lane"))]
+    #[cfg(test)]
     pub(in crate::browser) fn navigation_trace(&self, label: &str) -> Vec<String> {
         self.entries
             .get(label)

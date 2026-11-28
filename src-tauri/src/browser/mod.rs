@@ -34,8 +34,6 @@ mod history;
 pub(crate) mod ipc_guard;
 pub(crate) mod lifecycle;
 mod memory_target;
-#[cfg(all(windows, feature = "native-lane"))]
-pub mod native_lane;
 pub(crate) mod navigation;
 pub(crate) mod page_context;
 pub(crate) mod page_controls;
@@ -79,7 +77,10 @@ pub(crate) struct BrowserState {
     annotate: annotate::Annotate,
     clearing_data: AtomicBool,
     browsing_history: browsing_history::BrowsingHistory,
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "only the Windows build uses it")
+    )]
     /// Device toolbar updates apply one at a time across tabs.
     device_updates: Mutex<()>,
 }

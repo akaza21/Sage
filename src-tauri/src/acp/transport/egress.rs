@@ -1,7 +1,9 @@
 use std::collections::VecDeque;
 
+#[cfg(test)]
 use sage_core::limits::LIMITS;
 
+#[cfg(test)]
 use super::OutboundFrame;
 
 const CONTROL_MESSAGE_BYTES: usize = 32 * 1024;
@@ -283,16 +285,20 @@ impl<T> ReservedQueue<T> {
     }
 }
 
-/// The sole outbound queue for adapter payloads. Capacity accounts for the
-/// delimiter that `FrameWriter` appends, so retained wire bytes cannot exceed
+/// The fixture host's bounded outbound queue for adapter payloads. Capacity
+/// counts each frame's newline delimiter, so retained wire bytes cannot exceed
 /// the frozen egress ceiling.
-#[allow(dead_code, reason = "fixture-only bounded egress queue")]
+#[cfg(test)]
 pub(crate) struct EgressQueue {
     frames: ReservedQueue<OutboundFrame>,
 }
 
-#[allow(dead_code, reason = "fixture-only bounded egress queue")]
+#[cfg(test)]
 impl EgressQueue {
+    #[cfg_attr(
+        not(feature = "acp-fixture"),
+        expect(dead_code, reason = "only the fixture host sizes a default queue")
+    )]
     pub(crate) fn new() -> Result<Self, QueueError> {
         Self::with_limits(
             LIMITS.queues.egress_frames as usize,
@@ -318,6 +324,10 @@ impl EgressQueue {
         self.frames.try_push_data_with(bytes, || frame)
     }
 
+    #[cfg_attr(
+        not(feature = "acp-fixture"),
+        expect(dead_code, reason = "only the fixture host queues control frames")
+    )]
     pub(crate) fn try_push_control(
         &mut self,
         frame: OutboundFrame,

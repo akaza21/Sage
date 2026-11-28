@@ -12,7 +12,10 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use super::{BrowserSnapshot, BrowserState, BrowserTabs, page_context::valid_page_context_tab_id};
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows build uses it")
+)]
 pub(crate) mod element;
 #[cfg(windows)]
 mod native;
@@ -115,7 +118,10 @@ impl Annotate {
     /// Holds the mode lock so a start cannot run its enables between the check
     /// and `disable`; a busy lock skips `disable`. Returns whether `disable`
     /// ran. Never call it on the main thread.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(
+        not(any(windows, test)),
+        expect(dead_code, reason = "only the Windows build uses it")
+    )]
     pub(crate) fn disable_unless_annotating(&self, label: &str, disable: impl FnOnce()) -> bool {
         let Ok(mode) = self.mode.try_lock() else {
             return false;

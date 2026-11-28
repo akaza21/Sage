@@ -239,9 +239,9 @@ fn shipped_runtime(install: &std::path::Path) -> crate::acp::bindings::runtime::
         node_sha256: digest(&node),
         entrypoint_path: entry,
         package_version: PI_VERSION.into(),
-        node_engine: format!(">={PI_NODE_MINIMUM}"),
+        node_engine: ">=22.19.0".into(),
         node_path: node,
-        node_version: PI_NODE_MINIMUM.into(),
+        node_version: "22.19.0".into(),
     }));
     let binding =
         crate::acp::bindings::pi::native_admission::PiBindingRegistration::from_discovery_for_test(

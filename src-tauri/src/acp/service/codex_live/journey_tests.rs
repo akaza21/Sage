@@ -513,7 +513,11 @@ fn desktop_codex_fixture_lost_steer_result_survives_file_backed_reopen() {
 #[cfg(windows)]
 async fn assert_lost_steer_result_after_reopen(
     setup: FixtureSetup,
-    #[allow(unused_variables)] reopen_registry: Option<
+    #[cfg_attr(
+        not(all(feature = "acp-fixture", debug_assertions)),
+        expect(unused_variables, reason = "only fixture builds rebuild the registry")
+    )]
+    reopen_registry: Option<
         Box<dyn FnOnce() -> std::sync::Arc<crate::acp::bindings::registry::BindingRegistry>>,
     >,
     fixture_receipt: Option<PathBuf>,

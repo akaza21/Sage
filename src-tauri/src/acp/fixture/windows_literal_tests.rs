@@ -30,7 +30,10 @@ use super::{
 };
 
 #[test]
-#[ignore = "requires the separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn windows_descendant_exact_literal_observer() {
     let (_pool, tree, deadline) = launch_case("descendants-exact-32", 1);
     let (mut stdin, _stdout, control) = tree.into_parts();
@@ -51,7 +54,10 @@ fn windows_descendant_exact_literal_observer() {
 }
 
 #[test]
-#[ignore = "requires the separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn windows_job_exact_literal_observer() {
     let (pool, tree, deadline) = launch_case("windows-job-processes-33", 2);
     let (_stdin, _stdout, control) = tree.into_parts();
@@ -73,7 +79,10 @@ fn windows_job_exact_literal_observer() {
 }
 
 #[test]
-#[ignore = "requires the separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn windows_descendant_overflow_literal_observer() {
     let (_pool, tree, deadline) = launch_case("descendants-over-32", 3);
     let (_stdin, _stdout, control) = tree.into_parts();
@@ -92,7 +101,10 @@ fn windows_descendant_overflow_literal_observer() {
 }
 
 #[test]
-#[ignore = "requires the separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn windows_job_overflow_literal_observer() {
     let (pool, tree, deadline) = launch_case("windows-job-processes-34", 4);
     let (_stdin, _stdout, control) = tree.into_parts();
@@ -116,7 +128,10 @@ fn windows_job_overflow_literal_observer() {
 }
 
 #[test]
-#[ignore = "requires the separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn windows_verified_artifact_replacement_literal_observer() {
     let deadline = FixtureDeadline::new();
     let temp = TempRoot::new("sage-artifact-literal");

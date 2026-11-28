@@ -105,7 +105,10 @@ impl AnnotateMode {
 
 /// Runs on its own thread, as the zoom event arrives on the main thread that
 /// the overlay needs; at most one such thread runs and one waits.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    expect(dead_code, reason = "only the Windows build uses it")
+)]
 pub(crate) fn zoomed(app: &AppHandle, label: &str) {
     if !app.state::<BrowserState>().annotate.queue_zoom() {
         return;

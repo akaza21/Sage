@@ -1,5 +1,8 @@
 // Only the Windows glue calls the native-popup path; tests cover it everywhere.
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(
+    not(windows),
+    expect(dead_code, reason = "only the Windows build uses it")
+)]
 
 use std::time::Instant;
 
@@ -123,9 +126,6 @@ pub(crate) enum NavigationVerdict {
     Abandon,
 }
 
-#[cfg(feature = "native-lane")]
-pub(crate) static ABANDONED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
 /// Fails closed to plain `admit_url` if the popup registry is unavailable. An
 /// abandoned child is closed off the WebView2 callback.
 pub(crate) fn navigation_admitted(app: &AppHandle, tab_id: &str, uri: &str) -> bool {
@@ -135,8 +135,6 @@ pub(crate) fn navigation_admitted(app: &AppHandle, tab_id: &str, uri: &str) -> b
         Err(_) => NavigationVerdict::Deny,
     };
     if verdict == NavigationVerdict::Abandon {
-        #[cfg(feature = "native-lane")]
-        ABANDONED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let close_app = app.clone();
         let tab_id = tab_id.to_owned();
         tauri::async_runtime::spawn(async move {

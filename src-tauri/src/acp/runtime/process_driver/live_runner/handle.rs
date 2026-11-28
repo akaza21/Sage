@@ -58,6 +58,7 @@ impl LiveRunnerHandle {
     /// A read-only clone of the supervisor authority. It is used only to
     /// capture the debug identity observation after this runner is published;
     /// no diagnostics caller receives teardown authority.
+    #[cfg(any(debug_assertions, feature = "diagnostics"))]
     pub(crate) fn control(&self) -> TreeControl {
         self.control.clone()
     }

@@ -3,7 +3,10 @@
 //! engine: Windows speech on Windows, the Speech framework on macOS.
 // Elsewhere only the unsupported path is live; the shared seam stays compiled
 // so its tests run on every platform.
-#![cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+#![cfg_attr(
+    not(any(windows, target_os = "macos")),
+    expect(dead_code, reason = "only Windows and macOS capture voice")
+)]
 
 #[cfg(any(windows, target_os = "macos"))]
 use std::sync::{Arc, Mutex};

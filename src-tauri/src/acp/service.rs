@@ -22,7 +22,7 @@ use sage_db::database::Database;
 
 #[cfg(test)]
 use crate::acp::bindings::codex::CodexBindingRegistration;
-use crate::acp::{errors::SessionControlError, read_text_file::ReadTextFileService};
+use crate::acp::errors::SessionControlError;
 
 #[cfg(all(test, windows))]
 use crate::acp::bindings::{
@@ -128,7 +128,6 @@ pub(crate) struct AcpService {
     publisher: Arc<dyn ProjectionPublisher>,
     notifier: Option<Arc<ProjectionNotifier>>,
     page_reads: PageReadAdmission,
-    pub(super) read_text_files: ReadTextFileService,
     browser_permissions: Mutex<
         std::collections::HashMap<
             sage_acp_protocol::contract::SageServerRequestId,
@@ -166,10 +165,6 @@ pub(crate) struct AcpService {
 }
 
 impl AcpService {
-    pub(crate) fn read_text_file_service(&self) -> &ReadTextFileService {
-        &self.read_text_files
-    }
-
     #[cfg(all(test, windows))]
     pub(crate) fn last_shutdown_stage(&self) -> &'static str {
         *self

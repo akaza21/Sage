@@ -32,10 +32,7 @@ use crate::acp::{
         adapter::{
             AdapterCommand, AdapterEvent, AdapterRuntimeError, EgressResolution, HarnessAdapter,
         },
-        pi::{
-            ArtifactCandidate, ArtifactIdentity, CuratedPiBinding, PI_LICENSE, PI_NODE_MINIMUM,
-            PI_PACKAGE, PI_RPC_ARGS, PI_SOURCE_COMMIT, PI_VERSION, PiPlatform,
-        },
+        pi::PI_VERSION,
     },
     transcript_quote::Prompt,
     transport::IncrementalFrameDecoder,
@@ -997,41 +994,6 @@ fn pi_levels_for_ended_session_or_other_owner_are_dropped() {
         serde_json::to_value(other.session_config().unwrap()).unwrap()["configOptions"][1]
             .is_null()
     );
-}
-
-fn identity(path: &str, byte: char) -> ArtifactIdentity {
-    ArtifactIdentity {
-        relative_path: path.into(),
-        sha256: byte.to_string().repeat(64),
-        bytes: 42,
-    }
-}
-
-#[test]
-fn exact_candidate_remains_launch_unavailable() {
-    let entrypoint = identity("pi/dist/cli.js", 'a');
-    let node = identity("node/node.exe", 'b');
-    let curated = CuratedPiBinding {
-        platform: PiPlatform::WindowsX64,
-        entrypoint: entrypoint.clone(),
-        runtime: node.clone(),
-        node_version: PI_NODE_MINIMUM.into(),
-    };
-    let candidate = ArtifactCandidate {
-        platform: PiPlatform::WindowsX64,
-        package_name: PI_PACKAGE.into(),
-        package_version: PI_VERSION.into(),
-        source_commit: PI_SOURCE_COMMIT.into(),
-        license: PI_LICENSE.into(),
-        node_version: PI_NODE_MINIMUM.into(),
-        entrypoint,
-        runtime: node,
-        fixed_args: PI_RPC_ARGS.map(str::to_owned).to_vec(),
-    };
-    let binding = curated
-        .validate_candidate(&candidate)
-        .expect("research binding");
-    assert!(binding.require_launch_admission().is_err());
 }
 
 #[test]

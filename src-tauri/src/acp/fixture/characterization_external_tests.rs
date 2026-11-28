@@ -36,19 +36,28 @@ use super::{
 };
 
 #[test]
-#[ignore = "requires the separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn characterization_commands_run_one_durable_turn_without_leaking_a_process() {
     run(CharacterizationCase::TurnSuccess, TurnState::Completed);
 }
 
 #[test]
-#[ignore = "requires the separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn characterization_cancel_uses_the_generic_command_and_converges() {
     run(CharacterizationCase::TurnCancelled, TurnState::Cancelled);
 }
 
 #[test]
-#[ignore = "requires the separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn characterization_cold_cycle_observes_output_then_cancels_and_converges() {
     run(CharacterizationCase::ColdCycle, TurnState::Cancelled);
 }

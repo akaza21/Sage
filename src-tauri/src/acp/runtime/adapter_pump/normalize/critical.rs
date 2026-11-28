@@ -3,7 +3,6 @@ use super::{DurableAdapterEvent, NormalizedFact, NormalizedPayload};
 pub(in crate::acp::runtime::adapter_pump) fn control_critical(fact: &NormalizedFact) -> bool {
     match &fact.event {
         DurableAdapterEvent::PermissionRequest { .. } => true,
-        DurableAdapterEvent::PermissionDeny { .. } => true,
         DurableAdapterEvent::PermissionResolved { .. } => true,
         DurableAdapterEvent::Turn { state, .. } => state.is_terminal(),
         DurableAdapterEvent::RuntimePayload { payload, .. } => matches!(

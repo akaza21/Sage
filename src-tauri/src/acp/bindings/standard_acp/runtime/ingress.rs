@@ -270,9 +270,6 @@ impl StandardAcpRuntime {
                     batch.push_event(SharedEvent::IgnoredDuplicate)?
                 }
                 StandardEvent::IgnoredLate => batch.push_event(SharedEvent::IgnoredLate)?,
-                StandardEvent::PermissionDecline { .. } => {
-                    return Err(AdapterRuntimeError::MandatoryDenyTeardown);
-                }
             }
         }
         if terminal {

@@ -1,20 +1,15 @@
 import { readFileSync } from "node:fs";
 
-// The Cargo features of src-tauri that build only on some platforms. Each
-// one's crate code refuses to compile elsewhere with `compile_error!`, so
-// `--all-features` cannot build on any platform and every Cargo gate names
-// its features instead. Every other feature builds everywhere.
-export const platformFeatures = Object.freeze({
-  // Drives headless Chromium over CDP (src/browser/devtools/mod.rs).
-  "cdp-lane": Object.freeze(["darwin", "linux"]),
-  // Boots WebView2, Windows debug builds only (src/lib.rs).
-  "native-lane": Object.freeze(["win32"]),
-});
+// The Cargo features of src-tauri that build only on some platforms, by
+// Node platform name. A feature listed here must refuse to compile elsewhere
+// with `compile_error!`. Every other feature builds everywhere; none is
+// platform-bound today.
+export const platformFeatures = Object.freeze({});
 
-// Device lanes run through their own runners (`npm run test:cdp-lane`,
-// `npm run test:native-lane`), which provision the browser they drive. Lint
-// covers them, but the cargo test phases leave them out.
-export const deviceLaneFeatures = Object.freeze(Object.keys(platformFeatures));
+// Tests that drive installed, signed-in harness programs. Lint covers them on
+// every platform, but the cargo test phases leave them out; `npm run test:e2e`
+// runs them in the batch real-use check.
+export const e2eFeatures = Object.freeze(["e2e"]);
 
 const manifestUrl = new URL("../src-tauri/Cargo.toml", import.meta.url);
 // These development tools need their own pass: they cannot coexist with
@@ -57,7 +52,7 @@ export function testFeatures(
   declared = declaredCargoFeatures(),
 ) {
   return lintFeatures(platform, declared).filter(
-    (feature) => !deviceLaneFeatures.includes(feature),
+    (feature) => !e2eFeatures.includes(feature),
   );
 }
 

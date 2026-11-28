@@ -92,16 +92,6 @@ pub(crate) enum DurableAdapterEvent {
         intent: PermissionIntent,
         now_millis: i64,
     },
-    /// Legacy paired-denial input retained for recovery characterization.
-    /// New ingress normalizes to PermissionRequest and waits for a decision.
-    #[allow(
-        dead_code,
-        reason = "consumers handle this variant; nothing produces it yet"
-    )]
-    PermissionDeny {
-        intent: PermissionIntent,
-        now_millis: i64,
-    },
     PermissionResolved {
         scope: TurnScope,
         request_id: SageServerRequestId,

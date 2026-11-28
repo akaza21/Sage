@@ -6,7 +6,7 @@ pub(crate) mod app_preview_commands;
 mod app_run_events;
 #[cfg_attr(
     not(windows),
-    allow(dead_code, reason = "the in-app browser runtime is WebView2-only")
+    expect(dead_code, reason = "the in-app browser runtime is WebView2-only")
 )]
 mod browser;
 mod chat_archive;
@@ -100,12 +100,6 @@ mod workbench_persistence;
 mod workbench_restore;
 mod workspace_commands;
 mod workspace_notify;
-
-#[cfg(all(feature = "native-lane", not(all(windows, debug_assertions))))]
-compile_error!("the native-lane feature boots WebView2 and is for Windows debug builds only");
-#[cfg(all(windows, feature = "native-lane"))]
-#[doc(hidden)]
-pub use browser::native_lane;
 
 use std::{fs, sync::Arc};
 

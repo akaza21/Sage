@@ -62,7 +62,6 @@
       "insertTerminalAgentSession",
       "insertTerminalTurn",
       "inspectCsp",
-      "inspectPackage",
       "launchShape",
       "mapNativePath",
       "migrateSession",
@@ -102,9 +101,9 @@
     ],
     "requiredOwnershipCounts": {
       "child": 70,
-      "host": 109,
+      "host": 108,
       "mixed": 0,
-      "operations": 86
+      "operations": 85
     },
     "phaseExceptions": {
       "windows": [
@@ -114,7 +113,6 @@
         "windows-job-processes-33",
         "windows-job-processes-34"
       ],
-      "package": ["default-package-fixture-exclusion"],
       "deferredFoundation": [
         "native-fork-capability-absent",
         "native-fork-partial-write",
@@ -127,10 +125,9 @@
     "requiredPhaseCounts": {
       "headlessFoundation": 167,
       "windows": 5,
-      "package": 1,
       "deferredFoundation": 6,
-      "inScopeAde0006a": 173,
-      "total": 179
+      "inScopeAde0006a": 172,
+      "total": 178
     },
     "oracleRule": "Only literal equality with independently observed fields from the designated production seam passes. Recognition, syntax validation, child exit success, HostOracleRequired, platform unavailability, skip, and ignore do not satisfy an oracle.",
     "sqliteConstraintLabels": {
@@ -2130,24 +2127,6 @@
       "id": "terminal-tail-bytes-32769",
       "steps": [{ "op": "retainTerminalTail", "bytes": 32769 }],
       "oracle": { "retainedBytesMaximum": 32768, "oldestBytesEvicted": 1 }
-    },
-    {
-      "id": "default-package-fixture-exclusion",
-      "steps": [{ "op": "inspectPackage", "build": "production-default" }],
-      "oracle": {
-        "productionArtifactKinds": ["executable", "msi", "nsis"],
-        "fixtureExecutableCount": 0,
-        "fixtureMetadataCount": 0,
-        "productionFeatureSetContainsAcpFixture": false,
-        "extractedFixtureHashMatches": 0,
-        "msiExecutableMatchesExpectedBundleProjection": true,
-        "nsisExecutableMatchesExpectedBundleProjection": true,
-        "webviewProvisioningMode": "downloadBootstrapper",
-        "webviewProvisioningWhenRuntimeAbsent": true,
-        "webviewProvisioningNetworkRequired": true,
-        "bundledWebviewPayloadCount": 0,
-        "bundledWebviewPayloadBytes": 0
-      }
     },
     {
       "id": "migration-backup-failpoint-rollback",

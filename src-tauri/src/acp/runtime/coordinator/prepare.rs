@@ -5,13 +5,22 @@ pub(crate) struct PrepareFailure {
     pub(crate) recovery: Option<PrepareRecovery>,
 }
 
-#[allow(dead_code, reason = "only tests read these fields")]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the failure owns the reservation until recovery; only tests inspect it"
+    )
+)]
 pub(crate) enum PrepareRecovery {
     Ambiguous(AmbiguousTurnReservation),
     Committed(ActiveDispatch),
 }
 
-#[allow(dead_code, reason = "only tests read these fields")]
+#[expect(
+    dead_code,
+    reason = "held so the failure owns the reservation until recovery"
+)]
 pub(crate) struct AmbiguousTurnReservation {
     pub(super) reservation: TurnReservation,
     pub(super) journal: JournalHandle,

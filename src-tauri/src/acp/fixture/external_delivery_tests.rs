@@ -17,7 +17,10 @@ use super::{
 };
 
 #[test]
-#[ignore = "requires the separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn complete_delivery_exit_cases_recover_without_new_send() {
     for case_id in [
         "send-complete-uncorrelated-exit",
@@ -28,7 +31,10 @@ fn complete_delivery_exit_cases_recover_without_new_send() {
 }
 
 #[test]
-#[ignore = "requires the separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn native_zero_byte_failure_retries_once_without_delivery_unknown() {
     run(ExternalCase::ZeroByteFailure);
 }

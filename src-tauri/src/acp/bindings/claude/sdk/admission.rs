@@ -77,11 +77,6 @@ impl From<ClaudeSdkAdmissionUnavailable> for HarnessUnavailableReason {
 }
 
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-type Fixture = Option<crate::launch_profile::FixtureSelection>;
-#[cfg(not(all(windows, feature = "acp-fixture", debug_assertions)))]
-type Fixture = ();
-
-#[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
 #[path = "fixture_admission.rs"]
 mod fixture;
 
@@ -96,11 +91,8 @@ pub(crate) struct AdmittedClaudeSdkBinding {
     byte_len: u64,
     binding_digest: [u8; 32],
     binding_digest_hex: String,
-    #[cfg_attr(
-        not(all(windows, feature = "acp-fixture", debug_assertions)),
-        expect(dead_code, reason = "only desktop fixture builds launch a replay case")
-    )]
-    fixture: Fixture,
+    #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
+    fixture: Option<crate::launch_profile::FixtureSelection>,
 }
 
 fn version_characterisation(version: &str) -> HarnessCharacterisation {
@@ -170,7 +162,8 @@ impl AdmittedClaudeSdkBinding {
             byte_len,
             binding_digest_hex: hex(&binding_digest),
             binding_digest,
-            fixture: Fixture::default(),
+            #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
+            fixture: None,
         })
     }
 
@@ -185,7 +178,8 @@ impl AdmittedClaudeSdkBinding {
             byte_len: 1,
             binding_digest: [7; 32],
             binding_digest_hex: hex(&[7; 32]),
-            fixture: Fixture::default(),
+            #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
+            fixture: None,
         }
     }
 

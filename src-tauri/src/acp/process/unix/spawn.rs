@@ -24,7 +24,15 @@ use super::{
 
 pub(super) struct ArtifactIdentity {
     pub(super) path: PathBuf,
+    #[cfg_attr(
+        not(any(debug_assertions, feature = "diagnostics")),
+        expect(dead_code, reason = "only diagnostics report the process identity")
+    )]
     pub(super) sha256: [u8; 32],
+    #[cfg_attr(
+        not(any(debug_assertions, feature = "diagnostics")),
+        expect(dead_code, reason = "only diagnostics report the process identity")
+    )]
     pub(super) byte_len: u64,
 }
 

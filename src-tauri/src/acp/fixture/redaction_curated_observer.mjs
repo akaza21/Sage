@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { lstatSync, readFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,15 +25,55 @@ function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function readBoundedJson(filePath, maximumBytes, limits, label) {
-  const metadata = lstatSync(filePath);
-  if (!metadata.isFile() || metadata.isSymbolicLink()) {
+// Reads at most maximumBytes from the exact regular file that lstat saw: the
+// open refuses a symlink where the platform can, the descriptor must name the
+// same device and inode, and a file that grows or shrinks is rejected.
+function readBoundedText(filePath, maximumBytes, label) {
+  const seen = lstatSync(filePath, { bigint: true });
+  if (!seen.isFile() || seen.isSymbolicLink()) {
     throw new Error(`${label} must be a regular non-symlink file`);
   }
-  if (metadata.size < 1 || metadata.size > maximumBytes) {
+  if (seen.size < 1n || seen.size > BigInt(maximumBytes)) {
     throw new Error(`${label} must contain 1..${maximumBytes} bytes`);
   }
-  const value = JSON.parse(readFileSync(filePath, "utf8"));
+  const descriptor = openSync(
+    filePath,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+  );
+  try {
+    const opened = fstatSync(descriptor, { bigint: true });
+    if (
+      !opened.isFile() ||
+      opened.dev !== seen.dev ||
+      opened.ino !== seen.ino ||
+      opened.size !== seen.size
+    ) {
+      throw new Error(`${label} changed before it was read`);
+    }
+    const buffer = Buffer.alloc(maximumBytes + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const read = readSync(
+        descriptor,
+        buffer,
+        length,
+        buffer.length - length,
+        null,
+      );
+      if (read === 0) break;
+      length += read;
+    }
+    if (BigInt(length) !== seen.size) {
+      throw new Error(`${label} changed while it was read`);
+    }
+    return buffer.toString("utf8", 0, length);
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+function readBoundedJson(filePath, maximumBytes, limits, label) {
+  const value = JSON.parse(readBoundedText(filePath, maximumBytes, label));
   const stack = [{ value, depth: 1 }];
   let nodes = 0;
   while (stack.length > 0) {

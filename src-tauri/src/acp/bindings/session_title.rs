@@ -13,7 +13,6 @@ pub(crate) fn harness_title_event(raw: &str) -> Option<SessionScopedEvent> {
 
 /// The chat falls back to the title Sage would have given it, unless the user named it or it is
 /// a fork.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn harness_title_cleared() -> SessionScopedEvent {
     SessionScopedEvent::Title { title: None }
 }

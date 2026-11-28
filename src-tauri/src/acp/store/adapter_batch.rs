@@ -107,10 +107,6 @@ pub(crate) enum AdapterInboundEvent {
         intent: PermissionIntent,
         now_millis: i64,
     },
-    PermissionDeny {
-        intent: PermissionIntent,
-        now_millis: i64,
-    },
     PermissionResolved(RequestStateCommand),
     /// Session-scoped fact; owned by the session and epoch, not the Turn.
     Session(super::SessionEventCommand),
@@ -383,14 +379,6 @@ fn apply_event(
             let received =
                 super::requests::receive_permission_request_in(transaction, intent, *now_millis)?;
             Ok(received.disposition == MutationDisposition::Applied)
-        }
-        AdapterInboundEvent::PermissionDeny { intent, now_millis } => {
-            scope::verify_permission_scope(owner, intent)?;
-            let received =
-                super::requests::receive_permission_request_in(transaction, intent, *now_millis)?;
-            let declined = super::requests::commit_decline_in(transaction, intent, *now_millis)?;
-            Ok(received.disposition == MutationDisposition::Applied
-                || declined == sage_acp_protocol::permissions::DeclineCommit::Applied)
         }
         AdapterInboundEvent::Session(command) => {
             super::session_surface::apply_in(transaction, owner, command)

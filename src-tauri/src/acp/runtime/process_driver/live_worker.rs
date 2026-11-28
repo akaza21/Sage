@@ -100,8 +100,11 @@ where
 
 // The explicit generic states are intentionally verbose: each recovery
 // variant retains exactly one non-replayable operation and its ownership.
-#[allow(dead_code, reason = "only tests read these fields")]
 #[allow(clippy::type_complexity)]
+#[expect(
+    dead_code,
+    reason = "held so the recovery owns its parts until teardown"
+)]
 pub(crate) enum FirstTurnWorkerRecovery<A, R, T, C>
 where
     A: HarnessAdapter,

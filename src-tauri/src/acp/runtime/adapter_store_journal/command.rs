@@ -200,8 +200,7 @@ fn event_bytes(
                 + new_text.len())
         }
         event @ DurableAdapterEvent::AgentWrite { .. } => agent_write::event_bytes(intent, event),
-        DurableAdapterEvent::PermissionRequest { intent: deny, .. }
-        | DurableAdapterEvent::PermissionDeny { intent: deny, .. } => {
+        DurableAdapterEvent::PermissionRequest { intent: deny, .. } => {
             if deny.project_id != intent.project_id
                 || deny.chat_id != intent.chat_id
                 || deny.session_id != intent.session_id
@@ -331,9 +330,6 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
         event @ DurableAdapterEvent::AgentWrite { .. } => agent_write::convert(event)?,
         DurableAdapterEvent::PermissionRequest { intent, now_millis } => {
             AdapterInboundEvent::PermissionRequest { intent, now_millis }
-        }
-        DurableAdapterEvent::PermissionDeny { intent, now_millis } => {
-            AdapterInboundEvent::PermissionDeny { intent, now_millis }
         }
         DurableAdapterEvent::PermissionResolved {
             scope,

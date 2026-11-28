@@ -76,14 +76,6 @@ pub(crate) enum AdapterEvent {
         old_text: String,
         new_text: String,
     },
-    #[allow(
-        dead_code,
-        reason = "consumers handle this variant; nothing produces it yet"
-    )]
-    PermissionDecline {
-        request_id: ExternalId,
-        tool_call_id: ExternalId,
-    },
     Usage(NormalizedPayload),
     TurnRunning,
     TurnTerminal(PromptTerminal),

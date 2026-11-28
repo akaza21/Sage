@@ -28,19 +28,9 @@ pub(crate) enum RunnerStartSubstep {
     SessionNew,
     SessionResume,
     SessionLoad,
-    #[allow(
-        dead_code,
-        reason = "consumers handle this variant; nothing produces it yet"
-    )]
-    Permission,
     ActivationCommit,
     ReadyHandoff,
     Timeout,
-    #[allow(
-        dead_code,
-        reason = "consumers handle this variant; nothing produces it yet"
-    )]
-    UnexpectedMethod,
     Unexpected,
 }
 
@@ -60,8 +50,11 @@ impl From<ActivationStartupStep> for RunnerStartSubstep {
 
 // Recovery variants deliberately retain their unique driver/handoff by value;
 // callers must consume exactly one authority instead of sharing indirection.
-#[allow(dead_code, reason = "only tests read these fields")]
 #[allow(clippy::large_enum_variant)]
+#[expect(
+    dead_code,
+    reason = "callers consume the retained authority; nothing reads the cause yet"
+)]
 pub(crate) enum ActivationStartFailure<A, R, T>
 where
     A: HarnessAdapter,

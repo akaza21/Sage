@@ -472,7 +472,7 @@ test("integration plan preserves every frontend phase and serializes Rust tools"
         "--workspace",
         "--all-targets",
         "--features",
-        "acp-fixture,codex-provisioning-helper,custom-protocol,diagnostics,native-lane",
+        "acp-fixture,codex-provisioning-helper,custom-protocol,diagnostics,e2e",
         "--",
         "-D",
         "warnings",

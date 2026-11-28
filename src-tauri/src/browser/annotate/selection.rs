@@ -71,7 +71,10 @@ pub(crate) fn label(role: &str, name: &str) -> String {
 
 /// Runs on its own thread, as the page's key handler is on the main thread
 /// that the overlay needs.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    expect(dead_code, reason = "only the Windows build uses it")
+)]
 pub(crate) fn escape(app: &AppHandle, label: &str) {
     let app = app.clone();
     let label = label.to_owned();

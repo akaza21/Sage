@@ -151,7 +151,6 @@ fn mcp_session_wire_preserves_empty_array_and_injects_only_admitted_servers() {
             &[],
             vec![],
         ),
-        crate::acp::mcp::McpServerDescriptor::http_for_test("remote", "https://example.com/mcp"),
     ])
     .unwrap();
     initialize(&mut runtime);

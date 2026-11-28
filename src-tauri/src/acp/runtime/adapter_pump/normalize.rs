@@ -13,7 +13,7 @@ mod validate;
 pub(super) use critical::control_critical;
 use permission::PermissionRequestEvent;
 pub(super) use session::session_fact;
-pub(super) use validate::{validate_batch, validate_deny_pairs};
+pub(super) use validate::validate_batch;
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
     fn synthetic_item_id(&mut self) -> Result<ExternalId, AdapterPumpError> {
