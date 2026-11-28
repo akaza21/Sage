@@ -120,7 +120,7 @@ export function RightSidebar({ compact }: { compact: boolean }) {
           aria-label={label}
           aria-controls={sidebarPanelId}
           aria-expanded={sidebarOpen && sidebarView === id}
-          title={label}
+          data-tooltip={label}
           onClick={() => selectView(id)}
         >
           <Icon size={24} strokeWidth={1.5} aria-hidden="true" />
@@ -135,7 +135,7 @@ export function RightSidebar({ compact }: { compact: boolean }) {
         className="activity-rail__button activity-rail__button--end"
         type="button"
         aria-label="Editor settings"
-        title="Editor settings"
+        data-tooltip="Editor settings"
         onClick={() => void openSettings()}
       >
         <Settings size={24} strokeWidth={1.5} aria-hidden="true" />
