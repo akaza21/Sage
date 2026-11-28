@@ -119,7 +119,10 @@ fn fingerprint(salt: &[u8; SALT_LEN], text: &[u8]) -> [u8; 32] {
 
 /// Fingerprints `text` and only then hands it to `write`, so a failed salt
 /// draw can never leave a password on the clipboard with no clear scheduled.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows build and tests use it")
+)]
 fn fingerprint_then_write(
     text: &[u8],
     draw_salt: impl FnOnce(&mut [u8; SALT_LEN]) -> VaultResult<()>,
@@ -140,7 +143,10 @@ fn fingerprint_then_write(
 /// clipboard open on the window's thread. App shutdown runs on that thread
 /// too, so it can never find the password written without its clear due.
 /// Returns the write's generation.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows build and tests use it")
+)]
 fn write_and_track(
     pending: &PendingClear,
     text: &[u8],
@@ -150,20 +156,29 @@ fn write_and_track(
     fingerprint_then_write(text, draw_salt, write).map(|copied| pending.track(copied))
 }
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows build and tests use it")
+)]
 fn random_salt(salt: &mut [u8; SALT_LEN]) -> VaultResult<()> {
     getrandom::fill(salt).map_err(|_| VaultError::Random)
 }
 
 impl CopiedText {
-    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    #[cfg_attr(
+        not(any(windows, test)),
+        expect(dead_code, reason = "only the Windows build and tests use it")
+    )]
     fn len(&self) -> usize {
         self.len
     }
 
     /// The copy ends in a NUL unit, so a longer text sharing its prefix cannot
     /// match.
-    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    #[cfg_attr(
+        not(any(windows, test)),
+        expect(dead_code, reason = "only the Windows build and tests use it")
+    )]
     fn matches(&self, held: &[u8]) -> bool {
         held.len() == self.len && fingerprint(&self.salt, held) == self.digest
     }

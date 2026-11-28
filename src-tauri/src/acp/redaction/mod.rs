@@ -8,17 +8,18 @@ use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-#[allow(
-    dead_code,
-    reason = "P2: codes are frozen before diagnostics are connected; only ProtocolFailure is produced yet"
-)]
 pub(crate) enum DiagnosticCode {
-    ContainmentFailure,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only the test redaction observer reports it")
+    )]
     IdentityMismatch,
+    #[cfg_attr(
+        not(all(test, feature = "acp-fixture")),
+        expect(dead_code, reason = "only the fixture redaction observer reports it")
+    )]
     InvalidLaunchSpec,
-    PlatformUnavailable,
     ProtocolFailure,
-    QueueCapacity,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::profile::StandardAcpProfile;
-use crate::acp::mcp::{McpAdmission, McpCapabilities};
+use crate::acp::mcp::McpAdmission;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -16,7 +16,6 @@ pub(crate) struct StandardAcpHandshake {
     profile: &'static StandardAcpProfile,
     stage: Stage,
     mcp: McpAdmission,
-    mcp_capabilities: McpCapabilities,
     session_request_id: u64,
 }
 
@@ -26,7 +25,6 @@ impl StandardAcpHandshake {
             profile,
             stage: Stage::New,
             mcp: McpAdmission::default(),
-            mcp_capabilities: McpCapabilities::default(),
             session_request_id: 2,
         }
     }
@@ -80,7 +78,6 @@ impl StandardAcpHandshake {
             return Err(StandardAcpHandshakeError::Frame);
         }
         self.stage = Stage::Ready;
-        self.mcp_capabilities = McpCapabilities::from_initialize(response);
         Ok(())
     }
 
@@ -93,7 +90,7 @@ impl StandardAcpHandshake {
             "jsonrpc": "2.0",
             "id": self.session_request_id,
             "method": "session/new",
-            "params": { "cwd": cwd, "mcpServers": self.mcp.wire(self.mcp_capabilities) }
+            "params": { "cwd": cwd, "mcpServers": self.mcp.wire() }
         }))
     }
 

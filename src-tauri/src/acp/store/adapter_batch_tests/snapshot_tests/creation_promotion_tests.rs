@@ -74,9 +74,9 @@ struct Harness {
     fixture: Fixture,
     translator: StandardAcpTranslator,
     resources: NativeRoots,
-    #[allow(
-        dead_code,
-        reason = "held so the temporary tree lives as long as the harness"
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "held so the temporary tree outlives the harness")
     )]
     tree: TempTree,
     project: PathBuf,

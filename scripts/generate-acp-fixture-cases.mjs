@@ -57,8 +57,8 @@ const limitCoverage = JSON.parse(
 
 const source = readFileSync(sourcePath);
 const document = JSON.parse(source.toString("utf8"));
-if (!Array.isArray(document.cases) || document.cases.length !== 179) {
-  throw new Error("fixture contract must contain exactly 179 cases");
+if (!Array.isArray(document.cases) || document.cases.length !== 178) {
+  throw new Error("fixture contract must contain exactly 178 cases");
 }
 
 const execution = document.executionContract;
@@ -66,7 +66,7 @@ const childOperations = new Set(execution?.childOperations);
 const hostOperations = new Set(execution?.hostOperations);
 if (
   childOperations.size !== 23 ||
-  hostOperations.size !== 64 ||
+  hostOperations.size !== 63 ||
   [...childOperations].some((operation) => hostOperations.has(operation))
 ) {
   throw new Error(
@@ -75,14 +75,13 @@ if (
 }
 const phaseIds = {
   windows: new Set(execution.phaseExceptions.windows),
-  package: new Set(execution.phaseExceptions.package),
   deferredFoundation: new Set(execution.phaseExceptions.deferredFoundation),
 };
 
 const identifiers = new Set();
 const casesById = new Map();
 const ownershipCounts = { Child: 0, Host: 0 };
-const phaseCounts = { Foundation: 0, Windows: 0, Package: 0, Deferred: 0 };
+const phaseCounts = { Foundation: 0, Windows: 0, Deferred: 0 };
 const rows = document.cases.map((fixtureCase) => {
   if (
     typeof fixtureCase.id !== "string" ||
@@ -127,11 +126,9 @@ const rows = document.cases.map((fixtureCase) => {
   const phase =
     matchedPhases[0] === "windows"
       ? "Windows"
-      : matchedPhases[0] === "package"
-        ? "Package"
-        : matchedPhases[0] === "deferredFoundation"
-          ? "Deferred"
-          : "Foundation";
+      : matchedPhases[0] === "deferredFoundation"
+        ? "Deferred"
+        : "Foundation";
   phaseCounts[phase] += 1;
   const steps = JSON.stringify(fixtureCase.steps);
   const oracle = JSON.stringify(fixtureCase.oracle);
@@ -589,7 +586,6 @@ if (
   ownershipCounts.Host !== expectedOwnership.host ||
   phaseCounts.Foundation !== expectedPhases.headlessFoundation ||
   phaseCounts.Windows !== expectedPhases.windows ||
-  phaseCounts.Package !== expectedPhases.package ||
   phaseCounts.Deferred !== expectedPhases.deferredFoundation
 ) {
   throw new Error(
@@ -610,7 +606,6 @@ pub(super) enum FrozenOwner {
 pub(super) enum FrozenPhase {
     Foundation,
     Windows,
-    Package,
     Deferred,
 }
 

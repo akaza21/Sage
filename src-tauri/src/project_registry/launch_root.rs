@@ -79,7 +79,7 @@ impl ProjectRootAuthority {
     /// rather than by a path that could be replaced after revalidation.
     #[cfg_attr(
         not(any(target_os = "linux", target_os = "macos")),
-        allow(
+        expect(
             dead_code,
             reason = "only the Unix terminal enters the root by descriptor"
         )

@@ -138,12 +138,10 @@ fn cooperative_wsl_supervisor_rejects_windows_tree_requirement_before_artifact_a
 #[test]
 fn launch_zero_proof_requires_observation_and_is_exactly_once() {
     let mut pre_spawn = LaunchFailureTracker::pre_spawn(41);
-    assert!(!pre_spawn.child_was_created());
     assert_eq!(pre_spawn.take_zero_token().unwrap().runtime_epoch(), 41);
     assert!(pre_spawn.take_zero_token().is_none());
 
     let mut cleaned_child = LaunchFailureTracker::child_created(42);
-    assert!(cleaned_child.child_was_created());
     assert!(cleaned_child.take_zero_token().is_none());
     cleaned_child.confirm_zero();
     assert_eq!(cleaned_child.take_zero_token().unwrap().runtime_epoch(), 42);
@@ -205,11 +203,11 @@ fn zero_release_is_exactly_once_for_prelaunch_and_active_leases() {
 
 #[cfg(windows)]
 fn verified_fixture_spec(case: &str, seed: u32) -> LaunchSpec {
-    let path = PathBuf::from(
-        std::env::var_os("SAGE_ACP_FIXTURE_PATH")
-            .expect("ignored Windows fixture tests require SAGE_ACP_FIXTURE_PATH"),
-    );
-    verified_fixture_spec_at(case, seed, path)
+    verified_fixture_spec_at(
+        case,
+        seed,
+        sage_test_support::test_paths::adversarial_fixture(),
+    )
 }
 
 #[cfg(windows)]
@@ -489,7 +487,10 @@ fn windows_npm_codex_launcher_hands_node_ordinary_script_and_working_directory_p
 
 #[cfg(windows)]
 #[test]
-#[ignore = "requires a separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn windows_verified_fixture_streams_and_exits_cleanly() {
     let spec = verified_fixture_spec("frame-lf-split-every-byte", 42);
     let pool = TreeCapacityPool::isolated_ade_0006a();
@@ -538,7 +539,10 @@ fn windows_verified_fixture_streams_and_exits_cleanly() {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "requires a separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn windows_cancel_and_parent_exit_converge_descendants() {
     let spec = verified_fixture_spec("descendants-exact-32", 30_000);
     let pool = TreeCapacityPool::isolated_ade_0006a();
@@ -557,9 +561,12 @@ fn windows_cancel_and_parent_exit_converge_descendants() {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "requires a separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn windows_retained_artifact_handle_denies_replacement() {
-    let source = PathBuf::from(std::env::var_os("SAGE_ACP_FIXTURE_PATH").unwrap());
+    let source = sage_test_support::test_paths::adversarial_fixture();
     let directory = std::env::temp_dir().join(format!("sage-artifact-race-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&directory).unwrap();
     let copy = directory.join("fixture.exe");
@@ -589,7 +596,10 @@ fn windows_retained_artifact_handle_denies_replacement() {
 
 #[cfg(windows)]
 #[test]
-#[ignore = "requires a separately built, path-bound acp-adversarial-fixture"]
+#[cfg_attr(
+    not(feature = "e2e"),
+    ignore = "needs the acp-adversarial-fixture built beside the tests"
+)]
 fn windows_stderr_stdout_and_cancel_are_independent() {
     use std::time::{Duration, Instant};
 

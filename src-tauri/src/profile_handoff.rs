@@ -90,7 +90,10 @@ fn raise(app: &tauri::AppHandle) {
 
 /// One name per profile folder, however the path was spelled. NTFS folds
 /// case, so the Windows key does too.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(windows, test)),
+    expect(dead_code, reason = "only the Windows build and tests use it")
+)]
 fn doorbell_name(durable_dir: &Path) -> io::Result<String> {
     use sha2::{Digest, Sha256};
 

@@ -104,8 +104,8 @@ fn only_a_claude_code_sdk_case_takes_the_harness_arguments_after_its_seed() {
 }
 
 #[test]
-fn all_179_frozen_case_ids_and_steps_are_unique_bounded_and_recognized() {
-    assert_eq!(FROZEN_CASES.len(), 179);
+fn all_178_frozen_case_ids_and_steps_are_unique_bounded_and_recognized() {
+    assert_eq!(FROZEN_CASES.len(), 178);
     let mut ids = BTreeSet::new();
     for fixture_case in FROZEN_CASES {
         assert!(

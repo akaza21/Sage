@@ -82,7 +82,6 @@ impl AcpService {
         let service = Self {
             file_stages: Arc::new(std::sync::Mutex::new(Default::default())),
             file_stage_reader: Arc::new(tokio::sync::Mutex::new(())),
-            read_text_files: crate::acp::read_text_file::ReadTextFileService::new(database.clone()),
             browser_permissions: std::sync::Mutex::new(std::collections::HashMap::new()),
             browser_attachments: crate::acp::browser::attachment::BrowserAttachments::default(),
             #[cfg(windows)]

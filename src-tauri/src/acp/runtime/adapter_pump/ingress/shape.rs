@@ -8,7 +8,10 @@ use crate::acp::transport::Frame;
 
 #[derive(Clone, Copy)]
 pub(super) enum IngestMode {
-    #[allow(dead_code, reason = "only tests construct this variant so far")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only the test pump ingests stdout immediately")
+    )]
     Immediate,
     Deferred,
 }

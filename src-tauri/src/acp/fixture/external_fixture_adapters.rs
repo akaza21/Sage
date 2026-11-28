@@ -114,12 +114,9 @@ pub(super) fn hex(bytes: &[u8; 32]) -> String {
 }
 
 pub(super) fn fixture_artifact() -> (PathBuf, [u8; 32], usize) {
-    let path = PathBuf::from(
-        std::env::var_os("SAGE_ACP_FIXTURE_PATH")
-            .expect("set SAGE_ACP_FIXTURE_PATH to the isolated fixture executable"),
-    )
-    .canonicalize()
-    .unwrap();
+    let path = sage_test_support::test_paths::adversarial_fixture()
+        .canonicalize()
+        .expect("build acp-adversarial-fixture with --features acp-fixture");
     let bytes = fs::read(&path).unwrap();
     let digest = Sha256::digest(&bytes).into();
     (path, digest, bytes.len())

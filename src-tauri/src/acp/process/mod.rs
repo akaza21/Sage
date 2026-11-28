@@ -24,6 +24,11 @@ pub(crate) use windows::{
 pub(crate) use unix::{launch_exiting_for_test, launch_fixture_for_test, launch_shell_for_test};
 
 pub(crate) use capacity::{TreeCapacityLease, TreeCapacityPool};
+#[cfg(any(
+    debug_assertions,
+    feature = "diagnostics",
+    all(windows, feature = "acp-fixture")
+))]
 pub(crate) use identity::ProcessIdentityReceipt;
 #[cfg(windows)]
 pub(crate) use identity::SpawnTimingReceipt;
@@ -33,11 +38,13 @@ pub(crate) use platform::RunningTree;
 pub(crate) use platform::{
     LaunchFailure, LaunchRecovery, PlatformSupervisor, StdinEndpoint, StdoutEndpoint, TreeControl,
 };
+#[cfg(any(debug_assertions, feature = "diagnostics"))]
+pub(crate) use supervisor::EntryPointKind;
 pub(crate) use supervisor::TreeExit;
 pub(crate) use supervisor::ZeroProcessToken;
 pub(crate) use supervisor::{
-    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, EntryPointKind, LaunchSpec,
-    ProcessDeadlines, RequiredContainment, TreeLimits,
+    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
+    RequiredContainment, TreeLimits,
 };
 #[cfg(all(test, windows))]
 struct FixtureLiveProcess {

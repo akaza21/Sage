@@ -14,6 +14,9 @@ pub(crate) enum ActivationMode {
         /// Resume at this durably resolved native reply after an undo.
         rewind_at: Option<String>,
     },
-    #[allow(dead_code, reason = "only tests construct this variant so far")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "only tests activate through session/load so far")
+    )]
     Load { external_session_id: ExternalId },
 }

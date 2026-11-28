@@ -64,18 +64,16 @@ pub(crate) struct PreviewWindowsProcess {
     job: PreviewJobBoundary,
 }
 
+/// Callers only tell a clean failure, which left no process behind, from a
+/// retained one that still owns native cleanup.
 pub(crate) enum PreviewLaunchFailure {
-    #[allow(
-        dead_code,
-        reason = "callers only tell a clean failure from a retained one"
-    )]
-    Clean(LaunchError),
+    Clean,
     Retained(PreviewLaunchRecovery),
 }
 
 impl From<LaunchError> for PreviewLaunchFailure {
-    fn from(error: LaunchError) -> Self {
-        Self::Clean(error)
+    fn from(_: LaunchError) -> Self {
+        Self::Clean
     }
 }
 
@@ -115,9 +113,9 @@ impl PreviewLaunchRecovery {
         Ok(())
     }
 
-    fn fail(mut self, error: LaunchError) -> PreviewLaunchFailure {
+    fn fail(mut self) -> PreviewLaunchFailure {
         match self.retry_zero() {
-            Ok(()) => PreviewLaunchFailure::Clean(error),
+            Ok(()) => PreviewLaunchFailure::Clean,
             Err(_) => PreviewLaunchFailure::Retained(self),
         }
     }
@@ -159,11 +157,7 @@ impl PreviewWindowsProcess {
             match suspended::SuspendedLaunch::create(&application, &mut command_line, &cwd, None) {
                 Ok(suspended) => suspended,
                 Err(suspended::SuspendedCreateFailure::Clean(error)) => return Err(error.into()),
-                Err(suspended::SuspendedCreateFailure::Retained {
-                    error,
-                    process,
-                    stdio,
-                }) => {
+                Err(suspended::SuspendedCreateFailure::Retained { process, stdio, .. }) => {
                     return Err(PreviewLaunchRecovery {
                         process,
                         thread: None,
@@ -173,7 +167,7 @@ impl PreviewWindowsProcess {
                         #[cfg(test)]
                         retry_zero_fault: None,
                     }
-                    .fail(error));
+                    .fail());
                 }
             };
         let (process, thread, stdio) = suspended.into_parts();
@@ -203,8 +197,8 @@ impl PreviewWindowsProcess {
                 .then_some(())
                 .ok_or(LaunchError::ContainmentFailure)
         })();
-        if let Err(error) = outcome {
-            return Err(recovery.fail(error));
+        if outcome.is_err() {
+            return Err(recovery.fail());
         }
         let PreviewLaunchRecovery {
             process,

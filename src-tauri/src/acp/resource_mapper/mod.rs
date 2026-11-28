@@ -1,7 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use crate::project_registry::MAX_ROOTS_PER_PROJECT;
-use sage_workspace::{RootIdentity, leaf_identity, open_workspace_text_file};
+use sage_workspace::{RootIdentity, open_workspace_text_file};
 
 use super::bindings::adapter::ResourceMapper;
 use sage_acp_protocol::{
@@ -50,38 +50,6 @@ struct CanonicalRoot {
     root_id: SageRootId,
     native_root: PathBuf,
     identity: RootIdentity,
-}
-
-/// Native-only proof that binds P-02's logical resource to the root and leaf
-/// identities observed at absolute-path ingress. It must not cross IPC or a
-/// durable receipt boundary.
-#[derive(Clone)]
-pub(crate) struct NativeResourceAdmission {
-    resource: SafeResourceRef,
-    root_identity: RootIdentity,
-    file_identity: RootIdentity,
-    roots: Vec<AdmittedRootIdentity>,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-struct AdmittedRootIdentity {
-    root_id: SageRootId,
-    canonical_native_root: PathBuf,
-    identity: RootIdentity,
-}
-
-impl NativeResourceAdmission {
-    pub(crate) fn resource(&self) -> &SafeResourceRef {
-        &self.resource
-    }
-
-    pub(crate) fn root_identity(&self) -> RootIdentity {
-        self.root_identity
-    }
-
-    pub(crate) fn file_identity(&self) -> RootIdentity {
-        self.file_identity
-    }
 }
 
 /// Immutable per-project root snapshot used by harness adapters. Constructing
@@ -143,20 +111,13 @@ impl NativeResourceMapper {
         })
     }
 
+    /// Maps an existing file. The final handle is the same no-follow component
+    /// walk used for bounded reads, never a canonicalize-then-reopen
+    /// approximation.
     pub(crate) fn try_map_existing(
         &self,
         absolute_path: &str,
     ) -> Result<SafeResourceRef, ResourceMapError> {
-        Ok(self.try_admit_existing(absolute_path)?.resource)
-    }
-
-    /// Maps an existing P-02 path and captures the root/leaf handles' native
-    /// identities. The final handle is the same no-follow component walk used
-    /// for bounded reads, never a canonicalize-then-reopen approximation.
-    pub(crate) fn try_admit_existing(
-        &self,
-        absolute_path: &str,
-    ) -> Result<NativeResourceAdmission, ResourceMapError> {
         validate_path_bytes(absolute_path, false)?;
         let supplied = Path::new(absolute_path);
         if !supplied.is_absolute() {
@@ -193,60 +154,7 @@ impl NativeResourceMapper {
         if !metadata.is_file() {
             return Err(ResourceMapError::PathMissing);
         }
-        let file_identity =
-            leaf_identity(&file, &metadata).map_err(|_| ResourceMapError::IdentityChanged)?;
-        Ok(NativeResourceAdmission {
-            resource,
-            root_identity: root.identity,
-            file_identity,
-            roots: self
-                .roots
-                .iter()
-                .map(|root| AdmittedRootIdentity {
-                    root_id: root.root_id.clone(),
-                    canonical_native_root: root.native_root.clone(),
-                    identity: root.identity,
-                })
-                .collect(),
-        })
-    }
-
-    /// Verifies an ingress admission using a freshly constructed mapper. This
-    /// intentionally reconstructs only the admitted root plus relative path;
-    /// callers cannot redirect revalidation through a new absolute spelling.
-    pub(crate) fn revalidate_admission(
-        &self,
-        admission: &NativeResourceAdmission,
-    ) -> Result<(), ResourceMapError> {
-        let roots: Vec<_> = self
-            .roots
-            .iter()
-            .map(|root| AdmittedRootIdentity {
-                root_id: root.root_id.clone(),
-                canonical_native_root: root.native_root.clone(),
-                identity: root.identity,
-            })
-            .collect();
-        if roots != admission.roots {
-            return Err(ResourceMapError::IdentityChanged);
-        }
-        let root = self
-            .roots
-            .iter()
-            .find(|root| root.root_id == admission.resource.root_id)
-            .ok_or(ResourceMapError::IdentityChanged)?;
-        let path = root
-            .native_root
-            .join(admission.resource.relative_path.as_str());
-        let path = path.to_str().ok_or(ResourceMapError::PathNotCanonical)?;
-        let current = self.try_admit_existing(path)?;
-        if current.resource != admission.resource
-            || current.root_identity != admission.root_identity
-            || current.file_identity != admission.file_identity
-        {
-            return Err(ResourceMapError::IdentityChanged);
-        }
-        Ok(())
+        Ok(resource)
     }
 
     fn root_for(&self, actual: &Path) -> Result<&CanonicalRoot, ResourceMapError> {

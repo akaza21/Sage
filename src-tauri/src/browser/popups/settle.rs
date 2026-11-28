@@ -1,7 +1,10 @@
 //! The WebView2 `NewWindowRequested` deferral state machine, behind a seam so
 //! its ordering is unit-tested on Linux. `native.rs` implements the seam with
 //! the real args and deferral.
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(
+    not(windows),
+    expect(dead_code, reason = "only the Windows build uses it")
+)]
 
 /// `complete` must be called exactly once.
 pub(crate) trait NewWindowRequest {
