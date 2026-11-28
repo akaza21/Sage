@@ -5,7 +5,9 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { Copy } from "../../../ui/leanIcons";
+import { ChevronRight, Copy, Workflow } from "../../../ui/leanIcons";
+import { pinnedAgentChatOwner } from "../../../app/agentChatOwner";
+import { openAgentPaneView } from "../../../workbench/agentPaneViewOpen";
 import {
   parseMermaidSource,
   type MermaidDiagram,
@@ -342,4 +344,66 @@ function LaneSvg({
   );
 }
 
-export default MermaidFigure;
+const KIND: Record<string, string> = {
+  graph: "Flowchart",
+  flowchart: "Flowchart",
+  sequencediagram: "Sequence diagram",
+  classdiagram: "Class diagram",
+  statediagram: "State diagram",
+  "statediagram-v2": "State diagram",
+};
+
+function diagramTitle(source: string) {
+  const head = /^\s*(\S+)/u.exec(source)?.[1]?.toLowerCase() ?? "";
+  return KIND[head] ?? "Diagram";
+}
+
+function sourceKey(source: string) {
+  let hash = 5381;
+  for (let index = 0; index < source.length; index += 1)
+    hash = (hash * 33) ^ source.charCodeAt(index);
+  return `${(hash >>> 0).toString(36)}:${source.length}`;
+}
+
+/** A diagram in a message is a compact card; it opens in the right pane. */
+function ChatDiagramCard({ source }: { source: string }) {
+  const title = diagramTitle(source);
+  return (
+    <button
+      className="acp-diagram-card"
+      type="button"
+      aria-label={`Open ${title} in the side pane`}
+      onClick={(event) => {
+        // The message's own Chat, else the Chat the Agent body focuses.
+        const chatId =
+          event.currentTarget.closest<HTMLElement>("[data-chat-id]")?.dataset
+            .chatId ?? pinnedAgentChatOwner();
+        if (chatId)
+          openAgentPaneView(
+            { chatId, kind: "diagram", title, source },
+            sourceKey(source),
+          );
+      }}
+    >
+      <Workflow size={16} aria-hidden="true" />
+      <span>{title}</span>
+      <ChevronRight size={14} aria-hidden="true" />
+    </button>
+  );
+}
+
+/** In a Chat message a diagram is a card that opens it in the side pane. */
+export default function MermaidEntry({
+  card,
+  ...props
+}: {
+  source: string;
+  copySource?: boolean;
+  card?: boolean;
+}) {
+  return card ? (
+    <ChatDiagramCard source={props.source} />
+  ) : (
+    <MermaidFigure {...props} />
+  );
+}
