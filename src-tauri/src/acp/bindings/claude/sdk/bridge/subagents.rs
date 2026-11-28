@@ -140,7 +140,7 @@ impl SdkBridge {
         let mut update = tool_fields(name, block.get("input").unwrap_or(&Value::Null));
         update.insert("sessionUpdate".into(), "tool_call".into());
         update.insert("toolCallId".into(), id.into());
-        update.insert("status".into(), "pending".into());
+        update.insert("status".into(), "in_progress".into());
         self.child(inbound, key, update.into());
     }
 
