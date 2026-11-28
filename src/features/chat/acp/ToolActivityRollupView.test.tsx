@@ -200,11 +200,6 @@ const otherFile: SafeResourceLocation = {
   resource: { rootId: "root-a", relativePath: "src/other.ts" },
 };
 
-const samePathOtherRoot: SafeResourceLocation = {
-  kind: "resource",
-  resource: { rootId: "root-b", relativePath: "src/main.ts" },
-};
-
 const unavailableFile: SafeResourceLocation = {
   kind: "unavailable",
   reason: "foreign",
@@ -384,28 +379,27 @@ describe("ToolActivityRollup", () => {
       expect(toolRollupLabel("subagent", [task])).toBe(`Reviewer ${wording}`);
     }
   });
-  it("groups adjacent completed tools in order and bounds a group", () => {
+  it("groups adjacent tools of one kind family in order and bounds a group", () => {
     const items = [
       tool("file-1", "read"),
-      tool("file-2", "read"),
+      tool("search", "search"),
       tool("command", "execute"),
-      tool("file-3", "read"),
+      tool("edit", "edit"),
+      tool("delete", "delete"),
     ];
     const grouped = groupPrimaryActivities(items);
 
-    expect(grouped).toHaveLength(1);
-    expect(grouped[0]).toMatchObject({
-      kind: "toolRollup",
-      rollup: {
-        kind: "mixed",
-        items: [
-          { id: "file-1" },
-          { id: "file-2" },
-          { id: "command" },
-          { id: "file-3" },
-        ],
-      },
-    });
+    expect(
+      grouped.map((row) =>
+        row.kind === "toolRollup"
+          ? [row.rollup.kind, row.rollup.items.map((item) => item.id)]
+          : null,
+      ),
+    ).toEqual([
+      ["mixed", ["file-1", "search"]],
+      ["execute", ["command"]],
+      ["mixed", ["edit", "delete"]],
+    ]);
     const bounded = groupPrimaryActivities(
       Array.from({ length: 65 }, (_, index) => tool(`file-${index}`, "read")),
     );
@@ -452,63 +446,54 @@ describe("ToolActivityRollup", () => {
     expect(screen.queryByRole("group", { name: "MCP activity" })).toBeNull();
   });
 
-  it("names a single file tool by its file and a group of them without counts", () => {
-    expect(toolRollupLabel("read", [tool("file-1", "read", [mainFile])])).toBe(
-      "Read main.ts",
-    );
-    expect(
-      toolRollupLabel("read", [
-        { ...tool("file-1", "read", [mainFile]), toolState: "inProgress" },
-      ]),
-    ).toBe("Reading main.ts");
-    expect(toolRollupLabel("read", [tool("file-1", "read")])).toBe(
-      "read activity",
-    );
-    for (const locations of [[mainFile], [], [unavailableFile]]) {
+  it.each([
+    ["edit", "Edited files", "Editing files"],
+    ["delete", "Edited files", "Editing files"],
+    ["move", "Edited files", "Editing files"],
+    ["read", "Explored files", "Exploring files"],
+    ["search", "Explored files", "Exploring files"],
+    ["fetch", "Searched the web", "Searching the web"],
+    ["webSearch", "Searched the web", "Searching the web"],
+    ["execute", "Ran a command", "Running a command"],
+    ["mcp", "tool", "tool"],
+    ["other", "other activity", "other activity"],
+  ] as const)(
+    "labels a %s row from its reported tool kind",
+    (kind, settled, live) => {
+      const item = tool(`${kind}-1`, kind, [mainFile]);
+      expect(toolRollupLabel(kind, [item])).toBe(settled);
       expect(
-        toolRollupLabel("read", [
-          tool("file-1", "read", [mainFile]),
-          tool("file-2", "read", locations),
-        ]),
-      ).toBe("Read files");
-    }
+        toolRollupLabel(kind, [{ ...item, toolState: "inProgress" }]),
+      ).toBe(live);
+    },
+  );
+
+  it("opens a file row to one line per file, without leading icons", () => {
+    render(
+      <ToolActivityRollup
+        rollup={{
+          kind: "read",
+          commandActivity: "ordinary",
+          items: [
+            tool("file-1", "read", [mainFile]),
+            tool("file-2", "search", [unavailableFile]),
+          ],
+        }}
+        interactive
+      />,
+    );
+    const row = document.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
+    expect(row.querySelector("summary")).toHaveTextContent("Explored files");
+    expect(row.querySelectorAll("summary svg")).toHaveLength(1);
+    row.open = true;
+    fireEvent(row, new Event("toggle"));
     expect(
-      toolRollupLabel("edit", [
-        tool("diff-1", "edit", [mainFile]),
-        tool("diff-2", "edit", [samePathOtherRoot]),
-      ]),
-    ).toBe("Edited files");
-  });
-
-  it("does not imply one known file in a mixed row with unknown locations", () => {
-    const command = tool("command", "execute");
-    const { rerender } = render(
-      <ToolActivityRollup
-        rollup={{
-          kind: "mixed",
-          commandActivity: "ordinary",
-          items: [tool("edit-unknown", "edit"), command],
-        }}
-        interactive
-      />,
-    );
-    expect(document.querySelector(".acp-tool-rollup__label")).toHaveTextContent(
-      "Edited a file, ran a command",
-    );
-
-    rerender(
-      <ToolActivityRollup
-        rollup={{
-          kind: "mixed",
-          commandActivity: "ordinary",
-          items: [tool("read-unavailable", "read", [unavailableFile]), command],
-        }}
-        interactive
-      />,
-    );
-    expect(document.querySelector(".acp-tool-rollup__label")).toHaveTextContent(
-      "Read a file, ran a command",
-    );
+      [
+        ...row.querySelectorAll(
+          ".acp-tool-rollup__items .acp-tool-rollup__label",
+        ),
+      ].map((label) => label.textContent),
+    ).toEqual(["Read main.ts", "Search activity"]);
   });
 
   it.each([
@@ -524,23 +509,6 @@ describe("ToolActivityRollup", () => {
         ),
       ),
     ).toBe(expected);
-  });
-
-  it("preserves read and edit verbs while counting mixed command calls", () => {
-    expect(
-      toolRollupLabel("mixed", [
-        tool("read", "read"),
-        tool("edit", "edit"),
-        tool("command", "execute"),
-      ]),
-    ).toBe("Read a file, edited a file, ran a command");
-    expect(
-      toolRollupLabel("mixed", [
-        tool("read", "read"),
-        tool("command-1", "execute"),
-        tool("command-2", "execute"),
-      ]),
-    ).toBe("Read a file, ran commands");
   });
 
   it.each([
@@ -971,20 +939,17 @@ describe("ToolActivityRollup", () => {
     );
 
     const row = document.querySelector<HTMLDetailsElement>(".acp-tool-rollup");
-    expect(row?.querySelector("summary")).toHaveTextContent("Editing main.ts");
+    expect(row?.querySelector("summary")).toHaveTextContent("Editing files");
     expect(row?.querySelector(".acp-tool-rollup__label")).toHaveClass(
       "acp-live-shimmer",
     );
     expect(row?.querySelector("summary .acp-state")).toBeNull();
     expect(
-      row?.querySelector("summary svg[data-activity-icon='edit']"),
-    ).not.toBeNull();
-    expect(
       row?.querySelectorAll("summary .acp-tool-rollup__summary-copy svg"),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
   });
 
-  it("draws the icon of the same latest live child that names the row", () => {
+  it("splits a live search and a live command into their own rows", () => {
     const live = (item: ToolItem): ToolItem => ({
       ...item,
       lifecycle: "streaming",
@@ -1003,12 +968,11 @@ describe("ToolActivityRollup", () => {
         interactive
       />,
     );
-    const summary = document.querySelector(".acp-tool-rollup > summary");
-    expect(summary).toHaveTextContent("Running node build.js");
-    expect(summary?.querySelector("svg[data-activity-icon]")).toHaveAttribute(
-      "data-activity-icon",
-      "execute",
-    );
+    expect(
+      [...document.querySelectorAll(".acp-tool-rollup > summary")].map(
+        (summary) => summary.textContent,
+      ),
+    ).toEqual(["Exploring files", "Running node build.js"]);
   });
 
   it.each([
@@ -1106,7 +1070,7 @@ describe("ToolActivityRollup", () => {
         expect(screen.queryByRole("status", { name: "Running" })).toBeNull();
         expect(
           row.querySelectorAll(".acp-tool-rollup__summary-copy svg"),
-        ).toHaveLength(1);
+        ).toHaveLength(0);
       });
     },
   );
@@ -1352,7 +1316,7 @@ describe("ToolActivityRollup", () => {
     );
   });
 
-  it("uses concise activity labels with semantic icons", () => {
+  it("uses concise activity labels without kind icons", () => {
     const { rerender } = render(
       <ToolActivityRollup
         rollup={{
@@ -1364,8 +1328,10 @@ describe("ToolActivityRollup", () => {
       />,
     );
 
-    expect(screen.getByText("Edited main.ts")).toBeVisible();
-    expect(document.querySelector('[data-activity-icon="edit"]')).toBeVisible();
+    expect(screen.getByText("Edited files")).toBeVisible();
+    expect(
+      document.querySelector("summary svg:not(.acp-tool-rollup__chevron)"),
+    ).toBeNull();
 
     rerender(
       <ToolActivityRollup
@@ -1380,8 +1346,8 @@ describe("ToolActivityRollup", () => {
 
     expect(screen.getByText("Ran a command")).toBeVisible();
     expect(
-      document.querySelector('[data-activity-icon="execute"]'),
-    ).toBeVisible();
+      document.querySelector("summary svg:not(.acp-tool-rollup__chevron)"),
+    ).toBeNull();
   });
 
   it("keeps a generic write projection out of the edited-file rollup", () => {
@@ -1501,21 +1467,15 @@ describe("ToolActivityRollup", () => {
   });
 
   it.each([
-    [["read", "read", "execute"], "Read files, ran a command"],
-    [
-      ["mcp", "webSearch", "other", "execute"],
-      "Used OpenAI Developer Docs and Search Service integrations, used a tool, ran a command",
-    ],
+    [["read", "read"], "Explored files"],
+    [["edit", "delete"], "Edited files"],
+    [["execute", "execute"], "Ran commands"],
     [["mcp", "mcp"], "Used OpenAI Developer Docs integration"],
     [["imageView"], "Viewed an image"],
     [["imageView", "imageView"], "Viewed images"],
-    [["webSearch"], "Web run"],
-    [["search", "read"], "Explored files, read a file"],
-    [
-      ["read", "edit", "think", "switchMode"],
-      "Read a file, edited a file, used tools",
-    ],
-    [["other", "read", "think"], "Used tools, read a file"],
+    [["webSearch"], "Searched the web"],
+    [["search", "read"], "Explored files"],
+    [["other", "other"], "Used tools"],
   ] as const)("words a finished %j group as %s", (kinds, expected) => {
     const items = kinds.map((kind, index) => {
       const item = tool(
@@ -1547,7 +1507,7 @@ describe("ToolActivityRollup", () => {
     expect(label).not.toMatch(/activity ·/);
   });
 
-  it("names the current child of a live group and keeps finished groups apart", () => {
+  it("names a live group by its kind family, or by its running command", () => {
     const read = tool("read", "read", [mainFile]);
     const live = {
       ...tool("live", "execute"),
@@ -1555,18 +1515,18 @@ describe("ToolActivityRollup", () => {
       terminalAt: null,
     };
     live.payload.inputSummary = "node build.js";
-    expect(toolRollupLabel("mixed", [read, live])).toBe(
+    expect(toolRollupLabel("execute", [tool("done", "execute"), live])).toBe(
       "Running node build.js",
     );
     expect(
-      toolRollupLabel("mixed", [
-        live,
-        { ...read, toolState: "inProgress" as const },
+      toolRollupLabel("read", [
+        read,
+        { ...tool("read-2", "read", [mainFile]), toolState: "inProgress" },
       ]),
-    ).toBe("Reading main.ts");
+    ).toBe("Exploring files");
     const mcp = tool("mcp", "mcp");
     expect(
-      toolRollupLabel("mixed", [read, { ...mcp, toolState: "inProgress" }]),
+      toolRollupLabel("mcp", [mcp, { ...mcp, toolState: "inProgress" }]),
     ).toBe("tool");
   });
 });
