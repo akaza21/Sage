@@ -37,6 +37,11 @@ pub struct HarnessDefinition {
     /// than this one, which Sage would run directly.
     #[serde(default)]
     pub direct_from_version: Option<String>,
+    /// Whether the binding a new chat would use starts only in a Project
+    /// with exactly one registered root, so a chat without a Project cannot
+    /// start it.
+    #[serde(default)]
+    pub requires_project_root: bool,
 }
 
 /// A newer published release and the command that installs it.

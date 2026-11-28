@@ -246,6 +246,27 @@ mod tests {
     }
 
     #[test]
+    fn catalog_reports_which_bindings_need_a_project_root() {
+        let definitions = HarnessCatalog::with_codex_registration_and_presence(
+            CodexBindingRegistration::unavailable_for_test(),
+            CodexHostPresence::Absent,
+        )
+        .settled_for_test()
+        .definitions();
+        for (id, required) in [
+            ("codex", true),
+            ("claude-code", false),
+            ("opencode", false),
+            ("pi", false),
+            ("gemini-cli", false),
+            (SIMULATOR_ID, false),
+        ] {
+            let wire = serde_json::to_value(by_id(&definitions, id)).unwrap();
+            assert_eq!(wire["requiresProjectRoot"], required, "{id}");
+        }
+    }
+
+    #[test]
     fn catalog_projects_an_absent_unbound_acp_harness_without_a_binding() {
         let catalog = HarnessCatalog::with_codex_registration_and_presence(
             CodexBindingRegistration::unavailable_for_test(),
@@ -382,7 +403,8 @@ mod tests {
                     "update",
                     "latestVersion",
                     "runsVersion",
-                    "directFromVersion"
+                    "directFromVersion",
+                    "requiresProjectRoot"
                 ]
                 .into_iter()
                 .collect()

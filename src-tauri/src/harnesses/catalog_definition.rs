@@ -4,6 +4,7 @@ pub(super) fn annotate_binding(
     definition: &mut HarnessDefinition,
     record: &crate::acp::bindings::registry::BindingRecord,
 ) {
+    definition.requires_project_root = record.requires_project_root();
     match record.bound_build() {
         Some(bound) => {
             definition.bound_version = safe_display_version(&bound.reported_version);
@@ -81,6 +82,7 @@ pub(super) fn definition(
         latest_version: None,
         runs_version: None,
         direct_from_version: None,
+        requires_project_root: false,
     };
     definition
         .validate_transport_contract()
