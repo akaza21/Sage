@@ -21,10 +21,9 @@ export function visibleChangeStatus(change: FileChange): GitFileState {
 }
 
 export function sourceChangeStatusChip(change: FileChange): string {
-  if (isConflictedChange(change)) {
-    return STATUS_CHIPS.conflicted;
-  }
-  return STATUS_CHIPS[visibleChangeStatus(change)];
+  return STATUS_CHIPS[
+    isConflictedChange(change) ? "conflicted" : visibleChangeStatus(change)
+  ];
 }
 
 export function conflictGroupLabel(progress: {
@@ -33,20 +32,11 @@ export function conflictGroupLabel(progress: {
   revertInProgress?: boolean;
 }): string {
   const kinds = [
-    progress.rebaseInProgress === true,
-    progress.cherryPickInProgress === true,
-    progress.revertInProgress === true,
-  ].filter(Boolean).length;
-  if (kinds !== 1) {
-    return "Conflicts";
-  }
-  if (progress.rebaseInProgress === true) {
-    return "Rebase";
-  }
-  if (progress.cherryPickInProgress === true) {
-    return "Cherry-pick";
-  }
-  return "Revert";
+    progress.rebaseInProgress === true && "Rebase",
+    progress.cherryPickInProgress === true && "Cherry-pick",
+    progress.revertInProgress === true && "Revert",
+  ].filter(Boolean);
+  return kinds.length === 1 ? (kinds[0] as string) : "Conflicts";
 }
 
 export function partitionSourceChanges(changes: readonly FileChange[]): {
@@ -56,11 +46,7 @@ export function partitionSourceChanges(changes: readonly FileChange[]): {
   const conflicts: FileChange[] = [];
   const others: FileChange[] = [];
   for (const change of changes) {
-    if (isConflictedChange(change)) {
-      conflicts.push(change);
-    } else {
-      others.push(change);
-    }
+    (isConflictedChange(change) ? conflicts : others).push(change);
   }
   return { conflicts, others };
 }

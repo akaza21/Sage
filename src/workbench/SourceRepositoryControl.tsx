@@ -5,7 +5,7 @@ import { repositoryTransportAction } from "../features/git/primaryAction";
 import { canPushRemote, visibleRemotes } from "../features/git/remotes";
 import { SearchablePicker } from "../ui/SearchablePicker";
 import {
-  sourceActionChanges,
+  refreshSourceControl,
   sourceActionCandidates,
   type SourceGroupAction,
 } from "../features/git/sourceControlActions";
@@ -29,17 +29,10 @@ export function SourceRepositoryControl({
   onGroupAction: (action: SourceGroupAction) => void;
 }) {
   const formId = useId();
-  const reasonId = useId();
-  const refresh = useWorkbenchStore((state) => state.refreshRepository);
-  const loadInventory = useWorkbenchStore(
-    (state) => state.loadRepositoryInventory,
-  );
-  const pull = useWorkbenchStore((state) => state.pullRepository);
-  const push = useWorkbenchStore((state) => state.pushRemote);
-  const action = writable ? repositoryTransportAction(repository) : null;
-  const transport = action;
+  const reasonId = `${formId}-r`;
+  const transport = writable ? repositoryTransportAction(repository) : null;
   const publishRemotes =
-    writable && !repository.upstream && !action
+    writable && !repository.upstream && !transport
       ? visibleRemotes(repository.remotes).filter((remote) =>
           canPushRemote(repository, remote),
         )
@@ -81,7 +74,8 @@ export function SourceRepositoryControl({
               disabled={
                 controlsDisabled ||
                 !writable ||
-                sourceActionChanges(repository, "stage").length === 0
+                repository.truncated ||
+                repository.changes.length > 300
               }
               onClick={() => onGroupAction("stage")}
             >
@@ -94,10 +88,7 @@ export function SourceRepositoryControl({
             aria-label="Refresh Source Control"
             title="Refresh"
             disabled={controlsDisabled}
-            onClick={() => {
-              void refresh();
-              void loadInventory();
-            }}
+            onClick={refreshSourceControl}
           >
             <RefreshCw size={14} aria-hidden="true" />
           </button>
@@ -127,9 +118,15 @@ export function SourceRepositoryControl({
           title={transport.reason ?? transport.label}
           aria-describedby={transport.reason ? reasonId : undefined}
           onClick={() => {
-            if (transport.kind === "pull") void pull(repository.rootId);
-            else if (transport.kind === "push" || transport.kind === "publish")
-              void push(repository.rootId, transport.remote);
+            const store = useWorkbenchStore.getState();
+            if (transport.kind === "pull") {
+              void store.pullRepository(repository.rootId);
+            } else if (
+              transport.kind === "push" ||
+              transport.kind === "publish"
+            ) {
+              void store.pushRemote(repository.rootId, transport.remote);
+            }
           }}
         >
           {transport.label}
@@ -152,7 +149,11 @@ export function SourceRepositoryControl({
             id: remote,
             label: remote,
           }))}
-          onSelect={(remote) => void push(repository.rootId, remote)}
+          onSelect={(remote) =>
+            void useWorkbenchStore
+              .getState()
+              .pushRemote(repository.rootId, remote)
+          }
         />
       ) : null}
     </>
