@@ -31,20 +31,6 @@
   font-weight: var(--font-weight-medium);
 }
 
-.composer__queued-fold {
-  display: grid;
-  width: 20px;
-  height: 20px;
-  flex: none;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  color: var(--color-text-muted);
-  background: transparent;
-  cursor: pointer;
-}
-
 .composer__queued-fold[aria-expanded="false"] > svg {
   transform: rotate(180deg);
 }
@@ -129,34 +115,6 @@
   white-space: nowrap;
 }
 
-.composer__queued-row button {
-  display: grid;
-  width: 24px;
-  height: 24px;
-  flex: none;
-  place-items: center;
-  border: 0;
-  border-radius: var(--radius-pill);
-  color: var(--color-text-muted);
-  background: transparent;
-  cursor: pointer;
-}
-
-.composer__queued-row button:hover:not(:disabled),
-.composer__queued-fold:hover {
-  color: var(--color-text-primary);
-  background: var(--color-fill-soft);
-}
-
-.composer__queued-row button:disabled {
-  color: var(--color-text-disabled);
-  cursor: not-allowed;
-}
-
-.composer__queued button:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-ring-offset);
-}
 
 @container (max-width: 360px) {
   .composer__queued-when {

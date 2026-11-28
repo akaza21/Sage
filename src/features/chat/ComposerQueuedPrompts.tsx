@@ -71,7 +71,7 @@ export function ComposerQueuedPrompts({
         </span>
         <button
           type="button"
-          className="composer__queued-fold"
+          className="pill-button pill-button--section composer__queued-fold"
           aria-label={`${folded ? "Expand" : "Collapse"} queued messages`}
           aria-expanded={!folded}
           onClick={() => setFolded(!folded)}
@@ -100,8 +100,9 @@ export function ComposerQueuedPrompts({
                 {prompt.status === "blocked" ? (
                   <button
                     type="button"
+                    className="pill-button pill-button--inline"
                     aria-label={`Retry queued message: ${prompt.text}`}
-                    title="Retry when ready"
+                    data-tooltip="Retry when ready"
                     disabled={disabled}
                     onClick={() => onRetry?.(prompt.id)}
                   >
@@ -116,9 +117,9 @@ export function ComposerQueuedPrompts({
                 !busy ? (
                   <button
                     type="button"
-                    className="composer__queued-steer"
+                    className="pill-button pill-button--inline"
                     aria-label={`Send now: ${prompt.text}`}
-                    title={
+                    data-tooltip={
                       prompt.status === "outcomeUnknown"
                         ? "Retry with the same message ID"
                         : "Send now, without interrupting the agent"
@@ -132,8 +133,9 @@ export function ComposerQueuedPrompts({
                 {onEdit && textOnly && prompt.status !== "outcomeUnknown" ? (
                   <button
                     type="button"
+                    className="pill-button pill-button--inline"
                     aria-label={`Edit queued message: ${prompt.text}`}
-                    title="Edit"
+                    data-tooltip="Edit"
                     disabled={disabled || busy}
                     onClick={() => {
                       onEdit(prompt.text);
@@ -150,8 +152,9 @@ export function ComposerQueuedPrompts({
                     else rowTriggersRef.current.delete(prompt.id);
                   }}
                   type="button"
+                  className="pill-button pill-button--inline"
                   aria-label={`Delete queued message: ${prompt.text}`}
-                  title="Delete"
+                  data-tooltip="Delete"
                   disabled={
                     prompt.status === "saving" || prompt.status === "deleting"
                   }

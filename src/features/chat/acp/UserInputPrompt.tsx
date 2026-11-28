@@ -219,6 +219,7 @@ export function UserInputPrompt({
         <div className="acp-user-input__head-actions">
           <button
             type="button"
+            className="pill-button pill-button--inline"
             aria-expanded={!collapsed}
             aria-label={collapsed ? "Expand question" : "Collapse question"}
             data-tooltip={collapsed ? "Expand" : "Collapse"}
@@ -232,6 +233,7 @@ export function UserInputPrompt({
           </button>
           <button
             type="button"
+            className="pill-button pill-button--inline"
             aria-label={link ? "Cancel link" : "Cancel question"}
             data-tooltip="Cancel"
             disabled={pending}
