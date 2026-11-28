@@ -50,6 +50,14 @@ pub(super) fn migrate(connection: &rusqlite::Connection) -> AppResult<()> {
             ))
             .db()?,
     }
+    connection
+        .execute_batch(
+            "INSERT OR IGNORE INTO binding_access_modes(binding_id,mode)
+               SELECT 'claude-code-sdk',mode FROM binding_access_modes
+               WHERE binding_id='claude-agent-acp';
+             DELETE FROM binding_access_modes WHERE binding_id='claude-agent-acp';",
+        )
+        .db()?;
     Ok(())
 }
 
@@ -238,7 +246,7 @@ mod tests {
             BTreeMap::from([("codex-app-server".into(), WorkspaceWrite)])
         );
         let modes = BTreeMap::from([
-            ("claude-agent-acp".into(), AcceptEdits),
+            ("claude-code-sdk".into(), AcceptEdits),
             ("codex-app-server".into(), WorkspaceWrite),
         ]);
         store.set_session_access_modes(&modes).unwrap();
@@ -250,6 +258,25 @@ mod tests {
                 .unwrap(),
             modes
         );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn legacy_claude_acp_access_default_migrates_to_claude_sdk_on_open() {
+        let directory = std::env::temp_dir().join(format!("sage-access-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("settings.sqlite");
+        let store = SettingsStore::open(&path).unwrap();
+        store
+            .set_session_access_modes(&BTreeMap::from([("claude-agent-acp".into(), AcceptEdits)]))
+            .unwrap();
+        drop(store);
+        let reopened = SettingsStore::open(&path).unwrap();
+        assert_eq!(
+            reopened.session_access_modes().unwrap(),
+            BTreeMap::from([("claude-code-sdk".into(), AcceptEdits)])
+        );
+        drop(reopened);
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -309,7 +336,7 @@ mod tests {
         assert!(store.session_access_modes().unwrap().is_empty());
         let modes = BTreeMap::from([
             ("codex-app-server".into(), WorkspaceWrite),
-            ("claude-agent-acp".into(), Ask),
+            ("claude-code-sdk".into(), Ask),
             ("opencode-acp".into(), ReadOnly),
         ]);
         store.set_session_access_modes(&modes).unwrap();
@@ -388,8 +415,8 @@ mod tests {
             .unwrap();
         assert_eq!(
             store
-                .migrate_session_access_modes(Some("claude-agent-acp"))
-                .unwrap()["claude-agent-acp"],
+                .migrate_session_access_modes(Some("claude-code-sdk"))
+                .unwrap()["claude-code-sdk"],
             ReadOnly
         );
         assert!(!store.pending_access_migration().unwrap());

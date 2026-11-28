@@ -29,14 +29,6 @@ pub struct HarnessDefinition {
     /// succeeds or while checking is off.
     #[serde(default)]
     pub latest_version: Option<String>,
-    /// The release Sage runs when it is not the installed one, such as the
-    /// CLI an adapter bundles; `None` when Sage runs the installed release.
-    #[serde(default)]
-    pub runs_version: Option<String>,
-    /// Set while Sage runs a fallback because the installed release is older
-    /// than this one, which Sage would run directly.
-    #[serde(default)]
-    pub direct_from_version: Option<String>,
 }
 
 /// A newer published release and the command that installs it.

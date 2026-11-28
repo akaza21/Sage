@@ -78,8 +78,8 @@ fn owner() -> RuntimeOwner {
 }
 
 fn select(session: &Session, mode: SessionAccessMode) -> Result<(), AcpIpcError> {
-    let native = crate::acp::bindings::access_policy::session_mode("claude-agent-acp", mode);
-    apply_session_mode(session, owner(), "claude-agent-acp", mode, native)
+    let native = crate::acp::bindings::access_policy::session_mode("claude-code-sdk", mode);
+    apply_session_mode(session, owner(), "claude-code-sdk", mode, native)
 }
 
 #[test]
@@ -126,13 +126,25 @@ fn a_mode_the_session_does_not_offer_is_refused() {
 }
 
 #[test]
-fn every_full_access_turn_is_logged() {
+fn every_permissive_access_turn_is_logged() {
     let session = Session::reporting("default", CLAUDE);
     let (results, captured) = sage_test_support::test_diagnostics::capture_diagnostics(|| {
-        let first = select(&session, SessionAccessMode::FullAccess);
+        let first = apply_session_mode(
+            &session,
+            owner(),
+            "claude-code-sdk",
+            SessionAccessMode::FullAccess,
+            Some("bypassPermissions"),
+        );
         let session = Session::reporting("bypassPermissions", CLAUDE);
-        let second = select(&session, SessionAccessMode::FullAccess);
-        let third = select(&session, SessionAccessMode::FullAccess);
+        let second = apply_session_mode(
+            &session,
+            owner(),
+            "claude-code-sdk",
+            SessionAccessMode::FullAccess,
+            Some("bypassPermissions"),
+        );
+        let third = select(&session, SessionAccessMode::Auto);
         [first, second, third]
     });
     assert!(results.iter().all(Result::is_ok));
@@ -144,7 +156,7 @@ fn every_full_access_turn_is_logged() {
     );
     let session = Session::reporting("default", &["default"]);
     let (result, captured) = sage_test_support::test_diagnostics::capture_diagnostics(|| {
-        select(&session, SessionAccessMode::FullAccess)
+        select(&session, SessionAccessMode::Auto)
     });
     assert!(result.is_err());
     assert!(!captured.contains("Permissive access mode for this turn"));
@@ -203,11 +215,11 @@ impl chat::LiveChatHost for Session {
 }
 
 fn choose(session: &Session, mode: SessionAccessMode, stepped_down: bool) -> bool {
-    let native = crate::acp::bindings::access_policy::session_mode("claude-agent-acp", mode);
+    let native = crate::acp::bindings::access_policy::session_mode("claude-code-sdk", mode);
     chat::apply_live_chat_access(
         session,
         owner(),
-        "claude-agent-acp",
+        "claude-code-sdk",
         mode,
         native,
         stepped_down,
@@ -217,7 +229,7 @@ fn choose(session: &Session, mode: SessionAccessMode, stepped_down: bool) -> boo
 
 #[test]
 fn a_chat_choice_reaches_an_idle_session_at_once() {
-    let session = Session::reporting("bypassPermissions", CLAUDE);
+    let session = Session::reporting("auto", CLAUDE);
     assert!(!choose(&session, SessionAccessMode::Ask, true));
     assert_eq!(
         session.applied(),
@@ -230,7 +242,7 @@ fn a_chat_choice_reaches_an_idle_session_at_once() {
 
 #[test]
 fn stepping_down_from_a_permissive_mode_cancels_the_running_turn() {
-    let mut session = Session::reporting("bypassPermissions", CLAUDE);
+    let mut session = Session::reporting("auto", CLAUDE);
     session.turn = Some(Ok(()));
     assert!(choose(&session, SessionAccessMode::Plan, true));
     assert_eq!(*session.cancelled.lock().unwrap(), 1);
@@ -252,7 +264,7 @@ fn leaving_a_default_auto_steps_down_and_choosing_it_again_does_not() {
     let root = std::env::temp_dir().join(format!("sage-step-down-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
     let state = claude_chat_in_plan(&root);
-    let fresh = chat::running_mode(&state, "claude-agent-acp", &session("session-new"));
+    let fresh = chat::running_mode(&state, "claude-code-sdk", &session("session-new"));
     assert_eq!(
         fresh,
         Some(Auto),
@@ -260,7 +272,7 @@ fn leaving_a_default_auto_steps_down_and_choosing_it_again_does_not() {
     );
     assert!(chat::steps_down(fresh, Ask));
     assert!(!chat::steps_down(fresh, Auto));
-    let planned = chat::running_mode(&state, "claude-agent-acp", &session("session-a"));
+    let planned = chat::running_mode(&state, "claude-code-sdk", &session("session-a"));
     assert_eq!(planned, Some(Plan));
     assert!(!chat::steps_down(planned, Ask));
     assert!(chat::steps_down(Some(FullAccess), Auto));
@@ -272,11 +284,13 @@ fn leaving_a_default_auto_steps_down_and_choosing_it_again_does_not() {
 fn a_chat_can_step_down_while_its_harness_is_unavailable() {
     use SessionAccessMode::{AcceptEdits, Ask, Auto, FullAccess, Plan, ReadOnly, WorkspaceWrite};
     let registry = crate::acp::bindings::registry::BindingRegistry::default();
-    for mode in [Ask, AcceptEdits, Plan, Auto] {
-        assert!(chat::carries_mode(&registry, "claude-agent-acp", mode));
-    }
-    for mode in [ReadOnly, WorkspaceWrite, FullAccess] {
-        assert!(!chat::carries_mode(&registry, "claude-agent-acp", mode));
+    for binding in ["claude-code-sdk", "claude-agent-acp"] {
+        for mode in [Ask, AcceptEdits, Plan, Auto] {
+            assert!(chat::carries_mode(&registry, binding, mode));
+        }
+        for mode in [ReadOnly, WorkspaceWrite, FullAccess] {
+            assert!(!chat::carries_mode(&registry, binding, mode));
+        }
     }
     assert!(!chat::carries_mode(&registry, "unknown-harness", Ask));
 }
@@ -286,7 +300,7 @@ fn every_mode_a_binding_admits_is_in_its_own_table() {
     use crate::acp::bindings::access_policy::{admitted_modes, lists_mode};
     let registry = crate::acp::bindings::registry::BindingRegistry::default();
     for binding in [
-        "claude-agent-acp",
+        "claude-code-sdk",
         "codex-app-server",
         "opencode-acp",
         "pi-rpc",
@@ -314,7 +328,7 @@ async fn grant(
         dialog,
         &native_confirm::ConfirmGate::default(),
         timing,
-        "claude-agent-acp",
+        "claude-code-sdk",
         GrantChatAccessRequest {
             session_id: SageAgentSessionId::parse("session-access").unwrap(),
             mode: SessionAccessMode::FullAccess,
@@ -508,30 +522,20 @@ fn a_prompt_whose_inherited_access_cannot_be_resolved_is_refused() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// `chat_going_on_from_plan`'s chat, its Claude binding admitted.
+/// `chat_going_on_from_plan`'s chat, its Claude SDK binding admitted.
 fn claude_chat_in_plan(root: &std::path::Path) -> AppState {
-    use crate::acp::bindings::claude::ClaudeBindingRegistration;
-    use crate::harness_discovery::{ClaudeLaunchDiscovery, DiscoveredClaudeLaunch};
     let plain = chat_going_on_from_plan(&[]);
-    let adapter = root.join("adapter.js");
-    let node = root.join("node.exe");
-    std::fs::write(&adapter, b"adapter").unwrap();
-    std::fs::write(&node, b"node").unwrap();
-    let claude = ClaudeBindingRegistration::admitted_for_test(ClaudeLaunchDiscovery::Present(
-        Box::new(DiscoveredClaudeLaunch {
-            adapter_path: adapter.clone(),
-            adapter_version: "0.76.0".into(),
-            acp_sdk_version: "1.4.0".into(),
-            node_engine: ">=22".into(),
-            node_path: node.clone(),
-            node_version: "22.18.0".into(),
-            adapter_sha256: crate::harness_discovery::sha256_file(&adapter).unwrap(),
-            node_sha256: crate::harness_discovery::sha256_file(&node).unwrap(),
-        }),
-    ));
+    let launcher = root.join("claude.exe");
+    std::fs::write(&launcher, b"claude").unwrap();
     let registry = std::sync::Arc::new(crate::acp::bindings::registry::BindingRegistry::new(
         crate::acp::bindings::codex::CodexBindingRegistration::unavailable_for_test(),
-        claude,
+    ));
+    registry.claude_sdk_admission().apply_discovery(Some(
+        &crate::harness_discovery::InstalledHarness {
+            id: "claude-code",
+            executable: launcher,
+            version: Some("2.1.300".into()),
+        },
     ));
     AppState {
         acp: AcpService::new_with_registry_for_test(
@@ -559,18 +563,13 @@ fn a_harness_started_turn_may_run_only_in_the_mode_of_the_chats_current_access()
         harness_turn_grant(&state, &owner),
         Some((SessionAccessMode::Plan, Some("plan")))
     );
-    let full = SessionAccessMode::FullAccess;
-    let token = state
-        .settings
-        .prepare_chat_access("session-a", full, 2)
-        .unwrap();
     state
         .settings
-        .grant_chat_access("session-a", full, &token, 2)
+        .set_chat_access("session-a", SessionAccessMode::Auto, 2)
         .unwrap();
     assert_eq!(
         harness_turn_grant(&state, &owner),
-        Some((full, Some("bypassPermissions")))
+        Some((SessionAccessMode::Auto, Some("auto")))
     );
     state
         .settings
@@ -579,7 +578,7 @@ fn a_harness_started_turn_may_run_only_in_the_mode_of_the_chats_current_access()
     assert_eq!(
         harness_turn_grant(&state, &owner),
         Some((SessionAccessMode::Ask, Some("default"))),
-        "a step down from Full access applies to the next harness turn"
+        "a step down applies to the next harness turn"
     );
     let unknown = RuntimeOwner {
         session_id: session("session-unknown"),

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use super::{
-    AuthProvider, BindingRegistry, ClaudeAdmissionUnavailable, ClaudeBindingRegistration,
-    CodexAdmissionUnavailable, CodexBindingRegistration, ModelProvider, claude_sdk, pi,
+    AuthProvider, BindingRegistry, CodexAdmissionUnavailable, CodexBindingRegistration,
+    ModelProvider, claude_sdk, pi,
 };
 
 impl BindingRegistry {
@@ -11,10 +11,7 @@ impl BindingRegistry {
     ) -> Result<Self, crate::acp::bindings::adapter::AdapterRuntimeError> {
         let binding =
             crate::acp::bindings::pi::fixture_admission::PiFixtureBinding::admit(selection)?;
-        let mut registry = Self::new(
-            CodexBindingRegistration::fixture_disabled(),
-            ClaudeBindingRegistration::fixture_disabled(),
-        );
+        let mut registry = Self::new(CodexBindingRegistration::fixture_disabled());
         registry.isolate_fixture_records("pi");
         registry.pi = Some(pi::record(binding));
         Ok(registry)
@@ -28,7 +25,7 @@ impl BindingRegistry {
         let offers_models =
             sage_acp_protocol::native_cases::native_case_offers_models(&selection.case);
         let codex = CodexBindingRegistration::desktop_fixture(selection)?;
-        let mut registry = Self::new(codex, ClaudeBindingRegistration::fixture_disabled());
+        let mut registry = Self::new(codex);
         registry.codex.model_provider = if offers_models {
             ModelProvider::CodexAccount
         } else {
@@ -41,35 +38,21 @@ impl BindingRegistry {
 
     pub(crate) fn desktop_claude_fixture(
         selection: crate::launch_profile::FixtureSelection,
-    ) -> Result<Self, ClaudeAdmissionUnavailable> {
-        if sage_acp_protocol::native_cases::native_case_matches(&selection.case, "claude-sdk") {
-            let sdk = claude_sdk::fixture_record(selection)
-                .map_err(|_| ClaudeAdmissionUnavailable::Drift)?;
-            let mut registry = Self::new(
-                CodexBindingRegistration::fixture_disabled(),
-                ClaudeBindingRegistration::fixture_disabled(),
-            );
-            registry.isolate_fixture_records(sdk.harness_id);
-            registry.claude_sdk = sdk;
-            return Ok(registry);
-        }
-        let claude = ClaudeBindingRegistration::desktop_fixture(selection)?;
-        let mut registry = Self::new(CodexBindingRegistration::fixture_disabled(), claude);
-        registry.claude.model_provider = ModelProvider::NoAccountModels;
-        registry.claude.auth_provider = AuthProvider::None;
-        registry.isolate_fixture_records(registry.claude.harness_id);
+    ) -> Result<Self, crate::acp::bindings::adapter::AdapterRuntimeError> {
+        let sdk = claude_sdk::fixture_record(selection)?;
+        let mut registry = Self::new(CodexBindingRegistration::fixture_disabled());
+        registry.isolate_fixture_records(sdk.harness_id);
+        registry.claude_sdk = sdk;
         Ok(registry)
     }
 
     fn isolate_fixture_records(&mut self, active_harness: &str) {
-        // Fixtures drive their own records; the SDK binding never shadows them.
         self.claude_sdk = claude_sdk::record(Arc::new(
             crate::acp::bindings::claude::sdk::ClaudeSdkBindingRegistration::fixture_disabled(),
         ));
-        self.claude_sdk.session_operations_enabled = false;
         for record in [
             &mut self.codex,
-            &mut self.claude,
+            &mut self.claude_sdk,
             &mut self.opencode,
             &mut self.pi_native,
         ]

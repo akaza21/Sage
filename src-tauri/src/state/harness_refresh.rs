@@ -63,11 +63,10 @@ impl AppState {
             "harness-discovery-changed-v1",
             state.harnesses.definitions(),
         );
-        let (claude, discovered) = std::thread::scope(|scope| {
-            let claude = scope.spawn(crate::harness_discovery::discover_claude_launch);
+        let discovered = std::thread::scope(|_scope| {
             // Each harness is admitted and shown as soon as its own probe
             // answers; a slow one never holds back the rest.
-            let discovered = crate::harness_discovery::enrich_installed_harness_versions_each(
+            crate::harness_discovery::enrich_installed_harness_versions_each(
                 &presence,
                 &state.harness_version_cache,
                 |probed| {
@@ -77,14 +76,9 @@ impl AppState {
                         state.harnesses.definitions(),
                     );
                 },
-            );
-            let claude = claude.join().unwrap_or_else(|_| {
-                tracing::warn!("Claude launch discovery panicked");
-                crate::harness_discovery::ClaudeLaunchDiscovery::AdapterVersionUnreadable
-            });
-            (claude, discovered)
+            )
         });
-        state.harnesses.apply_discovery(claude, discovered.clone());
+        state.harnesses.apply_discovery(discovered.clone());
         let _ = app.emit(
             "harness-discovery-changed-v1",
             state.harnesses.definitions(),

@@ -8,7 +8,6 @@ mod undo;
 pub(crate) use title::TitleCapability;
 
 use crate::acp::bindings::{
-    claude::{AdmittedClaudeBinding, ClaudeBindingRegistration},
     codex::{AdmittedCodexBinding, CodexBindingRegistration},
     runtime::RuntimeFactory,
     standard_acp::{
@@ -57,7 +56,6 @@ type CloseDispatch =
 
 pub(super) enum Admission {
     Codex(CodexBindingRegistration),
-    Claude(Arc<ClaudeBindingRegistration>),
     ClaudeSdk(Arc<crate::acp::bindings::claude::sdk::ClaudeSdkBindingRegistration>),
     OpenCode(Arc<OpenCodeBindingRegistration>),
     CustomAcp(Arc<CustomAcpRegistration>),
@@ -76,7 +74,6 @@ pub(crate) struct BoundBuild {
 
 pub(super) enum AdmittedBinding {
     Codex(Arc<AdmittedCodexBinding>),
-    Claude(Arc<AdmittedClaudeBinding>),
     ClaudeSdk(Arc<crate::acp::bindings::claude::sdk::AdmittedClaudeSdkBinding>),
     #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
     Pi(Arc<crate::acp::bindings::pi::fixture_admission::PiFixtureBinding>),
@@ -172,6 +169,10 @@ impl BindingRecord {
     pub(super) fn serves_binding(&self, id: &str) -> bool {
         match &self.admission {
             Admission::CustomAcp(registration) => registration.serves(id),
+            Admission::ClaudeSdk(_) => {
+                self.binding_id == id
+                    || id == crate::acp::bindings::claude::LEGACY_CLAUDE_BINDING_ID
+            }
             _ => self.binding_id == id,
         }
     }
@@ -179,7 +180,6 @@ impl BindingRecord {
     pub(crate) fn access_policy_binding_id(&self) -> &'static str {
         match &self.admission {
             Admission::Codex(_) => crate::acp::bindings::codex::CODEX_BINDING_ID,
-            Admission::Claude(_) => crate::acp::bindings::claude::CLAUDE_BINDING_ID,
             Admission::ClaudeSdk(_) => crate::acp::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID,
             Admission::OpenCode(_) => crate::acp::bindings::standard_acp::OPENCODE_BINDING_ID,
             Admission::CustomAcp(_) => CUSTOM_ACP_POLICY_ID,
@@ -192,11 +192,8 @@ impl BindingRecord {
     pub(crate) fn sends_prompt_blocks(&self) -> bool {
         // The Claude Agent SDK bridge turns an embedded resource into a
         // context text block and a link into an `@path` mention.
-        use Admission::{Claude, ClaudeSdk, CustomAcp, OpenCode};
-        matches!(
-            self.admission,
-            Claude(_) | ClaudeSdk(_) | OpenCode(_) | CustomAcp(_)
-        )
+        use Admission::{ClaudeSdk, CustomAcp, OpenCode};
+        matches!(self.admission, ClaudeSdk(_) | OpenCode(_) | CustomAcp(_))
     }
 
     pub(crate) fn session_operations_enabled(&self) -> bool {
@@ -216,10 +213,6 @@ impl BindingRecord {
                 .refresh()
                 .map(AdmittedBinding::Codex)
                 .map_err(RegistryAdmissionUnavailable::Codex)?,
-            Admission::Claude(admission) => admission
-                .refresh()
-                .map(AdmittedBinding::Claude)
-                .map_err(RegistryAdmissionUnavailable::Claude)?,
             Admission::ClaudeSdk(admission) => admission
                 .refresh()
                 .map(AdmittedBinding::ClaudeSdk)
@@ -257,7 +250,6 @@ impl BindingRecord {
             #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
             Admission::Pi(binding) => binding.revalidate().is_ok(),
             Admission::Codex(admission) => admission.is_available(),
-            Admission::Claude(admission) => admission.is_available(),
             Admission::ClaudeSdk(admission) => admission.is_available(),
             Admission::OpenCode(admission) => admission.is_available(),
             Admission::CustomAcp(admission) => admission.admitted().is_some(),
@@ -278,12 +270,6 @@ impl BindingRecord {
                 reported_version: binding.harness_version().to_owned(),
                 characterisation: binding.characterisation(),
                 account_model_discovery: binding.model_discovery_available().unwrap_or(false),
-                start_mode: None,
-            }),
-            Admission::Claude(admission) => admission.admitted().map(|binding| BoundBuild {
-                reported_version: binding.harness_version().to_owned(),
-                characterisation: binding.characterisation(),
-                account_model_discovery: false,
                 start_mode: None,
             }),
             Admission::ClaudeSdk(admission) => admission.admitted().map(|binding| BoundBuild {
@@ -362,12 +348,6 @@ impl AdmittedBindingRecord<'_> {
                 harness_version: crate::acp::bindings::pi::PI_VERSION,
             },
             AdmittedBinding::Codex(binding) => BindingIdentity {
-                binding_digest: binding.binding_digest(),
-                binding_digest_hex: binding.binding_digest_hex(),
-                artifact_digest: binding.artifact_digest(),
-                harness_version: binding.harness_version(),
-            },
-            AdmittedBinding::Claude(binding) => BindingIdentity {
                 binding_digest: binding.binding_digest(),
                 binding_digest_hex: binding.binding_digest_hex(),
                 artifact_digest: binding.artifact_digest(),

@@ -163,7 +163,7 @@ fn a_linked_session_resumes_the_earlier_thread() {
 }
 
 #[test]
-fn claude_sdk_chats_resume_after_a_claude_code_update() {
+fn claude_sdk_chats_resume_after_a_claude_code_update_or_legacy_acp_upgrade() {
     let session = DurableSession {
         binding_id: "claude-code-sdk".into(),
         binding_digest: "digest-of-2.1.319".into(),
@@ -178,9 +178,18 @@ fn claude_sdk_chats_resume_after_a_claude_code_update() {
         validate_session_identity(&session, "claude-code-sdk", "digest-of-2.1.320", "2.1.320")
             .is_ok()
     );
+    let legacy = DurableSession {
+        binding_id: "claude-agent-acp".into(),
+        binding_digest: "legacy-acp-digest".into(),
+        harness_version: Some("0.76.0".into()),
+        ..session
+    };
     assert!(
-        validate_session_identity(&session, "claude-agent-acp", "digest-of-2.1.320", "2.1.320")
-            .is_err()
+        validate_session_identity(&legacy, "claude-code-sdk", "digest-of-2.1.320", "2.1.320")
+            .is_ok()
+    );
+    assert!(
+        validate_session_identity(&legacy, "opencode-acp", "digest-of-2.1.320", "2.1.320").is_err()
     );
 }
 

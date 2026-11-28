@@ -4,7 +4,7 @@ use super::{
     admission::{StandardAcpArtifact, StandardAcpArtifactProvenance, StandardAcpCandidate, admit},
     environment::passthrough,
     handshake::{StandardAcpHandshake, StandardAcpHandshakeError},
-    launch::{AcpLaunchAuthority, ClaudeLaunch},
+    launch::AcpLaunchAuthority,
     opencode::candidate_from_global_npm_shim,
     profile::{StandardAcpLaunch, profile_for},
 };
@@ -611,31 +611,6 @@ fn launch_authority_preserves_direct_profile_arguments_without_an_entrypoint() {
     );
     drop(spec);
     fs::remove_dir_all(root).expect("remove root");
-}
-
-#[test]
-fn launch_authority_rejects_malformed_or_non_ascii_digests_without_panicking() {
-    for digest in [
-        "a".repeat(63),
-        "g".repeat(64),
-        format!("a{}a", "é".repeat(31)),
-    ] {
-        let result = std::panic::catch_unwind(|| {
-            AcpLaunchAuthority::for_claude(ClaudeLaunch {
-                binding_digest: [11; 32],
-                runtime_epoch: 9,
-                runtime_path: PathBuf::from("C:/sage/node.exe"),
-                runtime_sha256: digest,
-                runtime_byte_len: 0,
-                entrypoint: PathBuf::from("C:/sage/adapter.js"),
-                environment: BoundedEnvironment::new(Vec::new()).expect("environment"),
-            })
-        });
-        assert!(matches!(
-            result,
-            Ok(Err(AdapterRuntimeError::LaunchUnavailable))
-        ));
-    }
 }
 
 #[cfg(windows)]

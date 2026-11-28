@@ -1,9 +1,6 @@
 use std::sync::{Arc, RwLock};
 
-use crate::{
-    acp::bindings::{codex::admit_discovered_codex, registry::BindingRegistry},
-    harness_discovery::{ClaudeLaunchDiscovery, InstalledHarness},
-};
+use crate::{acp::bindings::registry::BindingRegistry, harness_discovery::InstalledHarness};
 
 #[derive(Debug)]
 pub(super) enum DiscoverySnapshot {
@@ -101,13 +98,7 @@ impl DiscoveryState {
         }
     }
 
-    pub(super) fn apply(
-        &self,
-        registry: &BindingRegistry,
-        claude: ClaudeLaunchDiscovery,
-        discovered: Vec<InstalledHarness>,
-    ) {
-        registry.claude_admission().apply_discovery(claude);
+    pub(super) fn apply(&self, registry: &BindingRegistry, discovered: Vec<InstalledHarness>) {
         let admitted = self.read().admitted.clone();
         for id in DISCOVERED_HARNESSES {
             if !admitted.contains(&id) {
@@ -189,11 +180,7 @@ mod tests {
             state.find("gemini").and_then(|h| h.version).as_deref(),
             Some("1.0.0")
         );
-        state.apply(
-            &registry,
-            ClaudeLaunchDiscovery::AdapterAbsent,
-            vec![present("gemini"), present("cursor")],
-        );
+        state.apply(&registry, vec![present("gemini"), present("cursor")]);
         assert!(!state.is_version_checking("cursor"));
     }
 

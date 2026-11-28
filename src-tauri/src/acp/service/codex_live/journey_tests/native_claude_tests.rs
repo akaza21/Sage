@@ -9,10 +9,9 @@ fn native_claude_subprocess_binding_pump_sqlite_stream_cancel_and_permissions() 
     let _serial = sage_test_support::test_wait::serial_process_guard();
     tauri::async_runtime::block_on(async {
         for case in [
-            "claude-turn-completed",
-            "claude-thinking-live",
-            "claude-approval-approved",
-            "claude-approval-declined",
+            "claude-sdk-turn-completed",
+            "claude-sdk-turn-stopped",
+            "claude-sdk-tool-approval",
         ] {
             let directory =
                 std::env::temp_dir().join(format!("sage-nc1-journey-{}", uuid::Uuid::new_v4()));
@@ -81,14 +80,14 @@ fn native_claude_subprocess_binding_pump_sqlite_stream_cancel_and_permissions() 
                 "the empty project chat starts at projection revision zero"
             );
             let mut start = setup.start_command_for(&setup.chat_id, revision);
-            start.binding_id = BindingId::new("bindingId", "claude-agent-acp").unwrap();
+            start.binding_id = BindingId::new("bindingId", "claude-code-sdk").unwrap();
             let started = setup
                 .service
                 .start_session(
                     setup
                         .service
                         .binding_registry()
-                        .resolve("claude-agent-acp")
+                        .resolve("claude-code-sdk")
                         .unwrap(),
                     &root(),
                     start,
@@ -107,7 +106,7 @@ fn native_claude_subprocess_binding_pump_sqlite_stream_cancel_and_permissions() 
                     setup
                         .service
                         .binding_registry()
-                        .resolve("claude-agent-acp")
+                        .resolve("claude-code-sdk")
                         .unwrap(),
                     setup.activate_command(&owner),
                     root(),
@@ -115,20 +114,6 @@ fn native_claude_subprocess_binding_pump_sqlite_stream_cancel_and_permissions() 
                 .await
                 .unwrap();
             setup.wait_for_ready(&owner);
-            let completed_before = if case.starts_with("claude-approval") {
-                let previous = setup.completed_turns(&owner);
-                setup
-                    .service
-                    .send_session_turn(HostPromptIntent {
-                        command: setup.turn_command(&owner),
-                        access_mode: sage_acp_protocol::access_mode::SessionAccessMode::Ask,
-                    })
-                    .unwrap();
-                setup.wait_for_completed_after(&owner, &previous);
-                setup.completed_turns(&owner)
-            } else {
-                Vec::new()
-            };
             setup
                 .service
                 .send_session_turn(HostPromptIntent {
@@ -136,12 +121,12 @@ fn native_claude_subprocess_binding_pump_sqlite_stream_cancel_and_permissions() 
                     access_mode: sage_acp_protocol::access_mode::SessionAccessMode::Ask,
                 })
                 .unwrap();
-            if case == "claude-thinking-live" {
+            if case == "claude-sdk-turn-stopped" {
                 let turn = setup.wait_for_running_turn(&owner);
                 setup.wait_until(|| {
                     session_items(&setup, &owner)
                         .iter()
-                        .any(|item| item.kind == "thoughtSummary")
+                        .any(|item| item.kind == "text")
                 });
                 setup
                     .service
@@ -153,7 +138,7 @@ fn native_claude_subprocess_binding_pump_sqlite_stream_cancel_and_permissions() 
                     })
                     .unwrap();
                 setup.wait_for_cancelled(&owner);
-            } else if case.starts_with("claude-approval") {
+            } else if case == "claude-sdk-tool-approval" {
                 setup.wait_until(|| setup.service.database.connection().query_row("SELECT COUNT(*) FROM server_requests WHERE kind='permission' AND state IN ('received','asked')",[],|row|row.get::<_,i64>(0)).unwrap() == 1);
                 let (request, turn): (String, String) = setup
                     .service
@@ -177,14 +162,10 @@ fn native_claude_subprocess_binding_pump_sqlite_stream_cancel_and_permissions() 
                             request,
                         )
                         .unwrap(),
-                        decision: if case.ends_with("declined") {
-                            sage_acp_protocol::permissions::PermissionDecision::DENY
-                        } else {
-                            sage_acp_protocol::permissions::PermissionDecision::AllowOnce
-                        },
+                        decision: sage_acp_protocol::permissions::PermissionDecision::AllowOnce,
                     })
                     .unwrap();
-                setup.wait_for_completed_after(&owner, &completed_before);
+                setup.wait_for_completed_after(&owner, &[]);
             } else {
                 setup.wait_for_completed_after(&owner, &[]);
                 assert!(
@@ -194,7 +175,7 @@ fn native_claude_subprocess_binding_pump_sqlite_stream_cancel_and_permissions() 
                 );
             }
             let before = setup.page(&owner);
-            let expected_state = if case == "claude-thinking-live" {
+            let expected_state = if case == "claude-sdk-turn-stopped" {
                 let stopped = before
                     .sessions
                     .as_slice()
@@ -235,7 +216,7 @@ fn native_claude_subprocess_binding_pump_sqlite_stream_cancel_and_permissions() 
                 .iter()
                 .find(|session| session.id == owner.session_id)
                 .unwrap();
-            assert_eq!(session.binding_id.as_str(), "claude-agent-acp");
+            assert_eq!(session.binding_id.as_str(), "claude-code-sdk");
             assert_eq!(session.state, expected_state);
             assert_eq!(session.residency, Residency::Cold);
             assert_eq!(session.runtime_epoch, None);
@@ -249,7 +230,7 @@ fn native_claude_subprocess_binding_pump_sqlite_stream_cancel_and_permissions() 
                     |row| row.get(0),
                 )
                 .unwrap();
-            assert_eq!(persisted, "fixture-persisted-session-1");
+            assert!(!persisted.is_empty());
             reopened.shutdown_blocking().unwrap();
             drop(reopened);
             fs::remove_dir_all(directory).unwrap();

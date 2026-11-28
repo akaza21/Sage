@@ -41,7 +41,12 @@ fn fixture_registry_isolated_and_native_activation_revalidates_without_consuming
     assert_eq!(pi.binding_id.as_deref(), Some("pi-rpc"));
     pi.validate_transport_contract().unwrap();
     let registry = catalog.binding_registry();
-    for binding in ["codex-app-server", "claude-agent-acp", "opencode-acp"] {
+    for binding in [
+        "codex-app-server",
+        "claude-code-sdk",
+        "claude-agent-acp",
+        "opencode-acp",
+    ] {
         assert!(
             !registry
                 .route(binding)

@@ -13,11 +13,19 @@ use sage_acp_protocol::contract::{
 };
 
 #[test]
-fn registry_resolves_claude_record_only_when_injectable_admission_is_present() {
+fn registry_resolves_claude_sdk_and_aliases_legacy_claude_binding() {
     let registry = BindingRegistry::default();
-    assert!(
-        matches!(registry.route(CLAUDE_BINDING_ID), Ok(record) if record.harness_id() == "claude-code")
-    );
+    assert!(matches!(
+        registry.route(crate::acp::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID),
+        Ok(record) if record.harness_id() == "claude-code"
+    ));
+    assert!(matches!(
+        registry.route(crate::acp::bindings::claude::LEGACY_CLAUDE_BINDING_ID),
+        Ok(record)
+            if record.harness_id() == "claude-code"
+                && record.binding_id()
+                    == crate::acp::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID
+    ));
 }
 
 #[cfg(windows)]
@@ -45,7 +53,6 @@ fn opencode_registry_resolution_constructs_an_exact_direct_native_launch() {
     let registration = OpenCodeBindingRegistration::admitted_for_test(&shim, "1.18.21");
     let registry = BindingRegistry::new_with_opencode_for_test(
         CodexBindingRegistration::unavailable_for_test(),
-        ClaudeBindingRegistration::absent_for_test(),
         registration,
     );
     let shim_marker = root.join("shim-ran");
@@ -165,7 +172,6 @@ fn opencode_factory_refuses_runtime_drift_immediately_before_launch() {
     .expect("write manifest");
     let registry = BindingRegistry::new_with_opencode_for_test(
         CodexBindingRegistration::unavailable_for_test(),
-        ClaudeBindingRegistration::absent_for_test(),
         OpenCodeBindingRegistration::admitted_for_test(&shim, "1.18.21"),
     );
     let admitted = registry.resolve("opencode-acp").expect("resolve OpenCode");
@@ -221,7 +227,6 @@ fn admitted_opencode_offers_the_observed_mandatory_session_core() {
     .expect("write manifest");
     let registry = BindingRegistry::new_with_opencode_for_test(
         CodexBindingRegistration::unavailable_for_test(),
-        ClaudeBindingRegistration::absent_for_test(),
         OpenCodeBindingRegistration::admitted_for_test(&shim, "1.18.21"),
     );
     let admitted = registry.resolve("opencode-acp").expect("resolve OpenCode");

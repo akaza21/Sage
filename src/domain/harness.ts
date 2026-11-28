@@ -85,10 +85,6 @@ interface HarnessDefinitionBase {
   update?: HarnessUpdate | null;
   /** The newest published release from the last npm check, if any ran. */
   latestVersion?: string | null;
-  /** The release Sage runs when it is not the installed one. */
-  runsVersion?: string | null;
-  /** Sage runs a fallback until the installed release reaches this one. */
-  directFromVersion?: string | null;
 }
 
 export type HarnessDefinition = HarnessDefinitionBase &

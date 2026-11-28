@@ -2,10 +2,6 @@ pub(crate) use sage_domain::harness::HarnessCharacterisation as Characterisation
 
 use super::release_version::characterise_against;
 
-const CLAUDE_ADAPTER_TESTED_VERSION: &str = "0.76.0";
-
-const CLAUDE_ACP_SDK_TESTED_VERSION: &str = "1.4.0";
-
 const OPENCODE_TESTED_VERSION: &str = "1.18.21";
 
 pub(crate) const NODE_ENGINE_FLOOR_MAJOR: u32 = 22;
@@ -36,26 +32,6 @@ pub(crate) fn codex_characterisation(reported_version: &str) -> Characterisation
 
 pub(crate) fn opencode_characterisation(reported_version: &str) -> Characterisation {
     characterise_against(reported_version, OPENCODE_TESTED_VERSION)
-}
-
-/// The Claude ACP adapter and the ACP SDK it bundles each move on their own;
-/// the pair is as old as its older half.
-pub(crate) fn claude_characterisation(
-    adapter_version: &str,
-    acp_sdk_version: &str,
-) -> Characterisation {
-    match (
-        characterise_against(adapter_version, CLAUDE_ADAPTER_TESTED_VERSION),
-        characterise_against(acp_sdk_version, CLAUDE_ACP_SDK_TESTED_VERSION),
-    ) {
-        (Characterisation::Characterised, Characterisation::Characterised) => {
-            Characterisation::Characterised
-        }
-        (adapter, sdk) if adapter.runs_tested_features() && sdk.runs_tested_features() => {
-            Characterisation::NewerThanTested
-        }
-        _ => Characterisation::Uncharacterised,
-    }
 }
 
 pub(crate) fn node_satisfies_declared_engine(node_version: &str, declared_range: &str) -> bool {
@@ -124,14 +100,6 @@ mod tests {
     }
 
     #[test]
-    fn the_recorded_claude_adapter_and_sdk_pair_is_characterised() {
-        assert_eq!(
-            claude_characterisation("0.76.0", "1.4.0"),
-            Characterisation::Characterised
-        );
-    }
-
-    #[test]
     fn the_recorded_opencode_build_is_characterised() {
         assert_eq!(
             opencode_characterisation("1.18.21"),
@@ -157,22 +125,6 @@ mod tests {
                 opencode_characterisation(version),
                 Characterisation::Uncharacterised,
                 "{version}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_claude_adapter_pair_is_as_old_as_its_older_half() {
-        for (adapter, sdk, expected) in [
-            ("0.76.0", "1.5.0", Characterisation::NewerThanTested),
-            ("0.77.0", "1.4.0", Characterisation::NewerThanTested),
-            ("0.77.0", "1.3.9", Characterisation::Uncharacterised),
-            ("0.75.0", "1.5.0", Characterisation::Uncharacterised),
-        ] {
-            assert_eq!(
-                claude_characterisation(adapter, sdk),
-                expected,
-                "{adapter} {sdk}"
             );
         }
     }

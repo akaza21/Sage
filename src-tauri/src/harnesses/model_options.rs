@@ -190,9 +190,9 @@ mod tests {
         let registry = Arc::new(BindingRegistry::default());
         let catalog = HarnessCatalog::with_registry(Arc::clone(&registry));
         let sdk = crate::acp::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID;
-        let acp = crate::acp::bindings::claude::CLAUDE_BINDING_ID;
+        let legacy = crate::acp::bindings::claude::LEGACY_CLAUDE_BINDING_ID;
         let mut definitions = catalog.definitions();
-        for binding in [sdk, acp] {
+        for binding in [sdk, legacy] {
             assert_eq!(
                 catalog.restore_binding(binding, &mut definitions),
                 "claude-code"
@@ -204,14 +204,20 @@ mod tests {
                 .all(|entry| !entry.id.starts_with("unavailable-binding:"))
         );
         registry.claude_sdk_admission().apply_discovery(None);
-        assert_eq!(
-            catalog.harness_id_for_binding(sdk).as_deref(),
-            Some("claude-code")
-        );
-        registry.claude_admission().apply_discovery(
-            crate::harness_discovery::ClaudeLaunchDiscovery::AdapterVersionUnreadable,
-        );
         assert_eq!(catalog.harness_id_for_binding(sdk), None);
+        assert_eq!(catalog.harness_id_for_binding(legacy), None);
+        // After discovery settles unavailable, durable Claude chats still bind
+        // to `claude-code` instead of inventing an unavailable custom card.
+        for binding in [sdk, legacy] {
+            assert_eq!(
+                catalog.restore_binding(binding, &mut definitions),
+                "claude-code"
+            );
+            assert_eq!(
+                catalog.harness_serving_binding(binding).as_deref(),
+                Some("claude-code")
+            );
+        }
     }
 
     #[cfg(all(windows, feature = "acp-fixture"))]

@@ -1,14 +1,12 @@
 use super::*;
 use crate::acp::{
     bindings::{
-        claude::ClaudeBindingRegistration,
         codex::CodexBindingRegistration,
         registry::{BindingProjectRoot, BindingRegistry},
     },
     runtime::ActivationMode,
     store::{ActivateSessionCommand, StartSessionCommand},
 };
-use crate::harness_discovery::{ClaudeLaunchDiscovery, DiscoveredClaudeLaunch};
 use crate::{
     project_registry::{ProjectRegistryStore, create::ProjectCreateStore},
     workbench_persistence::store::WorkbenchStore,
@@ -31,22 +29,8 @@ fn private_chat_session_uses_its_registered_folder_and_freezes_scope_before_a_tu
             .join("work")
             .join(format!("private-session-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
-        let adapter = root.join("adapter.js");
-        let node = root.join("node.exe");
-        fs::write(&adapter, b"adapter").unwrap();
-        fs::write(&node, b"node").unwrap();
-        let registration = ClaudeBindingRegistration::admitted_for_test(
-            ClaudeLaunchDiscovery::Present(Box::new(DiscoveredClaudeLaunch {
-                adapter_path: adapter.clone(),
-                adapter_version: "0.76.0".into(),
-                acp_sdk_version: "1.4.0".into(),
-                node_engine: ">=22".into(),
-                node_path: node.clone(),
-                node_version: "22.18.0".into(),
-                adapter_sha256: crate::harness_discovery::sha256_file(&adapter).unwrap(),
-                node_sha256: crate::harness_discovery::sha256_file(&node).unwrap(),
-            })),
-        );
+        let launcher = root.join("claude.exe");
+        fs::write(&launcher, b"claude").unwrap();
         let database = crate::database::open_database(&root.join("sage.db")).unwrap();
         let real = database.create_project_with_chat(&root).unwrap();
         let chat = uuid::Uuid::new_v4().to_string();
@@ -65,14 +49,16 @@ fn private_chat_session_uses_its_registered_folder_and_freezes_scope_before_a_tu
             .await
             .unwrap();
         let authority = database.selected_project_root_authority(&context).unwrap();
-        let service = AcpService::new_with_registry_for_test(
-            database.clone(),
-            Arc::new(BindingRegistry::new(
-                CodexBindingRegistration::unavailable_for_test(),
-                registration,
-            )),
-        )
-        .unwrap();
+        let registry = BindingRegistry::new(CodexBindingRegistration::unavailable_for_test());
+        registry.claude_sdk_admission().apply_discovery(Some(
+            &crate::harness_discovery::InstalledHarness {
+                id: "claude-code",
+                executable: launcher,
+                version: Some("2.1.300".into()),
+            },
+        ));
+        let service =
+            AcpService::new_with_registry_for_test(database.clone(), Arc::new(registry)).unwrap();
         let revision = service
             .load_chat_page(project_id.clone(), chat_id.clone(), None)
             .unwrap()
@@ -81,7 +67,7 @@ fn private_chat_session_uses_its_registered_folder_and_freezes_scope_before_a_tu
             .start_session(
                 service
                     .binding_registry()
-                    .resolve("claude-agent-acp")
+                    .resolve("claude-code-sdk")
                     .unwrap(),
                 &BindingProjectRoot::Claude(authority),
                 StartSessionCommand {
@@ -89,7 +75,7 @@ fn private_chat_session_uses_its_registered_folder_and_freezes_scope_before_a_tu
                     chat_id: chat_id.clone(),
                     expected_projection_revision: revision,
                     client_intent_id: ClientIntentId::new(),
-                    binding_id: BindingId::new("bindingId", "claude-agent-acp").unwrap(),
+                    binding_id: BindingId::new("bindingId", "claude-code-sdk").unwrap(),
                     binding_digest: "test".into(),
                     harness_version: None,
                     model_id: None,
@@ -103,7 +89,7 @@ fn private_chat_session_uses_its_registered_folder_and_freezes_scope_before_a_tu
             .prepare_session_activation(
                 service
                     .binding_registry()
-                    .resolve("claude-agent-acp")
+                    .resolve("claude-code-sdk")
                     .unwrap(),
                 ActivateSessionCommand {
                     project_id: project_id.clone(),

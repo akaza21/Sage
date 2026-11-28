@@ -26,9 +26,14 @@ impl HarnessCatalog {
         if let Some(id) = self.harness_id_for_binding(binding_id) {
             return id;
         }
+        let canonical = self
+            .registry
+            .route(binding_id)
+            .ok()
+            .map_or(binding_id, |record| record.binding_id());
         if let Some(existing) = definitions
             .iter()
-            .find(|entry| entry.binding_id.as_deref() == Some(binding_id))
+            .find(|entry| entry.binding_id.as_deref() == Some(canonical))
         {
             return existing.id.clone();
         }

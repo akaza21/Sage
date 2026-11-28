@@ -4,7 +4,6 @@ use super::{Admission, BindingRecord};
 
 impl BindingRecord {
     pub(crate) fn unavailable_reason(&self) -> Option<HarnessUnavailableReason> {
-        use crate::acp::bindings::claude::ClaudeAdmissionUnavailable as Claude;
         use crate::acp::bindings::codex::CodexAdmissionUnavailable as Codex;
         use crate::acp::bindings::standard_acp::OpenCodeAdmissionUnavailable as OpenCode;
         match &self.admission {
@@ -19,18 +18,6 @@ impl BindingRecord {
                 Codex::IndependentAdmission => HarnessUnavailableReason::AdmissionIncomplete,
                 Codex::Drift => HarnessUnavailableReason::DriftDetected,
                 Codex::Projection(_) => HarnessUnavailableReason::CapabilityProjectionUnavailable,
-            }),
-            Admission::Claude(admission) => admission.unavailable().map(|reason| match reason {
-                Claude::DiscoveryPending => HarnessUnavailableReason::AdmissionIncomplete,
-                Claude::AdapterAbsent => HarnessUnavailableReason::AdapterAbsent,
-                Claude::AdapterVersionUnreadable => {
-                    HarnessUnavailableReason::AdapterVersionUnreadable
-                }
-                Claude::NodeAbsent => HarnessUnavailableReason::NodeAbsent,
-                Claude::NodeVersionUnreadable => HarnessUnavailableReason::NodeVersionUnreadable,
-                Claude::NodeEngineMismatch => HarnessUnavailableReason::NodeEngineMismatch,
-                Claude::CandidateInvalid => HarnessUnavailableReason::CandidateInvalid,
-                Claude::Drift => HarnessUnavailableReason::DriftDetected,
             }),
             Admission::CustomAcp(admission) => {
                 admission.unavailable().map(|reason| reason.reason())
@@ -56,6 +43,14 @@ impl BindingRecord {
                     Pi::Drift => HarnessUnavailableReason::DriftDetected,
                 }
             }),
+        }
+    }
+
+    /// The oldest release this binding admits when the installed CLI is rejected as too old.
+    pub(crate) fn refused_below(&self) -> Option<&'static str> {
+        match &self.admission {
+            Admission::ClaudeSdk(admission) => admission.refused_below(),
+            _ => None,
         }
     }
 }

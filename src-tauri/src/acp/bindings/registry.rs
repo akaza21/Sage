@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use crate::acp::bindings::{
-    claude::{CLAUDE_BINDING_ID, ClaudeAdmissionUnavailable, ClaudeBindingRegistration},
     codex::{
         CODEX_BINDING_ID, CODEX_SCHEMA_SHA256, CodexAdmissionUnavailable, CodexBindingRegistration,
         startup_codex_binding_registration,
@@ -14,7 +13,6 @@ use crate::acp::bindings::{
 use crate::settings_store::MAX_CUSTOM_ACP_AGENTS;
 use sage_acp_protocol::codex_protocol::PINNED_PROTOCOL_IDENTITY;
 
-mod claude;
 mod claude_sdk;
 mod codex;
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
@@ -25,7 +23,6 @@ mod pi_native;
 mod record;
 mod record_reason;
 mod record_root;
-mod record_versions;
 mod standard_acp;
 pub(crate) use record::TitleCapability;
 use record::{Admission, AdmittedBinding, RootPolicy};
@@ -63,8 +60,6 @@ pub(crate) enum RegistryAdmissionUnavailable {
     #[error(transparent)]
     Codex(CodexAdmissionUnavailable),
     #[error(transparent)]
-    Claude(ClaudeAdmissionUnavailable),
-    #[error(transparent)]
     OpenCode(OpenCodeAdmissionUnavailable),
     #[error("the user-defined ACP agent is not admitted: {0:?}")]
     CustomAcp(CustomAcpUnavailable),
@@ -76,8 +71,7 @@ impl From<RegistryAdmissionUnavailable> for CodexAdmissionUnavailable {
     fn from(value: RegistryAdmissionUnavailable) -> Self {
         match value {
             RegistryAdmissionUnavailable::Codex(reason) => reason,
-            RegistryAdmissionUnavailable::Claude(_)
-            | RegistryAdmissionUnavailable::OpenCode(_)
+            RegistryAdmissionUnavailable::OpenCode(_)
             | RegistryAdmissionUnavailable::CustomAcp(_)
             | RegistryAdmissionUnavailable::Drift => CodexAdmissionUnavailable::Drift,
         }
@@ -92,7 +86,6 @@ pub(crate) enum RegistryUnavailable {
 
 pub(crate) struct BindingRegistry {
     codex: BindingRecord,
-    claude: BindingRecord,
     claude_sdk: BindingRecord,
     opencode: BindingRecord,
     pi_native: BindingRecord,
@@ -105,21 +98,17 @@ pub(crate) struct BindingRegistry {
 
 impl Default for BindingRegistry {
     fn default() -> Self {
-        Self::new(
-            startup_codex_binding_registration(),
-            ClaudeBindingRegistration::startup(),
-        )
+        Self::new(startup_codex_binding_registration())
     }
 }
 
 impl BindingRegistry {
-    pub(crate) fn new(codex: CodexBindingRegistration, claude: ClaudeBindingRegistration) -> Self {
-        Self::new_with_opencode(codex, claude, OpenCodeBindingRegistration::startup())
+    pub(crate) fn new(codex: CodexBindingRegistration) -> Self {
+        Self::new_with_opencode(codex, OpenCodeBindingRegistration::startup())
     }
 
     fn new_with_opencode(
         codex: CodexBindingRegistration,
-        claude: ClaudeBindingRegistration,
         opencode: OpenCodeBindingRegistration,
     ) -> Self {
         Self {
@@ -141,22 +130,6 @@ impl BindingRegistry {
                 launch_effort: Some(crate::acp::bindings::codex::launch_effort_option),
                 model_provider: ModelProvider::CodexAccount,
                 auth_provider: AuthProvider::Codex,
-            },
-            claude: BindingRecord {
-                harness_id: "claude-code",
-                binding_id: CLAUDE_BINDING_ID,
-                wire: None,
-                root_policy: RootPolicy::Claude,
-                session_operations_enabled: true,
-                admission: Admission::Claude(Arc::new(claude)),
-                launch_factory: claude::launch_factory,
-                supported_capabilities: claude::capabilities,
-                turn_dispatch: crate::acp::service::AcpService::send_session_turn,
-                cancel_dispatch: crate::acp::service::AcpService::cancel_session_turn,
-                close_dispatch: crate::acp::service::AcpService::close_session,
-                launch_effort: None,
-                model_provider: ModelProvider::ClaudeAdapter,
-                auth_provider: AuthProvider::Claude,
             },
             claude_sdk: claude_sdk::record(Arc::new(
                 crate::acp::bindings::claude::sdk::ClaudeSdkBindingRegistration::startup(),
@@ -193,7 +166,7 @@ impl BindingRegistry {
 
     #[cfg(test)]
     pub(crate) fn with_codex(codex: CodexBindingRegistration) -> Self {
-        Self::new(codex, ClaudeBindingRegistration::absent_for_test())
+        Self::new(codex)
     }
 
     pub(crate) fn codex(&self) -> &BindingRecord {
@@ -205,17 +178,6 @@ impl BindingRegistry {
             unreachable!()
         };
         admission
-    }
-
-    pub(crate) fn claude_admission(&self) -> &Arc<ClaudeBindingRegistration> {
-        let Admission::Claude(admission) = &self.claude.admission else {
-            unreachable!()
-        };
-        admission
-    }
-
-    pub(crate) fn claude(&self) -> &BindingRecord {
-        &self.claude
     }
 
     pub(crate) fn claude_sdk_admission(
@@ -247,19 +209,12 @@ impl BindingRegistry {
         admission
     }
 
-    /// The harness a Claude binding serves until discovery has settled
-    /// which of the two Claude Code runs on, so a Chat restored at
-    /// startup on either keeps its harness.
+    /// The harness the Claude Code SDK binding serves while discovery has
+    /// not settled yet, so a restored Chat keeps its harness.
     pub(crate) fn pending_claude_harness(&self, binding_id: &str) -> Option<&'static str> {
-        // Either still pending counts: discovery settles the two one after
-        // the other, and a restore between them must not miss.
-        let pending = self.claude_sdk_admission().discovery_pending()
-            || matches!(
-                self.claude_admission().unavailable(),
-                Some(ClaudeAdmissionUnavailable::DiscoveryPending)
-            );
-        (pending && [self.claude.binding_id(), self.claude_sdk.binding_id()].contains(&binding_id))
-            .then_some("claude-code")
+        (self.claude_sdk_admission().discovery_pending()
+            && self.claude_sdk.serves_binding(binding_id))
+        .then_some("claude-code")
     }
 
     pub(crate) fn for_harness(&self, id: &str) -> Option<&BindingRecord> {
@@ -267,29 +222,27 @@ impl BindingRegistry {
         if let Some(record) = self.pi.as_ref().filter(|record| record.harness_id() == id) {
             return Some(record);
         }
-        // Claude Code runs over its SDK protocol once that binding is
-        // admitted; the ACP adapter serves only installs it cannot admit.
-        let claude = if self.claude_sdk.admission_available() {
-            &self.claude_sdk
-        } else {
-            self.claude()
-        };
-        [self.codex(), claude, self.opencode(), &self.pi_native]
-            .into_iter()
-            .chain(self.custom.iter())
-            .find(|record| record.serves_harness(id))
-            .or({
-                #[cfg(test)]
-                {
-                    self.test_binding
-                        .as_ref()
-                        .filter(|record| record.harness_id() == id)
-                }
-                #[cfg(not(test))]
-                {
-                    None
-                }
-            })
+        [
+            self.codex(),
+            &self.claude_sdk,
+            self.opencode(),
+            &self.pi_native,
+        ]
+        .into_iter()
+        .chain(self.custom.iter())
+        .find(|record| record.serves_harness(id))
+        .or({
+            #[cfg(test)]
+            {
+                self.test_binding
+                    .as_ref()
+                    .filter(|record| record.harness_id() == id)
+            }
+            #[cfg(not(test))]
+            {
+                None
+            }
+        })
     }
 
     pub(crate) fn resolve(
@@ -312,7 +265,6 @@ impl BindingRegistry {
         }
         [
             &self.codex,
-            &self.claude,
             &self.claude_sdk,
             &self.opencode,
             &self.pi_native,
@@ -341,7 +293,7 @@ impl std::fmt::Debug for BindingRegistry {
         formatter
             .debug_struct("BindingRegistry")
             .field("codex_available", &self.codex.admission_available())
-            .field("claude_available", &self.claude.admission_available())
+            .field("claude_available", &self.claude_sdk.admission_available())
             .field("opencode_available", &self.opencode.admission_available())
             .finish_non_exhaustive()
     }
@@ -351,10 +303,9 @@ impl std::fmt::Debug for BindingRegistry {
 impl BindingRegistry {
     pub(crate) fn new_with_opencode_for_test(
         codex: CodexBindingRegistration,
-        claude: ClaudeBindingRegistration,
         opencode: OpenCodeBindingRegistration,
     ) -> Self {
-        Self::new_with_opencode(codex, claude, opencode)
+        Self::new_with_opencode(codex, opencode)
     }
 
     #[cfg(windows)]

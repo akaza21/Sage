@@ -15,35 +15,13 @@ fn command(revision: u64) -> AdapterCommand {
     }
 }
 #[test]
-fn legacy_constructor_keeps_advertised_version_gated_commands_dispatchable() {
-    use crate::acp::bindings::claude::admission::ClaudeBindingRegistration;
-    use crate::harness_discovery::{ClaudeLaunchDiscovery, DiscoveredClaudeLaunch};
-    let root = std::env::temp_dir().join(format!("sage-legacy-commands-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&root).unwrap();
-    let adapter = root.join("adapter.js");
-    let node = root.join("node.exe");
-    std::fs::write(&adapter, b"adapter").unwrap();
-    std::fs::write(&node, b"node").unwrap();
-    let binding = ClaudeBindingRegistration::admitted_for_test(ClaudeLaunchDiscovery::Present(
-        Box::new(DiscoveredClaudeLaunch {
-            adapter_sha256: crate::harness_discovery::sha256_file(&adapter).unwrap(),
-            node_sha256: crate::harness_discovery::sha256_file(&node).unwrap(),
-            adapter_path: adapter,
-            node_path: node,
-            adapter_version: "0.76.0".into(),
-            acp_sdk_version: "1.4.0".into(),
-            node_engine: ">=22".into(),
-            node_version: "22.18.0".into(),
-        }),
-    ))
-    .refresh()
-    .unwrap();
-    let mut runtime = ClaudeRuntime::from_admitted_binding(
-        binding,
+fn session_constructor_keeps_advertised_version_gated_commands_dispatchable() {
+    let mut runtime = ClaudeRuntime::for_session(
+        [7; 32],
         RuntimeEpoch::new(3).unwrap(),
         SageAgentSessionId::parse("session-claude-runtime").unwrap(),
-    )
-    .unwrap();
+        "2.1.300",
+    );
     ready(&mut runtime);
     runtime
         .ingest(
@@ -76,7 +54,6 @@ fn legacy_constructor_keeps_advertised_version_gated_commands_dispatchable() {
         wire["params"]["prompt"],
         json!([{"type":"text","text":"/reload-skills"}])
     );
-    std::fs::remove_dir_all(root).unwrap();
 }
 #[test]
 fn oversized_acp_catalog_reaches_shared_admission_through_wire_ingress() {

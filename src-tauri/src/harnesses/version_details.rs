@@ -17,7 +17,7 @@ pub(super) fn annotate(
     definition: &mut HarnessDefinition,
     spec: Option<&KnownHarnessSpec>,
     published: &PublishedReleases,
-    registry: &BindingRegistry,
+    _registry: &BindingRegistry,
 ) {
     // npm output is untrusted: project only a bounded version token.
     definition.latest_version = published
@@ -37,19 +37,6 @@ pub(super) fn annotate(
             &update.latest_version,
         );
     }
-    let Some(record) = registry
-        .for_harness(&definition.id)
-        .filter(|record| record.admission_available())
-    else {
-        return;
-    };
-    definition.runs_version = record
-        .runs_version()
-        .as_deref()
-        .and_then(safe_display_version);
-    definition.direct_from_version = registry
-        .direct_binding_minimum(&definition.id)
-        .map(Into::into);
 }
 
 fn unlocks(table: &KnownCommandTable, installed: Option<&str>, latest: &str) -> Vec<String> {
