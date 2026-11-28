@@ -253,7 +253,8 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
         />
       </form>
       {error ? <p role="alert">{error}</p> : null}
-      {chatId ? <AgentOverviewEntries chatId={chatId} onDone={done} /> : null}
+      {/* A draft has no session: Changes and Open file show disabled. */}
+      <AgentOverviewEntries chatId={chatId ?? ""} onDone={done} />
     </section>
   );
 }

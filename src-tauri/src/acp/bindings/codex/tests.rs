@@ -2189,6 +2189,54 @@ fn permission_request_produces_only_a_decline_and_no_raw_authority() {
 }
 
 #[test]
+fn a_chosen_always_scope_answers_codex_with_its_own_decision() {
+    use sage_acp_protocol::{contract::SafeText, permissions::PermissionDecision};
+    let mut adapter = adapter();
+    ready(&mut adapter);
+    arm_turn(&mut adapter, 2, "client-permission");
+    let turn = json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}});
+    adapter
+        .ingest(&serde_json::to_vec(&turn).unwrap(), &Mapper)
+        .unwrap();
+    let request = json!({"id":"approval-1","method":"item/commandExecution/requestApproval","params":{
+        "threadId":"thread-1","turnId":"turn-1","itemId":"item-1",
+        "command":"cargo test --secret-flag","proposedExecpolicyAmendment":["cargo","test"]
+    }});
+    let IngressDisposition::Events(events) = adapter
+        .ingest(&serde_json::to_vec(&request).unwrap(), &Mapper)
+        .unwrap()
+    else {
+        panic!()
+    };
+    let IncomingEvent::Permission { payload, .. } = &events[0] else {
+        panic!()
+    };
+    let projected = serde_json::to_value(payload).unwrap();
+    assert_eq!(
+        projected["payload"]["alwaysAllowScopes"],
+        json!([
+            {"id":"session","label":"Yes, and don't ask again this session"},
+            {"id":"execpolicy","label":"Yes, and always allow commands that start like this one"}
+        ])
+    );
+    assert!(!projected.to_string().contains("cargo"));
+    assert!(projected["payload"].get("acceptsDenyReason").is_none());
+    let (_, bytes, _) = adapter
+        .resolve_pending_permission(
+            "string:approval-1",
+            &PermissionDecision::AllowAlways(Some(SafeText::new("scope", "execpolicy").unwrap())),
+        )
+        .unwrap()
+        .expect("allow reply");
+    let reply: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        reply,
+        json!({"id":"approval-1","result":{"decision":{
+            "acceptWithExecpolicyAmendment":{"execpolicy_amendment":["cargo","test"]}}}})
+    );
+}
+
+#[test]
 fn command_approval_receipt_never_projects_untrusted_command_text() {
     for (index, command) in [
         "API_KEY=hunter2",

@@ -54,7 +54,7 @@ fn an_unoffered_always_allow_leaves_durable_and_runtime_state_untouched() {
                 turn_id: SageTurnId::parse("turn-permission").unwrap(),
                 runtime_epoch: owner.runtime_epoch,
                 request_id: SageServerRequestId::parse("request-allow").unwrap(),
-                decision: PermissionDecision::AllowAlways,
+                decision: PermissionDecision::ALLOW_ALWAYS,
             })
             .is_err()
     );
@@ -77,7 +77,7 @@ fn raw_external_id_is_rejected_before_runtime_dispatch_and_scoped_id_remains_usa
         turn_id: SageTurnId::parse("turn-permission").unwrap(),
         runtime_epoch: owner.runtime_epoch,
         request_id,
-        decision: PermissionDecision::Deny,
+        decision: PermissionDecision::DENY,
     };
 
     assert!(
@@ -102,7 +102,7 @@ fn resolve_permission_decision_reaches_live_runtime_port() {
     let commands = Arc::new(Mutex::new(Vec::new()));
     let (service, owner) = service_with_pending_requests(Arc::clone(&commands));
     for (request_id, decision) in [
-        ("request-deny", PermissionDecision::Deny),
+        ("request-deny", PermissionDecision::DENY),
         ("request-allow", PermissionDecision::AllowOnce),
         ("request-ask", PermissionDecision::Ask),
     ] {
@@ -143,7 +143,7 @@ fn resolve_permission_decision_reaches_live_runtime_port() {
             .map(|(_, decision)| decision.clone())
             .collect::<Vec<_>>(),
         vec![
-            PermissionDecision::Deny,
+            PermissionDecision::DENY,
             PermissionDecision::AllowOnce,
             PermissionDecision::Ask,
         ]
@@ -204,7 +204,7 @@ fn every_forged_decision_identity_field_has_zero_durable_or_runtime_side_effects
                     turn_id: forged.turn_id,
                     runtime_epoch: forged.runtime_epoch,
                     request_id: forged.request_id,
-                    decision: PermissionDecision::Deny,
+                    decision: PermissionDecision::DENY,
                 })
                 .is_err(),
             "{field} must fail closed"
@@ -228,6 +228,8 @@ fn only_matching_answers_resolve_a_question_and_approvals_never_take_answers() {
         |offered: Vec<PermissionOptionKind>, user_input| NormalizedPayload::PermissionRequest {
             category: ToolCategory::Other,
             summary: SafeText::new("summary", "request").unwrap(),
+            always_allow_scopes: Default::default(),
+            accepts_deny_reason: false,
             offered_option_kinds: Some(BoundedVec::new("offered", offered).unwrap()),
             reason: None,
             user_input,
@@ -254,12 +256,12 @@ fn only_matching_answers_resolve_a_question_and_approvals_never_take_answers() {
     let unoffered = answer(json!([{"questionId": "q", "selectedOption": "B"}]));
 
     assert!(super::admits(&PermissionDecision::AllowOnce, &approval));
-    assert!(!super::admits(&PermissionDecision::AllowAlways, &approval));
+    assert!(!super::admits(&PermissionDecision::ALLOW_ALWAYS, &approval));
     assert!(!super::admits(&matching, &approval));
     assert!(super::admits(&matching, &question));
     assert!(!super::admits(&unoffered, &question));
     assert!(!super::admits(&PermissionDecision::AllowOnce, &question));
-    assert!(super::admits(&PermissionDecision::Deny, &question));
+    assert!(super::admits(&PermissionDecision::DENY, &question));
     let confirmation = request(
         vec![PermissionOptionKind::AllowOnce, PermissionOptionKind::AllowAlways, PermissionOptionKind::RejectOnce],
         Some(Box::new(serde_json::from_value(json!({"questions":[{
@@ -268,9 +270,44 @@ fn only_matching_answers_resolve_a_question_and_approvals_never_take_answers() {
     );
     assert!(super::admits(&PermissionDecision::AllowOnce, &confirmation));
     assert!(!super::admits(
-        &PermissionDecision::AllowAlways,
+        &PermissionDecision::ALLOW_ALWAYS,
         &confirmation
     ));
     assert!(!super::admits(&matching, &confirmation));
-    assert!(super::admits(&PermissionDecision::Deny, &confirmation));
+    assert!(super::admits(&PermissionDecision::DENY, &confirmation));
+}
+
+#[test]
+fn a_refusal_reason_reaches_only_a_request_that_accepts_one() {
+    use sage_acp_protocol::permissions::DenyReason;
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let (service, owner) = service_with_pending_requests(Arc::clone(&commands));
+    for request in ["request-deny", "request-ask"] {
+        service
+            .resolve_permission_decision(PermissionDecisionIntent {
+                project_id: owner.project_id.clone(),
+                chat_id: owner.chat_id.clone(),
+                session_id: owner.session_id.clone(),
+                turn_id: SageTurnId::parse("turn-permission").unwrap(),
+                runtime_epoch: owner.runtime_epoch,
+                request_id: SageServerRequestId::parse(request).unwrap(),
+                decision: PermissionDecision::Deny(
+                    DenyReason::parse("use the fixture data").unwrap(),
+                ),
+            })
+            .unwrap();
+    }
+    let reasons: Vec<_> = commands
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|command| match command {
+            AdapterCommand::ResolvePermission { decision, .. } => {
+                decision.deny_reason().map(str::to_owned)
+            }
+            _ => panic!("only permission commands"),
+        })
+        .collect();
+    assert_eq!(reasons, [None, Some("use the fixture data".to_owned())]);
+    service.shutdown_blocking().unwrap();
 }

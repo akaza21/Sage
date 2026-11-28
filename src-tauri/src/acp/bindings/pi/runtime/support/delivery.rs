@@ -110,11 +110,15 @@ impl PiRuntime {
     pub(in crate::acp::bindings::pi::runtime) fn snapshot(
         &self,
     ) -> sage_acp_protocol::intent::CapabilitySnapshotV1 {
-        super::capabilities(
+        let mut snapshot = super::capabilities(
             self.model_count,
             self.model_session_config()
                 .map_or(0, |config| config.config_options.as_slice().len() as u16),
-        )
+        );
+        // Sage's bridge extension answers a gated tool call with the
+        // refusal text, which Pi returns to the model as the tool's error.
+        snapshot.permission_reject_reason = self.bridge.is_some();
+        snapshot
     }
 
     pub(super) fn mandatory_abort(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {

@@ -117,6 +117,7 @@ pub(super) fn capabilities() -> String {
         active_turn_steer: false,
         child_conversation_projection: false,
         child_transcript_read: false,
+        permission_reject_reason: false,
         collaboration_event_projection: false,
         multi_root_extension_schema_id: None,
         model_count: 1,
@@ -732,6 +733,8 @@ fn chat_page_projects_more_than_the_live_permission_window_from_history() {
         user_input: None,
         category: ToolCategory::Execute,
         summary: sage_acp_protocol::contract::SafeText::new("summary", "Run command").unwrap(),
+        always_allow_scopes: Default::default(),
+        accepts_deny_reason: false,
         offered_option_kinds: None,
         reason: None,
     })
@@ -770,6 +773,8 @@ fn chat_page_preserves_a_durable_failed_closed_permission_terminal() {
         user_input: None,
         category: ToolCategory::Execute,
         summary: sage_acp_protocol::contract::SafeText::new("summary", "Run command").unwrap(),
+        always_allow_scopes: Default::default(),
+        accepts_deny_reason: false,
         offered_option_kinds: None,
         reason: None,
     })
@@ -808,6 +813,8 @@ pub(super) fn permission(session: &SageAgentSessionId) -> PermissionIntent {
         user_input: None,
         category: ToolCategory::Execute,
         summary: sage_acp_protocol::contract::SafeText::new("summary", "Run command").unwrap(),
+        always_allow_scopes: Default::default(),
+        accepts_deny_reason: false,
         offered_option_kinds: None,
         reason: None,
     })
@@ -891,6 +898,8 @@ fn permission_receive_and_decline_are_durable_idempotent_and_write_ordered() {
             category: ToolCategory::Execute,
             summary: sage_acp_protocol::contract::SafeText::new("summary", "Different command")
                 .unwrap(),
+            always_allow_scopes: Default::default(),
+            accepts_deny_reason: false,
             offered_option_kinds: None,
             reason: None,
         })

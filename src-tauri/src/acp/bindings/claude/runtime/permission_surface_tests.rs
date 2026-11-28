@@ -100,7 +100,7 @@ fn live_reject_only_permission_is_published_without_approval() {
             crate::acp::bindings::adapter::AdapterCommand::ResolvePermission {
                 request_id: sage_acp_protocol::contract::SageServerRequestId::parse(request_id)
                     .unwrap(),
-                decision: sage_acp_protocol::permissions::PermissionDecision::Deny,
+                decision: sage_acp_protocol::permissions::PermissionDecision::DENY,
             },
         )
         .expect("reject-only request can be denied");

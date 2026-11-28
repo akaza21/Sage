@@ -11,8 +11,8 @@ import path from "node:path";
 export const curatedPackageResources = Object.freeze([
   Object.freeze({
     path: "src/acp/bindings/pi/bridge/extension.mjs",
-    bytes: 8589,
-    sha256: "b053926bab201423d8a374d919a755765ba18be9f311c592ebd069c896b2cd7e",
+    bytes: 8683,
+    sha256: "aa2b9977f2b22b592bee81bf78b9c4e45fe7cbd6dd45b61adcba6293f1dd9439",
   }),
 ]);
 

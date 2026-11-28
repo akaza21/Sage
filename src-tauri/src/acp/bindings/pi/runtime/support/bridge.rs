@@ -333,7 +333,7 @@ impl PiRuntime {
         }
         if !matches!(
             decision,
-            PermissionDecision::AllowOnce | PermissionDecision::Deny
+            PermissionDecision::AllowOnce | PermissionDecision::Deny(_)
         ) {
             return Err(AdapterRuntimeError::UnsupportedCommand);
         }
@@ -344,13 +344,16 @@ impl PiRuntime {
             bridge.declined.insert(tool_id);
         }
         self.translator.take_pending_ui();
+        // The bridge extension hands any answer but "approved" or "written"
+        // to the model as the tool's error, so the user's reason is sent
+        // after a fixed lead that can never equal either.
+        let refusal = decision.deny_reason().map_or_else(
+            || Refusal::Denied.message().to_owned(),
+            |reason| format!("{}: {reason}", Refusal::Denied.message()),
+        );
         let response = reply(
             request_id.as_str(),
-            if allowed {
-                "approved"
-            } else {
-                Refusal::Denied.message()
-            },
+            if allowed { "approved" } else { &refusal },
             EgressToken::protocol_notification(),
         )?;
         crate::acp::runtime::later_permission::resolve_later_permission(

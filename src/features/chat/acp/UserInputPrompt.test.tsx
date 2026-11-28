@@ -424,6 +424,50 @@ describe("UserInputPrompt", () => {
     expect(answer).not.toHaveBeenCalled();
   });
 
+  it("cancels from the header the same way Skip declines", () => {
+    const deny = vi
+      .spyOn(acpDesktop, "resolvePermissionDecision")
+      .mockResolvedValue({
+        ...identity,
+        decision: "deny",
+        state: "declinePending",
+      } as never);
+    const answer = vi.spyOn(acpDesktop, "answerUserInput");
+    render(<QuestionCard items={[questionRequest(questions)]} />);
+    const cancel = screen.getByRole("button", { name: "Cancel question" });
+    fireEvent.click(cancel);
+    expect(deny).toHaveBeenCalledWith({ ...identity, decision: "deny" });
+    expect(cancel).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Skip" })).toBeDisabled();
+    expect(answer).not.toHaveBeenCalled();
+  });
+
+  it("collapses to its header without losing a typed answer, and ignores 1-4 while collapsed", () => {
+    render(
+      <QuestionCard
+        items={[questionRequest({ questions: [questions.questions[0]!] })]}
+      />,
+    );
+    const card = screen.getByRole("group", { name: "Agent question" });
+    fireEvent.click(screen.getByRole("radio", { name: "Other" }));
+    fireEvent.input(screen.getByLabelText("Other answer: Scope"), {
+      target: { value: "Only docs" },
+    });
+    const collapse = screen.getByRole("button", { name: "Collapse question" });
+    fireEvent.click(collapse);
+    expect(collapse).toHaveAttribute("aria-expanded", "false");
+    expect(card).toHaveAttribute("data-collapsed");
+    fireEvent.keyDown(collapse, { key: "1" });
+    expect(screen.getByRole("radio", { name: /Only tests/ })).not.toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: "Expand question" }));
+    expect(card).not.toHaveAttribute("data-collapsed");
+    expect(screen.getByLabelText("Other answer: Scope")).toHaveValue(
+      "Only docs",
+    );
+    expect(submit()).toBeEnabled();
+  });
+
   it("counts down an auto-resolution window with one timer, cleared on unmount", () => {
     vi.useFakeTimers({ now: 100_000 });
     const { unmount } = render(

@@ -75,15 +75,15 @@
     "Item {\"id\":\"#4\",\"lifecycle\":\"started\",\"tool_state\":\"pending\",\"payload\":{\"kind\":\"toolCall\",\"payload\":{\"category\":\"edit\",\"label\":\"Edited README.md\",\"inputSummary\":null,\"outputSummary\":null,\"locations\":[{\"kind\":\"resource\",\"resource\":{\"rootId\":\"root-replay\",\"relativePath\":\"README.md\"}}],\"commandActivity\":\"ordinary\",\"execution\":{\"cwd\":null,\"exitCode\":null,\"outputTail\":null,\"outputTruncated\":false}}}}",
     "Item {\"id\":\"#5\",\"lifecycle\":\"streaming\",\"tool_state\":null,\"payload\":{\"kind\":\"fileChangeDiff\",\"payload\":{\"resource\":{\"kind\":\"resource\",\"resource\":{\"rootId\":\"root-replay\",\"relativePath\":\"README.md\"}},\"summary\":\"<16 chars>\",\"additions\":1,\"deletions\":0,\"truncated\":false,\"snapshotRevision\":0,\"oldBytes\":0,\"newBytes\":0,\"contentDigest\":\"\",\"pairAvailable\":false,\"operation\":\"updated\"}}}",
     "Absorbed x3",
-    "PermissionRequest {\"turn_id\":\"#2\",\"item_id\":\"#6\",\"external_request_id\":\"#7\",\"payload\":{\"kind\":\"permissionRequest\",\"payload\":{\"category\":\"edit\",\"summary\":\"<15 chars>\",\"offeredOptionKinds\":[\"allow_once\",\"allow_always\",\"reject_once\"]}}}",
+    "PermissionRequest {\"turn_id\":\"#2\",\"item_id\":\"#6\",\"external_request_id\":\"#7\",\"payload\":{\"kind\":\"permissionRequest\",\"payload\":{\"category\":\"edit\",\"summary\":\"<15 chars>\",\"offeredOptionKinds\":[\"allow_once\",\"allow_always\",\"reject_once\"],\"alwaysAllowScopes\":[{\"id\":\"#8\",\"label\":\"Yes, and accept edits for this turn\"}],\"acceptsDenyReason\":true}}}",
     "Item {\"id\":\"#4\",\"lifecycle\":\"completed\",\"tool_state\":\"completed\",\"payload\":{\"kind\":\"toolCall\",\"payload\":{\"category\":\"edit\",\"label\":\"Edited README.md\",\"inputSummary\":null,\"outputSummary\":null,\"locations\":[{\"kind\":\"resource\",\"resource\":{\"rootId\":\"root-replay\",\"relativePath\":\"README.md\"}}],\"commandActivity\":\"ordinary\",\"execution\":{\"cwd\":null,\"exitCode\":null,\"outputTail\":null,\"outputTruncated\":false}}}}",
     "Item {\"id\":\"#5\",\"lifecycle\":\"completed\",\"tool_state\":null,\"payload\":{\"kind\":\"fileChangeDiff\",\"payload\":{\"resource\":{\"kind\":\"resource\",\"resource\":{\"rootId\":\"root-replay\",\"relativePath\":\"README.md\"}},\"summary\":\"<16 chars>\",\"additions\":1,\"deletions\":0,\"truncated\":false,\"snapshotRevision\":0,\"oldBytes\":25,\"newBytes\":29,\"contentDigest\":\"aa07d716d4032cdbad5942dd4ab36f4bca8f03354acc453e…\",\"pairAvailable\":true,\"operation\":\"updated\"}}}",
-    "FilePair {\"id\":\"#5\",\"external_item_id\":\"#8\",\"old_text\":\"<25 chars>\",\"new_text\":\"<29 chars>\"}",
+    "FilePair {\"id\":\"#5\",\"external_item_id\":\"#9\",\"old_text\":\"<25 chars>\",\"new_text\":\"<29 chars>\"}",
     "Absorbed x3",
-    "Item {\"id\":\"#9\",\"lifecycle\":\"streaming\",\"tool_state\":null,\"payload\":{\"kind\":\"text\",\"payload\":{\"text\":\"<0 chars>\"}}}",
+    "Item {\"id\":\"#10\",\"lifecycle\":\"streaming\",\"tool_state\":null,\"payload\":{\"kind\":\"text\",\"payload\":{\"text\":\"<0 chars>\"}}}",
     "Absorbed x4",
     "Usage {\"turn_id\":\"#2\",\"payload\":{\"kind\":\"usage\",\"payload\":{\"inputTokens\":29201,\"outputTokens\":0,\"contextWindow\":1000000}}}",
-    "Item {\"id\":\"#9\",\"lifecycle\":\"completed\",\"tool_state\":null,\"payload\":{\"kind\":\"text\",\"payload\":{\"text\":\"<2 chars>\"}}}",
+    "Item {\"id\":\"#10\",\"lifecycle\":\"completed\",\"tool_state\":null,\"payload\":{\"kind\":\"text\",\"payload\":{\"text\":\"<2 chars>\"}}}",
     "Turn {\"id\":\"#2\",\"state\":\"completed\"}"
   ]
 }

@@ -29,11 +29,12 @@ function bridgeDigest(source) {
   }
 }
 // Every answer other than "approved" or "written" is Sage's reason, shown to
-// the model and the user as the tool's error.
+// the model and the user as the tool's error. It may carry the user's own
+// refusal reason (at most 2048 bytes) after Sage's fixed lead.
 const refusal = (answer) =>
   new Error(
     typeof answer === "string" && answer
-      ? answer.slice(0, 64)
+      ? answer.slice(0, 2200)
       : "Sage did not answer the approval request",
   );
 const fields = (names) =>

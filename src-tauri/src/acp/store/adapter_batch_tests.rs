@@ -626,6 +626,8 @@ fn permission(owner: &AdapterStoreOwner) -> PermissionIntent {
         user_input: None,
         category: ToolCategory::Execute,
         summary: SafeText::new("summary", "Run command?").unwrap(),
+        always_allow_scopes: Default::default(),
+        accepts_deny_reason: false,
         offered_option_kinds: None,
         reason: None,
     };

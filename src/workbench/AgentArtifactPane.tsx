@@ -103,6 +103,10 @@ export function AgentArtifactPane({
     setLocalMaximized(next);
     onMaximizedChange?.(next);
   };
+  const collapse = () => {
+    setMaximized(false);
+    onExpandedChange?.(false);
+  };
   const edgeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const onPaneKeyDown = useAgentArtifactPaneFocus({
     expanded,
@@ -274,20 +278,20 @@ export function AgentArtifactPane({
 
   return (
     <div className="agent-artifact-surface" onKeyDown={onPaneKeyDown}>
-      {expanded ? null : (
-        <AgentArtifactCollapsedPane
-          count={
-            artifacts.length + (previewOpen ? 1 : 0) + (changes.open ? 1 : 0)
-          }
-          subagentPage={subagentAvailable ? focusedPage : null}
-          subagentItemId={subagentTarget?.itemId}
-          edgeTriggerRef={edgeTriggerRef}
-          onExpand={() => onExpandedChange?.(true)}
-          paneId={paneId}
-          overlay={overlayOnExpand}
-          headerNode={headerNode}
-        />
-      )}
+      <AgentArtifactCollapsedPane
+        expanded={expanded}
+        count={
+          artifacts.length + (previewOpen ? 1 : 0) + (changes.open ? 1 : 0)
+        }
+        subagentPage={subagentAvailable ? focusedPage : null}
+        subagentItemId={subagentTarget?.itemId}
+        edgeTriggerRef={edgeTriggerRef}
+        onExpand={() => onExpandedChange?.(true)}
+        onCollapse={collapse}
+        paneId={paneId}
+        overlay={overlayOnExpand}
+        headerNode={headerNode}
+      />
       <RetainedActivity visible={expanded}>
         <aside
           id={paneId}
@@ -339,10 +343,7 @@ export function AgentArtifactPane({
               }}
               maximized={maximized}
               onMaximizedChange={setMaximized}
-              onCollapse={() => {
-                setMaximized(false);
-                onExpandedChange?.(false);
-              }}
+              onCollapse={collapse}
             />
           </header>
           {activeArtifact && activeArtifact.kind !== "browser" ? (

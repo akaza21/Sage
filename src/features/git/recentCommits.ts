@@ -25,13 +25,11 @@ export function visibleRecentCommits(
   const visible: RecentCommit[] = [];
   for (const commit of commits ?? []) {
     const sha = admitRecentCommitSha(commit.sha);
-    if (!sha) {
-      continue;
-    }
-    visible.push({ sha, subject: commit.subject });
-    if (visible.length === MAX_RECENT_COMMITS) {
+    if (
+      sha &&
+      visible.push({ sha, subject: commit.subject }) === MAX_RECENT_COMMITS
+    )
       break;
-    }
   }
   return visible;
 }

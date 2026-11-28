@@ -234,6 +234,8 @@ fn a_permission_projects_its_tool_category_and_only_a_harness_reason() {
                 user_input: None,
                 category: sage_acp_protocol::intent::ToolCategory::Execute,
                 summary: SafeText::new("summary", "Run a command").unwrap(),
+                always_allow_scopes: Default::default(),
+                accepts_deny_reason: false,
                 offered_option_kinds: None,
                 reason: reason.map(|value| SafeText::new("reason", value).unwrap()),
             },

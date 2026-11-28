@@ -132,26 +132,12 @@
   padding-inline-start: var(--space-1);
 }
 
-.agent-chat-center__header--panes > .agent-artifact-header-slot {
-  grid-column: -2;
-  justify-self: end;
-  align-self: center;
-  border-bottom: 0;
-}
-
 .agent-chat-center__side-tab {
   display: flex;
   min-width: 0;
   align-items: center;
   padding: 0 var(--space-2);
   border-bottom: 1px solid var(--color-border-subtle);
-}
-
-/* The right-pane toggle shares the side tab's cell: reserve its 36 px slot
-   plus a 4 px gap, so the tab shrinks and its ✕ stays clickable at 480. */
-.agent-chat-center__header--panes:has(> .agent-artifact-header-slot:not(:empty))
-  > .agent-chat-center__side-tab {
-  padding-inline-end: 40px;
 }
 
 .agent-artifact-header-slot {
@@ -162,19 +148,29 @@
   border-bottom: 1px solid var(--agent-shell-divider);
 }
 
-.agent-artifact-header-slot:empty {
+.agent-artifact-header-slot:is(:empty, [hidden]) {
   display: none;
 }
 
+/* The toolbar toggle keeps the shared pill button's look. */
 .agent-artifact-header-slot .agent-artifact-pane__edge-action {
-  width: 28px;
-  min-height: 28px;
+  display: inline-grid;
+  width: var(--pill-button-size, 28px);
+  height: var(--pill-button-size, 28px);
+  min-height: 0;
   padding: 0;
-  place-content: center;
+  place-items: center;
   align-self: center;
+  color: var(--color-text-secondary);
   background: transparent;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
+}
+
+.agent-artifact-header-slot
+  .agent-artifact-pane__edge-action:is(:hover, [aria-expanded="true"]) {
+  color: var(--color-text-primary);
+  background: var(--color-fill-soft);
 }
 
 .workbench-sidebar-splitter {

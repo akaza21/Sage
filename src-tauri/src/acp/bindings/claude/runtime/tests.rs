@@ -634,7 +634,7 @@ fn claude_always_allow_selects_the_native_option_id() {
     let reply = runtime
         .command(AdapterCommand::ResolvePermission {
             request_id: SageServerRequestId::parse(external_request_id.as_str()).unwrap(),
-            decision: sage_acp_protocol::permissions::PermissionDecision::AllowAlways,
+            decision: sage_acp_protocol::permissions::PermissionDecision::ALLOW_ALWAYS,
         })
         .unwrap();
     let response: Value = serde_json::from_slice(reply.frame().payload()).unwrap();
@@ -647,7 +647,7 @@ fn later_decision_uses_the_shared_helper_not_permission_intent_reject() {
     assert!(matches!(
         runtime.command(AdapterCommand::ResolvePermission {
             request_id: SageServerRequestId::parse("request-claude-missing").expect("request"),
-            decision: sage_acp_protocol::permissions::PermissionDecision::Deny,
+            decision: sage_acp_protocol::permissions::PermissionDecision::DENY,
         }),
         Err(AdapterRuntimeError::LaterPermissionMiss)
     ));
@@ -843,7 +843,7 @@ fn denial_ledger_is_exactly_bounded_and_prunes_only_oldest_written_tombstone() {
                 id.clone(),
                 Value::String(id.clone()),
                 Some("allow".into()),
-                None,
+                Vec::new(),
             )
             .expect("within bound");
     }
@@ -854,7 +854,7 @@ fn denial_ledger_is_exactly_bounded_and_prunes_only_oldest_written_tombstone() {
             "limit-plus-one".into(),
             Value::String("limit-plus-one".into()),
             Some("allow".into()),
-            None,
+            Vec::new(),
         ),
         Err(AdapterRuntimeError::MandatoryDenyTeardown)
     );
@@ -868,7 +868,7 @@ fn denial_ledger_is_exactly_bounded_and_prunes_only_oldest_written_tombstone() {
                 id.clone(),
                 Value::String(id.clone()),
                 Some("allow".into()),
-                None,
+                Vec::new(),
             )
             .expect("within bound");
         pruned.denials.get_mut(&id).expect("record").state = DenialState::Written;
@@ -879,7 +879,7 @@ fn denial_ledger_is_exactly_bounded_and_prunes_only_oldest_written_tombstone() {
             "replacement".into(),
             Value::String("replacement".into()),
             Some("allow".into()),
-            None,
+            Vec::new(),
         )
         .expect("written tombstone pruned");
     assert_eq!(pruned.denials.len(), limit);
