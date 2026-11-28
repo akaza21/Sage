@@ -1,24 +1,21 @@
 import type { AcpItem } from "../../../domain/acp";
 import { Check, ChevronRight, XCircle } from "../../../ui/leanIcons";
 import { formatDuration } from "../transcriptSummary";
+import { toolStateLabels } from "./statusSemantics";
 
 type PlanItem = Extract<AcpItem, { kind: "plan" }>;
 type PlanState = PlanItem["payload"]["entries"][number]["state"];
 
-// The protocol reports no skipped state, so none is drawn.
-const planStateLabels: Record<PlanState, string> = {
-  pending: "Pending",
-  inProgress: "In progress",
-  completed: "Completed",
-  failed: "Failed",
-};
-
+// The protocol reports no skipped state, so none is drawn; step states
+// share the tool state wording.
 function PlanMark({ state }: { state: PlanState }) {
-  if (state === "completed")
-    return <Check size={14} aria-hidden="true" className="acp-plan__mark" />;
-  if (state === "failed")
-    return <XCircle size={14} aria-hidden="true" className="acp-plan__mark" />;
-  return <span className="acp-plan__dot" aria-hidden="true" />;
+  const Mark =
+    state === "completed" ? Check : state === "failed" ? XCircle : null;
+  return Mark ? (
+    <Mark size={14} aria-hidden="true" />
+  ) : (
+    <span className="acp-plan__dot" aria-hidden="true" />
+  );
 }
 
 const completedSteps = (item: PlanItem) =>
@@ -56,7 +53,7 @@ export function PlanActivity({ item }: { item: PlanItem }) {
           <li key={`${index}:${entry.label}`} data-plan-state={entry.state}>
             <PlanMark state={entry.state} />
             <span>{entry.label}</span>
-            <span className="sr-only">{planStateLabels[entry.state]}</span>
+            <span className="sr-only">{toolStateLabels[entry.state]}</span>
           </li>
         ))}
       </ol>

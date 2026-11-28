@@ -186,11 +186,11 @@
   color: var(--color-text-primary);
 }
 
-.acp-plan li[data-plan-state="failed"] .acp-plan__mark {
+.acp-plan li[data-plan-state="failed"] > svg {
   color: var(--color-danger);
 }
 
-.acp-plan__mark {
+.acp-plan li > svg {
   flex: none;
 }
 
