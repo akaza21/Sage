@@ -41,7 +41,7 @@
   align-items: flex-start;
 }
 
-.acp-user-input__option::before {
+.acp-user-input__options > label::before {
   counter-increment: acp-option;
   content: counter(acp-option);
 }
