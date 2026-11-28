@@ -7,7 +7,6 @@ import { flattenChoices } from "../../domain/acpSessionConfigControls";
 import { capitalizeLabel } from "../../domain/text";
 import { Brain, Check, ChevronRight } from "../../ui/leanIcons";
 import { MenuPopover } from "../../ui/MenuPopover";
-import "./composer-effort-menu.css";
 
 /**
  * The model popover's "Thinking effort" row: the level the harness reports,

@@ -1,6 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useWorkbenchStore } from "../../app/store";
-import { refreshHarnessDiscovery } from "../harness/refreshHarnessDiscovery";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
 import { errorMessage } from "../../domain/errors";
 import { harnessAvailability } from "../chat/harnessAvailability";
@@ -55,7 +54,9 @@ export function AgentHarnessSettings({
     setRefreshing(true);
     setError(null);
     try {
-      await refreshHarnessDiscovery();
+      // The refresh ships with the harness notice this page already loads.
+      const notice = await import("../chat/HarnessDiscoveryNotice");
+      await notice.refreshHarnessDiscovery();
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {

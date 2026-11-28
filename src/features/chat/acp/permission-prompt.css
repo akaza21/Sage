@@ -104,7 +104,7 @@
   cursor: pointer;
 }
 
-.acp-permission-prompt__option:first-child {
+button.acp-permission-prompt__option:first-child {
   color: var(--color-text-primary);
 }
 
@@ -112,12 +112,13 @@
   background: var(--color-fill-soft);
 }
 
-.acp-permission-prompt__option[aria-checked="true"] {
+.acp-permission-prompt__option:is([aria-checked="true"], :has(input:checked)) {
   border-color: var(--color-hairline);
   background: var(--color-fill-soft);
 }
 
-.acp-permission-prompt kbd {
+.acp-permission-prompt kbd,
+.acp-user-input__option::before {
   display: inline-grid;
   min-width: 16px;
   height: 16px;
@@ -222,14 +223,6 @@
   margin: 0;
   padding-inline: var(--space-2);
   color: var(--color-danger);
-}
-
-.acp-permission-prompt__stop {
-  margin-inline-start: auto;
-  padding: 0 var(--space-2);
-  border: 0;
-  background: none;
-  font-size: var(--font-size-xs);
 }
 
 @media (forced-colors: active) {

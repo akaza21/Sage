@@ -5,7 +5,6 @@ import { PickerLogo } from "../../ui/PickerLogo";
 import { RefreshCw } from "../../ui/leanIcons";
 import { refreshHarnessDiscovery } from "../harness/refreshHarnessDiscovery";
 import { useAgentSettingsState } from "../settings/agentSettingsState";
-import "./composer-harness-extras.css";
 
 /** Harnesses the menu names as not installed; the rest are its options. */
 const MAX_MISSING = 16;
