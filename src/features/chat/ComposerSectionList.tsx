@@ -35,6 +35,7 @@ export function ComposerMenuSections({
                 : composerMenuRow(
                     {
                       disabled,
+                      "data-slash-command": "true",
                       "aria-label": `/${row.command.name}`,
                       onClick: () => onPick(row.command, ""),
                     },

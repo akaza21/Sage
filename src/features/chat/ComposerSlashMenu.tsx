@@ -8,6 +8,7 @@ import {
   type ComponentProps,
   type RefObject,
 } from "react";
+import { useActiveHarnessBrand } from "./useActiveHarnessBrand";
 import type {
   AcpCommandSource,
   AvailableAcpCommand,
@@ -174,6 +175,7 @@ function ComposerSlashList({
   onStatusChange: (status: string) => void;
   query: string;
 }) {
+  const harnessBrand = useActiveHarnessBrand(boundChatId);
   const commands = useMemo(
     () => (load?.kind === "ready" ? load.list.commands : []),
     [load],
@@ -267,7 +269,11 @@ function ComposerSlashList({
         ) : undefined
       }
       ariaLabel="Slash commands"
-      className="composer-slash-menu"
+      className={
+        harnessBrand
+          ? `composer-slash-menu composer-slash-menu--${harnessBrand}`
+          : "composer-slash-menu"
+      }
       items={items}
       activeId={activeId}
       listboxId={listboxId}

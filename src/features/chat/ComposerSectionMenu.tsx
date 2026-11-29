@@ -11,6 +11,7 @@ import {
 import { useStore } from "zustand";
 import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
 import { AgentToolsContext } from "../../workbench/AgentToolsProvider";
+import { useActiveHarnessBrand } from "./useActiveHarnessBrand";
 import type {
   ComposerAddActionsProps,
   ComposerOptionsProps,
@@ -191,6 +192,7 @@ export function ComposerSectionRows({
   const pinnedOwner = usePinnedAgentChatOwner();
   const owner = props.boundChatId ?? pinnedOwner;
   const page = useStore(acpProjectionStoreFor(owner), (state) => state.page);
+  const harnessBrand = useActiveHarnessBrand(owner);
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const { launch, chatAvailable } = useContext(AgentToolsContext);
@@ -229,6 +231,7 @@ export function ComposerSectionRows({
   return (
     <div
       className="composer-menu__container"
+      data-harness-brand={harnessBrand}
       onKeyDown={(event) => {
         if (event.target instanceof HTMLInputElement) return;
         if (
