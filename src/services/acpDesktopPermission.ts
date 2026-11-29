@@ -7,10 +7,15 @@ import {
   isRecord,
   safeCounter,
   safeIdentifier,
+  safeList,
+  safeOptionalList,
   safeText,
 } from "./acpDesktopGuards";
 
 type AlwaysAllowScope = { id: string; label: string };
+
+const nonEmptyText = (value: unknown, max: number) =>
+  safeText(value, max) || null;
 
 /** The non-secret answers the host kept with a settled question: absent is
  * `undefined`; a malformed or over-long list is `null` (the item is refused).
@@ -18,34 +23,30 @@ type AlwaysAllowScope = { id: string; label: string };
 export function safeKeptAnswers(
   value: unknown,
 ): UserInputAnswer[] | undefined | null {
-  if (value === undefined || value === null) return undefined;
-  if (!Array.isArray(value) || value.length > 8) return null;
-  const answers: UserInputAnswer[] = [];
-  for (const entry of value) {
+  return safeOptionalList(value, 8, (entry) => {
     if (!isRecord(entry)) return null;
-    const questionId = safeText(entry.questionId, 128);
+    const questionId = nonEmptyText(entry.questionId, 128);
     if (!questionId) return null;
     const answer: UserInputAnswer = { questionId };
     if (entry.selectedOption !== undefined) {
-      const option = safeText(entry.selectedOption, 256);
+      const option = nonEmptyText(entry.selectedOption, 256);
       if (!option) return null;
       answer.selectedOption = option;
     }
     if (entry.selectedOptions !== undefined) {
-      const options = entry.selectedOptions;
-      if (!Array.isArray(options) || options.length > 50) return null;
-      const labels = options.map((label) => safeText(label, 256));
-      if (labels.some((label) => !label)) return null;
-      answer.selectedOptions = labels as string[];
+      const labels = safeList(entry.selectedOptions, 50, (label) =>
+        nonEmptyText(label, 256),
+      );
+      if (!labels) return null;
+      answer.selectedOptions = labels;
     }
     if (entry.text !== undefined) {
       const text = safeText(entry.text, 4096);
       if (text === null) return null;
       answer.text = text;
     }
-    answers.push(answer);
-  }
-  return answers;
+    return answer;
+  });
 }
 
 /** The harness's named always-allow scopes: absent is `undefined`, a
@@ -53,17 +54,12 @@ export function safeKeptAnswers(
 export function safeAlwaysScopes(
   value: unknown,
 ): AlwaysAllowScope[] | undefined | null {
-  if (value === undefined || value === null) return undefined;
-  if (!Array.isArray(value) || value.length > 4) return null;
-  const scopes: AlwaysAllowScope[] = [];
-  for (const scope of value) {
+  return safeOptionalList(value, 4, (scope) => {
     if (!isRecord(scope)) return null;
-    const id = safeText(scope.id, 64);
-    const label = safeText(scope.label, 128);
-    if (!id || !label) return null;
-    scopes.push({ id, label });
-  }
-  return scopes;
+    const id = nonEmptyText(scope.id, 64);
+    const label = nonEmptyText(scope.label, 128);
+    return id && label ? { id, label } : null;
+  });
 }
 
 export function safePermissionIdentity(

@@ -1,5 +1,9 @@
 import { useCallback, useMemo, useState } from "react";
+import { useStore } from "zustand";
+import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
+import { useWorkbenchStore } from "../app/store";
 import type { AcpChatPage } from "../domain/acp";
+import type { AgentPaneView } from "./agentPaneViews";
 import { formatDuration } from "../features/chat/transcriptSummary";
 import type { ChildTranscript } from "../services/acpChildTranscript";
 import { Maximize2 } from "../ui/leanIcons";
@@ -243,5 +247,25 @@ export function SubagentSurface({
         </p>
       ) : null}
     </section>
+  );
+}
+
+/** A subagent's transcript resolved from the pane view's chat and source. */
+export function SubagentPaneView({ view }: { view: AgentPaneView }) {
+  const page = useStore(
+    acpProjectionStoreFor(view.chatId),
+    (state) => state.page,
+  );
+  const generation = useWorkbenchStore((state) => state.nativeTransitionEpoch);
+  const [itemId, agentKey] = view.source?.split("\u0000") ?? [];
+  return page && itemId && agentKey ? (
+    <SubagentSurface
+      page={page}
+      projectGeneration={String(generation)}
+      itemId={itemId}
+      agentKey={agentKey}
+    />
+  ) : (
+    <p role="status">This subagent is no longer in the chat.</p>
   );
 }

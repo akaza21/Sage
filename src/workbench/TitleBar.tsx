@@ -81,24 +81,19 @@ export function TitleBar({
       chatSearchRef.current?.focus(),
     );
   }, [project]);
+  const apple = usesMetaModifier();
   useEffect(() => {
     if (inert || !isAgent || chatSearchDisabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
       // Control+K on macOS is the text fields' kill-line, so only Command.
-      if (
-        !matchesPlatformChord(
-          keymapBinding("chatSearch"),
-          event,
-          usesMetaModifier(),
-        )
-      )
+      if (!matchesPlatformChord(keymapBinding("chatSearch"), event, apple))
         return;
       event.preventDefault();
       openChatSearch();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [inert, chatSearchDisabled, isAgent, openChatSearch]);
+  }, [inert, chatSearchDisabled, isAgent, openChatSearch, apple]);
   const focusedId = useShownAgentChatId();
   const projectId = project?.id ?? null;
   useEffect(() => {
@@ -107,7 +102,6 @@ export function TitleBar({
   }, [isAgent, projectId, focusedId, projectTransitioning]);
   const canGoBack = useAgentChatHistory((state) => state.canGoBack);
   const canGoForward = useAgentChatHistory((state) => state.canGoForward);
-  const apple = usesMetaModifier();
   const chord = (id: string) => formatKeymapChords(keymapBinding(id), apple)[0];
   const backLabel = `Back (${chord("navigateBack")})`;
   const forwardLabel = `Forward (${chord("navigateForward")})`;
@@ -189,7 +183,7 @@ export function TitleBar({
               type="button"
               data-tooltip=""
               aria-label="Search chats"
-              aria-keyshortcuts={usesMetaModifier() ? "Meta+K" : "Control+K"}
+              aria-keyshortcuts={apple ? "Meta+K" : "Control+K"}
               disabled={chatSearchDisabled}
               onClick={openChatSearch}
             >
@@ -208,7 +202,7 @@ export function TitleBar({
           <button
             className="title-bar__search"
             type="button"
-            title={`Search files (${shortcutLabel("p", usesMetaModifier())})`}
+            title={`Search files (${shortcutLabel("p", apple)})`}
             aria-label="Search files"
             onClick={openQuickOpen}
           >

@@ -99,9 +99,8 @@ function ChangedFiles({
     summary.omittedCount > 0 ||
     summary.sourceTruncated ||
     summary.rejectedUnsafeOrStale;
-  const hasInteractiveChanges = summary.changes.some(
-    (change) => change.resource.kind === "resource",
-  );
+  const sameSession = (change: (typeof summary.changes)[number]) =>
+    change.turn.sessionId === page.currentSessionId;
 
   async function recordDisposition(
     state: AgentEditDispositionState,
@@ -129,7 +128,7 @@ function ChangedFiles({
   const noun = summary.changes.length === 1 ? "file" : "files";
   function open(change: (typeof summary.changes)[number]) {
     const { resource } = editDiffAction(change);
-    if (resource && change.turn.sessionId === page.currentSessionId)
+    if (resource && sameSession(change))
       onOpenResource?.(
         resource,
         change.diffRef ? "diff" : "workingTreeDiff",
@@ -147,9 +146,7 @@ function ChangedFiles({
   // Review opens the first change this session can show as a Diff tab.
   const reviewable = onOpenResource
     ? summary.changes.find(
-        (change) =>
-          change.turn.sessionId === page.currentSessionId &&
-          editDiffAction(change).resource,
+        (change) => sameSession(change) && editDiffAction(change).resource,
       )
     : undefined;
   const reviewTurns = [
@@ -197,7 +194,7 @@ function ChangedFiles({
           </button>
         ) : null}
       </div>
-      {expanded && summary.changes.length > 0 ? (
+      {expanded ? (
         <ul>
           {summary.changes.map((change) => {
             const action = editDiffAction(change);
@@ -218,12 +215,13 @@ function ChangedFiles({
             );
             const counted =
               change.additions !== null || change.deletions !== null;
+            const inSession = sameSession(change);
+            const diffKey = change.diffRef
+              ? agentDiffKey(change.diffRef)
+              : null;
             return (
               <li key={resourceKey(resource)}>
-                {admitted &&
-                action.resource &&
-                change.turn.sessionId === page.currentSessionId &&
-                onOpenResource ? (
+                {admitted && action.resource && inSession && onOpenResource ? (
                   <button
                     type="button"
                     className="acp-resource-action"
@@ -246,27 +244,22 @@ function ChangedFiles({
                 {admitted && counted ? null : (
                   <FileChangeTotals changes={[change]} />
                 )}
-                {admitted &&
-                change.diffRef &&
-                change.turn.sessionId === page.currentSessionId ? (
+                {admitted && diffKey && inSession ? (
                   <button
                     type="button"
                     className="acp-file-changes__preview-toggle"
                     aria-label={`Preview saved diff ${qualifiedLabel}`}
-                    aria-expanded={previewKey === agentDiffKey(change.diffRef)}
+                    aria-expanded={previewKey === diffKey}
                     onClick={() =>
                       setPreviewKey((current) =>
-                        current === agentDiffKey(change.diffRef!)
-                          ? null
-                          : agentDiffKey(change.diffRef!),
+                        current === diffKey ? null : diffKey,
                       )
                     }
                   >
                     Preview
                   </button>
                 ) : null}
-                {change.diffRef &&
-                previewKey === agentDiffKey(change.diffRef) ? (
+                {change.diffRef && previewKey === diffKey ? (
                   <InlineSavedDiff
                     key={previewKey}
                     resource={resource}
@@ -278,7 +271,7 @@ function ChangedFiles({
           })}
         </ul>
       ) : null}
-      {expanded && hasInteractiveChanges && onRecordDisposition
+      {expanded && onRecordDisposition
         ? reviewTurns.map((turn) => (
             <div
               key={turn.id}

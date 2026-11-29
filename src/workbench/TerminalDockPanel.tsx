@@ -65,6 +65,11 @@ export function TerminalDockPanel({
     closeAfterCreate: false,
   });
 
+  const commit = (next: SessionEntry[]) => {
+    ownerRef.current.entries = next;
+    setEntries(next);
+  };
+
   const create = useCallback(async () => {
     const owner = ownerRef.current;
     // After unmount nothing calls this: the auto-create checks the mount epoch.
@@ -84,10 +89,8 @@ export function TerminalDockPanel({
       // A tab the dock no longer owns closes best effort, without waiting.
       if (owner.epoch !== epoch)
         return void closeUserTerminal(scope, session).catch(() => undefined);
-      const next = [...owner.entries, { session, ended: false, message: null }];
-      owner.entries = next;
       owner.closeAfterCreate = false;
-      setEntries(next);
+      commit([...owner.entries, { session, ended: false, message: null }]);
       setActiveId(session.sessionId);
       setCollapsed(false);
       // Typed through the keystroke write path, unterminated, so it stays unrun.
@@ -139,8 +142,7 @@ export function TerminalDockPanel({
       await closeUserTerminal(scope, owner.entries[index].session);
       // Closing is serialized; a concurrent creation can only append.
       const next = owner.entries.filter((_, position) => position !== index);
-      owner.entries = next;
-      setEntries(next);
+      commit(next);
       setActiveId((current) =>
         current === sessionId
           ? (next[Math.min(index, next.length - 1)]?.session.sessionId ?? null)
@@ -159,14 +161,13 @@ export function TerminalDockPanel({
   };
 
   const updateStatus = (sessionId: string, status: string, ended?: boolean) => {
-    const owner = ownerRef.current;
-    const next = owner.entries.map((entry) =>
-      entry.session.sessionId === sessionId
-        ? { ...entry, ended: entry.ended || !!ended, message: status }
-        : entry,
+    commit(
+      ownerRef.current.entries.map((entry) =>
+        entry.session.sessionId === sessionId
+          ? { ...entry, ended: entry.ended || !!ended, message: status }
+          : entry,
+      ),
     );
-    owner.entries = next;
-    setEntries(next);
   };
 
   const status =

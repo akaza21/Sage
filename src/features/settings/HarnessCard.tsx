@@ -13,8 +13,7 @@ export function HarnessCard({
   status,
   note,
   selected,
-  actionDisabled,
-  detailsDisabled,
+  disabled,
   onSelect,
 }: {
   harness: HarnessDefinition;
@@ -22,8 +21,7 @@ export function HarnessCard({
   /** A qualifier on the version, such as an untested release. */
   note: string | null;
   selected: boolean;
-  actionDisabled: boolean;
-  detailsDisabled: boolean;
+  disabled: boolean;
   onSelect: () => void;
 }) {
   const headingId = useId();
@@ -66,7 +64,7 @@ export function HarnessCard({
           <button
             className="button button--compact"
             type="button"
-            disabled={actionDisabled}
+            disabled={disabled}
             onClick={onSelect}
           >
             {selected ? "Check models and sign-in" : "Select and check"}
@@ -83,7 +81,7 @@ export function HarnessCard({
             selected={selected}
             available={runnable}
             showSignInHint={status.showSignInHint}
-            disabled={detailsDisabled}
+            disabled={disabled}
           />
         </details>
       ) : null}

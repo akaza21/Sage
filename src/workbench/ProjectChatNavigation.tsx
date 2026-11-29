@@ -1,4 +1,5 @@
-import { Archive, Pin, PinOff } from "../ui/leanIcons";
+import { Archive } from "../ui/leanIcons";
+import { Pin, PinOff } from "../ui/leanIconNodesLazy";
 
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import type { AgentRailChat, ArchivedChatSummary } from "../domain/workbench";

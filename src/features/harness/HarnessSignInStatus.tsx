@@ -1,47 +1,19 @@
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
-import { useWorkbenchStore } from "../../app/store";
-import { isTauriRuntime } from "../../ports/desktopRuntime";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useHarnessSignIn } from "../chat/ComposerHarnessMenuExtras";
 import { HarnessLoginAction } from "./HarnessSignInAction";
 import type { ComposerStatusNoticeProps } from "../chat/ComposerStatusNotices";
 import { lazyParts } from "../chat/lazyParts";
 import type * as MenuChunk from "./HarnessSignInMenu";
-import {
-  ensureHarnessSignInChecked,
-  harnessesNeedingSignIn,
-  harnessSignInRevision,
-  subscribeHarnessSignIn,
-  harnessSignInStatus,
-} from "./harnessSignIn";
+import { harnessesNeedingSignIn, harnessSignInStatus } from "./harnessSignIn";
 
 export { HarnessTurnFailureDetails as default } from "./HarnessTurnRecovery";
 export { SignInRequiredMessage } from "../chat/HarnessSignInRequiredMessage";
+export { ComposerHarnessMenuExtras } from "../chat/ComposerHarnessMenuExtras";
+export { AgentHarnessPanel } from "./AgentHarnessPanel";
 
 const MenuPart = lazyParts<typeof MenuChunk>(
   () => import("./HarnessSignInMenu"),
 );
-
-function useHarnessSignIn() {
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
-  const projectId = useWorkbenchStore((state) => state.project?.id);
-  const epoch = useWorkbenchStore((state) => state.nativeTransitionEpoch);
-  useSyncExternalStore(subscribeHarnessSignIn, harnessSignInRevision);
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    const ids = harnesses.slice(0, 32).map((harness) => harness.id);
-    const focus = () => ensureHarnessSignInChecked(ids, true);
-    ensureHarnessSignInChecked(ids);
-    window.addEventListener("focus", focus);
-    return () => window.removeEventListener("focus", focus);
-  }, [harnesses, projectId, epoch]);
-  return harnesses;
-}
 
 export function HarnessSignInRecovery({
   recovery,
@@ -50,7 +22,7 @@ export function HarnessSignInRecovery({
   recovery: NonNullable<ComposerStatusNoticeProps["authRecovery"]>;
   refusal?: ReactNode;
 }) {
-  const harnesses = useHarnessSignIn();
+  const harnesses = useHarnessSignIn(true);
   const { harnessId: recoveryId, scope, onSignedIn, receivedAt } = recovery;
   const completed = useRef<string | null>(null);
   const { state: recoveryState, evidenceAt: accountReadStartedAt } =
@@ -102,51 +74,45 @@ export function HarnessAccountMenu({
   avatar: ReactNode;
   onShowHarnesses?: () => void;
 }) {
-  useHarnessSignIn();
+  useHarnessSignIn(true);
   const needsSignIn = harnessesNeedingSignIn();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
-  if (!needsSignIn.length) {
-    if (open) setOpen(false);
-    return (
-      <button
-        type="button"
-        className="account-avatar harness-account"
-        aria-label="Harnesses: signed in"
-        onClick={onShowHarnesses}
-      >
-        {avatar}
-        <span className="harness-account__attention harness-account__attention--ok" />
-      </button>
-    );
-  }
+  const missing = needsSignIn.length > 0;
+  if (!missing && open) setOpen(false);
   return (
     <>
       <button
-        ref={triggerRef}
+        ref={missing ? triggerRef : undefined}
         type="button"
         className="account-avatar harness-account"
-        aria-label="Account: sign-in needed"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
-        onClick={() => setOpen((value) => !value)}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            setOpen(true);
-          }
-        }}
+        aria-label={
+          missing ? "Account: sign-in needed" : "Harnesses: signed in"
+        }
+        onClick={() => (missing ? setOpen((v) => !v) : onShowHarnesses?.())}
+        {...(missing && {
+          "aria-haspopup": "menu",
+          "aria-expanded": open,
+          "aria-controls": open ? menuId : undefined,
+          onKeyDown: (event) => {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              setOpen(true);
+            }
+          },
+        })}
       >
-        <span aria-hidden="true">{avatar}</span>
+        {missing ? <span aria-hidden="true">{avatar}</span> : avatar}
         <span
-          className="harness-account__attention"
-          role="img"
-          aria-label="Harness sign-in needs attention"
+          className={`harness-account__attention${missing ? "" : " harness-account__attention--ok"}`}
+          {...(missing && {
+            role: "img",
+            "aria-label": "Harness sign-in needs attention",
+          })}
         />
       </button>
-      {open ? (
+      {missing && open ? (
         <MenuPart
           part="HarnessSignInMenu"
           menuId={menuId}

@@ -12,7 +12,9 @@ import { BrowserSitePermissions } from "../browser/BrowserSitePermissions";
 import { BrowserSitePermissionsGroup } from "../browser/BrowserSiteSettings";
 import { useAgentSettingsState } from "./agentSettingsState";
 import { SettingsRow } from "./SettingsRow";
-import { loadSettingsBrowserPage } from "../../workbench/settings/settingsPageLoaders";
+
+const loadSettingsBrowserPage = () =>
+  import("../../workbench/settings/SettingsBrowserPage");
 
 const generalPreferences = new Set(["browser.showFullUrl"]);
 
@@ -141,10 +143,8 @@ function LiveTabSitePermissions({
 export function AgentBrowserSettings() {
   const tabs = useWorkbenchStore((state) => state.tabs);
   const clearNotice = useWorkbenchStore((state) => state.browserClearNotice);
-  const showSitePermissions = useAgentSettingsState(
-    (state) => state.showSitePermissions,
-  );
-  const requestedId = useAgentSettingsState((state) => state.browserTabId);
+  const { showSitePermissions, browserTabId: requestedId } =
+    useAgentSettingsState();
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [liveIds, setLiveIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);

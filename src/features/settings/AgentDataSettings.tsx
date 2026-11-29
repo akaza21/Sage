@@ -20,20 +20,18 @@ export function AgentDataSettings() {
     cutoff: number;
     count: number;
   } | null>(null);
-  const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<{
+    busy?: boolean;
+    message?: string;
+    error?: string;
+  }>({});
 
   async function run(work: () => Promise<void>) {
-    setPending(true);
-    setError(null);
-    setMessage(null);
+    setStatus({ busy: true });
     try {
       await work();
     } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setPending(false);
+      setStatus({ error: errorMessage(cause) });
     }
   }
   // The count fixes the cutoff, so the delete removes what was counted.
@@ -43,8 +41,8 @@ export function AgentDataSettings() {
       const count = await invokeNative<number>("count_stale_chats", {
         cutoff,
       });
+      setStatus(count ? {} : { message: `No chats older than ${days} days.` });
       if (count) setConfirm({ cutoff, count });
-      else setMessage(`No chats older than ${days} days.`);
     });
   const remove = (cutoff: number) =>
     run(async () => {
@@ -55,9 +53,15 @@ export function AgentDataSettings() {
         { cutoff },
       );
       // A cleanup that stopped part way reports why beside what it removed.
-      if (stopped) setError(stopped);
-      else if (committed) setMessage("Old chats deleted.");
-      else setError(useWorkbenchStore.getState().error ?? "Nothing deleted.");
+      setStatus(
+        stopped
+          ? { error: stopped }
+          : committed
+            ? { message: "Old chats deleted." }
+            : {
+                error: useWorkbenchStore.getState().error ?? "Nothing deleted.",
+              },
+      );
     });
 
   return (
@@ -68,11 +72,11 @@ export function AgentDataSettings() {
           title="Delete old chats"
           description="Deletes chats in every project that have not been used in this long, with their history. Chats with a running turn are kept."
           notice={
-            error ? (
+            status.error ? (
               <Notice
                 identity="settings:delete-old-chats"
                 severity="warning"
-                message={error}
+                message={status.error}
               />
             ) : null
           }
@@ -81,7 +85,7 @@ export function AgentDataSettings() {
             className="select"
             aria-label="Delete chats older than"
             value={days}
-            disabled={pending}
+            disabled={status.busy}
             onChange={(event) => setDays(Number(event.target.value))}
           >
             {PRESETS.map((preset) => (
@@ -93,14 +97,14 @@ export function AgentDataSettings() {
           <button
             className="button button--compact"
             type="button"
-            disabled={pending || transitioning}
+            disabled={status.busy || transitioning}
             onClick={() => void review()}
           >
             Delete…
           </button>
         </SettingsRow>
       </div>
-      {message ? <p role="status">{message}</p> : null}
+      {status.message ? <p role="status">{status.message}</p> : null}
       {confirm ? (
         <ConfirmDialog
           title={`Delete ${chats(confirm.count)}?`}

@@ -1,38 +1,18 @@
 import { lazy, Suspense } from "react";
-import { useStore } from "zustand";
 import { MermaidFigureBoundary } from "../features/chat/acp/MermaidFigureBoundary";
-import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
-import { useWorkbenchStore } from "../app/store";
-import { BackgroundTaskOutput } from "./BackgroundTaskOutput";
-import { subagentViewTarget, type AgentPaneView } from "./agentPaneViews";
+import type { AgentPaneView } from "./agentPaneViews";
 
-const SubagentSurface = lazy(() =>
-  import("./SubagentSurface").then((module) => ({
-    default: module.SubagentSurface,
+const BackgroundTaskOutput = lazy(() =>
+  import("./BackgroundTaskOutput").then((module) => ({
+    default: module.BackgroundTaskOutput,
   })),
 );
 
-/** A subagent's transcript: read where the harness offers it, else its summary. */
-function SubagentTranscript({ view }: { view: AgentPaneView }) {
-  const page = useStore(
-    acpProjectionStoreFor(view.chatId),
-    (state) => state.page,
-  );
-  const generation = useWorkbenchStore((state) => state.nativeTransitionEpoch);
-  const target = subagentViewTarget(view);
-  return page && target ? (
-    <Suspense fallback={<p role="status">Loading subagent view…</p>}>
-      <SubagentSurface
-        page={page}
-        projectGeneration={String(generation)}
-        itemId={target.itemId}
-        agentKey={target.agentKey}
-      />
-    </Suspense>
-  ) : (
-    <p role="status">This subagent is no longer in the chat.</p>
-  );
-}
+const SubagentPaneView = lazy(() =>
+  import("./SubagentSurface").then((module) => ({
+    default: module.SubagentPaneView,
+  })),
+);
 
 /**
  * A diagram opens at full pane width; a subagent's transcript and a
@@ -47,9 +27,13 @@ export function AgentPaneViewCanvas({ view }: { view: AgentPaneView }) {
       {view.kind === "diagram" && view.source !== undefined ? (
         <MermaidFigureBoundary source={view.source} />
       ) : view.kind === "backgroundTask" && view.source ? (
-        <BackgroundTaskOutput chatId={view.chatId} taskId={view.source} />
+        <Suspense fallback={<p role="status">Loading task output…</p>}>
+          <BackgroundTaskOutput chatId={view.chatId} taskId={view.source} />
+        </Suspense>
       ) : view.kind === "subagentTranscript" ? (
-        <SubagentTranscript view={view} />
+        <Suspense fallback={<p role="status">Loading subagent view…</p>}>
+          <SubagentPaneView view={view} />
+        </Suspense>
       ) : (
         <p role="status">Not available for this harness yet.</p>
       )}

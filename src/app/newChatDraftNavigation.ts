@@ -195,6 +195,9 @@ export function effectiveDraftChoice(
       : null,
   };
 }
+export const UNCONFIRMED_CHAT_ERROR =
+  "Chat creation is unconfirmed. Reload chats before trying again.";
+
 export async function selectDraftHarness(
   set: Set,
   get: Get,

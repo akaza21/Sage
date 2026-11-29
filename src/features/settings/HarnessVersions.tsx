@@ -13,11 +13,13 @@ export function HarnessUpdateCheckSetting() {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const run = (work: Promise<boolean>, active = () => true) =>
+    work
+      .then((value) => active() && setEnabled(value))
+      .catch((cause) => active() && setError(errorMessage(cause)));
   useEffect(() => {
     let current = true;
-    harnessUpdateCheck()
-      .then((value) => current && setEnabled(value))
-      .catch((cause) => current && setError(errorMessage(cause)));
+    void run(harnessUpdateCheck(), () => current);
     return () => {
       current = false;
     };
@@ -25,10 +27,7 @@ export function HarnessUpdateCheckSetting() {
   const change = (next: boolean) => {
     setSaving(true);
     setError(null);
-    harnessSetUpdateCheck(next)
-      .then(setEnabled)
-      .catch((cause) => setError(errorMessage(cause)))
-      .finally(() => setSaving(false));
+    void run(harnessSetUpdateCheck(next)).finally(() => setSaving(false));
   };
   return (
     <div className="agent-settings__card">
@@ -81,22 +80,24 @@ export function HarnessVersionDetails({
         </p>
       ) : null}
       {update ? (
-        <p>
-          Update available: {version} → {update.latestVersion}. Run{" "}
-          <code>{update.command}</code> in a terminal, then choose Refresh
-          discovery.
-        </p>
-      ) : null}
-      {update?.unlocks?.length ? (
         <>
-          <p>Updating adds:</p>
-          <ul aria-label={`${name} ${update.latestVersion} adds`}>
-            {update.unlocks.slice(0, 16).map((command) => (
-              <li key={command}>
-                <code>/{command}</code>
-              </li>
-            ))}
-          </ul>
+          <p>
+            Update available: {version} → {update.latestVersion}. Run{" "}
+            <code>{update.command}</code> in a terminal, then choose Refresh
+            discovery.
+          </p>
+          {update.unlocks?.length ? (
+            <>
+              <p>Updating adds:</p>
+              <ul aria-label={`${name} ${update.latestVersion} adds`}>
+                {update.unlocks.slice(0, 16).map((command) => (
+                  <li key={command}>
+                    <code>/{command}</code>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
         </>
       ) : null}
     </>

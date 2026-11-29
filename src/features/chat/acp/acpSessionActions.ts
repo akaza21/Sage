@@ -153,30 +153,62 @@ export function createAcpSessionActions(
       }
     });
   };
+  const runScoped = (
+    captured: AcpActionContext,
+    origin: "chat" | "mode",
+    run: (
+      context: NonNullable<ReturnType<typeof dependencies.getContext>>,
+      updateState: Parameters<Parameters<typeof dependencies.enqueue>[2]>[0],
+    ) => Promise<
+      | Parameters<typeof dependencies.apply>[1]
+      | "ignoredStale"
+      | "rejected"
+      | undefined
+    >,
+    onFinally?: (
+      updateState: Parameters<Parameters<typeof dependencies.enqueue>[2]>[0],
+    ) => void,
+  ): Promise<AcpActionOutcome> =>
+    dependencies.enqueue(captured, origin, async (updateState) => {
+      const context = dependencies.getContext();
+      if (!dependencies.sameScope(context, captured)) return "ignoredStale";
+      try {
+        const result = await run(context, updateState);
+        if (result === "ignoredStale" || result === "rejected") return result;
+        if (!result) return "rejected";
+        return dependencies.apply(captured, result)
+          ? "applied"
+          : "ignoredStale";
+      } catch (value) {
+        updateState({ error: typedError(value) });
+        return "rejected";
+      } finally {
+        onFinally?.(updateState);
+      }
+    });
+
   const cancel = async (turnId: SageTurnId): Promise<AcpActionOutcome> => {
     const captured = dependencies.getContext();
     if (!captured || cancellableTurnId(captured.page) !== turnId) {
       return "rejected";
     }
-    return dependencies.enqueue(captured, "chat", async (updateState) => {
-      const context = dependencies.getContext();
-      if (!dependencies.sameScope(context, captured)) {
-        return "ignoredStale";
-      }
-      const session = currentSession(context.page);
-      const turn = context.page.turns.find(
-        (candidate) => candidate.id === turnId,
-      );
-      if (
-        !session?.runtimeEpoch ||
-        !turn ||
-        cancellableTurnId(context.page) !== turnId
-      ) {
-        return "rejected";
-      }
-      updateState({ cancellingTurnId: turnId });
-      try {
-        const request: CancelAcpTurnRequest = {
+    return runScoped(
+      captured,
+      "chat",
+      (context, updateState) => {
+        const session = currentSession(context.page);
+        const turn = context.page.turns.find(
+          (candidate) => candidate.id === turnId,
+        );
+        if (
+          !session?.runtimeEpoch ||
+          !turn ||
+          cancellableTurnId(context.page) !== turnId
+        ) {
+          return Promise.resolve("rejected");
+        }
+        updateState({ cancellingTurnId: turnId });
+        return dependencies.cancelTurn({
           ...sessionRequest(
             captured,
             context.page,
@@ -187,18 +219,10 @@ export function createAcpSessionActions(
           turnId,
           expectedTurnState: turn.state,
           expectedTurnRevision: turn.revision,
-        };
-        const result = await dependencies.cancelTurn(request);
-        return dependencies.apply(captured, result)
-          ? "applied"
-          : "ignoredStale";
-      } catch (value) {
-        updateState({ error: typedError(value) });
-        return "rejected";
-      } finally {
-        updateState({ cancellingTurnId: null });
-      }
-    });
+        });
+      },
+      (updateState) => updateState({ cancellingTurnId: null }),
+    );
   };
 
   const finishSession = async (close: boolean): Promise<AcpActionOutcome> => {
@@ -211,37 +235,23 @@ export function createAcpSessionActions(
     ) {
       return "rejected";
     }
-    return dependencies.enqueue(captured, "chat", async (updateState) => {
-      const context = dependencies.getContext();
-      if (!dependencies.sameScope(context, captured)) {
-        return "ignoredStale";
-      }
+    return runScoped(captured, "chat", (context) => {
       const current = currentSession(context.page);
       if (
         !current?.runtimeEpoch ||
         Boolean(current.capabilities.closeSession) !== close
       ) {
-        return "rejected";
+        return Promise.resolve("rejected");
       }
-      try {
-        const result = await (
-          close ? dependencies.closeSession : dependencies.endSession
-        )(
-          sessionRequest(
-            captured,
-            context.page,
-            current.id,
-            current.runtimeEpoch,
-            dependencies.nextIntentId(),
-          ),
-        );
-        return dependencies.apply(captured, result)
-          ? "applied"
-          : "ignoredStale";
-      } catch (value) {
-        updateState({ error: typedError(value) });
-        return "rejected";
-      }
+      return (close ? dependencies.closeSession : dependencies.endSession)(
+        sessionRequest(
+          captured,
+          context.page,
+          current.id,
+          current.runtimeEpoch,
+          dependencies.nextIntentId(),
+        ),
+      );
     });
   };
 
@@ -256,9 +266,7 @@ export function createAcpSessionActions(
     sessionId: string,
     choice: Mutation,
   ): Promise<AcpActionOutcome> =>
-    dependencies.enqueue(captured, "mode", async (updateState) => {
-      const context = dependencies.getContext();
-      if (!dependencies.sameScope(context, captured)) return "ignoredStale";
+    runScoped(captured, "mode", async (context) => {
       const restored = context.page.restoredSessionConfig;
       const session =
         currentSession(context.page) ??
@@ -269,22 +277,13 @@ export function createAcpSessionActions(
           : undefined);
       if (!session || session.id !== sessionId || context.page.sessionConfig)
         return "ignoredStale";
-      try {
-        const result = await dependencies.queueSessionConfigChoice?.({
-          ...captured.scope,
-          projectGeneration: captured.commandProjectGeneration,
-          expectedProjectionRevision: context.page.projectionRevision,
-          sessionId: session.id,
-          choice,
-        });
-        if (!result) return "rejected";
-        return dependencies.apply(captured, result)
-          ? "applied"
-          : "ignoredStale";
-      } catch (error) {
-        updateState({ error: typedError(error) });
-        return "rejected";
-      }
+      return dependencies.queueSessionConfigChoice?.({
+        ...captured.scope,
+        projectGeneration: captured.commandProjectGeneration,
+        expectedProjectionRevision: context.page.projectionRevision,
+        sessionId: session.id,
+        choice,
+      });
     });
 
   const configure = async (mutation: Mutation): Promise<AcpActionOutcome> => {
@@ -303,9 +302,7 @@ export function createAcpSessionActions(
     ) {
       return "rejected";
     }
-    return dependencies.enqueue(captured, "mode", async (updateState) => {
-      const context = dependencies.getContext();
-      if (!dependencies.sameScope(context, captured)) return "ignoredStale";
+    return runScoped(captured, "mode", async (context) => {
       const session = currentSession(context.page);
       const current = context.page.sessionConfig;
       if (
@@ -333,22 +330,9 @@ export function createAcpSessionActions(
         ),
         expectedConfigRevision: current.configRevision,
       };
-      try {
-        const result =
-          "modeId" in mutation
-            ? await dependencies.setSessionMode?.({ ...request, ...mutation })
-            : await dependencies.setSessionConfigOption?.({
-                ...request,
-                ...mutation,
-              });
-        if (!result) return "rejected";
-        return dependencies.apply(captured, result)
-          ? "applied"
-          : "ignoredStale";
-      } catch (error) {
-        updateState({ error: typedError(error) });
-        return "rejected";
-      }
+      return "modeId" in mutation
+        ? dependencies.setSessionMode?.({ ...request, ...mutation })
+        : dependencies.setSessionConfigOption?.({ ...request, ...mutation });
     });
   };
   return {

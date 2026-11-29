@@ -59,7 +59,7 @@ function HarnessTurnSignInRecovery({
       }
       recovery={{
         harnessId: harness.id,
-        scope: JSON.stringify([page.projectId, page.chatId, turn.id]),
+        scope: `${page.projectId}\0${page.chatId}\0${turn.id}`,
         onSignedIn: () => {
           if (answered.push(turn.id) > 64) answered.shift();
           setDone(true);

@@ -21,7 +21,6 @@ import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
 import { validFocusedSubagentPage } from "../app/subagentPaneStore";
 import { useWorkbenchStore } from "../app/store";
 import { useTerminalDockStore } from "../app/terminalDockStore";
-import { resolveBrowserAddress } from "../features/browser/browserAddress";
 import { NoticePart } from "../features/chat/lazyParts";
 import { projectRecentAgents } from "./agentArtifactTabPresentation";
 import {
@@ -115,6 +114,11 @@ export function AgentOverviewEntries({
       : 0;
   const noSession = !validPage || !page?.currentSessionId;
   const browserDisabled = useBrowserPaneDisabled();
+  const finish = (run: () => void) => {
+    useAgentChangesState.getState().select(false);
+    run();
+    onDone();
+  };
   const entry = (
     label: string,
     icon: ReactNode,
@@ -127,11 +131,7 @@ export function AgentOverviewEntries({
       type="button"
       aria-label={label}
       disabled={disabled}
-      onClick={() => {
-        useAgentChangesState.getState().select(false);
-        run();
-        onDone();
-      }}
+      onClick={() => finish(run)}
     >
       {icon}
       <span>{label}</span>
@@ -183,11 +183,7 @@ export function AgentOverviewEntries({
         >
           <AgentTaskSubagentSummary
             recentAgents={recentAgents}
-            onSelect={() => {
-              useAgentChangesState.getState().select(false);
-              focusReturn?.current?.focus();
-              onDone();
-            }}
+            onSelect={() => finish(() => focusReturn?.current?.focus())}
           />
         </Suspense>
       ) : null}
@@ -221,23 +217,29 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
   const newPageDisabled = useBrowserPaneDisabled();
   const terminalError = useTerminalDockStore((state) => state.error);
   const done = () => selectAgentPaneView(null);
-  const submit = (event: FormEvent<HTMLFormElement>) => {
+  const browse = (url?: string) => {
+    openPaneBrowser(url);
+    done();
+  };
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const field = event.currentTarget.elements.namedItem("address");
     const text = field instanceof HTMLInputElement ? field.value.trim() : "";
     if (!text) return;
     try {
-      // The address rules are small; waiting on the browser chunk delayed
-      // the first submit.
-      openPaneBrowser(resolveBrowserAddress(text));
-      done();
+      const { resolveBrowserAddress } =
+        await import("../features/browser/BrowserSurface");
+      browse(resolveBrowserAddress(text));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     }
   };
   return (
     <section className="agent-pane-launcher" aria-label="New tab">
-      <form className="agent-pane-launcher__address" onSubmit={submit}>
+      <form
+        className="agent-pane-launcher__address"
+        onSubmit={(event) => void submit(event)}
+      >
         <Search size={16} aria-hidden="true" />
         <input
           name="address"
@@ -257,14 +259,8 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
         chatAvailable={chatAvailable}
         terminalAvailable={terminalAvailable}
         newPageDisabled={newPageDisabled}
-        onNavigate={(url: string) => {
-          openPaneBrowser(url);
-          done();
-        }}
-        onNewTab={() => {
-          openPaneBrowser();
-          done();
-        }}
+        onNavigate={browse}
+        onNewTab={() => browse()}
         onTool={(tool: AgentTool) => {
           useAgentChangesState.getState().select(false);
           launch(tool, tool === "sideChat" ? undefined : (chatId ?? undefined));

@@ -134,6 +134,30 @@ function recordHistory(key: string, href: string): void {
   existing.index = existing.hrefs.length - 1;
 }
 
+function commitSession(
+  key: string,
+  sessionOwner: HarnessBrowseOwner,
+  href: string,
+): HarnessBrowseSession {
+  const session: HarnessBrowseSession = {
+    owner: sessionOwner,
+    href,
+    revision: nextRevision++,
+  };
+  sessions.set(key, session);
+  emitBrowseSessions();
+  return session;
+}
+
+function pruneSessions(keep: (session: HarnessBrowseSession) => boolean): void {
+  for (const [key, session] of sessions) {
+    if (!keep(session)) {
+      sessions.delete(key);
+      histories.delete(key);
+    }
+  }
+}
+
 function moveHistory(
   browseOwner: HarnessBrowseOwner,
   delta: -1 | 1,
@@ -144,42 +168,24 @@ function moveHistory(
   const stack = histories.get(key);
   const nextIndex = (stack?.index ?? 0) + delta;
   const href = stack?.hrefs[nextIndex];
-  if (!existing || !stack || !href) return null;
-  const admitted = admitHarnessBrowseUrl(href);
-  if (!admitted) return null;
+  const admitted =
+    existing && stack && href ? admitHarnessBrowseUrl(href) : null;
+  if (!existing || !stack || !admitted) return null;
   stack.index = nextIndex;
-  const session: HarnessBrowseSession = {
-    owner: existing.owner,
-    href: admitted.href,
-    revision: nextRevision,
-  };
-  nextRevision += 1;
-  sessions.set(key, session);
-  emitBrowseSessions();
-  return session;
+  return commitSession(key, existing.owner, admitted.href);
 }
 
 function retainVisibleChats(): void {
-  for (const [key, session] of sessions) {
-    if (!visibleChatIds.has(session.owner.chatId)) {
-      sessions.delete(key);
-      histories.delete(key);
-    }
-  }
+  pruneSessions((session) => visibleChatIds.has(session.owner.chatId));
 }
 
 function retainOwnerScope(nextOwner: HarnessBrowseOwner): void {
-  for (const [key, session] of sessions) {
-    const current = session.owner;
-    if (
-      current.projectId !== nextOwner.projectId ||
-      current.projectGeneration !== nextOwner.projectGeneration ||
-      current.transitionEpoch !== nextOwner.transitionEpoch
-    ) {
-      sessions.delete(key);
-      histories.delete(key);
-    }
-  }
+  pruneSessions(
+    ({ owner: current }) =>
+      current.projectId === nextOwner.projectId &&
+      current.projectGeneration === nextOwner.projectGeneration &&
+      current.transitionEpoch === nextOwner.transitionEpoch,
+  );
 }
 
 export function applyBrowseIntent(
@@ -200,12 +206,6 @@ export function applyBrowseIntent(
     recordHistory(key, admitted.href);
     return existing;
   }
-  const session: HarnessBrowseSession = {
-    owner: intent.owner,
-    href: admitted.href,
-    revision: nextRevision,
-  };
-  nextRevision += 1;
   const chatSessions = [...sessions.entries()].filter(
     ([, candidate]) => candidate.owner.chatId === intent.owner.chatId,
   );
@@ -224,9 +224,7 @@ export function applyBrowseIntent(
     }
   }
   recordHistory(key, admitted.href);
-  sessions.set(key, session);
-  emitBrowseSessions();
-  return session;
+  return commitSession(key, intent.owner, admitted.href);
 }
 
 export function browseHistoryForOwner(

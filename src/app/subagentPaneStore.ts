@@ -266,21 +266,18 @@ export const useSubagentPaneStore = create<SubagentPaneStore>((set) => ({
           idx === existing ? { ...entry, label: nextLabel } : entry,
         );
       } else {
-        const sameOwnerCount = state.tabs.filter((entry) =>
-          sameAgentArtifactOwner(entry.owner, target.owner),
-        ).length;
-        let pruned = state.tabs;
-        if (sameOwnerCount >= MAX_SUBAGENT_TABS_PER_OWNER) {
-          const dropIdx = pruned.findIndex((entry) =>
-            sameAgentArtifactOwner(entry.owner, target.owner),
-          );
-          if (dropIdx >= 0) {
-            pruned = [
-              ...pruned.slice(0, dropIdx),
-              ...pruned.slice(dropIdx + 1),
-            ];
+        let ownerCount = 0;
+        let firstOwnerIdx = -1;
+        state.tabs.forEach((entry, idx) => {
+          if (sameAgentArtifactOwner(entry.owner, target.owner)) {
+            if (firstOwnerIdx < 0) firstOwnerIdx = idx;
+            ownerCount++;
           }
-        }
+        });
+        let pruned =
+          ownerCount >= MAX_SUBAGENT_TABS_PER_OWNER
+            ? state.tabs.filter((_, idx) => idx !== firstOwnerIdx)
+            : state.tabs;
         if (pruned.length >= MAX_SUBAGENT_TABS) {
           pruned = pruned.slice(pruned.length - MAX_SUBAGENT_TABS + 1);
         }

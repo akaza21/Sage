@@ -49,7 +49,7 @@ export const Brain = leanIcon("brain", [
   "M6 18a4 4 0 0 1-2-7.464",
   "M6.003 5.125a4 4 0 0 0-2.526 5.77",
 ]);
-export const BrainCircuit = leanIcon("brain-circuit", [
+export const BrainCircuit = /* @__PURE__ */ leanIcon("brain-circuit", [
   "M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z",
   "M9 13a4.5 4.5 0 0 0 3-4",
   "M6.003 5.125A3 3 0 0 0 6.401 6.5",
@@ -74,7 +74,7 @@ export const Check = leanIcon("check", ["M20 6 9 17l-5-5"]);
 export const ChevronDown = leanIcon("chevron-down", ["m6 9 6 6 6-6"]);
 export const ChevronRight = leanIcon("chevron-right", ["m9 18 6-6-6-6"]);
 export const ChevronUp = leanIcon("chevron-up", ["m18 15-6-6-6 6"]);
-export const ChevronsUpDown = leanIcon("chevrons-up-down", [
+export const ChevronsUpDown = /* @__PURE__ */ leanIcon("chevrons-up-down", [
   "m7 15 5 5 5-5",
   "m7 9 5-5 5 5",
 ]);

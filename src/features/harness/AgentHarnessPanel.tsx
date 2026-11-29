@@ -1,45 +1,23 @@
-import { useEffect, useSyncExternalStore } from "react";
 import { useWorkbenchStore } from "../../app/store";
-import type { HarnessDefinition } from "../../domain/harness";
-import { isTauriRuntime } from "../../ports/desktopRuntime";
 import { PickerLogo } from "../../ui/PickerLogo";
 import { Settings } from "../../ui/leanIcons";
 import {
   HarnessRefreshButton,
+  MAX_LISTED,
   NotInstalledHarnesses,
+  openHarnessSettings,
+  useHarnessSignIn,
 } from "../chat/ComposerHarnessMenuExtras";
 import { harnessRowStatus } from "../chat/harnessAvailability";
-import { useAgentSettingsState } from "../settings/agentSettingsState";
-import {
-  ensureHarnessSignInChecked,
-  harnessSignInRevision,
-  harnessSignInStatus,
-  subscribeHarnessSignIn,
-  type HarnessSignInState,
-} from "./harnessSignIn";
-import "../../styles/harness-picker.css";
+import { harnessSignInStatus, type HarnessSignInState } from "./harnessSignIn";
+// Styles live in harness-picker.css loaded with ComposerHarnessPicker in agent-workbench.
 
-const MAX_LISTED = 32;
 const SIGN_IN_LABELS: Partial<Record<HarnessSignInState, string>> = {
   checking: "checking sign-in…",
   signedIn: "signed in",
   signedOut: "not signed in",
   refused: "sign-in needed",
 };
-
-const openHarnessSettings = () =>
-  useAgentSettingsState.getState().open("Harnesses");
-
-/** What a harness row shows: availability, then sign-in when Sage reads it. */
-function harnessPanelStatus(
-  harness: HarnessDefinition,
-  signIn: HarnessSignInState,
-): string {
-  const { status } = harnessRowStatus(harness);
-  const account =
-    harness.installState === "available" ? SIGN_IN_LABELS[signIn] : undefined;
-  return account ? `${status} · ${account}` : status;
-}
 
 /**
  * The Agent rail's Harnesses panel: installed harnesses with availability
@@ -49,43 +27,32 @@ function harnessPanelStatus(
  * otherwise, or when the harness cannot start, it opens Settings › Harnesses.
  */
 export function AgentHarnessPanel() {
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
-  const draftHarnessId = useWorkbenchStore((state) =>
-    state.agentCenter === "draft" ? state.newChatDraft?.harnessId : undefined,
+  const harnesses = useHarnessSignIn();
+  const current = useWorkbenchStore((state) =>
+    state.agentCenter === "draft" && state.newChatDraft
+      ? state.newChatDraft.harnessId
+      : state.selectedHarnessId,
   );
-  const selectedHarnessId = useWorkbenchStore(
-    (state) => state.selectedHarnessId,
-  );
-  useSyncExternalStore(subscribeHarnessSignIn, harnessSignInRevision);
-  useEffect(() => {
-    if (isTauriRuntime())
-      ensureHarnessSignInChecked(
-        harnesses.slice(0, MAX_LISTED).map((harness) => harness.id),
-      );
-  }, [harnesses]);
-  const current =
-    draftHarnessId === undefined ? selectedHarnessId : draftHarnessId;
   const installed = harnesses
     .filter((harness) => harness.installState !== "notInstalled")
     .slice(0, MAX_LISTED);
-  const choose = (harness: HarnessDefinition) => {
+  const choose = (harnessId: string, runnable: boolean) => {
     const state = useWorkbenchStore.getState();
-    if (
-      !harnessRowStatus(harness).disabledReason &&
-      state.agentCenter === "draft" &&
-      state.newChatDraft
-    )
-      return void state.selectDraftHarness(harness.id);
+    if (runnable && state.agentCenter === "draft" && state.newChatDraft)
+      return void state.selectDraftHarness(harnessId);
     openHarnessSettings();
   };
   return (
     <div className="agent-harness-panel">
       <div role="group" aria-label="Installed">
         {installed.map((harness) => {
-          const status = harnessPanelStatus(
-            harness,
-            harnessSignInStatus(harness.id).state,
-          );
+          const { status: rowStatus, disabledReason } =
+            harnessRowStatus(harness);
+          const account =
+            harness.installState === "available"
+              ? SIGN_IN_LABELS[harnessSignInStatus(harness.id).state]
+              : undefined;
+          const status = account ? `${rowStatus} · ${account}` : rowStatus;
           return (
             <button
               key={harness.id}
@@ -93,7 +60,7 @@ export function AgentHarnessPanel() {
               className="agent-harness-panel__row"
               aria-current={harness.id === current || undefined}
               aria-label={`${harness.name} — ${status}`}
-              onClick={() => choose(harness)}
+              onClick={() => choose(harness.id, !disabledReason)}
             >
               <PickerLogo icon={harness.brand ?? "generic"} />
               <span className="agent-harness-panel__name">{harness.name}</span>

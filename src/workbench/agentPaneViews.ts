@@ -21,14 +21,6 @@ export type AgentPaneView = {
   source?: string;
 };
 
-/** The subagent a transcript view shows: its item and agent key. */
-export function subagentViewTarget(view: AgentPaneView) {
-  const [itemId, agentKey] = view.source?.split("\u0000") ?? [];
-  return view.kind === "subagentTranscript" && itemId && agentKey
-    ? { itemId, agentKey }
-    : null;
-}
-
 const launcherId = (chatId: string) => `${chatId}\u0000launcher`;
 
 type PaneViews = {

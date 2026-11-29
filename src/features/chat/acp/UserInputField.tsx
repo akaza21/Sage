@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ElementType } from "react";
 import type { UserInputQuestion } from "../../../domain/acp";
 import { USER_INPUT_TEXT_BYTES } from "../../../domain/acpPermission";
 import { utf8ByteLength } from "../../../domain/text";
@@ -98,21 +98,26 @@ function span(min?: number, max?: number) {
   return min !== undefined ? `at least ${min}` : `at most ${max}`;
 }
 
-function textProblem(question: UserInputQuestion, state: TextState) {
-  const limits = question.limits ?? {};
-  switch (state) {
-    case "tooLong":
-      return `Too long to send: answers are limited to ${USER_INPUT_TEXT_BYTES.toLocaleString("en-US")} bytes.`;
-    case "notNumber":
-      return "Enter a number.";
-    case "badLength":
-      return `Enter ${span(limits.minLength, limits.maxLength)} characters.`;
-    case "outOfRange":
-      return `Enter a number ${span(limits.minimum, limits.maximum)}.`;
-    default:
-      return undefined;
-  }
+function textProblem(
+  textState: TextState,
+  limits: NonNullable<UserInputQuestion["limits"]>,
+) {
+  if (textState === "tooLong")
+    return `Too long to send: answers are limited to ${USER_INPUT_TEXT_BYTES.toLocaleString("en-US")} bytes.`;
+  if (textState === "notNumber") return "Enter a number.";
+  if (textState === "badLength")
+    return `Enter ${span(limits.minLength, limits.maxLength)} characters.`;
+  if (textState === "outOfRange")
+    return `Enter a number ${span(limits.minimum, limits.maximum)}.`;
+  return undefined;
 }
+
+const INPUT_MODES: Partial<
+  Record<UserInputQuestion["kind"], "decimal" | "numeric">
+> = {
+  number: "decimal",
+  integer: "numeric",
+};
 
 export function UserInputField({
   question,
@@ -134,10 +139,9 @@ export function UserInputField({
   const [filter, setFilter] = useState("");
   const problemId = `${name}-problem`;
   const limits = question.limits ?? {};
+  const textAllowed = admitsText(question);
   const textIssue =
-    field.other && admitsText(question)
-      ? textProblem(question, field.text)
-      : undefined;
+    field.other && textAllowed ? textProblem(field.text, limits) : undefined;
   const problem =
     textIssue ??
     (isAnswered(question, field) && !itemsOk(question, field)
@@ -161,56 +165,67 @@ export function UserInputField({
       other: on,
       picked: question.multiSelect || !on ? field.picked : [],
     });
-  const textProps = {
-    ref: textRef,
-    className: "acp-user-input__text",
-    "aria-label": question.options
-      ? `Other answer: ${label}`
-      : `Answer: ${label}`,
-    autoComplete: "off",
-    spellCheck: false,
-    defaultValue: question.initialText,
-    disabled: pending,
-    "aria-invalid": textIssue ? true : undefined,
-    "aria-describedby": textIssue ? problemId : undefined,
-    // Focus alone (Tab passing through) never changes the answer; a click
-    // in the field or typed text chooses "Other".
-    onClick: () => {
-      if (question.options && !field.other) chooseOther(true);
-    },
-    onInput: (event: { currentTarget: { value: string } }) => {
-      const { value } = event.currentTarget;
-      onChange({
-        ...field,
-        text: textState(question, value),
-        other: field.other || (!!question.options && value !== ""),
-        picked:
-          question.options && value !== "" && !question.multiSelect
-            ? []
-            : field.picked,
-      });
-    },
-  };
-  const textField = admitsText(question) ? (
-    <>
-      {question.kind === "multiline" ? (
-        <textarea {...textProps} rows={6} />
-      ) : (
-        <input
-          {...textProps}
-          type={question.secret ? "password" : "text"}
-          inputMode={
-            question.kind === "number"
-              ? "decimal"
-              : question.kind === "integer"
-                ? "numeric"
-                : undefined
-          }
-        />
-      )}
-    </>
+  const multiline = question.kind === "multiline";
+  const Field = (multiline ? "textarea" : "input") as ElementType;
+  const textField = textAllowed ? (
+    <Field
+      ref={textRef}
+      className="acp-user-input__text"
+      aria-label={`${question.options ? "Other answer" : "Answer"}: ${label}`}
+      autoComplete="off"
+      spellCheck={false}
+      defaultValue={question.initialText}
+      disabled={pending}
+      aria-invalid={textIssue ? true : undefined}
+      aria-describedby={textIssue ? problemId : undefined}
+      rows={multiline ? 6 : undefined}
+      type={multiline ? undefined : question.secret ? "password" : "text"}
+      inputMode={multiline ? undefined : INPUT_MODES[question.kind]}
+      // Focus alone (Tab passing through) never changes the answer; a click
+      // in the field or typed text chooses "Other".
+      onClick={() => {
+        if (question.options && !field.other) chooseOther(true);
+      }}
+      onInput={(event: { currentTarget: { value: string } }) => {
+        const { value } = event.currentTarget;
+        onChange({
+          ...field,
+          text: textState(question, value),
+          other: field.other || (!!question.options && value !== ""),
+          picked:
+            question.options && value !== "" && !question.multiSelect
+              ? []
+              : field.picked,
+        });
+      }}
+    />
   ) : null;
   const choiceType = question.multiSelect ? "checkbox" : "radio";
+  const choiceRow = (
+    checked: boolean,
+    onSelect: () => void,
+    text: string,
+    title?: string,
+    description?: string,
+    key?: string,
+  ) => (
+    <label
+      key={key}
+      className="acp-user-input__option acp-permission-prompt__option"
+    >
+      <input
+        type={choiceType}
+        name={name}
+        checked={checked}
+        onChange={onSelect}
+      />
+      <span>
+        <b title={title}>{text}</b>
+        {description ? <span>{description}</span> : null}
+      </span>
+    </label>
+  );
+  const filterText = filter.toLocaleLowerCase();
   return (
     <fieldset className="acp-user-input__question" disabled={pending}>
       <legend>
@@ -234,47 +249,26 @@ export function UserInputField({
       {question.options ? (
         <div className="acp-user-input__options">
           {question.options.map((option, at) =>
-            option.label
-              .toLocaleLowerCase()
-              .includes(filter.toLocaleLowerCase()) ? (
-              <label
-                key={option.label}
-                className="acp-user-input__option acp-permission-prompt__option"
-              >
-                <input
-                  type={choiceType}
-                  name={name}
-                  checked={field.picked.includes(at)}
-                  onChange={() => choose(at)}
-                />
-                <span>
-                  <b title={option.label}>
-                    {option.label.length > 96
-                      ? `${option.label.slice(0, 95)}…`
-                      : option.label}
-                  </b>
-                  {option.description ? (
-                    <span>{option.description}</span>
-                  ) : null}
-                </span>
-              </label>
-            ) : null,
+            option.label.toLocaleLowerCase().includes(filterText)
+              ? choiceRow(
+                  field.picked.includes(at),
+                  () => choose(at),
+                  option.label.length > 96
+                    ? `${option.label.slice(0, 95)}…`
+                    : option.label,
+                  option.label,
+                  option.description,
+                  option.label,
+                )
+              : null,
           )}
           {textField ? (
             <>
-              <label className="acp-user-input__option acp-permission-prompt__option">
-                <input
-                  type={choiceType}
-                  name={name}
-                  checked={field.other}
-                  onChange={() =>
-                    chooseOther(question.multiSelect ? !field.other : true)
-                  }
-                />
-                <span>
-                  <b>Other</b>
-                </span>
-              </label>
+              {choiceRow(
+                field.other,
+                () => chooseOther(question.multiSelect ? !field.other : true),
+                "Other",
+              )}
               {textField}
             </>
           ) : null}

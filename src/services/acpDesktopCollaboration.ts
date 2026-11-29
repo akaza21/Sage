@@ -1,5 +1,6 @@
 import type { AcpItem, AcpItemIdentity } from "../domain/acp";
 import {
+  safeList,
   safeNullableIdentifier,
   safeNullableText,
   safeText,
@@ -8,28 +9,21 @@ import {
 const MAX_COLLABORATION_RECEIVERS = 32;
 
 /** At most the receiver count of bounded texts, or none when any is not one. */
-function boundedTexts(value: unknown) {
-  return Array.isArray(value) &&
-    value.length <= MAX_COLLABORATION_RECEIVERS &&
-    value.every((text) => safeText(text, 512) !== null)
-    ? (value as string[])
-    : null;
-}
+const boundedTexts = (value: unknown) =>
+  safeList(value, MAX_COLLABORATION_RECEIVERS, (text) => safeText(text, 512));
 
 /** Key and value pairs, each key a bounded text; none at all when absent. */
 function keyedPairs(value: unknown, valid: (part: unknown) => boolean) {
   return !Array.isArray(value)
     ? []
-    : value.length <= MAX_COLLABORATION_RECEIVERS &&
-        value.every(
-          (entry) =>
-            Array.isArray(entry) &&
-            entry.length === 2 &&
-            boundedTexts([entry[0]]) !== null &&
-            valid(entry[1]),
-        )
-      ? value
-      : null;
+    : (safeList(value, MAX_COLLABORATION_RECEIVERS, (entry) =>
+        Array.isArray(entry) &&
+        entry.length === 2 &&
+        safeText(entry[0], 512) !== null &&
+        valid(entry[1])
+          ? entry
+          : null,
+      ) ?? null);
 }
 
 type CollaborationItem = Extract<AcpItem, { kind: "collaboration" }>;

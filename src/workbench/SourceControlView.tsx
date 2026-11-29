@@ -67,10 +67,7 @@ export function SourceControlView() {
     (state) => state.repositoryCheckoutError,
   );
   const remoteError = useWorkbenchStore((state) => state.repositoryRemoteError);
-  const mutateRepositoryFile = useWorkbenchStore(
-    (state) => state.mutateRepositoryFile,
-  );
-  const openDiff = useWorkbenchStore((state) => state.openDiff);
+  const { mutateRepositoryFile, openDiff } = useWorkbenchStore.getState();
   const [batchPending, setBatchPending] = useState(false);
   const controlsDisabled = batchPending || storeBusy;
   const nestedSelected =
@@ -224,8 +221,7 @@ export function SourceControlView() {
         ) : null}
         {selectedRepositories.map((repository) => {
           const rootLabel = rootInfo.get(repository.rootId)?.label ?? "Root";
-          const writable =
-            repository.state === "repository" && !nestedSelected;
+          const writable = repository.state === "repository" && !nestedSelected;
           const unavailable = repository.state === "unavailable";
           const runGroupAction = async (action: SourceGroupAction) => {
             if (controlsDisabled) return;
@@ -248,10 +244,10 @@ export function SourceControlView() {
                 }
                 onGroupAction={runGroupAction}
               />
-              {[checkoutError, remoteError].map((error, index) =>
-                error?.rootId === repository.rootId ? (
+              {[checkoutError, remoteError].map((failure, index) =>
+                failure?.rootId === repository.rootId ? (
                   <p key={index} className="sidebar__error" role="alert">
-                    {error.message}
+                    {failure.message}
                   </p>
                 ) : null,
               )}

@@ -275,6 +275,18 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
             );
           }
         }
+        const baseRequest = () => ({
+          ...captured.scope,
+          projectGeneration: captured.commandProjectGeneration,
+          expectedProjectionRevision: page.projectionRevision,
+          clientIntentId: nextIntentId(),
+        });
+        const advanceSession = (result: Parameters<typeof apply>[1]) => {
+          const applied = apply(captured, result);
+          if (!applied) return null;
+          page = applied;
+          return requireSelectedSession(page, bindingId, modelId);
+        };
         let session = currentSession(page);
         if (
           session &&
@@ -284,19 +296,15 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
         }
         if (!session) {
           const started = await commands.startSession({
-            ...captured.scope,
-            projectGeneration: captured.commandProjectGeneration,
-            expectedProjectionRevision: page.projectionRevision,
-            clientIntentId: nextIntentId(),
+            ...baseRequest(),
             bindingId,
             modelId,
             ...chatAccessDraftPort.effort?.(captured.scope, bindingId, modelId),
           });
           chatAccessDraftPort.spendEffort?.(captured.scope.chatId);
-          const applied = apply(captured, started);
-          if (!applied) return "ignoredStale";
-          page = applied;
-          session = requireSelectedSession(page, bindingId, modelId);
+          const next = advanceSession(started);
+          if (!next) return "ignoredStale";
+          session = next;
           // Access chosen before the session existed is given to it first.
           await chatAccessDraftPort.spend?.(captured.scope.chatId, session);
         }
@@ -306,17 +314,13 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
             throw localFailure("The session cannot be activated.");
           }
           const activated = await commands.activateSession({
-            ...captured.scope,
-            projectGeneration: captured.commandProjectGeneration,
-            expectedProjectionRevision: page.projectionRevision,
-            clientIntentId: nextIntentId(),
+            ...baseRequest(),
             sessionId: session.id,
             runtimeEpoch: session.nextRuntimeEpoch,
           });
-          const applied = apply(captured, activated);
-          if (!applied) return "ignoredStale";
-          page = applied;
-          session = requireSelectedSession(page, bindingId, modelId);
+          const next = advanceSession(activated);
+          if (!next) return "ignoredStale";
+          session = next;
         }
 
         // Every path above already checked the session against the selection.
@@ -328,11 +332,8 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
           });
         }
         const request: SendAcpTurnRequest = {
-          ...captured.scope,
-          projectGeneration: captured.commandProjectGeneration,
+          ...baseRequest(),
           target: "session",
-          expectedProjectionRevision: page.projectionRevision,
-          clientIntentId: nextIntentId(),
           sessionId: session.id,
           runtimeEpoch: session.runtimeEpoch,
           prompt: normalizedPrompt || "Please respond to the attached context.",

@@ -8,7 +8,7 @@ import {
   CircleX,
   LoaderCircle,
 } from "../../../ui/leanIcons";
-import { ChatMarkdown } from "./ChatMarkdown";
+import { LazyModuleBoundary } from "../../../ui/LazyModuleBoundary";
 import {
   collaborationRows,
   subagentMessages,
@@ -19,6 +19,10 @@ import {
 } from "./subagentActivity";
 
 const INLINE_SUBAGENT_LIMIT = 8;
+const loadMarkdown = () =>
+  import("./ChatMarkdown").then(({ ChatMarkdown }) => ({
+    default: ChatMarkdown,
+  }));
 
 const collaborationStateLabels = {
   started: "Observed",
@@ -144,15 +148,7 @@ function CollaborationItemContent({
     const remaining = unnamedGroup
       ? 0
       : allAgents.length - visibleAgents.length;
-    const stateOrder = [
-      "started working",
-      "finished",
-      "failed to start",
-      "failed",
-      "stopped",
-      "outcome unknown",
-    ] as const;
-    const summaryLabel = stateOrder
+    const summaryLabel = (Object.keys(ROW_VERBS) as SubagentRowState[])
       .map((state) => {
         const matching = allAgents.filter((entry) => entry.state === state);
         return matching.length > 0
@@ -174,6 +170,31 @@ function CollaborationItemContent({
         }
       : undefined;
 
+    const renderEntry = (
+      verb: string,
+      state: typeof rootState,
+      text: string,
+      onOpen?: () => void,
+      key?: string,
+    ) => (
+      <div key={key} className="acp-subagent-row__entry">
+        <span className="acp-subagent-row__verb">{verb}</span>
+        <SubagentInlineIcon state={state} />
+        {onOpen ? (
+          <button
+            type="button"
+            className="acp-subagent-name"
+            aria-label={`Open Subagent: ${text}`}
+            onClick={onOpen}
+          >
+            {text}
+          </button>
+        ) : (
+          <span className="acp-subagent-row__label">{text}</span>
+        )}
+      </div>
+    );
+
     return (
       <div className="acp-subagent-row" data-state={rootState}>
         <div
@@ -181,68 +202,33 @@ function CollaborationItemContent({
           role="status"
           aria-label={summaryLabel}
         >
-          {unnamedGroup ? (
-            <div className="acp-subagent-row__entry">
-              <span className="acp-subagent-row__verb">
-                {ROW_VERBS[allAgents[0].state]}
-              </span>
-              <SubagentInlineIcon state={rootState} />
-              <span className="acp-subagent-row__label">
-                {allAgents.length} subagents
-              </span>
-            </div>
-          ) : (
-            visibleAgents.map((agent) => {
-              const displayName = agent.label || "Subagent";
-              const open = targetFor(agent);
-              return (
-                <div key={agent.key} className="acp-subagent-row__entry">
-                  <span className="acp-subagent-row__verb">
-                    {ROW_VERBS[agent.state]}
-                  </span>
-                  <SubagentInlineIcon state={agent.state} />
-                  {open ? (
-                    <button
-                      type="button"
-                      className="acp-subagent-name"
-                      aria-label={`Open Subagent: ${displayName}`}
-                      onClick={() =>
-                        openSubagentTab({ ...open, label: displayName })
-                      }
-                    >
-                      {displayName}
-                    </button>
-                  ) : (
-                    <span className="acp-subagent-row__label">
-                      {displayName}
-                    </span>
-                  )}
-                </div>
-              );
-            })
-          )}
-          {remaining > 0 ? (
-            <div className="acp-subagent-row__entry">
-              <span className="acp-subagent-row__verb">Started</span>
-              <SubagentInlineIcon
-                state={working ? "started working" : "finished"}
-              />
-              {fallbackOpen ? (
-                <button
-                  type="button"
-                  className="acp-subagent-name"
-                  aria-label={`Open Subagent: ${remaining} more`}
-                  onClick={() => openSubagentTab(fallbackOpen)}
-                >
-                  {remaining} more
-                </button>
-              ) : (
-                <span className="acp-subagent-row__label">
-                  {remaining} more
-                </span>
-              )}
-            </div>
-          ) : null}
+          {unnamedGroup
+            ? renderEntry(
+                ROW_VERBS[allAgents[0].state],
+                rootState,
+                `${allAgents.length} subagents`,
+              )
+            : visibleAgents.map((agent) => {
+                const displayName = agent.label || "Subagent";
+                const open = targetFor(agent);
+                return renderEntry(
+                  ROW_VERBS[agent.state],
+                  agent.state,
+                  displayName,
+                  open
+                    ? () => openSubagentTab({ ...open, label: displayName })
+                    : undefined,
+                  agent.key,
+                );
+              })}
+          {remaining > 0
+            ? renderEntry(
+                "Started",
+                working ? "started working" : "finished",
+                `${remaining} more`,
+                fallbackOpen ? () => openSubagentTab(fallbackOpen) : undefined,
+              )
+            : null}
           {working ? (
             <p className="acp-subagent-row__waiting">Waiting for subagent</p>
           ) : null}
@@ -260,7 +246,17 @@ function CollaborationItemContent({
               />
             </summary>
             <div className="acp-subagent-message__body">
-              <ChatMarkdown text={message.text} fileReferenceOwner={owner} />
+              <LazyModuleBoundary
+                label="Markdown renderer"
+                load={loadMarkdown}
+                fallback={<p>{message.text}</p>}
+                render={(ChatMarkdown) => (
+                  <ChatMarkdown
+                    text={message.text}
+                    fileReferenceOwner={owner}
+                  />
+                )}
+              />
             </div>
           </details>
         ))}

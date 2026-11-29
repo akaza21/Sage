@@ -260,19 +260,21 @@ export const Turn = memo(
                 <span className="acp-live-shimmer">Editing files</span>
               </div>
             ) : null}
-            {terminal && fileSummaryInDock ? (
-              workspaceIncomplete ? (
-                <NavigationPart part="WorkspaceTrackingNotice" />
-              ) : null
-            ) : terminal ? (
-              <TurnFileActivity
-                page={page}
-                turn={turn}
-                workspaceChanges={workspaceChanges}
-                workspaceIncomplete={workspaceIncomplete}
-                rootLabels={rootLabels}
-                onOpenResource={interactive ? onOpenResource : undefined}
-              />
+            {terminal ? (
+              fileSummaryInDock ? (
+                workspaceIncomplete ? (
+                  <NavigationPart part="WorkspaceTrackingNotice" />
+                ) : null
+              ) : (
+                <TurnFileActivity
+                  page={page}
+                  turn={turn}
+                  workspaceChanges={workspaceChanges}
+                  workspaceIncomplete={workspaceIncomplete}
+                  rootLabels={rootLabels}
+                  onOpenResource={interactive ? onOpenResource : undefined}
+                />
+              )
             ) : null}
             {stopped ? <TurnHeader turn={turn} /> : null}
             {stopped && !finalAnswer && onRetry ? (

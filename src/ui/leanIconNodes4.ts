@@ -1,14 +1,4 @@
 import { lucideIcon as leanIcon } from "./leanIconCore";
-export const Pin = leanIcon("pin", [
-  "M12 17v5",
-  "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
-]);
-export const PinOff = leanIcon("pin-off", [
-  "M12 17v5",
-  "M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89",
-  "m2 2 20 20",
-  "M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11",
-]);
 export const Plus = leanIcon("plus", ["M5 12h14", "M12 5v14"]);
 export const RefreshCw = leanIcon("refresh-cw", [
   "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8",
@@ -94,11 +84,6 @@ export const WholeWord = leanIcon("whole-word", [
   ["circle", { cx: "17", cy: "12", r: "3" }],
   "M14 7v8",
   "M22 17v1c0 .5-.5 1-1 1H3c-.5 0-1-.5-1-1v-1",
-]);
-export const Workflow = leanIcon("workflow", [
-  ["rect", { width: "8", height: "8", x: "3", y: "3", rx: "2" }],
-  "M7 11v4a2 2 0 0 0 2 2h4",
-  ["rect", { width: "8", height: "8", x: "13", y: "13", rx: "2" }],
 ]);
 export const Wrench = leanIcon("wrench", [
   "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z",

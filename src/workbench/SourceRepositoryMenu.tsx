@@ -38,6 +38,7 @@ export function SourceRepositoryMenu({
   const [open, setOpen] = useState(false);
   const [discard, setDiscard] = useState(false);
   const [commits, setCommits] = useState(false);
+  const wb = useWorkbenchStore.getState;
   const locked = controlsDisabled || !writable;
   const item = (
     label: string,
@@ -107,28 +108,19 @@ export function SourceRepositoryMenu({
               ) : null}
               {item(
                 "Pull",
-                () =>
-                  void useWorkbenchStore
-                    .getState()
-                    .pullRepository(repository.rootId),
+                () => void wb().pullRepository(repository.rootId),
                 locked || !repository.upstream,
               )}
               {visibleRemotes(repository.remotes).map((remote) => (
                 <div key={remote}>
                   {item(
                     `Fetch ${remote}`,
-                    () =>
-                      void useWorkbenchStore
-                        .getState()
-                        .fetchRemote(repository.rootId, remote),
+                    () => void wb().fetchRemote(repository.rootId, remote),
                     locked || !canFetchRemote(repository, remote),
                   )}
                   {item(
                     `Push ${remote}`,
-                    () =>
-                      void useWorkbenchStore
-                        .getState()
-                        .pushRemote(repository.rootId, remote),
+                    () => void wb().pushRemote(repository.rootId, remote),
                     locked || !canPushRemote(repository, remote),
                   )}
                 </div>

@@ -57,3 +57,41 @@ export function safeNullableText(
 ): string | null | undefined {
   return value === null ? null : (safeText(value, maximumBytes) ?? undefined);
 }
+
+export function safeInt(
+  value: unknown,
+  min: number,
+  max: number,
+): number | null {
+  return typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= min &&
+    value <= max
+    ? value
+    : null;
+}
+
+export function safeList<T>(
+  value: unknown,
+  max: number,
+  decode: (entry: unknown) => T | null,
+): T[] | null {
+  if (!Array.isArray(value) || value.length > max) return null;
+  const out: T[] = [];
+  for (const entry of value) {
+    const decoded = decode(entry);
+    if (decoded === null) return null;
+    out.push(decoded);
+  }
+  return out;
+}
+
+export function safeOptionalList<T>(
+  value: unknown,
+  max: number,
+  decode: (entry: unknown) => T | null,
+): T[] | undefined | null {
+  return value === undefined || value === null
+    ? undefined
+    : safeList(value, max, decode);
+}

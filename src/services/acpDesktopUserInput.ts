@@ -9,7 +9,13 @@ import {
   type UserInputRequest,
   type UserInputUrl,
 } from "../domain/acpPermission";
-import { isRecord, safeText } from "./acpDesktopGuards";
+import {
+  isRecord,
+  safeInt,
+  safeList,
+  safeOptionalList,
+  safeText,
+} from "./acpDesktopGuards";
 
 const MAX_AUTO_RESOLUTION_MS = 24 * 60 * 60 * 1000;
 const KINDS: readonly UserInputKind[] = [
@@ -85,17 +91,13 @@ function safeQuestion(value: unknown): UserInputQuestion | null {
     ...(initialText === undefined ? {} : { initialText }),
     ...(limits === undefined ? {} : { limits }),
   };
-  if (value.options === undefined || value.options === null) return base;
-  if (
-    !Array.isArray(value.options) ||
-    value.options.length > USER_INPUT_MAX_OPTIONS
-  ) {
-    return null;
-  }
-  const options = value.options.map(safeOption);
-  return !options.includes(null)
-    ? { ...base, options: options as UserInputOption[] }
-    : null;
+  const options = safeOptionalList(
+    value.options,
+    USER_INPUT_MAX_OPTIONS,
+    safeOption,
+  );
+  if (options === null) return null;
+  return options ? { ...base, options } : base;
 }
 
 function safeUrl(value: unknown): UserInputUrl | null | undefined {
@@ -118,27 +120,30 @@ export function safeUserInputRequest(
   value: unknown,
 ): UserInputRequest | null | undefined {
   if (value === undefined || value === null) return null;
-  if (
-    !isRecord(value) ||
-    !Array.isArray(value.questions) ||
-    value.questions.length > USER_INPUT_MAX_QUESTIONS
-  ) {
-    return undefined;
-  }
+  if (!isRecord(value)) return undefined;
+  const questions = safeList(
+    value.questions,
+    USER_INPUT_MAX_QUESTIONS,
+    safeQuestion,
+  );
   const url = safeUrl(value.url);
-  if (url === undefined || (url === null) === (value.questions.length === 0))
+  if (
+    !questions ||
+    url === undefined ||
+    (url === null) === (questions.length === 0)
+  )
     return undefined;
-  const questions = value.questions.map(safeQuestion);
-  if (questions.includes(null)) return undefined;
   const request: UserInputRequest = {
-    questions: questions as UserInputQuestion[],
+    questions,
     ...(url ? { url } : {}),
   };
   const window = value.autoResolutionMs;
   if (window === undefined || window === null) return request;
-  return typeof window === "number" &&
-    Number.isSafeInteger(window) &&
-    window >= 0
-    ? { ...request, autoResolutionMs: Math.min(window, MAX_AUTO_RESOLUTION_MS) }
+  const clamped = safeInt(window, 0, Number.MAX_SAFE_INTEGER);
+  return clamped !== null
+    ? {
+        ...request,
+        autoResolutionMs: Math.min(clamped, MAX_AUTO_RESOLUTION_MS),
+      }
     : undefined;
 }

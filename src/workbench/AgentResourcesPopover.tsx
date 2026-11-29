@@ -67,7 +67,7 @@ export function AgentResourcesPopover({
       ariaLabel="Overview"
       open
       triggerRef={resourcesTriggerRef}
-      onDismiss={() => onDismiss()}
+      onDismiss={onDismiss}
     >
       <strong className="agent-overview__heading">Overview</strong>
       <AgentOverviewEntries

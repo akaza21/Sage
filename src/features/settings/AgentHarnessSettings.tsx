@@ -10,11 +10,19 @@ import {
   harnessSignInStatus,
   subscribeHarnessSignIn,
 } from "../harness/harnessSignIn";
+import { refreshHarnessDiscovery } from "../harness/refreshHarnessDiscovery";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { HarnessCard } from "./HarnessCard";
 import { harnessCardStatus, harnessGroupRank } from "./harnessCardStatus";
+import { HarnessDiagnostics } from "./HarnessDiagnostics";
 import { HarnessUpdateCheckSetting } from "./HarnessVersions";
 import type { HarnessNoticePresentation } from "../chat/harnessNoticePresentation";
+
+const GROUPS = [
+  "Available harnesses",
+  "Unavailable harnesses",
+  "Harnesses not installed",
+] as const;
 
 // The user-defined agent editor loads only when Harnesses is open, below
 // the harness list, so it arrives without a loading notice.
@@ -32,7 +40,6 @@ export function AgentHarnessSettings({
     (state) => state.projectTransitioning,
   );
   const projectId = useWorkbenchStore((state) => state.project?.id);
-  const selectHarness = useWorkbenchStore((state) => state.selectHarness);
   useSyncExternalStore(subscribeHarnessSignIn, harnessSignInRevision);
   // A new inventory (Refresh discovery) or window focus rechecks a signed-out
   // probe at once, so a terminal sign-in shows without waiting for the TTL.
@@ -44,23 +51,21 @@ export function AgentHarnessSettings({
     window.addEventListener("focus", recheck);
     return () => window.removeEventListener("focus", recheck);
   }, [harnesses]);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [{ refreshing = false, error }, setRefreshState] = useState<{
+    refreshing?: boolean;
+    error?: string;
+  }>({});
   // A refresh finishes whether or not Settings is still on screen: hidden
   // while the window is minimized, React keeps this page's state, so the
   // result and the end of refreshing are recorded for wake. Only a newer
   // inventory, from discovery or another refresh, supersedes it.
   async function refresh() {
-    setRefreshing(true);
-    setError(null);
+    setRefreshState({ refreshing: true });
     try {
-      // The refresh ships with the harness notice this page already loads.
-      const notice = await import("../chat/HarnessDiscoveryNotice");
-      await notice.refreshHarnessDiscovery();
+      await refreshHarnessDiscovery();
+      setRefreshState({});
     } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setRefreshing(false);
+      setRefreshState({ error: errorMessage(cause) });
     }
   }
   const disabled =
@@ -72,13 +77,14 @@ export function AgentHarnessSettings({
     .filter((harness) => harness.unavailableReason !== "bindingMissing")
     .map((harness) => {
       const availability = harnessAvailability(harness);
+      const label =
+        harness.installState === "available" &&
+        availability.label !== "available"
+          ? availability.label.replace(/^available — /, "")
+          : null;
       return {
         harness,
-        note:
-          harness.installState === "available" &&
-          availability.label !== "available"
-            ? sentenceCase(availability.label.replace(/^available — /, ""))
-            : null,
+        note: label ? label.charAt(0).toUpperCase() + label.slice(1) : null,
         status: harnessCardStatus({
           harness,
           disabledReason: availability.disabledReason,
@@ -88,16 +94,6 @@ export function AgentHarnessSettings({
         }),
       };
     });
-  const groups = [
-    { label: "Available harnesses", rank: 0 },
-    { label: "Unavailable harnesses", rank: 1 },
-    { label: "Harnesses not installed", rank: 2 },
-  ].map((group) => ({
-    label: group.label,
-    cards: cards.filter(
-      (card) => harnessGroupRank(card.status.badge) === group.rank,
-    ),
-  }));
   return (
     <>
       <p>
@@ -117,30 +113,34 @@ export function AgentHarnessSettings({
       </div>
       {error ? <p role="alert">{error}</p> : null}
       <HarnessUpdateCheckSetting />
-      {groups.map((group) =>
-        group.cards.length ? (
+      {GROUPS.map((label, rank) => {
+        const list = cards.filter(
+          (card) => harnessGroupRank(card.status.badge) === rank,
+        );
+        return list.length ? (
           <div
-            key={group.label}
+            key={label}
             className="harness-group"
             role="group"
-            aria-label={group.label}
+            aria-label={label}
           >
-            <p aria-hidden="true">{group.label}</p>
-            {group.cards.map(({ harness, status, note }) => (
+            <p aria-hidden="true">{label}</p>
+            {list.map(({ harness, status, note }) => (
               <HarnessCard
                 key={harness.id}
                 harness={harness}
                 status={status}
                 note={note}
                 selected={harness.id === selectedId}
-                actionDisabled={disabled || !projectId}
-                detailsDisabled={disabled || !projectId}
-                onSelect={() => void selectHarness(harness.id)}
+                disabled={disabled || !projectId}
+                onSelect={() =>
+                  void useWorkbenchStore.getState().selectHarness(harness.id)
+                }
               />
             ))}
           </div>
-        ) : null,
-      )}
+        ) : null;
+      })}
       {!harnesses.length ? <p role="status">No harnesses discovered.</p> : null}
       <LazyModuleBoundary
         label="Your ACP agents"
@@ -149,10 +149,7 @@ export function AgentHarnessSettings({
         render={(CustomAgentSettings) => <CustomAgentSettings />}
       />
       <LazyHarnessNotice presentation={presentation} />
+      <HarnessDiagnostics />
     </>
   );
-}
-
-function sentenceCase(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }

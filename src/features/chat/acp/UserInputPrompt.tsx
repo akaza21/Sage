@@ -36,12 +36,12 @@ function useSecondsLeft(deadline: number | null) {
   const [seconds, setSeconds] = useState(left);
   useEffect(() => {
     if (deadline === null) return;
-    const timer = window.setInterval(() => {
+    const timer = setInterval(() => {
       const next = left();
       setSeconds(next);
-      if (!next) window.clearInterval(timer);
+      if (!next) clearInterval(timer);
     }, 1000);
-    return () => window.clearInterval(timer);
+    return () => clearInterval(timer);
   }, [deadline]); // eslint-disable-line react-hooks/exhaustive-deps
   return seconds;
 }
@@ -60,17 +60,14 @@ function answerOf(
   text: string | undefined,
 ): UserInputAnswer {
   const labels = field.picked.map((at) => question.options![at]!.label);
-  const typed = field.other && field.text === "ok" ? { text } : {};
-  if (question.multiSelect) {
-    return {
-      questionId: question.id,
-      ...(labels.length > 0 ? { selectedOptions: labels } : {}),
-      ...typed,
-    };
-  }
-  return labels.length > 0
-    ? { questionId: question.id, selectedOption: labels[0] }
-    : { questionId: question.id, ...typed };
+  return {
+    questionId: question.id,
+    ...(field.other && field.text === "ok" ? { text } : {}),
+    ...(labels.length > 0 &&
+      (question.multiSelect
+        ? { selectedOptions: labels }
+        : { selectedOption: labels[0] })),
+  };
 }
 
 export function UserInputPrompt({
@@ -174,9 +171,7 @@ export function UserInputPrompt({
   };
   const title = link
     ? "The agent asks you to open a link"
-    : questions.length > 1
-      ? "The agent has questions"
-      : "The agent has a question";
+    : `The agent has ${questions.length > 1 ? "questions" : "a question"}`;
   return (
     <section
       ref={sectionRef}

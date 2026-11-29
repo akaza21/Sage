@@ -3,6 +3,8 @@ import {
   isRecord,
   safeCounter,
   safeIdentifier,
+  safeInt,
+  safeList,
   safeOrdinal,
   safeNullableCounter,
   safeNullableIdentifier,
@@ -55,16 +57,14 @@ function safeCapabilities(
   const extensionSchemaId = safeNullableIdentifier(
     value.multiRootExtensionSchemaId,
   );
-  const modelCount = safeOrdinal(value.modelCount);
-  const configCount = safeOrdinal(value.configCount);
+  const modelCount = safeInt(value.modelCount, 0, 128);
+  const configCount = safeInt(value.configCount, 0, 128);
   if (
     value.schemaVersion !== 1 ||
     !protocolVersion ||
     extensionSchemaId === undefined ||
     modelCount === null ||
-    modelCount > 128 ||
-    configCount === null ||
-    configCount > 128
+    configCount === null
   )
     return null;
   const capabilities = {
@@ -200,6 +200,12 @@ export function safeAcpMutationResponse(
   const forkedFromTurnId = safeIdentifier(projection.forkedFromTurnId);
   const epoch = projection.childProjectionEpoch as number;
   const sessionNotices = safeSessionNotices(projection.sessionNotices);
+  const sessions = safeList(
+    projection.sessions,
+    MAX_PAGE_SESSIONS,
+    safeSession,
+  );
+  const turns = safeList(projection.turns, MAX_PAGE_TURNS, safeTurn);
   if (
     forkedFrom === null ||
     !projectId ||
@@ -207,18 +213,12 @@ export function safeAcpMutationResponse(
     title === null ||
     !projectionRevision ||
     (projection.currentSessionId !== null && !currentSessionId) ||
-    !Array.isArray(projection.sessions) ||
-    !Array.isArray(projection.turns) ||
-    projection.sessions.length > MAX_PAGE_SESSIONS ||
-    projection.turns.length > MAX_PAGE_TURNS ||
+    !sessions ||
+    !turns ||
     (projection.nextCursor !== null && !nextCursor)
   )
     return null;
-  const sessions = projection.sessions.map(safeSession);
-  const turns = projection.turns.map(safeTurn);
-  if (sessions.some((session) => !session) || turns.some((turn) => !turn))
-    return null;
-  const safeSessions = sessions as AgentSessionProjection[];
+  const safeSessions = sessions;
   const sessionConfig =
     projection.sessionConfig == null
       ? null
@@ -271,7 +271,7 @@ export function safeAcpMutationResponse(
     )
   )
     return null;
-  const safeTurns = turns as NonNullable<(typeof turns)[number]>[];
+  const safeTurns = turns;
 
   let itemCount = 0;
   let activityCount = 0;

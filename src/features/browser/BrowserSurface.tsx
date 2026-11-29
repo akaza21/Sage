@@ -59,6 +59,8 @@ const BrowserHistoryPage = lazy(() =>
   })),
 );
 
+export { resolveBrowserAddress } from "./browserAddress";
+
 export function BrowserSurface({ tab }: { tab: WorkbenchTab }) {
   if (tab.status === "closed")
     return (

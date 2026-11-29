@@ -30,15 +30,15 @@ export function BackgroundTerminalSlot({
   page: AcpChatPage;
   rootLabels: Readonly<Record<string, string>>;
 }) {
+  const capabilities = page.sessions.find(
+    ({ id }) => id === page.currentSessionId,
+  )?.capabilities;
   const request = useUsageRequest(
     page,
     useWorkbenchStore((state) => state.nativeTransitionEpoch),
-    page.sessions.find(({ id }) => id === page.currentSessionId)?.capabilities
-      ?.nativeBackgroundTerminals ?? false,
+    capabilities?.nativeBackgroundTerminals ?? false,
   );
-  const readable =
-    page.sessions.find(({ id }) => id === page.currentSessionId)?.capabilities
-      ?.backgroundTaskOutputRead === true;
+  const readable = capabilities?.backgroundTaskOutputRead === true;
   const settled = lastSettledTurn(page.turns);
   const [listed, setListed] = useState<Listed | null>(null);
   const [stops, setStops] = useState(0);

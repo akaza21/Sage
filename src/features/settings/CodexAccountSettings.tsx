@@ -14,15 +14,14 @@ const ACCOUNT_TEXT: Record<CodexAccount, string> = {
 export function CodexAccountSettings({ disabled }: { disabled: boolean }) {
   const account = useWorkbenchStore((state) => state.harnessAccount);
   const phase = useWorkbenchStore((state) => state.harnessDiscoveryPhase);
-  const logout = useWorkbenchStore((state) => state.logoutHarness);
-  const signIn = useWorkbenchStore((state) => state.signInHarnessWith);
   const [apiKey, setApiKey] = useState("");
   const busy = disabled || phase === "checking" || phase === "waiting";
+  const wb = useWorkbenchStore.getState;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const key = apiKey.trim();
     setApiKey("");
-    if (key) void signIn((scope) => loginCodexApiKey(scope, key));
+    if (key) wb().signInHarnessWith((scope) => loginCodexApiKey(scope, key));
   };
   return (
     <>
@@ -38,7 +37,7 @@ export function CodexAccountSettings({ disabled }: { disabled: boolean }) {
             phase !== "ready" ||
             (account !== "managedChatgpt" && account !== "apiKey")
           }
-          onClick={() => void logout()}
+          onClick={() => void wb().logoutHarness()}
         >
           Sign out
         </button>

@@ -46,6 +46,11 @@ export function projectTaskResources(
   if (!page || page.chatId !== chatId)
     return { outputs: [], sources: [], changesCount: 0 };
   for (const turn of recentResourceTurns(page)) {
+    const owner = {
+      projectId: page.projectId,
+      chatId: page.chatId,
+      sessionId: turn.sessionId,
+    };
     for (const change of projectAgentEditSummary(page, turn).changes) {
       const changedResource = projectChangeResource(change);
       // Counts what the chat's changed-file card shows: every session's project changes.
@@ -58,11 +63,7 @@ export function projectTaskResources(
       if (outputs.size >= MAX_RESOURCE_ENTRIES && !outputs.has(key)) continue;
       outputs.set(key, {
         label: resource.relativePath,
-        owner: {
-          projectId: page.projectId,
-          chatId: page.chatId,
-          sessionId: turn.sessionId,
-        },
+        owner,
         resource,
         target: change.diffRef ? "diff" : "file",
         diffRef: change.diffRef,
@@ -72,9 +73,9 @@ export function projectTaskResources(
       -MAX_RECENT_RESOURCE_ITEMS,
     )) {
       if (
-        operation.projectId !== page.projectId ||
-        operation.chatId !== page.chatId ||
-        operation.sessionId !== turn.sessionId ||
+        operation.projectId !== owner.projectId ||
+        operation.chatId !== owner.chatId ||
+        operation.sessionId !== owner.sessionId ||
         operation.turnId !== turn.id
       )
         continue;

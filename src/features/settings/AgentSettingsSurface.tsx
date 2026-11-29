@@ -22,7 +22,6 @@ import { AgentAppearanceSettings } from "./AgentAppearanceSettings";
 import { AgentChatSettings } from "./AgentChatSettings";
 import type { HarnessNoticePresentation } from "../chat/harnessNoticePresentation";
 import { SettingsHarnessNotices } from "./SettingsHarnessNotices";
-import { HarnessDiagnostics } from "./HarnessDiagnostics";
 import {
   returnFocusToAgentSettingsOpener,
   useAgentSettingsState,
@@ -125,13 +124,12 @@ export function AgentSettingsSurface({
   const pageRef = useRef<HTMLDivElement | null>(null);
   const [initialSection] = useState(page);
   const initialFocusRef = useRef<HTMLButtonElement | null>(null);
-  const [, setHarnessReady] = useState(Boolean(HarnessSettings));
-  const [harnessFailed, setHarnessFailed] = useState(false);
+  const [harnessState, setHarnessState] = useState(Boolean(HarnessSettings));
   const [shownPage, setShownPage] = useState(page);
   const deferredFrom = useRef<Element | null>(null);
   if (
     page !== shownPage &&
-    (page !== "Harnesses" || HarnessSettings || harnessFailed)
+    (page !== "Harnesses" || HarnessSettings || harnessState)
   )
     setShownPage(page);
   useEffect(() => {
@@ -139,8 +137,8 @@ export function AgentSettingsSurface({
     deferredFrom.current = document.activeElement;
     let active = true;
     loadHarnessSettings().then(
-      () => active && setHarnessReady(true),
-      () => active && setHarnessFailed(true),
+      () => active && setHarnessState(true),
+      () => active && setHarnessState(true),
     );
     return () => {
       active = false;
@@ -209,12 +207,12 @@ export function AgentSettingsSurface({
               className="agent-settings__section"
               aria-current={page === item ? "page" : undefined}
               onClick={() => open(item)}
-              {...(item === "Harnesses"
-                ? {
-                    onPointerEnter: prewarmHarnessSettings,
-                    onFocus: prewarmHarnessSettings,
-                  }
-                : {})}
+              onPointerEnter={
+                item === "Harnesses" ? prewarmHarnessSettings : undefined
+              }
+              onFocus={
+                item === "Harnesses" ? prewarmHarnessSettings : undefined
+              }
             >
               {item}
             </button>
@@ -264,7 +262,6 @@ export function AgentSettingsSurface({
               {shownPage === "Chats" ? (
                 <AgentChatSettings presentation={SettingsHarnessNotices} />
               ) : null}
-              {shownPage === "Harnesses" ? <HarnessDiagnostics /> : null}
               {shownPage === "Browser" ? (
                 <LazyModuleBoundary
                   label="Browser settings"

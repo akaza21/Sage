@@ -4,7 +4,7 @@ import { useSessionAccessSelection } from "../../app/useSessionAccessSelection";
 import { harnessAvailability } from "../chat/harnessAvailability";
 import { LazyHarnessNotice } from "../chat/lazyParts";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
-import { SettingsRow } from "./SettingsRow";
+import { SettingsSelectRow } from "./AgentAppearanceSettings";
 import type { HarnessNoticePresentation } from "../chat/harnessNoticePresentation";
 
 // Native-only and below the fold, so it stays out of the Settings chunk.
@@ -42,91 +42,70 @@ export function AgentChatSettings({
         configuration.
       </p>
       <div className="agent-settings__card">
-        <SettingsRow
+        <SettingsSelectRow
           title="Current harness"
           description="Choose the harness before choosing one of its discovered models."
+          disabled={disabled}
+          value={harnessId ?? ""}
+          placeholder="Select a harness"
+          onChange={(value) => void selectHarness(value)}
         >
-          <select
-            aria-label="Current harness"
-            className="select"
-            disabled={disabled}
-            value={harnessId ?? ""}
-            onChange={(event) => void selectHarness(event.target.value)}
-          >
-            <option value="" disabled>
-              Select a harness
+          {harnesses.slice(0, 32).map((item) => (
+            <option
+              key={item.id}
+              value={item.id}
+              disabled={Boolean(harnessAvailability(item).disabledReason)}
+            >
+              {item.name}
             </option>
-            {harnesses.slice(0, 32).map((item) => (
-              <option
-                key={item.id}
-                value={item.id}
-                disabled={Boolean(harnessAvailability(item).disabledReason)}
-              >
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </SettingsRow>
-        <SettingsRow
+          ))}
+        </SettingsSelectRow>
+        <SettingsSelectRow
           title="Current model"
           description={
             models.length
               ? "Only models reported by the selected harness are available."
               : "Select an installed harness and complete discovery or sign-in to load models."
           }
+          disabled={disabled || phase !== "ready" || !models.length}
+          value={modelId ?? ""}
+          placeholder="No model selected"
+          onChange={selectModel}
         >
-          <select
-            aria-label="Current model"
-            className="select"
-            disabled={disabled || phase !== "ready" || !models.length}
-            value={modelId ?? ""}
-            onChange={(event) => selectModel(event.target.value)}
-          >
-            <option value="" disabled>
-              No model selected
+          {models.slice(0, 200).map((model) => (
+            <option key={model.id} value={model.id}>
+              {model.name}
             </option>
-            {models.slice(0, 200).map((model) => (
-              <option key={model.id} value={model.id}>
-                {model.name}
-              </option>
-            ))}
-          </select>
-        </SettingsRow>
-        <SettingsRow
+          ))}
+        </SettingsSelectRow>
+        <SettingsSelectRow
           title="Default access"
           description={
             access.reason ??
             "Saved per harness. Applies from your next message with this harness."
           }
+          disabled={
+            disabled ||
+            !access.ready ||
+            !harness?.bindingId ||
+            !access.candidates.length
+          }
+          value={access.effective ?? ""}
+          placeholder="No supported mode selected"
+          onChange={(value) => {
+            const mode = access.candidates.find(
+              (candidate) => candidate.id === value,
+            );
+            if (harness?.bindingId && mode)
+              access.setMode(harness.bindingId, mode.id);
+          }}
         >
-          <select
-            aria-label="Default access"
-            className="select"
-            disabled={
-              disabled ||
-              !access.ready ||
-              !harness?.bindingId ||
-              !access.candidates.length
-            }
-            value={access.effective ?? ""}
-            onChange={(event) => {
-              const mode = access.candidates.find(
-                (candidate) => candidate.id === event.target.value,
-              );
-              if (harness?.bindingId && mode)
-                access.setMode(harness.bindingId, mode.id);
-            }}
-          >
-            <option value="" disabled>
-              No supported mode selected
+          {access.candidates.map((mode) => (
+            <option key={mode.id} value={mode.id}>
+              {mode.label}
             </option>
-            {access.candidates.map((mode) => (
-              <option key={mode.id} value={mode.id}>
-                {mode.label}
-              </option>
-            ))}
-          </select>
-        </SettingsRow>
+          ))}
+        </SettingsSelectRow>
       </div>
       <LazyHarnessNotice presentation={presentation} />
       {!project ? (

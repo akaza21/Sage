@@ -48,7 +48,7 @@ export function SourceChangeGroups({
   ) => Promise<void>;
   onGroupAction?: (action: "stage" | "unstage") => void;
 }) {
-  const openFile = useWorkbenchStore((state) => state.openFile);
+  const openFile = useWorkbenchStore.getState().openFile;
   const { conflicts, others } = partitionSourceChanges(changes.slice(0, 300));
   const staged = others.filter((change) => change.indexStatus !== "unchanged");
   const unstaged = others.filter(
@@ -147,6 +147,16 @@ function SourceChangeGroup({
   const lastPage = Math.floor((entries.length - 1) / pageSize);
   const currentPage = Math.min(page, lastPage);
   const offset = currentPage * pageSize;
+  const pageButton = (disabled: boolean, delta: number, text: string) => (
+    <button
+      type="button"
+      className="source-change__confirmation-button"
+      disabled={disabled}
+      onClick={() => setPage(currentPage + delta)}
+    >
+      {text}
+    </button>
+  );
   return (
     <details
       className="source-change-group"
@@ -164,22 +174,8 @@ function SourceChangeGroup({
           {entries.slice(offset, offset + pageSize).map(children)}
           {lastPage > 0 ? (
             <div className="source-change__confirmation-actions">
-              {(
-                [
-                  [currentPage === 0, -1, "Previous"],
-                  [currentPage === lastPage, 1, "Show more"],
-                ] as const
-              ).map(([disabled, delta, text]) => (
-                <button
-                  key={text}
-                  type="button"
-                  className="source-change__confirmation-button"
-                  disabled={disabled}
-                  onClick={() => setPage(currentPage + delta)}
-                >
-                  {text}
-                </button>
-              ))}
+              {pageButton(currentPage === 0, -1, "Previous")}
+              {pageButton(currentPage === lastPage, 1, "Show more")}
             </div>
           ) : null}
         </>
