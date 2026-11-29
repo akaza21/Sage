@@ -3,14 +3,11 @@ import { useWorkbenchStore } from "../../app/store";
 import type { ProviderUsageSummary } from "../../domain/acpUsage";
 import { errorMessage } from "../../domain/errors";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
+import { acpProviderUsageDesktop } from "../../services/acpProviderUsageDesktop";
 import { RefreshCw } from "../../ui/leanIcons";
 
 type WinMode = "session" | "weekly";
 const C = 113.1;
-const loadUsage = () =>
-  import("../../services/acpProviderUsageDesktop").then(
-    (m) => m.acpProviderUsageDesktop,
-  );
 const compact = new Intl.NumberFormat(undefined, {
   notation: "compact",
   maximumFractionDigits: 1,
@@ -61,12 +58,10 @@ export function ProviderUsageRings() {
 
   const read = (alive = () => true) => {
     if (!isTauriRuntime()) return;
-    void loadUsage()
-      .then((api) => api.read())
-      .then(
-        (next) => alive() && (setData(next), setBusy(false)),
-        (e: unknown) => alive() && (setErr(errorMessage(e)), setBusy(false)),
-      );
+    void acpProviderUsageDesktop.read().then(
+      (next) => alive() && (setData(next), setBusy(false)),
+      (e: unknown) => alive() && (setErr(errorMessage(e)), setBusy(false)),
+    );
   };
 
   useEffect(() => {
@@ -174,14 +169,12 @@ export function ProviderUsageRings() {
                         const n = Number(draft.trim());
                         const next = Number.isFinite(n) && n > 0 ? n : null;
                         setEditId(null);
-                        void loadUsage()
-                          .then((api) =>
-                            api.setBudget({
-                              providerId: p.providerId,
-                              dailyUsdCap: weekly ? p.dailyUsdCap : next,
-                              weeklyUsdCap: weekly ? next : p.weeklyUsdCap,
-                            }),
-                          )
+                        void acpProviderUsageDesktop
+                          .setBudget({
+                            providerId: p.providerId,
+                            dailyUsdCap: weekly ? p.dailyUsdCap : next,
+                            weeklyUsdCap: weekly ? next : p.weeklyUsdCap,
+                          })
                           .then(setData, (ex: unknown) =>
                             setErr(errorMessage(ex)),
                           );
