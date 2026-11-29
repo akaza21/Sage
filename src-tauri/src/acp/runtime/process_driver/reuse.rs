@@ -19,7 +19,7 @@ use sage_process::error::LaunchError;
 
 mod harness_turn;
 
-#[cfg(test)]
+#[cfg(all(test, windows, feature = "acp-fixture"))]
 use super::TeardownCause;
 use super::{
     CoordinatorZeroToken, DriverClock, DriverError, DriverMailbox, ProcessAdapterDriver,
@@ -117,14 +117,14 @@ where
         }
         let (exit, proof) = wait_zero(&self.control).map_err(|_| DriverError::Tree)?;
         let lease = self.lease.take().ok_or(DriverError::Tree)?;
-        #[cfg(not(test))]
+        #[cfg(not(all(test, windows, feature = "acp-fixture")))]
         let _ = (exit, cause);
         Ok(ZeroProcessHandoff {
             lease,
             proof,
-            #[cfg(test)]
+            #[cfg(all(test, windows, feature = "acp-fixture"))]
             exit,
-            #[cfg(test)]
+            #[cfg(all(test, windows, feature = "acp-fixture"))]
             cause,
         })
     }
@@ -394,8 +394,8 @@ where
 pub(crate) struct ZeroProcessHandoff<L, P> {
     pub(crate) lease: L,
     pub(crate) proof: P,
-    #[cfg(test)]
+    #[cfg(all(test, windows, feature = "acp-fixture"))]
     pub(crate) exit: TreeExit,
-    #[cfg(test)]
+    #[cfg(all(test, windows, feature = "acp-fixture"))]
     pub(crate) cause: TeardownCause,
 }

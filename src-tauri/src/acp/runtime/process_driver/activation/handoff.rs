@@ -131,7 +131,7 @@ where
             Ok(parts) => Ok(ActivationZeroProcessHandoff {
                 parts,
                 proof,
-                #[cfg(test)]
+                #[cfg(all(test, windows, feature = "acp-fixture"))]
                 owner,
                 #[cfg(test)]
                 first_delivery_unknown,

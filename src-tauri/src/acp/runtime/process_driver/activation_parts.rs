@@ -298,7 +298,7 @@ where
 pub(crate) struct ActivationZeroProcessHandoff<A, J, R, P> {
     pub(crate) parts: TeardownActivationParts<A, J, R>,
     pub(crate) proof: P,
-    #[cfg(test)]
+    #[cfg(all(test, windows, feature = "acp-fixture"))]
     pub(crate) owner: RuntimeOwner,
     #[cfg(test)]
     pub(crate) first_delivery_unknown: Option<FirstDeliveryUnknown>,
