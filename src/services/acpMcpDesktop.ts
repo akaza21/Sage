@@ -1,3 +1,4 @@
+import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
   type McpActions,
   mcpAuths,
@@ -119,4 +120,63 @@ export const acpMcpDesktop = {
   async signIn(request: McpServerRequest): Promise<void> {
     await invokeAcp("sign_in_acp_mcp_server", request);
   },
+  subscribeChanges(
+    onChange: (event: AcpMcpChangedV1) => void,
+  ): Promise<UnlistenFn> {
+    return subscribeMcpChanges(onChange);
+  },
 };
+
+/** Native says one live session completed a background MCP refresh. */
+export interface AcpMcpChangedV1 {
+  sageProjectId: string;
+  sageChatId: string;
+  sageAgentSessionId: string;
+  runtimeEpoch: string;
+  revision: number;
+}
+
+function isNoticeId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= 256;
+}
+
+export function decodeMcpNotice(value: unknown): AcpMcpChangedV1 | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  const notice = value as Record<string, unknown>;
+  if (notice.schemaVersion !== 1 || Object.keys(notice).length !== 6) {
+    return null;
+  }
+  if (
+    !isNoticeId(notice.sageProjectId) ||
+    !isNoticeId(notice.sageChatId) ||
+    !isNoticeId(notice.sageAgentSessionId) ||
+    !isNoticeId(notice.runtimeEpoch) ||
+    typeof notice.revision !== "number" ||
+    !Number.isSafeInteger(notice.revision) ||
+    notice.revision <= 0
+  ) {
+    return null;
+  }
+  return {
+    sageProjectId: notice.sageProjectId,
+    sageChatId: notice.sageChatId,
+    sageAgentSessionId: notice.sageAgentSessionId,
+    runtimeEpoch: notice.runtimeEpoch,
+    revision: notice.revision,
+  };
+}
+
+export async function subscribeMcpChanges(
+  onChange: (event: AcpMcpChangedV1) => void,
+): Promise<UnlistenFn> {
+  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+    return () => undefined;
+  }
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen("acp-mcp-changed-v1", (event) => {
+    const notice = decodeMcpNotice(event.payload);
+    if (notice) onChange(notice);
+  });
+}

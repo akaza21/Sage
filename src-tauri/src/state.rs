@@ -194,10 +194,17 @@ impl AppState {
             use tauri::Emitter;
             let _ = app.emit("acp-session-config-changed-v1", notice);
         }));
+        let mcp_app = goal_app.clone();
         acp.set_goal_notice_sink(std::sync::Arc::new(move |notice| {
             use tauri::Emitter;
             let _ = goal_app.emit("acp-goal-changed-v1", notice);
         }));
+        acp.set_mcp_notice_sink(std::sync::Arc::new(
+            move |notice: crate::acp::mcp::McpChangedV1| {
+                use tauri::Emitter;
+                let _ = mcp_app.emit("acp-mcp-changed-v1", notice);
+            },
+        ));
         crate::chat_archive_commands::forget_read_marks_of_deleted_chats(&database, &settings);
         let harnesses = HarnessCatalog::with_registry(registry);
         if fixture_isolation {

@@ -14,9 +14,7 @@ use crate::acp::{
             AdapterCommand, AdapterEvent, AdapterIdentity, AdapterRuntimeError, EgressResolution,
             HarnessAdapter, ResourceMapper,
         },
-        codex::{
-            CodexProjectRootAuthority, Platform, parse_packet_metadata, parse_security_policy,
-        },
+        codex::{CodexProjectRootAuthority, Platform},
     },
     transcript_quote::Prompt,
     transport::{Frame, IncrementalFrameDecoder},
@@ -32,7 +30,6 @@ use sage_acp_protocol::{
     lifecycle::ItemLifecycle,
     permissions::PermissionDecision,
 };
-use sage_db::database::Database;
 
 mod background_terminal_tests;
 mod browser_mcp_tests;
@@ -40,6 +37,7 @@ mod duplicate_terminal_probe;
 mod foreign_thread_tests;
 mod fork_tests;
 mod hook_and_progress_events;
+mod mcp_oauth_tests;
 mod mcp_tests;
 mod model_choice;
 mod model_identity;
@@ -1530,38 +1528,6 @@ fn prompt_and_interrupt_rpc_errors_emit_terminal_failure_without_replay() {
     ));
 }
 
-#[test]
-fn launch_stays_unavailable_without_exact_artifact_admission() {
-    let packet = parse_packet_metadata(include_bytes!(
-        "../../../../../testdata/acp/codex/candidate-windows.json"
-    ))
-    .expect("packet metadata");
-    let policy = parse_security_policy(
-        include_bytes!("../../../../../testdata/acp/codex/security-policy-v1.json"),
-        &packet,
-    )
-    .expect("security policy prerequisite");
-    let reproduction =
-        crate::acp::bindings::codex::reproduction::ReproducedPackagePrerequisite::fixture(&packet);
-    let managed_staging = crate::acp::bindings::codex::managed::ManagedStagingPrerequisite::fixture(
-        &packet,
-        &reproduction,
-    );
-    assert_eq!(
-        CodexRuntime::from_metadata_packet(
-            &packet,
-            &policy,
-            &reproduction,
-            &managed_staging,
-            [1; 32],
-            RuntimeEpoch::new(1).expect("epoch"),
-            SageAgentSessionId::parse("session-launch").expect("session")
-        )
-        .err(),
-        Some(AdapterRuntimeError::LaunchUnavailable)
-    );
-}
-
 #[cfg(windows)]
 #[test]
 fn admitted_binding_is_the_only_constructor_that_crosses_the_launch_gate() {
@@ -2226,7 +2192,7 @@ fn unknown_mcp_startup_status_fails_closed() {
 fn runtime_retains_admission_authority_and_frozen_environment_until_teardown() {
     let registration = crate::acp::bindings::codex::CodexBindingRegistration::admitted_for_test();
     let binding = registration.refresh().unwrap();
-    let expected_environment = binding.environment().entries().to_vec();
+    let expected_environment = binding.launch_environment().to_vec();
     let retained = std::sync::Arc::downgrade(&binding);
     let runtime = CodexRuntime::from_admitted_binding(
         binding,
@@ -2259,7 +2225,7 @@ fn admitted_runtime_builds_the_exact_contained_app_server_launch_contract() {
     let expected_entrypoint = binding.entrypoint().path.clone();
     let expected_sha256 = binding.entrypoint().sha256;
     let expected_bytes = binding.entrypoint().byte_len;
-    let expected_environment = binding.environment().entries().to_vec();
+    let expected_environment = binding.launch_environment().to_vec();
     let working_directory = std::env::current_dir().unwrap().canonicalize().unwrap();
     let mut runtime = CodexRuntime::from_admitted_binding(
         binding,
@@ -2303,15 +2269,14 @@ fn admitted_runtime_builds_the_exact_contained_app_server_launch_contract() {
             .map(|(key, _)| key.to_string_lossy().into_owned())
             .collect::<Vec<_>>(),
         [
-            "CODEX_HOME",
             "PATH",
+            "APPDATA",
             "ComSpec",
             "PATHEXT",
             "SystemRoot",
             "TEMP",
             "TMP",
             "USERPROFILE",
-            "APPDATA",
             "WINDIR",
         ]
     );

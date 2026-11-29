@@ -34,13 +34,6 @@ pub(super) fn server_request(
     if method == elicitation::ELICITATION_METHOD {
         return elicitation::request(adapter, object, params);
     }
-    if method == "currentTime/read" {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs());
-        let bytes = reply(id, "result", json!({"currentTimeAt": now}))?;
-        return Ok(IncomingEvent::HostToolReply { bytes }.into());
-    }
     let Some(category) = approval_category(method) else {
         return unsupported_request(id, method);
     };

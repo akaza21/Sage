@@ -10,6 +10,7 @@ mod prepared_write;
 mod reader;
 mod reusable_close;
 mod reuse;
+mod runner_control;
 mod session_config;
 mod types;
 mod worker_command;
@@ -33,7 +34,6 @@ pub(crate) use mailbox::{
     CancelIntent, ControlMessage, DriverMailbox, MailboxError, PromptIntent, ReaderTerminal,
 };
 pub(crate) use prepared_write::{PreparedProcessWrite, PreparedWriteError, PreparedWriteFailure};
-#[cfg(test)]
 pub(crate) use reader::BlockingStdout;
 pub(crate) use reader::{BlockingStdoutReader, ProcessExitWatcher};
 pub(crate) use reusable_close::{ReusableCloseBeginState, ReusableClosingState, ReusableZeroState};
@@ -41,6 +41,7 @@ pub(crate) use reuse::{
     CompletedDriverParts, PrepareDriverTurnError, PrepareDriverTurnFailure, PreparedDriverTurn,
     RebindFailure, ZeroProcessHandoff,
 };
+pub(crate) use runner_control::{RunnerControl, RunnerProcessControl};
 pub(crate) use types::{
     CoordinatorZeroToken, DispatchSource, DriverClock, DriverError, DriverProgress,
     FirstDeliveryUnknown, PendingExit, ProcessTreeControl, StdinTransport, SystemDriverClock,

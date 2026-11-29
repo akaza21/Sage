@@ -1,7 +1,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::{Seek, SeekFrom};
 use std::os::windows::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -407,7 +407,7 @@ fn an_entry_added_after_initial_enumeration_is_rejected_before_proof() {
 
 #[test]
 fn configured_package_root_and_packet_relative_spelling_must_match_exactly() {
-    let packet = crate::acp::bindings::codex::parse_packet_metadata(include_bytes!(
+    let packet = crate::acp::bindings::codex::manifest::parse_packet_metadata(include_bytes!(
         "../../../../../testdata/acp/codex/candidate-windows.json"
     ))
     .unwrap();
@@ -449,7 +449,8 @@ fn configured_package_root_and_packet_relative_spelling_must_match_exactly() {
     .unwrap()
     .replace("README.md", "README.MD");
     let wrong_case_packet =
-        crate::acp::bindings::codex::parse_packet_metadata(wrong_case.as_bytes()).unwrap();
+        crate::acp::bindings::codex::manifest::parse_packet_metadata(wrong_case.as_bytes())
+            .unwrap();
     assert_eq!(
         super::windows::claims_from_packet(&wrong_case_packet, &exact).unwrap_err(),
         PhysicalInspectionError::PacketRootMismatch

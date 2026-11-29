@@ -3,8 +3,7 @@ use std::{fs::File, io::Read};
 use sha2::{Digest, Sha256};
 
 use super::{
-    AdmittedCodexBinding, BINDING_DIGEST, BINDING_DIGEST_INPUT, BINDING_ID,
-    CodexAdmissionUnavailable, EntrypointIdentity, MetadataValidatedPacket, observed_environment,
+    AdmittedCodexBinding, CodexAdmissionUnavailable, EntrypointIdentity, observed_environment,
 };
 
 impl AdmittedCodexBinding {
@@ -32,36 +31,7 @@ impl AdmittedCodexBinding {
             .then_some(())
             .ok_or(CodexAdmissionUnavailable::Drift);
         }
-        self.reproduced
-            .as_ref()
-            .ok_or(CodexAdmissionUnavailable::Drift)?
-            .revalidate(&self.packet)
-            .map_err(|_| CodexAdmissionUnavailable::Drift)?;
-        self.authority
-            .as_ref()
-            .ok_or(CodexAdmissionUnavailable::Drift)?
-            .revalidate(
-                &self.packet,
-                self.reproduced
-                    .as_ref()
-                    .ok_or(CodexAdmissionUnavailable::Drift)?,
-            )
-            .map_err(|_| CodexAdmissionUnavailable::Drift)?;
-        self.environment
-            .as_ref()
-            .ok_or(CodexAdmissionUnavailable::Drift)?
-            .revalidate(&self.packet)
-            .map_err(|_| CodexAdmissionUnavailable::Drift)?;
-        let current = entrypoint_identity(&self.packet)?;
-        if current.path != self.entrypoint.path
-            || current.sha256 != self.entrypoint.sha256
-            || current.byte_len != self.entrypoint.byte_len
-            || self.packet.metadata().binding_id != BINDING_ID
-            || <[u8; 32]>::from(Sha256::digest(BINDING_DIGEST_INPUT)) != BINDING_DIGEST
-        {
-            return Err(CodexAdmissionUnavailable::Drift);
-        }
-        Ok(())
+        Err(CodexAdmissionUnavailable::IndependentAdmission)
     }
 }
 
@@ -110,34 +80,4 @@ pub(super) fn observed_binding_digest(entrypoint: &EntrypointIdentity) -> [u8; 3
 
 pub(super) fn sha256_hex(digest: [u8; 32]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-pub(super) fn entrypoint_identity(
-    packet: &MetadataValidatedPacket,
-) -> Result<EntrypointIdentity, CodexAdmissionUnavailable> {
-    let entrypoint = &packet.metadata().entrypoint;
-    Ok(EntrypointIdentity {
-        path: entrypoint.path.clone(),
-        sha256: decode_sha256(&entrypoint.sha256)?,
-        byte_len: entrypoint.byte_len,
-    })
-}
-
-fn decode_sha256(value: &str) -> Result<[u8; 32], CodexAdmissionUnavailable> {
-    if value.len() != 64 {
-        return Err(CodexAdmissionUnavailable::Drift);
-    }
-    let mut digest = [0_u8; 32];
-    for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
-        digest[index] = (hex_nibble(pair[0])? << 4) | hex_nibble(pair[1])?;
-    }
-    Ok(digest)
-}
-
-fn hex_nibble(value: u8) -> Result<u8, CodexAdmissionUnavailable> {
-    match value {
-        b'0'..=b'9' => Ok(value - b'0'),
-        b'a'..=b'f' => Ok(value - b'a' + 10),
-        _ => Err(CodexAdmissionUnavailable::Drift),
-    }
 }

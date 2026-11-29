@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use super::{CodexAccountSnapshot, CodexDiscoveryError, CodexDiscoveryProtocol, ProtocolProgress};
 use crate::acp::{
-    bindings::codex::{Platform, parse_packet_metadata},
+    bindings::codex::Platform,
     transport::{Frame, IncrementalFrameDecoder},
 };
 use sage_acp_protocol::contract::{RequiredText, RuntimeEpoch};
@@ -11,11 +11,7 @@ use sage_acp_protocol::contract::{RequiredText, RuntimeEpoch};
 mod account_read_tests;
 
 fn protocol() -> CodexDiscoveryProtocol {
-    let packet = parse_packet_metadata(include_bytes!(
-        "../../../../../testdata/acp/codex/candidate-windows.json"
-    ))
-    .expect("pinned packet");
-    CodexDiscoveryProtocol::new(&packet, [9; 32], RuntimeEpoch::new(7).unwrap())
+    CodexDiscoveryProtocol::for_test([9; 32], RuntimeEpoch::new(7).unwrap())
 }
 
 fn frame(value: Value) -> Frame {
@@ -476,14 +472,8 @@ fn a_replay_case_offers_every_model_its_session_lists() {
         &serde_json::from_slice(initialize.payload()).unwrap(),
     )
     .unwrap();
-    initialized["result"]["codexHome"] = parse_packet_metadata(include_bytes!(
-        "../../../../../testdata/acp/codex/candidate-windows.json"
-    ))
-    .unwrap()
-    .codex_home()
-    .to_string_lossy()
-    .into_owned()
-    .into();
+    initialized["result"]["codexHome"] =
+        crate::acp::bindings::codex::test_identity::MANAGED_CODEX_HOME.into();
     protocol.accept_initialize(&frame(initialized)).unwrap();
     let account = protocol.account_request().unwrap();
     let models = protocol.model_request().unwrap();

@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 
 use sage_acp_protocol::lifecycle::{ItemLifecycle, ServerRequestState, TurnState};
 
-use super::super::state::{AdapterError, ExternalKind, TurnStartFailure, TurnStartedRejection};
+use super::super::state::{AdapterError, TurnStartFailure, TurnStartedRejection};
 use super::{
     CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ResourceMapper, normalize_item,
     record_unprojected,
@@ -147,6 +147,7 @@ pub(super) fn notification<M: ResourceMapper>(
             adapter.goal_cleared();
             Ok(IngressDisposition::IgnoredLate)
         }
+        "mcpServer/oauthLogin/completed" => notices::mcp_oauth_completed(adapter, params),
         "mcpServer/startupStatus/updated" => {
             let name = text(params, "name", 512)?;
             let thread = text(params, "threadId", 512)?;

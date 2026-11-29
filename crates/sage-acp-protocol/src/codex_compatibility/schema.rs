@@ -322,6 +322,17 @@ impl Comparison<'_> {
                     }
                 }
                 "type" if projected && !right.contains_key(key) => {}
+                "enum" if sends => {
+                    let Some(candidates) = right.get(key).and_then(Value::as_array) else {
+                        return false;
+                    };
+                    if !value
+                        .as_array()
+                        .is_some_and(|old| old.iter().all(|entry| candidates.contains(entry)))
+                    {
+                        return false;
+                    }
+                }
                 "required" => {
                     let empty = Vec::new();
                     let old = value.as_array().unwrap();

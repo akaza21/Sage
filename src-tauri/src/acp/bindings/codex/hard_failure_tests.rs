@@ -12,10 +12,7 @@ use sage_acp_protocol::{
 
 use super::incoming::{ItemUpdateMode, UNPROJECTED_DIAGNOSTIC};
 use super::state::CodexAdapter;
-use super::{IncomingEvent, IngressDisposition, ResourceMapper, parse_packet_metadata};
-
-const PACKET_FIXTURE: &[u8] =
-    include_bytes!("../../../../testdata/acp/codex/candidate-windows.json");
+use super::{IncomingEvent, IngressDisposition, ResourceMapper};
 
 const UNIMPLEMENTED_SERVER_REQUESTS: [&str; 4] = [
     "account/chatgptAuthTokens/refresh",
@@ -41,9 +38,7 @@ impl ResourceMapper for Mapper {
 }
 
 pub(super) fn adapter() -> CodexAdapter {
-    let packet = parse_packet_metadata(PACKET_FIXTURE).unwrap();
-    CodexAdapter::from_metadata_packet(
-        &packet,
+    CodexAdapter::for_test(
         [7; 32],
         RuntimeEpoch::new(1).unwrap(),
         SageAgentSessionId::parse("session-one").unwrap(),

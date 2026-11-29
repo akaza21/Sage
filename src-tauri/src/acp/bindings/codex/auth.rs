@@ -4,7 +4,6 @@ use crate::acp::{
     bindings::codex::{
         discovery::schema::{api_key_account, managed_chatgpt, valid_account_read},
         incoming::{IncomingEvent, IngressDisposition},
-        manifest::MetadataValidatedPacket,
         state::CodexAdapter,
     },
     transport::{Frame, OutboundFrame},
@@ -99,6 +98,7 @@ impl CodexAuthRequest {
         self.id
     }
 
+    #[cfg(test)]
     pub(crate) fn payload(&self) -> &[u8] {
         self.frame.payload()
     }
@@ -120,13 +120,9 @@ pub(crate) struct CodexAuthProtocol {
 }
 
 impl CodexAuthProtocol {
-    pub(crate) fn new(
-        packet: &MetadataValidatedPacket,
-        binding_digest: [u8; 32],
-        runtime_epoch: RuntimeEpoch,
-    ) -> Self {
-        Self::with_adapter(CodexAdapter::from_metadata_packet(
-            packet,
+    #[cfg(test)]
+    pub(crate) fn for_test(binding_digest: [u8; 32], runtime_epoch: RuntimeEpoch) -> Self {
+        Self::with_adapter(CodexAdapter::for_test(
             binding_digest,
             runtime_epoch,
             SageAgentSessionId::parse(format!("session-codex-auth-{}", runtime_epoch.get()))

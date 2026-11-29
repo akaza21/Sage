@@ -231,10 +231,6 @@ impl CodexDiscoveryManager {
                 crate::acp::bindings::codex::CodexAdmissionUnavailable::Projection(_) => {
                     CodexDiscoveryRunError::CapabilityProjectionUnavailable
                 }
-                crate::acp::bindings::codex::CodexAdmissionUnavailable::Platform
-                | crate::acp::bindings::codex::CodexAdmissionUnavailable::ObservationOnly => {
-                    CodexDiscoveryRunError::Unavailable
-                }
                 crate::acp::bindings::codex::CodexAdmissionUnavailable::IndependentAdmission => {
                     CodexDiscoveryRunError::BindingUnavailable
                 }
@@ -433,8 +429,8 @@ mod tests {
     use crate::acp::{
         bindings::codex::{
             CodexDiscoveryProtocol, CodexProjectRootAuthority, DiscoveryTransport,
-            DiscoveryZeroProcess, RevalidationCheckpoint, parse_packet_metadata,
-            run_discovery_protocol, startup_codex_binding_registration,
+            DiscoveryZeroProcess, RevalidationCheckpoint, run_discovery_protocol,
+            startup_codex_binding_registration,
         },
         ipc::{CodexDiscoveryAccount, CodexDiscoveryModel},
         transport::{Frame, FrameWriteOutcome, OutboundFrame},
@@ -1205,10 +1201,6 @@ mod tests {
     }
 
     fn discovery_protocol() -> CodexDiscoveryProtocol {
-        let packet = parse_packet_metadata(include_bytes!(
-            "../../../testdata/acp/codex/candidate-windows.json"
-        ))
-        .unwrap();
-        CodexDiscoveryProtocol::new(&packet, [9; 32], RuntimeEpoch::new(71).unwrap())
+        CodexDiscoveryProtocol::for_test([9; 32], RuntimeEpoch::new(71).unwrap())
     }
 }

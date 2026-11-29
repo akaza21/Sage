@@ -58,11 +58,15 @@ pub(crate) struct NativeRuntime(
     )>,
     Option<crate::acp::service::chat_title::TitleScheduler>,
     Option<crate::acp::service::catalog_capabilities::CatalogCapabilities>,
+    Option<(
+        sage_acp_protocol::scheduler::RuntimeOwner,
+        std::sync::Arc<crate::acp::mcp::McpChannel>,
+    )>,
 );
 
 impl NativeRuntime {
     pub(crate) fn new(runtime: impl LaunchableRuntime + 'static) -> Self {
-        Self(Box::new(runtime), None, None, None, None, None, None)
+        Self(Box::new(runtime), None, None, None, None, None, None, None)
     }
 
     pub(crate) fn bind_activation(&mut self, mode: &crate::acp::runtime::ActivationMode) {
@@ -127,6 +131,9 @@ impl HarnessAdapter for NativeRuntime {
     }
     fn available_commands(&self) -> std::sync::Arc<crate::acp::slash_commands::CommandState> {
         self.0.available_commands()
+    }
+    fn mcp_revision(&self) -> u64 {
+        self.0.mcp_revision()
     }
     fn prompt_refusal(
         &self,
@@ -219,9 +226,8 @@ impl HarnessAdapter for NativeRuntime {
     }
     fn accept_oversized_response(&mut self, id: u64) -> Result<(), AdapterRuntimeError> {
         let result = self.0.accept_oversized_response(id);
-        if let Some((owner, channel)) = &self.3 {
-            channel.update(owner, self.0.available_commands());
-        }
+        self.publish_commands();
+        self.publish_mcp();
         result
     }
     fn skips_oversize_frames(&self) -> bool {
@@ -350,6 +356,7 @@ impl HarnessAdapter for NativeRuntime {
             self.publish_commands();
         }
         let batch = result?;
+        self.publish_mcp();
         self.follow_catalog_triggers(&batch);
         self.follow_catalog_capabilities(Some(&batch));
         self.publish_config()?;

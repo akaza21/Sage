@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeMcpInventory } from "./acpMcpDesktop";
+import { decodeMcpInventory, decodeMcpNotice } from "./acpMcpDesktop";
 
 const codex = { reload: true, signIn: true, reconnect: false };
 const claude = { reload: false, signIn: false, reconnect: true };
@@ -76,5 +76,34 @@ describe("native MCP server list contract", () => {
         actions: { reload: true, signIn: "yes", reconnect: false },
       }),
     ).toBeNull();
+  });
+
+  it("decodes valid live MCP refresh notices and rejects malformed ones", () => {
+    const notice = {
+      schemaVersion: 1,
+      sageProjectId: "p-1",
+      sageChatId: "c-1",
+      sageAgentSessionId: "s-1",
+      runtimeEpoch: "e-1",
+      revision: 1,
+    };
+    expect(decodeMcpNotice(notice)).toEqual({
+      sageProjectId: "p-1",
+      sageChatId: "c-1",
+      sageAgentSessionId: "s-1",
+      runtimeEpoch: "e-1",
+      revision: 1,
+    });
+    for (const bad of [
+      null,
+      [],
+      { ...notice, schemaVersion: 2 },
+      { ...notice, revision: 0 },
+      { ...notice, revision: -1 },
+      { ...notice, sageChatId: "" },
+      { ...notice, extra: true },
+    ]) {
+      expect(decodeMcpNotice(bad)).toBeNull();
+    }
   });
 });

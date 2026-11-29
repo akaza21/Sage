@@ -11,7 +11,7 @@ use sage_acp_protocol::{
     contract::RequiredText, intent::ExternalId, lifecycle::ServerRequestState,
 };
 
-use super::super::{request::RequestKind, state::CodexAdapter};
+use super::super::state::CodexAdapter;
 
 impl HarnessAdapter for CodexRuntime {
     fn command_catalog_path(&self, frame: &Frame) -> crate::acp::transport::CommandWirePath {
@@ -70,6 +70,9 @@ impl HarnessAdapter for CodexRuntime {
     fn available_commands(&self) -> std::sync::Arc<crate::acp::slash_commands::CommandState> {
         self.inner.project_terminal_handoff();
         self.inner.skills()
+    }
+    fn mcp_revision(&self) -> u64 {
+        self.inner.mcp_revision()
     }
     fn prompt_refusal(
         &self,
@@ -225,7 +228,7 @@ impl HarnessAdapter for CodexRuntime {
         if self.reject_title_response(id) {
             return Ok(());
         }
-        if self.inner.skills_oversized(id) {
+        if self.inner.skills_oversized(id) || self.accept_oversized_mcp_response(id) {
             return Ok(());
         }
         let native = if self.inner.fork_pending() == Some(id) {

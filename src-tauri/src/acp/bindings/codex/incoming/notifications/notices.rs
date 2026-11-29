@@ -24,7 +24,7 @@ use super::super::{
 };
 
 mod mcp;
-pub(super) use mcp::mcp_startup_failed;
+pub(super) use mcp::{mcp_oauth_completed, mcp_startup_failed};
 
 const ID_BYTES: usize = 512;
 const MODEL_BYTES: usize = 512;

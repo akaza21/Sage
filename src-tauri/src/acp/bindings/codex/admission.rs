@@ -5,27 +5,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use super::{
-    authority::{CodexAuthorityPrerequisite, CodexLaunchEnvironment},
-    manifest::MetadataValidatedPacket,
-    reproduction::ReproducedPackagePrerequisite,
-};
 use crate::acp::bindings::characterisation::Characterisation;
-use sage_acp_protocol::{pinned_codex_version, pinned_schema_sha256};
 
 pub(crate) const BINDING_ID: &str = "codex-app-server";
-const BINDING_DIGEST_INPUT: &[u8] = concat!(
-    "sage:codex-app-server:",
-    pinned_codex_version!(),
-    ":windows-x86_64:",
-    pinned_schema_sha256!()
-)
-.as_bytes();
-/// SHA-256 of [`BINDING_DIGEST_INPUT`].
-const BINDING_DIGEST: [u8; 32] = [
-    0xcb, 0xb9, 0x05, 0x88, 0x5f, 0x1f, 0xa3, 0xeb, 0xce, 0x55, 0x00, 0x10, 0xf3, 0xd6, 0x72, 0xd7,
-    0x19, 0x7b, 0x03, 0x2b, 0xd4, 0x5b, 0xe3, 0xd9, 0xc3, 0xfa, 0x71, 0x04, 0x4d, 0xb9, 0x90, 0x71,
-];
+#[cfg(test)]
 pub(crate) const BINDING_DIGEST_HEX: &str =
     "cbb905885f1fa3ebce550010f3d672d7197b032bd45be3d9c3fa71044db99071";
 
@@ -38,10 +21,6 @@ pub(crate) struct EntrypointIdentity {
 
 #[derive(Debug)]
 pub(crate) struct AdmittedCodexBinding {
-    packet: MetadataValidatedPacket,
-    reproduced: Option<ReproducedPackagePrerequisite>,
-    authority: Option<CodexAuthorityPrerequisite>,
-    environment: Option<CodexLaunchEnvironment>,
     entrypoint: EntrypointIdentity,
     observed: Option<ObservedEntrypoint>,
     #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
@@ -86,8 +65,6 @@ mod report;
 mod verify;
 
 pub(crate) use report::CodexAdmissionUnavailable;
-#[cfg(all(test, windows))]
-use verify::entrypoint_identity;
 
 mod registration;
 pub(crate) use registration::{
@@ -110,15 +87,6 @@ mod tests {
         fs,
         time::{SystemTime, UNIX_EPOCH},
     };
-
-    #[test]
-    fn the_binding_digest_is_the_hash_of_the_pinned_binding_identity() {
-        use sha2::{Digest, Sha256};
-
-        let digest: [u8; 32] = Sha256::digest(BINDING_DIGEST_INPUT).into();
-        assert_eq!(digest, BINDING_DIGEST);
-        assert_eq!(super::super::provisioning::hex(&digest), BINDING_DIGEST_HEX);
-    }
 
     #[test]
     fn observed_binding_revalidates_the_exact_discovered_file_identity() {
@@ -213,14 +181,6 @@ env_key = "UNSELECTED_PROVIDER_KEY"
     #[test]
     fn admission_failure_reports_remain_redacted_and_stable() {
         assert_eq!(
-            CodexAdmissionUnavailable::Platform.to_string(),
-            "Codex Harness Admission is unavailable on this platform"
-        );
-        assert_eq!(
-            CodexAdmissionUnavailable::ObservationOnly.to_string(),
-            "the workstation can only observe the Codex Authenticode role"
-        );
-        assert_eq!(
             CodexAdmissionUnavailable::IndependentAdmission.to_string(),
             "the exact Codex Binding has not completed independent Harness Admission"
         );
@@ -236,15 +196,7 @@ env_key = "UNSELECTED_PROVIDER_KEY"
         let separately_started = startup_codex_binding_registration();
 
         assert!(!registration.same_authority(&separately_started));
-        #[cfg(not(windows))]
         match registration.unavailable() {
-            Some(CodexAdmissionUnavailable::IndependentAdmission) => {}
-            None => assert!(registration.is_available()),
-            Some(unavailable) => panic!("unexpected startup availability: {unavailable:?}"),
-        }
-        #[cfg(windows)]
-        match registration.unavailable() {
-            Some(CodexAdmissionUnavailable::ObservationOnly) => {}
             Some(CodexAdmissionUnavailable::IndependentAdmission) => {}
             Some(unavailable) => panic!("unexpected startup availability: {unavailable:?}"),
             None => {
@@ -261,10 +213,11 @@ env_key = "UNSELECTED_PROVIDER_KEY"
 
         binding.revalidate().unwrap();
         assert_eq!(binding.binding_id(), "codex-app-server");
-        assert_eq!(binding.binding_digest_hex(), BINDING_DIGEST_HEX);
-        let entrypoint = &binding.packet().metadata().entrypoint;
-        assert_eq!(binding.artifact_digest(), entrypoint.sha256);
-        assert_eq!(binding.entrypoint().byte_len, entrypoint.byte_len);
+        assert_eq!(
+            binding.artifact_digest(),
+            verify::sha256_hex(binding.entrypoint().sha256)
+        );
+        assert!(binding.entrypoint().byte_len > 0);
     }
 
     #[cfg(windows)]

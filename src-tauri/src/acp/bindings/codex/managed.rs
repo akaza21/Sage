@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use super::{
     manifest::{MetadataValidatedPacket, Platform},
     physical::{ConfiguredManagedPackageRoot, PhysicallyInspectedPackage, inspect_managed_package},
-    reproduction::ReproducedPackagePrerequisite,
 };
 
 #[cfg(windows)]
@@ -80,114 +79,18 @@ pub(crate) enum ManagedStagingError {
     PackageAcl,
     #[error("the isolated Codex state root owner or DACL is not restricted")]
     StateAcl,
+    #[cfg(test)]
     #[error("the managed Codex security proof changed after inspection")]
     SecurityDrift,
     #[error("managed Codex staging inspection failed")]
     Io,
 }
 
-#[derive(Debug)]
-enum ManagedProof {
-    #[cfg(windows)]
-    Windows(Box<windows::WindowsManagedProof>),
-    #[cfg(not(windows))]
-    Unavailable,
-    #[cfg(test)]
-    Fixture,
-}
-
 /// It does not prove provisioning, machine-wide immutability, signatures, or
 /// admission.
 #[derive(Debug)]
-pub(crate) struct ManagedStagingPrerequisite {
-    package_root: PathBuf,
-    codex_home: PathBuf,
-    artifact_count: usize,
-    byte_len: u64,
-    proof: ManagedProof,
-}
+pub(crate) struct ManagedStagingPrerequisite;
 
-impl ManagedStagingPrerequisite {
-    pub(super) fn revalidate(
-        &self,
-        packet: &MetadataValidatedPacket,
-        reproduced: &ReproducedPackagePrerequisite,
-    ) -> Result<(), ManagedStagingError> {
-        reproduced
-            .revalidate(packet)
-            .map_err(|_| ManagedStagingError::Binding)?;
-        let inspection = reproduced.inspection();
-        if !inspection.binds_packet(packet)
-            || inspection.package_root() != self.package_root
-            || inspection.codex_home() != self.codex_home
-            || inspection.artifact_count() != self.artifact_count
-            || inspection.byte_len() != self.byte_len
-        {
-            return Err(ManagedStagingError::Binding);
-        }
-        match &self.proof {
-            #[cfg(windows)]
-            ManagedProof::Windows(proof) => windows::revalidate(packet, proof),
-            #[cfg(not(windows))]
-            ManagedProof::Unavailable => Err(ManagedStagingError::PlatformUnavailable),
-            #[cfg(test)]
-            ManagedProof::Fixture => Ok(()),
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn fixture(
-        packet: &MetadataValidatedPacket,
-        reproduced: &ReproducedPackagePrerequisite,
-    ) -> Self {
-        let inspection = reproduced.inspection();
-        assert!(inspection.binds_packet(packet));
-        Self {
-            package_root: inspection.package_root().to_owned(),
-            codex_home: inspection.codex_home().to_owned(),
-            artifact_count: inspection.artifact_count(),
-            byte_len: inspection.byte_len(),
-            proof: ManagedProof::Fixture,
-        }
-    }
-}
-
-pub(crate) fn inspect_managed_staging(
-    packet: &MetadataValidatedPacket,
-    reproduced: &ReproducedPackagePrerequisite,
-) -> Result<ManagedStagingPrerequisite, ManagedStagingError> {
-    reproduced
-        .revalidate(packet)
-        .map_err(|_| ManagedStagingError::Binding)?;
-    if packet.metadata().platform != Platform::WindowsX86_64 {
-        return Err(ManagedStagingError::PlatformUnavailable);
-    }
-    #[cfg(windows)]
-    {
-        let reproduced_inspection = reproduced.inspection();
-        let root =
-            ConfiguredManagedPackageRoot::new(reproduced_inspection.package_root().to_owned())
-                .map_err(|_| ManagedStagingError::Binding)?;
-        let inspection =
-            inspect_managed_package(packet, &root).map_err(|_| ManagedStagingError::Binding)?;
-        let proof = windows::inspect(packet, inspection)?;
-        Ok(ManagedStagingPrerequisite {
-            package_root: reproduced_inspection.package_root().to_owned(),
-            codex_home: reproduced_inspection.codex_home().to_owned(),
-            artifact_count: reproduced_inspection.artifact_count(),
-            byte_len: reproduced_inspection.byte_len(),
-            proof: ManagedProof::Windows(Box::new(proof)),
-        })
-    }
-    #[cfg(not(windows))]
-    {
-        Err(ManagedStagingError::PlatformUnavailable)
-    }
-}
-
-/// Intentionally separate from reproduced-package admission: it can close
-/// provisioning, but grants no catalog or launch authority without the normal
-/// upstream prerequisites.
 #[cfg(windows)]
 pub(super) fn inspect_provisioned_managed_staging(
     packet: &MetadataValidatedPacket,
@@ -199,18 +102,8 @@ pub(super) fn inspect_provisioned_managed_staging(
         .map_err(|_| ManagedStagingError::Binding)?;
     let inspection =
         inspect_managed_package(packet, &root).map_err(|_| ManagedStagingError::Binding)?;
-    let package_root = inspection.package_root().to_owned();
-    let codex_home = inspection.codex_home().to_owned();
-    let artifact_count = inspection.artifact_count();
-    let byte_len = inspection.byte_len();
-    let proof = windows::inspect(packet, inspection)?;
-    Ok(ManagedStagingPrerequisite {
-        package_root,
-        codex_home,
-        artifact_count,
-        byte_len,
-        proof: ManagedProof::Windows(Box::new(proof)),
-    })
+    windows::inspect(packet, inspection)?;
+    Ok(ManagedStagingPrerequisite)
 }
 
 fn validate_snapshot(snapshot: &ManagedSecuritySnapshot) -> Result<(), ManagedStagingError> {
@@ -258,6 +151,7 @@ fn validate_snapshot(snapshot: &ManagedSecuritySnapshot) -> Result<(), ManagedSt
     Ok(())
 }
 
+#[cfg(test)]
 fn revalidate_snapshot(
     expected: &ManagedSecuritySnapshot,
     observed: &ManagedSecuritySnapshot,

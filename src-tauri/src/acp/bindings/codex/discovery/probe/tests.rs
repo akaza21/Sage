@@ -11,10 +11,6 @@ fn model() -> Vec<ModelOption> {
     }]
 }
 
-fn ids(models: Option<Vec<ModelOption>>) -> Option<Vec<String>> {
-    models.map(|models| models.into_iter().map(|model| model.id).collect())
-}
-
 #[test]
 fn an_account_change_during_a_listing_keeps_that_listing_out() {
     let catalog = CodexModelCatalog::default();

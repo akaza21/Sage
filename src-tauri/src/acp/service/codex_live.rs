@@ -6,14 +6,14 @@ use std::{
 use crate::acp::{
     bindings::runtime::NativeRuntime,
     ipc::IntentSnapshot,
-    process::{PlatformSupervisor, StdinEndpoint, TreeCapacityPool, TreeControl, TreeExit},
+    process::TreeExit,
     resource_mapper::NativeResourceMapper,
     runtime::{
         ActivationProcessDriver, ActivationPump, ActivationStartFailure,
         ActivationZeroProcessHandoff, CoordinatorActivationJournal, CoordinatorShutdownHandoff,
         DriverClock, DriverMailbox, FirstTurnWorkerContext, LiveRunnerExit, LiveRunnerHandle,
-        LiveRuntimeEngine, ProcessLivePort, ProjectIntentAuthority, RuntimeHost, SendCoordinator,
-        SessionTreeLease, SystemDriverClock, ZeroProcessProof,
+        LiveRuntimeEngine, ProcessLivePort, ProjectIntentAuthority, RunnerControl, RuntimeHost,
+        SendCoordinator, SessionTreeLease, SystemDriverClock, ZeroProcessProof,
     },
     store::{
         AbortActivationCommand, ActivateSessionCommand, ActivationAbortCategory, PrepareTurnCommand,
@@ -42,8 +42,8 @@ type CodexActivationDriver = ActivationProcessDriver<
     NativeRuntime,
     CoordinatorActivationJournal,
     NativeResourceMapper,
-    StdinEndpoint,
-    TreeControl,
+    CodexStdin,
+    RunnerControl,
 >;
 
 mod assembly;
@@ -55,6 +55,8 @@ mod live_send;
 mod native_end;
 mod projection_recovery;
 mod recovery;
+mod shared;
+pub(in crate::acp::service) use shared::{CodexSharedHostPool, CodexStdin};
 mod settle;
 mod steer;
 

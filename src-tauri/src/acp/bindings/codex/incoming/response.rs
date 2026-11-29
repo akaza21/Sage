@@ -55,6 +55,11 @@ pub(super) fn response<M: ResourceMapper>(
             adapter.complete_mcp(id, kind, object),
         ));
     }
+    if kind == RequestKind::McpListRefresh {
+        return Ok(IngressDisposition::Events(vec![
+            adapter.finish_mcp_refresh(id, object),
+        ]));
+    }
     if kind == RequestKind::ThreadRevert {
         let error = object.get("error");
         return Ok(IngressDisposition::Controlled(
@@ -286,6 +291,7 @@ pub(super) fn response<M: ResourceMapper>(
         | RequestKind::SkillsList
         | RequestKind::ThreadRevert
         | RequestKind::McpList
+        | RequestKind::McpListRefresh
         | RequestKind::McpReload
         | RequestKind::McpSignIn => {
             unreachable!("handled above")

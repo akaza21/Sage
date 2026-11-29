@@ -9,9 +9,28 @@ const MCP_PAGE: u32 = crate::acp::mcp::inventory::MAX_LISTED_SERVERS as u32;
 
 impl OutgoingRequest {
     pub(crate) fn mcp_list(id: u64, thread_id: &RequiredText<512>) -> Result<Self, RequestError> {
+        Self::mcp_list_with_kind(id, thread_id, RequestKind::McpList)
+    }
+
+    pub(crate) fn mcp_list_refresh(
+        id: u64,
+        thread_id: &RequiredText<512>,
+    ) -> Result<Self, RequestError> {
+        Self::mcp_list_with_kind(id, thread_id, RequestKind::McpListRefresh)
+    }
+
+    pub(crate) fn initialized_notification() -> Result<Vec<u8>, RequestError> {
+        initialized_notification()
+    }
+
+    fn mcp_list_with_kind(
+        id: u64,
+        thread_id: &RequiredText<512>,
+        kind: RequestKind,
+    ) -> Result<Self, RequestError> {
         Self::build(
             id,
-            RequestKind::McpList,
+            kind,
             json!({
                 "threadId": thread_id.as_str(),
                 "detail": "toolsAndAuthOnly",
@@ -35,6 +54,17 @@ impl OutgoingRequest {
             json!({"name": name, "threadId": thread_id.as_str()}),
         )
     }
+}
+
+pub(crate) fn initialized_notification() -> Result<Vec<u8>, RequestError> {
+    let bytes = serde_json::to_vec(&json!({"method": "initialized"}))
+        .map_err(|_| RequestError::Encoding)?;
+    if bytes.len() > sage_core::limits::LIMITS.wire.frame_bytes as usize
+        || bytes.iter().any(|byte| matches!(byte, b'\n' | b'\r'))
+    {
+        return Err(RequestError::FrameBytes);
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]

@@ -50,10 +50,6 @@ mod projection_publisher;
 pub(crate) mod prompt_diagnostics;
 mod runtime_host;
 mod session_coordinator;
-#[expect(
-    dead_code,
-    reason = "the shared Codex host wires the router in its next change"
-)]
 pub(crate) mod shared_host;
 pub(crate) mod terminal_detail;
 
@@ -81,17 +77,16 @@ pub(crate) use notifier::{
 pub(crate) use process_driver::CompletedActivationDriverParts;
 #[cfg(all(test, feature = "acp-fixture"))]
 pub(crate) use process_driver::MailboxError as DriverMailboxError;
-#[cfg(any(test, all(windows, feature = "acp-fixture")))]
-pub(crate) use process_driver::StdinTransport;
 #[cfg(all(test, windows, feature = "acp-fixture"))]
 pub(crate) use process_driver::{
     ActivationDriverError, ActiveCloseBeginState, BlockingStdoutReader,
 };
 pub(crate) use process_driver::{
     ActivationProcessDriver, ActivationProjectionRecoveryHandoff, ActivationStartFailure,
-    ActivationZeroProcessHandoff, DriverClock, DriverError, DriverMailbox, FirstTurnWorkerContext,
-    LiveRunnerExit, LiveRunnerHandle, PreparedProcessWrite, PreparedWriteError, ProcessLivePort,
-    ProcessTreeControl, ReaderTerminal, RunnerStartSubstep, SystemDriverClock, TeardownCause,
+    ActivationZeroProcessHandoff, BlockingStdout, DriverClock, DriverError, DriverMailbox,
+    FirstTurnWorkerContext, LiveRunnerExit, LiveRunnerHandle, PreparedProcessWrite,
+    PreparedWriteError, ProcessLivePort, ProcessTreeControl, ReaderTerminal, RunnerControl,
+    RunnerProcessControl, RunnerStartSubstep, StdinTransport, SystemDriverClock, TeardownCause,
 };
 #[cfg(all(test, feature = "acp-fixture"))]
 pub(crate) use process_driver::{ProcessAdapterDriver, TreeLeaseOwner};

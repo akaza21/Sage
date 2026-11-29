@@ -2,9 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::harness_discovery::{
-    PATH_BYTES_MAX, authentic_harness_file, path_candidates_for_basename,
-};
+#[cfg(test)]
+use crate::harness_discovery::PATH_BYTES_MAX;
+use crate::harness_discovery::{authentic_harness_file, path_candidates_for_basename};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CodexHostPresence {

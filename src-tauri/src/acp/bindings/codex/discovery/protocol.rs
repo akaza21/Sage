@@ -1,9 +1,10 @@
 use serde_json::{Value, json};
 
+#[cfg(test)]
+use super::super::manifest::Platform;
 use crate::acp::{
     bindings::codex::{
         incoming::{IncomingEvent, IngressDisposition},
-        manifest::{MetadataValidatedPacket, Platform},
         state::CodexAdapter,
     },
     transport::{Frame, OutboundFrame},
@@ -48,6 +49,7 @@ impl DiscoveryRequest {
         self.id
     }
 
+    #[cfg(test)]
     pub(crate) fn payload(&self) -> &[u8] {
         self.frame.payload()
     }
@@ -59,6 +61,7 @@ impl DiscoveryRequest {
 
 pub(crate) struct CodexDiscoveryProtocol {
     adapter: CodexAdapter,
+    #[cfg(test)]
     platform: Platform,
     phase: Phase,
     next_request_id: u64,
@@ -72,48 +75,35 @@ pub(crate) struct CodexDiscoveryProtocol {
 }
 
 impl CodexDiscoveryProtocol {
-    pub(crate) fn new(
-        packet: &MetadataValidatedPacket,
-        binding_digest: [u8; 32],
-        runtime_epoch: RuntimeEpoch,
-    ) -> Self {
-        Self::with_adapter(
-            CodexAdapter::from_metadata_packet(
-                packet,
-                binding_digest,
-                runtime_epoch,
-                SageAgentSessionId::parse(format!(
-                    "session-codex-discovery-{}",
-                    runtime_epoch.get()
-                ))
+    #[cfg(test)]
+    pub(crate) fn for_test(binding_digest: [u8; 32], runtime_epoch: RuntimeEpoch) -> Self {
+        let mut protocol = Self::with_adapter(CodexAdapter::for_test(
+            binding_digest,
+            runtime_epoch,
+            SageAgentSessionId::parse(format!("session-codex-discovery-{}", runtime_epoch.get()))
                 .expect("bounded discovery identity"),
-            ),
-            packet.metadata().platform,
-        )
+        ));
+        protocol.platform = Platform::WindowsX86_64;
+        protocol
     }
 
     pub(crate) fn from_admitted_binding(
         binding: &crate::acp::bindings::codex::AdmittedCodexBinding,
         runtime_epoch: RuntimeEpoch,
     ) -> Self {
-        Self::with_adapter(
-            CodexAdapter::from_admitted_binding(
-                binding,
-                runtime_epoch,
-                SageAgentSessionId::parse(format!(
-                    "session-codex-discovery-{}",
-                    runtime_epoch.get()
-                ))
+        Self::with_adapter(CodexAdapter::from_admitted_binding(
+            binding,
+            runtime_epoch,
+            SageAgentSessionId::parse(format!("session-codex-discovery-{}", runtime_epoch.get()))
                 .expect("bounded discovery identity"),
-            ),
-            binding.packet().metadata().platform,
-        )
+        ))
     }
 
-    fn with_adapter(adapter: CodexAdapter, platform: Platform) -> Self {
+    fn with_adapter(adapter: CodexAdapter) -> Self {
         Self {
             adapter,
-            platform,
+            #[cfg(test)]
+            platform: super::super::manifest::Platform::current(),
             phase: Phase::New,
             next_request_id: 0,
             account: None,
@@ -126,6 +116,7 @@ impl CodexDiscoveryProtocol {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn platform(&self) -> Platform {
         self.platform
     }

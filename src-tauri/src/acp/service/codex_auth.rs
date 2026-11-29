@@ -140,10 +140,6 @@ impl CodexAuthManager {
             crate::acp::bindings::codex::CodexAdmissionUnavailable::Projection(_) => {
                 CodexDiscoveryRunError::CapabilityProjectionUnavailable
             }
-            crate::acp::bindings::codex::CodexAdmissionUnavailable::Platform
-            | crate::acp::bindings::codex::CodexAdmissionUnavailable::ObservationOnly => {
-                CodexDiscoveryRunError::Unavailable
-            }
             crate::acp::bindings::codex::CodexAdmissionUnavailable::IndependentAdmission => {
                 CodexDiscoveryRunError::BindingUnavailable
             }

@@ -318,6 +318,19 @@ impl ZeroProcessToken {
         Self { runtime_epoch }
     }
 
+    pub(in crate::acp) fn shared_lease_detached(runtime_epoch: u64) -> Self {
+        Self { runtime_epoch }
+    }
+
+    pub(in crate::acp) fn shared_last_lease_zero(
+        lease_runtime_epoch: u64,
+        _real_zero: Self,
+    ) -> Self {
+        Self {
+            runtime_epoch: lease_runtime_epoch,
+        }
+    }
+
     pub(crate) fn runtime_epoch(&self) -> u64 {
         self.runtime_epoch
     }

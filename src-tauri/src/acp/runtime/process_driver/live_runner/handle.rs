@@ -5,10 +5,11 @@ use std::{
 
 use crate::acp::{
     bindings::adapter::{HarnessAdapter, ResourceMapper},
-    process::{StdoutEndpoint, TreeControl, TreeExit},
+    process::{TreeControl, TreeExit},
     runtime::{
-        ActivationProcessDriver, ActivationTransport, BoundedThread, CoordinatorActivationJournal,
-        HostError, ProjectIntentAuthority, RuntimeHost, RuntimeShutdownRecovery, ThreadWaitError,
+        ActivationProcessDriver, ActivationTransport, BlockingStdout, BoundedThread,
+        CoordinatorActivationJournal, HostError, ProjectIntentAuthority, RunnerControl,
+        RunnerProcessControl, RuntimeHost, RuntimeShutdownRecovery, ThreadWaitError,
     },
 };
 
@@ -25,7 +26,7 @@ pub(crate) use start::{ActivationStartFailure, LiveRunnerExit, RunInput, RunnerS
 
 pub(crate) struct LiveRunnerHandle {
     mailbox: Arc<DriverMailbox>,
-    control: TreeControl,
+    control: RunnerControl,
     thread: Mutex<Option<BoundedThread>>,
     exit: Mutex<ExitState>,
     recovery: Mutex<Option<RetainedRunnerRecovery>>,
@@ -41,10 +42,10 @@ enum ExitState {
 }
 
 impl LiveRunnerHandle {
-    pub(crate) fn new(mailbox: Arc<DriverMailbox>, control: TreeControl) -> Arc<Self> {
+    pub(crate) fn new(mailbox: Arc<DriverMailbox>, control: impl Into<RunnerControl>) -> Arc<Self> {
         Arc::new(Self {
             mailbox,
-            control,
+            control: control.into(),
             thread: Mutex::new(None),
             exit: Mutex::new(ExitState::Pending),
             recovery: Mutex::new(None),
@@ -59,25 +60,27 @@ impl LiveRunnerHandle {
     /// capture the debug identity observation after this runner is published;
     /// no diagnostics caller receives teardown authority.
     #[cfg(any(debug_assertions, feature = "diagnostics"))]
-    pub(crate) fn control(&self) -> TreeControl {
-        self.control.clone()
+    pub(crate) fn control(&self) -> Option<TreeControl> {
+        self.control.real_tree_control()
     }
 
     #[allow(clippy::result_large_err)]
-    pub(crate) fn start_activation<A, R, T, Auth>(
+    pub(crate) fn start_activation<A, R, T, Auth, C, Out>(
         self: &Arc<Self>,
-        activation: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, TreeControl>,
+        activation: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, C>,
         context: FirstTurnWorkerContext<Auth>,
-        stdout: StdoutEndpoint,
+        stdout: Out,
         host: Weak<RuntimeHost>,
         startup_deadline: Instant,
         cleanup_deadline: Instant,
-    ) -> Result<(), ActivationStartFailure<A, R, T>>
+    ) -> Result<(), ActivationStartFailure<A, R, T, C>>
     where
         A: HarnessAdapter + Send + 'static,
         R: ResourceMapper + Send + 'static,
         T: StdinTransport + ActivationTransport + Send + 'static,
         Auth: ProjectIntentAuthority + 'static,
+        Out: BlockingStdout + Send + 'static,
+        C: RunnerProcessControl + Clone + Send + 'static,
     {
         if startup_deadline > cleanup_deadline || Instant::now() >= startup_deadline {
             let mut activation = activation;
@@ -104,7 +107,6 @@ impl LiveRunnerHandle {
         }
         let (ready, startup) = mpsc::sync_channel(1);
         let mailbox = Arc::clone(&self.mailbox);
-        let control = self.control.clone();
         let runner = Arc::downgrade(self);
         let activation = Arc::new(Mutex::new(Some(activation)));
         let worker_activation = Arc::clone(&activation);
@@ -124,7 +126,6 @@ impl LiveRunnerHandle {
                         stdout,
                         host,
                         mailbox,
-                        control,
                         ready,
                         cleanup_deadline,
                     },

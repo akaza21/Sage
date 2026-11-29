@@ -7,12 +7,7 @@ use crate::acp::transport::IncrementalFrameDecoder;
 const LOGIN_ID: &str = "7be3f527-7a5a-41e5-9e5f-a1a74b42f86b";
 
 fn protocol() -> CodexAuthProtocol {
-    let packet = crate::acp::bindings::codex::parse_packet_metadata(include_bytes!(
-        "../../../../../testdata/acp/codex/candidate-windows.json"
-    ))
-    .unwrap();
-    CodexAuthProtocol::new(
-        &packet,
+    CodexAuthProtocol::for_test(
         [9; 32],
         sage_acp_protocol::contract::RuntimeEpoch::new(73).unwrap(),
     )

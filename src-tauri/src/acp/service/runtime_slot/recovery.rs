@@ -15,10 +15,7 @@ impl RuntimeSlot {
                     host,
                 } if current == owner => Some(Arc::clone(host)),
                 State::StartingRecovery { owner: current } if current == owner => {
-                    self.config.clear(owner);
-                    self.goal.clear(owner);
-                    self.commands.clear(owner);
-                    self.usage.clear(owner);
+                    self.clear_channels(owner);
                     *state = State::Empty;
                     return Ok(());
                 }
@@ -40,10 +37,7 @@ impl RuntimeSlot {
                 owner: current,
                 host: current_host,
             } if current == owner && Arc::ptr_eq(current_host, &host) => {
-                self.config.clear(owner);
-                self.goal.clear(owner);
-                self.commands.clear(owner);
-                self.usage.clear(owner);
+                self.clear_channels(owner);
                 *state = State::Empty;
                 Ok(())
             }

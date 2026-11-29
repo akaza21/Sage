@@ -156,13 +156,21 @@ where
     }
 }
 
-impl<A, J, R, T> ActivationProcessDriver<A, J, R, T, crate::acp::process::TreeControl>
+impl<A, J, R, T, C> ActivationProcessDriver<A, J, R, T, C>
 where
     A: HarnessAdapter,
     J: ActivationJournal,
     R: ResourceMapper,
     T: StdinTransport + ActivationTransport,
+    C: super::super::RunnerProcessControl,
 {
+    pub(crate) fn clone_control(&self) -> C
+    where
+        C: Clone,
+    {
+        self.control.clone()
+    }
+
     pub(crate) fn take_projection_recovery_before(
         self,
         deadline: Instant,
@@ -238,6 +246,8 @@ where
         timeout: Duration,
     ) -> ActivationDriverHandoff<ActivationZeroProcessHandoff<A, J, R, ZeroProcessToken>, Self>
     {
-        self.take_zero_process_handoff_after(|control| control.wait_zero_within(timeout))
+        self.take_zero_process_handoff_after(|control| {
+            control.wait_zero_before(Instant::now() + timeout)
+        })
     }
 }

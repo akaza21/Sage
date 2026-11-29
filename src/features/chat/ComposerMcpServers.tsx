@@ -73,6 +73,38 @@ export function ComposerMcpServers({
   );
   const read = useCallback(() => start("read", acpMcpDesktop.read), [start]);
   useEffect(() => {
+    if (!request || typeof acpMcpDesktop.subscribeChanges !== "function") {
+      return;
+    }
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void acpMcpDesktop
+      .subscribeChanges((notice) => {
+        if (
+          !active ||
+          notice.sageProjectId !== request.projectId ||
+          notice.sageChatId !== request.chatId ||
+          notice.sageAgentSessionId !== request.sessionId ||
+          notice.runtimeEpoch !== request.runtimeEpoch
+        ) {
+          return;
+        }
+        read();
+      })
+      .then((stop) => {
+        if (active) {
+          unlisten = stop;
+        } else {
+          stop();
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [read, request]);
+  useEffect(() => {
     read();
     // A sign-in finishes in the browser; coming back shows its result.
     window.addEventListener("focus", read);

@@ -6,12 +6,15 @@ use sage_core::limits::LIMITS;
 
 use super::CODEX_BROWSE_TOOL_NAME;
 use super::manifest::Platform;
-use super::policy::{APPROVAL_POLICY_NEVER, SANDBOX_READ_ONLY};
 use super::turn_policy::{TurnPolicySurface, TurnSettings, turn_policy, validate_turn_policy};
+
+const APPROVAL_POLICY_NEVER: &str = "never";
+const SANDBOX_READ_ONLY: &str = "read-only";
 
 mod background_terminals;
 mod goal;
 mod mcp;
+pub(crate) use mcp::initialized_notification;
 mod native_read;
 mod prompt_input;
 mod session_action;
@@ -99,6 +102,8 @@ pub(crate) enum RequestKind {
     ThreadRevert,
     /// `mcpServerStatus/list` for `/mcp`.
     McpList,
+    /// `mcpServerStatus/list` triggered by OAuth completion.
+    McpListRefresh,
     /// `config/mcpServer/reload`.
     McpReload,
     /// `mcpServer/oauth/login`.
@@ -166,7 +171,7 @@ impl OutgoingRequest {
             RequestKind::TerminalsStopAll => "thread/backgroundTerminals/clean",
             RequestKind::SkillsList => "skills/list",
             RequestKind::ThreadRevert => "thread/revert",
-            RequestKind::McpList => "mcpServerStatus/list",
+            RequestKind::McpList | RequestKind::McpListRefresh => "mcpServerStatus/list",
             RequestKind::McpReload => "config/mcpServer/reload",
             RequestKind::McpSignIn => "mcpServer/oauth/login",
         };
@@ -290,6 +295,7 @@ impl OutgoingRequest {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn turn_start(
         id: u64,
         thread_id: &RequiredText<512>,
@@ -302,7 +308,7 @@ impl OutgoingRequest {
             prompt,
             client_message_id,
             sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-            TurnPolicySurface::Unsupported,
+            TurnPolicySurface::Supported,
             TurnSettings::default(),
         )
     }
@@ -407,15 +413,6 @@ fn codex_dynamic_tools() -> Vec<Value> {
             }
         }
     })]
-}
-
-pub(crate) fn initialized_notification() -> Result<Vec<u8>, RequestError> {
-    let bytes = serde_json::to_vec(&json!({"method": "initialized"}))
-        .map_err(|_| RequestError::Encoding)?;
-    if bytes.len() > JSON_PAYLOAD_BYTES || bytes.iter().any(|byte| matches!(byte, b'\n' | b'\r')) {
-        return Err(RequestError::FrameBytes);
-    }
-    Ok(bytes)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

@@ -10,10 +10,7 @@ use super::*;
 use crate::acp::{
     bindings::{
         adapter::ResourceMapper as NativeMapping,
-        codex::{
-            CodexAdapter, IncomingEvent, IngressDisposition, ResourceMapper as CodexMapping,
-            parse_packet_metadata,
-        },
+        codex::{CodexAdapter, IncomingEvent, IngressDisposition, ResourceMapper as CodexMapping},
     },
     resource_mapper::{ConfiguredResourceRoot, NativeResourceMapper},
     transcript_quote::Prompt,
@@ -66,17 +63,8 @@ fn mapper(root: &Root) -> Mapper {
 }
 
 fn adapter(owner: &AdapterStoreOwner, mapper: &Mapper) -> CodexAdapter {
-    let packet = parse_packet_metadata(include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/testdata/acp/codex/candidate-windows.json"
-    )))
-    .unwrap();
-    let mut adapter = CodexAdapter::from_metadata_packet(
-        &packet,
-        [0xaa; 32],
-        owner.runtime_epoch,
-        owner.session_id.clone(),
-    );
+    let mut adapter =
+        CodexAdapter::for_test([0xaa; 32], owner.runtime_epoch, owner.session_id.clone());
     adapter.initialize(900).unwrap();
     adapter
         .ingest(

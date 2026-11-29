@@ -27,22 +27,6 @@ impl ConfiguredManagedPackageRoot {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ConfiguredCodexSourceRoot(PathBuf);
-
-impl ConfiguredCodexSourceRoot {
-    pub(crate) fn new(path: PathBuf) -> Result<Self, PhysicalInspectionError> {
-        if path.as_os_str().is_empty() || path.as_os_str().len() > CONFIGURED_PATH_BYTES_MAX {
-            return Err(PhysicalInspectionError::ConfiguredRoot);
-        }
-        Ok(Self(path))
-    }
-
-    fn as_path(&self) -> &Path {
-        &self.0
-    }
-}
-
 /// Known nodes remain open and the directory namespace matched across two
 /// bounded observations, but the namespace is not frozen and can change after
 /// the final observation. This proof therefore grants no admission or launch
@@ -54,8 +38,9 @@ impl ConfiguredCodexSourceRoot {
 #[derive(Debug)]
 pub(crate) struct PhysicallyInspectedPackage {
     package_root: PathBuf,
-    codex_home: PathBuf,
+    #[cfg(test)]
     artifact_count: usize,
+    #[cfg(test)]
     byte_len: u64,
     held_nodes: Vec<HeldPhysicalNode>,
 }
@@ -68,75 +53,16 @@ pub(super) struct HeldPhysicalNode {
 }
 
 impl PhysicallyInspectedPackage {
-    pub(super) fn binds_packet(&self, packet: &MetadataValidatedPacket) -> bool {
-        #[cfg(windows)]
-        {
-            windows::proof_matches_packet(self, packet)
-        }
-        #[cfg(not(windows))]
-        {
-            #[cfg(test)]
-            {
-                const ENTRYPOINT_SUFFIX: &str = r"\vendor\x86_64-pc-windows-msvc\bin\codex.exe";
-                let entrypoint = packet.metadata().entrypoint.path.to_string_lossy();
-                let Some(package_root) = entrypoint.strip_suffix(ENTRYPOINT_SUFFIX) else {
-                    return false;
-                };
-                self.package_root == Path::new(package_root)
-                    && self.codex_home == packet.codex_home()
-                    && self.artifact_count == packet.metadata().supporting_artifacts.len() + 1
-                    && self.byte_len == packet.metadata().package_unpacked_byte_len
-            }
-            #[cfg(not(test))]
-            {
-                let _ = packet;
-                false
-            }
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn mismatched_fixture() -> Self {
-        Self {
-            package_root: PathBuf::from(r"C:\Foreign\Codex\package"),
-            codex_home: PathBuf::from(format!(
-                r"C:\SageHarnesses\CodexState\{}",
-                sage_acp_protocol::codex_protocol::PINNED_PROTOCOL_IDENTITY
-            )),
-            artifact_count: EXPECTED_FILE_COUNT,
-            byte_len: super::manifest::PINNED_PACKAGE_UNPACKED_BYTES,
-            held_nodes: Vec::new(),
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn matching_fixture(packet: &MetadataValidatedPacket) -> Self {
-        const ENTRYPOINT_SUFFIX: &str = r"\vendor\x86_64-pc-windows-msvc\bin\codex.exe";
-        let entrypoint = packet.metadata().entrypoint.path.to_string_lossy();
-        let package_root = entrypoint
-            .strip_suffix(ENTRYPOINT_SUFFIX)
-            .expect("pinned packet entrypoint suffix");
-        Self {
-            package_root: PathBuf::from(package_root),
-            codex_home: packet.codex_home().to_owned(),
-            artifact_count: packet.metadata().supporting_artifacts.len() + 1,
-            byte_len: packet.metadata().package_unpacked_byte_len,
-            held_nodes: Vec::new(),
-        }
-    }
-
     pub(super) fn package_root(&self) -> &Path {
         &self.package_root
     }
 
-    pub(super) fn codex_home(&self) -> &Path {
-        &self.codex_home
-    }
-
+    #[cfg(test)]
     pub(super) fn artifact_count(&self) -> usize {
         self.artifact_count
     }
 
+    #[cfg(test)]
     pub(super) fn byte_len(&self) -> u64 {
         self.byte_len
     }
@@ -205,24 +131,6 @@ pub(crate) fn inspect_managed_package(
     #[cfg(windows)]
     {
         windows::inspect(packet, configured_root)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = configured_root;
-        Err(PhysicalInspectionError::PlatformUnavailable)
-    }
-}
-
-pub(crate) fn inspect_codex_source(
-    packet: &MetadataValidatedPacket,
-    configured_root: &ConfiguredCodexSourceRoot,
-) -> Result<PhysicallyInspectedPackage, PhysicalInspectionError> {
-    if packet.metadata().platform != Platform::WindowsX86_64 {
-        return Err(PhysicalInspectionError::PlatformUnavailable);
-    }
-    #[cfg(windows)]
-    {
-        windows::inspect_source(packet, configured_root)
     }
     #[cfg(not(windows))]
     {

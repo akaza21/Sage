@@ -1,4 +1,7 @@
-use super::{NativeTurnsPage, child_transcript::ChildTranscriptError, normalize_turns_page};
+use super::{
+    NativeTurnsPage,
+    child_transcript::{ChildTranscriptError, normalize_turns_page},
+};
 use crate::acp::bindings::adapter::ResourceMapper;
 use sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot;
 

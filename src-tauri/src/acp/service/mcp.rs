@@ -81,4 +81,10 @@ impl AcpService {
             _ => Err(SessionControlError::RecoveryRequired(None)),
         }
     }
+
+    pub(crate) fn set_mcp_notice_sink(&self, sink: crate::acp::mcp::McpNoticeSink) {
+        for lane in self.lanes() {
+            lane.runtime.mcp.set_sink(sink.clone());
+        }
+    }
 }

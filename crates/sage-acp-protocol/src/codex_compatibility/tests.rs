@@ -604,3 +604,54 @@ fn release_0170_is_proven_with_new_optional_properties_sage_never_sends() {
     assert_eq!(evidence.failures(build), Vec::<String>::new());
     assert!(observed_capabilities(&build.version).characterised());
 }
+
+#[test]
+fn release_0172_codex_error_info_variants_and_retired_current_time_stay_compatible() {
+    let mut evidence = Evidence::recorded();
+    let mut build = evidence
+        .builds
+        .iter()
+        .find(|build| build.version == "0.170.0")
+        .unwrap()
+        .clone();
+    build.version = "0.172.0".to_owned();
+    assert!(!build.wire.contains_key("server:currentTime/read"));
+    assert!(!build.wire.contains_key("reply:currentTime/read"));
+
+    let mut error_info = evidence.schemas[build.definitions["CodexErrorInfo"]].clone();
+    let variants = error_info["anyOf"][0]["enum"].as_array_mut().unwrap();
+    for added in [
+        "apiKeySpendLimitExceeded",
+        "projectSpendLimitExceeded",
+        "organizationSpendLimitExceeded",
+        "bioPolicy",
+    ] {
+        variants.push(json!(added));
+    }
+    assert!(
+        error_info["anyOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|branch| branch["enum"] == json!(["inferenceHookDenied"]))
+    );
+    replace_definition(
+        &mut evidence,
+        &mut build,
+        "CodexErrorInfo",
+        error_info.clone(),
+    );
+    assert_eq!(evidence.failures(&build), Vec::<String>::new());
+
+    let mut narrowed = error_info.clone();
+    narrowed["anyOf"][0]["enum"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    replace_definition(&mut evidence, &mut build, "CodexErrorInfo", narrowed);
+    assert!(!evidence.failures(&build).is_empty());
+
+    error_info["anyOf"].as_array_mut().unwrap().pop();
+    replace_definition(&mut evidence, &mut build, "CodexErrorInfo", error_info);
+    assert!(!evidence.failures(&build).is_empty());
+}

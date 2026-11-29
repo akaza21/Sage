@@ -63,7 +63,7 @@ impl AuthFrameRouter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acp::{bindings::codex::parse_packet_metadata, transport::IncrementalFrameDecoder};
+    use crate::acp::transport::IncrementalFrameDecoder;
     use sage_acp_protocol::contract::RuntimeEpoch;
     use serde_json::json;
 
@@ -92,11 +92,7 @@ mod tests {
     }
 
     fn protocol() -> CodexAuthProtocol {
-        let packet = parse_packet_metadata(include_bytes!(
-            "../../../../../testdata/acp/codex/candidate-windows.json"
-        ))
-        .unwrap();
-        CodexAuthProtocol::new(&packet, [9; 32], RuntimeEpoch::new(81).unwrap())
+        CodexAuthProtocol::for_test([9; 32], RuntimeEpoch::new(81).unwrap())
     }
 
     fn frame(value: Value) -> Frame {

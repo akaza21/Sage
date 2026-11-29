@@ -6,41 +6,13 @@ use super::{
 use crate::acp::{
     bindings::{
         adapter::{AdapterRuntimeError, HeldOutput},
-        codex::{
-            admission::AdmittedCodexBinding, managed::ManagedStagingPrerequisite,
-            manifest::MetadataValidatedPacket, policy::SecurityPolicyPrerequisite,
-            reproduction::ReproducedPackagePrerequisite,
-        },
+        codex::admission::AdmittedCodexBinding,
     },
     package_manifest::declared_test_commands_for_project,
 };
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 
 impl CodexRuntime {
-    pub(crate) fn from_metadata_packet(
-        packet: &MetadataValidatedPacket,
-        security_policy: &SecurityPolicyPrerequisite,
-        reproduced_package: &ReproducedPackagePrerequisite,
-        managed_staging: &ManagedStagingPrerequisite,
-        binding_digest: [u8; 32],
-        runtime_epoch: RuntimeEpoch,
-        session_id: SageAgentSessionId,
-    ) -> Result<Self, AdapterRuntimeError> {
-        reproduced_package
-            .revalidate(packet)
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        managed_staging
-            .revalidate(packet, reproduced_package)
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        security_policy
-            .revalidate(packet)
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        packet
-            .require_physical_admission()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        Ok(Self::new(packet, binding_digest, runtime_epoch, session_id))
-    }
-
     #[cfg(test)]
     pub(crate) fn fixture(platform: super::super::manifest::Platform) -> Self {
         Self::fixture_with_identity(
@@ -57,30 +29,12 @@ impl CodexRuntime {
         session_id: SageAgentSessionId,
     ) -> Self {
         assert_eq!(platform, super::super::manifest::Platform::WindowsX86_64);
-        let packet = super::super::manifest::parse_packet_metadata(include_bytes!(
-            "../../../../../testdata/acp/codex/candidate-windows.json"
-        ))
-        .expect("pinned Codex fixture");
-        Self::new(
-            &packet,
-            binding_digest,
-            RuntimeEpoch::new(1).expect("fixture epoch"),
-            session_id,
-        )
-    }
-
-    fn new(
-        packet: &MetadataValidatedPacket,
-        binding_digest: [u8; 32],
-        runtime_epoch: RuntimeEpoch,
-        session_id: SageAgentSessionId,
-    ) -> Self {
+        let runtime_epoch = RuntimeEpoch::new(1).expect("fixture epoch");
         Self {
             launch_authority: RuntimeLaunchAuthority::metadata_only(),
             mcp: Default::default(),
             declared_test_commands: Default::default(),
-            inner: super::super::state::CodexAdapter::from_metadata_packet(
-                packet,
+            inner: super::super::state::CodexAdapter::for_test(
                 binding_digest,
                 runtime_epoch,
                 session_id,
@@ -177,6 +131,7 @@ impl CodexRuntime {
         Ok(runtime)
     }
 
+    #[cfg(test)]
     pub(crate) fn launch_environment(&self) -> Result<&[(String, String)], AdapterRuntimeError> {
         self.launch_authority
             .binding()

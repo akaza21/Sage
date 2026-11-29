@@ -150,6 +150,11 @@ pub(crate) trait HarnessAdapter {
     fn available_commands(&self) -> std::sync::Arc<crate::acp::slash_commands::CommandState> {
         crate::acp::slash_commands::CommandState::unsupported()
     }
+
+    /// Monotonic revision bumped whenever a background MCP refresh completes.
+    fn mcp_revision(&self) -> u64 {
+        0
+    }
     fn model_config_hydration(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
         Ok(None)
     }

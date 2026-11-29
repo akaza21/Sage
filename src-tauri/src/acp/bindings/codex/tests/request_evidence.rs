@@ -168,9 +168,8 @@ fn outgoing_request_evidence_matches_real_serializers() {
         }
     }
     capture(&request::initialized_notification().unwrap());
-    let packet = parse_packet_metadata(PACKET_FIXTURE).unwrap();
     let mut auth =
-        super::super::auth::CodexAuthProtocol::new(&packet, [9; 32], RuntimeEpoch::new(1).unwrap());
+        super::super::auth::CodexAuthProtocol::for_test([9; 32], RuntimeEpoch::new(1).unwrap());
     for request in [
         auth.account_request(),
         auth.login_request(),
@@ -196,8 +195,7 @@ fn outgoing_request_evidence_matches_real_serializers() {
     capture(auth.cancel_request(&login_id).unwrap().payload());
     // Discovery has its own page-size serializer; capture both cursor forms
     // through the real handshake and pagination state machine as well.
-    let mut discovery =
-        CodexDiscoveryProtocol::new(&packet, [9; 32], RuntimeEpoch::new(1).unwrap());
+    let mut discovery = CodexDiscoveryProtocol::for_test([9; 32], RuntimeEpoch::new(1).unwrap());
     let initialize = discovery.initialize_request().unwrap();
     capture(initialize.payload());
     capture(

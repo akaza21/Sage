@@ -29,6 +29,12 @@ impl NativeRuntime {
         }
     }
 
+    pub(super) fn publish_mcp(&self) {
+        if let Some((owner, channel)) = &self.7 {
+            channel.update(owner, self.0.mcp_revision());
+        }
+    }
+
     pub(super) fn discover_catalog(
         &mut self,
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {

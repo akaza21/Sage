@@ -87,6 +87,8 @@ impl AcpService {
             }
             failure.get_or_insert(crate::acp::runtime::HostError::RecoveryRequired);
         }
+        self.codex_shared_hosts
+            .shutdown_all(Instant::now() + crate::acp::process::graceful_exit::close_budget());
         #[cfg(all(test, windows))]
         if failure.is_none() {
             self.record_shutdown_stage("ok");
@@ -192,6 +194,7 @@ impl Drop for AcpService {
                 let _ = lane.runtime.finish_shutdown();
             }
         }
+        self.codex_shared_hosts.shutdown_all(started + budget);
     }
 }
 

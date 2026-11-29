@@ -3,33 +3,35 @@
 
 mod admission;
 mod auth;
-mod authority;
 mod child_transcript;
 mod degrade;
 mod discovery;
 mod host_presence;
 mod incoming;
-mod installed_role;
+#[cfg(feature = "codex-provisioning-helper")]
 mod managed;
 mod manifest;
 pub(crate) use manifest::known_commands;
+#[cfg(feature = "codex-provisioning-helper")]
 mod physical;
-mod policy;
+#[cfg(feature = "codex-provisioning-helper")]
 mod provisioning;
-mod reproduction;
 mod request;
 pub(crate) mod runtime;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the shared Codex host wires the router in its next change"
-    )
-)]
 mod shared_scope;
+pub(crate) use shared_scope::CodexScope;
 mod state;
-mod trust_root;
 mod turn_policy;
+
+pub(crate) fn host_initialize_frame(id: u64) -> Result<Vec<u8>, ()> {
+    request::OutgoingRequest::initialize(id)
+        .map(|request| request.bytes)
+        .map_err(|_| ())
+}
+
+pub(crate) fn host_initialized_frame() -> Result<Vec<u8>, ()> {
+    request::OutgoingRequest::initialized_notification().map_err(|_| ())
+}
 
 // Codex Responses dynamic function names cannot contain dots. This alias is
 // confined to the Codex adapter; shared consumers use the ACP extension method
@@ -49,14 +51,8 @@ pub(crate) use auth::{
     NativeBrowser, NativeLoginId, ProductionAuthTransport, run_account_protocol,
     run_api_key_protocol, run_login_protocol, run_logout_protocol,
 };
-pub(crate) use authority::{
-    ConfigAuthorityError, EnvironmentAuthorityError, ResidueMarker, RetentionDecision,
-    StateAuthorityError, build_codex_launch_environment, classify_codex_state_path,
-    inspect_codex_authority, verify_codex_config,
-};
 pub(crate) use child_transcript::{
-    NativeSessionSummary, NativeSessionsPage, NativeTurnsPage, normalize_child_user_message,
-    normalize_sessions_page, normalize_turns_page,
+    NativeSessionsPage, NativeTurnsPage, normalize_child_user_message,
 };
 pub(crate) use degrade::is_desktop_fixture_protocol;
 pub(crate) use discovery::{
@@ -69,29 +65,22 @@ pub(crate) use discovery::{
     CodexDiscoveryProtocol, DiscoveryTransport, RevalidationCheckpoint, run_discovery_protocol,
 };
 pub(crate) use host_presence::{CodexHostPresence, observe_codex_host_presence};
+pub(crate) use incoming::ResourceMapper;
 pub(crate) use incoming::normalize_transcript_item;
-pub(crate) use incoming::{IncomingEvent, IngressDisposition, ResourceMapper};
-pub(crate) use managed::{
-    ManagedStagingError, ManagedStagingPrerequisite, inspect_managed_staging,
-};
+#[cfg(test)]
+pub(crate) use incoming::{IncomingEvent, IngressDisposition};
 pub(crate) use manifest::PINNED_SCHEMA_SHA256 as CODEX_SCHEMA_SHA256;
-pub(crate) use manifest::{PhysicalAdmissionUnavailable, Platform, parse_packet_metadata};
-pub(crate) use physical::{
-    ConfiguredManagedPackageRoot, PhysicalInspectionError, PhysicallyInspectedPackage,
-    inspect_managed_package,
-};
-pub(crate) use policy::{SecurityPolicyError, parse_security_policy};
+#[cfg(test)]
+pub(crate) use manifest::Platform;
 #[cfg(all(windows, feature = "codex-provisioning-helper"))]
 pub(crate) use provisioning::{
     HelperOperation, execute_boundary_publication, execute_boundary_recover,
     execute_boundary_remove, execute_boundary_update, helper_operation,
 };
-pub(crate) use reproduction::{
-    ReproductionError, bind_reproduced_package, parse_reproduction_requirements,
-};
 pub(crate) use runtime::{
     CodexRuntime, CodexRuntimeFactory, authority::CodexProjectRootAuthority, launch_effort_option,
 };
+#[cfg(test)]
 pub(crate) use state::CodexAdapter;
 
 #[cfg(test)]

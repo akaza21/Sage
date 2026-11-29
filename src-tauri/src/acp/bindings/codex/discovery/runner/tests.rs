@@ -7,9 +7,7 @@ use std::{
 use serde_json::{Value, json};
 
 use super::*;
-use crate::acp::{
-    bindings::codex::manifest::parse_packet_metadata, transport::IncrementalFrameDecoder,
-};
+use crate::acp::transport::IncrementalFrameDecoder;
 use sage_acp_protocol::contract::RuntimeEpoch;
 
 struct ScriptTransport {
@@ -383,11 +381,7 @@ fn deadline() -> CodexDiscoveryDeadline {
 }
 
 fn protocol() -> CodexDiscoveryProtocol {
-    let packet = parse_packet_metadata(include_bytes!(
-        "../../../../../../testdata/acp/codex/candidate-windows.json"
-    ))
-    .unwrap();
-    CodexDiscoveryProtocol::new(&packet, [9; 32], RuntimeEpoch::new(71).unwrap())
+    CodexDiscoveryProtocol::for_test([9; 32], RuntimeEpoch::new(71).unwrap())
 }
 
 fn frame(value: Value) -> Frame {
