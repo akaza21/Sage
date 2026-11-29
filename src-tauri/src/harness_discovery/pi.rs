@@ -31,12 +31,27 @@ pub(crate) enum PiLaunchDiscovery {
     Present(Box<DiscoveredPiLaunch>),
 }
 
+#[cfg(test)]
 pub(crate) fn discover_pi_launch() -> PiLaunchDiscovery {
-    discover_pi_launch_from(
-        npm_global_roots(),
-        node_candidates(),
-        ProbeLimits::PRODUCTION,
-    )
+    discover_pi_launch_near(None)
+}
+
+pub(crate) fn discover_pi_launch_near(executable: Option<&Path>) -> PiLaunchDiscovery {
+    let mut roots = Vec::new();
+    if let Some(executable) = executable
+        && let Some(parent) = executable.parent()
+    {
+        roots.push(parent.to_path_buf());
+        if let Some(prefix) = parent.parent() {
+            roots.push(prefix.join("lib"));
+        }
+    }
+    for root in npm_global_roots() {
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    discover_pi_launch_from(roots, node_candidates(), ProbeLimits::PRODUCTION)
 }
 
 fn package_relative(name: impl AsRef<Path>) -> PathBuf {

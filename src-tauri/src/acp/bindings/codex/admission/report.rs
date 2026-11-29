@@ -100,6 +100,7 @@ impl AdmittedCodexBinding {
         same_manifest
             && self.artifact_digest() == other.artifact_digest()
             && self.harness_version() == other.harness_version()
+            && self.launch_environment() == other.launch_environment()
     }
 
     #[cfg(all(test, windows))]

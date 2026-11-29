@@ -12,9 +12,11 @@ import {
 } from "../harness/harnessSignIn";
 import { refreshHarnessDiscovery } from "../harness/refreshHarnessDiscovery";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
+import { RefreshCw } from "../../ui/leanIcons";
 import { HarnessCard } from "./HarnessCard";
 import { harnessCardStatus, harnessGroupRank } from "./harnessCardStatus";
 import { HarnessDiagnostics } from "./HarnessDiagnostics";
+import { getHarnessOverrides, type HarnessOverride } from "./harnessOverrides";
 import { HarnessUpdateCheckSetting } from "./HarnessVersions";
 import type { HarnessNoticePresentation } from "../chat/harnessNoticePresentation";
 
@@ -40,7 +42,21 @@ export function AgentHarnessSettings({
     (state) => state.projectTransitioning,
   );
   const projectId = useWorkbenchStore((state) => state.project?.id);
+  const [overrides, setOverrides] = useState<HarnessOverride[]>([]);
   useSyncExternalStore(subscribeHarnessSignIn, harnessSignInRevision);
+
+  useEffect(() => {
+    let active = true;
+    void getHarnessOverrides()
+      .then((list) => {
+        if (active) setOverrides(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [harnesses]);
+
   // A new inventory (Refresh discovery) or window focus rechecks a signed-out
   // probe at once, so a terminal sign-in shows without waiting for the TTL.
   useEffect(() => {
@@ -51,14 +67,12 @@ export function AgentHarnessSettings({
     window.addEventListener("focus", recheck);
     return () => window.removeEventListener("focus", recheck);
   }, [harnesses]);
+
   const [{ refreshing = false, error }, setRefreshState] = useState<{
     refreshing?: boolean;
     error?: string;
   }>({});
-  // A refresh finishes whether or not Settings is still on screen: hidden
-  // while the window is minimized, React keeps this page's state, so the
-  // result and the end of refreshing are recorded for wake. Only a newer
-  // inventory, from discovery or another refresh, supersedes it.
+
   async function refresh() {
     setRefreshState({ refreshing: true });
     try {
@@ -68,8 +82,12 @@ export function AgentHarnessSettings({
       setRefreshState({ error: errorMessage(cause) });
     }
   }
+
   const disabled =
     transitioning || refreshing || phase === "checking" || phase === "waiting";
+  const overrideById = new Map(
+    overrides.map((entry) => [entry.harnessId, entry]),
+  );
   const cards = harnesses
     .slice(0, 32)
     // A Chat bound to a harness this build lacks keeps its name for that
@@ -91,6 +109,7 @@ export function AgentHarnessSettings({
           : null;
       return {
         harness,
+        override: overrideById.get(harness.id),
         note: label ? label.charAt(0).toUpperCase() + label.slice(1) : null,
         status: harnessCardStatus({
           harness,
@@ -101,29 +120,30 @@ export function AgentHarnessSettings({
         }),
       };
     });
+
   return (
     <>
       <p>
         Sage finds the harnesses installed on this computer. Install a harness
         outside Sage, then refresh discovery.
       </p>
-      {/* A block, so the button keeps its own width in the page column. */}
-      <div>
+      <div className="agent-settings__row harness-card__flex">
         <button
           className="button button--compact"
           type="button"
           disabled={disabled}
           onClick={() => void refresh()}
         >
+          <RefreshCw aria-hidden="true" />
           {refreshing ? "Checking harnesses..." : "Refresh discovery"}
         </button>
+        <HarnessUpdateCheckSetting />
       </div>
       {error ? <p role="alert">{error}</p> : null}
-      <HarnessUpdateCheckSetting />
       {GROUPS.map((label, rank) => {
-        const list = cards.filter(
-          (card) => harnessGroupRank(card.status.badge) === rank,
-        );
+        const list = cards
+          .filter((card) => harnessGroupRank(card.status.badge) === rank)
+          .sort((a, b) => a.harness.name.localeCompare(b.harness.name));
         return list.length ? (
           <div
             key={label}
@@ -132,10 +152,11 @@ export function AgentHarnessSettings({
             aria-label={label}
           >
             <p aria-hidden="true">{label}</p>
-            {list.map(({ harness, status, note }) => (
+            {list.map(({ harness, override, status, note }) => (
               <HarnessCard
                 key={harness.id}
                 harness={harness}
+                override={override}
                 status={status}
                 note={note}
                 selected={harness.id === selectedId}
@@ -143,6 +164,7 @@ export function AgentHarnessSettings({
                 onSelect={() =>
                   void useWorkbenchStore.getState().selectHarness(harness.id)
                 }
+                onOverridesChange={setOverrides}
               />
             ))}
           </div>

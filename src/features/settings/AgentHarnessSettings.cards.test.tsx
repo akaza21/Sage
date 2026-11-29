@@ -66,7 +66,7 @@ beforeEach(() => {
   useWorkbenchStore.setState({
     project: { id: "project-a", name: "A", roots: [] },
     projectTransitioning: false,
-    selectedHarnessId: null,
+    selectedHarnessId: "codex",
     harnessDiscoveryPhase: "ready",
     harnesses: [
       {
@@ -75,6 +75,7 @@ beforeEach(() => {
         name: "Missing",
         installState: "notInstalled",
         bindingId: null,
+        installCommand: "npm install -g missing-cli",
       },
       {
         ...base,
@@ -95,7 +96,15 @@ beforeEach(() => {
       },
       available("pi", "Pi", {
         brand: "pi",
+        resolvedPath: "/usr/local/bin/pi",
+        binarySource: "path",
         update: { latestVersion: "1.1.0", command: "npm i -g pi" },
+      }),
+      available("codex", "Codex", {
+        brand: "codex",
+        resolvedPath: "/custom/bin/codex",
+        binarySource: "override",
+        configDirEnvVar: "CODEX_HOME",
       }),
     ],
   });
@@ -112,31 +121,55 @@ const card = async (name: string) =>
     "section",
   ) as HTMLElement;
 
-it("gives each harness its own headed card with a text badge, runnable ones first", async () => {
+it("renders provider cards grouped by status, sorted alphabetically, with inline metadata and contextual actions", async () => {
   render(<AgentSettingsSurface />);
+  const codex = await card("Codex");
+  expect(within(codex).getByText("Available")).toBeVisible();
+  expect(within(codex).getByText("Active")).toBeVisible();
+  expect(within(codex).getByText("/custom/bin/codex")).toBeVisible();
+  expect(within(codex).getByText("Custom")).toBeVisible();
+  expect(
+    within(codex).getByRole("button", { name: "Copy Codex path" }),
+  ).toBeVisible();
+
   const pi = await card("Pi");
   expect(within(pi).getByText("Available")).toBeVisible();
   expect(within(pi).getByText("v1.0.0")).toBeVisible();
   expect(within(pi).getByText("Update 1.1.0")).toBeVisible();
+  expect(within(pi).getByText("/usr/local/bin/pi")).toBeVisible();
   expect(pi.querySelector('[data-harness-icon="pi"]')).not.toBeNull();
-  expect(
-    within(pi).getByRole("button", { name: "Select and check" }),
-  ).toBeVisible();
+  expect(within(pi).getByRole("button", { name: "Set active" })).toBeVisible();
+  expect(within(pi).getByRole("button", { name: "Configure" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+
   const blocked = await card("Blocked");
   expect(within(blocked).getByText("Unavailable")).toBeVisible();
   expect(
     within(blocked).getByText("Blocked needs Node.js installed."),
   ).toBeVisible();
-  expect(within(blocked).queryByRole("button")).toBeNull();
+  expect(
+    within(blocked).getByRole("button", { name: "Configure" }),
+  ).toBeVisible();
   expect(blocked.querySelector('[data-harness-icon="generic"]')).not.toBeNull();
+
   const missing = await card("Missing");
   expect(within(missing).getByText("Not installed")).toBeVisible();
+  expect(within(missing).getByText("npm install -g missing-cli")).toBeVisible();
+  expect(
+    within(missing).getByRole("button", {
+      name: "Copy install command for Missing",
+    }),
+  ).toBeVisible();
+
+  // Codex sorts before Pi alphabetically inside Available harnesses.
   expect(
     screen
       .getAllByRole("heading", { level: 3 })
       .filter((heading) => heading.closest("section[aria-labelledby]"))
       .map((heading) => heading.textContent),
-  ).toEqual(["Pi", "Blocked", "Missing"]);
+  ).toEqual(["Codex", "Pi", "Blocked", "Missing"]);
   expect(
     screen
       .getAllByRole("group")
@@ -155,7 +188,7 @@ it("leaves out a Chat's missing-binding placeholder, which is no harness on this
   expect(screen.queryByText("Unavailable harness")).toBeNull();
 });
 
-it("shows the native sign-in probe's answer and drops the login hint once signed in", async () => {
+it("shows the native sign-in probe's answer and drops the login command once signed in", async () => {
   useWorkbenchStore.setState({
     harnesses: [available("cli", "CLI agent", { signIn: cliSignIn })],
   });
@@ -169,7 +202,7 @@ it("shows the native sign-in probe's answer and drops the login hint once signed
   expect(within(signedIn).queryByText(/cli auth login/)).toBeNull();
 });
 
-it("marks a signed-out harness as needing sign-in and opens its login hint", async () => {
+it("marks a signed-out harness as needing sign-in with inline command and lazy drawer hint", async () => {
   useWorkbenchStore.setState({
     harnesses: [available("cli", "CLI agent", { signIn: cliSignIn })],
   });
@@ -179,8 +212,10 @@ it("marks a signed-out harness as needing sign-in and opens its login hint", asy
   const signedOut = await card("CLI agent");
   expect(within(signedOut).getByText("Sign-in needed")).toBeVisible();
   expect(within(signedOut).getByText("Not signed in.")).toBeVisible();
+  expect(within(signedOut).getByText("cli auth login")).toBeVisible();
+  fireEvent.click(within(signedOut).getByRole("button", { name: "Configure" }));
   expect(
-    within(signedOut).getByText(
+    await within(signedOut).findByText(
       (_, node) =>
         node?.tagName === "P" &&
         node.textContent ===
@@ -189,7 +224,7 @@ it("marks a signed-out harness as needing sign-in and opens its login hint", asy
   ).toBeVisible();
 });
 
-it("keeps a non-selected harness's details collapsed until asked", async () => {
+it("keeps a harness's configuration drawer collapsed until Configure is clicked", async () => {
   useWorkbenchStore.setState({
     harnesses: [
       available("pi", "Pi", {
@@ -199,14 +234,22 @@ it("keeps a non-selected harness's details collapsed until asked", async () => {
   });
   render(<AgentSettingsSurface />);
   const pi = await card("Pi");
-  const hint = within(pi).getByText(
-    (_, node) =>
-      node?.tagName === "P" &&
-      node.textContent === "Run pi in a terminal. Then run /login.",
-  );
-  expect(hint).not.toBeVisible();
-  fireEvent.click(within(pi).getByText("Details"));
-  expect(hint).toBeVisible();
+  expect(within(pi).getByText("pi")).toBeVisible();
+  expect(within(pi).queryByLabelText("Binary path override")).toBeNull();
+  const configure = within(pi).getByRole("button", { name: "Configure" });
+  expect(configure).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(configure);
+  expect(configure).toHaveAttribute("aria-expanded", "true");
+  expect(
+    await within(pi).findByLabelText("Binary path override"),
+  ).toBeVisible();
+  expect(
+    within(pi).getByText(
+      (_, node) =>
+        node?.tagName === "P" &&
+        node.textContent === "Run pi in a terminal. Then run /login.",
+    ),
+  ).toBeVisible();
 });
 
 it("rechecks a signed-out probe when the window regains focus", async () => {

@@ -19,7 +19,7 @@ const MAX_PROMPT_BYTES: usize = 100_000;
 
 #[tauri::command]
 pub fn list_harnesses(state: State<'_, AppState>) -> Vec<HarnessDefinition> {
-    state.harnesses.definitions()
+    state.harnesses.onboarding_definitions()
 }
 
 #[tauri::command]
@@ -60,7 +60,7 @@ pub async fn list_harness_models(
         use tauri::Emitter;
         let _ = app.emit(
             "harness-discovery-changed-v1",
-            state.harnesses.definitions(),
+            state.harnesses.onboarding_definitions(),
         );
     }
     draft_commands::follow_probe(&app, &state, &harness_id);

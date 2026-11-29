@@ -43,7 +43,7 @@ pub(crate) use admission::BINDING_DIGEST_HEX as CODEX_BINDING_DIGEST_HEX;
 pub(crate) use admission::BINDING_ID as CODEX_BINDING_ID;
 pub(crate) use admission::{
     AdmittedCodexBinding, CodexAdmissionUnavailable, CodexBindingRegistration,
-    admit_discovered_codex, startup_codex_binding_registration,
+    admit_discovered_codex_with_config_dir, startup_codex_binding_registration,
 };
 pub(crate) use auth::{
     AuthBrowser, AuthTransport, CodexAuthDeadline, CodexAuthError, CodexAuthMode,

@@ -22,6 +22,7 @@ mod custom_acp_agents;
 mod draft_commands;
 mod editor_settings;
 mod harness_model_listings;
+mod harness_overrides;
 mod harness_update_check;
 mod new_chat_defaults;
 mod side_chat;
@@ -43,6 +44,7 @@ pub use custom_acp_agents::{
     validate_custom_acp_agent,
 };
 pub use editor_settings::{EditorSettings, EditorValue};
+pub use harness_overrides::HarnessOverride;
 pub use new_chat_defaults::NewChatDefaults;
 use sage_core::error::{AppError, AppResult};
 pub use workbench_layout::WorkbenchLayout;
@@ -147,6 +149,7 @@ impl SettingsStore {
             artifact_preferences::migrate(&migration)?;
             harness_update_check::migrate(&migration)?;
             harness_model_listings::migrate(&migration)?;
+            harness_overrides::migrate(&migration)?;
             chat_read_marks::migrate(&migration)?;
             browser_download_folder::migrate(&migration)?;
             browser_site_permissions::migrate(&migration)?;

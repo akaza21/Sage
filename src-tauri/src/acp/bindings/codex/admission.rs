@@ -72,7 +72,9 @@ pub(crate) use registration::{
 };
 
 mod startup;
-pub(crate) use startup::{admit_discovered_codex, startup_codex_binding_registration};
+pub(crate) use startup::{
+    admit_discovered_codex_with_config_dir, startup_codex_binding_registration,
+};
 
 #[cfg(test)]
 mod test_registration;

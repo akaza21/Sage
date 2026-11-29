@@ -253,14 +253,14 @@
   display: none;
 }
 
-/* Settings › Harnesses: a bordered card per harness, grouped by status. */
-.harness-group {
+/* Settings › Harnesses: provider cards, inline metadata, grouped by status. */
+.harness-group,
+.harness-card__meta {
   display: grid;
   gap: var(--space-2);
 }
 
-.harness-group > p,
-.harness-card summary {
+.harness-group > p {
   margin: var(--space-2) 0 0;
   color: var(--text-muted);
   font-size: var(--font-size-xs);
@@ -280,7 +280,7 @@
   flex: 1;
 }
 
-.harness-card__title {
+.harness-card__flex {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -309,9 +309,18 @@
   color: var(--warning);
 }
 
-.harness-card details {
-  padding-bottom: var(--space-2);
-  border-top: 1px solid var(--border);
+.harness-card__chevron {
+  transition: transform var(--motion-duration-chevron) ease;
+}
+
+.harness-card__chevron[data-open] {
+  transform: rotate(90deg);
+}
+
+.harness-card__meta {
+  align-items: stretch;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
 }
 
 .harness-card[data-status="unavailable"],

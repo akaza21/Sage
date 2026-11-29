@@ -90,6 +90,7 @@ pub(crate) struct BindingRegistry {
     opencode: BindingRecord,
     pi_native: BindingRecord,
     custom: Vec<BindingRecord>,
+    config_dirs: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
     #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
     pi: Option<BindingRecord>,
     #[cfg(test)]
@@ -157,11 +158,27 @@ impl BindingRegistry {
                 .filter_map(CustomAcpRegistration::startup)
                 .map(|registration| standard_acp::custom_record(Arc::new(registration)))
                 .collect(),
+            config_dirs: std::sync::RwLock::new(std::collections::BTreeMap::new()),
             #[cfg(test)]
             test_binding: None,
             #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
             pi: None,
         }
+    }
+
+    pub(crate) fn set_config_dirs(&self, dirs: std::collections::BTreeMap<String, String>) {
+        *self
+            .config_dirs
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = dirs;
+    }
+
+    pub(crate) fn config_dir(&self, harness_id: &str) -> Option<String> {
+        self.config_dirs
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(harness_id)
+            .cloned()
     }
 
     #[cfg(test)]

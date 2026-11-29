@@ -207,6 +207,7 @@ impl AppState {
         ));
         crate::chat_archive_commands::forget_read_marks_of_deleted_chats(&database, &settings);
         let harnesses = HarnessCatalog::with_registry(registry);
+        crate::settings_commands::harness_overrides::apply_saved_to_catalog(&settings, &harnesses);
         if fixture_isolation {
             harnesses.apply_presence(Vec::new());
         }

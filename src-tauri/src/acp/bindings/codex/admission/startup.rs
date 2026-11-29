@@ -13,11 +13,18 @@ pub(crate) fn startup_codex_binding_registration() -> CodexBindingRegistration {
     }
 }
 
-pub(crate) fn admit_discovered_codex(
+pub(crate) fn admit_discovered_codex_with_config_dir(
     registration: &CodexBindingRegistration,
     candidate: Option<crate::harness_discovery::InstalledHarness>,
+    config_dir: Option<&str>,
 ) -> bool {
-    admit_discovered_codex_with_inputs(registration, candidate, Arc::new(SystemLaunchInputs))
+    admit_discovered_codex_with_inputs(
+        registration,
+        candidate,
+        Arc::new(SystemLaunchInputs::with_codex_home(
+            config_dir.map(str::to_owned),
+        )),
+    )
 }
 
 fn admit_discovered_codex_with_inputs(

@@ -31,7 +31,7 @@ pub(crate) fn harness_set_update_check(
         state.harnesses.forget_published_releases();
         let _ = app.emit(
             "harness-discovery-changed-v1",
-            state.harnesses.definitions(),
+            state.harnesses.onboarding_definitions(),
         );
     }
     Ok(enabled)

@@ -23,11 +23,19 @@ const DIGEST_CACHE_ENTRIES_MAX: usize = 32;
 pub(super) fn npm_global_roots() -> Vec<PathBuf> {
     #[cfg(windows)]
     {
-        super::candidates::known_install_roots_from_app_data(std::env::var_os("APPDATA").as_deref())
+        super::candidates::known_install_roots(super::InstallLayout::NpmGlobal)
     }
     #[cfg(not(windows))]
     {
-        Vec::new()
+        let mut roots = Vec::new();
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = PathBuf::from(home);
+            roots.push(home.join(".npm-global").join("lib"));
+            roots.push(home.join(".local").join("lib"));
+        }
+        roots.push(PathBuf::from("/opt/homebrew/lib"));
+        roots.push(PathBuf::from("/usr/local/lib"));
+        roots
     }
 }
 

@@ -96,11 +96,12 @@ it("states each harness's install state once and puts the sign-in command before
     await screen.findByText("Sign-in status is not exposed by this harness."),
   ).toBeVisible();
   expect(screen.getByText("v0.9.0")).toBeVisible();
-  fireEvent.click(screen.getByText("Details"));
+  fireEvent.click(screen.getAllByRole("button", { name: "Configure" })[0]);
   expect(
     await screen.findByText(
       (_, node) =>
-        node?.textContent === "Run pi in a terminal. Then run /login.",
+        node?.tagName === "P" &&
+        node.textContent === "Run pi in a terminal. Then run /login.",
     ),
   ).toBeVisible();
   expect(screen.getByText("Not installed")).toBeVisible();
@@ -129,6 +130,11 @@ it("shows a published update with the command that installs it", async () => {
   });
   render(<AgentSettingsSurface />);
   fireEvent.click(screen.getByRole("button", { name: "Harnesses" }));
+  expect(await screen.findByText("Update 0.75.0")).toBeVisible();
+  const piCard = screen
+    .getByRole("heading", { level: 3, name: "Pi" })
+    .closest("section") as HTMLElement;
+  fireEvent.click(piCard.querySelector("button[aria-expanded]") as HTMLElement);
   const line = await screen.findByText(/Update available/);
   expect(line).toHaveTextContent(
     "Update available: 0.74.2 → 0.75.0. Run npm install -g @earendil-works/pi-coding-agent@latest in a terminal, then choose Refresh discovery.",
