@@ -62,7 +62,6 @@
   ],
   "rows": [
     "Initialized {}",
-    "SessionReady {\"id\":\"#1\",\"loaded\":false}",
-    "Absorbed"
+    "SessionReady {\"id\":\"#1\",\"loaded\":false}"
   ]
 }

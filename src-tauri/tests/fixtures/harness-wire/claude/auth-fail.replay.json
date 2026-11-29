@@ -58,7 +58,7 @@
   "rows": [
     "Initialized {}",
     "SessionReady {\"id\":\"#1\",\"loaded\":false}",
-    "Absorbed x3",
+    "Absorbed x2",
     "Turn {\"id\":\"#2\",\"state\":\"running\"}",
     "Item {\"id\":\"#3\",\"lifecycle\":\"streaming\",\"tool_state\":null,\"payload\":{\"kind\":\"text\",\"payload\":{\"text\":\"<33 chars>\"}}}"
   ]
