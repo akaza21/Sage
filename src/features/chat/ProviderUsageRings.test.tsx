@@ -186,11 +186,15 @@ it("renders footer quota ring and active local host button on the left rail", as
   const hostButton = await screen.findByRole("button", {
     name: "SAGE-WORKSTATION · Running locally",
   });
-  const usageButton = await screen.findByRole("button", {
-    name: "Provider usage & sign-in · 64% used",
+  const claudeButton = await screen.findByRole("button", {
+    name: "Claude Code usage & sign-in",
+  });
+  const codexButton = await screen.findByRole("button", {
+    name: "Codex usage & sign-in · 64% used",
   });
   expect(hostButton).toBeEnabled();
-  expect(usageButton).toBeEnabled();
+  expect(claudeButton).toBeEnabled();
+  expect(codexButton).toBeEnabled();
 
   fireEvent.click(hostButton);
   await settleLazyModules();

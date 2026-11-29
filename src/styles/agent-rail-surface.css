@@ -388,43 +388,58 @@
 }
 
 .rail-usage-ring {
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   transform: rotate(-90deg);
 }
 
 .rail-usage-ring__track {
   fill: none;
   stroke: var(--color-text-muted);
-  opacity: 0.45;
-  stroke-width: 2.5;
+  opacity: 0.32;
+  stroke-width: 2.25;
 }
 
 .ur-ok .rail-usage-ring__track,
 .ur-warn .rail-usage-ring__track,
 .ur-bad .rail-usage-ring__track {
-  stroke: var(--color-hairline);
+  stroke: var(--color-hairline-strong);
   opacity: 1;
 }
 
 .rail-usage-ring__arc {
-  stroke-width: 2.5;
-  stroke-dasharray: 53.4;
+  stroke-width: 2.25;
+  stroke-dasharray: 66;
 }
 
-.rail-usage-dot {
+.rail-usage-brand {
   position: absolute;
-  right: 4px;
-  bottom: 4px;
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-circle);
-  background: var(--color-success);
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.rail-usage-brand svg {
+  width: 11px;
+  height: 11px;
+}
+
+.rail-usage-button--claude .rail-usage-brand {
+  color: var(--color-brand-claude);
+}
+
+.rail-usage-button--codex .rail-usage-brand {
+  color: var(--color-brand-codex);
+}
+
+.rail-popover:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .rail-popover.rail-usage-popover {
-  min-width: 280px;
-  padding: var(--space-2);
+  min-width: 344px;
+  padding: var(--space-3);
 }
 
 .rail-popover.rail-host-popover {
@@ -574,8 +589,8 @@
 .ur-card {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
   background: var(--color-fill-hover);
 }
@@ -591,7 +606,7 @@
 .ur-top {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -605,11 +620,26 @@
 }
 
 .ur-bdg {
-  padding: 0 var(--space-1);
+  flex: none;
+  padding: 1px 7px;
   border-radius: var(--radius-pill);
   color: var(--color-text-secondary);
   background: var(--color-hairline);
   font-size: var(--font-size-2xs);
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.ur-bdg[data-state="signedIn"] {
+  color: var(--color-success);
+  background: color-mix(in srgb, var(--color-success) 16%, transparent);
+}
+
+.ur-bdg[data-state="signedOut"],
+.ur-bdg[data-state="refused"] {
+  color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 16%, transparent);
 }
 
 .ur-sub {

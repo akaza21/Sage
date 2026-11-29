@@ -10,7 +10,10 @@ import {
   harnessSignInStatus,
   subscribeHarnessSignIn,
 } from "../harness/harnessSignIn";
-import { refreshHarnessDiscovery } from "../harness/refreshHarnessDiscovery";
+import {
+  hydrateHarnessOnboardingDetails,
+  refreshHarnessDiscovery,
+} from "../harness/refreshHarnessDiscovery";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
 import { RefreshCw } from "../../ui/leanIcons";
 import { HarnessCard } from "./HarnessCard";
@@ -47,6 +50,8 @@ export function AgentHarnessSettings({
 
   useEffect(() => {
     let active = true;
+    if (isTauriRuntime())
+      void hydrateHarnessOnboardingDetails().catch(() => {});
     void getHarnessOverrides()
       .then((list) => {
         if (active) setOverrides(list);
@@ -55,7 +60,7 @@ export function AgentHarnessSettings({
     return () => {
       active = false;
     };
-  }, [harnesses]);
+  }, []);
 
   // A new inventory (Refresh discovery) or window focus rechecks a signed-out
   // probe at once, so a terminal sign-in shows without waiting for the TTL.

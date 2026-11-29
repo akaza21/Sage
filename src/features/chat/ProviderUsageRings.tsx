@@ -159,7 +159,11 @@ export function ProviderUsageRings({ onClose }: { onClose?: () => void }) {
               <div className="ur-meta">
                 <div className="ur-top">
                   <span className="ur-ttl">{h?.name ?? NAMES[idx]}</span>
-                  {badge ? <span className="ur-bdg">{badge}</span> : null}
+                  {badge ? (
+                    <span className="ur-bdg" data-state={signIn}>
+                      {badge}
+                    </span>
+                  ) : null}
                 </div>
                 <span className="ur-sub">{subtitle}</span>
               </div>

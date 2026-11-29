@@ -1,27 +1,39 @@
 import { useEffect } from "react";
 import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
 
-const maxQuota = (q: unknown): number | null => {
+export interface RailProviderQuotas {
+  claude: number | null;
+  codex: number | null;
+}
+
+const providerPct = (q: unknown, prefix: string): number | null => {
   if (!Array.isArray(q)) return null;
   let m = -1;
   for (const r of q) {
-    if (!/^c(?:laude-code|odex)/.test(r?.harnessId ?? "")) continue;
+    const id = typeof r?.harnessId === "string" ? r.harnessId : "";
+    if (id !== prefix && !id.startsWith(`${prefix}-`)) continue;
     if (r.limitReached) return 100;
     for (const w of r.windows ?? []) m = Math.max(m, w?.usedPercent ?? -1);
   }
   return m < 0 ? null : Math.min(100, Math.round(m));
 };
 
+const readProviderQuotas = (q: unknown): RailProviderQuotas => ({
+  claude: providerPct(q, "claude-code"),
+  codex: providerPct(q, "codex"),
+});
+
 /** Headless rail footer subscriber for local host name and Claude Code / Codex quota %. */
 export function AgentRailTelemetry({
   onHost,
-  onQuota,
+  onQuotas,
 }: {
   onHost: (name: string) => void;
-  onQuota: (pct: number | null) => void;
+  onQuotas: (quotas: RailProviderQuotas) => void;
 }) {
   useEffect(() => {
-    const onUsage = (e: Event) => onQuota(maxQuota((e as CustomEvent).detail));
+    const onUsage = (e: Event) =>
+      onQuotas(readProviderQuotas((e as CustomEvent).detail));
     addEventListener("sage:usage", onUsage);
     let alive = true;
     if (isTauriRuntime()) {
@@ -31,7 +43,7 @@ export function AgentRailTelemetry({
         noop,
       );
       void invokeNative<{ quotas?: unknown }>("get_acp_provider_usage").then(
-        (r) => alive && onQuota(maxQuota(r?.quotas)),
+        (r) => alive && onQuotas(readProviderQuotas(r?.quotas)),
         noop,
       );
     }
@@ -39,6 +51,6 @@ export function AgentRailTelemetry({
       alive = false;
       removeEventListener("sage:usage", onUsage);
     };
-  }, [onHost, onQuota]);
+  }, [onHost, onQuotas]);
   return null;
 }

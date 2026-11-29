@@ -13,3 +13,15 @@ export async function refreshHarnessDiscovery(): Promise<void> {
   if (current.harnesses === initialInventory)
     await current.applyHarnessDiscovery(inventory);
 }
+
+/**
+ * Hydrates onboarding-only metadata (resolved binary path, install command,
+ * config dir env var) from the native catalog without re-probing disk.
+ */
+export async function hydrateHarnessOnboardingDetails(): Promise<void> {
+  const initialInventory = useWorkbenchStore.getState().harnesses;
+  const inventory = await getWorkbenchPorts().agent.listHarnesses();
+  const current = useWorkbenchStore.getState();
+  if (current.harnesses === initialInventory)
+    await current.applyHarnessDiscovery(inventory);
+}
