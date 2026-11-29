@@ -79,7 +79,7 @@ export const DESKTOP_NATIVE_CODE_SPLITTING_GROUPS: NonNullable<
   {
     name: "agent-workbench",
     priority: 1,
-    test: /src[\\/](?:workbench[\\/]AgentWorkbenchBody\.tsx$|features[\\/]chat[\\/]acp[\\/](?!(?:ChatMarkdown|ExtensionMessage|MermaidFigure|mermaid|AcpChatProjection|AcpAnnouncementRegions|InlineSavedDiff|PermissionPrompt|UserInputPrompt|UserInputField|SessionNoticeStrip|approvalCard|TurnFileActivity|streamTail|turnWorkspace|TurnEditSummary|BackgroundTerminal|BrowserOperation|chatEditSummary|useGoalMutation|goalMutability|SessionSurfacePanel|useSessionControl|ComposerChrome|sessionChrome))[^\\/]+\.(?:tsx|ts)$)/,
+    test: /src[\\/](?:workbench[\\/]AgentWorkbenchBody\.tsx$|features[\\/]chat[\\/]acp[\\/](?!(?:ChatMarkdown|ExtensionMessage|MermaidFigure|mermaid|AcpChatProjection|AcpAnnouncementRegions|InlineSavedDiff|PermissionPrompt|UserInputPrompt|UserInputField|SessionNoticeStrip|approvalCard|TurnFileActivity|streamTail|turnWorkspace|TurnEditSummary|BackgroundTerminal|BrowserOperation|chatEditSummary|useGoalMutation|goalMutability|SessionSurfacePanel|useSessionControl|ComposerChrome|sessionChrome|ArtifactCard))[^\\/]+\.(?:tsx|ts)$)/,
   },
   {
     name: "chat-setup",

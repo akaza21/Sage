@@ -14,6 +14,7 @@ impl McpAdmission {
         Self {
             servers: Vec::new(),
             browser_unavailable_notice: Some(notice),
+            artifact_capability: None,
         }
     }
 

@@ -31,3 +31,34 @@ if (typeof Range !== "undefined") {
     },
   });
 }
+
+// jsdom does not implement SVG layout geometry required by Mermaid diagram layout.
+if (typeof SVGElement !== "undefined") {
+  const proto = SVGElement.prototype as SVGElement & {
+    getBBox?: () => DOMRect;
+    getComputedTextLength?: () => number;
+    getNumberOfChars?: () => number;
+    getSubStringLength?: (charnum: number, nchars: number) => number;
+  };
+  if (typeof proto.getBBox !== "function") {
+    proto.getBBox = function () {
+      const len = (this.textContent ?? "").trim().length;
+      return new DOMRect(0, 0, Math.max(24, len * 8), 20);
+    };
+  }
+  if (typeof proto.getComputedTextLength !== "function") {
+    proto.getComputedTextLength = function () {
+      return Math.max(8, (this.textContent ?? "").length * 8);
+    };
+  }
+  if (typeof proto.getNumberOfChars !== "function") {
+    proto.getNumberOfChars = function () {
+      return (this.textContent ?? "").length;
+    };
+  }
+  if (typeof proto.getSubStringLength !== "function") {
+    proto.getSubStringLength = function (_charnum: number, nchars: number) {
+      return Math.max(0, nchars * 8);
+    };
+  }
+}

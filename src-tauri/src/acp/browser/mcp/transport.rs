@@ -59,7 +59,7 @@ pub fn serve_authenticated<P: BrowserCapability>(
         if !session_live() {
             return Err(BrowserMcpError::Unavailable);
         }
-        let frame = match pipe.read(BROWSER_LIMITS.request_bytes) {
+        let frame = match pipe.read(server.max_request_bytes()) {
             Ok(Some(frame)) => frame,
             Ok(None) => continue,
             Err(BrowserMcpError::Unavailable) if session_live() => return Ok(()),
@@ -101,7 +101,11 @@ pub fn relay_stdio<R: BufRead, W: Write>(
         return Err(BrowserMcpError::Unauthorized);
     }
     let mut frame = Vec::new();
-    while read_bounded_line(reader, &mut frame)? {
+    while read_bounded_line(
+        reader,
+        &mut frame,
+        crate::acp::artifacts::ARTIFACT_MCP_FRAME_BYTES,
+    )? {
         pipe.write(&frame)?;
         let reply = read_required(pipe, BROWSER_LIMITS.result_bytes)?;
         if reply != NO_REPLY {

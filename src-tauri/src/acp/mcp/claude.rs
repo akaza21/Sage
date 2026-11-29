@@ -1,0 +1,89 @@
+use serde_json::{Value, json};
+
+use crate::acp::artifacts::ARTIFACT_TOOL_NAMES;
+
+use super::{McpAdmission, McpDescriptorError, McpServerDescriptor};
+
+impl McpAdmission {
+    pub(crate) fn stdio_environment(&self) -> Result<Vec<(String, String)>, McpDescriptorError> {
+        let mut result = Vec::new();
+        for server in &self.servers {
+            let env = match server {
+                McpServerDescriptor::Stdio { env, .. } => env,
+                McpServerDescriptor::BrowserStdio(browser) => &browser.env,
+            };
+            for item in env {
+                if result
+                    .iter()
+                    .any(|(name, _): &(String, String)| name.eq_ignore_ascii_case(&item.name))
+                {
+                    return Err(McpDescriptorError::Invalid);
+                }
+                result.push((item.name.clone(), item.value.clone()));
+            }
+        }
+        Ok(result)
+    }
+
+    /// JSON config for Claude Code `--mcp-config`, referencing environment variables by `${NAME}`
+    /// placeholders so secrets remain in the child environment rather than CLI argv.
+    pub(crate) fn claude_config(&self) -> Result<Option<String>, McpDescriptorError> {
+        if self.servers.is_empty() {
+            return Ok(None);
+        }
+        let mut servers = serde_json::Map::new();
+        for server in &self.servers {
+            let (name, command, args, env, browser) = match server {
+                McpServerDescriptor::Stdio {
+                    name,
+                    command,
+                    args,
+                    env,
+                } => (name.as_str(), command, args, env, false),
+                McpServerDescriptor::BrowserStdio(browser) => (
+                    "sage-browser",
+                    &browser.command,
+                    &browser.args,
+                    &browser.env,
+                    true,
+                ),
+            };
+            if name == "sage-browser" && !browser {
+                return Err(McpDescriptorError::Invalid);
+            }
+            if servers.contains_key(name) {
+                return Err(McpDescriptorError::Invalid);
+            }
+            let env_map: serde_json::Map<String, Value> = env
+                .iter()
+                .map(|item| (item.name.clone(), json!(format!("${{{}}}", item.name))))
+                .collect();
+            servers.insert(
+                name.to_owned(),
+                json!({
+                    "type": "stdio",
+                    "command": command,
+                    "args": args,
+                    "env": env_map,
+                }),
+            );
+        }
+        serde_json::to_string(&json!({ "mcpServers": servers }))
+            .map(Some)
+            .map_err(|_| McpDescriptorError::Invalid)
+    }
+
+    pub(crate) fn claude_artifact_allowed_tools(&self) -> Option<String> {
+        let has_browser_stdio = self
+            .servers
+            .iter()
+            .any(|server| matches!(server, McpServerDescriptor::BrowserStdio(..)));
+        has_browser_stdio.then(|| {
+            ARTIFACT_TOOL_NAMES
+                .iter()
+                .map(|tool| format!("mcp__sage-browser__{tool}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+    }
+}

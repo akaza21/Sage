@@ -145,6 +145,7 @@ impl AdmittedPiBinding {
         &self,
         epoch: u64,
         root: crate::project_registry::ProjectRootAuthority,
+        artifact_tools: bool,
     ) -> Result<LaunchSpec, AdapterRuntimeError> {
         self.revalidate()
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
@@ -181,8 +182,14 @@ impl AdmittedPiBinding {
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
             fixed_args: BoundedOsArgs::new(fixed_args)
                 .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
-            environment: BoundedEnvironment::new(launch_environment())
-                .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
+            environment: BoundedEnvironment::new({
+                let mut env = launch_environment();
+                if artifact_tools {
+                    env.push((OsString::from("SAGE_ARTIFACT_TOOLS"), OsString::from("1")));
+                }
+                env
+            })
+            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
             project_root: root,
             required_guarantee: if cfg!(windows) {
                 RequiredContainment::EnforcedTree

@@ -9,6 +9,7 @@ import type { HarnessNoticePresentation } from "../chat/harnessNoticePresentatio
 
 // Native-only and below the fold, so it stays out of the Settings chunk.
 const loadNotificationSettings = () => import("./AgentNotificationSettings");
+const loadArtifactSettings = () => import("./AgentArtifactSettings");
 
 export function AgentChatSettings({
   presentation,
@@ -16,6 +17,7 @@ export function AgentChatSettings({
   presentation: HarnessNoticePresentation;
 }) {
   const notificationsHeading = useId();
+  const artifactsHeading = useId();
   const harnesses = useWorkbenchStore((state) => state.harnesses);
   const harnessId = useWorkbenchStore((state) => state.selectedHarnessId);
   const models = useWorkbenchStore((state) => state.models);
@@ -120,6 +122,17 @@ export function AgentChatSettings({
           label="Notification settings"
           load={loadNotificationSettings}
           render={(NotificationSettings) => <NotificationSettings />}
+        />
+      </section>
+      <section
+        className="settings-surface__group"
+        aria-labelledby={artifactsHeading}
+      >
+        <h3 id={artifactsHeading}>Artifacts</h3>
+        <LazyModuleBoundary
+          label="Artifact settings"
+          load={loadArtifactSettings}
+          render={(ArtifactSettings) => <ArtifactSettings />}
         />
       </section>
     </>

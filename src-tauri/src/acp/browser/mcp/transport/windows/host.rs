@@ -94,7 +94,7 @@ fn serve_connected<P: BrowserCapability>(
             std::thread::sleep(Duration::from_millis(25));
             continue;
         };
-        let frame = match pipe.read(BROWSER_LIMITS.request_bytes) {
+        let frame = match pipe.read(server.max_request_bytes()) {
             Ok(Some(frame)) => frame,
             Ok(None) => continue,
             Err(BrowserMcpError::Unavailable) => {

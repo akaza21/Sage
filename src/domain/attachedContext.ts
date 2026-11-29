@@ -13,6 +13,17 @@ import {
   type BrowserPageContext,
 } from "./browserContext";
 
+import {
+  isArtifactAnnotation,
+  parseArtifactAnnotationContext,
+  type ArtifactAnnotationContext,
+} from "./artifactAnnotationContext";
+
+export {
+  isArtifactAnnotation,
+  parseArtifactAnnotationContext,
+  type ArtifactAnnotationContext,
+} from "./artifactAnnotationContext";
 export {
   MAX_BROWSER_PAGE_TEXT_BYTES,
   parseBrowserElementContext,
@@ -72,6 +83,7 @@ export interface ImageAttachedContext {
 
 export type AttachedContext =
   | DiffLineCommentContext
+  | ArtifactAnnotationContext
   | BrowserPageContext
   | BrowserElementContext
   | ImageAttachedContext
@@ -134,6 +146,7 @@ export const isBrowserElement = (
 export function parseAttachedContext(value: unknown): AttachedContext | null {
   return (
     parseTranscriptQuoteContext(value) ??
+    parseArtifactAnnotationContext(value) ??
     parseBrowserPageContext(value) ??
     parseBrowserElementContext(value) ??
     parseDiffLineCommentContext(value) ??
@@ -234,6 +247,8 @@ export function queuedAttachmentCue(context: AttachedContext): {
 } {
   if (context.kind === "transcriptQuote")
     return { kind: "file", label: "Annotation" };
+  if (isArtifactAnnotation(context))
+    return { kind: "file", label: context.title.slice(0, 64) };
   if (context.kind === "browserElement")
     return { kind: "page", label: `Element ${context.ordinal}` };
   if (context.kind === "browserPage") {
@@ -298,6 +313,8 @@ export function diffLineCommentContext(
 export function attachedContextKey(context: AttachedContext): string {
   if (context.kind === "transcriptQuote")
     return `quote:${context.sourceItemId}:${context.startOffset}-${context.endOffset}`;
+  if (isArtifactAnnotation(context))
+    return `artifact:${context.artifactId}:${context.annotationId}`;
   if (context.kind === "browserPage") {
     return JSON.stringify([
       context.kind,

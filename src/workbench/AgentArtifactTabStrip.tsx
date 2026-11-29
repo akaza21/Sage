@@ -1,12 +1,7 @@
-import {
-  Bot,
-  Eye,
-  GitCompareArrows,
-  Globe2,
-  TerminalSquare,
-  X,
-} from "../ui/leanIcons";
-import { Pin, Workflow } from "../ui/leanIconNodesLazy";
+import { Eye, GitCompareArrows, Globe2, X } from "../ui/leanIcons";
+import { Pin } from "../ui/leanIconNodesLazy";
+import { useChatArtifacts } from "./chatArtifactsStore";
+import { AgentPaneViewTabs } from "./AgentPaneViewTabs";
 
 import {
   useSubagentPaneStore,
@@ -31,18 +26,8 @@ import { BrowserFavicon } from "../features/browser/browserFavicon";
 import { artifactChipStatsForTab } from "./artifactChipStats";
 import { artifactTabParts } from "./agentArtifactTabPresentation";
 import { useAgentChangesState } from "./agentChangesState";
-import {
-  closeAgentPaneView,
-  selectAgentPaneView,
-  type AgentPaneView,
-} from "./agentPaneViews";
+import { selectAgentPaneView, type AgentPaneView } from "./agentPaneViews";
 import "./AgentArtifactPaneTabs.css";
-
-const VIEW_ICON = {
-  diagram: Workflow,
-  subagentTranscript: Bot,
-  backgroundTask: TerminalSquare,
-} as const;
 
 type AgentArtifactTabStripProps = {
   artifacts: readonly WorkbenchTab[];
@@ -87,6 +72,9 @@ export function AgentArtifactTabStrip({
 }: AgentArtifactTabStripProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const onTabKeyDown = useResourceTabStrip(scrollRef);
+  const chatArtifacts = useChatArtifacts(
+    focusedOwner?.chatId ?? views[0]?.chatId,
+  );
   const pendingTargets = agentArtifactPendingTargets(record);
   const latestPendingTarget = pendingTargets.at(-1) ?? null;
   const following = record?.mode !== "pinned";
@@ -304,40 +292,12 @@ export function AgentArtifactTabStrip({
               </div>
             );
           })}
-          {views.map((view) => {
-            const Icon = VIEW_ICON[view.kind];
-            const selected = view.id === selectedViewId;
-            return (
-              <div
-                className={tabClass(selected)}
-                key={view.id}
-                role="presentation"
-                data-resource-kind={view.kind}
-              >
-                <button
-                  className="tab__activate"
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  title={view.title}
-                  onClick={() => selectAgentPaneView(view.id)}
-                >
-                  <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
-                  <span className="tab__path">
-                    <span className="tab__basename">{view.title}</span>
-                  </span>
-                </button>
-                <button
-                  className="tab__close"
-                  type="button"
-                  aria-label={`Close ${view.title}`}
-                  onClick={() => closeAgentPaneView(view.id)}
-                >
-                  <X size={14} aria-hidden="true" />
-                </button>
-              </div>
-            );
-          })}
+          <AgentPaneViewTabs
+            views={views}
+            selectedViewId={selectedViewId}
+            chatArtifacts={chatArtifacts}
+            tabClass={tabClass}
+          />
         </div>
       </nav>
       {focusedOwner && record && availableTargets.length > 1 ? (

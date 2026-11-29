@@ -11,13 +11,9 @@ import {
 } from "../app/agentArtifactFollowStore";
 import { closeSubagentTab, openSubagentTab } from "../app/openSubagentTab";
 import { useWorkbenchStore } from "../app/store";
-import { orderedTabs } from "../app/tabState";
 import { RetainedActivity } from "../ui/RetainedActivity";
 import { useRetainedElement } from "../ui/useRetainedElement";
-import {
-  agentArtifactAdmitted,
-  agentArtifactVisible,
-} from "./agentArtifactAdmission";
+import { agentArtifactAdmitted } from "./agentArtifactAdmission";
 import { AgentArtifactCollapsedPane } from "./AgentArtifactCollapsedPane";
 import { AgentArtifactFocusGuard } from "./AgentArtifactFocusGuard";
 import {
@@ -28,7 +24,6 @@ import { showAgentPaneLauncher, useAgentPaneViewsFor } from "./agentPaneViews";
 import { lazyParts } from "../features/chat/lazyParts";
 import { activeArtifactForTarget } from "./agentArtifactTabPresentation";
 import { agentPreviewControllerOwner } from "./agentPreviewControllerOwner";
-import { artifactChipStatsForTab } from "./artifactChipStats";
 import { loadSubagentSurface } from "./loadSubagentSurface";
 import {
   renderFileOrDiffCanvas,
@@ -41,7 +36,10 @@ import {
   useSelectOpenedBrowserTab,
 } from "./useAgentArtifactFollowLifecycle";
 import { useAgentArtifactPaneFocus } from "./useAgentArtifactPaneFocus";
-import { useFocusedArtifactPage } from "./useFocusedArtifactPage";
+import {
+  useFocusedArtifactPage,
+  visibleAgentArtifacts,
+} from "./useFocusedArtifactPage";
 import { useAgentChangesPane, useChangesOnExpand } from "./useAgentChangesPane";
 import { useSubagentPaneExpansion } from "./useSubagentPaneExpansion";
 
@@ -127,6 +125,7 @@ export function AgentArtifactPane({
     nativeTransitionEpoch,
     projectTransitioning,
     focusedChatId,
+    chatArtifacts,
     focusedPage,
     focusedScope,
     focusedPageValid,
@@ -161,18 +160,7 @@ export function AgentArtifactPane({
     onExpandedChange,
   });
   const artifacts = useMemo(
-    () =>
-      orderedTabs(tabs).filter((tab) =>
-        agentArtifactVisible({
-          tabId: tab.id,
-          kind: tab.kind,
-          admissions,
-          focusedOwner,
-          hasFocusedChatStats:
-            artifactChipStatsForTab(tab, focusedOwner ? focusedPage : null) !=
-            null,
-        }),
-      ),
+    () => visibleAgentArtifacts(tabs, admissions, focusedOwner, focusedPage),
     [admissions, focusedOwner, focusedPage, tabs],
   );
   const { browseOwner, browseSession } = useFocusedBrowse(focusedOwner);
@@ -265,7 +253,8 @@ export function AgentArtifactPane({
     artifacts.length > 0 ||
     previewOpen ||
     openSubagentTabs.length > 0 ||
-    paneViews.views.length > 0;
+    paneViews.views.length > 0 ||
+    chatArtifacts.length > 0;
   useChangesOnExpand(expanded, !hasResources, changes.owner, projectGeneration);
   useExpandOnNewArtifact({
     artifacts,
@@ -381,6 +370,9 @@ export function AgentArtifactPane({
               <OverviewPart
                 part="AgentPaneViewCanvas"
                 view={paneViews.selected}
+                maximized={maximized}
+                onToggleFullView={() => setMaximized(!maximized)}
+                onRestorePane={() => setMaximized(false)}
               />
             ) : null}
             {paneViews.launcher ||

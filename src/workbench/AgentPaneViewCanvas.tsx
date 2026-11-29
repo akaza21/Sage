@@ -1,6 +1,13 @@
 import { lazy, Suspense } from "react";
+import { useWorkbenchStore } from "../app/store";
 import { MermaidFigureBoundary } from "../features/chat/acp/MermaidFigureBoundary";
 import type { AgentPaneView } from "./agentPaneViews";
+
+const ArtifactSurface = lazy(() =>
+  import("../features/artifacts/ArtifactSurface").then((module) => ({
+    default: module.ArtifactSurface,
+  })),
+);
 
 const BackgroundTaskOutput = lazy(() =>
   import("./BackgroundTaskOutput").then((module) => ({
@@ -15,16 +22,38 @@ const SubagentPaneView = lazy(() =>
 );
 
 /**
- * A diagram opens at full pane width; a subagent's transcript and a
- * background task's output read from what the harness reported.
+ * A diagram opens at full pane width; an artifact, a subagent's transcript,
+ * and a background task's output load lazily into the right pane.
  */
-export function AgentPaneViewCanvas({ view }: { view: AgentPaneView }) {
+export function AgentPaneViewCanvas({
+  view,
+  maximized = false,
+  onToggleFullView,
+  onRestorePane,
+}: {
+  view: AgentPaneView;
+  maximized?: boolean;
+  onToggleFullView?: () => void;
+  onRestorePane?: () => void;
+}) {
+  const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
   return (
     <section
       className={`agent-pane-view agent-pane-view--${view.kind}`}
       aria-label={view.title}
     >
-      {view.kind === "diagram" && view.source !== undefined ? (
+      {view.kind === "artifact" && view.source && projectId ? (
+        <Suspense fallback={<p role="status">Loading artifact…</p>}>
+          <ArtifactSurface
+            projectId={projectId}
+            chatId={view.chatId}
+            artifactId={view.source}
+            maximized={maximized}
+            onToggleFullView={onToggleFullView}
+            onRestorePane={onRestorePane}
+          />
+        </Suspense>
+      ) : view.kind === "diagram" && view.source !== undefined ? (
         <MermaidFigureBoundary source={view.source} />
       ) : view.kind === "backgroundTask" && view.source ? (
         <Suspense fallback={<p role="status">Loading task output…</p>}>

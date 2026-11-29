@@ -144,11 +144,19 @@ export default function sageBridge(pi) {
     const digest = createHash("sha256").update(event.text).digest("hex");
     ctx.ui.setStatus("sage.pi.user.v1", JSON.stringify({ version: 1, digest }));
   });
+  const artifactTools = [
+    "sage_create_artifact",
+    "sage_update_artifact",
+    "sage_read_artifact",
+    "sage_list_artifacts",
+  ];
   pi.on("tool_call", async (event, ctx) => {
     const tool = pi.getAllTools().find((tool) => tool.name === event.toolName);
     if (
       (tool?.sourceInfo?.path === source &&
-        ["read", "write", "edit", "bash"].includes(event.toolName)) ||
+        ["read", "write", "edit", "bash", ...artifactTools].includes(
+          event.toolName,
+        )) ||
       (["read", "grep", "find", "ls"].includes(event.toolName) &&
         tool?.sourceInfo?.path === `builtin:${event.toolName}`)
     )
@@ -235,8 +243,97 @@ export default function sageBridge(pi) {
         return shell.execute(toolCallId, args, signal, update, ctx);
       },
     });
+    if (process.env.SAGE_ARTIFACT_TOOLS === "1") {
+      const invokeArtifact = async (tool, args, toolCallId, signal, ctx) => {
+        if (signal?.aborted) throw new Error("Cancelled");
+        const request = JSON.stringify({
+          version: 1,
+          toolCallId,
+          tool,
+          args,
+        });
+        if (Buffer.byteLength(request) > 600 * 1024)
+          throw new Error("Sage artifact request exceeds the byte limit");
+        const raw = await ctx.ui.input("sage.pi.artifact.v1", request, {
+          signal,
+          timeout: APPROVAL_TIMEOUT_MS,
+        });
+        if (!raw) throw new Error("Sage did not answer the artifact request");
+        const parsed = JSON.parse(raw);
+        if (!parsed.ok)
+          throw new Error(parsed.error || "Sage artifact operation failed");
+        return { content: [{ type: "text", text: parsed.text }], details: {} };
+      };
+      const specs = [
+        [
+          "sage_create_artifact",
+          "Create a local rich artifact in Sage (markdown, diagram, or html). ALWAYS call sage_create_artifact instead of printing ASCII/Unicode box diagrams or long walls of Markdown/plan text inline in chat replies.",
+          {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              title: { type: "string" },
+              kind: { type: "string", enum: ["markdown", "diagram", "html"] },
+              content: { type: "string" },
+              summary: { type: "string" },
+              actionable: { type: "boolean" },
+              open: { type: "boolean" },
+            },
+            required: ["title", "kind", "content", "summary"],
+            additionalProperties: false,
+          },
+        ],
+        [
+          "sage_update_artifact",
+          "Create a new immutable version (v+1) of an existing Sage artifact in this chat.",
+          {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              content: { type: "string" },
+              summary: { type: "string" },
+              title: { type: "string" },
+              resolvedAnnotationIds: {
+                type: "array",
+                items: { type: "string" },
+              },
+            },
+            required: ["id", "content"],
+            additionalProperties: false,
+          },
+        ],
+        [
+          "sage_read_artifact",
+          "Read an artifact content and all unresolved user highlight annotations.",
+          {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              version: { type: "integer" },
+            },
+            required: ["id"],
+            additionalProperties: false,
+          },
+        ],
+        [
+          "sage_list_artifacts",
+          "List all artifacts in the current chat with version numbers and unresolved annotation counts.",
+          { type: "object", properties: {}, additionalProperties: false },
+        ],
+      ];
+      for (const [name, description, parameters] of specs) {
+        register({
+          name,
+          label: name,
+          description,
+          parameters,
+          execute: (toolCallId, args, signal, _u, ctx) =>
+            invokeArtifact(name, args, toolCallId, signal, ctx),
+        });
+      }
+    }
     // Pi retains inactive built-in registry entries. Replacing one at runtime
-    // does not activate it, so include our (at most four) tools explicitly.
+    // does not activate it, so include our managed tools explicitly.
     pi.setActiveTools([...new Set([...pi.getActiveTools(), ...managed])]);
     ctx.ui.setStatus(
       "sage.pi.ready.v1",

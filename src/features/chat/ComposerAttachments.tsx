@@ -15,6 +15,8 @@ import ComposerAttachmentsLightbox from "./ComposerAttachmentsLightbox";
 export function attachmentLabel(context: AttachedContext): string {
   if (context.kind === "transcriptQuote")
     return `Annotation ${context.ordinal}`;
+  if (context.kind === "artifactAnnotation")
+    return `Review · ${context.title} (v${context.version})`;
   if (context.kind === "browserPage")
     return `Page · ${context.title || new URL(context.url).host}`;
   if (context.kind === "image") return `Image · ${context.label}`;
@@ -97,7 +99,8 @@ export function ComposerAttachments({
                   title={
                     context.kind === "browserPage"
                       ? context.url
-                      : context.kind === "transcriptQuote"
+                      : context.kind === "transcriptQuote" ||
+                          context.kind === "artifactAnnotation"
                         ? context.comment
                         : context.note
                   }

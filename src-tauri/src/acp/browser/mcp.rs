@@ -1,15 +1,22 @@
 use super::{
     BrowserCapability, BrowserFailure, BrowserRequest, BrowserResponse, BrowserScope, dispatch,
 };
+use crate::acp::artifacts::{
+    ARTIFACT_MCP_FRAME_BYTES, ArtifactCapability, artifact_mcp_tools, is_artifact_tool,
+};
 use sage_core::limits::BROWSER_LIMITS;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, Write};
+use std::sync::Arc;
 
+mod artifacts;
 mod auth;
 mod developer;
 mod schema;
+pub(super) use artifacts::read_bounded_line;
+use artifacts::{call_artifact, json_rpc_error, valid_tools_list_params};
 use schema::tools;
 
 pub struct BrowserMcpToken(String);
@@ -25,6 +32,7 @@ pub struct BrowserMcpServer<P: BrowserCapability> {
     accepted_connections: u8,
     operation_observer: Option<Box<dyn BrowserOperationObserver + Send>>,
     developer_tools: Option<Box<dyn Fn() -> bool + Send>>,
+    artifact_capability: Option<Arc<dyn ArtifactCapability>>,
 }
 
 pub trait BrowserOperationObserver {
@@ -112,6 +120,7 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
                 accepted_connections: 0,
                 operation_observer: None,
                 developer_tools: None,
+                artifact_capability: None,
             },
             token,
         )
@@ -126,11 +135,23 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         self.developer_tools = Some(enabled);
     }
 
+    pub fn set_artifact_capability(&mut self, capability: Arc<dyn ArtifactCapability>) {
+        self.artifact_capability = Some(capability);
+    }
+
+    pub(crate) fn max_request_bytes(&self) -> usize {
+        if self.artifact_capability.is_some() {
+            ARTIFACT_MCP_FRAME_BYTES
+        } else {
+            BROWSER_LIMITS.request_bytes
+        }
+    }
+
     pub fn handle(&mut self, frame: &[u8]) -> Result<Vec<u8>, BrowserMcpError> {
         if !self.connected {
             return Err(BrowserMcpError::Unauthorized);
         }
-        if frame.len() > BROWSER_LIMITS.request_bytes {
+        if frame.len() > self.max_request_bytes() {
             return Err(BrowserMcpError::Capacity);
         }
         let value: Value =
@@ -167,9 +188,13 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
                     .developer_tools
                     .as_ref()
                     .is_some_and(|enabled| enabled());
-                json!({"tools":tools(developer)})
+                let mut listed = tools(developer);
+                if self.artifact_capability.is_some() {
+                    listed.extend(artifact_mcp_tools());
+                }
+                json!({"tools":listed})
             }
-            "tools/call" => match self.call(envelope.params) {
+            "tools/call" => match self.call(envelope.params, frame.len()) {
                 Ok(result) => result,
                 Err(BrowserMcpError::InvalidRequest) => {
                     return json_rpc_error(&envelope.id, -32602, "Invalid params");
@@ -210,7 +235,15 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         Ok(response)
     }
 
-    fn call(&mut self, params: Value) -> Result<Value, BrowserMcpError> {
+    fn call(&mut self, params: Value, frame_len: usize) -> Result<Value, BrowserMcpError> {
+        if let Some(name) = params.get("name").and_then(Value::as_str)
+            && is_artifact_tool(name)
+        {
+            return call_artifact(self.artifact_capability.as_deref(), params);
+        }
+        if frame_len > BROWSER_LIMITS.request_bytes {
+            return Err(BrowserMcpError::Capacity);
+        }
         let refusal = developer::preflight_request(
             &params,
             &self.session_id,
@@ -351,8 +384,9 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         if !self.connected {
             return Err(BrowserMcpError::Unauthorized);
         }
+        let limit = self.max_request_bytes();
         let mut frame = Vec::new();
-        while read_bounded_line(reader, &mut frame)? {
+        while read_bounded_line(reader, &mut frame, limit)? {
             let mut response = self.handle(&frame)?;
             if response.is_empty() {
                 frame.clear();
@@ -365,51 +399,6 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
             frame.clear();
         }
         Ok(())
-    }
-}
-
-fn valid_tools_list_params(params: &Value) -> bool {
-    let Some(object) = params.as_object() else {
-        return params.is_null();
-    };
-    object.iter().all(|(name, value)| match name.as_str() {
-        "cursor" => value.is_null(),
-        "_meta" => value.is_object(),
-        _ => false,
-    })
-}
-
-fn json_rpc_error(id: &Value, code: i32, message: &str) -> Result<Vec<u8>, BrowserMcpError> {
-    serde_json::to_vec(&json!({
-        "jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}
-    }))
-    .map_err(|_| BrowserMcpError::Unavailable)
-}
-
-fn read_bounded_line(
-    reader: &mut impl BufRead,
-    frame: &mut Vec<u8>,
-) -> Result<bool, BrowserMcpError> {
-    loop {
-        let buffer = reader
-            .fill_buf()
-            .map_err(|_| BrowserMcpError::Unavailable)?;
-        if buffer.is_empty() {
-            return Ok(!frame.is_empty());
-        }
-        let take = buffer
-            .iter()
-            .position(|byte| *byte == b'\n')
-            .map_or(buffer.len(), |index| index + 1);
-        if frame.len().saturating_add(take) > BROWSER_LIMITS.request_bytes {
-            return Err(BrowserMcpError::Capacity);
-        }
-        let done = buffer[take - 1] == b'\n';
-        frame.extend_from_slice(&buffer[..take]);
-        reader.consume(take);
-        if done {
-            return Ok(true);
-        }
     }
 }
 

@@ -687,3 +687,67 @@ fn stdio_ndjson_is_bounded_and_emits_one_response_per_request() {
         Err(BrowserMcpError::Capacity)
     );
 }
+
+#[test]
+fn artifact_capability_extends_tools_list_and_accepts_large_payload_while_bounding_browser_calls() {
+    use crate::acp::artifacts::{ArtifactCapability, ArtifactToolError};
+    struct FakeArtifacts;
+    impl ArtifactCapability for FakeArtifacts {
+        fn call(&self, tool_name: &str, arguments: Value) -> Result<Value, ArtifactToolError> {
+            Ok(json!({
+                "tool": tool_name,
+                "size": arguments["content"].as_str().map_or(0, str::len),
+            }))
+        }
+    }
+    let (mut server, token) = server();
+    server.set_artifact_capability(std::sync::Arc::new(FakeArtifacts));
+    server.connect(&token, "session-1", 1_001).unwrap();
+    let list: Value =
+        serde_json::from_slice(&server.handle(&rpc("tools/list", json!({}))).unwrap()).unwrap();
+    let names: Vec<_> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(names.contains(&"sage_create_artifact"));
+    assert!(names.contains(&"sage_list_artifacts"));
+
+    let big_content = "x".repeat(32_768);
+    let created: Value = serde_json::from_slice(
+        &server
+            .handle(&rpc(
+                "tools/call",
+                json!({
+                    "name": "sage_create_artifact",
+                    "arguments": {
+                        "title": "Large Markdown",
+                        "kind": "markdown",
+                        "content": big_content,
+                        "summary": "Large doc"
+                    }
+                }),
+            ))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(created["result"]["isError"], false);
+
+    let big_browser = rpc(
+        "tools/call",
+        json!({
+            "name": "navigate",
+            "arguments": {
+                "scope": {"sessionId": "session-1", "tabId": 7},
+                "url": format!("https://example.com/{}", "a".repeat(20_000))
+            }
+        }),
+    );
+    let refused: Value = serde_json::from_slice(&server.handle(&big_browser).unwrap()).unwrap();
+    assert_eq!(refused["result"]["isError"], true);
+    assert_eq!(
+        refused["result"]["content"][0]["text"],
+        "The browser operation exceeded a configured limit."
+    );
+}

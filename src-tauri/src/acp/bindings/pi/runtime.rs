@@ -106,9 +106,11 @@ pub(crate) struct PiRuntime {
     /// Unsettled forks and refused copies whose cleanup has not succeeded.
     forks: Vec<support::ForkCopy>,
     launch: Option<Box<dyn PiLaunch>>,
-    title_launch: Option<super::title_launch::TitleLaunch>,
-    title_request: Option<super::title_request::TitleRequest>,
-    title_result: Option<Option<String>>,
+    pub(super) title_launch: Option<super::title_launch::TitleLaunch>,
+    pub(super) title_request: Option<super::title_request::TitleRequest>,
+    pub(super) title_result: Option<Option<String>>,
+    pub(super) artifact_capability:
+        Option<std::sync::Arc<dyn crate::acp::artifacts::ArtifactCapability>>,
     #[cfg(test)]
     pub(super) remove_file_for_test: fn(&std::path::Path) -> std::io::Result<()>,
 }

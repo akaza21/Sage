@@ -3045,7 +3045,11 @@ describe("Agent pane launcher, diagram views and Ask pill", () => {
     expect(tab).toHaveAttribute("aria-selected", "true");
     const view = screen.getByRole("region", { name: "Flowchart" });
     expect(
-      await within(view).findByRole("img", { name: "Mermaid diagram" }),
+      await within(view).findByRole(
+        "img",
+        { name: "Mermaid diagram" },
+        { timeout: 4000 },
+      ),
     ).toBeVisible();
 
     fireEvent.click(screen.getByRole("tab", { name: /app\.ts/ }));

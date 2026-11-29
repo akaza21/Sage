@@ -187,3 +187,27 @@ fn standard_acp_session_wire_keeps_empty_array_and_lists_admitted_servers() {
     assert_eq!(wire["params"]["mcpServers"].as_array().unwrap().len(), 1);
     assert_eq!(wire["params"]["mcpServers"][0]["name"], "files");
 }
+
+#[test]
+fn claude_config_keeps_secrets_in_environment_placeholders_and_allows_artifact_tools() {
+    let admission = McpAdmission::browser_stdio(
+        r"C:\Sage\sage.exe".into(),
+        [
+            ("SAGE_BROWSER_MCP_PIPE".into(), "pipe-1".into()),
+            ("SAGE_BROWSER_MCP_HOST_PID".into(), "42".into()),
+            ("SAGE_BROWSER_MCP_SESSION".into(), "sess-1".into()),
+            ("SAGE_BROWSER_MCP_TOKEN".into(), "super-secret-token".into()),
+        ],
+    )
+    .unwrap();
+    let config_str = admission.claude_config().unwrap().unwrap();
+    assert!(!config_str.contains("super-secret-token"));
+    let config: serde_json::Value = serde_json::from_str(&config_str).unwrap();
+    assert_eq!(
+        config["mcpServers"]["sage-browser"]["env"]["SAGE_BROWSER_MCP_TOKEN"],
+        "${SAGE_BROWSER_MCP_TOKEN}"
+    );
+    let allowed = admission.claude_artifact_allowed_tools().unwrap();
+    assert!(allowed.contains("mcp__sage-browser__sage_create_artifact"));
+    assert!(allowed.contains("mcp__sage-browser__sage_read_artifact"));
+}

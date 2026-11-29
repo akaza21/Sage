@@ -14,6 +14,8 @@ import { AgentToolsContext } from "./AgentToolsProvider";
 import { useAgentChangesState } from "./agentChangesState";
 import { openAgentArtifact } from "../app/openAgentArtifact";
 import { useSubagentPaneStore } from "../app/subagentPaneStore";
+import { useAgentPaneViews } from "./agentPaneViews";
+import { useChatArtifactsStore } from "./chatArtifactsStore";
 import type { AcpChatPage, AcpItem } from "../domain/acp";
 
 vi.mock("../app/openAgentArtifact", () => ({ openAgentArtifact: vi.fn() }));
@@ -551,4 +553,77 @@ it("shows live Overview trigger badge, inline changed files + View all, active b
   expect(openBrowser).toHaveBeenCalledWith(
     "https://github.com/acme/sage/pull/42",
   );
+});
+
+it("lists chat artifacts in the Overview popover and opens them in the right pane", async () => {
+  const projection = seedSnapshotOwner();
+  const { page } = projection.getState();
+  if (!page) throw new Error("Missing page");
+  useAgentPaneViews.setState({
+    views: [],
+    selected: null,
+    tab: null,
+    opened: 0,
+  });
+  useChatArtifactsStore.setState({
+    artifactsByChat: {
+      [page.chatId]: [
+        {
+          id: "ovr-art-1",
+          projectId: page.projectId,
+          chatId: page.chatId,
+          turnId: "t-1",
+          title: "Architecture Spec",
+          kind: "markdown",
+          summary: "Spec",
+          actionable: false,
+          version: 2,
+          unresolvedAnnotationCount: 1,
+          resolvedAnnotationCount: 0,
+          createdAt: 100,
+          updatedAt: 200,
+          filePath: null,
+        },
+      ],
+    },
+    autoOpenArtifacts: true,
+    preferencesLoaded: true,
+  });
+
+  render(
+    <AgentTaskHeader
+      tab={{
+        id: page.chatId,
+        kind: "chat",
+        title: "Current Chat",
+        position: 0,
+        pinned: false,
+        dirty: false,
+      }}
+      chatCount={1}
+      snapshot={null}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+  const section = await screen.findByRole("region", { name: "Artifacts" });
+  const btn = within(section).getByRole("button", {
+    name: "Open artifact Architecture Spec",
+  });
+  expect(btn).toHaveTextContent("v2 · 1 open");
+  fireEvent.click(btn);
+  expect(useAgentPaneViews.getState().views).toEqual([
+    expect.objectContaining({
+      chatId: page.chatId,
+      kind: "artifact",
+      title: "Architecture Spec",
+      source: "ovr-art-1",
+    }),
+  ]);
+  useChatArtifactsStore.setState({ artifactsByChat: {} });
+  useAgentPaneViews.setState({
+    views: [],
+    selected: null,
+    tab: null,
+    opened: 0,
+  });
 });

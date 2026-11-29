@@ -127,12 +127,20 @@ impl super::AcpService {
             settings.browser_developer_mode().unwrap_or(false)
         }));
         server.set_operation_observer(Box::new(
-            super::browser_operation::ServiceBrowserOperationObserver::new(app, owner.clone()),
+            super::browser_operation::ServiceBrowserOperationObserver::new(
+                app.clone(),
+                owner.clone(),
+            ),
         ));
+        let artifact_capability: Arc<dyn crate::acp::artifacts::ArtifactCapability> = Arc::new(
+            crate::acp::artifacts::SessionArtifactCapability::new(app, owner),
+        );
+        server.set_artifact_capability(Arc::clone(&artifact_capability));
         let environment = host.child_environment(owner.session_id.as_str(), token);
-        let Ok(admission) = McpAdmission::browser_stdio(command, environment) else {
+        let Ok(mut admission) = McpAdmission::browser_stdio(command, environment) else {
             return (McpAdmission::default(), None);
         };
+        admission.set_artifact_capability(artifact_capability);
         let database = self.database.clone();
         let listener_owner = owner.clone();
         let revoked = Arc::new(AtomicBool::new(false));

@@ -36,6 +36,7 @@ pub struct Database {
     live_path_anchor: Arc<dyn PathAnchor>,
     image_artifact_root: Option<Arc<PathBuf>>,
     provider_usage: Arc<crate::provider_usage::ProviderUsageStore>,
+    artifacts: Arc<crate::artifacts::ArtifactStore>,
 }
 
 impl Database {
@@ -68,6 +69,9 @@ impl Database {
         });
         let provider_usage =
             Arc::new(crate::provider_usage::ProviderUsageStore::open_for_database_path(path)?);
+        let artifacts = Arc::new(crate::artifacts::ArtifactStore::open_for_database_path(
+            path,
+        )?);
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
             search_reader: if path == Path::new(":memory:") {
@@ -88,6 +92,7 @@ impl Database {
             live_path_anchor: Arc::new(live_path_anchor),
             image_artifact_root,
             provider_usage,
+            artifacts,
         })
     }
 
@@ -105,6 +110,10 @@ impl Database {
 
     pub fn provider_usage(&self) -> &crate::provider_usage::ProviderUsageStore {
         &self.provider_usage
+    }
+
+    pub fn artifacts(&self) -> &crate::artifacts::ArtifactStore {
+        &self.artifacts
     }
 
     pub fn image_artifact_root(&self) -> AppResult<&Path> {

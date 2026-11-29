@@ -1,3 +1,4 @@
+pub(crate) mod artifacts;
 pub(crate) mod background_output;
 pub(crate) mod background_terminals;
 #[cfg(all(windows, feature = "acp-fixture"))]

@@ -6,6 +6,11 @@ import {
 } from "../app/subagentPaneStore";
 import { sameAgentArtifactOwner } from "../domain/agentArtifact";
 import type { AcpItem, TurnProjection } from "../domain/acp";
+import type {
+  ArtifactKind,
+  ArtifactSummary,
+} from "../features/artifacts/types";
+import type { AgentPaneView } from "./agentPaneViews";
 
 type ArtifactTab = { resource?: { relativePath?: string }; title: string };
 
@@ -230,4 +235,20 @@ export function activeArtifactForTarget<T extends { id: string }>(
   return target?.kind === "tab"
     ? (artifacts.find((artifact) => artifact.id === target.tabId) ?? null)
     : null;
+}
+
+export function paneViewArtifactMeta(
+  view: AgentPaneView,
+  chatArtifacts: readonly ArtifactSummary[],
+): { artifactKind?: ArtifactKind; badge: string | null } {
+  const summary =
+    view.kind === "artifact" && view.source
+      ? chatArtifacts.find((item) => item.id === view.source)
+      : undefined;
+  if (!summary) return { badge: null };
+  const badge =
+    summary.unresolvedAnnotationCount > 0
+      ? `v${summary.version} · ${summary.unresolvedAnnotationCount}`
+      : `v${summary.version}`;
+  return { artifactKind: summary.kind, badge };
 }

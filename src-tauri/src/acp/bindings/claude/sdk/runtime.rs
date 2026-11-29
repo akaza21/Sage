@@ -36,6 +36,7 @@ use sage_acp_protocol::{
 pub(crate) struct ClaudeSdkRuntimeFactory {
     pub(crate) binding: Arc<AdmittedClaudeSdkBinding>,
     pub(crate) root: crate::project_registry::ProjectRootAuthority,
+    pub(crate) mcp: crate::acp::mcp::McpAdmission,
 }
 
 impl RuntimeFactory for ClaudeSdkRuntimeFactory {
@@ -70,6 +71,7 @@ impl RuntimeFactory for ClaudeSdkRuntimeFactory {
             launch: None,
             binding: self.binding,
             root: Some(self.root),
+            mcp: self.mcp,
             cwd: None,
             epoch: runtime_epoch,
             session_id,
@@ -102,6 +104,7 @@ struct ClaudeSdkRuntime {
     launch: Option<SessionLaunch>,
     binding: Arc<AdmittedClaudeSdkBinding>,
     root: Option<crate::project_registry::ProjectRootAuthority>,
+    mcp: crate::acp::mcp::McpAdmission,
     /// Where Claude Code runs: it may name the files it rewinds relative to it.
     cwd: Option<std::path::PathBuf>,
     epoch: RuntimeEpoch,
@@ -200,7 +203,8 @@ impl LaunchableRuntime for ClaudeSdkRuntime {
             return Err(AdapterRuntimeError::LaunchUnavailable);
         };
         self.cwd = Some(root.as_path().to_owned());
-        self.binding.launch_spec(self.epoch.get(), root, launch)
+        self.binding
+            .launch_spec(self.epoch.get(), root, launch, &self.mcp)
     }
 }
 

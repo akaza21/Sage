@@ -141,3 +141,46 @@ export function chronologicalTurnItems(
         (Number.isFinite(right.ordinal) ? right.ordinal : Infinity),
     );
 }
+
+export function turnPropsUnchanged(
+  left: {
+    turn: TurnProjection;
+    page: AcpChatPage;
+    rootLabels?: unknown;
+    workspaceChanges?: unknown;
+    workspaceIncomplete?: boolean;
+    latest?: boolean;
+    fileSummaryInDock?: boolean;
+    onOpenResource?: unknown;
+    onRetry?: unknown;
+  },
+  right: {
+    turn: TurnProjection;
+    page: AcpChatPage;
+    rootLabels?: unknown;
+    workspaceChanges?: unknown;
+    workspaceIncomplete?: boolean;
+    latest?: boolean;
+    fileSummaryInDock?: boolean;
+    onOpenResource?: unknown;
+    onRetry?: unknown;
+  },
+): boolean {
+  return (
+    left.turn === right.turn &&
+    currentSession(left.page)?.runtimeEpoch ===
+      currentSession(right.page)?.runtimeEpoch &&
+    left.page.projectId === right.page.projectId &&
+    left.page.chatId === right.page.chatId &&
+    left.page.currentSessionId === right.page.currentSessionId &&
+    left.rootLabels === right.rootLabels &&
+    left.workspaceChanges === right.workspaceChanges &&
+    left.workspaceIncomplete === right.workspaceIncomplete &&
+    left.latest === right.latest &&
+    turnBindingId(left.page, left.turn) ===
+      turnBindingId(right.page, right.turn) &&
+    left.fileSummaryInDock === right.fileSummaryInDock &&
+    left.onOpenResource === right.onOpenResource &&
+    left.onRetry === right.onRetry
+  );
+}

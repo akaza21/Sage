@@ -12,7 +12,31 @@ import {
   useSubagentPaneStore,
   validFocusedSubagentPage,
 } from "../app/subagentPaneStore";
+import { orderedTabs } from "../app/tabState";
+import type { AcpChatPage } from "../domain/acpProjection";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
+import type { WorkbenchTab } from "../domain/workbench";
+import { agentArtifactVisible } from "./agentArtifactAdmission";
+import { artifactChipStatsForTab } from "./artifactChipStats";
+import { useArtifactSync, useChatArtifacts } from "./chatArtifactsStore";
+
+export function visibleAgentArtifacts(
+  tabs: WorkbenchTab[],
+  admissions: Parameters<typeof agentArtifactVisible>[0]["admissions"],
+  focusedOwner: AgentArtifactOwner | null,
+  focusedPage: AcpChatPage | null,
+): WorkbenchTab[] {
+  return orderedTabs(tabs).filter((tab) =>
+    agentArtifactVisible({
+      tabId: tab.id,
+      kind: tab.kind,
+      admissions,
+      focusedOwner,
+      hasFocusedChatStats:
+        artifactChipStatsForTab(tab, focusedOwner ? focusedPage : null) != null,
+    }),
+  );
+}
 
 /** The focused Chat's page, owner and subagent tabs for the right pane. */
 export function useFocusedArtifactPage() {
@@ -31,6 +55,11 @@ export function useFocusedArtifactPage() {
     (state) => state.projectTransitioning,
   );
   const focusedChatId = usePinnedAgentChatOwner();
+  useArtifactSync(
+    projectTransitioning ? null : (project?.id ?? null),
+    focusedChatId,
+  );
+  const chatArtifacts = useChatArtifacts(focusedChatId);
   const focusedProjectionStore = acpProjectionStoreFor(focusedChatId);
   const focusedPage = useStore(focusedProjectionStore, (state) => state.page);
   const focusedScope = useStore(focusedProjectionStore, (state) => state.scope);
@@ -75,6 +104,7 @@ export function useFocusedArtifactPage() {
     nativeTransitionEpoch,
     projectTransitioning,
     focusedChatId,
+    chatArtifacts,
     focusedPage,
     focusedScope,
     focusedPageValid,
