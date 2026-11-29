@@ -204,8 +204,8 @@
       {
         "entry": "src/features/chat/ComposerModelMenu.tsx",
         "maxGzipBytes": 4020,
-        "maxCssGzipBytes": 243,
-        "reason": "Unified Harness+Model+Effort popover with cross-harness Starred tab, model filter, and inline effort pills; loads on first open. Measured 3891 B JS."
+        "maxCssGzipBytes": 280,
+        "reason": "Unified Harness+Model+Effort popover with cross-harness Starred tab, model filter, and inline effort pills; loads on first open. Measured 3891 B JS, 254 B CSS."
       },
       {
         "entry": "src/features/chat/ComposerEffortMenu.tsx",

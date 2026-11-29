@@ -1,5 +1,13 @@
+.composer-model-picker .harness-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
 .composer-model-picker .searchable-picker__option-copy {
   display: flex;
+  flex: 1;
+  min-width: 0;
   flex-direction: column;
   gap: 1px;
 }

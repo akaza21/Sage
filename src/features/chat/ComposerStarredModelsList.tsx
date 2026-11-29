@@ -72,7 +72,7 @@ export function ComposerStarredModelsList({
               }}
             >
               <PickerLogo icon={entry.harness.brand ?? "generic"} />
-              <span className="searchable-picker__copy">
+              <span className="searchable-picker__option-copy">
                 <span className="searchable-picker__label">{entry.label}</span>
                 <span className="searchable-picker__subtitle">
                   {entry.harness.name}
