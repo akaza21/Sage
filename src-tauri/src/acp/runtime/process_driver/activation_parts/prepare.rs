@@ -24,8 +24,8 @@ impl<A, R, T, C> CompletedActivationDriverParts<A, CoordinatorActivationJournal,
             }
         };
         let dispatch = match prepared {
-            PrepareDispatch::Applied(dispatch) => dispatch,
-            PrepareDispatch::Duplicate(_) => {
+            PrepareDispatch::Applied(dispatch) => *dispatch,
+            PrepareDispatch::Duplicate => {
                 return Err(Box::new(PrepareActivationTurnFailure {
                     parts: self,
                     recovery: None,
@@ -38,7 +38,7 @@ impl<A, R, T, C> CompletedActivationDriverParts<A, CoordinatorActivationJournal,
             Err(_) => {
                 return Err(Box::new(PrepareActivationTurnFailure {
                     parts: self,
-                    recovery: Some(PrepareRecovery::Committed(dispatch)),
+                    recovery: Some(PrepareRecovery::Committed(Box::new(dispatch))),
                     error: PrepareActivationTurnError::Identity,
                 }));
             }
@@ -68,10 +68,11 @@ impl<A: HarnessAdapter, R: ResourceMapper, T: StdinTransport, C: ProcessTreeCont
                 .decline_started_turn(&mut self.parts.transport)
                 .and_then(|()| self.parts.accept_idle_stdout_chunk(&[]));
             if let Err(error) = result {
-                return Err(Box::new(FirstTurnBindFailure::Retained {
-                    prepared: self,
-                    error: FirstTurnBindError::Pump(error),
-                }));
+                return Err(FirstTurnBindFailure::retained(
+                    "bind-decline-started-turn",
+                    self,
+                    FirstTurnBindError::Pump(error),
+                ));
             }
         }
         self.bind_driver_for(journal, publisher, false)

@@ -8,8 +8,8 @@ use crate::acp::{
     process::StdoutEndpoint,
     runtime::{
         ActivationProcessDriver, ActivationProjectionRecoveryHandoff, ActivationTransport,
-        ActivationZeroProcessHandoff, CoordinatorActivationJournal, HostError,
-        ProjectIntentAuthority, RuntimeHost,
+        ActivationZeroProcessHandoff, CoordinatorActivationJournal, ProjectIntentAuthority,
+        RuntimeHost,
     },
 };
 
@@ -51,10 +51,6 @@ impl From<ActivationStartupStep> for RunnerStartSubstep {
 // Recovery variants deliberately retain their unique driver/handoff by value;
 // callers must consume exactly one authority instead of sharing indirection.
 #[allow(clippy::large_enum_variant)]
-#[expect(
-    dead_code,
-    reason = "callers consume the retained authority; nothing reads the cause yet"
-)]
 pub(crate) enum ActivationStartFailure<A, R, T>
 where
     A: HarnessAdapter,
@@ -68,7 +64,6 @@ where
             R,
             crate::acp::process::ZeroProcessToken,
         >,
-        error: HostError,
         substep: RunnerStartSubstep,
     },
     Projection {
@@ -78,7 +73,6 @@ where
             R,
             crate::acp::process::ZeroProcessToken,
         >,
-        error: HostError,
         substep: RunnerStartSubstep,
     },
     Retained {
@@ -89,11 +83,9 @@ where
             T,
             crate::acp::process::TreeControl,
         >,
-        error: HostError,
         substep: RunnerStartSubstep,
     },
     OwnedByRunner {
-        error: HostError,
         substep: RunnerStartSubstep,
     },
 }

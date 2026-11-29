@@ -690,7 +690,7 @@ fn exact_duplicate_bypasses_an_occupied_turn_slot() {
         let runner_task = runner.spawn();
         assert!(matches!(
             coordinator.prepare(&tree, command()).await.unwrap(),
-            PrepareDispatch::Duplicate(_)
+            PrepareDispatch::Duplicate
         ));
         handle.close_when_drained();
         runner_task.await.unwrap();

@@ -504,6 +504,82 @@ fn activation_driver_hands_off_when_session_ready_and_available_commands_share_a
 }
 
 #[test]
+fn projection_recovery_fail_before_runner_transitions_to_teardown_and_hands_off_zero_process() {
+    struct UnknownCommitJournal;
+
+    impl ActivationJournal for UnknownCommitJournal {
+        fn commit_ready<'a>(
+            &'a mut self,
+            _: CompleteActivationCommand,
+        ) -> Pin<
+            Box<dyn Future<Output = Result<ActivationReceipt, ActivationJournalError>> + Send + 'a>,
+        > {
+            Box::pin(async { Err(ActivationJournalError::CommitUnknown) })
+        }
+    }
+
+    runtime().block_on(async {
+        let pump = ActivationPump::new(
+            Adapter {
+                batches: VecDeque::from([
+                    AdapterBatch::new(
+                        vec![AdapterEvent::Initialized {
+                            capabilities: capabilities(),
+                        }],
+                        vec![],
+                    )
+                    .unwrap(),
+                    AdapterBatch::new(
+                        vec![AdapterEvent::SessionReady {
+                            id: identity(),
+                            loaded: false,
+                        }],
+                        vec![],
+                    )
+                    .unwrap(),
+                ]),
+                next: 0,
+            },
+            UnknownCommitJournal,
+            Mapper,
+            intent(),
+        )
+        .unwrap();
+        let control = Arc::new(Mutex::new(ControlState::default()));
+        let mut driver = ActivationProcessDriver::new(
+            pump,
+            Transport {
+                outcomes: VecDeque::new(),
+                writes: 0,
+                closes: 0,
+            },
+            Control(Arc::clone(&control)),
+            owner(),
+            Arc::new(Clock),
+        )
+        .unwrap();
+        let mailbox = DriverMailbox::new().unwrap();
+        driver.begin().unwrap();
+        mailbox.try_push_chunk(b"{}\n".to_vec()).unwrap();
+        driver.run_next(&mailbox).await.unwrap();
+        mailbox.try_push_chunk(b"{}\n".to_vec()).unwrap();
+
+        assert_eq!(
+            driver.run_next(&mailbox).await,
+            Err(ActivationDriverError::ProjectionRecoveryRequired)
+        );
+        driver.fail_before_runner();
+        control.lock().unwrap().zero = true;
+        let handoff = driver.take_zero_process_handoff();
+        assert!(
+            handoff.is_ok(),
+            "fail_before_runner must move ProjectionRecovery to Teardown for zero-process handoff"
+        );
+        assert_eq!(control.lock().unwrap().requested, 1);
+    });
+}
+
+#[test]
 fn activation_driver_preserves_ready_handoff_when_a_late_frame_arrives() {
     runtime().block_on(async {
         let commits = Arc::new(Mutex::new(0));

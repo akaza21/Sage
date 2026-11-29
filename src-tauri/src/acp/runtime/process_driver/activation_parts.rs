@@ -14,15 +14,13 @@ use crate::acp::{
 };
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
+#[cfg(test)]
+use super::FirstDeliveryUnknown;
 use super::{
-    ActivationDriverError, DriverClock, DriverError, FirstDeliveryUnknown, PreparedDriverTurn,
-    ProcessAdapterDriver, ProcessTreeControl, StdinTransport, TeardownCause,
+    ActivationDriverError, DriverClock, DriverError, PreparedDriverTurn, ProcessAdapterDriver,
+    ProcessTreeControl, StdinTransport, live_worker::RetainedRecoveryGuard,
 };
 
-#[expect(
-    dead_code,
-    reason = "the failure hands the driver back; nothing reads its cause yet"
-)]
 pub(crate) struct ActivationRebindFailure<D> {
     pub(crate) driver: D,
     pub(crate) error: ActivationDriverError,
@@ -66,42 +64,65 @@ pub(crate) struct PreparedActivationTurn<A, R, T, C> {
     pub(crate) active_turn: ActiveTurnIntent,
 }
 
-#[expect(
-    dead_code,
-    reason = "the cause travels with the recovery parts; nothing reads it yet"
-)]
+#[derive(Debug, thiserror::Error)]
 pub(crate) enum FirstTurnBindError {
+    #[error("adapter pump could not bind first Turn: {0}")]
     Pump(AdapterPumpError),
+    #[error("activation journal handoff is incomplete")]
     ActivationJournal,
+    #[error("activation coordinator handoff is not ready: {0:?}")]
     ActivationState(CoordinatorActivationHandoff),
+    #[error("process adapter driver could not admit first Turn: {0:?}")]
     Driver(DriverError),
 }
 
-#[expect(dead_code, reason = "held so recovery owns these parts until teardown")]
-pub(crate) struct FirstTurnRecoveryParts<A, R, T, C> {
-    pub(crate) adapter: A,
-    pub(crate) resources: R,
-    pub(crate) session: crate::acp::runtime::ActivatedSession,
-    pub(crate) lease: SessionTreeLease,
-    pub(crate) transport: T,
-    pub(crate) control: C,
-    pub(crate) owner: RuntimeOwner,
-    pub(crate) clock: Arc<dyn DriverClock>,
-    pub(crate) dispatch: ActiveDispatch,
-    pub(crate) active_turn: ActiveTurnIntent,
+pub(crate) struct FirstTurnBindFailure<A, R, T, C>
+where
+    A: HarnessAdapter,
+    R: ResourceMapper,
+    T: StdinTransport,
+    C: ProcessTreeControl,
+{
     pub(crate) error: FirstTurnBindError,
+    pub(crate) retained: RetainedRecoveryGuard<A, R, T, C>,
 }
 
-#[expect(
-    dead_code,
-    reason = "held so the failure owns the prepared turn until teardown"
-)]
-pub(crate) enum FirstTurnBindFailure<A, R, T, C> {
-    Retained {
+impl<A, R, T, C> FirstTurnBindFailure<A, R, T, C>
+where
+    A: HarnessAdapter,
+    R: ResourceMapper,
+    T: StdinTransport,
+    C: ProcessTreeControl,
+{
+    pub(crate) fn retained(
+        phase: &'static str,
         prepared: PreparedActivationTurn<A, R, T, C>,
         error: FirstTurnBindError,
-    },
-    Recovery(FirstTurnRecoveryParts<A, R, T, C>),
+    ) -> Box<Self> {
+        Box::new(Self {
+            error,
+            retained: RetainedRecoveryGuard::from_prepared_turn(phase, prepared),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn recovery(
+        phase: &'static str,
+        adapter: A,
+        resources: R,
+        lease: SessionTreeLease,
+        transport: T,
+        control: C,
+        dispatch: ActiveDispatch,
+        error: FirstTurnBindError,
+    ) -> Box<Self> {
+        Box::new(Self {
+            error,
+            retained: RetainedRecoveryGuard::from_bind_recovery(
+                phase, adapter, resources, lease, transport, control, dispatch,
+            ),
+        })
+    }
 }
 
 pub(crate) type FirstTurnDriverResult<A, R, T, C> = Result<
@@ -129,10 +150,11 @@ where
                     && self.parts.parts.harness_turn_authority()
                         == Some(crate::acp::bindings::adapter::HarnessTurnAuthority::Questions)))
         {
-            return Err(Box::new(FirstTurnBindFailure::Retained {
-                prepared: self,
-                error: FirstTurnBindError::Pump(AdapterPumpError::Intent),
-            }));
+            return Err(FirstTurnBindFailure::retained(
+                "bind-precondition",
+                self,
+                FirstTurnBindError::Pump(AdapterPumpError::Intent),
+            ));
         }
         #[cfg(feature = "acp-fixture")]
         let characterization_observation = self
@@ -155,10 +177,11 @@ where
             match AdapterPump::<A, SqliteAdapterBatchJournal, R>::admit(&pump_intent) {
                 Ok(admission) => admission,
                 Err(error) => {
-                    return Err(Box::new(FirstTurnBindFailure::Retained {
-                        prepared: self,
-                        error: FirstTurnBindError::Pump(error),
-                    }));
+                    return Err(FirstTurnBindFailure::retained(
+                        "bind-pump-admit",
+                        self,
+                        FirstTurnBindError::Pump(error),
+                    ));
                 }
             };
 
@@ -199,28 +222,24 @@ where
                     dispatch,
                     active_turn,
                 };
-                return Err(Box::new(FirstTurnBindFailure::Retained {
+                return Err(FirstTurnBindFailure::retained(
+                    "bind-activation-journal",
                     prepared,
-                    error: FirstTurnBindError::ActivationJournal,
-                }));
+                    FirstTurnBindError::ActivationJournal,
+                ));
             }
         };
         if handoff != CoordinatorActivationHandoff::Ready {
-            return Err(Box::new(FirstTurnBindFailure::Recovery(
-                FirstTurnRecoveryParts {
-                    adapter,
-                    resources,
-                    session,
-                    lease,
-                    transport,
-                    control,
-                    owner,
-                    clock,
-                    dispatch,
-                    active_turn,
-                    error: FirstTurnBindError::ActivationState(handoff),
-                },
-            )));
+            return Err(FirstTurnBindFailure::recovery(
+                "bind-activation-state",
+                adapter,
+                resources,
+                lease,
+                transport,
+                control,
+                dispatch,
+                FirstTurnBindError::ActivationState(handoff),
+            ));
         }
         let driver_admission = match ProcessAdapterDriver::<
             A,
@@ -233,21 +252,16 @@ where
         {
             Ok(admission) => admission,
             Err(error) => {
-                return Err(Box::new(FirstTurnBindFailure::Recovery(
-                    FirstTurnRecoveryParts {
-                        adapter,
-                        resources,
-                        session,
-                        lease,
-                        transport,
-                        control,
-                        owner,
-                        clock,
-                        dispatch,
-                        active_turn,
-                        error: FirstTurnBindError::Driver(error),
-                    },
-                )));
+                return Err(FirstTurnBindFailure::recovery(
+                    "bind-driver-admit",
+                    adapter,
+                    resources,
+                    lease,
+                    transport,
+                    control,
+                    dispatch,
+                    FirstTurnBindError::Driver(error),
+                ));
             }
         };
         let adapter_journal = SqliteAdapterBatchJournal::new(journal, pump_intent.clone());
@@ -281,26 +295,16 @@ where
     }
 }
 
-#[expect(
-    dead_code,
-    reason = "held so the handoff owns the zero-process proof; nothing reads its cause yet"
-)]
 pub(crate) struct ActivationZeroProcessHandoff<A, J, R, P> {
     pub(crate) parts: TeardownActivationParts<A, J, R>,
     pub(crate) proof: P,
-    pub(crate) exit: crate::acp::process::TreeExit,
-    pub(crate) cause: TeardownCause,
+    #[cfg(test)]
     pub(crate) owner: RuntimeOwner,
+    #[cfg(test)]
     pub(crate) first_delivery_unknown: Option<FirstDeliveryUnknown>,
 }
 
-#[expect(
-    dead_code,
-    reason = "held so the handoff owns the recovery state; nothing reads its owner yet"
-)]
 pub(crate) struct ActivationProjectionRecoveryHandoff<A, J, R, P> {
     pub(crate) parts: RecoveryActivationParts<A, J, R>,
     pub(crate) proof: P,
-    pub(crate) owner: RuntimeOwner,
-    pub(crate) first_delivery_unknown: Option<FirstDeliveryUnknown>,
 }

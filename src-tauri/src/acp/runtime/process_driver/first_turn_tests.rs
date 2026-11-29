@@ -72,6 +72,7 @@ mod cancel_handoff_tests;
 mod sign_in_refusal_tests;
 
 mod pi_question_tests;
+mod recovery_lifecycle_tests;
 mod write_observation_tests;
 
 struct Authority(IntentSnapshot);

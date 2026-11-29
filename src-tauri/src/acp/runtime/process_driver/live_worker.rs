@@ -16,17 +16,18 @@ use sage_acp_protocol::{lifecycle::TurnState, scheduler::RuntimeOwner};
 use super::{
     ActiveCloseBeginState, CloseError, CloseFailure, ClosingProcessWrite,
     CompletedActivationDriverParts, CompletedDriverParts, CoordinatorZeroToken, DriverClock,
-    DriverMailbox, FirstTurnBindFailure, IdleCloseBeginState, IdleCloseFailure, IdleClosingState,
-    IdleZeroState, PrepareActivationTurnFailure, PrepareDriverTurnFailure, PreparedActivationTurn,
-    PreparedProcessWrite, PreparedWriteFailure, ProcessTreeControl, ReusableCloseBeginState,
-    ReusableClosingState, ReusableZeroState, StdinTransport, WorkerCommand, WorkerEnvelope,
-    WorkerReply, ZeroCloseState,
+    DriverMailbox, IdleCloseBeginState, IdleCloseFailure, IdleClosingState, IdleZeroState,
+    PreparedActivationTurn, PreparedProcessWrite, PreparedWriteFailure, ProcessTreeControl,
+    ReusableCloseBeginState, ReusableClosingState, ReusableZeroState, StdinTransport,
+    WorkerCommand, WorkerEnvelope, WorkerReply, ZeroCloseState,
 };
 
 mod active_close;
 mod idle;
 mod recovery;
+mod retained;
 mod reusable;
+pub(crate) use retained::RetainedRecoveryGuard;
 mod session_config;
 mod terminal_state;
 mod turn;
@@ -102,10 +103,6 @@ where
 // The explicit generic states are intentionally verbose: each recovery
 // variant retains exactly one non-replayable operation and its ownership.
 #[allow(clippy::type_complexity)]
-#[expect(
-    dead_code,
-    reason = "held so the recovery owns its parts until teardown"
-)]
 pub(crate) enum FirstTurnWorkerRecovery<A, R, T, C>
 where
     A: HarnessAdapter,
@@ -114,28 +111,7 @@ where
     C: ProcessTreeControl,
     C::ZeroProof: CoordinatorZeroToken,
 {
-    Prepare(
-        Box<
-            PrepareActivationTurnFailure<
-                CompletedActivationDriverParts<A, CoordinatorActivationJournal, R, T, C>,
-            >,
-        >,
-    ),
-    PrepareNext(
-        Box<
-            PrepareDriverTurnFailure<
-                CompletedDriverParts<
-                    A,
-                    SqliteAdapterBatchJournal,
-                    R,
-                    T,
-                    C,
-                    crate::acp::runtime::SessionTreeLease,
-                >,
-            >,
-        >,
-    ),
-    Bind(Box<FirstTurnBindFailure<A, R, T, C>>),
+    Halted(Box<RetainedRecoveryGuard<A, R, T, C>>),
     BeginSend {
         failure:
             Box<PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>,

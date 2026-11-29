@@ -68,7 +68,7 @@ where
             return Some(self.latch(TeardownCause::ReaderEof));
         };
         self.pending_exit = None;
-        if matches!(self.state, State::Running) {
+        if matches!(self.state, State::Running | State::ProjectionRecovery) {
             self.pump.force_teardown();
             self.transport.close();
             self.state = State::Teardown(TeardownCause::ProcessExit);

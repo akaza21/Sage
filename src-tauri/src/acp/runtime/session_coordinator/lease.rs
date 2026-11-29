@@ -239,6 +239,7 @@ impl SessionTreeLease {
         }
     }
 
+    #[cfg(any(test, all(windows, feature = "acp-fixture")))]
     pub(super) fn converge(
         &mut self,
         proof: ZeroProcessProof,

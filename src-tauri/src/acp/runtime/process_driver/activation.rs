@@ -125,7 +125,7 @@ where
     }
 
     pub(crate) fn fail_before_runner(&mut self) {
-        if matches!(self.state, State::Running) {
+        if matches!(self.state, State::Running | State::ProjectionRecovery) {
             let _ = self
                 .latch_pending_exit()
                 .unwrap_or_else(|| self.latch(TeardownCause::HostTermination));
@@ -395,7 +395,7 @@ where
         if let Some(error) = self.latch_pending_exit() {
             return error;
         }
-        if matches!(self.state, State::Running) {
+        if matches!(self.state, State::Running | State::ProjectionRecovery) {
             self.pump.force_teardown();
             self.transport.close();
             let _ = self.control.request_termination(tree_exit(cause.clone()));
