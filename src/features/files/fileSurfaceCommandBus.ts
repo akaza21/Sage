@@ -30,3 +30,9 @@ export function runFileSurfaceCommand(command: FileSurfaceCommand): boolean {
   surface.run(command);
   return true;
 }
+
+if (typeof window !== "undefined") {
+  window.addEventListener("sage:open-go-to-line", () => {
+    runFileSurfaceCommand("goToLine");
+  });
+}

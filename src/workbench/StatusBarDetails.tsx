@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useWorkbenchStore } from "../app/store";
 import { GitBranch } from "../ui/leanIcons";
 import type { ProjectRepositoryStatus } from "../domain/workbench";
@@ -48,6 +48,18 @@ export default function SourceBranchStatus() {
           root.rootId ===
           (selectedRepository?.rootId ?? selectedResource?.rootId),
       ) ?? (repositories.roots.length === 1 ? repositories.roots[0] : null));
+  const canOpenBranches =
+    repository?.state === "repository" &&
+    !selectedRepository?.relativePath &&
+    !busy;
+  useEffect(() => {
+    const onOpenPicker = () => {
+      if (canOpenBranches) setBranchesOpen(true);
+    };
+    window.addEventListener("sage:open-branch-picker", onOpenPicker);
+    return () =>
+      window.removeEventListener("sage:open-branch-picker", onOpenPicker);
+  }, [canOpenBranches]);
   const rootLabel =
     project?.roots.find((root) => root.id === repository?.rootId)?.name ??
     "Repository";

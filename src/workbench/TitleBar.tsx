@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 import { useWorkbenchStore } from "../app/store";
 import {
   formatKeymapChords,
@@ -9,18 +16,16 @@ import {
   CHAT_SEARCH_ALL_FOLDERS_ID,
   requestChatSearchInFolder,
 } from "../features/chatSearch/chatSearchScope";
-import { openQuickOpen } from "../features/quickOpen/quickOpenState";
 import { useAgentSettingsState } from "../features/settings/agentSettingsState";
 import {
   ArrowLeft,
   ArrowRight,
-  FileSearch,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
   Settings,
 } from "../ui/leanIcons";
-import { shortcutLabel, usesMetaModifier } from "../ui/shortcutLabel";
+import { usesMetaModifier } from "../ui/shortcutLabel";
 import {
   goBackToPreviousChat,
   goForwardToNextChat,
@@ -35,6 +40,8 @@ import {
   takeAgentChatReturnAnchor,
   type WorkbenchWindowMode,
 } from "./workbenchWindowMode";
+
+const TitleBarEditorSlot = lazy(() => import("./TitleBarEditorControls"));
 
 function restoreAgentChatOnReturn(projectId: string | null) {
   const anchor = takeAgentChatReturnAnchor(projectId);
@@ -93,7 +100,6 @@ export function TitleBar({
   const projectTransitioning = useWorkbenchStore(
     (state) => state.projectTransitioning,
   );
-  const openSettings = useWorkbenchStore((state) => state.openSettings);
   const isAgent = mode === "agent";
   const chatSearchRef = useRef<HTMLButtonElement | null>(null);
   const chatSearchDisabled = !project || projectTransitioning;
@@ -223,23 +229,24 @@ export function TitleBar({
               <Search size={16} aria-hidden="true" />
             </button>
           </>
-        ) : null}
+        ) : (
+          <Suspense fallback={null}>
+            <TitleBarEditorSlot
+              slot="history"
+              apple={apple}
+              disabled={projectTransitioning}
+            />
+          </Suspense>
+        )}
       </div>
       {isAgent ? (
         // Keyed so Editor never reuses this node for its own center slot.
         <div key="chat" className="title-bar__chat" ref={chatSlotRef} />
       ) : (
         <div key="center" className="title-bar__center">
-          <button
-            className="title-bar__search"
-            type="button"
-            title={`Search files (${shortcutLabel("p", apple)})`}
-            aria-label="Search files"
-            onClick={openQuickOpen}
-          >
-            <FileSearch size={14} aria-hidden="true" />
-            <span className="title-bar__search-label">Search files</span>
-          </button>
+          <Suspense fallback={null}>
+            <TitleBarEditorSlot slot="center" apple={apple} />
+          </Suspense>
         </div>
       )}
       <div className="title-bar__end">
@@ -250,13 +257,22 @@ export function TitleBar({
           </>
         ) : (
           <>
+            <Suspense fallback={null}>
+              <TitleBarEditorSlot
+                slot="layout"
+                apple={apple}
+                inert={inert}
+                disabled={projectTransitioning}
+                onModeChange={onModeChange}
+              />
+            </Suspense>
             {modes}
             <button
               className="pill-button"
               type="button"
               data-tooltip=""
               aria-label="Open settings"
-              onClick={() => void openSettings()}
+              onClick={() => void useWorkbenchStore.getState().openSettings()}
             >
               <Settings size={14} aria-hidden="true" />
             </button>

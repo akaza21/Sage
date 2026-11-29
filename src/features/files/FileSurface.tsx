@@ -208,11 +208,13 @@ export function FileSurface({
       editor?.phase === "ready" && (command === "save" || !previewing);
   });
   const runCommand = useEffectEvent<FileSurfaceCommands["run"]>((command) => {
-    if (command === "save") void saveActiveEditor();
-    else if (command === "find") openFindFromSurface();
-    else if (command === "replace") openFindFromSurface(true);
-    else if (command === "goToLine") openGoToLine();
-    else void goToLocalSymbol();
+    ({
+      save: () => void saveActiveEditor(),
+      find: openFindFromSurface,
+      replace: () => openFindFromSurface(true),
+      goToLine: openGoToLine,
+      goToSymbol: () => void goToLocalSymbol(),
+    })[command]();
   });
   useEffect(() => {
     if (readOnly) return;
@@ -290,6 +292,19 @@ export function FileSurface({
       onLimitExceeded={reportLimitExceeded}
       onEditorView={onEditorView}
       onEditorChange={readOnly ? () => undefined : editorChanged}
+      onSelectBreadcrumbFolder={
+        readOnly || !resource
+          ? undefined
+          : (dir) => {
+              const s = useWorkbenchStore.getState();
+              const { rootId } = resource;
+              s.setSidebarView("explorer");
+              if (!s.sidebarOpen) s.toggleSidebar();
+              if (!dir) return s.selectRoot(rootId);
+              s.selectDirectory({ rootId, relativePath: dir });
+              void s.revealFile({ rootId, relativePath: `${dir}/_` });
+            }
+      }
       onSurfaceKeyDown={(event) => {
         handleFileSurfaceCommandKey(event, {
           previewing,
