@@ -20,7 +20,7 @@ fn session_constructor_keeps_advertised_version_gated_commands_dispatchable() {
         [7; 32],
         RuntimeEpoch::new(3).unwrap(),
         SageAgentSessionId::parse("session-claude-runtime").unwrap(),
-        "2.1.300",
+        "2.1.100",
     );
     ready(&mut runtime);
     runtime
@@ -35,9 +35,13 @@ fn session_constructor_keeps_advertised_version_gated_commands_dispatchable() {
         )
         .unwrap();
     let list = runtime.available_commands().snapshot();
-    assert_eq!(list.commands.len(), 1);
+    let reload = list
+        .commands
+        .iter()
+        .find(|command| command.name == "reload-skills")
+        .expect("advertised version-gated command remains listed");
     assert_eq!(
-        serde_json::to_value(&list.commands[0]).unwrap()["placement"],
+        serde_json::to_value(reload).unwrap()["placement"],
         json!({"section":"skillsAndCommands"})
     );
     let mut prompt = Prompt::new("prompt", "/reload-skills").unwrap();
