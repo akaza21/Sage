@@ -13,7 +13,7 @@ import {
   MAX_CHAT_OWNERSHIP_ENTRIES,
 } from "../domain/chatOwnership";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
-import { persistQueuedChatPrompt } from "./chatAttachedContextState";
+import { persistQueuedChatPrompt } from "./chatQueueActions";
 import { useWorkbenchStore } from "./store";
 
 const projectPort = getWorkbenchPorts().project;

@@ -188,6 +188,7 @@ export function verifyWebBundle(root) {
   const terminalLimit = budgets.bundle?.webTerminalLazyJsGzipBytes;
   const subagentLimit = budgets.bundle?.webSubagentLazyJsGzipBytes;
   const markdownLimit = budgets.bundle?.webMarkdownLazyJsGzipBytes;
+  const mermaidLimit = budgets.bundle?.webMermaidLazyJsGzipBytes;
   if (
     !Number.isInteger(entryLimit) ||
     !Number.isInteger(initialStaticClosureLimit) ||
@@ -200,7 +201,9 @@ export function verifyWebBundle(root) {
     (subagentLimit !== undefined &&
       (!Number.isInteger(subagentLimit) || subagentLimit < 1)) ||
     (markdownLimit !== undefined &&
-      (!Number.isInteger(markdownLimit) || markdownLimit < 1))
+      (!Number.isInteger(markdownLimit) || markdownLimit < 1)) ||
+    (mermaidLimit !== undefined &&
+      (!Number.isInteger(mermaidLimit) || mermaidLimit < 1))
   )
     fail("web bundle limits are missing or invalid");
   const lazyFeatures = parseLazyFeatureBudgets(
@@ -209,6 +212,7 @@ export function verifyWebBundle(root) {
       "src/workbench/TerminalDock.tsx",
       "src/workbench/TerminalDockShell.tsx",
       "src/workbench/SubagentSurface.tsx",
+      "src/features/artifacts/mermaidEngine.ts",
     ],
   );
   const receipt = json(
@@ -275,6 +279,8 @@ export function verifyWebBundle(root) {
   let subagentLazyGzipBytes = 0;
   let coreTotalGzipBytes = totalGzipBytes;
   let markdownLazyGzipBytes = 0;
+  let mermaidLazyGzipBytes = 0;
+  let mermaidLazyEmittedGzipBytes = 0;
   const reachable = new Set();
   const visitReachable = (key) => {
     if (reachable.has(key)) return;
@@ -305,6 +311,103 @@ export function verifyWebBundle(root) {
       fail(
         `markdown lazy gzip ${markdownLazyGzipBytes} exceeds ${markdownLimit}`,
       );
+  }
+  if (mermaidLimit !== undefined) {
+    const mermaidKey = "src/features/artifacts/mermaidEngine.ts";
+    const mermaid = manifest[mermaidKey];
+    if (
+      !mermaid?.isDynamicEntry ||
+      !mermaid.file?.endsWith(".js") ||
+      !reachable.has(mermaidKey)
+    ) {
+      fail("mermaidEngine must be a reachable lazy JavaScript chunk");
+    }
+    if (
+      Object.entries(manifest).some(
+        ([key, other]) =>
+          key !== mermaidKey && (other?.imports ?? []).includes(mermaidKey),
+      )
+    ) {
+      fail("mermaidEngine is statically imported, so it is not lazy");
+    }
+    if (
+      Object.entries(manifest).some(
+        ([key, other]) => key !== mermaidKey && other?.file === mermaid.file,
+      )
+    ) {
+      fail("mermaidEngine lazy chunk is shared with another manifest entry");
+    }
+    const withoutMermaid = new Set();
+    const visitWithout = (key) => {
+      if (withoutMermaid.has(key) || key === mermaidKey) return;
+      const record = manifest[key];
+      if (!record) fail("manifest reachable import is missing");
+      withoutMermaid.add(key);
+      for (const imported of [
+        ...(record.imports ?? []),
+        ...(record.dynamicImports ?? []),
+      ])
+        visitWithout(imported);
+    };
+    visitWithout(entries[0][0]);
+    const filesWithoutMermaid = new Set(
+      [...withoutMermaid].map((key) => manifest[key].file),
+    );
+    const mermaidReachable = new Set();
+    const visitMermaid = (key) => {
+      if (mermaidReachable.has(key)) return;
+      const record = manifest[key];
+      if (!record) fail("manifest reachable import is missing");
+      if (
+        key !== mermaidKey &&
+        filesWithoutMermaid.has(record.file) &&
+        !key.startsWith("node_modules/")
+      )
+        return;
+      mermaidReachable.add(key);
+      for (const imported of [
+        ...(record.imports ?? []),
+        ...(record.dynamicImports ?? []),
+      ])
+        visitMermaid(imported);
+    };
+    visitMermaid(mermaidKey);
+    const mermaidFiles = [
+      ...new Set(
+        [...mermaidReachable]
+          .filter(
+            (key) =>
+              manifest[key].file.endsWith(".js") &&
+              !filesWithoutMermaid.has(manifest[key].file),
+          )
+          .map((key) => manifest[key].file),
+      ),
+    ].sort();
+    const paths = measureWebBundlePaths(root, manifest, maskedGzipBytes);
+    const pathFiles = new Set(
+      Object.values(paths).flatMap((entryPath) => entryPath.files),
+    );
+    const mermaidDynamicFiles = [...mermaidReachable]
+      .filter((key) => manifest[key].isDynamicEntry)
+      .map((key) => manifest[key].file);
+    if (
+      mermaidFiles.length === 0 ||
+      mermaidFiles.some((file) => initial.has(file) || pathFiles.has(file)) ||
+      mermaidDynamicFiles.some(
+        (file) => initial.has(file) || pathFiles.has(file),
+      )
+    ) {
+      fail("mermaid entered a startup static closure");
+    }
+    mermaidLazyGzipBytes = mermaidFiles.reduce(
+      (sum, file) => sum + lazyChunkGzipBytes(assetPath(root, file)),
+      0,
+    );
+    mermaidLazyEmittedGzipBytes = mermaidFiles.reduce(
+      (sum, file) => sum + gzipBytes(assetPath(root, file)),
+      0,
+    );
+    coreTotalGzipBytes -= mermaidLazyEmittedGzipBytes;
   }
   if (terminalLimit !== undefined) {
     const terminalKey = "src/workbench/TerminalDock.tsx";
@@ -508,6 +611,10 @@ export function verifyWebBundle(root) {
     exceeded.push(
       `subagent lazy gzip ${subagentLazyGzipBytes} exceeds ${subagentLimit}`,
     );
+  if (mermaidLimit !== undefined && mermaidLazyGzipBytes > mermaidLimit)
+    exceeded.push(
+      `mermaid lazy gzip ${mermaidLazyGzipBytes} exceeds ${mermaidLimit}`,
+    );
   if (exceeded.length) fail(exceeded.join("; "));
   const paths = measureWebBundlePaths(root, manifest, maskedGzipBytes);
   verifyWebBundlePathBudgets(paths, budgets.bundle?.webPathJsGzipBytes);
@@ -520,6 +627,8 @@ export function verifyWebBundle(root) {
     terminalLazyEmittedGzipBytes,
     subagentLazyGzipBytes,
     markdownLazyGzipBytes,
+    mermaidLazyGzipBytes,
+    mermaidLazyEmittedGzipBytes,
     lazyFeatureChunks,
     coreTotalGzipBytes,
     initialFiles: [...initial].sort(),

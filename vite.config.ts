@@ -50,7 +50,7 @@ export const DESKTOP_NATIVE_CODE_SPLITTING_GROUPS: NonNullable<
     priority: 1,
     // Shared page-layer state and the shared Notice belong to the shell, not
     // Agent UI, so Editor notices never load the Agent chunk.
-    test: /src[\\/](?:(?:workbench[\\/]Workbench|ui[\\/](?:Notice|ResourceStateNotice|SearchablePicker))\.tsx|(?:app[\\/]snapshotProjection|ui[\\/]nativePageLayers)\.ts)$/,
+    test: /src[\\/](?:(?:workbench[\\/]Workbench|ui[\\/](?:Notice|ResourceStateNotice))\.tsx|(?:app[\\/]snapshotProjection|ui[\\/]nativePageLayers)\.ts)$/,
   },
   {
     name: "modal-dialog",
@@ -58,6 +58,22 @@ export const DESKTOP_NATIVE_CODE_SPLITTING_GROUPS: NonNullable<
     includeDependenciesRecursively: false,
     // Shared confirmations must not pull Agent UI into an Editor resource.
     test: /src[\\/]ui[\\/]ModalDialog\.tsx$/,
+  },
+  {
+    name: "picker-logo",
+    priority: 2,
+    includeDependenciesRecursively: false,
+    // Shared by Agent's model trigger and the lazy menu-popover/SearchablePicker
+    // without pulling agent-workbench into Editor menus or menu-popover into startup.
+    test: /src[\\/]ui[\\/]PickerLogo\.tsx$/,
+  },
+  {
+    name: "dismiss-layer",
+    priority: 2,
+    includeDependenciesRecursively: false,
+    // Shared dismiss stack and IME guard used by ModalDialog, MenuPopover and
+    // Agent composer without tying Editor menus to agent-workbench.
+    test: /src[\\/]ui[\\/](?:dismissLayer|imeComposition)\.ts$/,
   },
   {
     name: "menu-popover",
@@ -134,7 +150,7 @@ export const DESKTOP_NATIVE_CODE_SPLITTING_GROUPS: NonNullable<
     // Off-startup, CSS-free deferred modules shared by demand-loaded panels
     // and services. Keeping them CSS-free avoids leaking stylesheet preloads
     // into unrelated lazy chunks while eliminating duplicate chunk overhead.
-    test: /src[\\/](?:app[\\/](?:agentWorkingDiffRepository|browserAnnotations|browserPopupNative|editorConflictActions|terminalDockStore|workspaceNotifyLifecycle)\.ts|features[\\/]browser[\\/](?:(?:Browser(?:ClearData|AnnotatePopover|ElementChipsSlot|FindControls|SitePermissions|SiteSettings)|ClosedBrowserSurface)\.tsx|(?:browserClearProgress|browserClipboard|browserPreferencesStore|browserSiteSettingsModel|attachBrowserPageContext|useBrowserDownloads)\.ts)|features[\\/]chat[\\/](?:(?:ComposerMcpServers|ImportedHistory|ChatQueueRuntime)\.tsx|(?:composerAttachRefusal|inheritedComposerModel|starredModelsStore)\.ts)|features[\\/]chat[\\/]acp[\\/](?:ChatMarkdown\.tsx|chatEditSummary\.ts)|features[\\/]files[\\/](?:(?:FileConflictCompare|FileMarkdownPreview)\.tsx|(?:markdownTable|workspaceNotifyRefreshes|resourceTrashContract|newFileResult|editorNoticeState)\.ts)|features[\\/]harness[\\/](?:harnessSignIn(?:Provider)?|refreshHarnessDiscovery)\.ts|features[\\/]preview[\\/](?:AgentPreviewSurface\.tsx|(?:previewDesktop|previewPresentation|previewProjectionStore)\.ts)|features[\\/]quickOpen[\\/](?:QuickOpenHost\.tsx|quickOpenGateway\.ts)|features[\\/]settings[\\/]SettingsRow\.tsx|ports[\\/](?:editorWatchSession|nativeBrowserHistoryPort|nativeBrowserSiteSettingsPort)\.ts|services[\\/](?:acpChildTranscript|acpDesktopUserInputAnswer|acpMcpDesktop|acpProviderUsageDesktop)\.ts|ui[\\/](?:ConfirmDialog\.tsx|(?:leanIconNodesLazy|ownedFieldAttributes|textFieldSuggestionNavigation|usePortalHost)\.ts)|workbench[\\/](?:(?:ArchivedChatList|AgentRecentChats|AgentHeaderMenu|ChatRowErrorNotice|DirtyTabDialog)\.tsx|(?:agentPaneViewOpen|chatRowError|taskResourceProjection|useAgentRailStatus)\.ts))$/,
+    test: /src[\\/](?:app[\\/](?:agentWorkingDiffRepository|browserAnnotations|browserPopupNative|editorConflictActions|terminalDockStore|workspaceNotifyLifecycle)\.ts|features[\\/]artifacts[\\/](?:artifactActions|artifactsDesktop|svgSanitizer)\.ts|features[\\/]browser[\\/](?:(?:Browser(?:ClearData|AnnotatePopover|ElementChipsSlot|FindControls|SitePermissions|SiteSettings)|ClosedBrowserSurface)\.tsx|(?:browserClearProgress|browserClipboard|browserPreferencesStore|browserSiteSettingsModel|attachBrowserPageContext|useBrowserDownloads)\.ts)|features[\\/]chat[\\/](?:(?:ComposerMcpServers|ImportedHistory|ChatQueueRuntime)\.tsx|(?:composerAttachRefusal|inheritedComposerModel|starredModelsStore|useActiveHarnessBrand)\.ts)|features[\\/]chat[\\/]acp[\\/](?:ChatMarkdown\.tsx|chatEditSummary\.ts)|features[\\/]files[\\/](?:(?:FileConflictCompare|FileMarkdownPreview)\.tsx|(?:markdownTable|workspaceNotifyRefreshes|resourceTrashContract|newFileResult|editorNoticeState)\.ts)|features[\\/]harness[\\/](?:harnessSignIn(?:Provider)?|refreshHarnessDiscovery)\.ts|features[\\/]preview[\\/](?:AgentPreviewSurface\.tsx|(?:previewDesktop|previewPresentation|previewProjectionStore)\.ts)|features[\\/]quickOpen[\\/](?:QuickOpenHost\.tsx|quickOpenGateway\.ts)|features[\\/]settings[\\/](?:SettingsRow\.tsx|harnessOverrides\.ts)|ports[\\/](?:editorWatchSession|nativeBrowserHistoryPort|nativeBrowserSiteSettingsPort)\.ts|services[\\/](?:acpChildTranscript|acpDesktopUserInputAnswer|acpMcpDesktop|acpProviderUsageDesktop)\.ts|ui[\\/](?:ConfirmDialog\.tsx|(?:leanIconNodesLazy|ownedFieldAttributes|textFieldSuggestionNavigation|usePortalHost)\.ts)|workbench[\\/](?:(?:ArchivedChatList|AgentRecentChats|AgentHeaderMenu|ChatRowErrorNotice|DirtyTabDialog)\.tsx|(?:agentPaneViewOpen|chatRowError|taskResourceProjection|useAgentRailStatus)\.ts))$/,
   },
 ];
 

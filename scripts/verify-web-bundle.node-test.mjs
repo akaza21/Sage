@@ -27,8 +27,8 @@ const pathLimits = Object.fromEntries(
   Object.keys(WEB_BUNDLE_PATH_ROOTS).map((name) => [name, 1000]),
 );
 
-test("lazy feature catalog admits 110 distinct entries and rejects 111", () => {
-  const features = Array.from({ length: 110 }, (_, index) => ({
+test("lazy feature catalog admits 125 distinct entries and rejects 126", () => {
+  const features = Array.from({ length: 125 }, (_, index) => ({
     entry: `src/features/Deferred${index}.tsx`,
     maxGzipBytes: 1000,
     reason: "Explicitly opened deferred surface.",
@@ -1094,6 +1094,57 @@ test("shared markdown chunk has its own exact cap and stays outside both startup
     manifest["src/features/chat/ChatSurface.tsx"].imports.push(featureKey);
     await write();
     assert.throws(() => verifyWebBundle(root), /markdown entered a startup/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("mermaid lazy subtree has its own cap and stays outside all startup paths", async () => {
+  const { root, manifest, budgets, write } = await lazyFeatureCandidate();
+  const mermaidKey = "src/features/artifacts/mermaidEngine.ts";
+  const grammarKey = "node_modules/mermaid/dist/chunks/flowDiagram.mjs";
+  try {
+    budgets.bundle.lazyFeatureChunks = [];
+    budgets.bundle.webMermaidLazyJsGzipBytes = 2000;
+    await writeFile(
+      path.join(root, "dist/assets/mermaidEngine.js"),
+      'export const render = () => import("./mermaidGrammar.js");\n',
+    );
+    await writeFile(
+      path.join(root, "dist/assets/mermaidGrammar.js"),
+      "export const diagram = 'flowchart TD; A-->B;';\n",
+    );
+    manifest[mermaidKey] = {
+      file: "assets/mermaidEngine.js",
+      isDynamicEntry: true,
+      dynamicImports: [grammarKey],
+    };
+    manifest[grammarKey] = {
+      file: "assets/mermaidGrammar.js",
+      isDynamicEntry: true,
+    };
+    manifest[featureKey].dynamicImports = [mermaidKey];
+    await write();
+    const measured = verifyWebBundle(root);
+    assert.ok(measured.mermaidLazyGzipBytes > 0);
+    assert.equal(
+      measured.coreTotalGzipBytes,
+      measured.totalGzipBytes - measured.mermaidLazyEmittedGzipBytes,
+    );
+    budgets.bundle.webMermaidLazyJsGzipBytes = measured.mermaidLazyGzipBytes;
+    await write();
+    assert.doesNotThrow(() => verifyWebBundle(root));
+    budgets.bundle.webMermaidLazyJsGzipBytes--;
+    await write();
+    assert.throws(() => verifyWebBundle(root), /mermaid lazy gzip .* exceeds/);
+    budgets.bundle.webMermaidLazyJsGzipBytes++;
+    manifest["index.html"].imports.push(mermaidKey);
+    await write();
+    assert.throws(() => verifyWebBundle(root), /mermaidEngine is statically/);
+    manifest["index.html"].imports.pop();
+    manifest["src/features/chat/ChatSurface.tsx"].imports.push(grammarKey);
+    await write();
+    assert.throws(() => verifyWebBundle(root), /mermaid entered a startup/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

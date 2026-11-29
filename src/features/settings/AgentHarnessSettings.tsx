@@ -17,7 +17,7 @@ import { HarnessCard } from "./HarnessCard";
 import { harnessCardStatus, harnessGroupRank } from "./harnessCardStatus";
 import { HarnessDiagnostics } from "./HarnessDiagnostics";
 import { getHarnessOverrides, type HarnessOverride } from "./harnessOverrides";
-import { HarnessUpdateCheckSetting } from "./HarnessVersions";
+import { HarnessUpdateCheckSetting } from "./HarnessUpdateCheckSetting";
 import type { HarnessNoticePresentation } from "../chat/harnessNoticePresentation";
 
 const GROUPS = [

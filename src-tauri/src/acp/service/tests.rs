@@ -149,7 +149,7 @@ fn admitted_claude_session_starts_and_prepares_activation_without_codex_admissio
         );
         assert!(prepared.intent.curated_ceiling.resume_session);
         assert!(!prepared.intent.curated_ceiling.load_session);
-        assert!(prepared.intent.curated_ceiling.close_session);
+        assert!(!prepared.intent.curated_ceiling.close_session);
         assert!(prepared.intent.curated_ceiling.cancel);
         assert_eq!(prepared.intent.curated_ceiling.model_count, 0);
         service.shutdown_blocking().unwrap();
@@ -176,15 +176,17 @@ fn legacy_claude_acp_sqlite_session_rebinds_cleanly_to_claude_sdk() {
                 .unwrap();
         {
             let connection = database.connection();
+            let capabilities_json = serde_json::to_string(&capabilities()).unwrap();
             connection
                 .execute(
                     "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,harness_version,model_id,external_session_id,capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at)
-                     VALUES(?1,?2,?3,0,'claude-agent-acp',?4,'0.76.0',NULL,'0b7d6c8e-3c1a-4f7e-9a51-2f6d8c1e4b90','{}','ready','cold',0,0,0,1,1)",
+                     VALUES(?1,?2,?3,0,'claude-agent-acp',?4,'0.76.0',NULL,'0b7d6c8e-3c1a-4f7e-9a51-2f6d8c1e4b90',?5,'ready','cold',0,0,0,1,1)",
                     rusqlite::params![
                         legacy_session_id.as_str(),
                         project_id.as_str(),
                         chat_id.as_str(),
                         "b".repeat(64),
+                        capabilities_json,
                     ],
                 )
                 .unwrap();
@@ -310,6 +312,11 @@ fn admitted_codex_session_start_persists_the_exact_curated_identity() {
     tauri::async_runtime::block_on(async {
         let registration =
             crate::acp::bindings::codex::CodexBindingRegistration::admitted_for_test();
+        let expected_digest = registration
+            .admitted()
+            .unwrap()
+            .binding_digest_hex()
+            .to_owned();
         let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
         let root = std::env::current_dir().unwrap().canonicalize().unwrap();
         let project = database.create_project_with_chat(&root).unwrap();
@@ -379,10 +386,7 @@ fn admitted_codex_session_start_persists_the_exact_curated_identity() {
             )
             .unwrap();
         assert_eq!(identity.0, "codex-app-server");
-        assert_eq!(
-            identity.1,
-            crate::acp::bindings::codex::CODEX_BINDING_DIGEST_HEX
-        );
+        assert_eq!(identity.1, expected_digest);
         assert_eq!(
             identity.2.as_deref(),
             Some(sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION)

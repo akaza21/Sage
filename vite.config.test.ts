@@ -45,7 +45,7 @@ const LANE_BASE_DESKTOP_GROUPS: typeof DESKTOP_GROUPS = [
     name: "chat-ui",
     priority: 1,
     includeDependenciesRecursively: false,
-    test: /src[\\/]features[\\/]chat[\\/]acp[\\/](?!(?:AcpChatPresentation|MermaidFigure|AcpChatProjection|AcpAnnouncementRegions))[^\\/]+\.tsx$/,
+    test: /src[\\/]features[\\/]chat[\\/]acp[\\/](?!(?:AcpChatPresentation|MermaidFigure|AcpChatProjection|AcpAnnouncementRegions|approvalCard))[^\\/]+\.tsx$/,
   },
   ...DESKTOP_GROUPS.filter((group) =>
     [
@@ -53,6 +53,7 @@ const LANE_BASE_DESKTOP_GROUPS: typeof DESKTOP_GROUPS = [
       "diff-rendering",
       "snapshotDiff",
       "agent-diff-model",
+      "lezer-shared",
     ].includes(group.name),
   ).map((group) =>
     group.name === "snapshotDiff"
@@ -310,6 +311,22 @@ const REQUIRED_DYNAMIC_FACADES = [
   "src/workbench/TerminalDockShell.tsx",
   // Terminal controls load outside the shared workbench.
   "src/workbench/terminalDockCommands.tsx",
+  // Local artifacts: viewer, sync and lazy Mermaid engine load on demand.
+  "src/features/artifacts/ArtifactSurface.tsx",
+  "src/features/artifacts/artifactSync.ts",
+  "src/features/artifacts/mermaidEngine.ts",
+  // Browser operations and inline artifact cards load only when a turn shows them.
+  "src/features/chat/acp/ArtifactCard.tsx",
+  "src/features/chat/acp/BrowserOperations.tsx",
+  // The MCP servers tab inside the composer command panel loads on demand.
+  "src/features/chat/ComposerMcpServers.tsx",
+  // Artifacts settings and per-harness config drawer load only when opened.
+  "src/features/settings/AgentArtifactSettings.tsx",
+  "src/features/settings/HarnessConfigDrawer.tsx",
+  // Editor-only title bar, status bar and tab context menu controls stay off Agent.
+  "src/workbench/EditorStatusItems.tsx",
+  "src/workbench/TabContextMenu.tsx",
+  "src/workbench/TitleBarEditorControls.tsx",
   // The shared tooltip installs once the window is idle after startup.
   "src/ui/tooltips.ts",
 ].sort();
@@ -323,6 +340,8 @@ const ORDINARY_DYNAMIC_FACADES = [
   "src/app/agentDiffLoad.ts",
   "src/features/chat/acp/AcpChatPresentation.tsx",
   "src/features/chat/acp/InlineSavedDiff.tsx",
+  "src/features/preview/AgentPreviewSurface.tsx",
+  "src/features/preview/previewDesktop.ts",
   "src/services/acpFileSnapshot.ts",
   "src/features/files/CodeMirrorEditorRuntime.ts",
   // A searchable picker's open list loads before its first open; grouped,
@@ -331,6 +350,41 @@ const ORDINARY_DYNAMIC_FACADES = [
   "src/workbench/AgentWorkbenchBody.tsx",
   "src/workbench/Workbench.tsx",
 ].sort();
+
+// Mermaid bundles its own diagram grammars, parser chunks and optional KaTeX
+// behind dynamic imports reachable only from `mermaidEngine.ts`.
+const MERMAID_VENDOR_DYNAMIC_FACADE =
+  /^node_modules\/(?:@mermaid-js\/|mermaid\/|katex\/)/;
+
+const appDynamicFacades = (facades: readonly string[]) =>
+  facades.filter((id) => !MERMAID_VENDOR_DYNAMIC_FACADE.test(id));
+
+// Off-startup, CSS-free dynamic entries folded into the shared `deferred-js`
+// chunk in desktop-native grouped builds.
+const DEFERRED_JS_FOLDED_FACADES = [
+  "src/app/agentWorkingDiffRepository.ts",
+  "src/app/browserPopupNative.ts",
+  "src/app/editorConflictActions.ts",
+  "src/app/workspaceNotifyLifecycle.ts",
+  "src/features/browser/BrowserFindControls.tsx",
+  "src/features/browser/ClosedBrowserSurface.tsx",
+  "src/features/browser/attachBrowserPageContext.ts",
+  "src/features/browser/browserClipboard.ts",
+  "src/features/chat/ChatQueueRuntime.tsx",
+  "src/features/files/FileConflictCompare.tsx",
+  "src/features/files/FileMarkdownPreview.tsx",
+  "src/features/files/editorNoticeState.ts",
+  "src/features/files/newFileResult.ts",
+  "src/features/files/resourceTrashContract.ts",
+  "src/features/files/workspaceNotifyRefreshes.ts",
+  "src/features/quickOpen/QuickOpenHost.tsx",
+  "src/services/acpDesktopUserInputAnswer.ts",
+  "src/workbench/AgentHeaderMenu.tsx",
+  "src/workbench/AgentRecentChats.tsx",
+  "src/workbench/ArchivedChatList.tsx",
+  "src/workbench/ChatRowErrorNotice.tsx",
+  "src/workbench/DirtyTabDialog.tsx",
+];
 
 const DEFERRED_CHAT_GROUPS: Record<string, readonly string[]> = {
   "chat-setup": [
@@ -357,18 +411,23 @@ const DEFERRED_CHAT_GROUPS: Record<string, readonly string[]> = {
   ],
 };
 const GROUPED_DYNAMIC_FACADES = REQUIRED_DYNAMIC_FACADES.filter(
-  (entry) => !Object.values(DEFERRED_CHAT_GROUPS).flat().includes(entry),
+  (entry) =>
+    !Object.values(DEFERRED_CHAT_GROUPS).flat().includes(entry) &&
+    !DEFERRED_JS_FOLDED_FACADES.includes(entry),
 );
+
+const DEFERRED_PREVIEW_MODULES = [
+  "src/features/preview/AgentPreviewSurface.tsx",
+  "src/features/preview/previewDesktop.ts",
+  "src/features/preview/previewPresentation.ts",
+  "src/features/preview/previewProjectionStore.ts",
+].sort();
 
 const CONSOLIDATED_AGENT_MODULES = [
   "src/app/subagentPaneStore.ts",
   "src/features/chat/acp/chatLiveSnapshot.ts",
   "src/features/chat/acp/useAcpChatLiveSnapshot.ts",
   "src/features/chat/composerChrome.ts",
-  "src/features/preview/AgentPreviewSurface.tsx",
-  "src/features/preview/previewDesktop.ts",
-  "src/features/preview/previewPresentation.ts",
-  "src/features/preview/previewProjectionStore.ts",
   "src/features/preview/useHarnessBrowseSession.ts",
   "src/workbench/AgentArtifactCollapsedPane.tsx",
   "src/workbench/AgentArtifactFocusGuard.tsx",
@@ -392,18 +451,22 @@ const CONSOLIDATED_AGENT_MODULES = [
   "src/workbench/useSubagentPaneExpansion.ts",
 ].sort();
 
+// `@lezer/lr` is grouped with css/html/javascript in `lezer-shared`, so every
+// language facade shares those three while keeping json/markdown/python/rust
+// isolated to their own lazy language packs.
+const LEZER_SHARED_PARSERS = [
+  "@lezer/css",
+  "@lezer/html",
+  "@lezer/javascript",
+] as const;
+
 const CODEMIRROR_LANGUAGE_PARSER_ALLOWLIST = {
-  css: ["@lezer/css"],
-  html: ["@lezer/css", "@lezer/html", "@lezer/javascript"],
-  json: ["@lezer/json"],
-  markdown: [
-    "@lezer/css",
-    "@lezer/html",
-    "@lezer/javascript",
-    "@lezer/markdown",
-  ],
-  python: ["@lezer/python"],
-  rust: ["@lezer/rust"],
+  css: [...LEZER_SHARED_PARSERS],
+  html: [...LEZER_SHARED_PARSERS],
+  json: [...LEZER_SHARED_PARSERS, "@lezer/json"],
+  markdown: [...LEZER_SHARED_PARSERS, "@lezer/markdown"],
+  python: [...LEZER_SHARED_PARSERS, "@lezer/python"],
+  rust: [...LEZER_SHARED_PARSERS, "@lezer/rust"],
 } as const;
 
 type EditorLanguageWithParser =
@@ -951,6 +1014,15 @@ describe("desktop-native chunk topology", () => {
     for (const module of CONSOLIDATED_AGENT_MODULES) {
       expect(groupedGraph.moduleFiles.get(module), module).toBe(agentFile);
     }
+    const deferredFile = groupedGraph.moduleFiles.get(
+      DEFERRED_PREVIEW_MODULES[0]!,
+    );
+    expect(groupedGraph.chunkNames.get(deferredFile!)).toBe("deferred-js");
+    expect(deferredFile).not.toBe(agentFile);
+    expect(deferredFile).not.toBe(sharedFile);
+    for (const module of DEFERRED_PREVIEW_MODULES) {
+      expect(groupedGraph.moduleFiles.get(module), module).toBe(deferredFile);
+    }
     const artifactStrip = groupedGraph.moduleFiles.get(
       "src/workbench/AgentArtifactTabStrip.tsx",
     );
@@ -1010,19 +1082,19 @@ describe("desktop-native chunk topology", () => {
     ).toBe(searchFile);
     expect(searchFile).not.toBe(agentFile);
     expect(searchFile).not.toBe(sharedFile);
-    // Domain and fan-out helpers are shared by the dialog and deferred execution.
-    for (const facade of [
-      "src/features/chatSearch/ChatSearchControl.tsx",
-      "src/features/chatSearch/chatSearchExecution.ts",
+    // Domain and fan-out helpers stay with the dialog; deferred execution
+    // imports only types from them.
+    for (const module of [
+      "src/features/chatSearch/chatSearchDomain.ts",
+      "src/features/chatSearch/chatSearchFanout.ts",
     ]) {
-      for (const module of [
-        "src/features/chatSearch/chatSearchDomain.ts",
-        "src/features/chatSearch/chatSearchFanout.ts",
-      ]) {
-        expect(closureForModule(groupedGraph, facade), facade).toContain(
-          path.join(root, module).split(path.sep).join("/"),
-        );
-      }
+      expect(
+        closureForModule(
+          groupedGraph,
+          "src/features/chatSearch/ChatSearchControl.tsx",
+        ),
+        module,
+      ).toContain(path.join(root, module).split(path.sep).join("/"));
     }
     for (const module of [
       "src/features/chatSearch/chatSearchExecution.ts",
@@ -1074,9 +1146,7 @@ describe("desktop-native chunk topology", () => {
     const headerMenuFile = groupedGraph.moduleFiles.get(
       "src/workbench/AgentHeaderMenu.tsx",
     );
-    expect(groupedGraph.chunkNames.get(headerMenuFile!)).toBe(
-      "AgentHeaderMenu",
-    );
+    expect(groupedGraph.chunkNames.get(headerMenuFile!)).toBe("deferred-js");
     expect(headerMenuFile).not.toBe(menuFile);
     expect(headerMenuFile).not.toBe(agentFile);
     expect(groupedGraph.allModules).toEqual(baselineGraph.allModules);
@@ -1101,7 +1171,14 @@ describe("desktop-native chunk topology", () => {
         facade,
       ).toEqual([]);
     }
-    expect(groupedGraph.dynamicFacades).toEqual(GROUPED_DYNAMIC_FACADES);
+    expect(appDynamicFacades(groupedGraph.dynamicFacades)).toEqual(
+      GROUPED_DYNAMIC_FACADES,
+    );
+    expect(
+      groupedGraph.dynamicFacades.filter((id) =>
+        MERMAID_VENDOR_DYNAMIC_FACADE.test(id),
+      ).length,
+    ).toBeGreaterThan(0);
     for (const [name, modules] of Object.entries(DEFERRED_CHAT_GROUPS)) {
       const file = groupedGraph.moduleFiles.get(modules[0]!);
       expect(groupedGraph.chunkNames.get(file!)).toBe(name);
@@ -1146,7 +1223,10 @@ describe("desktop-native chunk topology", () => {
       }
     }
     const mcp = "src/features/chat/ComposerMcpServers.tsx";
-    expect(groupedGraph.moduleFiles.get(mcp)).toBe(
+    expect(
+      groupedGraph.chunkNames.get(groupedGraph.moduleFiles.get(mcp)!),
+    ).toBe("deferred-js");
+    expect(groupedGraph.moduleFiles.get(mcp)).not.toBe(
       groupedGraph.moduleFiles.get(panel),
     );
     for (const root of [workbench, agent]) {
@@ -1381,8 +1461,33 @@ describe("desktop-native chunk topology", () => {
         id.endsWith("node_modules/@tauri-apps/api/window.js"),
       ),
     ).toBe(false);
-    expect(groupedGraph.dynamicFacades).toEqual(GROUPED_DYNAMIC_FACADES);
-    expect(ordinaryGraph.dynamicFacades).toEqual(ORDINARY_DYNAMIC_FACADES);
+    expect(appDynamicFacades(groupedGraph.dynamicFacades)).toEqual(
+      GROUPED_DYNAMIC_FACADES,
+    );
+    expect(
+      groupedGraph.dynamicFacades.filter((id) =>
+        MERMAID_VENDOR_DYNAMIC_FACADE.test(id),
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(appDynamicFacades(ordinaryGraph.dynamicFacades)).toEqual(
+      ORDINARY_DYNAMIC_FACADES,
+    );
+    for (const facade of [
+      "src/workbench/Workbench.tsx",
+      "src/workbench/AgentWorkbenchBody.tsx",
+      "src/features/files/FileSurface.tsx",
+      "src/features/diff/DiffSurface.tsx",
+      "src/features/search/SearchSurface.tsx",
+    ]) {
+      expect(
+        closureForModule(groupedGraph, facade).some(
+          (id) =>
+            id.endsWith("/src/features/artifacts/mermaidEngine.ts") ||
+            /node_modules\/(?:@mermaid-js\/|mermaid\/|katex\/)/.test(id),
+        ),
+        facade,
+      ).toBe(false);
+    }
 
     const fileClosure = closureForModule(
       groupedGraph,

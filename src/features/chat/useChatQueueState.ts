@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import {
   changeQueuedChatPrompt,
   persistQueuedChatPrompt,
-} from "../../app/chatAttachedContextState";
+} from "../../app/chatQueueActions";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage, ClientIntentId } from "../../domain/acp";
 import type { AttachedContext } from "../../domain/attachedContext";
