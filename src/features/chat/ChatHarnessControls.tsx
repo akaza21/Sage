@@ -183,7 +183,9 @@ export function ChatHarnessControls({
         ? "Loading…"
         : (inheriting?.model ??
           (drafting || !sessionOwnsSelection
-            ? currentModel?.name || currentModelId
+            ? currentModel
+              ? currentModel.name || currentModel.id
+              : null
             : null) ??
           "Model")),
   );

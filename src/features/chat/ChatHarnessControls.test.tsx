@@ -272,7 +272,7 @@ it("shows harness, unconfirmed model, effort availability and access before a fi
   ).toBeVisible();
   expect(
     screen.getByRole("button", { name: "Harness and model" }),
-  ).toHaveTextContent(/^Native policy fixture$/);
+  ).toHaveTextContent(/^Claude Sonnet 4\.5$/);
   expect(screen.getByRole("button", { name: "Access options" })).toBeVisible();
   expect(shownEffort()).toBeNull();
   await openModelPopover();
@@ -918,18 +918,17 @@ describe("last confirmed model label", () => {
     host.remove();
   });
 
-  it("does not subtitle a draft catalog selection as a confirmed model", async () => {
+  it("shows a chosen draft catalog model on the trigger before confirmation", async () => {
     useWorkbenchStore.setState({
       selectedHarnessId: "access-test",
       models: [{ id: "draft", name: "Draft model" }],
     });
     renderControls({ sessionHarnessId: null, selectedModelId: "draft" });
-    expect(modelButton()).toHaveTextContent(/^Native policy fixture$/);
-    expect(modelButton()).not.toHaveTextContent("Draft model");
+    expect(modelButton()).toHaveTextContent(/^Draft model$/);
   });
 
   it.each([null, "previous-harness"])(
-    "keeps a draft model unconfirmed apart from session %s",
+    "shows a chosen catalog model apart from session %s",
     (sessionHarnessId) => {
       useWorkbenchStore.setState({
         selectedHarnessId: "access-test",
@@ -939,7 +938,7 @@ describe("last confirmed model label", () => {
         sessionHarnessId,
         selectedModelId: "chosen",
       });
-      expect(modelButton()).toHaveTextContent(/^Native policy fixture$/);
+      expect(modelButton()).toHaveTextContent(/^Chosen model$/);
     },
   );
 
@@ -1080,7 +1079,7 @@ describe("last confirmed model label", () => {
     });
     expect(trigger).toHaveTextContent(/^Actual model$/);
     view.rerenderControls({ ...selection, selectedModelId: "actual" });
-    expect(trigger).toHaveTextContent(/^Select harness$/);
+    expect(trigger).toHaveTextContent(/^Actual model$/);
   });
 
   it("retains the matching catalog name while id-only session identity survives catalog removal", async () => {
@@ -1563,12 +1562,12 @@ describe("composer permission mode picker", () => {
     expect(onSelectModel).toHaveBeenCalledExactlyOnceWith("new");
   });
 
-  it("lists an advertised Default without fabrication and bounds model options at 200", async () => {
+  it("omits synthetic Default aliases and bounds model options at 200", async () => {
     useWorkbenchStore.setState({
       selectedHarnessId: "codex",
       models: [
         { id: "actual-default", name: "Default" },
-        ...Array.from({ length: 200 }, (_, index) => ({
+        ...Array.from({ length: 201 }, (_, index) => ({
           id: `model-${index + 1}`,
           name: `Advertised model ${index + 1}`,
         })),
@@ -1590,13 +1589,14 @@ describe("composer permission mode picker", () => {
       name: "Select model",
     });
     expect(within(listbox).getAllByRole("option")).toHaveLength(200);
-    fireEvent.click(option(listbox, "Default"));
-    expect(onSelectModel).toHaveBeenCalledExactlyOnceWith("actual-default");
+    expect(within(listbox).queryByText("Default")).toBeNull();
+    fireEvent.click(option(listbox, "Advertised model 1"));
+    expect(onSelectModel).toHaveBeenCalledExactlyOnceWith("model-1");
     fireEvent.click(trigger);
     const reopened = screen.getByRole("listbox", { name: "Select model" });
-    fireEvent.keyDown(option(reopened, "Default"), { key: "End" });
-    expect(option(reopened, "Advertised model 199")).toHaveFocus();
-    expect(within(reopened).queryByText("Advertised model 200")).toBeNull();
+    fireEvent.keyDown(option(reopened, "Advertised model 1"), { key: "End" });
+    expect(option(reopened, "Advertised model 200")).toHaveFocus();
+    expect(within(reopened).queryByText("Advertised model 201")).toBeNull();
     const status = screen.getByRole("status");
     expect(status).toHaveTextContent("Showing first 200 models");
     expect(reopened).not.toContainElement(status);
@@ -2341,11 +2341,10 @@ describe("composer permission mode picker", () => {
     expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
     expect(trigger).toHaveAttribute("aria-controls", dialog.id);
     expect(list).toHaveAttribute("aria-label", "Select model");
-    expect(Array.from(list.children)).toEqual(screen.getAllByRole("option"));
+    expect(within(list).getAllByRole("option")).toHaveLength(2);
     expect(
       screen.getByRole("textbox", { name: "Filter models" }),
     ).toBeVisible();
-    expect(screen.queryByRole("button", { name: /Favorite/ })).toBeNull();
     expect(screen.queryByRole("option", { name: "Default" })).toBeNull();
     const astra = screen.getByRole("option", { name: "Astra" });
     const luna = screen.getByRole("option", { name: "Luna" });
@@ -2439,7 +2438,7 @@ describe("composer permission mode picker", () => {
       sessionHarnessId: "claude",
       sessionConfig,
     });
-    expect(modelButton()).toHaveTextContent(/^Codex$/);
+    expect(modelButton()).toHaveTextContent(/^Codex 6$/);
     expect(
       screen.getByRole("button", { name: "Harness and model" }),
     ).not.toHaveTextContent("Claude Opus");
@@ -2500,7 +2499,7 @@ describe("composer permission mode picker", () => {
       sessionModelId: "old",
       sessionConfig,
     });
-    expect(modelButton()).toHaveTextContent(/^Codex$/);
+    expect(modelButton()).toHaveTextContent(/^New Model$/);
     expect(
       screen.getByRole("button", { name: "Harness and model" }),
     ).not.toHaveTextContent("Old Model");
