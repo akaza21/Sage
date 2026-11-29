@@ -1,6 +1,5 @@
 use super::*;
 use crate::acp::bindings::registry::{BindingProjectRoot, BindingRegistry};
-use crate::acp::runtime::HostPromptIntent;
 use crate::launch_profile::FixtureSelection;
 use sage_acp_protocol::lifecycle::Residency;
 use sage_acp_protocol::session_config::{

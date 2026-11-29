@@ -8,10 +8,7 @@ use super::{
     opencode::candidate_from_global_npm_shim,
     profile::{StandardAcpLaunch, profile_for},
 };
-use crate::{
-    acp::{bindings::adapter::AdapterRuntimeError, process::BoundedEnvironment},
-    project_registry::ProjectRootAuthority,
-};
+use crate::{acp::process::BoundedEnvironment, project_registry::ProjectRootAuthority};
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 
 fn artifact(path: PathBuf) -> StandardAcpArtifact {

@@ -1,6 +1,9 @@
 use std::sync::{Arc, RwLock};
 
-use crate::{acp::bindings::registry::BindingRegistry, harness_discovery::InstalledHarness};
+use crate::{
+    acp::bindings::{codex::admit_discovered_codex, registry::BindingRegistry},
+    harness_discovery::InstalledHarness,
+};
 
 #[derive(Debug)]
 pub(super) enum DiscoverySnapshot {

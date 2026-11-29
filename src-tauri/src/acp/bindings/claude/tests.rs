@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use sage_acp_protocol::{
-    contract::{SageRootId, SageServerRequestId},
+    contract::SageRootId,
     intent::{
         IMAGE_BASE64_MAX, ImageMediaType, NormalizedPayload, SafeResourceRef, ToolCategory,
         UnavailableResourceReason,
@@ -1837,14 +1837,4 @@ fn creations_beyond_the_frame_budget_are_promoted_on_a_later_frame_not_stranded(
         9 - promoted,
         "deferred creations promote as openable pairs"
     );
-}
-
-#[cfg(windows)]
-fn absolute(name: &str) -> PathBuf {
-    PathBuf::from(format!(r"C:\sage-h3-fixture\{name}"))
-}
-
-#[cfg(not(windows))]
-fn absolute(name: &str) -> PathBuf {
-    PathBuf::from(format!("/sage-h3-fixture/{name}"))
 }

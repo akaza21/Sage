@@ -1,7 +1,15 @@
 use super::*;
-use crate::acp::bindings::runtime::NativeRuntime;
-use crate::acp::{session_config::ConfigChannel, transport::IncrementalFrameDecoder};
+use crate::acp::bindings::runtime::{LaunchableRuntime, NativeRuntime};
+use crate::acp::{
+    process::LaunchSpec, session_config::ConfigChannel, transport::IncrementalFrameDecoder,
+};
 use sage_acp_protocol::{scheduler::RuntimeOwner, session_config::ConfigIntent};
+
+impl LaunchableRuntime for ClaudeRuntime {
+    fn launch_spec(&mut self) -> Result<LaunchSpec, AdapterRuntimeError> {
+        Err(AdapterRuntimeError::LaunchUnavailable)
+    }
+}
 
 pub(crate) struct InMemoryClaude(NativeRuntime);
 
@@ -26,7 +34,7 @@ impl InMemoryClaude {
         config_options: Value,
     ) -> Self {
         let mut runtime =
-            ClaudeRuntime::new(None, [7; 32], owner.runtime_epoch, owner.session_id.clone());
+            ClaudeRuntime::new([7; 32], owner.runtime_epoch, owner.session_id.clone());
         super::tests::initialize(&mut runtime);
         let mut runtime = NativeRuntime::new(runtime);
         runtime.attach_config(owner.clone(), channel);
