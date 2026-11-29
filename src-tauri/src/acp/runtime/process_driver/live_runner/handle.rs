@@ -89,12 +89,10 @@ impl LiveRunnerHandle {
                 match activation.take_zero_process_handoff_before(cleanup_deadline) {
                     Ok(handoff) => ActivationStartFailure::Teardown {
                         handoff,
-                        error: HostError::Deadline,
                         substep: RunnerStartSubstep::Timeout,
                     },
                     Err(failure) => ActivationStartFailure::Retained {
                         driver: failure.driver,
-                        error: HostError::Deadline,
                         substep: RunnerStartSubstep::Timeout,
                     },
                 },
@@ -104,7 +102,6 @@ impl LiveRunnerHandle {
         if retained.is_some() {
             return Err(ActivationStartFailure::Retained {
                 driver: activation,
-                error: HostError::State,
                 substep: RunnerStartSubstep::Spawn,
             });
         }
@@ -148,12 +145,10 @@ impl LiveRunnerHandle {
             match driver.take_zero_process_handoff_before(cleanup_deadline) {
                 Ok(handoff) => ActivationStartFailure::Teardown {
                     handoff,
-                    error: HostError::Unavailable,
                     substep: RunnerStartSubstep::Spawn,
                 },
                 Err(failure) => ActivationStartFailure::Retained {
                     driver: failure.driver,
-                    error: HostError::Unavailable,
                     substep: RunnerStartSubstep::Spawn,
                 },
             }
@@ -178,7 +173,6 @@ impl LiveRunnerHandle {
                 {
                     Ok(Err(failure)) => Err(failure),
                     Ok(Ok(())) | Err(_) => Err(ActivationStartFailure::OwnedByRunner {
-                        error: HostError::Deadline,
                         substep: RunnerStartSubstep::Timeout,
                     }),
                 }
@@ -192,7 +186,6 @@ impl LiveRunnerHandle {
                 self.abort(TreeExit::ParentShutdown);
                 finish_failed_start(&mut retained, cleanup_deadline);
                 Err(ActivationStartFailure::OwnedByRunner {
-                    error: HostError::Unavailable,
                     substep: RunnerStartSubstep::Unexpected,
                 })
             }
@@ -351,9 +344,10 @@ impl LiveRunnerHandle {
 
 fn finish_failed_start(retained: &mut Option<BoundedThread>, deadline: Instant) {
     let completed = retained.as_mut().is_some_and(|runner| {
-        runner
-            .wait(deadline.saturating_duration_since(Instant::now()))
-            .is_ok()
+        matches!(
+            runner.wait(deadline.saturating_duration_since(Instant::now())),
+            Ok(()) | Err(ThreadWaitError::Panicked)
+        )
     });
     if completed {
         *retained = None;

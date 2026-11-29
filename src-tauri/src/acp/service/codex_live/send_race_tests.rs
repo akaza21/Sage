@@ -287,7 +287,7 @@ fn a_racing_send_survives_neutral_session_events_but_not_a_model_change() {
             .await
         {
             Ok(PrepareDispatch::Applied(dispatch)) => Ok(turn_state(&database, &dispatch)),
-            Ok(PrepareDispatch::Duplicate(_)) => Err("duplicate".to_owned()),
+            Ok(PrepareDispatch::Duplicate) => Err("duplicate".to_owned()),
             Err(failure) => Err(format!("{:?}", failure.error)),
         };
 

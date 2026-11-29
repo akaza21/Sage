@@ -19,9 +19,11 @@ use sage_process::error::LaunchError;
 
 mod harness_turn;
 
+#[cfg(all(test, windows, feature = "acp-fixture"))]
+use super::TeardownCause;
 use super::{
     CoordinatorZeroToken, DriverClock, DriverError, DriverMailbox, ProcessAdapterDriver,
-    ProcessTreeControl, StdinTransport, TeardownCause, TreeLeaseOwner, driver::DriverState,
+    ProcessTreeControl, StdinTransport, TreeLeaseOwner, driver::DriverState,
 };
 
 impl<A, J, R, T, C, L> ProcessAdapterDriver<A, J, R, T, C, L>
@@ -115,12 +117,15 @@ where
         }
         let (exit, proof) = wait_zero(&self.control).map_err(|_| DriverError::Tree)?;
         let lease = self.lease.take().ok_or(DriverError::Tree)?;
+        #[cfg(not(all(test, windows, feature = "acp-fixture")))]
+        let _ = (exit, cause);
         Ok(ZeroProcessHandoff {
             lease,
             proof,
+            #[cfg(all(test, windows, feature = "acp-fixture"))]
             exit,
+            #[cfg(all(test, windows, feature = "acp-fixture"))]
             cause,
-            first_delivery_unknown: self.first_delivery_unknown,
         })
     }
 }
@@ -354,8 +359,8 @@ where
             }
         };
         let dispatch = match prepared {
-            PrepareDispatch::Applied(dispatch) => dispatch,
-            PrepareDispatch::Duplicate(_) => {
+            PrepareDispatch::Applied(dispatch) => *dispatch,
+            PrepareDispatch::Duplicate => {
                 return Err(Box::new(PrepareDriverTurnFailure {
                     parts: self,
                     recovery: None,
@@ -368,7 +373,7 @@ where
             Err(_) => {
                 return Err(Box::new(PrepareDriverTurnFailure {
                     parts: self,
-                    recovery: Some(PrepareRecovery::Committed(dispatch)),
+                    recovery: Some(PrepareRecovery::Committed(Box::new(dispatch))),
                     error: PrepareDriverTurnError::Identity,
                 }));
             }
@@ -377,21 +382,20 @@ where
             Ok(driver) => Ok(PreparedDriverTurn { driver, dispatch }),
             Err(failure) => Err(Box::new(PrepareDriverTurnFailure {
                 parts: failure.driver,
-                recovery: Some(PrepareRecovery::Committed(dispatch)),
+                recovery: Some(PrepareRecovery::Committed(Box::new(dispatch))),
                 error: PrepareDriverTurnError::Rebind(failure.error),
             })),
         }
     }
 }
 
-#[expect(
-    dead_code,
-    reason = "held so the handoff owns the lease until teardown; nothing reads its cause yet"
-)]
+/// Fail-closed ownership handoff after zero-process convergence for a
+/// post-activation process driver.
 pub(crate) struct ZeroProcessHandoff<L, P> {
     pub(crate) lease: L,
     pub(crate) proof: P,
+    #[cfg(all(test, windows, feature = "acp-fixture"))]
     pub(crate) exit: TreeExit,
+    #[cfg(all(test, windows, feature = "acp-fixture"))]
     pub(crate) cause: TeardownCause,
-    pub(crate) first_delivery_unknown: Option<super::FirstDeliveryUnknown>,
 }

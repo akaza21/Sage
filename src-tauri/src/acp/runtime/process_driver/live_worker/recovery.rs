@@ -336,6 +336,14 @@ where
             owner,
             cursor,
         } => boxed(|| handle_terminal(failure.state, owner, cursor, context, envelope)).await,
+        FirstTurnWorkerRecovery::Halted(guard) => {
+            tracing::warn!(
+                recovery_phase = guard.phase(),
+                "ACP worker rejected command while halted in recovery"
+            );
+            envelope.reject(HostError::RecoveryRequired);
+            FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::Halted(guard)))
+        }
         retained => {
             envelope.reject(HostError::RecoveryRequired);
             FirstTurnWorkerState::Recovery(Box::new(retained))

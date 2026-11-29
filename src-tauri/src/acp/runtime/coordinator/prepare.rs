@@ -5,27 +5,26 @@ pub(crate) struct PrepareFailure {
     pub(crate) recovery: Option<PrepareRecovery>,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the failure owns the reservation until recovery; only tests inspect it"
-    )
-)]
 pub(crate) enum PrepareRecovery {
     Ambiguous(AmbiguousTurnReservation),
-    Committed(ActiveDispatch),
+    Committed(Box<ActiveDispatch>),
 }
 
-#[expect(
-    dead_code,
-    reason = "held so the failure owns the reservation until recovery"
-)]
+/// Retains an un-aborted [`TurnReservation`] after an ambiguous turn-open
+/// outcome so scheduler capacity stays charged until explicit zero-process
+/// recovery clears the slot.
 pub(crate) struct AmbiguousTurnReservation {
-    pub(super) reservation: TurnReservation,
-    pub(super) journal: JournalHandle,
-    pub(super) publisher: Arc<dyn ProjectionPublisher>,
+    pub(super) reservation: Option<TurnReservation>,
+    #[cfg(test)]
     pub(super) mutation: Box<StoreMutation>,
+}
+
+impl Drop for AmbiguousTurnReservation {
+    fn drop(&mut self) {
+        // Dropping without `abort_proven_absent` retains the reservation's
+        // fail-closed invariant until authoritative zero-process recovery.
+        drop(self.reservation.take());
+    }
 }
 
 impl std::fmt::Debug for PrepareFailure {
@@ -39,13 +38,29 @@ impl std::fmt::Debug for PrepareFailure {
 }
 
 impl PrepareRecovery {
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Self::Ambiguous(_) => "ambiguous",
+            Self::Committed(_) => "committed",
+        }
+    }
+
+    pub(crate) fn release(self) {
+        match self {
+            Self::Ambiguous(mut reservation) => {
+                drop(reservation.reservation.take());
+            }
+            Self::Committed(dispatch) => drop(dispatch),
+        }
+    }
+
     // The error owns the exact scheduler reservation/dispatch so callers cannot
     // accidentally release capacity while authoritative recovery is pending.
     #[cfg(test)]
     #[allow(clippy::result_large_err)]
     pub(crate) fn committed_dispatch(self) -> Result<ActiveDispatch, Self> {
         match self {
-            Self::Committed(dispatch) => Ok(dispatch),
+            Self::Committed(dispatch) => Ok(*dispatch),
             recovery => Err(recovery),
         }
     }
@@ -66,8 +81,11 @@ impl AmbiguousTurnReservation {
     }
 
     #[cfg(test)]
-    pub(crate) fn abort_proven_absent(self) -> Result<(), CoordinatorError> {
-        self.reservation.abort_before_durable_commit()?;
+    pub(crate) fn abort_proven_absent(mut self) -> Result<(), CoordinatorError> {
+        self.reservation
+            .take()
+            .expect("ambiguous turn reservation retained")
+            .abort_before_durable_commit()?;
         Ok(())
     }
 }
@@ -117,12 +135,13 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
         mutation: StoreMutation,
         error: CoordinatorError,
     ) -> Box<PrepareFailure> {
+        #[cfg(not(test))]
+        let _ = &mutation;
         Box::new(PrepareFailure {
             error,
             recovery: Some(PrepareRecovery::Ambiguous(AmbiguousTurnReservation {
-                reservation,
-                journal: self.journal.clone(),
-                publisher: Arc::clone(&self.publisher),
+                reservation: Some(reservation),
+                #[cfg(test)]
                 mutation: Box::new(mutation),
             })),
         })

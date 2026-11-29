@@ -1,7 +1,7 @@
 use crate::acp::{
     bindings::adapter::{HarnessAdapter, ResourceMapper},
     runtime::{
-        ActivationProcessDriver, ActivationTransport, CoordinatorActivationJournal, HostError,
+        ActivationProcessDriver, ActivationTransport, CoordinatorActivationJournal,
         RunnerProcessControl,
     },
 };
@@ -19,7 +19,6 @@ where
     C: RunnerProcessControl,
 {
     pub(super) driver: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, C>,
-    pub(super) error: HostError,
     pub(super) substep: RunnerStartSubstep,
 }
 
@@ -38,7 +37,6 @@ where
         return Err(Box::new(ActivationCompletionFailure {
             substep: driver.startup_step().into(),
             driver,
-            error: HostError::Unavailable,
         }));
     }
     loop {
@@ -56,7 +54,6 @@ where
             return Err(Box::new(ActivationCompletionFailure {
                 substep: driver.startup_step().into(),
                 driver,
-                error: HostError::RecoveryRequired,
             }));
         }
     }

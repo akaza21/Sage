@@ -109,7 +109,7 @@ where
             clock,
             ..
         } = self;
-        let (exit, proof) = match wait_zero(&control) {
+        let (_exit, proof) = match wait_zero(&control) {
             Ok(value) => value,
             Err(_) => {
                 return Err(Box::new(ActivationRebindFailure {
@@ -131,9 +131,9 @@ where
             Ok(parts) => Ok(ActivationZeroProcessHandoff {
                 parts,
                 proof,
-                exit,
-                cause,
+                #[cfg(all(test, windows, feature = "acp-fixture"))]
                 owner,
+                #[cfg(test)]
                 first_delivery_unknown,
             }),
             Err(error) => {
@@ -212,12 +212,7 @@ where
             }
         };
         match pump.try_into_recovery_parts() {
-            Ok(parts) => Ok(ActivationProjectionRecoveryHandoff {
-                parts,
-                proof,
-                owner,
-                first_delivery_unknown,
-            }),
+            Ok(parts) => Ok(ActivationProjectionRecoveryHandoff { parts, proof }),
             Err(error) => {
                 let (pump, _) = *error;
                 Err(Box::new(ActivationRebindFailure {

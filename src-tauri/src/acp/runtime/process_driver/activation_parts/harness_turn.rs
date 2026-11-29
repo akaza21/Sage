@@ -30,7 +30,7 @@ impl<A: HarnessAdapter, R: ResourceMapper, T: StdinTransport, C: ProcessTreeCont
             Err(_) => {
                 return Err(Box::new(PrepareActivationTurnFailure {
                     parts: self,
-                    recovery: Some(PrepareRecovery::Committed(dispatch)),
+                    recovery: Some(PrepareRecovery::Committed(Box::new(dispatch))),
                     error: PrepareActivationTurnError::Identity,
                 }));
             }
