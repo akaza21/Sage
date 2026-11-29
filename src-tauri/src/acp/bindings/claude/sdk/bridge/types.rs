@@ -178,7 +178,7 @@ pub(in crate::acp::bindings::claude::sdk) enum BridgeEvent {
         text: Option<String>,
         exit_code: Option<i32>,
     },
-    PermissionAsk(PermissionAsk),
+    PermissionAsk(Box<PermissionAsk>),
     PermissionWithdrawn(String),
     Usage {
         used: u64,

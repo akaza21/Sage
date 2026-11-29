@@ -24,6 +24,13 @@ use crate::acp::bindings::{
 };
 use crate::acp::redaction::text::redact_reply;
 
+pub(in crate::acp::bindings::claude::sdk) struct ToolFinishData {
+    pub(in crate::acp::bindings::claude::sdk) id: String,
+    pub(in crate::acp::bindings::claude::sdk) failed: bool,
+    pub(in crate::acp::bindings::claude::sdk) text: Option<String>,
+    pub(in crate::acp::bindings::claude::sdk) exit_code: Option<i32>,
+}
+
 impl SdkTranslator {
     pub(in crate::acp::bindings::claude::sdk) fn translate_tool_start(
         &mut self,
@@ -104,14 +111,17 @@ impl SdkTranslator {
 
     pub(in crate::acp::bindings::claude::sdk) fn translate_tool_finish(
         &mut self,
-        id: String,
-        failed: bool,
-        text: Option<String>,
-        exit_code: Option<i32>,
+        finish: ToolFinishData,
         identity: &TurnIds<'_>,
         resources: &dyn ResourceMapper,
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
+        let ToolFinishData {
+            id,
+            failed,
+            text,
+            exit_code,
+        } = finish;
         self.ensure_running(identity, out)?;
         let Some(tool) = self.tools.get_mut(&id) else {
             return Ok(());

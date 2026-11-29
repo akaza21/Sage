@@ -68,7 +68,7 @@ fn text(chunk: &str) -> Value {
             "delta":{"type":"text_delta","text":chunk}}})
 }
 
-fn ends<'a>(inbound: &'a Inbound, id: u64) -> Option<&'a TurnOutcome> {
+fn ends(inbound: &Inbound, id: u64) -> Option<&TurnOutcome> {
     let target = id.to_string();
     inbound.events.iter().find_map(|event| match event {
         BridgeEvent::TurnEnd {

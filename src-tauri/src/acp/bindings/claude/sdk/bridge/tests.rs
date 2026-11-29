@@ -75,7 +75,7 @@ pub(super) fn prompt(bridge: &mut SdkBridge, id: u64) -> Value {
         .unwrap()
 }
 
-fn turn_end<'a>(inbound: &'a Inbound, id: u64) -> Option<&'a TurnOutcome> {
+fn turn_end(inbound: &Inbound, id: u64) -> Option<&TurnOutcome> {
     let target = id.to_string();
     inbound.events.iter().find_map(|event| match event {
         BridgeEvent::TurnEnd {

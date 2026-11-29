@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use super::super::{
     bridge::{BridgeEvent, FailedPending, Inbound},
-    runtime_translate::auth_refusal_detail,
+    runtime_translate::{auth_refusal_detail, turn::ToolFinishData},
 };
 use super::{
     ActiveSdkSession, ActiveTurn, ClaudeSdkRuntime, SdkBridge, sdk_capabilities, sdk_frame,
@@ -337,12 +337,20 @@ impl ClaudeSdkRuntime {
                         exit_code,
                     } => {
                         self.translator.translate_tool_finish(
-                            id, failed, text, exit_code, &ids, resources, &mut out,
+                            ToolFinishData {
+                                id,
+                                failed,
+                                text,
+                                exit_code,
+                            },
+                            &ids,
+                            resources,
+                            &mut out,
                         )?;
                     }
                     BridgeEvent::PermissionAsk(ask) => {
                         self.translator.translate_permission_ask(
-                            ask,
+                            *ask,
                             &ids,
                             &mut self.denials,
                             &mut self.next_denial_sequence,

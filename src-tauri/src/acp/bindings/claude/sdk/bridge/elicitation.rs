@@ -76,7 +76,7 @@ impl SdkBridge {
         );
         inbound
             .events
-            .push(BridgeEvent::PermissionAsk(PermissionAsk {
+            .push(BridgeEvent::PermissionAsk(Box::new(PermissionAsk {
                 wire_id,
                 tool_call_id: row,
                 tool_name: ROW_TOOL.to_owned(),
@@ -101,7 +101,7 @@ impl SdkBridge {
                 plan_exit: false,
                 user_input: Some(form),
                 elicitation_title: Some(title),
-            }));
+            })));
     }
 }
 

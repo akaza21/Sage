@@ -143,7 +143,7 @@ impl SdkBridge {
         );
         inbound
             .events
-            .push(BridgeEvent::PermissionAsk(PermissionAsk {
+            .push(BridgeEvent::PermissionAsk(Box::new(PermissionAsk {
                 wire_id,
                 tool_call_id,
                 tool_name: name.to_owned(),
@@ -157,7 +157,7 @@ impl SdkBridge {
                 plan_exit: name == "ExitPlanMode",
                 user_input,
                 elicitation_title: None,
-            }));
+            })));
         Ok(())
     }
 

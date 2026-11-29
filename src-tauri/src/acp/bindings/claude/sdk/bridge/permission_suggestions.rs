@@ -39,7 +39,7 @@ pub(super) const DECLINED: &str = "The user declined this tool use.";
 pub(super) const KEEP_PLANNING: &str =
     "The user chose to keep planning. Stop and wait for the user to say what to change.";
 
-pub(super) fn opt_text<'a>(request: &'a Value, key: &str) -> Option<String> {
+pub(super) fn opt_text(request: &Value, key: &str) -> Option<String> {
     request
         .get(key)
         .and_then(Value::as_str)
