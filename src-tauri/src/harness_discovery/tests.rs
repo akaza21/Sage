@@ -786,3 +786,211 @@ fn npm_global_layout_discovers_pi_without_path_injection() {
     );
     fs::remove_dir_all(app_data).expect("remove scratch directory");
 }
+
+#[test]
+fn symlinked_and_junctioned_path_roots_are_discovered_safely() {
+    let directory = scratch_dir();
+    let real_bin = directory.join("real-bin");
+    fs::create_dir(&real_bin).expect("create target dir");
+    let target_exe = write_script(
+        &real_bin,
+        test_basename(HarnessExecutable::Codex),
+        "echo codex-cli 0.146.0",
+    );
+    let canonical_exe = fs::canonicalize(&target_exe).expect("canonical target exe");
+    let canonical_dir = fs::canonicalize(&real_bin).expect("canonical target dir");
+
+    #[cfg(windows)]
+    {
+        let junction_dir = directory.join("nvm-junction");
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction_dir)
+            .arg(&real_bin)
+            .output()
+            .expect("create NTFS junction");
+        assert!(status.status.success(), "mklink /J failed: {:?}", status);
+        let roots = path_roots_from(Some(junction_dir.as_os_str()));
+        assert_eq!(roots, vec![canonical_dir.clone()]);
+        let scanned = scan_candidates_from_roots(
+            expected_basenames(HarnessExecutable::Codex),
+            roots.into_iter().map(|root| (DiscoverySource::Path, root)),
+        );
+        assert_eq!(
+            discover_from_candidates(HarnessExecutable::Codex, scanned, ProbeLimits::PRODUCTION),
+            HarnessDiscovery::Present(DiscoveredHarness {
+                executable: canonical_exe.clone(),
+                version: HarnessVersion {
+                    major: 0,
+                    minor: 146,
+                    patch: 0
+                },
+                source: DiscoverySource::Path,
+            })
+        );
+        let _ = fs::remove_dir(&junction_dir);
+
+        let symlink_dir = directory.join("symlink-bin");
+        if std::os::windows::fs::symlink_dir(&real_bin, &symlink_dir).is_ok() {
+            assert_eq!(
+                path_roots_from(Some(symlink_dir.as_os_str())),
+                vec![canonical_dir.clone()]
+            );
+            let _ = fs::remove_dir(&symlink_dir);
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        let symlink_dir = directory.join("symlink-bin");
+        std::os::unix::fs::symlink(&real_bin, &symlink_dir).expect("create symlinked dir");
+        let roots = path_roots_from(Some(symlink_dir.as_os_str()));
+        assert_eq!(roots, vec![canonical_dir.clone()]);
+        let scanned = scan_candidates_from_roots(
+            expected_basenames(HarnessExecutable::Codex),
+            roots.into_iter().map(|root| (DiscoverySource::Path, root)),
+        );
+        assert_eq!(
+            discover_from_candidates(HarnessExecutable::Codex, scanned, ProbeLimits::PRODUCTION),
+            HarnessDiscovery::Present(DiscoveredHarness {
+                executable: canonical_exe,
+                version: HarnessVersion {
+                    major: 0,
+                    minor: 146,
+                    patch: 0
+                },
+                source: DiscoverySource::Path,
+            })
+        );
+    }
+
+    fs::remove_dir_all(directory).expect("remove scratch directory");
+}
+
+#[test]
+fn broken_file_and_unc_path_roots_are_rejected() {
+    let directory = scratch_dir();
+    let regular_file = write_script(&directory, "not-a-dir", "echo ok");
+    assert!(path_roots_from(Some(regular_file.as_os_str())).is_empty());
+
+    let missing_target = directory.join("missing-target");
+    let broken_link = directory.join("broken-link");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&missing_target, &broken_link).expect("broken link");
+        assert!(path_roots_from(Some(broken_link.as_os_str())).is_empty());
+    }
+    #[cfg(windows)]
+    {
+        if std::os::windows::fs::symlink_dir(&missing_target, &broken_link).is_ok() {
+            assert!(path_roots_from(Some(broken_link.as_os_str())).is_empty());
+        }
+        let unc = std::ffi::OsStr::new(r"\\fileserver\share\bin");
+        assert!(path_roots_from(Some(unc)).is_empty());
+    }
+    fs::remove_dir_all(directory).expect("remove scratch directory");
+}
+
+#[cfg(windows)]
+#[test]
+fn expanded_windows_known_install_roots_cover_all_installers() {
+    let roots = super::candidates::known_install_roots_from_windows_env(
+        InstallLayout::NpmGlobal,
+        Some(std::ffi::OsStr::new(r"C:\Users\tester")),
+        Some(std::ffi::OsStr::new(r"C:\Users\tester\AppData\Roaming")),
+        Some(std::ffi::OsStr::new(r"C:\Users\tester\AppData\Local")),
+    );
+    for expected in [
+        r"C:\Users\tester\.local\bin",
+        r"C:\Users\tester\AppData\Roaming\npm",
+        r"C:\Users\tester\AppData\Local\pnpm",
+        r"C:\Users\tester\AppData\Roaming\pnpm",
+        r"C:\Users\tester\.bun\bin",
+        r"C:\Users\tester\.volta\bin",
+        r"C:\Users\tester\scoop\shims",
+        r"C:\Users\tester\.cargo\bin",
+        r"C:\Users\tester\.opencode\bin",
+    ] {
+        assert!(
+            roots.contains(&PathBuf::from(expected)),
+            "missing Windows install root {expected}: {roots:?}"
+        );
+    }
+}
+
+#[cfg(not(windows))]
+#[test]
+fn expanded_unix_known_install_roots_cover_all_installers() {
+    let roots = super::candidates::known_install_roots_from_home(
+        InstallLayout::NpmGlobal,
+        Some(std::ffi::OsStr::new("/Users/tester")),
+    );
+    for expected in [
+        "/Users/tester/.local/bin",
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        "/Users/tester/.npm-global/bin",
+        "/Users/tester/.bun/bin",
+        "/Users/tester/.volta/bin",
+        "/Users/tester/.cargo/bin",
+        "/Users/tester/.opencode/bin",
+    ] {
+        assert!(
+            roots.contains(&PathBuf::from(expected)),
+            "missing Unix install root {expected}: {roots:?}"
+        );
+    }
+}
+
+#[test]
+fn binary_override_takes_priority_and_rejects_unsafe_paths() {
+    let directory = scratch_dir();
+    let path_dir = directory.join("path-bin");
+    let custom_dir = directory.join("custom-bin");
+    fs::create_dir_all(&path_dir).expect("create path dir");
+    fs::create_dir_all(&custom_dir).expect("create custom dir");
+
+    let path_exe = write_script(
+        &path_dir,
+        test_basename(HarnessExecutable::Codex),
+        "echo codex-cli 0.140.0",
+    );
+    let custom_name = if cfg!(windows) {
+        "custom-codex.cmd"
+    } else {
+        "custom-codex"
+    };
+    let custom_exe = write_script(&custom_dir, custom_name, "echo codex-cli 0.167.1");
+    let canonical_custom = fs::canonicalize(&custom_exe).expect("canonical override");
+
+    let spec = super::known_harness_spec("codex").expect("codex spec");
+    let selected = super::candidates::select_spec_candidate(
+        spec,
+        Some(&custom_exe),
+        &[super::candidates::Candidate {
+            executable: path_exe,
+            source: DiscoverySource::Path,
+        }],
+        &[],
+        None,
+    )
+    .expect("override candidate selected");
+    assert_eq!(selected.source, DiscoverySource::Override);
+    assert_eq!(selected.executable, canonical_custom);
+
+    assert!(super::validate_override_file(Path::new("relative/codex")).is_err());
+    assert!(super::validate_override_file(&directory).is_err());
+    #[cfg(windows)]
+    {
+        assert!(super::validate_override_file(Path::new(r"\\server\share\codex.exe")).is_err());
+        let txt = directory.join("notes.txt");
+        fs::write(&txt, "not executable").expect("write txt");
+        assert!(super::validate_override_file(&txt).is_err());
+        assert_eq!(
+            super::clean_display_path(Path::new(r"\\?\C:\Users\dev\.local\bin\claude.exe")),
+            r"C:\Users\dev\.local\bin\claude.exe"
+        );
+    }
+
+    fs::remove_dir_all(directory).expect("remove scratch directory");
+}

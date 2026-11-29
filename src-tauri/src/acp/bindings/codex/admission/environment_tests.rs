@@ -286,3 +286,33 @@ fn observed_admission_fails_closed_on_missing_launch_inputs_and_bad_config() {
     inputs.0.lock().unwrap().config = Ok(None);
     executable.admit(inputs).unwrap().revalidate().unwrap();
 }
+
+#[test]
+fn codex_home_override_injects_env_and_reads_override_config() {
+    use super::environment::{ObservedLaunchInputs, SystemLaunchInputs, observed_environment};
+    let dir = std::env::temp_dir().join(format!("sage-codex-home-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("config.toml"),
+        "model_provider = \"openai\"\n[model_providers.openai]\nenv_key = \"CUSTOM_KEY\"\n",
+    )
+    .unwrap();
+    let inputs = SystemLaunchInputs::with_codex_home(Some(dir.to_string_lossy().into_owned()));
+    assert_eq!(
+        inputs.variable("CODEX_HOME").as_deref(),
+        Some(dir.to_string_lossy().as_ref())
+    );
+    let config = inputs.config().unwrap().expect("custom config.toml read");
+    assert!(std::str::from_utf8(&config).unwrap().contains("CUSTOM_KEY"));
+
+    let test_inputs = TestLaunchInputs::default();
+    test_inputs
+        .0
+        .lock()
+        .unwrap()
+        .variables
+        .insert("CODEX_HOME".into(), dir.to_string_lossy().into_owned());
+    let env = observed_environment(Path::new("codex"), &test_inputs).unwrap();
+    assert!(env.contains(&("CODEX_HOME".into(), dir.to_string_lossy().into_owned())));
+    std::fs::remove_dir_all(dir).ok();
+}

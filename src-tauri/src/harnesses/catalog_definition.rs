@@ -87,11 +87,34 @@ pub(super) fn definition(
         update: None,
         latest_version: None,
         requires_project_root: false,
+        resolved_path: None,
+        binary_source: None,
+        install_command: None,
+        config_dir_env_var: None,
     };
     definition
         .validate_transport_contract()
         .expect("curated harness metadata must satisfy its transport contract");
     definition
+}
+
+impl super::HarnessCatalog {
+    pub(crate) fn onboarding_definitions(&self) -> Vec<HarnessDefinition> {
+        let mut definitions = self.definitions();
+        for definition in &mut definitions {
+            if let Some(spec) = crate::harness_discovery::known_harness_spec(&definition.id) {
+                definition.install_command = spec.install_command.map(str::to_owned);
+                definition.config_dir_env_var = spec.config_dir_env_var.map(str::to_owned);
+            }
+            if let Some((installed, source)) = self.discovered_with_source(&definition.id) {
+                definition.resolved_path = Some(crate::harness_discovery::clean_display_path(
+                    &installed.executable,
+                ));
+                definition.binary_source = source.map(Into::into);
+            }
+        }
+        definitions
+    }
 }
 
 /// Untrusted CLI version prose may contain paths or secrets. Project only a
@@ -154,6 +177,49 @@ mod tests {
             "0.155.0-alpha/secret",
         ] {
             assert_eq!(safe_display_version(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn onboarding_definitions_expose_metadata_without_polluting_bootstrap_definitions() {
+        let catalog = super::super::HarnessCatalog::default();
+        let path = if cfg!(windows) {
+            r"\\?\C:\tools\claude.exe"
+        } else {
+            "/usr/local/bin/claude"
+        };
+        catalog.apply_presence_with_sources(vec![(
+            crate::harness_discovery::InstalledHarness {
+                id: "claude-code",
+                executable: std::path::PathBuf::from(path),
+                version: Some("2.1.0".into()),
+            },
+            crate::harness_discovery::DiscoverySource::Override,
+        )]);
+
+        let bootstrap = catalog.definitions();
+        let claude_bootstrap = bootstrap.iter().find(|d| d.id == "claude-code").unwrap();
+        assert_eq!(claude_bootstrap.resolved_path, None);
+        assert_eq!(claude_bootstrap.binary_source, None);
+        assert_eq!(claude_bootstrap.install_command, None);
+        assert_eq!(claude_bootstrap.config_dir_env_var, None);
+
+        let onboarding = catalog.onboarding_definitions();
+        let claude_onboarding = onboarding.iter().find(|d| d.id == "claude-code").unwrap();
+        assert_eq!(
+            claude_onboarding.binary_source,
+            Some(sage_domain::harness::HarnessBinarySource::Override)
+        );
+        assert_eq!(
+            claude_onboarding.config_dir_env_var.as_deref(),
+            Some("CLAUDE_CONFIG_DIR")
+        );
+        assert!(claude_onboarding.install_command.is_some());
+        if cfg!(windows) {
+            assert_eq!(
+                claude_onboarding.resolved_path.as_deref(),
+                Some(r"C:\tools\claude.exe")
+            );
         }
     }
 }

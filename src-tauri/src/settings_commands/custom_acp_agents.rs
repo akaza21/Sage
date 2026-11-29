@@ -40,7 +40,7 @@ async fn blocking(
         .map_err(|_| "Saving the agent stopped unexpectedly.".to_owned())??;
     let _ = app.emit(
         "harness-discovery-changed-v1",
-        app.state::<AppState>().harnesses.definitions(),
+        app.state::<AppState>().harnesses.onboarding_definitions(),
     );
     Ok(agents)
 }

@@ -6,9 +6,8 @@ import {
   harnessSetUpdateCheck,
   harnessUpdateCheck,
 } from "../../ports/nativeHarnessUpdateCheckPort";
-import { SettingsRow } from "./SettingsRow";
 
-/** The npm check switch at the top of Settings › Harnesses. */
+/** Compact npm update-check toggle in the Harnesses toolbar. */
 export function HarnessUpdateCheckSetting() {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
@@ -30,11 +29,12 @@ export function HarnessUpdateCheckSetting() {
     void run(harnessSetUpdateCheck(next)).finally(() => setSaving(false));
   };
   return (
-    <div className="agent-settings__card">
-      <SettingsRow
-        title="Check npm for new harness versions"
-        description="When Sage starts or you refresh (at most every 6 hours), Sage asks npm, through your own Node.js, for the latest release of each installed harness. Off: Sage runs no npm command."
+    <>
+      <label
+        className="agent-settings__row"
+        title="Check npm for new harness versions at startup and refresh (at most every 6 hours)."
       >
+        <span>Check for updates</span>
         <input
           className="switch"
           type="checkbox"
@@ -44,9 +44,9 @@ export function HarnessUpdateCheckSetting() {
           disabled={enabled === null || saving}
           onChange={(event) => change(event.target.checked)}
         />
-      </SettingsRow>
+      </label>
       {error ? <p role="alert">{error}</p> : null}
-    </div>
+    </>
   );
 }
 

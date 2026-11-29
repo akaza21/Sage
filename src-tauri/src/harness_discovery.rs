@@ -30,8 +30,8 @@ pub(crate) use claude::{cached_sha256_file, sha256_file};
 #[cfg(test)]
 pub(crate) use display_versions::enrich_installed_harness_versions;
 pub(crate) use display_versions::{
-    DisplayVersionCache, discover_installed_harness_presence,
-    enrich_installed_harness_versions_each,
+    DisplayVersionCache, discover_installed_harness_presence_with_overrides,
+    enrich_installed_harness_versions_each_with_sources,
 };
 #[cfg(all(test, windows))]
 pub(crate) use npm_package::npm_package_bin;
@@ -40,15 +40,18 @@ pub(crate) use npm_package::npm_package_bin_from_manifest;
 use parsing::parse_harness_display_version;
 #[cfg(test)]
 use parsing::parse_harness_version;
-pub(crate) use pi::{DiscoveredPiLaunch, PiLaunchDiscovery, discover_pi_launch};
+#[cfg(test)]
+pub(crate) use pi::discover_pi_launch;
+pub(crate) use pi::{DiscoveredPiLaunch, PiLaunchDiscovery, discover_pi_launch_near};
 use sage_domain::harness::HarnessBrand;
 pub(crate) use updates::{PublishedRelease, published_releases, update_sources};
 use validation::authentic_harness_file as validate_harness_file;
+pub(crate) use validation::{clean_display_path, is_local_probe_root, validate_override_file};
 use version_probe::run_version_command;
 
 /// In the path's platform-native bytes.
 pub(crate) const PATH_BYTES_MAX: usize = 32 * 1024;
-pub(super) const KNOWN_INSTALL_ROOT_CAP: usize = 4;
+pub(super) const KNOWN_INSTALL_ROOT_CAP: usize = 12;
 pub(super) const VERSION_OUTPUT_BYTES_MAX: usize = 16 * 1024;
 /// Long enough for a first run after an update, when the OS scans the new
 /// binary or Node compiles its cache.
@@ -82,9 +85,22 @@ pub(crate) struct KnownHarnessSpec {
     pub(crate) brand: Option<HarnessBrand>,
     /// Curated known commands, whose `since` versions say what an update unlocks.
     pub(crate) known_commands: Option<KnownCommands>,
+    pub(crate) install_command: Option<&'static str>,
+    pub(crate) config_dir_env_var: Option<&'static str>,
 }
 
 type KnownCommands = fn() -> &'static crate::acp::command_placement::KnownCommandTable;
+
+#[cfg(windows)]
+const CLAUDE_INSTALL_COMMAND: &str = "irm https://claude.ai/install.ps1 | iex";
+#[cfg(not(windows))]
+const CLAUDE_INSTALL_COMMAND: &str = "curl -fsSL https://claude.ai/install.sh | bash";
+
+#[cfg(windows)]
+const CURSOR_AGENT_INSTALL_COMMAND: Option<&str> = None;
+#[cfg(not(windows))]
+const CURSOR_AGENT_INSTALL_COMMAND: Option<&str> =
+    Some("curl https://cursor.com/install -fsS | bash");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct KnownHarnessSignIn {
@@ -105,6 +121,8 @@ pub(crate) const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         }),
         brand: Some(HarnessBrand::Codex),
         known_commands: Some(crate::acp::bindings::codex::known_commands),
+        install_command: Some("npm install -g @openai/codex"),
+        config_dir_env_var: Some("CODEX_HOME"),
     },
     KnownHarnessSpec {
         id: "claude-code",
@@ -117,6 +135,8 @@ pub(crate) const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         }),
         brand: Some(HarnessBrand::Claude),
         known_commands: Some(crate::acp::bindings::claude::known_commands),
+        install_command: Some(CLAUDE_INSTALL_COMMAND),
+        config_dir_env_var: Some("CLAUDE_CONFIG_DIR"),
     },
     KnownHarnessSpec {
         id: "pi",
@@ -129,6 +149,8 @@ pub(crate) const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         }),
         brand: Some(HarnessBrand::Pi),
         known_commands: Some(crate::acp::bindings::pi::known_commands),
+        install_command: Some("npm install -g @mariozechner/pi-coding-agent"),
+        config_dir_env_var: None,
     },
     KnownHarnessSpec {
         id: "gemini-cli",
@@ -141,6 +163,8 @@ pub(crate) const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         }),
         brand: None,
         known_commands: None,
+        install_command: Some("npm install -g @google/gemini-cli"),
+        config_dir_env_var: None,
     },
     KnownHarnessSpec {
         id: "opencode",
@@ -153,6 +177,8 @@ pub(crate) const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         }),
         brand: Some(HarnessBrand::OpenCode),
         known_commands: None,
+        install_command: Some("npm install -g opencode-ai"),
+        config_dir_env_var: None,
     },
     KnownHarnessSpec {
         id: "cursor-agent",
@@ -165,6 +191,8 @@ pub(crate) const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         }),
         brand: None,
         known_commands: None,
+        install_command: CURSOR_AGENT_INSTALL_COMMAND,
+        config_dir_env_var: None,
     },
     KnownHarnessSpec {
         id: "oh-my-pi",
@@ -173,6 +201,8 @@ pub(crate) const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         sign_in: None,
         brand: None,
         known_commands: None,
+        install_command: None,
+        config_dir_env_var: None,
     },
 ];
 
@@ -198,8 +228,19 @@ impl std::fmt::Display for HarnessVersion {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DiscoverySource {
+    Override,
     Path,
     KnownInstallRoot,
+}
+
+impl From<DiscoverySource> for sage_domain::harness::HarnessBinarySource {
+    fn from(source: DiscoverySource) -> Self {
+        match source {
+            DiscoverySource::Override => Self::Override,
+            DiscoverySource::Path => Self::Path,
+            DiscoverySource::KnownInstallRoot => Self::KnownInstallRoot,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -323,23 +364,33 @@ pub(crate) struct InstalledHarness {
     pub(crate) version: Option<String>,
 }
 
-fn probe_target(harness: HarnessExecutable, executable: &Path) -> Option<Cow<'_, Path>> {
+pub(super) fn probe_target_for_source(
+    harness: HarnessExecutable,
+    executable: &Path,
+    is_override: bool,
+) -> Option<Cow<'_, Path>> {
     #[cfg(unix)]
     if harness == HarnessExecutable::Claude
         && let Some(target) = native_claude::target(executable)
     {
         return Some(Cow::Owned(target));
     }
-    let expected = validation::expected_basenames(harness)
-        .iter()
-        .any(|basename| executable.file_name() == Some(std::ffi::OsStr::new(basename)));
+    let expected = is_override
+        || validation::expected_basenames(harness)
+            .iter()
+            .any(|basename| executable.file_name() == Some(std::ffi::OsStr::new(basename)));
     (expected && validation::authentic_regular_file(executable))
         .then_some(Cow::Borrowed(executable))
 }
 
+#[cfg(test)]
+fn probe_target(harness: HarnessExecutable, executable: &Path) -> Option<Cow<'_, Path>> {
+    probe_target_for_source(harness, executable, false)
+}
+
 pub(crate) fn revalidate_harness_version(id: &str, executable: &Path) -> Option<String> {
     let spec = known_harness_spec(id)?;
-    let target = probe_target(spec.executable, executable)?;
+    let target = probe_target_for_source(spec.executable, executable, true)?;
     let output = run_version_command(&target, ProbeLimits::PRODUCTION)?;
     parse_harness_display_version(spec.executable, &output.stdout)
         .or_else(|| parse_harness_display_version(spec.executable, &output.stderr))

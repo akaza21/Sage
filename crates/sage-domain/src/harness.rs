@@ -34,6 +34,27 @@ pub struct HarnessDefinition {
     /// start it.
     #[serde(default)]
     pub requires_project_root: bool,
+    /// Resolved local executable path discovered or overridden for this harness.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_path: Option<String>,
+    /// Where the resolved executable was found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary_source: Option<HarnessBinarySource>,
+    /// Curated one-liner command to install this harness when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_command: Option<String>,
+    /// Environment variable used when overriding this harness's config directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_dir_env_var: Option<String>,
+}
+
+/// Where Sage resolved a harness's executable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HarnessBinarySource {
+    Override,
+    Path,
+    KnownInstallRoot,
 }
 
 /// A newer published release and the command that installs it.

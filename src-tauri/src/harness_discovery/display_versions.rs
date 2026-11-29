@@ -7,8 +7,9 @@ use std::{
 };
 
 use super::{
-    InstalledHarness, KNOWN_HARNESS_SPECS, ProbeLimits, candidates, known_harness_spec,
-    parse_harness_display_version, probe_target, run_version_command,
+    DiscoverySource, InstalledHarness, KNOWN_HARNESS_SPECS, ProbeLimits, candidates,
+    known_harness_spec, parse_harness_display_version, probe_target_for_source,
+    run_version_command,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -56,13 +57,20 @@ fn display_file_identity(path: &Path) -> Option<DisplayFileIdentity> {
     })
 }
 
-pub(crate) fn discover_installed_harness_presence() -> Vec<InstalledHarness> {
-    candidates::production_present_candidates(KNOWN_HARNESS_SPECS)
+pub(crate) fn discover_installed_harness_presence_with_overrides(
+    overrides: &HashMap<String, PathBuf>,
+) -> Vec<(InstalledHarness, DiscoverySource)> {
+    candidates::production_present_candidates_with_overrides(KNOWN_HARNESS_SPECS, overrides)
         .into_iter()
-        .map(|(id, candidate)| InstalledHarness {
-            id,
-            executable: candidate.executable,
-            version: None,
+        .map(|(id, candidate)| {
+            (
+                InstalledHarness {
+                    id,
+                    executable: candidate.executable,
+                    version: None,
+                },
+                candidate.source,
+            )
         })
         .collect()
 }
@@ -78,6 +86,7 @@ pub(crate) fn enrich_installed_harness_versions(
 /// Probes every present harness at once and hands each result to `on_each`
 /// as soon as that harness answers, so a slow `--version` (a Node CLI's cold
 /// start) never holds back the harnesses that already answered.
+#[cfg(test)]
 pub(crate) fn enrich_installed_harness_versions_each(
     present: &[InstalledHarness],
     cache: &DisplayVersionCache,
@@ -88,7 +97,51 @@ pub(crate) fn enrich_installed_harness_versions_each(
         .filter_map(|harness| display_file_identity(&harness.executable))
         .collect::<HashSet<_>>();
     cache.retain(&identities);
-    each_probed(present, |harness| display_version(harness, cache), on_each)
+    each_probed(
+        present,
+        |harness| display_version(harness, cache, false),
+        on_each,
+    )
+}
+
+pub(crate) fn enrich_installed_harness_versions_each_with_sources(
+    present: &[(InstalledHarness, DiscoverySource)],
+    cache: &DisplayVersionCache,
+    on_each: impl Fn(&(InstalledHarness, DiscoverySource)) + Sync,
+) -> Vec<(InstalledHarness, DiscoverySource)> {
+    let identities = present
+        .iter()
+        .filter_map(|(harness, _)| display_file_identity(&harness.executable))
+        .collect::<HashSet<_>>();
+    cache.retain(&identities);
+    let source_by_id: HashMap<&'static str, DiscoverySource> = present
+        .iter()
+        .map(|(harness, source)| (harness.id, *source))
+        .collect();
+    let items: Vec<InstalledHarness> = present.iter().map(|(h, _)| h.clone()).collect();
+    each_probed(
+        &items,
+        |harness| {
+            let is_override = source_by_id.get(harness.id) == Some(&DiscoverySource::Override);
+            display_version(harness, cache, is_override)
+        },
+        |probed| {
+            let source = source_by_id
+                .get(probed.id)
+                .copied()
+                .unwrap_or(DiscoverySource::Path);
+            on_each(&(probed.clone(), source));
+        },
+    )
+    .into_iter()
+    .map(|probed| {
+        let source = source_by_id
+            .get(probed.id)
+            .copied()
+            .unwrap_or(DiscoverySource::Path);
+        (probed, source)
+    })
+    .collect()
 }
 
 pub(super) fn each_probed(
@@ -118,9 +171,15 @@ pub(super) fn each_probed(
     })
 }
 
-fn display_version(harness: &InstalledHarness, cache: &DisplayVersionCache) -> Option<String> {
+fn display_version(
+    harness: &InstalledHarness,
+    cache: &DisplayVersionCache,
+    is_override: bool,
+) -> Option<String> {
     let spec = known_harness_spec(harness.id);
-    let target = spec.and_then(|spec| probe_target(spec.executable, &harness.executable));
+    let target = spec.and_then(|spec| {
+        probe_target_for_source(spec.executable, &harness.executable, is_override)
+    });
     let identity = target.as_deref().and_then(display_file_identity);
     if let Some(version) = identity
         .as_ref()

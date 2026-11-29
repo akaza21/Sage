@@ -64,17 +64,43 @@ impl HarnessCatalog {
         self.registry.codex_admission().refresh().map(drop)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn apply_discovery(&self, discovered: Vec<InstalledHarness>) {
         self.discovered.apply(&self.registry, discovered);
     }
 
-    /// Admits one harness whose probe answered while the others still run.
-    pub(crate) fn apply_probed(&self, probed: &InstalledHarness) {
-        self.discovered.apply_probed(&self.registry, probed);
+    pub(crate) fn apply_discovery_with_sources(
+        &self,
+        discovered: Vec<(InstalledHarness, crate::harness_discovery::DiscoverySource)>,
+    ) {
+        self.discovered
+            .apply_with_sources(&self.registry, discovered);
     }
 
+    /// Admits one harness whose probe answered while the others still run.
+    pub(crate) fn apply_probed_with_source(
+        &self,
+        probed: &InstalledHarness,
+        source: crate::harness_discovery::DiscoverySource,
+    ) {
+        self.discovered
+            .apply_probed_with_source(&self.registry, probed, source);
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn apply_presence(&self, discovered: Vec<InstalledHarness>) {
         self.discovered.apply_presence(discovered);
+    }
+
+    pub(crate) fn apply_presence_with_sources(
+        &self,
+        discovered: Vec<(InstalledHarness, crate::harness_discovery::DiscoverySource)>,
+    ) {
+        self.discovered.apply_presence_with_sources(discovered);
+    }
+
+    pub(crate) fn apply_overrides(&self, config_dirs: std::collections::BTreeMap<String, String>) {
+        self.registry.set_config_dirs(config_dirs);
     }
 
     /// Held while one discovery runs, so a refresh and the startup discovery
@@ -142,5 +168,15 @@ impl HarnessCatalog {
 
     pub(super) fn discovered(&self, harness_id: &str) -> Option<InstalledHarness> {
         self.discovered.find(harness_id)
+    }
+
+    pub(super) fn discovered_with_source(
+        &self,
+        harness_id: &str,
+    ) -> Option<(
+        InstalledHarness,
+        Option<crate::harness_discovery::DiscoverySource>,
+    )> {
+        self.discovered.find_with_source(harness_id)
     }
 }

@@ -16,10 +16,18 @@ impl HarnessCatalog {
     }
 
     pub(crate) fn claude_auth_environment(&self) -> Option<Vec<(OsString, OsString)>> {
-        self.registry
-            .claude_sdk_admission()
-            .is_available()
-            .then(crate::acp::bindings::claude::sdk::launch_environment)
+        if !self.registry.claude_sdk_admission().is_available() {
+            return None;
+        }
+        let mut env = crate::acp::bindings::claude::sdk::launch_environment();
+        if let Some(config_dir) = self.registry.config_dir("claude-code") {
+            env.retain(|(key, _)| key != "CLAUDE_CONFIG_DIR");
+            env.push((
+                OsString::from("CLAUDE_CONFIG_DIR"),
+                OsString::from(config_dir),
+            ));
+        }
+        Some(env)
     }
 }
 
@@ -31,7 +39,11 @@ pub(crate) fn native_claude_executable(executable: &std::path::Path) -> Option<P
     if !crate::harness_discovery::authentic_harness_file(executable, name) {
         return None;
     }
-    if !cfg!(windows) || name == "claude.exe" {
+    if !cfg!(windows)
+        || executable
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
         return Some(executable.to_owned());
     }
     if name != "claude.cmd" {

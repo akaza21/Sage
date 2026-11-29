@@ -65,6 +65,8 @@ export interface HarnessUpdate {
   unlocks?: readonly string[];
 }
 
+export type HarnessBinarySource = "override" | "path" | "knownInstallRoot";
+
 interface HarnessDefinitionBase {
   id: string;
   name: string;
@@ -88,6 +90,14 @@ interface HarnessDefinitionBase {
   /** The binding a new chat would use starts only in a Project with one
    * registered root, so a chat without a Project cannot start on it. */
   requiresProjectRoot?: boolean;
+  /** Resolved local executable path discovered or overridden for this harness. */
+  resolvedPath?: string | null;
+  /** Where the resolved executable was found. */
+  binarySource?: HarnessBinarySource | null;
+  /** Curated one-liner command to install this harness when absent. */
+  installCommand?: string | null;
+  /** Environment variable used when overriding this harness's config directory. */
+  configDirEnvVar?: string | null;
 }
 
 export type HarnessDefinition = HarnessDefinitionBase &

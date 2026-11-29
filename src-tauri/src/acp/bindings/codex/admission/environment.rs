@@ -12,20 +12,41 @@ pub(crate) trait ObservedLaunchInputs: std::fmt::Debug + Send + Sync {
     fn node_directory(&self, entrypoint: &Path) -> Option<PathBuf>;
 }
 
-#[derive(Debug)]
-pub(super) struct SystemLaunchInputs;
+#[derive(Debug, Default)]
+pub(super) struct SystemLaunchInputs {
+    codex_home: Option<String>,
+}
+
+impl SystemLaunchInputs {
+    pub(super) fn with_codex_home(codex_home: Option<String>) -> Self {
+        Self { codex_home }
+    }
+}
 
 impl ObservedLaunchInputs for SystemLaunchInputs {
     fn variable(&self, key: &str) -> Option<String> {
+        if key == "CODEX_HOME"
+            && let Some(codex_home) = &self.codex_home
+        {
+            return Some(codex_home.clone());
+        }
         std::env::var(key).ok()
     }
 
     fn config(&self) -> Result<Option<Vec<u8>>, CodexAdmissionUnavailable> {
-        let home = self
-            .variable("USERPROFILE")
-            .map(PathBuf::from)
-            .ok_or(CodexAdmissionUnavailable::IndependentAdmission)?;
-        match fs::read(home.join(".codex").join("config.toml")) {
+        let config_path = if let Some(codex_home) = self
+            .variable("CODEX_HOME")
+            .filter(|value| !value.is_empty())
+        {
+            PathBuf::from(codex_home).join("config.toml")
+        } else {
+            let home = self
+                .variable("USERPROFILE")
+                .map(PathBuf::from)
+                .ok_or(CodexAdmissionUnavailable::IndependentAdmission)?;
+            home.join(".codex").join("config.toml")
+        };
+        match fs::read(config_path) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(_) => Err(CodexAdmissionUnavailable::IndependentAdmission),
@@ -60,6 +81,7 @@ pub(super) fn observed_environment(
             "XDG_CONFIG_HOME",
             "XDG_DATA_HOME",
             "XDG_STATE_HOME",
+            "CODEX_HOME",
         ];
         KEYS.iter()
             .filter_map(|key| {
@@ -109,6 +131,12 @@ pub(super) fn observed_environment(
             if let Some(value) = inputs.variable(&key).filter(|value| !value.is_empty()) {
                 entries.push((key, value));
             }
+        }
+        if let Some(codex_home) = inputs
+            .variable("CODEX_HOME")
+            .filter(|value| !value.is_empty())
+        {
+            entries.push(("CODEX_HOME".to_owned(), codex_home));
         }
         if entries.len() > 16
             || entries

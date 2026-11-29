@@ -1,8 +1,11 @@
-use std::sync::{Arc, RwLock};
+use std::{
+    collections::HashMap,
+    sync::{Arc, RwLock},
+};
 
 use crate::{
-    acp::bindings::{codex::admit_discovered_codex, registry::BindingRegistry},
-    harness_discovery::InstalledHarness,
+    acp::bindings::{codex::admit_discovered_codex_with_config_dir, registry::BindingRegistry},
+    harness_discovery::{DiscoverySource, InstalledHarness},
 };
 
 #[derive(Debug)]
@@ -15,6 +18,7 @@ pub(super) enum DiscoverySnapshot {
 #[derive(Debug)]
 pub(super) struct DiscoveryProgress {
     snapshot: DiscoverySnapshot,
+    sources: HashMap<&'static str, DiscoverySource>,
     /// The present harnesses this discovery has already admitted; each is
     /// admitted once, as soon as its own probe answers.
     admitted: Vec<&'static str>,
@@ -27,6 +31,7 @@ impl Default for DiscoveryState {
     fn default() -> Self {
         Self(Arc::new(RwLock::new(DiscoveryProgress {
             snapshot: DiscoverySnapshot::Pending,
+            sources: HashMap::new(),
             admitted: Vec::new(),
         })))
     }
@@ -39,7 +44,11 @@ const DISCOVERED_HARNESSES: [&str; 4] = ["codex", "claude-code", "opencode", "pi
 fn admit(registry: &BindingRegistry, id: &str, discovered: Option<&InstalledHarness>) {
     match id {
         "codex" => {
-            if admit_discovered_codex(registry.codex_admission(), discovered.cloned()) {
+            if admit_discovered_codex_with_config_dir(
+                registry.codex_admission(),
+                discovered.cloned(),
+                registry.config_dir("codex").as_deref(),
+            ) {
                 let _ = registry.codex_admission().refresh();
             }
         }
@@ -58,8 +67,8 @@ fn admit(registry: &BindingRegistry, id: &str, discovered: Option<&InstalledHarn
         "opencode" => registry.opencode_admission().apply_discovery(discovered),
         "pi" => registry
             .pi_admission()
-            .apply_discovery(if discovered.is_some() {
-                crate::harness_discovery::discover_pi_launch()
+            .apply_discovery(if let Some(candidate) = discovered {
+                crate::harness_discovery::discover_pi_launch_near(Some(&candidate.executable))
             } else {
                 crate::harness_discovery::PiLaunchDiscovery::Absent
             }),
@@ -77,20 +86,50 @@ impl DiscoveryState {
     }
 
     /// A rediscovery keeps the last full result until it finishes.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn apply_presence(&self, discovered: Vec<InstalledHarness>) {
+        self.apply_presence_with_sources(
+            discovered
+                .into_iter()
+                .map(|harness| (harness, DiscoverySource::Path))
+                .collect(),
+        );
+    }
+
+    pub(super) fn apply_presence_with_sources(
+        &self,
+        discovered: Vec<(InstalledHarness, DiscoverySource)>,
+    ) {
         let mut progress = self.write();
         progress.admitted.clear();
         if !matches!(progress.snapshot, DiscoverySnapshot::Discovered(_)) {
-            progress.snapshot = DiscoverySnapshot::Presence(discovered);
+            progress.sources = discovered
+                .iter()
+                .map(|(harness, source)| (harness.id, *source))
+                .collect();
+            progress.snapshot = DiscoverySnapshot::Presence(
+                discovered.into_iter().map(|(harness, _)| harness).collect(),
+            );
         }
     }
 
     /// Admits one present harness as soon as its probe answered, while the
     /// others are still being probed.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn apply_probed(&self, registry: &BindingRegistry, probed: &InstalledHarness) {
+        self.apply_probed_with_source(registry, probed, DiscoverySource::Path);
+    }
+
+    pub(super) fn apply_probed_with_source(
+        &self,
+        registry: &BindingRegistry,
+        probed: &InstalledHarness,
+        source: DiscoverySource,
+    ) {
         admit(registry, probed.id, Some(probed));
         let mut progress = self.write();
         progress.admitted.push(probed.id);
+        progress.sources.insert(probed.id, source);
         if let DiscoverySnapshot::Presence(harnesses) | DiscoverySnapshot::Discovered(harnesses) =
             &mut progress.snapshot
         {
@@ -101,36 +140,73 @@ impl DiscoveryState {
         }
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn apply(&self, registry: &BindingRegistry, discovered: Vec<InstalledHarness>) {
+        self.apply_with_sources(
+            registry,
+            discovered
+                .into_iter()
+                .map(|harness| (harness, DiscoverySource::Path))
+                .collect(),
+        );
+    }
+
+    pub(super) fn apply_with_sources(
+        &self,
+        registry: &BindingRegistry,
+        discovered: Vec<(InstalledHarness, DiscoverySource)>,
+    ) {
+        let items: Vec<InstalledHarness> = discovered
+            .iter()
+            .map(|(harness, _)| harness.clone())
+            .collect();
+        let sources: HashMap<&'static str, DiscoverySource> = discovered
+            .into_iter()
+            .map(|(harness, source)| (harness.id, source))
+            .collect();
         let admitted = self.read().admitted.clone();
         for id in DISCOVERED_HARNESSES {
             if !admitted.contains(&id) {
                 admit(
                     registry,
                     id,
-                    discovered.iter().find(|candidate| candidate.id == id),
+                    items.iter().find(|candidate| candidate.id == id),
                 );
             }
         }
         // One write, so no reader sees an admitted harness as checking again.
         let mut progress = self.write();
         progress.admitted.clear();
-        progress.snapshot = DiscoverySnapshot::Discovered(discovered);
+        progress.sources = sources;
+        progress.snapshot = DiscoverySnapshot::Discovered(items);
     }
 
     #[cfg(test)]
     pub(super) fn replace(&self, discovered: Vec<InstalledHarness>) {
-        self.write().snapshot = DiscoverySnapshot::Discovered(discovered);
+        let mut progress = self.write();
+        progress.sources.clear();
+        progress.snapshot = DiscoverySnapshot::Discovered(discovered);
     }
 
     pub(super) fn find(&self, harness_id: &str) -> Option<InstalledHarness> {
-        match &self.read().snapshot {
+        self.find_with_source(harness_id)
+            .map(|(harness, _)| harness)
+    }
+
+    pub(super) fn find_with_source(
+        &self,
+        harness_id: &str,
+    ) -> Option<(InstalledHarness, Option<DiscoverySource>)> {
+        let progress = self.read();
+        let source = progress.sources.get(harness_id).copied();
+        match &progress.snapshot {
             DiscoverySnapshot::Pending => None,
             DiscoverySnapshot::Presence(discovered) | DiscoverySnapshot::Discovered(discovered) => {
                 discovered
                     .iter()
                     .find(|candidate| candidate.id == harness_id)
                     .cloned()
+                    .map(|harness| (harness, source))
             }
         }
     }
