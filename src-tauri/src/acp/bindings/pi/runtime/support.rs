@@ -58,10 +58,17 @@ impl PiRuntime {
         if outputs.len() > LIMITS.queues.journal_facts_per_transaction as usize {
             return Err(AdapterRuntimeError::BatchCount);
         }
-        if self.deny.is_some()
-            && outputs
-                .iter()
-                .any(|value| matches!(value, AdapterOutput::Error { .. }))
+        // Poison only when a genuine mandatory abort fails; ordinary command
+        // failures (or errors while a soft bridge/dialog denial settles) fail
+        // cleanly without bricking the session.
+        if let Some(deny) = &self.deny
+            && !deny.command_id.is_empty()
+            && outputs.iter().any(|value| {
+                matches!(
+                    value,
+                    AdapterOutput::Error { command_id, .. } if command_id == &deny.command_id
+                )
+            })
         {
             self.poison();
             return Err(AdapterRuntimeError::MandatoryDenyTeardown);
@@ -70,11 +77,13 @@ impl PiRuntime {
         let mut builder = AdapterBatchBuilder::new();
         let mut initialized = None;
         for output in outputs {
-            let (event, egress) = self.translate_output(output, request_digest, resources)?;
+            let mut extra = None;
+            let (event, egress) =
+                self.translate_output(output, request_digest, resources, &mut extra)?;
             let mandatory = egress
                 .as_ref()
                 .is_some_and(|value| value.token().is_mandatory());
-            if let Some(event) = event {
+            for event in [event, extra].into_iter().flatten() {
                 if matches!(event, AdapterEvent::Initialized { .. }) {
                     initialized = Some(event);
                 } else {
@@ -113,6 +122,7 @@ impl PiRuntime {
         output: AdapterOutput,
         request_digest: [u8; 32],
         resources: &dyn crate::acp::bindings::adapter::ResourceMapper,
+        extra: &mut Option<AdapterEvent>,
     ) -> Result<(Option<AdapterEvent>, Option<AdapterEgress>), AdapterRuntimeError> {
         let pair = match output {
             AdapterOutput::Message(payload) => (Some(self.message_item(payload)?), None),
@@ -266,7 +276,11 @@ impl PiRuntime {
                 )
             }
             AdapterOutput::CompactionStarted => (Some(self.start_compaction()?), None),
-            AdapterOutput::CompactionCompleted => (Some(self.finish_compaction()?), None),
+            AdapterOutput::CompactionCompleted(summary) => {
+                let (item, detail) = self.finish_compaction(summary)?;
+                *extra = detail;
+                (Some(item), None)
+            }
             AdapterOutput::CompactionInterrupted => (Some(self.interrupt_compaction()?), None),
             AdapterOutput::CompactionFailed => (Some(self.fail_compaction()?), None),
             AdapterOutput::ToolStarted {
@@ -338,7 +352,7 @@ impl PiRuntime {
             AdapterOutput::Image { media_type, data } => {
                 (Some(self.image_event(media_type, data)?), None)
             }
-            AdapterOutput::Error { code, message } => (
+            AdapterOutput::Error { code, message, .. } => (
                 Some(AdapterEvent::Error(NormalizedPayload::Error {
                     kind: None,
                     code: SafeText::new("errorCode", code)

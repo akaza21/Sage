@@ -40,8 +40,10 @@ impl PiRuntime {
             ..
         } = &mut payload
         {
-            *category = ToolCategory::Extension;
-            *shown = label;
+            if *category != ToolCategory::Mcp {
+                *category = ToolCategory::Extension;
+                *shown = label;
+            }
             *locations = Default::default();
         }
         self.cache_tool(tool_id.clone(), payload.clone(), false)?;
@@ -138,49 +140,61 @@ pub(super) fn tool_start_payload(
     command: Option<&str>,
     resources: &dyn ResourceMapper,
 ) -> Result<NormalizedPayload, AdapterRuntimeError> {
-    let category = match name.as_str() {
-        "read" => ToolCategory::Read,
-        "edit" | "write" => ToolCategory::Edit,
-        "bash" | "powershell" => ToolCategory::Execute,
-        "grep" | "find" | "ls" => ToolCategory::Search,
-        _ => ToolCategory::Other,
-    };
-    // A path that does not exist yet, such as a failed read, keeps its name.
-    let location = path.map(|path| match resources.map_existing(path) {
-        Ok(resource) => SafeResourceLocation::Resource { resource },
-        Err(reason @ UnavailableResourceReason::Missing) => {
-            resources.map_missing_display(path).map_or_else(
-                || SafeResourceLocation::unavailable(reason),
-                |shown| SafeResourceLocation::unavailable_with_display(reason, shown),
-            )
-        }
-        Err(reason) => SafeResourceLocation::unavailable(reason),
-    });
-    let shown = match &location {
-        Some(SafeResourceLocation::Resource { resource }) => Some(resource.relative_path.as_str()),
-        Some(SafeResourceLocation::Unavailable {
-            display_resource: Some(resource),
-            ..
-        }) => Some(resource.relative_path.as_str()),
-        _ => None,
-    };
-    let label = tool_label(&name, shown);
-    let locations = match location {
-        Some(location) => BoundedVec::<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>::new(
-            "locations",
-            vec![location],
-        )
-        .map_err(|_| AdapterRuntimeError::Frame)?,
-        None => Default::default(),
-    };
-    // The same one-line, redacted command the approval card shows.
-    let input_summary = command
-        .filter(|_| category == ToolCategory::Execute)
-        .and_then(|command| {
-            crate::acp::bindings::command_summary::sanitize_command_summary(command).ok()
+    let mut execution = ToolExecution::default();
+    let (category, label, locations, input_summary) = if let Some((server, tool)) =
+        super::identity::parse_mcp_tool(&name)
+        && let Ok(server_text) = SafeText::new("mcpServer", server)
+    {
+        execution.mcp_server = Some(Box::new(server_text));
+        (ToolCategory::Mcp, tool.to_owned(), Default::default(), None)
+    } else {
+        let category = match name.as_str() {
+            "read" => ToolCategory::Read,
+            "edit" | "write" => ToolCategory::Edit,
+            "bash" | "powershell" => ToolCategory::Execute,
+            "grep" | "find" | "ls" => ToolCategory::Search,
+            _ => ToolCategory::Other,
+        };
+        // A path that does not exist yet, such as a failed read, keeps its name.
+        let location = path.map(|path| match resources.map_existing(path) {
+            Ok(resource) => SafeResourceLocation::Resource { resource },
+            Err(reason @ UnavailableResourceReason::Missing) => {
+                resources.map_missing_display(path).map_or_else(
+                    || SafeResourceLocation::unavailable(reason),
+                    |shown| SafeResourceLocation::unavailable_with_display(reason, shown),
+                )
+            }
+            Err(reason) => SafeResourceLocation::unavailable(reason),
         });
+        let shown = match &location {
+            Some(SafeResourceLocation::Resource { resource }) => {
+                Some(resource.relative_path.as_str())
+            }
+            Some(SafeResourceLocation::Unavailable {
+                display_resource: Some(resource),
+                ..
+            }) => Some(resource.relative_path.as_str()),
+            _ => None,
+        };
+        let label = tool_label(&name, shown);
+        let locations = match location {
+            Some(location) => BoundedVec::<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>::new(
+                "locations",
+                vec![location],
+            )
+            .map_err(|_| AdapterRuntimeError::Frame)?,
+            None => Default::default(),
+        };
+        // The same one-line, redacted command the approval card shows.
+        let input_summary = command
+            .filter(|_| category == ToolCategory::Execute)
+            .and_then(|command| {
+                crate::acp::bindings::command_summary::sanitize_command_summary(command).ok()
+            });
+        (category, label, locations, input_summary)
+    };
     Ok(NormalizedPayload::ToolCall {
-        execution: ToolExecution::default(),
+        execution,
         category,
         label: SafeText::new("toolLabel", label).map_err(|_| AdapterRuntimeError::Frame)?,
         input_summary,

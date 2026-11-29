@@ -1,5 +1,5 @@
 // Sage Pi bridge v1; admitted only with Pi 1.5.0 and exact installed bytes.
-// Sage writes approved files; reads use Pi's own read-only implementation.
+// Sage writes approved files; read/grep/find/ls use Pi's own read-only built-ins.
 // Pi's own bash runs a command only after Sage records the user's approval.
 import {
   createBashToolDefinition,
@@ -149,7 +149,8 @@ export default function sageBridge(pi) {
     if (
       (tool?.sourceInfo?.path === source &&
         ["read", "write", "edit", "bash"].includes(event.toolName)) ||
-      tool?.sourceInfo?.path === "builtin:read"
+      (["read", "grep", "find", "ls"].includes(event.toolName) &&
+        tool?.sourceInfo?.path === `builtin:${event.toolName}`)
     )
       return;
     try {

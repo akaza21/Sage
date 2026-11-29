@@ -3,6 +3,7 @@ use sage_acp_protocol::{
     lifecycle::{ItemLifecycle, ToolState, TurnState},
     permissions::PermissionDecision,
 };
+use std::path::PathBuf;
 
 #[test]
 fn pi_0742_idless_optional_discovery_error_does_not_break_first_prompt() {
@@ -282,22 +283,46 @@ fn pi_compaction_outcomes_use_shared_completed_failed_and_cancelled_lifecycles()
     let fixture = include_str!("../../../../../../testdata/acp/pi/compaction_outcomes.jsonl");
     let mut lifecycles = Vec::new();
     let mut ids = Vec::new();
+    let mut saw_detail_notice = false;
     for line in fixture.lines() {
         let batch = runtime
             .ingest(&frame(serde_json::from_str(line).unwrap()), &Mapper)
             .unwrap();
+        let AdapterEvent::Item { id, lifecycle, .. } = &batch.events()[0] else {
+            panic!("compaction item expected, got {:?}", batch.events());
+        };
         assert!(matches!(
-            batch.events(),
-            [AdapterEvent::Item {
+            &batch.events()[0],
+            AdapterEvent::Item {
                 payload: NormalizedPayload::CompactionNotice,
                 ..
-            }]
+            }
         ));
-        if let AdapterEvent::Item { id, lifecycle, .. } = &batch.events()[0] {
-            lifecycles.push(*lifecycle);
-            ids.push(id.external_id.clone());
+        if *lifecycle == ItemLifecycle::Completed {
+            let [
+                _,
+                AdapterEvent::Session {
+                    event:
+                        sage_acp_protocol::intent::session_event::SessionScopedEvent::Notice(notice),
+                    ..
+                },
+            ] = batch.events()
+            else {
+                panic!(
+                    "compaction detail notice expected, got {:?}",
+                    batch.events()
+                );
+            };
+            assert!(notice.text.as_str().contains("threshold"));
+            assert!(notice.text.as_str().contains("120000"));
+            saw_detail_notice = true;
+        } else {
+            assert_eq!(batch.events().len(), 1, "{:?}", batch.events());
         }
+        lifecycles.push(*lifecycle);
+        ids.push(id.external_id.clone());
     }
+    assert!(saw_detail_notice);
     assert_eq!(
         lifecycles,
         [
@@ -555,4 +580,368 @@ fn pi_blocking_extension_confirm_allows_once_with_a_real_dialog_response() {
         })
     );
     assert!(!reply.token().is_mandatory());
+}
+
+struct TempWorkspace {
+    root: PathBuf,
+}
+
+impl TempWorkspace {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("sage-pi-reg-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        Self { root }
+    }
+}
+
+impl Drop for TempWorkspace {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn bridged_runtime(epoch: u64) -> (PiRuntime, TempWorkspace) {
+    let workspace = TempWorkspace::new();
+    let mut runtime = fixture_runtime(epoch);
+    runtime.enable_bridge(
+        sage_workspace::Workspace::open("project", "root-pi", &workspace.root).unwrap(),
+    );
+    runtime
+        .ingest(&frame(super::bridge_ready::announcement()), &Mapper)
+        .unwrap();
+    ready(&mut runtime);
+    let egress = runtime
+        .command(AdapterCommand::Prompt {
+            prompt: Prompt::new("prompt", "work").unwrap(),
+            client_message_id: RequiredText::new("client", format!("reg-{epoch}")).unwrap(),
+            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite,
+        })
+        .unwrap();
+    let sent = deliver(&mut runtime, egress);
+    runtime
+        .ingest(&response(&sent, Value::Null), &Mapper)
+        .unwrap();
+    runtime
+        .ingest(&frame(json!({"type":"agent_start"})), &Mapper)
+        .unwrap();
+    (runtime, workspace)
+}
+
+#[test]
+fn pi_unrelated_command_errors_never_poison_during_dialog_or_after_bridge_denial() {
+    let (mut runtime, _ws) = bridged_runtime(68);
+
+    // 1. Open a native confirm permission dialog (denyIntent has empty command_id).
+    runtime
+        .ingest(
+            &frame(json!({
+                "type":"extension_ui_request","id":"confirm-open","method":"confirm",
+                "title":"Allow?","message":"Allow step?"
+            })),
+            &Mapper,
+        )
+        .unwrap();
+    // Unrelated RPC failure while confirm is open must return Error, not poison.
+    let models_egress = runtime
+        .command(AdapterCommand::ModelPage { cursor: None })
+        .unwrap();
+    let models_req = deliver(&mut runtime, models_egress);
+    let models_err = runtime
+        .ingest(
+            &frame(json!({
+                "type":"response","id":models_req["id"],"command":"get_available_models",
+                "success":false,"error":"catalog busy"
+            })),
+            &Mapper,
+        )
+        .expect("unrelated model failure must not poison open permission");
+    assert!(matches!(models_err.events(), [AdapterEvent::Error(_)]));
+
+    // Approve the open confirm so we can exercise a bridge denial cleanly.
+    let confirm_allow = runtime
+        .command(AdapterCommand::ResolvePermission {
+            request_id: SageServerRequestId::parse("confirm-open").unwrap(),
+            decision: PermissionDecision::AllowOnce,
+        })
+        .unwrap();
+    let _ = deliver(&mut runtime, confirm_allow);
+
+    // 2. Ask and decline a bridge shell command.
+    runtime
+        .ingest(
+            &frame(json!({"type":"tool_execution_start","toolCallId":"sh-deny","toolName":"bash","args":{"command":"echo hi"}})),
+            &Mapper,
+        )
+        .unwrap();
+    let prepare = runtime
+        .ingest(
+            &frame(json!({
+                "type":"extension_ui_request","id":"prep-deny","method":"input",
+                "title":"sage.pi.prepare.v1","placeholder":json!({
+                    "version":1,"tool":"bash","toolCallId":"sh-deny","args":{"command":"echo hi"}
+                }).to_string()
+            })),
+            &Mapper,
+        )
+        .unwrap();
+    assert!(matches!(
+        prepare.events(),
+        [AdapterEvent::PermissionRequest { .. }]
+    ));
+    let deny_egress = runtime
+        .command(AdapterCommand::ResolvePermission {
+            request_id: SageServerRequestId::parse("prep-deny").unwrap(),
+            decision: PermissionDecision::Deny(None),
+        })
+        .unwrap();
+    runtime
+        .commit_mandatory_egress(deny_egress.token())
+        .unwrap();
+    let _ = deliver(&mut runtime, deny_egress);
+
+    // A later command failure (even get_available_models) must not poison after bridge decline.
+    let later_egress = runtime
+        .command(AdapterCommand::ModelPage { cursor: None })
+        .unwrap();
+    let later_models = deliver(&mut runtime, later_egress);
+    let later_err = runtime
+        .ingest(
+            &frame(json!({
+                "type":"response","id":later_models["id"],"command":"get_available_models",
+                "success":false,"error":"transient refresh error"
+            })),
+            &Mapper,
+        )
+        .expect("later unrelated failure after bridge denial must not poison");
+    assert!(matches!(later_err.events(), [AdapterEvent::Error(_)]));
+
+    // Bridge remains healthy for another read/extension operation in the same turn.
+    let followup = runtime
+        .ingest(
+            &frame(json!({"type":"tool_execution_start","toolCallId":"grep-after","toolName":"grep","args":{"pattern":"fn","path":"Cargo.toml"}})),
+            &Mapper,
+        )
+        .expect("runtime must remain unpoisoned");
+    assert!(matches!(followup.events(), [AdapterEvent::Item { .. }]));
+
+    // Genuine failed mandatory abort must still poison the session.
+    let mut unbridged = fixture_runtime(680);
+    ready(&mut unbridged);
+    running(&mut unbridged);
+    let blocked = unbridged
+        .ingest(
+            &frame(json!({"type":"tool_execution_start","toolCallId":"bad-write","toolName":"write","args":{"path":"x.txt"}})),
+            &Mapper,
+        )
+        .unwrap();
+    let abort = blocked.into_parts().1.remove(0);
+    unbridged.commit_mandatory_egress(abort.token()).unwrap();
+    let abort = deliver(&mut unbridged, abort);
+    let poisoned = unbridged.ingest(
+        &frame(json!({"type":"response","id":abort["id"],"command":"abort","success":false,"error":"abort refused"})),
+        &Mapper,
+    );
+    assert!(matches!(
+        poisoned,
+        Err(AdapterRuntimeError::MandatoryDenyTeardown)
+    ));
+}
+
+#[test]
+fn pi_read_only_search_builtins_and_mcp_tools_project_shared_categories() {
+    struct RootMapper {
+        root: PathBuf,
+        canonical_root: PathBuf,
+    }
+    impl crate::acp::bindings::adapter::ResourceMapper for RootMapper {
+        fn map_existing(
+            &self,
+            path: &str,
+        ) -> Result<
+            sage_acp_protocol::intent::SafeResourceRef,
+            sage_acp_protocol::intent::UnavailableResourceReason,
+        > {
+            let candidate = PathBuf::from(path);
+            let rel = candidate
+                .strip_prefix(&self.root)
+                .or_else(|_| candidate.strip_prefix(&self.canonical_root))
+                .map_err(|_| sage_acp_protocol::intent::UnavailableResourceReason::Foreign)?
+                .to_string_lossy()
+                .replace('\\', "/");
+            SafeResourceRef::new(SageRootId::parse("root-pi").unwrap(), rel)
+                .map_err(|_| sage_acp_protocol::intent::UnavailableResourceReason::Unsupported)
+        }
+    }
+
+    let (mut runtime, ws) = bridged_runtime(69);
+    let mapper = RootMapper {
+        root: ws.root.clone(),
+        canonical_root: std::fs::canonicalize(&ws.root).unwrap(),
+    };
+
+    for (id, name, args, expected_label) in [
+        (
+            "s-grep",
+            "grep",
+            json!({"pattern":"alpha","path":"Cargo.toml"}),
+            "Searched Cargo.toml",
+        ),
+        (
+            "s-find",
+            "find",
+            json!({"pattern":"*.rs","path":"src-tauri"}),
+            "Searched src-tauri",
+        ),
+        (
+            "s-ls",
+            "ls",
+            json!({"path":"src-tauri"}),
+            "Listed src-tauri",
+        ),
+    ] {
+        let batch = runtime
+            .ingest(
+                &frame(json!({"type":"tool_execution_start","toolCallId":id,"toolName":name,"args":args})),
+                &mapper,
+            )
+            .unwrap();
+        let [
+            AdapterEvent::Item {
+                payload:
+                    NormalizedPayload::ToolCall {
+                        category,
+                        label,
+                        locations,
+                        ..
+                    },
+                ..
+            },
+        ] = batch.events()
+        else {
+            panic!("expected tool item for {name}, got {:?}", batch.events());
+        };
+        assert_eq!(*category, ToolCategory::Search);
+        assert_eq!(label.as_str(), expected_label);
+        assert!(!locations.is_empty(), "expected location for {name}");
+    }
+
+    // MCP call starts as Mcp with server metadata and preserves both across bridge approval.
+    let mcp_start = runtime
+        .ingest(
+            &frame(json!({"type":"tool_execution_start","toolCallId":"mcp-1","toolName":"mcp__github__list_prs","args":{}})),
+            &mapper,
+        )
+        .unwrap();
+    let [
+        AdapterEvent::Item {
+            payload:
+                NormalizedPayload::ToolCall {
+                    category,
+                    label,
+                    execution,
+                    ..
+                },
+            ..
+        },
+    ] = mcp_start.events()
+    else {
+        panic!("expected MCP tool item, got {:?}", mcp_start.events());
+    };
+    assert_eq!(*category, ToolCategory::Mcp);
+    assert_eq!(label.as_str(), "list_prs");
+    assert_eq!(
+        execution.mcp_server.as_ref().map(|s| s.as_str()),
+        Some("github")
+    );
+
+    let mcp_prep = runtime
+        .ingest(
+            &frame(json!({
+                "type":"extension_ui_request","id":"prep-mcp","method":"input",
+                "title":"sage.pi.prepare.v1","placeholder":json!({
+                    "version":1,"tool":"mcp__github__list_prs","kind":"extension",
+                    "toolCallId":"mcp-1","label":"MCP: mcp__github__list_prs","args":{}
+                }).to_string()
+            })),
+            &mapper,
+        )
+        .unwrap();
+    let [
+        AdapterEvent::Item {
+            payload:
+                NormalizedPayload::ToolCall {
+                    category: prep_category,
+                    label: prep_label,
+                    execution: prep_exec,
+                    ..
+                },
+            ..
+        },
+        AdapterEvent::PermissionRequest {
+            payload:
+                NormalizedPayload::PermissionRequest {
+                    category: perm_category,
+                    ..
+                },
+            ..
+        },
+    ] = mcp_prep.events()
+    else {
+        panic!(
+            "expected MCP update and permission request, got {:?}",
+            mcp_prep.events()
+        );
+    };
+    assert_eq!(*prep_category, ToolCategory::Mcp);
+    assert_eq!(prep_label.as_str(), "list_prs");
+    assert_eq!(
+        prep_exec.mcp_server.as_ref().map(|s| s.as_str()),
+        Some("github")
+    );
+    assert_eq!(*perm_category, ToolCategory::Mcp);
+}
+
+#[test]
+fn pi_compaction_end_surfaces_reason_and_estimated_tokens_after() {
+    let mut runtime = fixture_runtime(70);
+    ready(&mut runtime);
+    running(&mut runtime);
+    runtime
+        .ingest(
+            &frame(json!({"type":"compaction_start","reason":"overflow"})),
+            &Mapper,
+        )
+        .unwrap();
+    let ended = runtime
+        .ingest(
+            &frame(json!({
+                "type":"compaction_end",
+                "reason":"overflow",
+                "aborted":false,
+                "willRetry":false,
+                "result":{"summary":"S","tokensBefore":120000,"estimatedTokensAfter":38000}
+            })),
+            &Mapper,
+        )
+        .unwrap();
+    let [
+        AdapterEvent::Item {
+            lifecycle: ItemLifecycle::Completed,
+            payload: NormalizedPayload::CompactionNotice,
+            ..
+        },
+        AdapterEvent::Session {
+            event: sage_acp_protocol::intent::session_event::SessionScopedEvent::Notice(notice),
+            ..
+        },
+    ] = ended.events()
+    else {
+        panic!(
+            "expected compaction item + notice, got {:?}",
+            ended.events()
+        );
+    };
+    assert!(notice.text.as_str().contains("overflow"));
+    assert!(notice.text.as_str().contains("120000"));
+    assert!(notice.text.as_str().contains("38000"));
 }
