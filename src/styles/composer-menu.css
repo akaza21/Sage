@@ -1,26 +1,78 @@
 .composer-menu__container {
+  --slash-cmd-fg: var(--color-accent-text);
+  --slash-cmd-bg: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  --slash-cmd-border: color-mix(in srgb, var(--color-accent) 26%, transparent);
   display: flex;
   min-height: 0;
   flex: 1 1 auto;
   flex-direction: column;
 }
 
+.composer-menu__container[data-harness-brand="claude"] {
+  --slash-cmd-fg: var(--color-brand-claude);
+  --slash-cmd-bg: color-mix(
+    in srgb,
+    var(--color-brand-claude) 14%,
+    transparent
+  );
+  --slash-cmd-border: color-mix(
+    in srgb,
+    var(--color-brand-claude) 30%,
+    transparent
+  );
+}
+
+.composer-menu__container[data-harness-brand="codex"] {
+  --slash-cmd-fg: var(--color-brand-codex);
+  --slash-cmd-bg: color-mix(in srgb, var(--color-brand-codex) 14%, transparent);
+  --slash-cmd-border: color-mix(
+    in srgb,
+    var(--color-brand-codex) 30%,
+    transparent
+  );
+}
+
 .composer-menu__header {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: var(--z-raised);
   flex: none;
+  padding: 4px 0 2px;
   background: var(--color-surface);
-  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.composer-menu__header::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: -14px;
+  left: 0;
+  height: 14px;
+  background: linear-gradient(
+    to bottom,
+    var(--color-surface) 0%,
+    transparent 100%
+  );
+  pointer-events: none;
 }
 
 .composer-menu__list {
   min-height: 0;
   flex: 1 1 auto;
+  padding: 6px 0 8px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  scroll-padding-top: 14px;
+  scroll-padding-bottom: 10px;
   scrollbar-color: transparent transparent;
   scrollbar-width: thin;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    currentColor 12px,
+    currentColor calc(100% - 10px),
+    transparent 100%
+  );
 }
 
 .composer-menu__list:hover {
@@ -49,4 +101,34 @@
   color: var(--color-text-muted);
   font-family: var(--font-family-mono);
   font-size: var(--font-size-2xs);
+}
+
+.composer-menu__container .composer__add-action[data-slash-command="true"] {
+  row-gap: 4px;
+  padding-block: 6px;
+}
+
+.composer-menu__container
+  .composer__add-action[data-slash-command="true"]
+  > span:first-of-type {
+  justify-self: start;
+  width: fit-content;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--slash-cmd-border);
+  border-radius: var(--radius-xs);
+  background: var(--slash-cmd-bg);
+  color: var(--slash-cmd-fg);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.composer-menu__container
+  .composer__add-action[data-slash-command="true"]
+  .menu-description {
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--color-fill-hover);
+  color: var(--color-text-secondary);
 }
