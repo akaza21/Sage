@@ -124,24 +124,22 @@ export function BrowserNewTab({
               </div>
             );
           })}
-          {onOpenArtifacts ? (
-            <button
-              type="button"
-              disabled={!chatAvailable}
-              title={
-                chatAvailable
-                  ? "View docs, diagrams, and HTML artifacts for this chat"
-                  : "Open a chat in Agent mode first"
-              }
-              onClick={onOpenArtifacts}
-            >
-              <FileText size={14} aria-hidden="true" />
-              <span>Artifacts</span>
-              {artifactsCount > 0 ? (
-                <kbd aria-hidden="true">{artifactsCount}</kbd>
-              ) : null}
-            </button>
-          ) : null}
+          <button
+            type="button"
+            disabled={!chatAvailable || !onOpenArtifacts}
+            title={
+              chatAvailable && onOpenArtifacts
+                ? "View docs, diagrams, and HTML artifacts for this chat"
+                : "Open a chat in Agent mode first"
+            }
+            onClick={onOpenArtifacts}
+          >
+            <FileText size={14} aria-hidden="true" />
+            <span>Artifacts</span>
+            {artifactsCount > 0 ? (
+              <kbd aria-hidden="true">{artifactsCount}</kbd>
+            ) : null}
+          </button>
           <button type="button" disabled={newPageDisabled} onClick={onNewTab}>
             <FileText size={14} aria-hidden="true" />
             New page
