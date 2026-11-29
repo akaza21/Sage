@@ -9,6 +9,7 @@ import {
 } from "react";
 
 import { useEditorSettingsStore } from "../../app/editorSettingsStore";
+import { openProjectCreation } from "../../app/projectCreationState";
 import { useWorkbenchStore } from "../../app/store";
 import { selectOpenProject } from "../../app/workbenchSelectors";
 import {
@@ -33,6 +34,7 @@ import {
   flattenFileTree,
   type FlattenedFileTree,
 } from "./fileTree";
+import { displayRootName } from "./explorerRootHelpers";
 
 let matcherModule: typeof MatcherModule | undefined;
 // A failed load is reported, and Explorer then shows excluded entries.
@@ -41,13 +43,6 @@ const matcherLoaded = import("../../domain/pathGlobMatcher").then(
   (error: unknown) =>
     console.warn("Explorer could not load the files.exclude matcher", error),
 );
-
-const UUID_FOLDER_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function displayRootName(name: string): string {
-  return UUID_FOLDER_RE.test(name.trim()) ? "Local Scratch" : name;
-}
 
 const RootTree = memo(function RootTree({
   root,
@@ -201,6 +196,7 @@ const RootTree = memo(function RootTree({
 
 export function ExplorerSurface() {
   const project = useWorkbenchStore(selectOpenProject);
+  const addProjectRoot = useWorkbenchStore((state) => state.addProjectRoot);
   const listings = useWorkbenchStore((state) => state.directoryListings);
   const expanded = useWorkbenchStore((state) => state.expandedDirectories);
   const hideIgnored = useEditorSettingsStore(
@@ -272,7 +268,22 @@ export function ExplorerSurface() {
             <RootTree key={root.id} root={root} tree={tree} />
           ))
         ) : (
-          <p className="sidebar__empty">Open a folder to see files.</p>
+          <div className="explorer-empty">
+            <p className="explorer-empty__title">No Folder Opened</p>
+            <p className="explorer-empty__body">
+              You have not yet opened a folder.
+            </p>
+            <button
+              className="explorer-empty__action"
+              type="button"
+              onClick={() => {
+                if (project) void addProjectRoot();
+                else openProjectCreation();
+              }}
+            >
+              Open Folder
+            </button>
+          </div>
         )}
       </div>
     </ExplorerContextMenuContext.Provider>

@@ -84,6 +84,7 @@ export function FileSurfaceContent({
   onLimitExceeded,
   onEditorView,
   onEditorChange,
+  onSelectBreadcrumbFolder,
   onSurfaceKeyDown,
   onTogglePreview,
 }: {
@@ -108,6 +109,7 @@ export function FileSurfaceContent({
     content: EditorContent,
     base?: EditorContentBase | null,
   ) => void;
+  onSelectBreadcrumbFolder?: (folderRelativePath: string) => void;
   onSurfaceKeyDown: KeyboardEventHandler<HTMLElement>;
   onTogglePreview: () => void;
 }) {
@@ -141,6 +143,7 @@ export function FileSurfaceContent({
         canPreview={canPreviewMarkdown(path) || canPreviewDiagram(path)}
         previewing={previewing}
         agentMarkdown={agentMarkdown}
+        onSelectBreadcrumbFolder={onSelectBreadcrumbFolder}
         onTogglePreview={onTogglePreview}
       />
       <FileEditorNotices editor={editor} editable={!readOnly} />

@@ -4,6 +4,7 @@ import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { useEditorSettingsStore } from "../../app/editorSettingsStore";
 import {
   KEYMAP_BINDINGS,
   matchesKeymapChord,
@@ -411,5 +412,39 @@ describe("editing features", () => {
     expect(vi.getTimerCount()).toBe(2);
     view.destroy();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("toggles word wrap with Alt+Z without disturbing other editing bindings", () => {
+    const initialSettings = useEditorSettingsStore.getState();
+    useEditorSettingsStore.setState({
+      persistenceReady: true,
+      persistenceClosing: false,
+      settings: {
+        ...initialSettings.settings,
+        "editor.wordWrap": false,
+      },
+    });
+    const view = mount("const alpha = 1;\nconst beta = 2;");
+    try {
+      const event = new KeyboardEvent("keydown", {
+        key: "z",
+        code: "KeyZ",
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      expect(runScopeHandlers(view, event, "editor")).toBe(true);
+      expect(
+        useEditorSettingsStore.getState().settings["editor.wordWrap"],
+      ).toBe(true);
+
+      expect(runScopeHandlers(view, event, "editor")).toBe(true);
+      expect(
+        useEditorSettingsStore.getState().settings["editor.wordWrap"],
+      ).toBe(false);
+    } finally {
+      view.destroy();
+      useEditorSettingsStore.setState(initialSettings, true);
+    }
   });
 });

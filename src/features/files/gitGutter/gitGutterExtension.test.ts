@@ -431,4 +431,31 @@ describe("git gutter peek and reloads", () => {
     expect(revertHunk(view, 0)).toBe(true);
     expect(view.state.doc.toString()).toBe("a\nb\nc\n");
   });
+
+  it("applies the hunk kind class on the inline gutter peek widget", async () => {
+    const view = mount("a\nadded\nc\n");
+    const { pool } = fakePool();
+    attachGitGutter(view, pool).setBase("a\nc\n");
+    await settle();
+    view.dispatch({ effects: setGutterPeek.of(0) });
+    expect(view.dom.querySelector(".git-gutter-peek")).toHaveClass(
+      "git-gutter-peek--added",
+    );
+
+    const modView = mount("a\nnew\nc\n");
+    attachGitGutter(modView, fakePool().pool).setBase("a\nold\nc\n");
+    await settle();
+    modView.dispatch({ effects: setGutterPeek.of(0) });
+    expect(modView.dom.querySelector(".git-gutter-peek")).toHaveClass(
+      "git-gutter-peek--modified",
+    );
+
+    const delView = mount("a\nc\n");
+    attachGitGutter(delView, fakePool().pool).setBase("a\ngone\nc\n");
+    await settle();
+    delView.dispatch({ effects: setGutterPeek.of(0) });
+    expect(delView.dom.querySelector(".git-gutter-peek")).toHaveClass(
+      "git-gutter-peek--deleted",
+    );
+  });
 });

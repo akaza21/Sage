@@ -7,14 +7,11 @@
 .new-file-dialog--editor,
 .dirty-dialog--editor,
 .menu-popover--editor:not(.composer__popover) {
-  --radius-sm: 4px;
-  --radius-md: 6px;
   --workbench-card-radius: var(--radius-md);
   --workbench-card-fill: var(--color-panel);
   --workbench-card-border: var(--color-border-subtle);
-  --radius-lg: 8px;
 
-  font-family: var(--font-family-ui);
+  font-family: var(--font-family-agent);
 }
 
 /* VS Code's measured geometry in Sage's palette: 35 px title and tab rows,
@@ -70,33 +67,6 @@
   .new-file-dialog--editor,
   .dirty-dialog--editor,
   .menu-popover--editor:not(.composer__popover) {
-    --color-canvas: var(--doc-canvas);
-    --color-panel: var(--doc-panel);
-    --color-surface: var(--doc-surface);
-    --color-plane-raised: var(--doc-plane-raised);
-    --color-surface-hover: var(--doc-surface-hover);
-    --color-surface-active: var(--doc-surface-active);
-    --color-surface-selected: var(--doc-surface-selected);
-    --color-border-subtle: var(--doc-border-subtle);
-    --color-border-strong: var(--doc-border-strong);
-    --color-text-primary: var(--doc-text-primary);
-    --color-text-secondary: var(--doc-text-secondary);
-    --color-text-muted: var(--doc-text-muted);
-    --color-text-disabled: var(--doc-text-disabled);
-    --color-text-inverse: var(--doc-text-inverse);
-    --color-file-script: var(--doc-file-script);
-    --color-file-python: var(--doc-file-python);
-    --color-file-rust: var(--doc-file-rust);
-    --color-file-data: var(--doc-file-data);
-    --color-file-media: var(--doc-file-media);
-    --color-accent: var(--doc-accent);
-    --color-accent-hover: var(--doc-accent-hover);
-    --color-accent-muted: var(--doc-accent-muted);
-    --color-accent-foreground: var(--doc-accent-foreground);
-    --color-focus-ring: var(--doc-focus-ring);
-    --color-selection: var(--doc-selection);
-    --elevation-popover: var(--doc-elevation-popover);
-    --elevation-floating: var(--doc-elevation-floating);
     --highlight-focus-edge: color-mix(
       in srgb,
       var(--color-accent) 68%,
@@ -201,7 +171,132 @@
   height: 20px;
   align-self: center;
   margin-right: var(--space-1);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
+}
+
+.workbench--editor .tab__close > svg,
+.workbench--editor .tab__close > .tab__dirty {
+  grid-area: 1 / 1;
+  transition: opacity var(--motion-duration-fast) ease;
+}
+
+.workbench--editor .tab:has(.tab__dirty) .tab__close > svg {
+  opacity: 0;
+}
+
+.workbench--editor
+  .tab:has(.tab__dirty):is(:hover, :focus-within)
+  .tab__close
+  > .tab__dirty {
+  opacity: 0;
+}
+
+.workbench--editor
+  .tab:has(.tab__dirty):is(:hover, :focus-within)
+  .tab__close
+  > svg {
+  opacity: 1;
+}
+
+.workbench--editor .title-bar__search {
+  width: min(460px, 100%);
+  max-width: 460px;
+  min-width: 220px;
+  height: var(--control-height-compact);
+  min-height: var(--control-height-compact);
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-title-bar-search);
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.workbench--editor .title-bar__search:hover {
+  color: var(--color-text-primary);
+  background: var(--color-surface-hover);
+}
+
+.workbench--editor .title-bar__search-main {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.workbench--editor .title-bar__search-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workbench--editor .title-bar__layout-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.workbench--editor .title-bar__end {
+  gap: var(--space-2);
+}
+
+.workbench--editor .file-breadcrumb__button {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--color-text-muted);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.workbench--editor .file-breadcrumb__button:hover {
+  color: var(--color-text-primary);
+  background: var(--color-surface-hover);
+}
+
+.workbench--editor .editor-input .git-gutter .cm-gutterElement {
+  width: 8px;
+}
+
+.workbench--editor .editor-input .git-gutter-marker {
+  inset: 0 3px 0 2px;
+  transition: inset var(--motion-duration-fast) ease;
+}
+
+.workbench--editor .editor-input .cm-gutterElement:hover .git-gutter-marker {
+  inset: 0 1px 0 1px;
+}
+
+.workbench--editor .editor-input .git-gutter-peek--added {
+  border-top-color: var(--diff-add);
+  border-bottom-color: var(--diff-add);
+}
+
+.workbench--editor .editor-input .git-gutter-peek--deleted {
+  border-top-color: var(--color-diff-delete);
+  border-bottom-color: var(--color-diff-delete);
+}
+
+@media (max-width: 640px) {
+  .workbench--editor .title-bar__search {
+    width: var(--control-height-compact);
+    min-width: var(--control-height-compact);
+    max-width: var(--control-height-compact);
+    justify-content: center;
+    padding: 0;
+  }
+
+  .workbench--editor .title-bar__search-label,
+  .workbench--editor .title-bar__search .title-bar__chord,
+  .workbench--editor .title-bar__layout-controls {
+    display: none;
+  }
 }
 
 .workbench--editor .status-bar {
