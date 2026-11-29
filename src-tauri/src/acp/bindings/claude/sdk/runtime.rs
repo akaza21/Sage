@@ -1,32 +1,36 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use serde_json::Value;
 
+pub(super) use super::bridge::Sent;
 use super::{
     admission::AdmittedClaudeSdkBinding,
-    bridge::{Inbound, SdkBridge, Sent},
+    bridge::{Inbound, SdkBridge},
     launch::SessionLaunch,
+    runtime_translate::{SdkTranslator, TurnIds, permissions::DenialRecord},
 };
 use crate::acp::{
     bindings::{
         adapter::{
-            AdapterBatch, AdapterBatchBuilder, AdapterCommand, AdapterEgress, AdapterEvent,
+            AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
             AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter, RefusalDetail,
             ResourceMapper,
         },
-        claude::{
-            runtime::{Children, ClaudeRuntime},
-            wire::decode_frame_with_catalog,
-        },
+        claude::wire::decode_frame_with_catalog,
         runtime::{LaunchableRuntime, NativeRuntime, RuntimeFactory},
     },
     process::LaunchSpec,
     runtime::ActivationMode,
+    slash_commands::CommandState,
     transport::{Frame, OutboundFrame},
 };
+pub(super) use config_mgmt::{
+    ActiveSdkSession, ActiveTurn, DeliveryUnknown, InflightEgress, InflightOutcome,
+};
 use sage_acp_protocol::{
-    contract::{RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
-    intent::CapabilitySnapshotV1,
+    contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
+    intent::{CapabilitySnapshotV1, ExternalId},
+    session_config::{ConfigIntent, SessionConfig},
 };
 
 pub(crate) struct ClaudeSdkRuntimeFactory {
@@ -44,14 +48,20 @@ impl RuntimeFactory for ClaudeSdkRuntimeFactory {
             .revalidate()
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
         Ok(NativeRuntime::new(ClaudeSdkRuntime {
-            session: ClaudeRuntime::for_session(
-                self.binding.binding_digest(),
-                runtime_epoch,
-                session_id,
-                self.binding.harness_version(),
-            ),
             bridge: None,
-            children: Children::default(),
+            translator: SdkTranslator::default(),
+            capabilities: None,
+            active: None,
+            denials: BTreeMap::new(),
+            next_denial_sequence: 0,
+            next_egress_id: 0,
+            next_turn_seq: 0,
+            pending_session_open: None,
+            pending_config: false,
+            selected_mode: None,
+            refusal_detail: None,
+            deferred: Vec::new(),
+            delivery_unknown: None,
             native: None,
             usage: Arc::default(),
             sent: Vec::new(),
@@ -62,17 +72,29 @@ impl RuntimeFactory for ClaudeSdkRuntimeFactory {
             root: Some(self.root),
             cwd: None,
             epoch: runtime_epoch,
+            session_id,
         }))
     }
 }
 
 struct ClaudeSdkRuntime {
-    session: ClaudeRuntime,
     bridge: Option<SdkBridge>,
-    children: Children,
+    translator: SdkTranslator,
+    capabilities: Option<CapabilitySnapshotV1>,
+    active: Option<ActiveSdkSession>,
+    denials: BTreeMap<String, DenialRecord>,
+    next_denial_sequence: u64,
+    next_egress_id: u64,
+    next_turn_seq: u64,
+    pending_session_open: Option<Option<ExternalId>>,
+    pending_config: bool,
+    selected_mode: Option<&'static str>,
+    refusal_detail: Option<RefusalDetail>,
+    deferred: Vec<AdapterEvent>,
+    delivery_unknown: Option<DeliveryUnknown>,
     native: Option<crate::acp::goal::NativeRpcReply>,
     usage: Arc<sage_acp_protocol::usage::UsageCell>,
-    sent: Vec<(EgressToken, Sent)>,
+    sent: Vec<InflightEgress>,
     steering: Steering,
     /// What Claude Code reported for a turn it started on its own, held
     /// until Sage opens that turn. Sage reads nothing more meanwhile.
@@ -83,6 +105,7 @@ struct ClaudeSdkRuntime {
     /// Where Claude Code runs: it may name the files it rewinds relative to it.
     cwd: Option<std::path::PathBuf>,
     epoch: RuntimeEpoch,
+    session_id: SageAgentSessionId,
 }
 
 impl ClaudeSdkRuntime {
@@ -90,39 +113,57 @@ impl ClaudeSdkRuntime {
         self.bridge.as_mut().ok_or(AdapterRuntimeError::Operation)
     }
 
-    /// A frame Claude Code has no equivalent for is refused as never queued, so the session rolls
-    /// back what the egress began.
-    fn outbound(&mut self, egress: AdapterEgress) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let sdk = serde_json::from_slice::<Value>(egress.frame().payload())
-            .map_err(|_| AdapterRuntimeError::Frame)
-            .and_then(|acp| {
-                self.bridge()?
-                    .outbound(&acp)
-                    .map_err(|_| AdapterRuntimeError::UnsupportedCommand)
-            });
-        let token = egress.into_token();
-        let sent = sdk.as_ref().ok().and_then(SdkBridge::sent);
-        // The SDK frame can outgrow the ACP frame it replaces (attachment
-        // wrappers), so it is built before anything is recorded as sent.
-        let frame = match sdk.and_then(|sdk| sdk_frame(&sdk)) {
-            Ok(frame) => frame,
-            Err(error) => {
-                if let (Some(sent), Some(bridge)) = (&sent, self.bridge.as_mut()) {
-                    bridge.undo(sent);
-                }
-                self.session
-                    .resolve_egress(token, EgressResolution::QueueRejected)?;
-                return Err(error);
-            }
-        };
-        if let Some(sent) = sent {
-            if self.sent.len() < MAX_OPEN_DELIVERIES {
-                self.sent.push((token.clone(), sent));
-            } else if let Some(bridge) = self.bridge.as_mut() {
-                bridge.delivered(&sent);
-            }
+    pub(super) fn binding_is_characterised(&self) -> bool {
+        self.binding.characterisation().runs_tested_features()
+    }
+
+    pub(super) fn require_capability(
+        &self,
+        select: impl FnOnce(&CapabilitySnapshotV1) -> bool,
+    ) -> Result<(), AdapterRuntimeError> {
+        self.capabilities
+            .as_ref()
+            .filter(|capabilities| select(capabilities))
+            .map(|_| ())
+            .ok_or(AdapterRuntimeError::UnsupportedCommand)
+    }
+
+    pub(super) fn reserve_request_id(&mut self) -> Result<u64, AdapterRuntimeError> {
+        let next = self
+            .next_egress_id
+            .checked_add(1)
+            .filter(|id| *id <= i64::MAX as u64)
+            .ok_or(AdapterRuntimeError::Operation)?;
+        self.next_egress_id = next;
+        Ok(next)
+    }
+
+    pub(super) fn has_open_turn(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.turn.is_some())
+    }
+
+    pub(super) fn harness_turn_admitted(&self) -> bool {
+        self.delivery_unknown.is_none()
+            && !self.pending_config
+            && self.active.as_ref().is_some_and(|active| {
+                active.turn.is_none()
+                    && self
+                        .selected_mode
+                        .is_some_and(|mode| active.config.in_mode(mode))
+            })
+    }
+
+    pub(super) fn session_identity(&self, external_id: ExternalId) -> AdapterIdentity {
+        AdapterIdentity {
+            binding_digest: self.binding.binding_digest(),
+            runtime_epoch: self.epoch,
+            session_id: self.session_id.clone(),
+            external_id,
+            turn_id: None,
+            turn_client_message_id: None,
         }
-        Ok(AdapterEgress::new(frame, token))
     }
 }
 
@@ -172,12 +213,14 @@ impl HarnessAdapter for ClaudeSdkRuntime {
             })
     }
 
-    fn available_commands(&self) -> Arc<crate::acp::slash_commands::CommandState> {
-        self.session.available_commands()
+    fn available_commands(&self) -> Arc<CommandState> {
+        self.project_terminal_handoff();
+        self.active
+            .as_ref()
+            .map_or_else(Arc::default, |a| Arc::clone(&a.commands))
     }
+
     fn refresh_commands(&mut self) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        // An untracked delivery could never settle its pending read, so a full
-        // delivery table refuses the refresh like one already in flight.
         if self.sent.len() >= MAX_OPEN_DELIVERIES || self.bridge()?.refreshing_commands() {
             return Ok(None);
         }
@@ -188,132 +231,115 @@ impl HarnessAdapter for ClaudeSdkRuntime {
         let egress = self.control_egress(&sdk)?;
         Ok(Some(egress))
     }
-    fn session_config(&self) -> Option<sage_acp_protocol::session_config::SessionConfig> {
-        self.session.session_config()
+
+    fn session_config(&self) -> Option<SessionConfig> {
+        self.active.as_ref().map(|a| a.config.clone())
     }
+
     fn refusal_detail(&self) -> Option<RefusalDetail> {
-        self.session.refusal_detail()
+        self.refusal_detail.clone()
     }
+
     fn config_pending(&self) -> bool {
-        self.session.config_pending()
+        self.pending_config
     }
+
     fn configure(
         &mut self,
-        intent: &sage_acp_protocol::session_config::ConfigIntent,
+        intent: &ConfigIntent,
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
-        self.session
-            .configure(intent)?
-            .map(|egress| self.outbound(egress))
-            .transpose()
+        self.configure_inner(intent)
     }
+
     fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
-        self.session.capabilities().map(|capabilities| {
-            let mut capabilities = sdk_capabilities(capabilities, self.binding.harness_version());
-            capabilities.goal = self
-                .bridge
-                .as_ref()
-                .map(|bridge| bridge.goal_capabilities())
-                .unwrap_or_default();
-            capabilities
-        })
+        let goal = self
+            .bridge
+            .as_ref()
+            .map(SdkBridge::goal_capabilities)
+            .unwrap_or_default();
+        self.capabilities
+            .as_ref()
+            .map(|capabilities| CapabilitySnapshotV1 {
+                goal,
+                ..capabilities.clone()
+            })
     }
+
     /// Goal support follows the built-in `/goal` in the live catalog.
     fn catalog_capabilities(&self) -> Option<CapabilitySnapshotV1> {
         self.capabilities()
     }
+
     fn session_control(
         &mut self,
         control: &sage_acp_protocol::session_control::SessionControl,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         self.control_request(control)
     }
+
     fn fork_session(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
         self.fork_egress()
     }
+
     /// Claude Code holds nothing for a fork until its chat launches.
     fn release_fork(
         &mut self,
-        _fork: &sage_acp_protocol::intent::ExternalId,
+        _fork: &ExternalId,
         _committed: bool,
     ) -> Result<Option<AdapterEgress>, AdapterRuntimeError> {
         self.native = Some(crate::acp::goal::NativeRpcReply::Released);
         Ok(None)
     }
-    fn defer_fork_release(
-        &mut self,
-        _fork: &sage_acp_protocol::intent::ExternalId,
-        _done: bool,
-    ) -> bool {
+
+    fn defer_fork_release(&mut self, _fork: &ExternalId, _done: bool) -> bool {
         self.native = Some(crate::acp::goal::NativeRpcReply::Released);
         true
     }
+
     fn usage(&self) -> Option<Arc<sage_acp_protocol::usage::UsageCell>> {
         Some(Arc::clone(&self.usage))
     }
+
     fn read_usage(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
         self.usage_request()
     }
+
     fn abandon_passive_read(&mut self) {
         self.abandon_passive_requests();
     }
+
     fn goal_state(&self) -> Option<&crate::acp::goal::GoalState> {
         self.bridge.as_ref().map(SdkBridge::goal_state)
     }
+
     fn prepare_goal_command(
         &mut self,
         action: &crate::acp::goal::GoalAction,
     ) -> Result<bool, AdapterRuntimeError> {
         self.prepare_goal(action)
     }
+
     fn native_rpc_pending(&self) -> bool {
-        self.native.is_some()
-            || self.bridge.as_ref().is_some_and(SdkBridge::controlling)
-            || self.session.native_rpc_pending()
+        self.native.is_some() || self.bridge.as_ref().is_some_and(SdkBridge::controlling)
     }
+
     fn take_native_rpc_reply(&mut self) -> Option<crate::acp::goal::NativeRpcReply> {
-        self.native
-            .take()
-            .or_else(|| self.session.take_native_rpc_reply())
+        self.native.take()
     }
-    /// A large tool result or file write is dropped rather than ending the
-    /// session; its tool row ends as failed when the turn completes.
+
     fn skips_oversize_frames(&self) -> bool {
         true
     }
 
-    /// The launch already names the session and its model, so the session
-    /// commands open it without repeating the model.
     fn command(&mut self, command: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let command = match command {
-            AdapterCommand::NewSession { native_root, .. } => AdapterCommand::NewSession {
-                native_root,
-                model: None,
-            },
-            AdapterCommand::ResumeSession {
-                external_session_id,
-                native_root,
-                ..
-            } => AdapterCommand::ResumeSession {
-                external_session_id,
-                native_root,
-                model: None,
-            },
-            AdapterCommand::Steer { prompt, .. } => {
-                let bridge = self.bridge.as_mut().ok_or(AdapterRuntimeError::Operation)?;
-                return self.steering.egress(bridge, &prompt);
-            }
-            command => command,
-        };
-        let egress = self.session.command(command)?;
-        self.outbound(egress)
+        self.command_inner(command)
     }
 
     fn cancel_permission(
         &mut self,
         request_id: &SageServerRequestId,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let egress = self.session.cancel_permission(request_id)?;
-        self.outbound(egress)
+        self.cancel_permission_inner(request_id)
     }
 
     fn ingest(
@@ -327,29 +353,33 @@ impl HarnessAdapter for ClaudeSdkRuntime {
     }
 
     fn unfinished_replies(&mut self) -> Result<Vec<AdapterEvent>, AdapterRuntimeError> {
-        self.session.unfinished_replies()
+        let Some(active) = self.active.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let Some(turn) = active.turn.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let ids = TurnIds {
+            binding_digest: self.binding.binding_digest(),
+            runtime_epoch: self.epoch,
+            session_id: &self.session_id,
+            external_session_id: &active.external_id,
+            turn: Some((&turn.external_turn_id, &turn.client_message_id)),
+        };
+        self.translator.unfinished_replies(&ids)
     }
 
     fn adopt_turn(
         &mut self,
-        client_message_id: sage_acp_protocol::contract::RequiredText<512>,
+        client_message_id: RequiredText<512>,
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let inbound = self.started.take().ok_or(AdapterRuntimeError::Operation)?;
-        let id = self.session.begin_harness_turn(client_message_id)?;
-        self.bridge()?
-            .adopt(id.into())
-            .map_err(|_| AdapterRuntimeError::Operation)?;
-        let mut batch = AdapterBatchBuilder::new();
-        if !self.translate(&mut batch, inbound, resources)? {
-            batch.push_event(AdapterEvent::Absorbed)?;
-        }
-        Ok(batch.finish())
+        self.adopt_turn_inner(client_message_id, resources)
     }
 
     fn harness_turn_mode(&self) -> Option<&'static str> {
         self.started.as_ref()?;
-        self.session.selected_mode()
+        self.selected_mode
     }
 
     fn answers_delivered(
@@ -368,11 +398,6 @@ impl HarnessAdapter for ClaudeSdkRuntime {
         declined.replies.iter().map(settling).collect()
     }
 
-    /// Claude Code's own output can exceed the structure limits sized for ACP frames: an edit's
-    /// result carries its whole patch in `tool_use_result`, which Sage never reads. Such a frame is
-    /// read without those fields. Still out of bounds, a turn's end or a reply to Sage keeps only
-    /// what ends it, a control request is refused so Claude Code is not left waiting, and anything
-    /// else is dropped (an unfinished tool row ends as failed with the turn).
     fn discard_invalid_response(
         &mut self,
         frame: &Frame,
@@ -389,30 +414,26 @@ impl HarnessAdapter for ClaudeSdkRuntime {
     }
 
     fn commit_mandatory_egress(&mut self, token: &EgressToken) -> Result<(), AdapterRuntimeError> {
-        self.session.commit_mandatory_egress(token)
+        self.commit_mandatory_egress_inner(token)
     }
 
-    /// A frame Claude Code never received undoes what it started in the
-    /// bridge too, so the next prompt or setting is not refused as busy.
     fn resolve_egress(
         &mut self,
         token: EgressToken,
         resolution: EgressResolution,
     ) -> Result<(), AdapterRuntimeError> {
-        if self
-            .steering
-            .resolve(&token, resolution, self.bridge.as_mut())
-        {
-            return Ok(());
-        }
-        self.settle_sent(&token, resolution);
-        self.session.resolve_egress(token, resolution)
+        self.resolve_egress_inner(token, resolution)
     }
+
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
         Ok(None)
     }
 }
 
+#[path = "runtime_commands.rs"]
+mod commands;
+#[path = "runtime_config.rs"]
+mod config_mgmt;
 #[path = "runtime_delivery.rs"]
 mod delivery;
 #[path = "runtime_inbound.rs"]
@@ -420,7 +441,7 @@ mod inbound;
 use inbound::settling;
 #[path = "runtime_native.rs"]
 pub(super) mod native;
-use native::sdk_capabilities;
+pub(super) use native::sdk_capabilities;
 #[path = "runtime_oversize.rs"]
 mod oversize;
 #[path = "runtime_steer.rs"]

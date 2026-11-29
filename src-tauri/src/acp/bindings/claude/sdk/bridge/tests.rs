@@ -1,36 +1,61 @@
+use std::sync::Arc;
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
 use super::*;
+use crate::acp::{
+    prompt_mentions::{MentionRoot, resolve},
+    service::prompt_files::{Resource, Resources},
+    transcript_quote::Prompt,
+};
+use sage_acp_protocol::{
+    contract::SafeText,
+    intent::{
+        CapabilitySnapshotV1, NormalizedPlanState, PermissionOptionKind, ToolCategory,
+        session_event::SessionScopedEvent,
+    },
+    permissions::PermissionDecision,
+};
 
 pub(super) const SESSION: &str = "0b7d6c8e-3c1a-4f7e-9a51-2f6d8c1e4b90";
 
+fn caps() -> CapabilitySnapshotV1 {
+    crate::acp::bindings::claude::sdk::runtime::sdk_capabilities(
+        "2.1.332",
+        true,
+        Default::default(),
+    )
+}
+
 pub(super) fn initialized() -> SdkBridge {
     let mut bridge = SdkBridge::new(SESSION.into(), None);
-    let sdk = bridge
-        .outbound(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}))
-        .unwrap();
+    let sdk = bridge.outbound(BridgeCommand::Initialize).unwrap();
     assert_eq!(sdk["request"]["subtype"], "initialize");
     let reply = json!({
         "commands": [{"name":"compact","description":"Compact the chat","argumentHint":"[focus]"}],
         "current_permission_mode": "default",
         "models": [{"value":"default","displayName":"Default","supportsEffort":true,"supportedEffortLevels":["low","high"]}],
     });
-    let acp = bridge.inbound(success(&sdk, reply)).unwrap().acp;
-    assert_eq!(
-        acp[0]["result"]["agentCapabilities"]["sessionCapabilities"],
-        json!({"resume":{}})
-    );
-    let sdk = bridge.outbound(&json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/w","mcpServers":[]}})).unwrap();
+    let init = bridge.inbound(&success(&sdk, reply)).unwrap();
+    let [BridgeEvent::Initialized { settings, commands }] = &init.events[..] else {
+        panic!("expected Initialized: {:?}", init.events);
+    };
+    assert_eq!(settings.mode, "default");
+    assert_eq!(commands[0].name, "compact");
+
+    let sdk = bridge.outbound(BridgeCommand::StartSession).unwrap();
     assert_eq!(sdk["request"]["subtype"], "get_settings");
-    let acp = bridge
-        .inbound(success(&sdk, json!({"applied":{}})))
-        .unwrap()
-        .acp;
-    assert_eq!(acp[0]["result"]["sessionId"], SESSION);
-    assert_eq!(
-        acp[1]["params"]["update"]["availableCommands"],
-        json!([{"name":"compact","description":"Compact the chat","input":{"hint":"[focus]"},"_meta":{"source":"skill"}}])
-    );
+    let ready = bridge
+        .inbound(&success(&sdk, json!({"applied":{}})))
+        .unwrap();
+    let [BridgeEvent::SessionReady { commands }] = &ready.events[..] else {
+        panic!("expected SessionReady: {:?}", ready.events);
+    };
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].name, "compact");
+    assert_eq!(commands[0].description, "Compact the chat");
+    assert_eq!(commands[0].input_hint.as_deref(), Some("[focus]"));
     bridge
 }
 
@@ -38,18 +63,42 @@ pub(super) fn success(request: &Value, response: Value) -> Value {
     json!({"type":"control_response","response":{"subtype":"success","request_id":request["request_id"],"response":response}})
 }
 
-fn updates(inbound: &Inbound) -> Vec<&Value> {
+pub(super) fn prompt(bridge: &mut SdkBridge, id: u64) -> Value {
+    let p = Prompt::new("prompt", "hi").unwrap();
+    bridge
+        .outbound(BridgeCommand::Prompt {
+            client_request_id: id.to_string(),
+            prompt: &p,
+            capabilities: None,
+            message_id: None,
+        })
+        .unwrap()
+}
+
+fn turn_end(inbound: &Inbound, id: u64) -> Option<&TurnOutcome> {
+    let target = id.to_string();
+    inbound.events.iter().find_map(|event| match event {
+        BridgeEvent::TurnEnd {
+            client_request_id,
+            outcome,
+        } if *client_request_id == target => Some(outcome),
+        _ => None,
+    })
+}
+
+fn usage_events(inbound: &Inbound) -> Vec<(u64, Option<u64>)> {
     inbound
-        .acp
+        .events
         .iter()
-        .map(|frame| &frame["params"]["update"])
+        .filter_map(|event| match event {
+            BridgeEvent::Usage { used, size } => Some((*used, *size)),
+            _ => None,
+        })
         .collect()
 }
 
-pub(super) fn prompt(bridge: &mut SdkBridge, id: u64) -> Value {
-    bridge
-        .outbound(&json!({"jsonrpc":"2.0","id":id,"method":"session/prompt","params":{"sessionId":SESSION,"prompt":[{"type":"text","text":"hi"}]}}))
-        .unwrap()
+fn ended(inbound: &Inbound) -> bool {
+    turn_end(inbound, 3).is_some()
 }
 
 #[test]
@@ -62,51 +111,66 @@ fn a_turn_streams_text_runs_an_approved_tool_and_completes_with_usage() {
     );
     assert_eq!(user["session_id"], SESSION);
 
-    bridge.inbound(json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg_1"}}})).unwrap();
-    let chunk = bridge.inbound(json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Writing"}}})).unwrap();
+    bridge
+        .inbound(&json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg_1"}}}))
+        .unwrap();
+    let chunk = bridge
+        .inbound(&json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Writing"}}}))
+        .unwrap();
     assert_eq!(
-        updates(&chunk),
-        [
-            &json!({"sessionUpdate":"agent_message_chunk","itemId":"msg_1:0","content":{"type":"text","text":"Writing"}})
-        ]
+        chunk.events,
+        [BridgeEvent::Text {
+            item_id: Some("msg_1:0".into()),
+            text: "Writing".into(),
+            complete: false,
+        }]
     );
 
-    let assistant = bridge.inbound(json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_1","content":[
+    let assistant = bridge.inbound(&json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_1","content":[
         {"type":"text","text":"Writing"},
         {"type":"tool_use","id":"toolu_1","name":"Write","input":{"file_path":"/w/a.txt","content":"x\n"}}
     ],"usage":{"input_tokens":2,"output_tokens":4,"cache_read_input_tokens":100,"cache_creation_input_tokens":0}}})).unwrap();
-    let tool = updates(&assistant);
-    assert_eq!(tool.len(), 1, "streamed text is not repeated");
+    assert_eq!(assistant.events.len(), 1, "streamed text is not repeated");
+    let BridgeEvent::ToolStart { id, name, input } = &assistant.events[0] else {
+        panic!("expected ToolStart: {:?}", assistant.events);
+    };
+    let spec = crate::acp::bindings::claude::sdk::tools::ToolSpec::from_call(name, input);
     assert_eq!(
-        (
-            tool[0]["sessionUpdate"].as_str(),
-            tool[0]["toolCallId"].as_str(),
-            tool[0]["kind"].as_str()
-        ),
-        (Some("tool_call"), Some("toolu_1"), Some("edit"))
+        (id.as_str(), spec.category),
+        ("toolu_1", ToolCategory::Edit)
     );
 
-    let ask = bridge.inbound(json!({"type":"control_request","request_id":"cli-7","request":{
-        "subtype":"can_use_tool","tool_name":"Write","tool_use_id":"toolu_1",
-        "input":{"file_path":"/w/a.txt","content":"x\n"},
-        "permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}]
-    }})).unwrap();
-    let request = &ask.acp[0];
-    assert_eq!(request["method"], "session/request_permission");
-    assert_eq!(request["params"]["toolCall"]["toolCallId"], "toolu_1");
-    let kinds: Vec<_> = request["params"]["options"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|o| o["kind"].as_str().unwrap())
-        .collect();
-    assert_eq!(kinds, ["allow_once", "allow_always", "reject_once"]);
-
+    let ask_inbound = bridge
+        .inbound(&json!({"type":"control_request","request_id":"cli-7","request":{
+            "subtype":"can_use_tool","tool_name":"Write","tool_use_id":"toolu_1",
+            "input":{"file_path":"/w/a.txt","content":"x\n"},
+            "permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}]
+        }}))
+        .unwrap();
+    let [BridgeEvent::PermissionAsk(ask)] = &ask_inbound.events[..] else {
+        panic!("expected PermissionAsk: {:?}", ask_inbound.events);
+    };
+    assert_eq!(ask.tool_call_id, "toolu_1");
+    let kinds: Vec<_> = ask.options.iter().map(|o| o.kind).collect();
     assert_eq!(
-        request["params"]["options"][1]["optionId"],
-        "allow-always-accept-edits"
+        kinds,
+        [
+            PermissionOptionKind::AllowOnce,
+            PermissionOptionKind::AllowAlways,
+            PermissionOptionKind::RejectOnce
+        ]
     );
-    let reply = bridge.outbound(&json!({"jsonrpc":"2.0","id":request["id"],"result":{"outcome":{"outcome":"selected","optionId":"allow-always-accept-edits"}}})).unwrap();
+    assert_eq!(ask.options[1].id, "allow-always-accept-edits");
+
+    let decision = PermissionDecision::AllowAlways(Some(
+        SafeText::new("scope", "allow-always-accept-edits").unwrap(),
+    ));
+    let reply = bridge
+        .outbound(BridgeCommand::ResolvePermission {
+            wire_id: &ask.wire_id,
+            decision: &decision,
+        })
+        .unwrap();
     assert_eq!(reply["response"]["request_id"], "cli-7");
     assert_eq!(reply["response"]["response"]["behavior"], "allow");
     assert_eq!(
@@ -120,28 +184,23 @@ fn a_turn_streams_text_runs_an_approved_tool_and_completes_with_usage() {
 
     let done = bridge
         .inbound(
-            json!({"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[
+            &json!({"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[
                 {"type":"tool_result","tool_use_id":"toolu_1","content":"File created"}
             ]}}),
         )
         .unwrap();
-    let update = updates(&done)[0];
-    assert_eq!(
-        (update["status"].as_str(), update.get("content")),
-        (Some("completed"), None),
-        "an edit keeps its diff"
-    );
+    assert!(matches!(
+        &done.events[..],
+        [BridgeEvent::ToolFinish { id, failed: false, .. }] if id == "toolu_1"
+    ));
 
-    let result = bridge.inbound(json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn",
+    let result = bridge
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn",
         "usage":{"input_tokens":2,"output_tokens":4,"cache_read_input_tokens":100,"cache_creation_input_tokens":0},
-        "modelUsage":{"claude-sonnet-5-5":{"contextWindow":200000}}})).unwrap();
-    assert_eq!(
-        updates(&result)[0],
-        &json!({"sessionUpdate":"usage_update","used":106,"size":200000})
-    );
-    assert_eq!(result.acp[1]["id"], 3);
-    assert_eq!(result.acp[1]["result"]["stopReason"], "end_turn");
-    assert_eq!(result.acp[1]["result"]["usage"]["totalTokens"], 106);
+        "modelUsage":{"claude-sonnet-5-5":{"contextWindow":200000}}}))
+        .unwrap();
+    assert_eq!(usage_events(&result), [(106, Some(200_000))]);
+    assert_eq!(turn_end(&result, 3), Some(&TurnOutcome::Completed));
 }
 
 #[test]
@@ -150,39 +209,34 @@ fn the_context_reported_is_the_last_main_thread_call_not_the_turns_summed_spend(
     prompt(&mut bridge, 3);
     for (input, cached, output) in [(10, 40_000, 300), (5, 41_000, 120)] {
         bridge
-            .inbound(json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[],
+            .inbound(&json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[],
                 "usage":{"input_tokens":input,"output_tokens":output,"cache_read_input_tokens":cached,"cache_creation_input_tokens":0}}}))
             .unwrap();
     }
     bridge
-        .inbound(json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"synthetic","content":[],
+        .inbound(&json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"synthetic","content":[],
             "usage":{"input_tokens":0,"output_tokens":0}}}))
         .unwrap();
-    let result = bridge.inbound(json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn",
+    let result = bridge
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn",
         "usage":{"input_tokens":15,"output_tokens":420,"cache_read_input_tokens":81_000,"cache_creation_input_tokens":0},
-        "modelUsage":{"claude-opus-5-5":{"contextWindow":1_000_000}}})).unwrap();
-    assert_eq!(
-        updates(&result)[0],
-        &json!({"sessionUpdate":"usage_update","used":41_125,"size":1_000_000})
-    );
-    assert_eq!(result.acp[1]["result"]["usage"]["totalTokens"], 81_435);
+        "modelUsage":{"claude-opus-5-5":{"contextWindow":1_000_000}}}))
+        .unwrap();
+    assert_eq!(usage_events(&result), [(41_125, Some(1_000_000))]);
 
     prompt(&mut bridge, 4);
     bridge
-        .inbound(json!({"type":"system","subtype":"compact_boundary",
+        .inbound(&json!({"type":"system","subtype":"compact_boundary",
             "compact_metadata":{"trigger":"manual","pre_tokens":41_125,"post_tokens":3_200}}))
         .unwrap();
     let compacted = bridge
         .inbound(
-            json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn",
+            &json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn",
         "usage":{"input_tokens":0,"output_tokens":0},
         "modelUsage":{"claude-opus-5-5":{"contextWindow":1_000_000}}}),
         )
         .unwrap();
-    assert_eq!(
-        updates(&compacted)[0],
-        &json!({"sessionUpdate":"usage_update","used":3_200,"size":1_000_000})
-    );
+    assert_eq!(usage_events(&compacted), [(3_200, Some(1_000_000))]);
 }
 
 #[test]
@@ -191,22 +245,12 @@ fn no_context_is_reported_before_any_model_call_states_one() {
     prompt(&mut bridge, 3);
     let result = bridge
         .inbound(
-            json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn",
+            &json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn",
         "usage":{"input_tokens":0,"output_tokens":0},
         "modelUsage":{"claude-opus-5-5":{"contextWindow":1_000_000}}}),
         )
         .unwrap();
-    assert!(
-        updates(&result)
-            .iter()
-            .all(|update| update["sessionUpdate"] != "usage_update")
-    );
-}
-
-fn reports_context(inbound: &Inbound) -> bool {
-    updates(inbound)
-        .iter()
-        .any(|update| update["sessionUpdate"] == "usage_update")
+    assert!(usage_events(&result).is_empty());
 }
 
 #[test]
@@ -214,70 +258,62 @@ fn a_compaction_without_its_compacted_size_clears_the_context_until_a_model_call
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
     bridge
-        .inbound(json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[],
+        .inbound(&json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[],
             "usage":{"input_tokens":5,"output_tokens":120,"cache_read_input_tokens":190_000,"cache_creation_input_tokens":0}}}))
         .unwrap();
     bridge
         .inbound(
-            json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn",
+            &json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn",
             "usage":{},"modelUsage":{"claude-opus-5-5":{"contextWindow":1_000_000}}}),
         )
         .unwrap();
-    let cleared = json!({"sessionUpdate":"usage_update","used":0,"size":1_000_000});
 
     prompt(&mut bridge, 4);
     let compacted = bridge
-        .inbound(json!({"type":"system","subtype":"compact_boundary",
+        .inbound(&json!({"type":"system","subtype":"compact_boundary",
             "compact_metadata":{"trigger":"auto","pre_tokens":190_125}}))
         .unwrap();
-    assert_eq!(updates(&compacted), [&cleared]);
+    assert_eq!(usage_events(&compacted), [(0, Some(1_000_000))]);
     let failed = bridge
         .inbound(
-            json!({"type":"result","subtype":"error_during_execution","is_error":true,
+            &json!({"type":"result","subtype":"error_during_execution","is_error":true,
             "usage":{},"modelUsage":{"claude-opus-5-5":{"contextWindow":1_000_000}}}),
         )
         .unwrap();
-    assert!(!reports_context(&failed));
-    assert_eq!(failed.acp.last().unwrap()["id"], 4);
+    assert!(usage_events(&failed).is_empty());
+    assert!(matches!(
+        turn_end(&failed, 4),
+        Some(TurnOutcome::Failed { .. })
+    ));
 
     prompt(&mut bridge, 5);
     let compacted = bridge
-        .inbound(json!({"type":"system","subtype":"compact_boundary",
+        .inbound(&json!({"type":"system","subtype":"compact_boundary",
             "compact_metadata":{"trigger":"manual","pre_tokens":3_000}}))
         .unwrap();
-    assert_eq!(updates(&compacted), [&cleared]);
-    let interrupt = bridge
-        .outbound(
-            &json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":SESSION}}),
-        )
-        .unwrap();
-    bridge.inbound(success(&interrupt, json!({}))).unwrap();
+    assert_eq!(usage_events(&compacted), [(0, Some(1_000_000))]);
+    let interrupt = bridge.outbound(BridgeCommand::Cancel).unwrap();
+    bridge.inbound(&success(&interrupt, json!({}))).unwrap();
     let cancelled = bridge
         .inbound(
-            json!({"type":"result","subtype":"error_during_execution","is_error":true,"usage":{}}),
+            &json!({"type":"result","subtype":"error_during_execution","is_error":true,"usage":{}}),
         )
         .unwrap();
-    assert!(!reports_context(&cancelled));
-    assert_eq!(
-        cancelled.acp.last().unwrap()["result"]["stopReason"],
-        "cancelled"
-    );
+    assert!(usage_events(&cancelled).is_empty());
+    assert_eq!(turn_end(&cancelled, 5), Some(&TurnOutcome::Cancelled));
 
     prompt(&mut bridge, 6);
     bridge
-        .inbound(json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m2","content":[],
+        .inbound(&json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m2","content":[],
             "usage":{"input_tokens":3_000,"output_tokens":200,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}))
         .unwrap();
     let result = bridge
         .inbound(
-            json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn",
+            &json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn",
             "usage":{},"modelUsage":{"claude-opus-5-5":{"contextWindow":1_000_000}}}),
         )
         .unwrap();
-    assert_eq!(
-        updates(&result)[0],
-        &json!({"sessionUpdate":"usage_update","used":3_200,"size":1_000_000})
-    );
+    assert_eq!(usage_events(&result), [(3_200, Some(1_000_000))]);
 }
 
 #[test]
@@ -286,29 +322,26 @@ fn token_counts_too_large_to_add_up_are_reported_as_unknown() {
     prompt(&mut bridge, 3);
     let call = |usage: Value| json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[],"usage":usage}});
     let counted = bridge
-        .inbound(call(
+        .inbound(&call(
             json!({"input_tokens":5,"output_tokens":120,"cache_read_input_tokens":41_000}),
         ))
         .unwrap();
-    assert!(!reports_context(&counted));
+    assert!(usage_events(&counted).is_empty());
     let overflowed = bridge
-        .inbound(call(
+        .inbound(&call(
             json!({"input_tokens":u64::MAX,"output_tokens":0,"cache_read_input_tokens":1}),
         ))
         .unwrap();
-    assert_eq!(
-        updates(&overflowed),
-        [&json!({"sessionUpdate":"usage_update","used":0})]
-    );
+    assert_eq!(usage_events(&overflowed), [(0, None)]);
     let result = bridge
         .inbound(
-            json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn",
+            &json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"end_turn",
             "usage":{"input_tokens":u64::MAX,"output_tokens":1},
             "modelUsage":{"claude-opus-5-5":{"contextWindow":1_000_000}}}),
         )
         .unwrap();
-    assert!(!reports_context(&result));
-    assert_eq!(result.acp[0]["result"], json!({"stopReason":"end_turn"}));
+    assert!(usage_events(&result).is_empty());
+    assert_eq!(turn_end(&result, 3), Some(&TurnOutcome::Completed));
 }
 
 #[test]
@@ -317,61 +350,81 @@ fn a_rejected_tool_is_denied_and_its_failure_text_is_shown() {
     prompt(&mut bridge, 3);
     bridge
         .inbound(
-            json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[
+            &json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[
         {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"rm -rf build"}}]}}),
         )
         .unwrap();
-    let ask = bridge.inbound(json!({"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t1","input":{"command":"rm -rf build"}}})).unwrap();
-    let options = ask.acp[0]["params"]["options"].as_array().unwrap();
-    assert_eq!(options.len(), 2, "no always-allow without suggested rules");
-    let reply = bridge.outbound(&json!({"jsonrpc":"2.0","id":ask.acp[0]["id"],"result":{"outcome":{"outcome":"cancelled"}}})).unwrap();
+    let ask_inbound = bridge
+        .inbound(&json!({"type":"control_request","request_id":"r1","request":{
+            "subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t1","input":{"command":"rm -rf build"}}}))
+        .unwrap();
+    let [BridgeEvent::PermissionAsk(ask)] = &ask_inbound.events[..] else {
+        panic!("expected ask");
+    };
+    assert_eq!(
+        ask.options.len(),
+        2,
+        "no always-allow without suggested rules"
+    );
+    let reply = bridge
+        .outbound(BridgeCommand::ResolvePermission {
+            wire_id: &ask.wire_id,
+            decision: &PermissionDecision::Deny(None),
+        })
+        .unwrap();
     assert_eq!(reply["response"]["response"]["behavior"], "deny");
-    let failed = bridge.inbound(json!({"type":"user","parent_tool_use_id":null,"message":{"content":[
-        {"type":"tool_result","tool_use_id":"t1","is_error":true,"content":[{"type":"text","text":"Permission denied"}]}]}})).unwrap();
-    let update = updates(&failed)[0];
-    assert_eq!(update["status"], "failed");
-    assert_eq!(update["content"][0]["content"]["text"], "Permission denied");
+    let failed = bridge
+        .inbound(&json!({"type":"user","parent_tool_use_id":null,"message":{"content":[
+        {"type":"tool_result","tool_use_id":"t1","is_error":true,"content":[{"type":"text","text":"Permission denied"}]}]}}))
+        .unwrap();
+    assert!(matches!(
+        &failed.events[..],
+        [BridgeEvent::ToolFinish { id, failed: true, text: Some(msg), .. }]
+            if id == "t1" && msg == "Permission denied"
+    ));
 }
 
 #[test]
 fn an_interrupted_turn_ends_cancelled_even_when_claude_reports_an_error() {
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
-    let interrupt = bridge
-        .outbound(
-            &json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":SESSION}}),
-        )
-        .unwrap();
+    let interrupt = bridge.outbound(BridgeCommand::Cancel).unwrap();
     assert_eq!(interrupt["request"]["subtype"], "interrupt");
     assert!(
         bridge
-            .inbound(success(&interrupt, json!({})))
+            .inbound(&success(&interrupt, json!({})))
             .unwrap()
-            .acp
+            .events
             .is_empty()
     );
     let result = bridge
         .inbound(
-            json!({"type":"result","subtype":"error_during_execution","is_error":true,"usage":{}}),
+            &json!({"type":"result","subtype":"error_during_execution","is_error":true,"usage":{}}),
         )
         .unwrap();
-    assert_eq!(result.acp[0]["result"]["stopReason"], "cancelled");
+    assert_eq!(turn_end(&result, 3), Some(&TurnOutcome::Cancelled));
 }
 
 #[test]
 fn a_sign_in_failure_ends_the_turn_with_the_auth_required_error() {
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
-    let assistant = bridge.inbound(json!({"type":"assistant","parent_tool_use_id":null,"error":"authentication_failed",
-        "message":{"id":"synthetic","content":[{"type":"text","text":"Not logged in · Please run /login"}]}})).unwrap();
+    let assistant = bridge
+        .inbound(&json!({"type":"assistant","parent_tool_use_id":null,"error":"authentication_failed",
+        "message":{"id":"synthetic","content":[{"type":"text","text":"Not logged in · Please run /login"}]}}))
+        .unwrap();
+    assert!(matches!(
+        &assistant.events[..],
+        [BridgeEvent::Text { text, .. }] if text == "Not logged in · Please run /login"
+    ));
+    let result = bridge
+        .inbound(&json!({"type":"result","subtype":"success","is_error":true,"result":"Not logged in","usage":{}}))
+        .unwrap();
     assert_eq!(
-        updates(&assistant)[0]["content"]["text"],
-        "Not logged in · Please run /login"
-    );
-    let result = bridge.inbound(json!({"type":"result","subtype":"success","is_error":true,"result":"Not logged in","usage":{}})).unwrap();
-    assert_eq!(
-        result.acp[0]["error"],
-        json!({"code":-32000,"message":"Authentication required","data":"Not logged in"})
+        turn_end(&result, 3),
+        Some(&TurnOutcome::AuthRequired {
+            detail: "Not logged in".into()
+        })
     );
 }
 
@@ -379,34 +432,44 @@ fn a_sign_in_failure_ends_the_turn_with_the_auth_required_error() {
 fn todo_write_replaces_the_plan_instead_of_adding_a_tool_row() {
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
-    let plan = bridge.inbound(json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[
-        {"type":"tool_use","id":"t","name":"TodoWrite","input":{"todos":[{"content":"Ship","activeForm":"Shipping","status":"in_progress"}]}}]}})).unwrap();
-    assert_eq!(
-        updates(&plan)[0],
-        &json!({"sessionUpdate":"plan","entries":[{"content":"Shipping","status":"in_progress","priority":"medium"}]})
-    );
-    let result = bridge.inbound(json!({"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"ok"}]}})).unwrap();
-    assert!(result.acp.is_empty());
+    let plan = bridge
+        .inbound(&json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[
+        {"type":"tool_use","id":"t","name":"TodoWrite","input":{"todos":[{"content":"Ship","activeForm":"Shipping","status":"in_progress"}]}}]}}))
+        .unwrap();
+    let [BridgeEvent::Plan(entries)] = &plan.events[..] else {
+        panic!("expected Plan: {:?}", plan.events);
+    };
+    assert_eq!(entries[0].label.as_str(), "Shipping");
+    assert_eq!(entries[0].state, NormalizedPlanState::InProgress);
+    let result = bridge
+        .inbound(&json!({"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"t","content":"ok"}]}}))
+        .unwrap();
+    assert!(result.events.is_empty());
 }
 
 #[test]
 fn effort_changes_apply_as_a_flag_setting_and_echo_the_config() {
     let mut bridge = initialized();
-    let sdk = bridge.outbound(&json!({"jsonrpc":"2.0","id":4,"method":"session/set_config_option","params":{"sessionId":SESSION,"configId":"effort","value":"high"}})).unwrap();
+    let sdk = bridge
+        .outbound(BridgeCommand::SetConfig {
+            config_id: "effort",
+            value: "high",
+        })
+        .unwrap();
     assert_eq!(
         sdk["request"],
         json!({"subtype":"apply_flag_settings","settings":{"effortLevel":"high"}})
     );
-    let acp = bridge.inbound(success(&sdk, json!({}))).unwrap().acp;
-    let effort = acp[0]["result"]["configOptions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|o| o["id"] == "effort")
-        .unwrap();
-    assert_eq!(effort["currentValue"], "high");
+    let updated = bridge.inbound(&success(&sdk, json!({}))).unwrap();
+    let [BridgeEvent::ConfigUpdated(settings)] = &updated.events[..] else {
+        panic!("expected ConfigUpdated: {:?}", updated.events);
+    };
+    assert_eq!(settings.effort, "high");
     assert_eq!(
-        bridge.outbound(&json!({"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"configId":"effort","value":"turbo"}})),
+        bridge.outbound(BridgeCommand::SetConfig {
+            config_id: "effort",
+            value: "turbo",
+        }),
         Err(BridgeError::Unsupported)
     );
 }
@@ -415,10 +478,14 @@ fn effort_changes_apply_as_a_flag_setting_and_echo_the_config() {
 fn subagent_traffic_and_unserved_control_requests_stay_out_of_the_parent_transcript() {
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
-    let nested = bridge.inbound(json!({"type":"stream_event","parent_tool_use_id":"toolu_task","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"inner"}}})).unwrap();
+    let nested = bridge
+        .inbound(&json!({"type":"stream_event","parent_tool_use_id":"toolu_task","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"inner"}}}))
+        .unwrap();
     assert_eq!(nested, Inbound::default());
-    let hook = bridge.inbound(json!({"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback","callback_id":"x"}})).unwrap();
-    assert!(hook.acp.is_empty());
+    let hook = bridge
+        .inbound(&json!({"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback","callback_id":"x"}}))
+        .unwrap();
+    assert!(hook.events.is_empty());
     assert_eq!(hook.replies[0]["response"]["subtype"], "error");
     assert_eq!(hook.replies[0]["response"]["request_id"], "h1");
 }
@@ -426,18 +493,38 @@ fn subagent_traffic_and_unserved_control_requests_stay_out_of_the_parent_transcr
 #[test]
 fn attachments_become_text_image_and_document_content() {
     let mut bridge = initialized();
-    let blob = |name: &str, data: &str| {
-        json!({"type":"resource","resource":{
-            "uri": format!("sage-attachment:///a/{name}"), "mimeType":"application/octet-stream", "blob": data,
-        }})
-    };
-    let user = bridge.outbound(&json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"prompt":[
-        {"type":"text","text":"see"},
-        {"type":"resource","resource":{"uri":"sage-attachment:///a/notes.md","mimeType":"text/plain","text":"# Notes"}},
-        blob("shot.png", "iVBORw0KGgoAAAANSUhEUg=="),
-        blob("spec.pdf", "JVBERi0xLjcKJeLjz9MK"),
-        blob("bundle.zip", "UEsDBBQAAAAIAGFiY2RlZg=="),
-    ]}})).unwrap();
+    let caps = caps();
+    let mut p = Prompt::new("prompt", "see").unwrap();
+    p.resources = Resources(Arc::new(vec![
+        Resource {
+            id: "a".into(),
+            name: "notes.md".into(),
+            bytes: b"# Notes".to_vec(),
+        },
+        Resource {
+            id: "a".into(),
+            name: "shot.png".into(),
+            bytes: STANDARD.decode("iVBORw0KGgoAAAANSUhEUg==").unwrap(),
+        },
+        Resource {
+            id: "a".into(),
+            name: "spec.pdf".into(),
+            bytes: STANDARD.decode("JVBERi0xLjcKJeLjz9MK").unwrap(),
+        },
+        Resource {
+            id: "a".into(),
+            name: "bundle.zip".into(),
+            bytes: STANDARD.decode("UEsDBBQAAAAIAGFiY2RlZg==").unwrap(),
+        },
+    ]));
+    let user = bridge
+        .outbound(BridgeCommand::Prompt {
+            client_request_id: "3".into(),
+            prompt: &p,
+            capabilities: Some(&caps),
+            message_id: None,
+        })
+        .unwrap();
     let content = &user["message"]["content"];
     assert_eq!(
         content[1]["text"],
@@ -455,39 +542,44 @@ fn attachments_become_text_image_and_document_content() {
 
 #[test]
 fn a_linked_file_becomes_a_mention_claude_code_reads() {
+    let dir = std::env::temp_dir().join(format!("sage-link-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let space = dir.join("my notes.md");
+    std::fs::write(&space, "hello\n").unwrap();
+    let workspace = sage_workspace::Workspace::open("project", "r1", &dir).unwrap();
+    let root = [MentionRoot {
+        workspace,
+        name: "project".into(),
+    }];
+    let caps = caps();
+    let mut p = Prompt::new("prompt", "see @\"my notes.md\"").unwrap();
+    p.mentions = resolve(&["my notes.md".to_owned()], &root, false, 100_000);
     let mut bridge = initialized();
-    let (uri, path) = if cfg!(windows) {
-        (
-            "file:///C:/work/my%20notes.md",
-            "@\"C:\\work\\my notes.md\"",
-        )
-    } else {
-        ("file:///work/my%20notes.md", "@\"/work/my notes.md\"")
-    };
     let user = bridge
-        .outbound(
-            &json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"prompt":[
-                {"type":"text","text":"see"},
-                {"type":"resource_link","uri":uri,"name":"my notes.md"},
-            ]}}),
-        )
+        .outbound(BridgeCommand::Prompt {
+            client_request_id: "3".into(),
+            prompt: &p,
+            capabilities: Some(&caps),
+            message_id: None,
+        })
         .unwrap();
-    assert_eq!(user["message"]["content"][1]["text"], path);
-    assert_eq!(
-        bridge.outbound(
-            &json!({"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"prompt":[
-                {"type":"resource_link","uri":"https://example.com/x","name":"x"},
-            ]}})
-        ),
-        Err(BridgeError::Unsupported)
-    );
+    let canonical = dunce_or_plain(&space);
+    let expected = format!("@\"{canonical}\"");
+    assert_eq!(user["message"]["content"][1]["text"], expected);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn dunce_or_plain(path: &std::path::Path) -> String {
+    let s = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let text = s.display().to_string();
+    text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
 }
 
 #[test]
-fn resume_must_name_the_launched_session() {
-    let mut bridge = SdkBridge::new(SESSION.into(), None);
+fn bypass_permissions_mode_is_not_offered_in_sdk() {
+    let mut bridge = initialized();
     assert_eq!(
-        bridge.outbound(&json!({"jsonrpc":"2.0","id":2,"method":"session/resume","params":{"sessionId":"another"}})),
+        bridge.outbound(BridgeCommand::SetMode("bypassPermissions")),
         Err(BridgeError::Unsupported)
     );
 }
@@ -496,23 +588,23 @@ fn resume_must_name_the_launched_session() {
 fn a_mode_claude_code_switches_to_itself_reaches_the_picker_once() {
     let mut bridge = initialized();
     let status = |mode: &str| json!({"type":"system","subtype":"status","status":null,"permissionMode":mode});
-    let acp = bridge.inbound(status("acceptEdits")).unwrap().acp;
+    let updated = bridge.inbound(&status("acceptEdits")).unwrap();
     assert_eq!(
-        acp[0]["params"]["update"],
-        json!({"sessionUpdate":"current_mode_update","currentModeId":"acceptEdits"})
+        updated.events,
+        [BridgeEvent::ModeUpdated("acceptEdits".into())]
     );
     assert!(
         bridge
-            .inbound(status("acceptEdits"))
+            .inbound(&status("acceptEdits"))
             .unwrap()
-            .acp
+            .events
             .is_empty()
     );
     assert!(
         bridge
-            .inbound(status("bypassPermissions"))
+            .inbound(&status("bypassPermissions"))
             .unwrap()
-            .acp
+            .events
             .is_empty()
     );
 }
@@ -522,83 +614,98 @@ fn withdrawn_and_outlived_approvals_cancel_their_cards() {
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
     let ask = |bridge: &mut SdkBridge, request: &str| {
-        let asked = bridge.inbound(json!({"type":"control_request","request_id":request,"request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}})).unwrap();
-        assert_eq!(
-            asked.acp[0]["params"]["update"]["sessionUpdate"],
-            "tool_call"
-        );
-        asked.acp[1]["id"].as_u64().unwrap()
+        let asked = bridge
+            .inbound(&json!({"type":"control_request","request_id":request,"request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}))
+            .unwrap();
+        asked
+            .events
+            .iter()
+            .find_map(|event| match event {
+                BridgeEvent::PermissionAsk(a) => Some(a.wire_id.clone()),
+                _ => None,
+            })
+            .expect("PermissionAsk")
     };
     let withdrawn = ask(&mut bridge, "r1");
     let outlived = ask(&mut bridge, "r2");
     let cancel = bridge
-        .inbound(json!({"type":"control_cancel_request","request_id":"r1"}))
+        .inbound(&json!({"type":"control_cancel_request","request_id":"r1"}))
         .unwrap();
-    assert_eq!(cancel.withdrawn, [withdrawn]);
+    assert_eq!(cancel.events, [BridgeEvent::PermissionWithdrawn(withdrawn)]);
     let ended = bridge
-        .inbound(json!({"type":"result","subtype":"success","is_error":false}))
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false}))
         .unwrap();
-    assert_eq!(ended.withdrawn, [outlived]);
-    assert!(bridge.permissions.is_empty());
-    let late = bridge.outbound(
-        &json!({"id":outlived,"result":{"outcome":{"outcome":"selected","optionId":"allow_once"}}}),
+    assert!(
+        ended
+            .events
+            .contains(&BridgeEvent::PermissionWithdrawn(outlived.clone()))
     );
+    assert!(bridge.permissions.is_empty());
+    let late = bridge.outbound(BridgeCommand::ResolvePermission {
+        wire_id: &outlived,
+        decision: &PermissionDecision::AllowOnce,
+    });
     assert_eq!(late, Err(BridgeError::Unsupported));
-    let after = bridge.inbound(json!({"type":"control_request","request_id":"r3","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}})).unwrap();
+    let after = bridge
+        .inbound(&json!({"type":"control_request","request_id":"r3","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}))
+        .unwrap();
     assert!(after.started, "an approval with no turn running opens one");
     assert!(after.replies.is_empty());
-    assert_eq!(after.acp[1]["method"], "session/request_permission");
+    assert!(matches!(
+        &after.events[..],
+        [BridgeEvent::ToolStart { .. }, BridgeEvent::PermissionAsk(_)]
+    ));
 }
 
 #[test]
 fn an_approval_before_its_tool_use_shows_one_row() {
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
-    bridge.inbound(json!({"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t1","input":{"command":"ls"}}})).unwrap();
+    bridge
+        .inbound(&json!({"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"t1","input":{"command":"ls"}}}))
+        .unwrap();
     let assistant = bridge
-        .inbound(json!({"type":"assistant","message":{"id":"m","content":[
+        .inbound(&json!({"type":"assistant","message":{"id":"m","content":[
             {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}))
         .unwrap();
-    assert!(assistant.acp.is_empty());
+    assert!(assistant.events.is_empty());
 }
 
 #[test]
 fn an_interrupt_claude_code_never_received_does_not_cancel_the_turn() {
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
-    let interrupt = bridge
-        .outbound(
-            &json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":SESSION}}),
-        )
-        .unwrap();
+    let interrupt = bridge.outbound(BridgeCommand::Cancel).unwrap();
     bridge.undo(&SdkBridge::sent(&interrupt).unwrap());
     let ended = bridge
-        .inbound(json!({"type":"result","subtype":"success","is_error":false}))
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false}))
         .unwrap();
-    assert_eq!(
-        ended.acp.last().unwrap()["result"]["stopReason"],
-        "end_turn"
-    );
+    assert_eq!(turn_end(&ended, 3), Some(&TurnOutcome::Completed));
 }
 
 #[test]
 fn a_reply_too_large_to_read_fails_its_request() {
     let mut bridge = SdkBridge::new(SESSION.into(), None);
-    let sdk = bridge
-        .outbound(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}))
-        .unwrap();
+    let sdk = bridge.outbound(BridgeCommand::Initialize).unwrap();
     let kept = SdkBridge::essentials(&success(&sdk, json!({"commands": []}))).unwrap();
-    let acp = bridge.inbound(kept).unwrap().acp;
-    assert_eq!(acp[0]["id"], 1);
-    assert!(acp[0]["error"].is_object());
+    let inbound = bridge.inbound(&kept).unwrap();
+    assert!(matches!(
+        &inbound.events[..],
+        [BridgeEvent::PendingFailed {
+            pending: FailedPending::Initialize,
+            ..
+        }]
+    ));
 }
 
 #[test]
 fn questions_are_declined_so_claude_asks_in_its_reply() {
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
-    let asked = bridge.inbound(json!({"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[]}}})).unwrap();
-    assert!(asked.acp.is_empty());
+    let asked = bridge
+        .inbound(&json!({"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[]}}}))
+        .unwrap();
+    assert!(asked.events.is_empty());
     assert_eq!(asked.replies[0]["response"]["response"]["behavior"], "deny");
 }
 
@@ -607,43 +714,38 @@ fn a_turn_ends_tool_rows_claude_code_never_finished_as_failed() {
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
     bridge
-        .inbound(json!({"type":"assistant","message":{"id":"m","content":[
+        .inbound(&json!({"type":"assistant","message":{"id":"m","content":[
             {"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/w/big.png"}}]}}))
         .unwrap();
     let ended = bridge
-        .inbound(json!({"type":"result","subtype":"success","is_error":false}))
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false}))
         .unwrap();
-    let update = updates(&ended)[0];
-    assert_eq!(
-        (update["toolCallId"].as_str(), update["status"].as_str()),
-        (Some("t1"), Some("failed"))
-    );
+    assert!(ended.events.iter().any(|e| matches!(
+        e,
+        BridgeEvent::ToolFinish { id, failed: true, .. } if id == "t1"
+    )));
 }
 
 #[test]
 fn a_cli_that_starts_outside_the_picker_modes_fails_initialize() {
     let mut bridge = SdkBridge::new(SESSION.into(), None);
-    let sdk = bridge
-        .outbound(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}))
-        .unwrap();
-    let acp = bridge
-        .inbound(success(
+    let sdk = bridge.outbound(BridgeCommand::Initialize).unwrap();
+    let inbound = bridge
+        .inbound(&success(
             &sdk,
             json!({"current_permission_mode":"bypassPermissions"}),
         ))
-        .unwrap()
-        .acp;
-    assert!(
-        acp[0]["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("permission mode")
-    );
+        .unwrap();
+    assert!(matches!(
+        &inbound.events[..],
+        [BridgeEvent::PendingFailed { pending: FailedPending::Initialize, message }]
+            if message.contains("permission mode")
+    ));
 }
 
 #[test]
 fn claude_codes_status_messages_become_notices_and_activities() {
-    use sage_acp_protocol::intent::session_event::{SessionActivityState, SessionScopedEvent};
+    use sage_acp_protocol::intent::session_event::SessionActivityState;
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
     let state = |inbound: &Inbound| match &inbound.session[..] {
@@ -653,7 +755,7 @@ fn claude_codes_status_messages_become_notices_and_activities() {
         other => panic!("one activity: {other:?}"),
     };
     let compacting = bridge
-        .inbound(json!({"type":"system","subtype":"status","status":"compacting"}))
+        .inbound(&json!({"type":"system","subtype":"status","status":"compacting"}))
         .unwrap();
     assert_eq!(
         state(&compacting),
@@ -661,43 +763,43 @@ fn claude_codes_status_messages_become_notices_and_activities() {
     );
     let done = bridge
         .inbound(
-            json!({"type":"system","subtype":"status","status":null,"compact_result":"success"}),
+            &json!({"type":"system","subtype":"status","status":null,"compact_result":"success"}),
         )
         .unwrap();
     assert_eq!(
         state(&done),
         ("compaction".into(), SessionActivityState::Completed)
     );
-    let boundary = bridge.inbound(json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":9000,"post_tokens":1200}})).unwrap();
+    let boundary = bridge.inbound(&json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":9000,"post_tokens":1200}})).unwrap();
     let [SessionScopedEvent::Notice(notice)] = &boundary.session[..] else {
         panic!("notice")
     };
     assert!(notice.text.as_str().contains("9000 to 1200"));
 
-    let task = bridge.inbound(json!({"type":"system","subtype":"task_started","task_id":"b1","description":"Run the test suite"})).unwrap();
+    let task = bridge.inbound(&json!({"type":"system","subtype":"task_started","task_id":"b1","description":"Run the test suite"})).unwrap();
     assert_eq!(
         state(&task),
         ("backgroundTask".into(), SessionActivityState::Running)
     );
-    let finished = bridge.inbound(json!({"type":"system","subtype":"task_notification","task_id":"b1","status":"completed","output_file":"/tmp/x","summary":"All tests passed"})).unwrap();
+    let finished = bridge.inbound(&json!({"type":"system","subtype":"task_notification","task_id":"b1","status":"completed","output_file":"/tmp/x","summary":"All tests passed"})).unwrap();
     assert_eq!(
         state(&finished),
         ("backgroundTask".into(), SessionActivityState::Completed)
     );
 
-    let limit = bridge.inbound(json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","utilization":0.91}})).unwrap();
+    let limit = bridge.inbound(&json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","utilization":0.91}})).unwrap();
     let [SessionScopedEvent::Notice(notice)] = &limit.session[..] else {
         panic!("notice")
     };
     assert!(notice.text.as_str().contains("5-hour limit (91% used)"));
     let quiet = bridge
-        .inbound(json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}))
+        .inbound(&json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}))
         .unwrap();
     assert!(quiet.session.is_empty());
 
-    bridge.inbound(json!({"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":500,"error_status":529,"error":"overloaded"})).unwrap();
+    bridge.inbound(&json!({"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":500,"error_status":529,"error":"overloaded"})).unwrap();
     let ended = bridge
-        .inbound(json!({"type":"result","subtype":"success","is_error":false}))
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false}))
         .unwrap();
     assert_eq!(
         state(&ended),
@@ -707,25 +809,25 @@ fn claude_codes_status_messages_become_notices_and_activities() {
 
 #[test]
 fn a_tasks_last_report_ends_it_and_one_for_an_unknown_task_is_ignored() {
-    use sage_acp_protocol::intent::session_event::{SessionActivityState, SessionScopedEvent};
+    use sage_acp_protocol::intent::session_event::SessionActivityState;
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
     let unknown = bridge
         .inbound(
-            json!({"type":"system","subtype":"task_notification","task_id":"gone",
+            &json!({"type":"system","subtype":"task_notification","task_id":"gone",
             "status":"completed","output_file":"","summary":"Done"}),
         )
         .unwrap();
     assert!(unknown.session.is_empty(), "{:?}", unknown.session);
     bridge
         .inbound(
-            json!({"type":"system","subtype":"task_started","task_id":"b1",
+            &json!({"type":"system","subtype":"task_started","task_id":"b1",
             "description":"Serve the docs","is_backgrounded":true}),
         )
         .unwrap();
     let ended = bridge
         .inbound(
-            json!({"type":"system","subtype":"task_notification","task_id":"b1",
+            &json!({"type":"system","subtype":"task_notification","task_id":"b1",
             "output_file":"","summary":"Exited"}),
         )
         .unwrap();
@@ -737,10 +839,10 @@ fn a_tasks_last_report_ends_it_and_one_for_an_unknown_task_is_ignored() {
 
 #[test]
 fn many_foreground_tasks_do_not_make_a_running_background_task_forgotten() {
-    use sage_acp_protocol::intent::session_event::{SessionActivityState, SessionScopedEvent};
+    use sage_acp_protocol::intent::session_event::SessionActivityState;
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
-    let mut feed = |frame: Value| bridge.inbound(frame).unwrap().session;
+    let mut feed = |frame: Value| bridge.inbound(&frame).unwrap().session;
     feed(
         json!({"type":"system","subtype":"task_started","task_id":"b1",
         "description":"Serve the docs","is_backgrounded":true}),
@@ -763,11 +865,10 @@ fn many_foreground_tasks_do_not_make_a_running_background_task_forgotten() {
 
 #[test]
 fn only_tasks_running_in_the_background_become_activities() {
-    use sage_acp_protocol::intent::session_event::{SessionActivityState, SessionScopedEvent};
+    use sage_acp_protocol::intent::session_event::SessionActivityState;
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
-    let mut feed = |frame: Value| bridge.inbound(frame).unwrap().session;
-    // Claude Code 2.1.330 reports a longer foreground command as a task too.
+    let mut feed = |frame: Value| bridge.inbound(&frame).unwrap().session;
     let started = feed(
         json!({"type":"system","subtype":"task_started","task_id":"f1","tool_use_id":"toolu_f",
         "description":"Run the build","task_type":"local_bash","is_backgrounded":false}),
@@ -803,7 +904,6 @@ fn only_tasks_running_in_the_background_become_activities() {
         )
     );
 
-    // Ctrl+B moves a running foreground command to the background.
     feed(
         json!({"type":"system","subtype":"task_started","task_id":"f2","tool_use_id":"toolu_g",
         "description":"Watch the tests","is_backgrounded":false}),
@@ -819,7 +919,6 @@ fn only_tasks_running_in_the_background_become_activities() {
         ("Watch the tests", SessionActivityState::Running)
     );
 
-    // A background subagent stays a subagent: Resources lists it once, there.
     let subagent = feed(
         json!({"type":"system","subtype":"task_started","task_id":"t1","tool_use_id":"toolu_bg",
         "description":"Find the model source","subagent_type":"general-purpose","is_backgrounded":true}),
@@ -851,15 +950,20 @@ fn local_command_output_and_new_commands_reach_the_chat() {
     prompt(&mut bridge, 3);
     let output = bridge
         .inbound(
-            json!({"type":"system","subtype":"local_command_output","content":"Total cost: $0.12"}),
+            &json!({"type":"system","subtype":"local_command_output","content":"Total cost: $0.12"}),
         )
         .unwrap();
-    assert_eq!(updates(&output)[0]["content"]["text"], "Total cost: $0.12");
-    let commands = bridge.inbound(json!({"type":"system","subtype":"commands_changed","commands":[{"name":"deploy","description":"Ship it","argumentHint":""}]})).unwrap();
-    assert_eq!(
-        updates(&commands)[0]["availableCommands"][0]["name"],
-        "deploy"
-    );
+    assert!(matches!(
+        &output.events[..],
+        [BridgeEvent::Text { text, .. }] if text == "Total cost: $0.12"
+    ));
+    let commands = bridge
+        .inbound(&json!({"type":"system","subtype":"commands_changed","commands":[{"name":"deploy","description":"Ship it","argumentHint":""}]}))
+        .unwrap();
+    let [BridgeEvent::CommandsUpdated(listed)] = &commands.events[..] else {
+        panic!("expected CommandsUpdated: {:?}", commands.events);
+    };
+    assert_eq!(listed[0].name, "deploy");
 }
 
 #[test]
@@ -867,7 +971,7 @@ fn a_command_whose_running_row_is_removed_is_not_listed() {
     let mut bridge = initialized();
     let commands = bridge
         .inbound(
-            json!({"type":"system","subtype":"commands_changed","commands":[
+            &json!({"type":"system","subtype":"commands_changed","commands":[
                 {"name":"agents","description":"(removed) Ask Claude to create/manage subagents","argumentHint":"","builtin":true},
                 {"name":"agents","description":"Project agents skill","argumentHint":""},
                 {"name":"mcp","description":"Manage MCP servers","argumentHint":"","builtin":true},
@@ -876,14 +980,12 @@ fn a_command_whose_running_row_is_removed_is_not_listed() {
             ]}),
         )
         .unwrap();
-    let listed: Vec<_> = updates(&commands)[0]["availableCommands"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|command| command["description"].as_str().unwrap())
-        .collect();
+    let [BridgeEvent::CommandsUpdated(listed)] = &commands.events[..] else {
+        panic!("expected CommandsUpdated");
+    };
+    let descriptions: Vec<_> = listed.iter().map(|c| c.description.as_str()).collect();
     assert_eq!(
-        listed,
+        descriptions,
         ["Manage MCP servers", "Old notes", "(removed) shadowed row"]
     );
 }
@@ -893,7 +995,7 @@ fn commands_sharing_a_name_list_the_row_that_runs() {
     let mut bridge = initialized();
     let commands = bridge
         .inbound(
-            json!({"type":"system","subtype":"commands_changed","commands":[
+            &json!({"type":"system","subtype":"commands_changed","commands":[
                 {"name":"review","description":"Project review","argumentHint":""},
                 {"name":"review","description":"Review a PR","argumentHint":"<pr>","builtin":true},
                 {"name":"deploy","description":"Ship it","argumentHint":"","aliases":["ship"]},
@@ -903,11 +1005,11 @@ fn commands_sharing_a_name_list_the_row_that_runs() {
             ]}),
         )
         .unwrap();
-    use crate::acp::slash_commands::{CommandList, parse_acp};
-    let mut listed = CommandList::default();
-    listed
-        .replace(parse_acp(&updates(&commands)[0]["availableCommands"]))
-        .unwrap();
+    let BridgeEvent::CommandsUpdated(parsed) = &commands.events[0] else {
+        panic!("expected CommandsUpdated");
+    };
+    let mut listed = crate::acp::slash_commands::CommandList::default();
+    listed.replace(Ok(parsed.clone())).unwrap();
     assert_eq!(listed.omitted, 0);
     let rows: Vec<_> = listed
         .commands
@@ -937,11 +1039,14 @@ fn a_turn_is_undone_by_rewinding_to_its_message_and_a_task_is_stopped_by_id() {
     use sage_acp_protocol::session_control::SessionControl;
     let mut bridge = initialized();
     const TURN: &str = "turn-6f9619ff-8b86-4011-b42d-00cf4fc964ff";
+    let p = Prompt::new("prompt", "hi").unwrap();
     let user = bridge
-        .outbound(
-            &json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{
-            "sessionId":SESSION,"messageId":TURN,"prompt":[{"type":"text","text":"hi"}]}}),
-        )
+        .outbound(BridgeCommand::Prompt {
+            client_request_id: "3".into(),
+            prompt: &p,
+            capabilities: None,
+            message_id: Some(TURN),
+        })
         .unwrap();
     assert_eq!(user["uuid"], "6f9619ff-8b86-4011-b42d-00cf4fc964ff");
     let undo = SessionControl::UndoTurn {
@@ -956,7 +1061,7 @@ fn a_turn_is_undone_by_rewinding_to_its_message_and_a_task_is_stopped_by_id() {
     assert!(bridge.controlling());
     assert_eq!(bridge.session_control(&undo), Err(BridgeError::Capacity));
     let done = bridge
-        .inbound(success(
+        .inbound(&success(
             &rewind,
             json!({"canRewind":true,"filesChanged":["a.rs","b.rs"]}),
         ))
@@ -967,7 +1072,7 @@ fn a_turn_is_undone_by_rewinding_to_its_message_and_a_task_is_stopped_by_id() {
     assert!(!bridge.controlling());
     let rewind = bridge.session_control(&undo).unwrap();
     let refused = bridge
-        .inbound(success(
+        .inbound(&success(
             &rewind,
             json!({"canRewind":false,"error":"No file checkpoint found for this message."}),
         ))
@@ -987,9 +1092,9 @@ fn a_turn_is_undone_by_rewinding_to_its_message_and_a_task_is_stopped_by_id() {
         json!({"subtype":"stop_task","task_id":"task-7"})
     );
     let failed = bridge
-        .inbound(json!({"type":"control_response","response":{"subtype":"error","request_id":stop["request_id"],"error":"No task with that id"}}))
+        .inbound(&json!({"type":"control_response","response":{"subtype":"error","request_id":stop["request_id"],"error":"No task with that id"}}))
         .unwrap();
-    assert!(failed.acp.is_empty());
+    assert!(failed.events.is_empty());
     assert!(
         matches!(&failed.native, Some(NativeRpcReply::ControlRefused(Some(text))) if text.as_str() == "No task with that id")
     );
@@ -1018,13 +1123,13 @@ fn mcp_servers_are_listed_and_reconnected_one_control_at_a_time() {
         Err(BridgeError::Capacity)
     );
     let listed = bridge
-        .inbound(success(
+        .inbound(&success(
             &list,
             json!({"mcpServers": [{"name": "linear", "status": "failed", "error": "timed out",
                 "config": {"type": "http", "url": "https://mcp.linear.app/mcp", "headers": {"x": "y"}}}]}),
         ))
         .unwrap();
-    assert!(listed.acp.is_empty());
+    assert!(listed.events.is_empty());
     let Some(NativeRpcReply::McpServers(inventory)) = listed.native else {
         panic!("a server list")
     };
@@ -1037,7 +1142,7 @@ fn mcp_servers_are_listed_and_reconnected_one_control_at_a_time() {
     );
     let refused = bridge
         .inbound(
-            json!({"type":"control_response","response":{"subtype":"error",
+            &json!({"type":"control_response","response":{"subtype":"error",
             "request_id":again["request_id"],"error":"Server not found: linear"}}),
         )
         .unwrap();
@@ -1045,13 +1150,13 @@ fn mcp_servers_are_listed_and_reconnected_one_control_at_a_time() {
         matches!(&refused.native, Some(NativeRpcReply::ControlRefused(Some(text))) if text.as_str() == "Server not found: linear")
     );
     let again = bridge.session_control(&reconnect).unwrap();
-    let done = bridge.inbound(success(&again, json!({}))).unwrap();
+    let done = bridge.inbound(&success(&again, json!({}))).unwrap();
     assert_eq!(done.native, Some(NativeRpcReply::Controlled(None)));
     let list = bridge
         .session_control(&SessionControl::ReadMcpServers)
         .unwrap();
     let odd = bridge
-        .inbound(success(&list, json!({"servers": []})))
+        .inbound(&success(&list, json!({"servers": []})))
         .unwrap();
     assert_eq!(odd.native, Some(NativeRpcReply::Rejected));
     for control in [
@@ -1085,12 +1190,12 @@ fn an_abandoned_mcp_list_frees_the_session_and_its_late_reply_is_dropped() {
         Err(BridgeError::Capacity)
     );
     let late = bridge
-        .inbound(success(&abandoned[0], json!({"mcpServers": []})))
+        .inbound(&success(&abandoned[0], json!({"mcpServers": []})))
         .unwrap();
     assert_eq!(late, Inbound::default());
     let late = bridge
         .inbound(
-            json!({"type":"control_response","response":{"subtype":"error",
+            &json!({"type":"control_response","response":{"subtype":"error",
             "request_id":abandoned[1]["request_id"],"error":"too large"}}),
         )
         .unwrap();
@@ -1126,83 +1231,92 @@ fn an_abandoned_reconnect_frees_the_session_and_counts_toward_the_bound() {
         bridge.session_control(&SessionControl::ReadMcpServers),
         Err(BridgeError::Capacity)
     );
-    let late = bridge.inbound(success(&abandoned[0], json!({}))).unwrap();
+    let late = bridge.inbound(&success(&abandoned[0], json!({}))).unwrap();
     assert_eq!(late, Inbound::default());
     assert!(bridge.session_control(&reconnect).is_ok());
 }
 
 #[test]
 fn an_at_mention_reaches_claude_code_as_context_or_a_path_mention() {
-    let (uri, path) = if cfg!(windows) {
-        ("file:///C:/work/a.rs", "@C:\\work\\a.rs")
-    } else {
-        ("file:///work/a.rs", "@/work/a.rs")
-    };
-    for (block, expected) in [
-        (
-            json!({"type":"resource","resource":{"uri":uri,"text":"fn a"}}),
-            format!("<context ref=\"{uri}\">\nfn a\n</context>"),
-        ),
-        (
-            json!({"type":"resource_link","uri":uri,"name":"a.rs","size":4}),
-            path.to_owned(),
-        ),
-    ] {
+    let dir = std::env::temp_dir().join(format!("sage-mention-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("a.rs");
+    std::fs::write(&file, "fn a() {}\n").unwrap();
+    let workspace = sage_workspace::Workspace::open("project", "r1", &dir).unwrap();
+    let root = [MentionRoot {
+        workspace,
+        name: "project".into(),
+    }];
+    let caps = caps();
+    for embed in [true, false] {
+        let mut p = Prompt::new("prompt", "see @a.rs").unwrap();
+        p.mentions = resolve(&["a.rs".to_owned()], &root, embed, 100_000);
         let mut bridge = initialized();
         let user = bridge
-            .outbound(
-                &json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"prompt":[
-                    {"type":"text","text":"see @a.rs"},
-                    block,
-                ]}}),
-            )
+            .outbound(BridgeCommand::Prompt {
+                client_request_id: "3".into(),
+                prompt: &p,
+                capabilities: Some(&caps),
+                message_id: None,
+            })
             .unwrap();
-        assert_eq!(user["message"]["content"][1]["text"], expected);
+        let text = user["message"]["content"][1]["text"].as_str().unwrap();
+        if embed {
+            assert!(text.contains("<context ref="), "{text}");
+            assert!(text.contains("fn a() {}"), "{text}");
+        } else {
+            assert!(text.starts_with('@') && text.ends_with("a.rs"), "{text}");
+        }
     }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Claude Code reads an `@path` it receives, so a link to a credential file
-/// Sage would not embed must not become one.
 #[test]
 fn a_mentioned_credential_file_is_named_but_not_handed_to_claude_code() {
-    let uri = if cfg!(windows) {
-        "file:///C:/work/.env"
-    } else {
-        "file:///work/.env"
-    };
+    let dir = std::env::temp_dir().join(format!("sage-secret-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(".env"), "KEY=val\n").unwrap();
+    let workspace = sage_workspace::Workspace::open("project", "r1", &dir).unwrap();
+    let root = [MentionRoot {
+        workspace,
+        name: "project".into(),
+    }];
+    let caps = caps();
+    let mut p = Prompt::new("prompt", "see @.env").unwrap();
+    p.mentions = resolve(&[".env".to_owned()], &root, false, 100_000);
     let mut bridge = initialized();
     let user = bridge
-        .outbound(
-            &json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"prompt":[
-                {"type":"text","text":"see @.env"},
-                {"type":"resource_link","uri":uri,"name":".env","size":9},
-            ]}}),
-        )
+        .outbound(BridgeCommand::Prompt {
+            client_request_id: "3".into(),
+            prompt: &p,
+            capabilities: Some(&caps),
+            message_id: None,
+        })
         .unwrap();
     let text = user["message"]["content"][1]["text"].as_str().unwrap();
     assert!(!text.contains('@'), "{text}");
     assert!(text.contains("Not attached"), "{text}");
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 fn lifecycle(uuid: &str, state: &str) -> Value {
     json!({"type":"command_lifecycle","command_uuid":uuid,"state":state,"uuid":"e1","session_id":SESSION})
 }
 
-/// A prompt stamped with its turn's uuid, which Claude Code reports taking up.
 fn prompt_taken_up(bridge: &mut SdkBridge, id: u64) {
     let uuid = uuid::Uuid::new_v4().to_string();
+    let msg_id = format!("turn-{uuid}");
+    let p = Prompt::new("prompt", "hi").unwrap();
     bridge
-        .outbound(
-            &json!({"jsonrpc":"2.0","id":id,"method":"session/prompt","params":{"sessionId":SESSION,
-            "messageId":format!("turn-{uuid}"),"prompt":[{"type":"text","text":"hi"}]}}),
-        )
+        .outbound(BridgeCommand::Prompt {
+            client_request_id: id.to_string(),
+            prompt: &p,
+            capabilities: None,
+            message_id: Some(&msg_id),
+        })
         .unwrap();
-    bridge.inbound(lifecycle(&uuid, "queued")).unwrap();
-    bridge.inbound(lifecycle(&uuid, "started")).unwrap();
-}
-
-fn ended(inbound: &Inbound) -> bool {
-    inbound.acp.iter().any(|frame| frame["id"] == 3)
+    bridge.inbound(&lifecycle(&uuid, "queued")).unwrap();
+    bridge.inbound(&lifecycle(&uuid, "started")).unwrap();
 }
 
 #[test]
@@ -1216,22 +1330,31 @@ fn a_message_sent_mid_turn_is_queued_and_the_turn_ends_after_it_runs() {
         user["message"]["content"],
         json!([{"type":"text","text":"also check the tests"}])
     );
-    let queued = bridge.inbound(lifecycle(&uuid, "queued")).unwrap();
+    let queued = bridge.inbound(&lifecycle(&uuid, "queued")).unwrap();
     assert_eq!(queued.steers, [(uuid.clone(), true)]);
 
-    let first = bridge.inbound(json!({"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":1}})).unwrap();
-    assert!(!ended(&first) && first.acp.is_empty());
-    bridge.inbound(lifecycle(&uuid, "started")).unwrap();
-    let chunk = bridge.inbound(json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Checked"}}})).unwrap();
-    assert_eq!(updates(&chunk)[0]["content"]["text"], "Checked");
-    let last = bridge.inbound(json!({"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":2}})).unwrap();
+    let first = bridge
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":1}}))
+        .unwrap();
+    assert!(!ended(&first) && first.events.is_empty());
+    bridge.inbound(&lifecycle(&uuid, "started")).unwrap();
+    let chunk = bridge
+        .inbound(&json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Checked"}}}))
+        .unwrap();
+    assert!(matches!(
+        &chunk.events[..],
+        [BridgeEvent::Text { text, .. }] if text == "Checked"
+    ));
+    let last = bridge
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":2}}))
+        .unwrap();
     assert!(ended(&last));
     assert!(last.steers.is_empty());
     assert!(
         bridge
-            .inbound(lifecycle(&uuid, "completed"))
+            .inbound(&lifecycle(&uuid, "completed"))
             .unwrap()
-            .acp
+            .events
             .is_empty()
     );
 }
@@ -1241,12 +1364,12 @@ fn a_message_taken_up_at_a_tool_boundary_ends_with_the_one_result() {
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
     let (_, uuid) = bridge.steer("stop after this").unwrap();
-    bridge.inbound(lifecycle(&uuid, "queued")).unwrap();
-    let started = bridge.inbound(lifecycle(&uuid, "started")).unwrap();
+    bridge.inbound(&lifecycle(&uuid, "queued")).unwrap();
+    let started = bridge.inbound(&lifecycle(&uuid, "started")).unwrap();
     assert_eq!(started.steers, [(uuid.clone(), true)]);
-    bridge.inbound(lifecycle(&uuid, "completed")).unwrap();
+    bridge.inbound(&lifecycle(&uuid, "completed")).unwrap();
     let result = bridge
-        .inbound(json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
         .unwrap();
     assert!(ended(&result));
 }
@@ -1257,7 +1380,7 @@ fn a_build_that_reports_no_lifecycle_ends_the_turn_on_its_result() {
     prompt(&mut bridge, 3);
     bridge.steer("later").unwrap();
     let result = bridge
-        .inbound(json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
         .unwrap();
     assert!(ended(&result), "nothing would ever say the message ran");
 }
@@ -1268,10 +1391,10 @@ fn a_held_turn_ends_when_its_waiting_message_is_dropped() {
     prompt_taken_up(&mut bridge, 3);
     let (_, uuid) = bridge.steer("later").unwrap();
     let first = bridge
-        .inbound(json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
         .unwrap();
     assert!(!ended(&first));
-    let dropped = bridge.inbound(lifecycle(&uuid, "cancelled")).unwrap();
+    let dropped = bridge.inbound(&lifecycle(&uuid, "cancelled")).unwrap();
     assert_eq!(dropped.steers, [(uuid, false)]);
     assert!(ended(&dropped));
 }
@@ -1282,11 +1405,7 @@ fn stopping_withdraws_waiting_messages_before_interrupting() {
     prompt(&mut bridge, 3);
     let (_, first) = bridge.steer("one").unwrap();
     let (_, second) = bridge.steer("two").unwrap();
-    let cancel = bridge
-        .outbound(
-            &json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":SESSION}}),
-        )
-        .unwrap();
+    let cancel = bridge.outbound(BridgeCommand::Cancel).unwrap();
     assert_eq!(
         cancel["request"],
         json!({"subtype":"cancel_async_message","message_uuid":first})
@@ -1296,29 +1415,28 @@ fn stopping_withdraws_waiting_messages_before_interrupting() {
         "nothing joins a stopping turn"
     );
     let next = bridge
-        .inbound(success(&cancel, json!({"cancelled":true})))
+        .inbound(&success(&cancel, json!({"cancelled":true})))
         .unwrap();
     assert_eq!(next.steers, [(first, false)]);
     assert_eq!(
         next.replies[0]["request"],
         json!({"subtype":"cancel_async_message","message_uuid":second})
     );
-    let next = bridge.inbound(json!({"type":"control_response","response":{"subtype":"error","request_id":next.replies[0]["request_id"],"error":"not queued"}})).unwrap();
+    let next = bridge
+        .inbound(&json!({"type":"control_response","response":{"subtype":"error","request_id":next.replies[0]["request_id"],"error":"not queued"}}))
+        .unwrap();
     assert_eq!(next.steers, [(second, false)]);
     let interrupt = &next.replies[0];
     assert_eq!(interrupt["request"]["subtype"], "interrupt");
     bridge
-        .inbound(success(interrupt, json!({"still_queued":[]})))
+        .inbound(&success(interrupt, json!({"still_queued":[]})))
         .unwrap();
     let result = bridge
         .inbound(
-            json!({"type":"result","subtype":"error_during_execution","is_error":true,"usage":{}}),
+            &json!({"type":"result","subtype":"error_during_execution","is_error":true,"usage":{}}),
         )
         .unwrap();
-    assert_eq!(
-        result.acp.last().unwrap()["result"]["stopReason"],
-        "cancelled"
-    );
+    assert_eq!(turn_end(&result, 3), Some(&TurnOutcome::Cancelled));
 }
 
 #[test]
@@ -1329,7 +1447,7 @@ fn a_message_needs_a_running_turn_and_an_unsent_one_is_forgotten() {
     let (_, uuid) = bridge.steer("never written").unwrap();
     bridge.undo(&Sent::Steer(uuid));
     let result = bridge
-        .inbound(json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
         .unwrap();
     assert!(ended(&result));
 }
@@ -1340,26 +1458,19 @@ fn stopping_while_a_run_end_is_held_ends_the_turn_once_the_message_is_withdrawn(
     prompt_taken_up(&mut bridge, 3);
     let (_, uuid) = bridge.steer("later").unwrap();
     let first = bridge
-        .inbound(json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
         .unwrap();
     assert!(!ended(&first));
-    let cancel = bridge
-        .outbound(
-            &json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":SESSION}}),
-        )
-        .unwrap();
+    let cancel = bridge.outbound(BridgeCommand::Cancel).unwrap();
     let withdrawn = bridge
-        .inbound(success(&cancel, json!({"cancelled":true})))
+        .inbound(&success(&cancel, json!({"cancelled":true})))
         .unwrap();
     assert_eq!(withdrawn.steers, [(uuid, false)]);
     assert!(
         withdrawn.replies.is_empty(),
         "Claude Code is idle; nothing to interrupt"
     );
-    assert_eq!(
-        withdrawn.acp.last().unwrap()["result"]["stopReason"],
-        "cancelled"
-    );
+    assert_eq!(turn_end(&withdrawn, 3), Some(&TurnOutcome::Cancelled));
 }
 
 #[test]
@@ -1367,28 +1478,21 @@ fn a_late_withdrawal_reply_never_interrupts_the_next_turn() {
     let mut bridge = initialized();
     prompt_taken_up(&mut bridge, 3);
     bridge.steer("later").unwrap();
-    let cancel = bridge
-        .outbound(
-            &json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":SESSION}}),
-        )
-        .unwrap();
+    let cancel = bridge.outbound(BridgeCommand::Cancel).unwrap();
     let end = bridge
-        .inbound(json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
         .unwrap();
     assert!(!ended(&end));
     let answered = bridge
-        .inbound(success(&cancel, json!({"cancelled":true})))
+        .inbound(&success(&cancel, json!({"cancelled":true})))
         .unwrap();
     assert!(answered.replies.is_empty());
-    assert_eq!(
-        answered.acp.last().unwrap()["result"]["stopReason"],
-        "cancelled"
-    );
+    assert_eq!(turn_end(&answered, 3), Some(&TurnOutcome::Cancelled));
     prompt(&mut bridge, 4);
     let next = bridge
-        .inbound(json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
         .unwrap();
-    assert_eq!(next.acp.last().unwrap()["result"]["stopReason"], "end_turn");
+    assert_eq!(turn_end(&next, 4), Some(&TurnOutcome::Completed));
 }
 
 #[test]
@@ -1396,27 +1500,23 @@ fn a_message_taken_up_while_its_withdrawal_is_in_flight_is_interrupted_in_its_tu
     let mut bridge = initialized();
     prompt_taken_up(&mut bridge, 3);
     let (_, uuid) = bridge.steer("later").unwrap();
-    let cancel = bridge
-        .outbound(
-            &json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":SESSION}}),
-        )
-        .unwrap();
+    let cancel = bridge.outbound(BridgeCommand::Cancel).unwrap();
     let first = bridge
-        .inbound(json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
         .unwrap();
     assert!(!ended(&first));
-    let started = bridge.inbound(lifecycle(&uuid, "started")).unwrap();
+    let started = bridge.inbound(&lifecycle(&uuid, "started")).unwrap();
     assert_eq!(started.replies[0]["request"]["subtype"], "interrupt");
     let reply = bridge
-        .inbound(success(&cancel, json!({"cancelled":false})))
+        .inbound(&success(&cancel, json!({"cancelled":false})))
         .unwrap();
     assert!(reply.replies.is_empty(), "one interrupt is enough");
     let end = bridge
         .inbound(
-            json!({"type":"result","subtype":"error_during_execution","is_error":true,"usage":{}}),
+            &json!({"type":"result","subtype":"error_during_execution","is_error":true,"usage":{}}),
         )
         .unwrap();
-    assert_eq!(end.acp.last().unwrap()["result"]["stopReason"], "cancelled");
+    assert_eq!(turn_end(&end, 3), Some(&TurnOutcome::Cancelled));
 }
 
 #[test]
@@ -1434,20 +1534,22 @@ fn a_fork_answers_once_claude_code_replies_and_never_mid_turn() {
         json!({"type":"assistant","uuid":REPLY,"isSidechain":false}).to_string(),
     )
     .unwrap();
-    let reply = bridge.inbound(success(&sdk, json!({}))).unwrap();
+    let reply = bridge.inbound(&success(&sdk, json!({}))).unwrap();
     let Some(crate::acp::goal::NativeRpcReply::Forked(id)) = reply.native else {
         panic!("forked: {:?}", reply.native);
     };
     let fork = crate::acp::bindings::claude::sdk::fork::Fork::parse(id.as_str()).unwrap();
     assert_eq!((fork.source.as_str(), fork.at.as_str()), (SESSION, REPLY));
     let sdk = bridge.fork(None).unwrap();
-    let reply = bridge.inbound(success(&sdk, json!({}))).unwrap();
+    let reply = bridge.inbound(&success(&sdk, json!({}))).unwrap();
     assert_eq!(
         reply.native,
         Some(crate::acp::goal::NativeRpcReply::Rejected)
     );
     let sdk = bridge.fork(Some(config.clone())).unwrap();
-    let reply = bridge.inbound(json!({"type":"control_response","response":{"subtype":"error","request_id":sdk["request_id"],"error":"gone"}})).unwrap();
+    let reply = bridge
+        .inbound(&json!({"type":"control_response","response":{"subtype":"error","request_id":sdk["request_id"],"error":"gone"}}))
+        .unwrap();
     assert_eq!(
         reply.native,
         Some(crate::acp::goal::NativeRpcReply::Rejected)
@@ -1462,9 +1564,18 @@ fn answer_text_on_either_side_of_a_tool_call_stays_two_items() {
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
     let text = |bridge: &mut SdkBridge, message: &str, text: &str| {
-        bridge.inbound(json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":message}}})).unwrap();
-        let chunk = bridge.inbound(json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}})).unwrap();
-        updates(&chunk)[0]["itemId"].clone()
+        bridge
+            .inbound(&json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":message}}}))
+            .unwrap();
+        let chunk = bridge
+            .inbound(&json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}}))
+            .unwrap();
+        match &chunk.events[0] {
+            BridgeEvent::Text {
+                item_id: Some(id), ..
+            } => id.clone(),
+            other => panic!("expected Text with id: {other:?}"),
+        }
     };
     let before = text(&mut bridge, "msg_a", "File exists.");
     let after = text(&mut bridge, "msg_b", "I added a line.");
@@ -1472,8 +1583,15 @@ fn answer_text_on_either_side_of_a_tool_call_stays_two_items() {
     assert_eq!(after, "msg_b:0");
 
     let delta = |bridge: &mut SdkBridge, index: u64, text: &str| {
-        let chunk = bridge.inbound(json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":index,"delta":{"type":"text_delta","text":text}}})).unwrap();
-        updates(&chunk)[0]["itemId"].clone()
+        let chunk = bridge
+            .inbound(&json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":index,"delta":{"type":"text_delta","text":text}}}))
+            .unwrap();
+        match &chunk.events[0] {
+            BridgeEvent::Text {
+                item_id: Some(id), ..
+            } => id.clone(),
+            other => panic!("expected Text with id: {other:?}"),
+        }
     };
     assert_eq!(delta(&mut bridge, 0, " More."), "msg_b:0");
     assert_eq!(delta(&mut bridge, 2, "Second block."), "msg_b:2");
@@ -1481,15 +1599,17 @@ fn answer_text_on_either_side_of_a_tool_call_stays_two_items() {
 
     let unstreamed = bridge
         .inbound(
-            json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_c","content":[
+            &json!({"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_c","content":[
                 {"type":"text","text":"Signed out."},
             ]}}),
         )
         .unwrap();
     assert_eq!(
-        updates(&unstreamed),
-        [
-            &json!({"sessionUpdate":"agent_message_chunk","itemId":"msg_c:0","content":{"type":"text","text":"Signed out."},"_meta":{"complete":true}})
-        ]
+        unstreamed.events,
+        [BridgeEvent::Text {
+            item_id: Some("msg_c:0".into()),
+            text: "Signed out.".into(),
+            complete: true,
+        }]
     );
 }

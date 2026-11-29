@@ -7,6 +7,8 @@ mod cancel;
 mod child_store;
 #[path = "runtime_elicitation_tests.rs"]
 mod elicitation;
+#[path = "parity_tests.rs"]
+mod parity;
 #[path = "runtime_plan_tests.rs"]
 mod plan;
 #[path = "runtime_refresh_tests.rs"]
@@ -56,14 +58,20 @@ fn runtime() -> ClaudeSdkRuntime {
 
 fn runtime_at(native_root: &str) -> ClaudeSdkRuntime {
     let mut runtime = ClaudeSdkRuntime {
-        session: ClaudeRuntime::for_session(
-            [7; 32],
-            RuntimeEpoch::new(1).unwrap(),
-            SageAgentSessionId::parse("session-claude-sdk").unwrap(),
-            super::super::admission::CLAUDE_CODE_VERSION,
-        ),
         bridge: None,
-        children: Default::default(),
+        translator: SdkTranslator::default(),
+        capabilities: None,
+        active: None,
+        next_turn_seq: 0,
+        denials: BTreeMap::new(),
+        next_denial_sequence: 0,
+        next_egress_id: 0,
+        pending_session_open: None,
+        pending_config: false,
+        selected_mode: None,
+        refusal_detail: None,
+        deferred: Vec::new(),
+        delivery_unknown: None,
         native: None,
         usage: Arc::default(),
         sent: Vec::new(),
@@ -74,6 +82,7 @@ fn runtime_at(native_root: &str) -> ClaudeSdkRuntime {
         root: None,
         cwd: None,
         epoch: RuntimeEpoch::new(1).unwrap(),
+        session_id: SageAgentSessionId::parse("session-claude-sdk").unwrap(),
     };
     runtime.bind_activation(&ActivationMode::New {
         native_root: native_root.into(),

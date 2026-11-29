@@ -5,9 +5,13 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::{Inbound, SdkBridge, notices::clip};
+use sage_acp_protocol::intent::{NormalizedPlanEntry, NormalizedPlanState};
+
+use crate::acp::bindings::standard_acp::sanitize::normalized_label_text;
+
+use super::{BridgeEvent, Inbound, SdkBridge, notices::clip};
 
 /// Tasks one plan shows; a task past it is not listed.
 const MAX_TASKS: usize = 128;
@@ -16,12 +20,12 @@ const MAX_PENDING: usize = 32;
 const LABEL_BYTES: usize = 512;
 const ID_BYTES: usize = 64;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Task {
     id: String,
     subject: String,
     active_form: Option<String>,
-    status: &'static str,
+    status: NormalizedPlanState,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -34,7 +38,7 @@ enum Call {
         id: String,
         subject: Option<String>,
         active_form: Option<String>,
-        status: Option<&'static str>,
+        status: Option<NormalizedPlanState>,
         delete: bool,
     },
     List,
@@ -46,11 +50,13 @@ pub(super) struct TaskPlan {
     pending: BTreeMap<String, Call>,
 }
 
-fn status(value: Option<&str>) -> Option<&'static str> {
+fn status(value: Option<&str>) -> Option<NormalizedPlanState> {
     match value? {
-        "pending" => Some("pending"),
-        "in_progress" => Some("in_progress"),
-        "completed" => Some("completed"),
+        "pending" => Some(NormalizedPlanState::Pending),
+        "in_progress" => Some(NormalizedPlanState::InProgress),
+        "completed" => Some(NormalizedPlanState::Completed),
+        "failed" => Some(NormalizedPlanState::Failed),
+        "skipped" => Some(NormalizedPlanState::Skipped),
         _ => None,
     }
 }
@@ -122,7 +128,7 @@ impl TaskPlan {
                     id: task_id,
                     subject,
                     active_form,
-                    status: "pending",
+                    status: NormalizedPlanState::Pending,
                 });
                 true
             }
@@ -179,7 +185,7 @@ impl TaskPlan {
                         subject,
                         active_form,
                         status: status(entry.get("status").and_then(Value::as_str))
-                            .unwrap_or("pending"),
+                            .unwrap_or(NormalizedPlanState::Pending),
                     });
                 }
                 previous != self.tasks
@@ -187,15 +193,19 @@ impl TaskPlan {
         }
     }
 
-    fn entries(&self) -> Value {
+    fn entries(&self) -> Vec<NormalizedPlanEntry> {
         self.tasks
             .iter()
-            .map(|task| {
+            .filter_map(|task| {
                 let content = match (&task.active_form, task.status) {
-                    (Some(active), "in_progress") => active,
+                    (Some(active), NormalizedPlanState::InProgress) => active,
                     _ => &task.subject,
                 };
-                json!({"content": content, "status": task.status, "priority": "medium"})
+                let label = normalized_label_text::<512>("planEntry", content).ok()?;
+                Some(NormalizedPlanEntry {
+                    label,
+                    state: task.status,
+                })
             })
             .collect()
     }
@@ -219,10 +229,9 @@ impl SdkBridge {
             return false;
         }
         if self.task_plan.settle(id, failed, output) {
-            let entries = self.task_plan.entries();
             inbound
-                .acp
-                .push(self.update(json!({"sessionUpdate": "plan", "entries": entries})));
+                .events
+                .push(BridgeEvent::Plan(self.task_plan.entries()));
         }
         true
     }

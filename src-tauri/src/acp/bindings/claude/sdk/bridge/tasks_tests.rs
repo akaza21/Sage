@@ -13,7 +13,7 @@ fn a_background_tasks_last_report_names_the_only_file_read_for_its_output() {
     let mut bridge = SdkBridge::new(session.clone(), None);
     bridge
         .inbound(
-            json!({"type":"system","subtype":"task_started","task_id":"b1",
+            &json!({"type":"system","subtype":"task_started","task_id":"b1",
             "description":"Run the test suite","task_type":"local_bash"}),
         )
         .unwrap();
@@ -23,7 +23,7 @@ fn a_background_tasks_last_report_names_the_only_file_read_for_its_output() {
         "no file is known while it runs"
     );
     bridge
-        .inbound(json!({"type":"system","subtype":"task_notification","task_id":"b1",
+        .inbound(&json!({"type":"system","subtype":"task_notification","task_id":"b1",
             "status":"completed","output_file":output.to_str().unwrap(),"summary":"All tests passed"}))
         .unwrap();
     let Some(OutputSource::File { path, identity }) = source(&session, "task:b1") else {
@@ -36,12 +36,12 @@ fn a_background_tasks_last_report_names_the_only_file_read_for_its_output() {
     // A report naming no readable file leaves nothing to read.
     bridge
         .inbound(
-            json!({"type":"system","subtype":"task_started","task_id":"b2","description":"Watch"}),
+            &json!({"type":"system","subtype":"task_started","task_id":"b2","description":"Watch"}),
         )
         .unwrap();
     bridge
         .inbound(
-            json!({"type":"system","subtype":"task_notification","task_id":"b2",
+            &json!({"type":"system","subtype":"task_notification","task_id":"b2",
             "status":"completed","output_file":"","summary":"Done"}),
         )
         .unwrap();

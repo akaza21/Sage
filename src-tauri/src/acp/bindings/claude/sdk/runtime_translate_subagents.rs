@@ -1,0 +1,309 @@
+//! Direct subagent child-thread translation without per-child ACP JSON
+//! serialization or `ClaudeTranslator` instances.
+
+use std::collections::BTreeMap;
+
+use sage_acp_protocol::{
+    codex_protocol::ChildTextRole,
+    contract::{BoundedVec, SafeText},
+    intent::{ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory, ToolExecution},
+    lifecycle::{ItemLifecycle, ToolState, TurnState},
+};
+
+use super::super::{
+    bridge::{BridgeChildEvent, ChildOutcome},
+    tools::ToolSpec,
+};
+use super::diffs::DiffStore;
+use super::{SdkTranslator, TurnIds, map_locations};
+use crate::acp::bindings::{
+    adapter::{AdapterEvent, AdapterRuntimeError, ResourceMapper},
+    command_summary::sanitize_command_summary,
+    standard_acp::sanitize::{
+        normalized_label_text, sanitized_command_output, sanitized_content_output,
+    },
+};
+use crate::acp::redaction::text::ReplyStream;
+
+#[derive(Debug)]
+struct ChildTool {
+    category: ToolCategory,
+    label: SafeText<512>,
+    input_summary: Option<SafeText<65536>>,
+    locations: BoundedVec<SafeResourceLocation, { sage_core::limits::COMMAND_RESOURCE_LIMIT }>,
+}
+
+#[derive(Debug)]
+struct ChildRow {
+    label: String,
+    prompt: String,
+    model: Option<String>,
+    turn: Option<ExternalId>,
+    tools: BTreeMap<String, ChildTool>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct ChildTranslator {
+    children: BTreeMap<String, ChildRow>,
+}
+
+impl SdkTranslator {
+    pub(in crate::acp::bindings::claude::sdk) fn translate_child_event(
+        &mut self,
+        event: BridgeChildEvent,
+        identity: &TurnIds<'_>,
+        resources: &dyn ResourceMapper,
+        out: &mut Vec<AdapterEvent>,
+    ) -> Result<(), AdapterRuntimeError> {
+        match event {
+            BridgeChildEvent::Spawned {
+                key,
+                label,
+                prompt,
+                model,
+            } => {
+                let row = ChildRow {
+                    label,
+                    prompt,
+                    model,
+                    turn: identity.turn.map(|(t, _)| t.clone()),
+                    tools: BTreeMap::new(),
+                };
+                out.push(child_thread_event(identity, &key, &row, "running")?);
+                if !row.prompt.is_empty() {
+                    let text = SafeText::new("text", row.prompt.as_str())
+                        .map_err(|_| AdapterRuntimeError::Frame)?;
+                    out.push(child_live(
+                        &key,
+                        "prompt",
+                        Some(ChildTextRole::User),
+                        ItemLifecycle::Completed,
+                        None,
+                        NormalizedPayload::Text { text },
+                    )?);
+                }
+                self.children.children.insert(key, row);
+            }
+            BridgeChildEvent::Text { key, item_id, text } => {
+                if !self.children.children.contains_key(&key) {
+                    return Ok(());
+                }
+                let mut stream = ReplyStream::new(&text);
+                let shown = stream.finished();
+                let safe = SafeText::new("text", shown).map_err(|_| AdapterRuntimeError::Frame)?;
+                out.push(child_live(
+                    &key,
+                    &item_id,
+                    Some(ChildTextRole::Assistant),
+                    ItemLifecycle::Streaming,
+                    None,
+                    NormalizedPayload::Text { text: safe },
+                )?);
+            }
+            BridgeChildEvent::ToolStart {
+                key,
+                id,
+                name,
+                input,
+            } => {
+                let Some(row) = self.children.children.get_mut(&key) else {
+                    return Ok(());
+                };
+                let spec = ToolSpec::from_call(&name, &input);
+                let locations = map_locations(&spec.paths, resources)?;
+                let diff_label = (!spec.diffs.is_empty())
+                    .then(|| DiffStore::tool_label(&spec.diffs, resources))
+                    .flatten();
+                let label = diff_label.unwrap_or_else(|| {
+                    normalized_label_text::<512>("toolLabel", &spec.label).unwrap_or_else(|_| {
+                        SafeText::new("toolLabel", &name).expect("fallback label")
+                    })
+                });
+                let input_summary = spec
+                    .command
+                    .as_deref()
+                    .and_then(|c| sanitize_command_summary(c).ok())
+                    .or_else(|| {
+                        spec.web_search_query
+                            .as_deref()
+                            .and_then(|q| sanitize_command_summary(q).ok())
+                    });
+                let payload = NormalizedPayload::ToolCall {
+                    category: spec.category,
+                    label: label.clone(),
+                    input_summary: input_summary.clone(),
+                    output_summary: None,
+                    locations: locations.clone(),
+                    command_activity: Default::default(),
+                    execution: ToolExecution::default(),
+                };
+                row.tools.insert(
+                    id.clone(),
+                    ChildTool {
+                        category: spec.category,
+                        label,
+                        input_summary,
+                        locations,
+                    },
+                );
+                out.push(child_live(
+                    &key,
+                    &id,
+                    None,
+                    ItemLifecycle::Streaming,
+                    Some(ToolState::InProgress),
+                    payload,
+                )?);
+            }
+            BridgeChildEvent::ToolFinish {
+                key,
+                id,
+                name: _,
+                failed,
+                text,
+            } => {
+                let Some(row) = self.children.children.get_mut(&key) else {
+                    return Ok(());
+                };
+                let Some(tool) = row.tools.remove(&id) else {
+                    return Ok(());
+                };
+                let output_summary = text.and_then(|t| {
+                    let s = if tool.category == ToolCategory::Execute {
+                        sanitized_command_output(&t).ok()?
+                    } else {
+                        sanitized_content_output(&t).ok()?
+                    };
+                    SafeText::new("toolOutput", s).ok()
+                });
+                out.push(child_live(
+                    &key,
+                    &id,
+                    None,
+                    ItemLifecycle::Completed,
+                    Some(if failed {
+                        ToolState::Failed
+                    } else {
+                        ToolState::Completed
+                    }),
+                    NormalizedPayload::ToolCall {
+                        category: tool.category,
+                        label: tool.label,
+                        input_summary: tool.input_summary,
+                        output_summary,
+                        locations: tool.locations,
+                        command_activity: Default::default(),
+                        execution: ToolExecution::default(),
+                    },
+                )?);
+            }
+            BridgeChildEvent::Ended { key, outcome } => {
+                let Some(row) = self.children.children.remove(&key) else {
+                    return Ok(());
+                };
+                let (state, status) = match outcome {
+                    ChildOutcome::Completed => ("completed", TurnState::Completed),
+                    ChildOutcome::Failed => ("errored", TurnState::Failed),
+                    ChildOutcome::Stopped => ("interrupted", TurnState::Interrupted),
+                };
+                let current_turn = identity.turn.map(|(t, _)| t);
+                if row.turn.is_some() && current_turn == row.turn.as_ref() {
+                    out.push(child_thread_event(identity, &key, &row, state)?);
+                }
+                let thread = ExternalId::new("childThreadId", key)
+                    .map_err(|_| AdapterRuntimeError::Frame)?;
+                out.push(AdapterEvent::ChildTurnStatus {
+                    child_thread_id: thread.clone(),
+                    child_turn_id: thread,
+                    status,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+fn child_thread_event(
+    identity: &TurnIds<'_>,
+    key: &str,
+    row: &ChildRow,
+    state: &str,
+) -> Result<AdapterEvent, AdapterRuntimeError> {
+    let agent = SafeText::new("agentKey", key).map_err(|_| AdapterRuntimeError::Frame)?;
+    let label = if row.label.is_empty() {
+        "Subagent"
+    } else {
+        &row.label
+    };
+    let external = ExternalId::new("externalItemId", format!("agent:{key}"))
+        .map_err(|_| AdapterRuntimeError::Frame)?;
+    Ok(AdapterEvent::ChildThreadItem {
+        id: identity.item_id(&external)?,
+        lifecycle: if state == "running" {
+            ItemLifecycle::Started
+        } else {
+            ItemLifecycle::Completed
+        },
+        payload: NormalizedPayload::Collaboration {
+            label: SafeText::new("label", "Subagent").map_err(|_| AdapterRuntimeError::Frame)?,
+            message: (!row.prompt.is_empty())
+                .then(|| SafeText::new("message", row.prompt.as_str()))
+                .transpose()
+                .map_err(|_| AdapterRuntimeError::Frame)?,
+            receiver_labels: BoundedVec::new(
+                "receiverLabels",
+                vec![
+                    SafeText::new("receiverLabel", label)
+                        .map_err(|_| AdapterRuntimeError::Frame)?,
+                ],
+            )
+            .map_err(|_| AdapterRuntimeError::Frame)?,
+            operation: Some(
+                SafeText::new("operation", "spawnAgent").map_err(|_| AdapterRuntimeError::Frame)?,
+            ),
+            agent_key: None,
+            agent_keys: BoundedVec::new("agentKeys", vec![agent.clone()])
+                .map_err(|_| AdapterRuntimeError::Frame)?,
+            agent_states: BoundedVec::new(
+                "agentStates",
+                vec![(
+                    agent,
+                    SafeText::new("agentState", state).map_err(|_| AdapterRuntimeError::Frame)?,
+                )],
+            )
+            .map_err(|_| AdapterRuntimeError::Frame)?,
+            model: row
+                .model
+                .as_deref()
+                .map(|m| SafeText::new("model", m))
+                .transpose()
+                .map_err(|_| AdapterRuntimeError::Frame)?,
+            reasoning_effort: None,
+        },
+        child_thread_id: ExternalId::new("childThreadId", key)
+            .map_err(|_| AdapterRuntimeError::Frame)?,
+    })
+}
+
+fn child_live(
+    thread_key: &str,
+    item_key: &str,
+    role: Option<ChildTextRole>,
+    lifecycle: ItemLifecycle,
+    tool_state: Option<ToolState>,
+    payload: NormalizedPayload,
+) -> Result<AdapterEvent, AdapterRuntimeError> {
+    let thread =
+        ExternalId::new("childThreadId", thread_key).map_err(|_| AdapterRuntimeError::Frame)?;
+    let item_id =
+        ExternalId::new("childItemId", item_key).map_err(|_| AdapterRuntimeError::Frame)?;
+    Ok(AdapterEvent::ChildLiveItem {
+        child_thread_id: thread.clone(),
+        child_turn_id: thread,
+        item_id,
+        role,
+        lifecycle,
+        tool_state,
+        payload,
+    })
+}

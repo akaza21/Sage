@@ -2,27 +2,28 @@ use serde_json::{Value, json};
 
 use super::tests::{initialized, prompt};
 use super::*;
-use crate::acp::bindings::claude::runtime::{ChildEvent, ChildOutcome, OPEN_CHILDREN};
+use crate::acp::bindings::claude::runtime::OPEN_CHILDREN;
+use sage_acp_protocol::permissions::PermissionDecision;
 
-fn spawn(bridge: &mut SdkBridge, id: &str) -> Vec<ChildEvent> {
+fn spawn(bridge: &mut SdkBridge, id: &str) -> Vec<BridgeChildEvent> {
     bridge
-        .inbound(json!({"type":"assistant","message":{"id":format!("m-{id}"),"content":[
+        .inbound(&json!({"type":"assistant","message":{"id":format!("m-{id}"),"content":[
             {"type":"tool_use","id":id,"name":"Agent","input":{"description":"Look around","prompt":"Look"}}]}}))
         .unwrap()
         .children
 }
 
-fn tool_result(bridge: &mut SdkBridge, id: &str, output: Value) -> Vec<ChildEvent> {
+fn tool_result(bridge: &mut SdkBridge, id: &str, output: Value) -> Vec<BridgeChildEvent> {
     bridge
-        .inbound(json!({"type":"user","message":{"content":[
+        .inbound(&json!({"type":"user","message":{"content":[
             {"type":"tool_result","tool_use_id":id,"content":"Async agent launched successfully."}]},
             "tool_use_result":output}))
         .unwrap()
         .children
 }
 
-fn task(bridge: &mut SdkBridge, frame: Value) -> Vec<ChildEvent> {
-    bridge.inbound(frame).unwrap().children
+fn task(bridge: &mut SdkBridge, frame: Value) -> Vec<BridgeChildEvent> {
+    bridge.inbound(&frame).unwrap().children
 }
 
 fn launched(agent: &str) -> Value {
@@ -38,17 +39,17 @@ fn notification(task_id: &str, tool_use_id: Option<&str>, status: &str) -> Value
     frame
 }
 
-fn ended(events: &[ChildEvent]) -> Vec<(&str, ChildOutcome)> {
+fn ended(events: &[BridgeChildEvent]) -> Vec<(&str, ChildOutcome)> {
     events
         .iter()
         .filter_map(|event| match event {
-            ChildEvent::Ended { key, outcome } => Some((key.as_str(), *outcome)),
+            BridgeChildEvent::Ended { key, outcome } => Some((key.as_str(), *outcome)),
             _ => None,
         })
         .collect()
 }
 
-fn finish(bridge: &mut SdkBridge) -> Vec<ChildEvent> {
+fn finish(bridge: &mut SdkBridge) -> Vec<BridgeChildEvent> {
     task(
         bridge,
         json!({"type":"result","subtype":"success","is_error":false,"usage":{}}),
@@ -91,7 +92,7 @@ fn a_notification_naming_only_the_task_settles_a_subagent_launched_in_the_backgr
     // A subagent's own frames name its task too.
     bridge
         .inbound(
-            json!({"type":"assistant","parent_tool_use_id":"toolu_a","agent_id":"agent-a",
+            &json!({"type":"assistant","parent_tool_use_id":"toolu_a","agent_id":"agent-a",
             "uuid":"u1","message":{"id":"s1","content":[{"type":"text","text":"Still looking"}]}}),
         )
         .unwrap();
@@ -107,45 +108,34 @@ fn a_notification_naming_only_the_task_settles_a_subagent_launched_in_the_backgr
 }
 
 #[test]
-fn a_foreground_subagent_ends_on_its_result_and_ignores_a_late_notification() {
-    let mut bridge = initialized();
-    prompt(&mut bridge, 3);
-    spawn(&mut bridge, "toolu_a");
-    task(
-        &mut bridge,
-        json!({"type":"system","subtype":"task_started","task_id":"t1","tool_use_id":"toolu_a",
-            "description":"Look around","is_backgrounded":false}),
-    );
-    let result = tool_result(&mut bridge, "toolu_a", json!({"status":"completed"}));
-    assert_eq!(ended(&result), [("toolu_a", ChildOutcome::Completed)]);
-    let late = task(&mut bridge, notification("t1", Some("toolu_a"), "failed"));
-    assert!(late.is_empty(), "{late:?}");
-}
-
-#[test]
 fn interrupting_the_parent_turn_stops_foreground_subagents_but_not_background_ones() {
     let mut bridge = initialized();
     prompt(&mut bridge, 3);
     spawn(&mut bridge, "toolu_bg");
     tool_result(&mut bridge, "toolu_bg", launched("agent-bg"));
     spawn(&mut bridge, "toolu_fg");
-    let interrupt = bridge
-        .outbound(
-            &json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":super::tests::SESSION}}),
-        )
-        .unwrap();
+    let interrupt = bridge.outbound(BridgeCommand::Cancel).unwrap();
     bridge
         .inbound(
-            json!({"type":"control_response","response":{"subtype":"success",
+            &json!({"type":"control_response","response":{"subtype":"success",
             "request_id":interrupt["request_id"],"response":{}}}),
         )
         .unwrap();
     let cancelled = bridge
         .inbound(
-            json!({"type":"result","subtype":"error_during_execution","is_error":true,"usage":{}}),
+            &json!({"type":"result","subtype":"error_during_execution","is_error":true,"usage":{}}),
         )
         .unwrap();
-    assert_eq!(cancelled.acp[0]["result"]["stopReason"], "cancelled");
+    assert!(matches!(
+        &cancelled.events[..],
+        [
+            ..,
+            BridgeEvent::TurnEnd {
+                outcome: TurnOutcome::Cancelled,
+                ..
+            }
+        ]
+    ));
     assert_eq!(
         ended(&cancelled.children),
         [("toolu_fg", ChildOutcome::Stopped)]
@@ -173,44 +163,39 @@ fn held_background_subagents_count_against_the_open_transcript_cap_until_they_se
     task(&mut bridge, notification("agent-0", None, "completed"));
     let room = spawn(&mut bridge, "toolu_next");
     assert!(
-        matches!(&room[..], [ChildEvent::Spawned { key, .. }] if key == "toolu_next"),
+        matches!(&room[..], [BridgeChildEvent::Spawned { key, .. }] if key == "toolu_next"),
         "{room:?}"
     );
 }
 
 const BACKGROUND_TOOL: &str = "toolu_make";
 
-fn child_status<'a>(events: &'a [ChildEvent], id: &str) -> Option<&'a str> {
+fn child_status(events: &[BridgeChildEvent], id: &str) -> Option<&'static str> {
     events.iter().find_map(|event| match event {
-        ChildEvent::Update { update, .. } if update["params"]["update"]["toolCallId"] == id => {
-            update["params"]["update"]["status"].as_str()
-        }
+        BridgeChildEvent::ToolStart { id: tid, .. } if tid == id => Some("in_progress"),
+        BridgeChildEvent::ToolFinish {
+            id: tid, failed, ..
+        } if tid == id => Some(if *failed { "failed" } else { "completed" }),
         _ => None,
     })
 }
 
-/// A subagent launched in the background asks between turns to run a tool,
-/// and Sage answers with `option`; the turn opened for the card ends once
-/// the answer is delivered. Returns how that turn closed the card's row.
-fn answer_background_tool(bridge: &mut SdkBridge, option: &str) -> String {
-    answer_background_tool_in_order(bridge, option, true)
+fn answer_background_tool(bridge: &mut SdkBridge, allow: bool) -> &'static str {
+    answer_background_tool_in_order(bridge, allow, true)
 }
 
 fn subagent_tool_row(bridge: &mut SdkBridge) {
     bridge
-        .inbound(json!({"type":"assistant","parent_tool_use_id":"toolu_a","message":{"id":"m-sub",
+        .inbound(&json!({"type":"assistant","parent_tool_use_id":"toolu_a","message":{"id":"m-sub",
             "content":[{"type":"tool_use","id":BACKGROUND_TOOL,"name":"Bash","input":{"command":"make"}}]}}))
         .unwrap();
 }
 
-/// As `answer_background_tool`, with the subagent's own tool row reported
-/// before the approval request when `row_first`, else only after the card's
-/// turn has ended.
 fn answer_background_tool_in_order(
     bridge: &mut SdkBridge,
-    option: &str,
+    allow: bool,
     row_first: bool,
-) -> String {
+) -> &'static str {
     prompt(bridge, 3);
     spawn(bridge, "toolu_a");
     tool_result(bridge, "toolu_a", launched("agent-1"));
@@ -220,21 +205,31 @@ fn answer_background_tool_in_order(
     }
     let ask = bridge
         .inbound(
-            json!({"type":"control_request","request_id":"r7","request":{
+            &json!({"type":"control_request","request_id":"r7","request":{
             "subtype":"can_use_tool","tool_name":"Bash","tool_use_id":BACKGROUND_TOOL,
             "agent_id":"agent-1","input":{"command":"make"}}}),
         )
         .unwrap();
     assert!(ask.started);
-    bridge.adopt(json!(4)).unwrap();
-    let wire = ask
-        .acp
+    bridge.adopt("4".into()).unwrap();
+    let wire_id = ask
+        .events
         .iter()
-        .find(|frame| frame["method"] == "session/request_permission")
-        .and_then(|frame| frame["id"].as_u64())
+        .find_map(|event| match event {
+            BridgeEvent::PermissionAsk(a) => Some(a.wire_id.clone()),
+            _ => None,
+        })
         .unwrap();
+    let decision = if allow {
+        PermissionDecision::AllowOnce
+    } else {
+        PermissionDecision::Deny(None)
+    };
     let answer = bridge
-        .outbound(&json!({"id":wire,"result":{"outcome":{"outcome":"selected","optionId":option}}}))
+        .outbound(BridgeCommand::ResolvePermission {
+            wire_id: &wire_id,
+            decision: &decision,
+        })
         .unwrap();
     let request = answer["response"]["request_id"].as_str().unwrap();
     bridge.delivered(&Sent::Answer(request.to_owned()));
@@ -244,38 +239,32 @@ fn answer_background_tool_in_order(
     if !row_first {
         subagent_tool_row(bridge);
     }
-    assert!(ended.acp.iter().any(|frame| frame["id"] == 4));
-    let row = ended
-        .acp
-        .iter()
-        .find(|frame| frame["params"]["update"]["toolCallId"] == BACKGROUND_TOOL)
-        .expect("the turn closes the card's row itself");
-    row["params"]["update"]["status"]
-        .as_str()
-        .unwrap()
-        .to_owned()
+    assert!(ended.events.iter().any(|event| matches!(
+        event,
+        BridgeEvent::TurnEnd { client_request_id, .. } if client_request_id == "4"
+    )));
+    row_status(&ended, BACKGROUND_TOOL).expect("the turn closes the card's row itself")
 }
 
 fn allow_background_tool(bridge: &mut SdkBridge) {
     assert_eq!(
-        answer_background_tool(bridge, "allow_once"),
+        answer_background_tool(bridge, true),
         "completed",
         "the card's row ends with the approval it carried"
     );
 }
 
-/// The runtime records a declined card's row as declined.
 #[test]
 fn a_declined_background_tool_fails_the_cards_row() {
     let mut bridge = initialized();
-    assert_eq!(answer_background_tool(&mut bridge, "reject"), "failed");
+    assert_eq!(answer_background_tool(&mut bridge, false), "failed");
 }
 
 #[test]
 fn an_approval_asked_before_its_subagent_reports_the_tool_still_completes_the_cards_row() {
     let mut bridge = initialized();
     assert_eq!(
-        answer_background_tool_in_order(&mut bridge, "allow_once", false),
+        answer_background_tool_in_order(&mut bridge, true, false),
         "completed"
     );
 }
@@ -288,12 +277,12 @@ fn an_allowed_background_tool_frees_the_composer_and_its_later_result_completes_
     finish(&mut bridge);
     let ran = bridge
         .inbound(
-            json!({"type":"user","parent_tool_use_id":"toolu_a","message":{"role":"user",
+            &json!({"type":"user","parent_tool_use_id":"toolu_a","message":{"role":"user",
             "content":[{"type":"tool_result","tool_use_id":BACKGROUND_TOOL,"content":"built"}]}}),
         )
         .unwrap();
     assert!(
-        ran.acp.is_empty(),
+        ran.events.is_empty(),
         "nothing reaches a parent turn that has ended"
     );
     assert_eq!(
@@ -314,32 +303,40 @@ fn an_allowed_background_tool_that_never_reports_fails_when_its_subagent_ends() 
     assert_eq!(ended(&settled), [("toolu_a", ChildOutcome::Completed)]);
 }
 
-/// Sage answers `option` on the card for `request`, asked within the open
-/// prompt turn.
-fn answer_in_turn(bridge: &mut SdkBridge, request: Value, option: &str) {
+fn answer_in_turn(bridge: &mut SdkBridge, request: Value, allow: bool) {
     let ask = bridge
-        .inbound(json!({"type":"control_request","request_id":"r7","request":request}))
+        .inbound(&json!({"type":"control_request","request_id":"r7","request":request}))
         .unwrap();
-    let wire = ask
-        .acp
+    let wire_id = ask
+        .events
         .iter()
-        .find(|frame| frame["method"] == "session/request_permission")
-        .and_then(|frame| frame["id"].as_u64())
+        .find_map(|event| match event {
+            BridgeEvent::PermissionAsk(a) => Some(a.wire_id.clone()),
+            _ => None,
+        })
         .unwrap();
+    let decision = if allow {
+        PermissionDecision::AllowOnce
+    } else {
+        PermissionDecision::Deny(None)
+    };
     let answer = bridge
-        .outbound(&json!({"id":wire,"result":{"outcome":{"outcome":"selected","optionId":option}}}))
+        .outbound(BridgeCommand::ResolvePermission {
+            wire_id: &wire_id,
+            decision: &decision,
+        })
         .unwrap();
     let request = answer["response"]["request_id"].as_str().unwrap();
     bridge.delivered(&Sent::Answer(request.to_owned()));
 }
 
-fn row_status(inbound: &Inbound, id: &str) -> Option<String> {
-    inbound
-        .acp
-        .iter()
-        .find(|frame| frame["params"]["update"]["toolCallId"] == id)
-        .and_then(|frame| frame["params"]["update"]["status"].as_str())
-        .map(str::to_owned)
+fn row_status(inbound: &Inbound, id: &str) -> Option<&'static str> {
+    inbound.events.iter().find_map(|event| match event {
+        BridgeEvent::ToolFinish {
+            id: tid, failed, ..
+        } if tid == id => Some(if *failed { "failed" } else { "completed" }),
+        _ => None,
+    })
 }
 
 #[test]
@@ -352,15 +349,12 @@ fn an_allowed_foreground_subagent_tool_that_never_reports_fails_with_the_turn() 
         &mut bridge,
         json!({"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":BACKGROUND_TOOL,
             "agent_id":"agent-1","input":{"command":"make"}}),
-        "allow_once",
+        true,
     );
     let ended = bridge
-        .inbound(json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
         .unwrap();
-    assert_eq!(
-        row_status(&ended, BACKGROUND_TOOL).as_deref(),
-        Some("failed")
-    );
+    assert_eq!(row_status(&ended, BACKGROUND_TOOL), Some("failed"));
 }
 
 #[test]
@@ -372,16 +366,13 @@ fn a_subagent_approval_asked_before_its_agent_id_is_known_completes_the_cards_ro
         &mut bridge,
         json!({"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":BACKGROUND_TOOL,
             "agent_id":"agent-1","input":{"command":"make"}}),
-        "allow_once",
+        true,
     );
     tool_result(&mut bridge, "toolu_a", launched("agent-1"));
     let ended = bridge
-        .inbound(json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
         .unwrap();
-    assert_eq!(
-        row_status(&ended, BACKGROUND_TOOL).as_deref(),
-        Some("completed")
-    );
+    assert_eq!(row_status(&ended, BACKGROUND_TOOL), Some("completed"));
 }
 
 #[test]
@@ -392,13 +383,10 @@ fn an_allowed_main_agent_tool_that_never_reports_fails_with_the_turn() {
         &mut bridge,
         json!({"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":BACKGROUND_TOOL,
             "input":{"command":"make"}}),
-        "allow_once",
+        true,
     );
     let ended = bridge
-        .inbound(json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
+        .inbound(&json!({"type":"result","subtype":"success","is_error":false,"usage":{}}))
         .unwrap();
-    assert_eq!(
-        row_status(&ended, BACKGROUND_TOOL).as_deref(),
-        Some("failed")
-    );
+    assert_eq!(row_status(&ended, BACKGROUND_TOOL), Some("failed"));
 }

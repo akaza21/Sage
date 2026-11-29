@@ -1,15 +1,28 @@
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::{bridge::SdkBridge, launch::SessionLaunch};
-use crate::acp::goal::NativeRpcReply;
-use sage_acp_protocol::intent::session_event::SessionScopedEvent;
+use super::{
+    bridge::{BridgeCommand, BridgeEvent, SdkBridge, TurnOutcome},
+    launch::SessionLaunch,
+    tools::ToolSpec,
+};
+use crate::acp::{
+    goal::NativeRpcReply,
+    prompt_mentions::{MentionRoot, resolve},
+    transcript_quote::Prompt,
+};
+use sage_acp_protocol::{
+    intent::{
+        NormalizedPlanEntry, NormalizedPlanState, ToolCategory, session_event::SessionScopedEvent,
+    },
+    permissions::PermissionDecision,
+};
 
 const SESSION: &str = "0b7d6c8e-3c1a-4f7e-9a51-2f6d8c1e4b90";
 
 struct Replay {
-    acp: Vec<Value>,
+    events: Vec<BridgeEvent>,
     steers: Vec<(String, bool)>,
     notices: Vec<String>,
     forked: Option<String>,
@@ -46,7 +59,7 @@ impl Drop for Profile {
     }
 }
 
-fn replay_with(case: &str, prompts: &[Value]) -> Replay {
+fn replay_with(case: &str, prompts: &[Prompt]) -> Replay {
     let profile = Profile::new();
     let launch = SessionLaunch {
         session_id: SESSION.into(),
@@ -64,10 +77,10 @@ fn replay_with(case: &str, prompts: &[Value]) -> Replay {
     replay_in(case, prompts, &launched)
 }
 
-fn replay_in(case: &str, prompts: &[Value], launched: &Launched) -> Replay {
+fn replay_in(case: &str, prompts: &[Prompt], launched: &Launched) -> Replay {
     let session = launched.launch.session_id.as_str();
     let mut bridge = SdkBridge::new(session.into(), None);
-    let mut acp = Vec::new();
+    let mut events = Vec::new();
     let mut steers = Vec::new();
     let mut notices = Vec::new();
     let mut forked = None;
@@ -75,7 +88,7 @@ fn replay_in(case: &str, prompts: &[Value], launched: &Launched) -> Replay {
     let client = |kind: Option<&str>, frames: Vec<Value>| {
         let mut sent = Vec::new();
         for frame in frames {
-            let inbound = bridge.inbound(frame).expect("SDK frame maps");
+            let inbound = bridge.inbound(&frame).expect("SDK frame maps");
             sent.extend(inbound.replies);
             steers.extend(inbound.steers);
             notices.extend(inbound.session.into_iter().filter_map(|event| match event {
@@ -85,30 +98,43 @@ fn replay_in(case: &str, prompts: &[Value], launched: &Launched) -> Replay {
             if let Some(NativeRpcReply::Forked(id)) = inbound.native {
                 forked = Some(id.as_str().to_owned());
             }
-            acp.extend(inbound.acp);
+            events.extend(inbound.events);
         }
-        let request = match kind {
-            Some("claudeSdkInitialize") => json!({"id": 1, "method": "initialize", "params": {}}),
-            Some("claudeSdkSettings") => json!({"id": 2, "method": "session/new", "params": {}}),
+        let command = match kind {
+            Some("claudeSdkInitialize") => BridgeCommand::Initialize,
+            Some("claudeSdkSettings") => BridgeCommand::StartSession,
             Some("claudeSdkPrompt") => {
                 let (prompt, id) = prompts.next().expect("a prompt to send");
-                json!({"id": id, "method": "session/prompt", "params": {
-                    "sessionId": session, "prompt": prompt,
-                }})
+                BridgeCommand::Prompt {
+                    client_request_id: id.to_string(),
+                    prompt,
+                    capabilities: None,
+                    message_id: None,
+                }
             }
             Some("claudeSdkFollowUp") => {
                 sent.push(bridge.steer("Only the first page").expect("steer").0);
                 return sent;
             }
-            Some("claudeSdkInterrupt") => json!({"method": "session/cancel", "params": {}}),
+            Some("claudeSdkInterrupt") => BridgeCommand::Cancel,
             Some("claudeSdkPermission") => {
-                let asked = acp
+                let asked = events
                     .iter()
-                    .rfind(|frame| frame["method"] == "session/request_permission")
+                    .rev()
+                    .find_map(|event| match event {
+                        BridgeEvent::PermissionAsk(ask) => Some(ask.wire_id.clone()),
+                        _ => None,
+                    })
                     .expect("permission asked");
-                json!({"id": asked["id"], "result": {"outcome": {
-                    "outcome": "selected", "optionId": asked["params"]["options"][0]["optionId"],
-                }}})
+                sent.push(
+                    bridge
+                        .outbound(BridgeCommand::ResolvePermission {
+                            wire_id: &asked,
+                            decision: &PermissionDecision::AllowOnce,
+                        })
+                        .expect("permission reply maps"),
+                );
+                return sent;
             }
             Some("claudeSdkIdle") if launched.fork => {
                 sent.push(
@@ -120,7 +146,7 @@ fn replay_in(case: &str, prompts: &[Value], launched: &Launched) -> Replay {
             }
             _ => return sent,
         };
-        sent.push(bridge.outbound(&request).expect("ACP request maps"));
+        sent.push(bridge.outbound(command).expect("SDK request maps"));
         sent
     };
     crate::acp::fixture::claude_sdk_wire_for_test(
@@ -131,192 +157,284 @@ fn replay_in(case: &str, prompts: &[Value], launched: &Launched) -> Replay {
         client,
     );
     Replay {
-        acp,
+        events,
         steers,
         notices,
         forked,
     }
 }
 
-fn replay(case: &str) -> Vec<Value> {
-    replay_with(case, &[text("Inspect")]).acp
+fn replay(case: &str) -> Vec<BridgeEvent> {
+    replay_with(case, &[text("Inspect")]).events
 }
 
-fn text(text: &str) -> Value {
-    json!([{"type": "text", "text": text}])
+fn text(text: &str) -> Prompt {
+    Prompt::new("prompt", text).unwrap()
 }
 
-fn said(acp: &[Value]) -> String {
-    updates(acp, "agent_message_chunk")
+fn said(events: &[BridgeEvent]) -> String {
+    events
         .iter()
-        .filter_map(|update| update["content"]["text"].as_str())
+        .filter_map(|event| match event {
+            BridgeEvent::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
         .collect()
 }
 
-fn settled(acp: &[Value], id: u64) -> &Value {
-    acp.iter()
-        .find(|frame| frame["id"] == id && frame.get("method").is_none())
+fn prompt_outcome(events: &[BridgeEvent], id: u64) -> &TurnOutcome {
+    let target = id.to_string();
+    events
+        .iter()
+        .find_map(|event| match event {
+            BridgeEvent::TurnEnd {
+                client_request_id,
+                outcome,
+            } if *client_request_id == target => Some(outcome),
+            _ => None,
+        })
         .expect("prompt settles")
 }
 
-fn updates<'a>(acp: &'a [Value], kind: &str) -> Vec<&'a Value> {
-    acp.iter()
-        .map(|frame| &frame["params"]["update"])
-        .filter(|update| update["sessionUpdate"] == kind)
-        .collect()
-}
-
-fn prompt_reply(acp: &[Value]) -> &Value {
-    settled(acp, 3)
+fn prompt_reply(events: &[BridgeEvent]) -> &TurnOutcome {
+    prompt_outcome(events, 3)
 }
 
 #[test]
 fn a_completed_turn_streams_thinking_and_text_once() {
-    let acp = replay("claude-sdk-turn-completed");
-    assert_eq!(updates(&acp, "agent_thought_chunk").len(), 1);
-    assert_eq!(updates(&acp, "agent_message_chunk").len(), 1);
-    assert_eq!(updates(&acp, "usage_update")[0]["size"], 200_000);
-    assert_eq!(prompt_reply(&acp)["result"]["stopReason"], "end_turn");
+    let events = replay("claude-sdk-turn-completed");
+    let thoughts = events
+        .iter()
+        .filter(|e| matches!(e, BridgeEvent::Thought { .. }))
+        .count();
+    let texts = events
+        .iter()
+        .filter(|e| matches!(e, BridgeEvent::Text { .. }))
+        .count();
+    let size = events.iter().find_map(|e| match e {
+        BridgeEvent::Usage { size: Some(s), .. } => Some(*s),
+        _ => None,
+    });
+    assert_eq!(thoughts, 1);
+    assert_eq!(texts, 1);
+    assert_eq!(size, Some(200_000));
+    assert_eq!(prompt_reply(&events), &TurnOutcome::Completed);
 }
 
 #[test]
 fn an_edit_renders_its_diff_and_completes() {
-    let acp = replay("claude-sdk-file-edit");
-    let calls = updates(&acp, "tool_call");
-    assert_eq!(
-        calls.iter().map(|call| &call["kind"]).collect::<Vec<_>>(),
-        ["read", "edit"]
-    );
-    let diff = &calls[1]["content"][0];
-    assert_eq!(diff["type"], "diff");
-    assert!(diff["path"].as_str().unwrap().ends_with("example.ts"));
-    assert_eq!(diff["newText"], "export const example = 2;");
-    let done = updates(&acp, "tool_call_update");
-    assert!(done.iter().all(|update| update["status"] == "completed"));
+    let events = replay("claude-sdk-file-edit");
+    let starts: Vec<ToolSpec> = events
+        .iter()
+        .filter_map(|e| match e {
+            BridgeEvent::ToolStart { name, input, .. } => Some(ToolSpec::from_call(name, input)),
+            _ => None,
+        })
+        .collect();
+    let categories: Vec<_> = starts.iter().map(|s| s.category).collect();
+    assert_eq!(categories, [ToolCategory::Read, ToolCategory::Edit]);
+    let diff = &starts[1].diffs[0];
+    assert!(diff.path.ends_with("example.ts"));
+    assert_eq!(diff.new_text, "export const example = 2;");
+    let finishes: Vec<bool> = events
+        .iter()
+        .filter_map(|e| match e {
+            BridgeEvent::ToolFinish { failed, .. } => Some(*failed),
+            _ => None,
+        })
+        .collect();
+    assert!(!finishes.is_empty() && finishes.iter().all(|f| !*f));
 }
 
 #[test]
 fn an_approved_tool_runs_after_the_permission_round_trip() {
-    let acp = replay("claude-sdk-tool-approval");
+    let events = replay("claude-sdk-tool-approval");
     assert!(
-        acp.iter()
-            .any(|frame| frame["method"] == "session/request_permission")
+        events
+            .iter()
+            .any(|e| matches!(e, BridgeEvent::PermissionAsk(_)))
     );
-    assert_eq!(updates(&acp, "tool_call")[0]["title"], "git status --short");
-    assert_eq!(updates(&acp, "tool_call_update")[0]["status"], "completed");
-    assert_eq!(prompt_reply(&acp)["result"]["stopReason"], "end_turn");
+    let label = events
+        .iter()
+        .find_map(|e| match e {
+            BridgeEvent::ToolStart { name, input, .. } => {
+                Some(ToolSpec::from_call(name, input).label)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(label, "git status --short");
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, BridgeEvent::ToolFinish { failed: false, .. }))
+    );
+    assert_eq!(prompt_reply(&events), &TurnOutcome::Completed);
 }
 
 #[test]
 fn todos_become_the_plan_without_a_tool_row() {
-    let acp = replay("claude-sdk-plan");
-    assert_eq!(
-        updates(&acp, "plan")[0]["entries"][1]["content"],
-        "Updating the synthetic example"
+    let events = replay("claude-sdk-plan");
+    let plan: Vec<&NormalizedPlanEntry> = events
+        .iter()
+        .find_map(|e| match e {
+            BridgeEvent::Plan(entries) => Some(entries.iter().collect()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(plan[1].label.as_str(), "Updating the synthetic example");
+    assert_eq!(plan[1].state, NormalizedPlanState::InProgress);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, BridgeEvent::ToolStart { .. }))
     );
-    assert!(updates(&acp, "tool_call").is_empty());
 }
 
 #[test]
 fn stopped_failed_and_signed_out_turns_end_as_the_other_harnesses_do() {
     let stopped = replay("claude-sdk-turn-stopped");
-    assert_eq!(prompt_reply(&stopped)["result"]["stopReason"], "cancelled");
+    assert_eq!(prompt_reply(&stopped), &TurnOutcome::Cancelled);
     let failed = replay("claude-sdk-turn-error");
     assert!(
-        prompt_reply(&failed)["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("Overloaded")
+        matches!(prompt_reply(&failed), TurnOutcome::Failed { detail } if detail.contains("Overloaded")),
+        "{failed:?}"
     );
     let signed_out = replay("claude-sdk-sign-in");
-    assert_eq!(prompt_reply(&signed_out)["error"]["code"], -32_000);
+    assert!(
+        matches!(prompt_reply(&signed_out), TurnOutcome::AuthRequired { .. }),
+        "{signed_out:?}"
+    );
 }
 
 #[test]
 fn a_message_sent_during_a_tool_runs_in_the_same_turn() {
-    let Replay { acp, steers, .. } = replay_with("claude-sdk-follow-up-tool", &[text("Inspect")]);
+    let Replay { events, steers, .. } =
+        replay_with("claude-sdk-follow-up-tool", &[text("Inspect")]);
     assert!(
         matches!(&steers[..], [(_, true), ..]),
         "queued and accepted"
     );
     assert!(
-        said(&acp).contains("Only the first page"),
+        said(&events).contains("Only the first page"),
         "Claude answers it"
     );
-    assert_eq!(updates(&acp, "tool_call_update")[0]["status"], "completed");
-    assert_eq!(prompt_reply(&acp)["result"]["stopReason"], "end_turn");
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, BridgeEvent::ToolFinish { failed: false, .. }))
+    );
+    assert_eq!(prompt_reply(&events), &TurnOutcome::Completed);
 }
 
 #[test]
 fn a_message_sent_during_a_reply_runs_after_it_before_the_turn_ends() {
-    let Replay { acp, steers, .. } = replay_with("claude-sdk-follow-up-reply", &[text("Inspect")]);
+    let Replay { events, steers, .. } =
+        replay_with("claude-sdk-follow-up-reply", &[text("Inspect")]);
     assert!(matches!(&steers[..], [(_, true), ..]));
-    let said = said(&acp);
+    let said = said(&events);
     let reply = said.find("still being read.").expect("the reply streams");
     let answer = said
         .find("Only the first page")
         .expect("then the message runs");
     assert!(reply < answer);
-    let ends = acp.iter().filter(|frame| frame["id"] == 3).count();
+    let ends = events
+        .iter()
+        .filter(|e| matches!(e, BridgeEvent::TurnEnd { client_request_id, .. } if client_request_id == "3"))
+        .count();
     assert_eq!(ends, 1, "one turn, ended once");
-    assert_eq!(prompt_reply(&acp)["result"]["stopReason"], "end_turn");
+    assert_eq!(prompt_reply(&events), &TurnOutcome::Completed);
 }
 
 #[test]
 fn stop_withdraws_a_waiting_message_and_cancels_the_turn() {
-    let Replay { acp, steers, .. } = replay_with("claude-sdk-follow-up-stop", &[text("Inspect")]);
+    let Replay { events, steers, .. } =
+        replay_with("claude-sdk-follow-up-stop", &[text("Inspect")]);
     let uuid = &steers[0].0;
     assert_eq!(steers, [(uuid.clone(), true), (uuid.clone(), false)]);
-    assert!(!said(&acp).contains("Only the first page"), "it never ran");
-    assert_eq!(prompt_reply(&acp)["result"]["stopReason"], "cancelled");
+    assert!(
+        !said(&events).contains("Only the first page"),
+        "it never ran"
+    );
+    assert_eq!(prompt_reply(&events), &TurnOutcome::Cancelled);
 }
 
 #[test]
 fn compact_after_an_answer_ends_its_own_turn_and_keeps_the_summary_private() {
-    let Replay { acp, notices, .. } =
-        replay_with("claude-sdk-compact", &[text("Inspect"), text("/compact")]);
-    assert_eq!(settled(&acp, 3)["result"]["stopReason"], "end_turn");
-    assert_eq!(settled(&acp, 4)["result"]["stopReason"], "end_turn");
+    let Replay {
+        events, notices, ..
+    } = replay_with("claude-sdk-compact", &[text("Inspect"), text("/compact")]);
+    assert_eq!(prompt_outcome(&events, 3), &TurnOutcome::Completed);
+    assert_eq!(prompt_outcome(&events, 4), &TurnOutcome::Completed);
     assert_eq!(notices, ["Claude Code compacted the conversation."]);
-    let shown = serde_json::to_string(&acp).unwrap() + &notices.concat();
+    let shown = said(&events) + &notices.concat();
     assert!(!shown.contains("the synthetic example was reviewed"));
 }
 
 #[test]
 fn compact_in_a_new_chat_says_there_is_nothing_to_compact() {
-    let acp = replay_with("claude-sdk-compact-empty", &[text("/compact")]).acp;
-    assert_eq!(said(&acp), "Error: No messages to compact");
-    assert_eq!(prompt_reply(&acp)["result"]["stopReason"], "end_turn");
+    let events = replay_with("claude-sdk-compact-empty", &[text("/compact")]).events;
+    assert_eq!(said(&events), "Error: No messages to compact");
+    assert_eq!(prompt_reply(&events), &TurnOutcome::Completed);
 }
 
 #[test]
 fn each_prompt_is_echoed_as_claude_code_received_it() {
+    let profile = Profile::new();
+    let (config, cwd) = (profile.config(), profile.cwd());
+    std::fs::write(cwd.join(".env"), "SECRET=1\n").unwrap();
+    std::fs::write(cwd.join("large.log"), "big log\n").unwrap();
+    let workspace = sage_workspace::Workspace::open("project", "r1", &cwd).unwrap();
+    let root = [MentionRoot {
+        workspace,
+        name: "project".into(),
+    }];
     let link = |name: &str| {
-        let uri = url::Url::from_file_path(std::env::temp_dir().join(name)).unwrap();
-        json!([{"type": "text", "text": "Read this"},
-            {"type": "resource_link", "uri": uri.as_str(), "name": name}])
+        let mut p = Prompt::new("prompt", "Read this").unwrap();
+        p.mentions = resolve(&[name.to_owned()], &root, false, 100_000);
+        p
     };
-    let acp = replay_with("claude-sdk-prompt-echo", &[link(".env"), link("large.log")]).acp;
-    let said = said(&acp);
+    let launch = SessionLaunch {
+        session_id: SESSION.into(),
+        resume: false,
+        model: None,
+        rewind_at: None,
+    };
+    let launched = Launched {
+        launch: &launch,
+        config: &config,
+        cwd: &cwd,
+        fork: false,
+    };
+    let events = replay_in(
+        "claude-sdk-prompt-echo",
+        &[link(".env"), link("large.log")],
+        &launched,
+    )
+    .events;
+    let said = said(&events);
     let (first, second) = said.split_at(said.rfind("Synthetic replay received").unwrap());
     assert!(first.contains("(Not attached: Sage does not send credential files.)"));
-    let large = std::env::temp_dir().join("large.log");
-    assert!(second.contains(&format!("@{}", large.display())));
-    assert_eq!(settled(&acp, 4)["result"]["stopReason"], "end_turn");
+    let large = cwd.join("large.log");
+    assert!(
+        second.contains(&format!("@{}", large.display())),
+        "{second}"
+    );
+    assert_eq!(prompt_outcome(&events, 4), &TurnOutcome::Completed);
 }
 
 #[test]
 fn a_fork_chat_carries_the_first_chats_turn_from_its_saved_transcript() {
     let profile = Profile::new();
     let (config, cwd) = (profile.config(), profile.cwd());
-    let chat = |launch: &SessionLaunch, prompt: &str, fork: bool| {
+    let chat = |launch: &SessionLaunch, prompt_text: &str, fork: bool| {
         let launched = Launched {
             launch,
             config: &config,
             cwd: &cwd,
             fork,
         };
-        replay_in("claude-sdk-fork", &[text(prompt)], &launched)
+        replay_in("claude-sdk-fork", &[text(prompt_text)], &launched)
     };
     let source = SessionLaunch {
         session_id: SESSION.into(),
@@ -325,7 +443,7 @@ fn a_fork_chat_carries_the_first_chats_turn_from_its_saved_transcript() {
         rewind_at: None,
     };
     let first = chat(&source, "Remember the synthetic example", true);
-    assert!(said(&first.acp).contains(&format!("Claude Code session {SESSION}, new.")));
+    assert!(said(&first.events).contains(&format!("Claude Code session {SESSION}, new.")));
     let fork = SessionLaunch {
         session_id: first.forked.expect("the chat forks"),
         resume: true,
@@ -340,7 +458,7 @@ fn a_fork_chat_carries_the_first_chats_turn_from_its_saved_transcript() {
     );
     assert!(flags.iter().any(|flag| flag == "--fork-session"));
 
-    let forked = said(&chat(&fork, "What did I ask first?", false).acp);
+    let forked = said(&chat(&fork, "What did I ask first?", false).events);
     assert!(
         forked.contains(&format!("forked from {SESSION} through message")),
         "{forked}"
@@ -355,7 +473,7 @@ fn a_fork_chat_carries_the_first_chats_turn_from_its_saved_transcript() {
         fork.session_args(Some(&config)).unwrap(),
         ["--resume", copy.as_str()]
     );
-    let resumed = said(&chat(&fork, "And now?", false).acp);
+    let resumed = said(&chat(&fork, "And now?", false).events);
     assert!(resumed.contains(&format!(
         "Claude Code session {copy}, resumed with 4 entries."
     )));

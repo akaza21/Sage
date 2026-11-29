@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use super::{Inbound, SdkBridge};
+use super::{BridgeEvent, Inbound, SdkBridge};
 use crate::acp::goal::NativeRpcReply;
 use sage_acp_protocol::usage::UsageSnapshot;
 
@@ -45,25 +45,11 @@ impl SdkBridge {
     /// States what the context holds; zero says the count is unknown, as no
     /// model call ever sends an empty context.
     pub(super) fn report_context(&self, used: u64, inbound: &mut Inbound) {
-        let mut update = json!({"sessionUpdate": "usage_update", "used": used});
-        if let Some(size) = self.context_size {
-            update["size"] = size.into();
-        }
-        inbound.acp.push(self.update(update));
+        inbound.events.push(BridgeEvent::Usage {
+            used,
+            size: self.context_size,
+        });
     }
-}
-
-/// A turn's spend as an ACP prompt result's `usage`; `None` when its counts
-/// do not add up.
-pub(super) fn turn_usage(usage: &Value) -> Option<Value> {
-    let total = with_reply(usage, prompt_tokens(usage)?)?;
-    Some(json!({
-        "inputTokens": count(usage, "input_tokens"),
-        "outputTokens": count(usage, "output_tokens"),
-        "cachedReadTokens": count(usage, "cache_read_input_tokens"),
-        "cachedWriteTokens": count(usage, "cache_creation_input_tokens"),
-        "totalTokens": total,
-    }))
 }
 
 fn count(usage: &Value, key: &str) -> u64 {
@@ -82,6 +68,11 @@ fn prompt_tokens(usage: &Value) -> Option<u64> {
 
 fn with_reply(usage: &Value, prompt: u64) -> Option<u64> {
     prompt.checked_add(count(usage, "output_tokens"))
+}
+
+pub(super) fn result_tokens(usage: &Value) -> Option<u64> {
+    let prompt = prompt_tokens(usage)?;
+    with_reply(usage, prompt)
 }
 
 pub(super) fn context_window(sdk: &Value) -> Option<u64> {
