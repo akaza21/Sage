@@ -2,6 +2,7 @@ use super::*;
 use sage_acp_protocol::intent::session_event::PendingSessionEvents;
 
 mod harness_turn;
+mod rebind;
 pub(crate) use harness_turn::{JOINED_TURN_REFUSED, REVIEW_ACCESS_REFUSED, refused_turn_notice};
 
 pub(crate) struct CompletedPumpParts<A, J, R> {
@@ -64,10 +65,15 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         // after the turn cannot have its oversized answer dropped.
         self.idle_decoder
             .set_oversize_skip(self.adapter.skips_oversize_frames());
-        let frame = self
-            .idle_decoder
-            .push_chunk(chunk)
-            .map_err(|_| AdapterPumpError::Frame)?;
+        let frame = self.idle_decoder.push_chunk(chunk).map_err(|error| {
+            let method = self
+                .idle_decoder
+                .take_rejected_method()
+                .or_else(|| crate::acp::transport::extract_wire_tag(chunk));
+            AdapterPumpError::Frame(crate::acp::transport::FrameFailure::from_transport(
+                error, method,
+            ))
+        })?;
         self.read_idle_frames(frame, chunk.len(), now_millis, transport)
             .await
     }
@@ -85,24 +91,44 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         let mut session_events = PendingSessionEvents::default();
         loop {
             if let Some(id) = self.idle_decoder.take_oversize_id() {
-                self.adapter
-                    .accept_oversized_response(id)
-                    .map_err(|_| AdapterPumpError::Frame)?;
+                self.adapter.accept_oversized_response(id).map_err(|_| {
+                    AdapterPumpError::Frame(crate::acp::transport::FrameFailure::kind_only(
+                        crate::acp::transport::FrameFailureKind::OversizedAnswer,
+                    ))
+                })?;
                 if !self.adapter.child_read_pending() {
                     self.idle_decoder.disable_recoverable_oversize();
                 }
             }
             if let Some(current) = frame {
-                let batch = if self.adapter.validate_ingress(&current).is_err() {
-                    self.adapter.discard_invalid_response(&current)
-                } else {
-                    self.adapter.ingest(&current, &self.resources)
+                let batch = match self.adapter.validate_ingress(&current) {
+                    Ok(()) => self.adapter.ingest(&current, &self.resources),
+                    Err(structural_error) => match self.adapter.recover_structural_frame(
+                        &current,
+                        structural_error,
+                        &self.resources,
+                    ) {
+                        Ok(batch) => Ok(batch),
+                        Err(_) => {
+                            return Err(AdapterPumpError::Frame(
+                                crate::acp::transport::FrameFailure::from_structure(
+                                    structural_error,
+                                    &current,
+                                    self.adapter.frame_rejection_note(),
+                                ),
+                            ));
+                        }
+                    },
                 };
                 match batch {
                     Ok(batch) => {
                         let (events, egress) = batch.into_parts();
                         if egress.iter().any(|value| !value.token().idle_writable()) {
-                            return Err(AdapterPumpError::Frame);
+                            return Err(AdapterPumpError::Frame(
+                                crate::acp::transport::FrameFailure::kind_only(
+                                    crate::acp::transport::FrameFailureKind::IdleEgress,
+                                ),
+                            ));
                         }
                         for event in events {
                             match event {
@@ -188,7 +214,14 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                                 AdapterEvent::IgnoredLate
                                 | AdapterEvent::IgnoredDuplicate
                                 | AdapterEvent::Absorbed => {}
-                                _ => return Err(AdapterPumpError::Frame),
+                                _ => {
+                                    return Err(AdapterPumpError::Frame(
+                                        crate::acp::transport::FrameFailure::from_adapter(
+                                            &current,
+                                            self.adapter.frame_rejection_note(),
+                                        ),
+                                    ));
+                                }
                             }
                         }
                         super::write_idle_egress(&mut self.adapter, egress, transport)?;
@@ -196,16 +229,26 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                     Err(error) if let Some(refusal) = NonfatalRefusal::from_adapter(&error) => {
                         nonfatal_refusal = Some(refusal.into());
                     }
+                    Err(AdapterRuntimeError::Frame) => {
+                        return Err(AdapterPumpError::Frame(
+                            crate::acp::transport::FrameFailure::from_adapter(
+                                &current,
+                                self.adapter.frame_rejection_note(),
+                            ),
+                        ));
+                    }
                     Err(error) => return Err(AdapterPumpError::Adapter(error)),
                 }
             }
             if self.turn_started || !self.idle_decoder.has_pending_input() {
                 break;
             }
-            frame = self
-                .idle_decoder
-                .drain_pending()
-                .map_err(|_| AdapterPumpError::Frame)?;
+            frame = self.idle_decoder.drain_pending().map_err(|error| {
+                let method = self.idle_decoder.take_rejected_method();
+                AdapterPumpError::Frame(crate::acp::transport::FrameFailure::from_transport(
+                    error, method,
+                ))
+            })?;
         }
         self.commit_session_events(session_events, chunk_bytes, now_millis)
             .await?;
@@ -277,70 +320,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
     }
     pub(crate) fn terminal_cursor(&self) -> &AdapterTurnCursor {
         &self.terminal_cursor
-    }
-
-    pub(crate) fn write_close_session(&mut self, transport: &mut impl super::EgressTransport) {
-        let Ok(egress) = self.adapter.command(AdapterCommand::CloseSession) else {
-            return;
-        };
-        let resolution = EgressResolution::from(transport.write(egress.frame()));
-        let _ = self.adapter.resolve_egress(egress.into_token(), resolution);
-    }
-
-    pub(crate) fn bind_turn(
-        self,
-        active_turn: ActiveTurnIntent,
-    ) -> PumpHandoff<AdapterPump<A, J, R>, Self> {
-        if self.turn_started
-            || !self.idle_decoder.is_frame_aligned()
-            || self.adapter.config_pending()
-        {
-            return Err(Box::new((self, AdapterPumpError::Intent)));
-        }
-        self.rebind(active_turn)
-    }
-
-    pub(super) fn rebind(
-        self,
-        active_turn: ActiveTurnIntent,
-    ) -> PumpHandoff<AdapterPump<A, J, R>, Self> {
-        let intent = self.session_intent.clone().bind_turn(active_turn);
-        let admission = match AdapterPump::<A, J, R>::admit(&intent) {
-            Ok(admission) => admission,
-            Err(error) => return Err(Box::new((self, error))),
-        };
-        let journal = match self.journal.try_rebind(intent.clone()) {
-            Ok(journal) => journal,
-            Err((journal, error)) => {
-                return Err(Box::new((
-                    Self {
-                        journal,
-                        adapter: self.adapter,
-                        resources: self.resources,
-                        publisher: self.publisher,
-                        session_intent: self.session_intent,
-                        terminal_cursor: self.terminal_cursor,
-                        next_synthetic_item: self.next_synthetic_item,
-                        idle_decoder: self.idle_decoder,
-                        turn_started: self.turn_started,
-                    },
-                    AdapterPumpError::Journal(error),
-                )));
-            }
-        };
-        let next_synthetic_item = self.next_synthetic_item;
-        let mut pump = AdapterPump::from_admission(
-            self.adapter,
-            journal,
-            self.resources,
-            self.publisher,
-            intent,
-            admission,
-        );
-        pump.next_synthetic_item = next_synthetic_item;
-        pump.decoder_frame_aligned = self.idle_decoder.is_frame_aligned();
-        pump.decoder = self.idle_decoder;
-        Ok(pump)
     }
 }
 

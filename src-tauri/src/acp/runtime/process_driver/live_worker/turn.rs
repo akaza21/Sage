@@ -344,10 +344,14 @@ where
         {
             let owner = owner.clone();
             let cursor = cursor.clone();
-            super::recovery::accept_terminal_once(*active, owner, cursor, context, envelope)
+            super::boxed(|| {
+                super::turn_handoff::accept_terminal_once(*active, owner, cursor, context, envelope)
+            })
+            .await
         }
         WorkerCommand::AcceptLatestCompleted => {
-            super::turn_park::accept_latest_completed(*active, context, envelope)
+            super::boxed(|| super::turn_park::accept_latest_completed(*active, context, envelope))
+                .await
         }
         WorkerCommand::WaitZero { .. } => {
             super::turn_park::wait_zero_active(*active, context, envelope).await

@@ -56,6 +56,17 @@ function knownBound() {
   return capacity ?? MAX_HELD_READ_STATES;
 }
 
+function touchBounded<V>(
+  map: Map<string, V>,
+  key: string,
+  value: V,
+  max: number,
+) {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > max) map.delete(map.keys().next().value!);
+}
+
 // The store decides evictions; this trim only guards memory against an answer
 // that breaks that contract.
 function record(chatId: string, state: ReadState) {
@@ -68,19 +79,19 @@ function record(chatId: string, state: ReadState) {
     return;
   }
   absent.delete(chatId);
-  known.delete(chatId);
-  known.set(chatId, state);
-  if (known.size > knownBound()) known.delete(known.keys().next().value!);
+  touchBounded(known, chatId, state, knownBound());
 }
 
 function newer(chatId: string, sequence: number | undefined): boolean {
   if (sequence === undefined) return true;
   const seen = sequences.get(chatId);
   if (seen !== undefined && seen >= sequence) return false;
-  sequences.delete(chatId);
-  sequences.set(chatId, sequence);
-  if (sequences.size > knownBound() + MAX_HELD_READ_STATES)
-    sequences.delete(sequences.keys().next().value!);
+  touchBounded(
+    sequences,
+    chatId,
+    sequence,
+    knownBound() + MAX_HELD_READ_STATES,
+  );
   return true;
 }
 

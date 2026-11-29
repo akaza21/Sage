@@ -1,4 +1,5 @@
 mod command_catalog;
+mod diagnostic;
 mod egress;
 mod framer;
 mod ingress;
@@ -7,6 +8,7 @@ mod request_digest;
 mod writer;
 
 pub(crate) use command_catalog::CommandWirePath;
+pub(crate) use diagnostic::{BoundedMethodTag, FrameFailure, FrameFailureKind, extract_wire_tag};
 #[cfg(test)]
 pub(crate) use egress::BoundedQueue;
 #[cfg(all(test, feature = "acp-fixture"))]

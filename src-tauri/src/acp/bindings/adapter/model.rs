@@ -330,11 +330,29 @@ pub(crate) trait HarnessAdapter {
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
         Err(AdapterRuntimeError::UnsupportedCommand)
     }
+    fn frame_rejection_note(&self) -> Option<&'static str> {
+        None
+    }
     fn discard_invalid_response(
         &mut self,
         _frame: &Frame,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         Err(AdapterRuntimeError::Frame)
+    }
+    /// Handles a frame whose structural validation failed with `error`.
+    /// Only structural density overflows (`is_density_overflow()`) may be answered as permitted
+    /// oversized replies or downgraded as non-critical idless notifications; syntax, duplicate-key,
+    /// root-type, batch, method, and numeric-token errors always fail closed.
+    fn recover_structural_frame(
+        &mut self,
+        frame: &Frame,
+        error: crate::acp::transport::StructuralError,
+        _resources: &dyn ResourceMapper,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        if !error.is_density_overflow() {
+            return Err(AdapterRuntimeError::Frame);
+        }
+        self.discard_invalid_response(frame)
     }
     fn ingest(
         &mut self,

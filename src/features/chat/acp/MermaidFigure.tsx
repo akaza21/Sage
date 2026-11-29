@@ -5,7 +5,8 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { ChevronRight, Copy, Workflow } from "../../../ui/leanIcons";
+import { ChevronRight, Copy } from "../../../ui/leanIcons";
+import { Workflow } from "../../../ui/leanIconNodesLazy";
 import { pinnedAgentChatOwner } from "../../../app/agentChatOwner";
 import { openAgentPaneView } from "../../../workbench/agentPaneViewOpen";
 import {

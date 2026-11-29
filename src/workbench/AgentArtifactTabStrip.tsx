@@ -3,15 +3,18 @@ import {
   Eye,
   GitCompareArrows,
   Globe2,
-  Pin,
   TerminalSquare,
-  Workflow,
   X,
 } from "../ui/leanIcons";
+import { Pin, Workflow } from "../ui/leanIconNodesLazy";
 
+import {
+  useSubagentPaneStore,
+  type SubagentPaneTab,
+  type SubagentPaneTarget,
+} from "../app/subagentPaneStore";
 import { useRef, type ReactNode } from "react";
 import { useResourceTabStrip } from "./useResourceTabStrip";
-import { useSubagentPaneStore } from "../app/subagentPaneStore";
 
 import {
   agentArtifactPendingTargets,
@@ -48,9 +51,11 @@ type AgentArtifactTabStripProps = {
   focusedPage: AcpChatPage | null;
   previewSelected: boolean;
   previewOpen: boolean;
-  subagentOpen: boolean;
+  subagentTabs: readonly SubagentPaneTab[];
+  selectedSubagentKey: string | null;
   subagentSelected: boolean;
-  onSelectSubagent: () => void;
+  onSelectSubagentTab: (target: SubagentPaneTarget) => void;
+  onCloseSubagentTab: (target: SubagentPaneTarget) => void;
   record: AgentArtifactFollowRecord | null;
   availableTargets: readonly AgentArtifactTarget[];
   activateTab: (tabId: string) => Promise<void> | void;
@@ -67,9 +72,11 @@ export function AgentArtifactTabStrip({
   focusedPage,
   previewSelected,
   previewOpen,
-  subagentOpen,
+  subagentTabs,
+  selectedSubagentKey,
   subagentSelected,
-  onSelectSubagent,
+  onSelectSubagentTab,
+  onCloseSubagentTab,
   record,
   availableTargets,
   activateTab,
@@ -98,6 +105,23 @@ export function AgentArtifactTabStrip({
     : latestPendingTarget
       ? "A newer resource arrived. Select to follow it."
       : "Pinned to this resource. Select to follow the newest resource.";
+  const clearPane = () => {
+    useAgentChangesState.getState().select(false);
+    useSubagentPaneStore.getState().select(false);
+    selectAgentPaneView(null);
+  };
+  const pendingMark = (pending: boolean, id: string) =>
+    pending ? (
+      <span
+        id={id}
+        className="agent-artifact-tab__new"
+        title="New resource arrived while pinned"
+      >
+        <span className="sr-only">New resource</span>
+      </span>
+    ) : null;
+  const tabClass = (selected: boolean, pending = false) =>
+    `tab ${selected ? "tab--active" : ""}${pending ? " tab--pending" : ""}`;
   return (
     <>
       <nav className="tab-strip" aria-label="Agent artifact tabs">
@@ -132,9 +156,7 @@ export function AgentArtifactTabStrip({
             );
             return (
               <div
-                className={`tab ${selected ? "tab--active" : ""}${
-                  pending ? " tab--pending" : ""
-                }`}
+                className={tabClass(selected, pending)}
                 key={tab.id}
                 role="presentation"
                 data-resource-kind={tab.kind}
@@ -152,9 +174,7 @@ export function AgentArtifactTabStrip({
                   data-resource-relative-path={tab.resource?.relativePath}
                   title={accessibleName}
                   onClick={() => {
-                    useAgentChangesState.getState().select(false);
-                    useSubagentPaneStore.getState().select(false);
-                    selectAgentPaneView(null);
+                    clearPane();
                     if (focusedOwner) {
                       useAgentArtifactFollowStore.getState().pin(focusedOwner, {
                         kind: "tab",
@@ -206,15 +226,7 @@ export function AgentArtifactTabStrip({
                       {stats.deletionsLabel}
                     </span>
                   ) : null}
-                  {pending ? (
-                    <span
-                      id={descriptionIdForTab(index)}
-                      className="agent-artifact-tab__new"
-                      title="New resource arrived while pinned"
-                    >
-                      <span className="sr-only">New resource</span>
-                    </span>
-                  ) : null}
+                  {pendingMark(pending, descriptionIdForTab(index))}
                 </button>
                 <button
                   className="tab__close"
@@ -229,9 +241,7 @@ export function AgentArtifactTabStrip({
           })}
           {focusedOwner !== null && previewOpen ? (
             <div
-              className={`tab ${previewSelected ? "tab--active" : ""}${
-                previewPending ? " tab--pending" : ""
-              }`}
+              className={tabClass(previewSelected, previewPending)}
               role="presentation"
               data-resource-kind="preview"
             >
@@ -246,9 +256,7 @@ export function AgentArtifactTabStrip({
                   previewPending ? "preview-new-resource" : undefined
                 }
                 onClick={() => {
-                  useAgentChangesState.getState().select(false);
-                  useSubagentPaneStore.getState().select(false);
-                  selectAgentPaneView(null);
+                  clearPane();
                   useAgentArtifactFollowStore
                     .getState()
                     .pin(focusedOwner, { kind: "preview" });
@@ -258,53 +266,50 @@ export function AgentArtifactTabStrip({
                 <span className="tab__path" aria-hidden="true">
                   <span className="tab__basename">Preview</span>
                 </span>
-                {previewPending ? (
-                  <span
-                    id="preview-new-resource"
-                    className="agent-artifact-tab__new"
-                    title="New resource arrived while pinned"
-                  >
-                    <span className="sr-only">New resource</span>
+                {pendingMark(previewPending, "preview-new-resource")}
+              </button>
+            </div>
+          ) : null}
+          {subagentTabs.map((tab) => {
+            const active = subagentSelected && selectedSubagentKey === tab.key;
+            return (
+              <div
+                key={tab.key}
+                className={tabClass(active)}
+                role="presentation"
+                data-resource-kind="subagent"
+              >
+                <button
+                  className="tab__activate"
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-label={tab.label}
+                  title={tab.label}
+                  onClick={() => onSelectSubagentTab(tab)}
+                >
+                  <span className="tab__person" aria-hidden="true" />
+                  <span className="tab__path">
+                    <span className="tab__basename">{tab.label}</span>
                   </span>
-                ) : null}
-              </button>
-            </div>
-          ) : null}
-          {subagentOpen ? (
-            <div
-              className={`tab ${subagentSelected ? "tab--active" : ""}`}
-              role="presentation"
-              data-resource-kind="subagent"
-            >
-              <button
-                className="tab__activate"
-                type="button"
-                role="tab"
-                aria-selected={subagentSelected}
-                aria-label="Subagents"
-                onClick={onSelectSubagent}
-              >
-                <span className="tab__person" aria-hidden="true" />
-                <span className="tab__path" aria-hidden="true">
-                  <span className="tab__basename">Subagents</span>
-                </span>
-              </button>
-              <button
-                className="tab__close"
-                type="button"
-                aria-label="Close Subagents"
-                onClick={() => useSubagentPaneStore.getState().select(false)}
-              >
-                <X size={14} aria-hidden="true" />
-              </button>
-            </div>
-          ) : null}
+                </button>
+                <button
+                  className="tab__close"
+                  type="button"
+                  aria-label={`Close ${tab.label}`}
+                  onClick={() => onCloseSubagentTab(tab)}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+            );
+          })}
           {views.map((view) => {
             const Icon = VIEW_ICON[view.kind];
             const selected = view.id === selectedViewId;
             return (
               <div
-                className={`tab ${selected ? "tab--active" : ""}`}
+                className={tabClass(selected)}
                 key={view.id}
                 role="presentation"
                 data-resource-kind={view.kind}

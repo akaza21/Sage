@@ -64,7 +64,7 @@ describe("HarnessDiscoveryNotice", () => {
     );
   });
 
-  it("shows the adapter fallback, the untested build and the update as separate notices", () => {
+  it("shows an untested build and update as separate notices", () => {
     useWorkbenchStore.setState({
       harnesses: [
         {
@@ -75,12 +75,10 @@ describe("HarnessDiscoveryNotice", () => {
           source: "builtIn",
           accountModelDiscovery: false,
           transport: "acp",
-          bindingId: "claude-agent-acp",
-          version: "2.1.250",
-          boundVersion: "0.76.0",
+          bindingId: "claude-code-sdk",
+          version: "2.1.320",
+          boundVersion: "2.1.320",
           characterisation: "uncharacterised",
-          runsVersion: "2.1.257",
-          directFromVersion: "2.1.300",
           update: {
             latestVersion: "2.1.330",
             command: "npm install -g @anthropic-ai/claude-code@latest",
@@ -96,10 +94,7 @@ describe("HarnessDiscoveryNotice", () => {
     const notices = [...container.querySelectorAll(".notice")];
     expect(notices.map((notice) => notice.textContent)).toEqual([
       expect.stringContaining(
-        "Sage runs Claude Code 2.1.257 bundled with its adapter. Update Claude Code to 2.1.300 or newer and Sage runs it directly.",
-      ),
-      expect.stringContaining(
-        "Claude Code 0.76.0 hasn't been tested with Sage yet, so some features are off.",
+        "Claude Code 2.1.320 hasn't been tested with Sage yet, so some features are off.",
       ),
       expect.stringContaining("Claude Code 2.1.330 is available."),
     ]);
@@ -116,7 +111,7 @@ describe("HarnessDiscoveryNotice", () => {
           source: "builtIn",
           accountModelDiscovery: false,
           transport: "acp",
-          bindingId: "claude-agent-acp",
+          bindingId: "claude-code-sdk",
           boundVersion: "0.99.0",
           characterisation: "uncharacterised",
         },
@@ -145,8 +140,8 @@ describe("HarnessDiscoveryNotice", () => {
           source: "builtIn",
           accountModelDiscovery: false,
           transport: "acp",
-          bindingId: "claude-agent-acp",
-          boundVersion: "0.76.0",
+          bindingId: "claude-code-sdk",
+          boundVersion: "2.1.320",
           characterisation: "characterised",
         },
       ],
@@ -224,7 +219,7 @@ describe("HarnessDiscoveryNotice", () => {
           source: "builtIn",
           accountModelDiscovery: false,
           transport: "acp",
-          bindingId: "claude-agent-acp",
+          bindingId: "claude-code-sdk",
           unavailableReason: "someFutureReason" as never,
         },
       ],

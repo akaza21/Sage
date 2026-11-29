@@ -50,6 +50,7 @@ impl CodexRuntime {
             rate_limits: Default::default(),
             title: None,
             title_settings: None,
+            refusal_detail: None,
             selected_model_id: None,
             reported_model_id: None,
             selected_model: None,
@@ -63,6 +64,7 @@ impl CodexRuntime {
             next_model_cursor: None,
             model_pages_seen: 0,
             session_config: None,
+            last_rejection_note: None,
         }
     }
 
@@ -109,6 +111,7 @@ impl CodexRuntime {
             rate_limits: Default::default(),
             title: None,
             title_settings: None,
+            refusal_detail: None,
             selected_model_id: None,
             reported_model_id: None,
             selected_model: None,
@@ -122,6 +125,7 @@ impl CodexRuntime {
             next_model_cursor: None,
             model_pages_seen: 0,
             session_config: None,
+            last_rejection_note: None,
         };
         runtime.launch_authority = RuntimeLaunchAuthority::admitted(binding, project_root)?;
         Ok(runtime)

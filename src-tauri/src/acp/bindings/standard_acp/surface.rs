@@ -1,8 +1,12 @@
+#[cfg(test)]
 use serde_json::Value;
 pub(crate) mod command_list;
 mod commands;
-pub(crate) use commands::{panel, update_commands, update_commands_with};
+#[cfg(test)]
+pub(crate) use commands::update_commands_with;
+pub(crate) use commands::{panel, update_commands};
 
+#[cfg(test)]
 use crate::acp::bindings::adapter::RefusalDetail;
 #[cfg(test)]
 use sage_acp_protocol::lifecycle::TurnState;
@@ -211,8 +215,10 @@ its raw method is retained and nothing is inferred from it";
 
 pub(crate) const HARNESS_RPC_ERROR_CODE: &str = "harness_rpc_error";
 
+#[cfg(test)]
 const AUTH_DETAIL_BYTES: usize = 512;
 
+#[cfg(test)]
 pub(crate) fn auth_refusal_detail(
     profile: &StandardAcpProfile,
     frame: &Value,
@@ -229,8 +235,10 @@ pub(crate) fn auth_refusal_detail(
 }
 
 /// The message a sign-in refusal carries when its detail rides in `data`.
+#[cfg(test)]
 pub(crate) const AUTH_REQUIRED_MESSAGE: &str = "Authentication required";
 
+#[cfg(test)]
 fn bounded_text(value: Option<&Value>) -> Option<String> {
     let text = value?.as_str()?.trim();
     // Long text is cut on a char boundary within the detail's byte cap

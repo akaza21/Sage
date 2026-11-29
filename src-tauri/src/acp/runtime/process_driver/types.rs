@@ -42,6 +42,7 @@ pub(crate) enum TeardownCause {
 pub(crate) enum TeardownDetail {
     Exit(TreeExit),
     Summary(&'static str),
+    Frame(crate::acp::transport::FrameFailure),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

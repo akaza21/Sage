@@ -158,10 +158,9 @@
   white-space: nowrap;
 }
 
-/* The pill yields to the title; the row spinner still marks approval. */
+/* Keep the approval pill legible while the adjacent title ellipsizes cleanly. */
 .rail-pill--approval {
-  min-width: 0;
-  flex-shrink: 1000;
+  flex: 0 0 auto;
   overflow: hidden;
   color: var(--rail-approval-text);
   background: var(--rail-approval-fill);

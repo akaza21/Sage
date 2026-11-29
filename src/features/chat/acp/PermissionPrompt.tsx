@@ -78,11 +78,12 @@ export function PermissionPrompt({
     const denied = approvalHold.denies.get(item.id);
     denied?.catch(() => setSent([item.id, false]));
     const card = sectionRef.current;
+    const first = option(0);
     logCardArrival(item, card);
     if (arrivalFocusAllowed(item.id, card, focused, canTakeFocus)) {
       // Developer mode is never one key away: focus rests on the card.
-      (developer ? card : option(0))?.focus();
-      setFocusState([item.id, document.activeElement === option(0)]);
+      (developer ? card : first)?.focus();
+      setFocusState([item.id, document.activeElement === first]);
     } else {
       parkFocus(card);
       setFocusState([item.id, false]);
@@ -94,34 +95,23 @@ export function PermissionPrompt({
   const { payload } = item;
   const browser = payload.source === "browser" || developer;
   const choices: Choice[] = [];
+  const push = (decision: PermissionDecision, label: string, scope?: string) =>
+    choices.push({ decision, label, scope });
   for (const kind of developer
     ? ["developer"]
     : browser
       ? ["allow_once", "origin"]
-      : new Set(payload.offeredOptionKinds))
+      : new Set(payload.offeredOptionKinds)) {
     if (kind === "developer")
-      choices.push({
-        decision: "allowDeveloperMode",
-        label: "Allow developer mode",
-      });
-    else if (kind === "allow_once")
-      choices.push({ decision: "allowOnce", label: "Allow once" });
+      push("allowDeveloperMode", "Allow developer mode");
+    else if (kind === "allow_once") push("allowOnce", "Allow once");
     else if (kind === "origin")
-      choices.push({
-        decision: "allowForOriginSession",
-        label: "Allow for this tab and origin",
-      });
+      push("allowForOriginSession", "Allow for this tab and origin");
     else if (kind === "allow_always" && !payload.alwaysAllowScopes?.length)
-      choices.push({
-        decision: "allowAlways",
-        label: execute ? "Allow similar commands" : "Always allow",
-      });
+      push("allowAlways", execute ? "Allow similar commands" : "Always allow");
+  }
   for (const scope of browser ? [] : (payload.alwaysAllowScopes ?? []))
-    choices.push({
-      decision: "allowAlways",
-      label: scope.label,
-      scope: scope.id,
-    });
+    push("allowAlways", scope.label, scope.id);
   const offered = payload.offeredOptionKinds;
   const canDeny =
     browser ||
@@ -129,11 +119,8 @@ export function PermissionPrompt({
     offered.includes("reject_once") ||
     offered.includes("reject_always");
   const writeIn = canDeny && !browser && !!payload.acceptsDenyReason;
-  if (canDeny)
-    choices.push({
-      decision: "deny",
-      label: writeIn ? "No" : "Deny",
-    });
+  const denyChoice: Choice = { decision: "deny", label: "Deny" };
+  if (canDeny) push("deny", writeIn ? "No" : "Deny");
   const current = Math.min(picked, choices.length - 1);
   const pending =
     sent?.[0] === item.id ? sent[1] : approvalHold.denies.has(item.id);
@@ -174,7 +161,7 @@ export function PermissionPrompt({
         const digit = Number(event.key);
         if (event.key === "Escape" && canDeny) {
           event.preventDefault();
-          resolve({ decision: "deny", label: "Deny" });
+          resolve(denyChoice);
         } else if (
           event.key === "Enter" &&
           !event.shiftKey &&
@@ -288,7 +275,7 @@ export function PermissionPrompt({
             className="button--compact"
             type="button"
             disabled={pending}
-            onClick={() => resolve({ decision: "deny", label: "Deny" })}
+            onClick={() => resolve(denyChoice)}
           >
             Skip
           </button>

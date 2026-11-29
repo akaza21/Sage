@@ -5,10 +5,8 @@ import {
   Folder,
   Laptop,
   Pencil,
-  Pin,
-  PinOff,
 } from "../ui/leanIcons";
-import { FolderInput } from "../ui/leanIconNodesLazy";
+import { FolderInput, Pin, PinOff } from "../ui/leanIconNodesLazy";
 import { useContext, useState, type RefObject } from "react";
 import { MenuPopover } from "../ui/MenuPopover";
 import { AgentHeaderMenuContext } from "./AgentToolsProvider";

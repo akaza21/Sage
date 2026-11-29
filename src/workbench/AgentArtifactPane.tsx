@@ -9,8 +9,8 @@ import {
   useAgentArtifactFollowStore,
   type AgentArtifactTarget,
 } from "../app/agentArtifactFollowStore";
+import { closeSubagentTab, openSubagentTab } from "../app/openSubagentTab";
 import { useWorkbenchStore } from "../app/store";
-import { useSubagentPaneStore } from "../app/subagentPaneStore";
 import { orderedTabs } from "../app/tabState";
 import { AgentPreviewSurface } from "../features/preview/AgentPreviewSurface";
 import { RetainedActivity } from "../ui/RetainedActivity";
@@ -28,7 +28,6 @@ import {
 import { showAgentPaneLauncher, useAgentPaneViewsFor } from "./agentPaneViews";
 import { lazyParts } from "../features/chat/lazyParts";
 import { activeArtifactForTarget } from "./agentArtifactTabPresentation";
-import { useAgentChangesState } from "./agentChangesState";
 import { agentPreviewControllerOwner } from "./agentPreviewControllerOwner";
 import { artifactChipStatsForTab } from "./artifactChipStats";
 import { loadSubagentSurface } from "./loadSubagentSurface";
@@ -123,8 +122,8 @@ export function AgentArtifactPane({
   );
   const followRecords = useAgentArtifactFollowStore((state) => state.records);
   const {
-    subagentOpen,
     subagentSelectedState,
+    subagentOpenSeq,
     project,
     projectGeneration,
     nativeTransitionEpoch,
@@ -134,9 +133,10 @@ export function AgentArtifactPane({
     focusedScope,
     focusedPageValid,
     focusedOwner,
-    selectedSubagent,
+    openSubagentTabs,
+    activeSubagentTab,
     subagentTarget,
-    subagentAvailable,
+    subagentItemId,
   } = useFocusedArtifactPage();
   const changes = useAgentChangesPane(
     focusedOwner,
@@ -154,12 +154,12 @@ export function AgentArtifactPane({
   );
   const viewSelected = paneViews.selected !== null || paneViews.launcher;
   const subagentSelected =
-    !changes.selected && selectedSubagent !== null && subagentSelectedState;
+    !changes.selected && subagentTarget !== null && subagentSelectedState;
   const otherSelected = changes.selected || subagentSelected || viewSelected;
   useSubagentPaneExpansion({
     expanded,
     selected: subagentSelected,
-    target: subagentOpen,
+    openSeq: subagentOpenSeq,
     onExpandedChange,
   });
   const artifacts = useMemo(
@@ -264,7 +264,7 @@ export function AgentArtifactPane({
     changes.open ||
     artifacts.length > 0 ||
     previewOpen ||
-    subagentAvailable ||
+    openSubagentTabs.length > 0 ||
     paneViews.views.length > 0;
   useChangesOnExpand(expanded, !hasResources, changes.owner, projectGeneration);
   useExpandOnNewArtifact({
@@ -283,8 +283,8 @@ export function AgentArtifactPane({
         count={
           artifacts.length + (previewOpen ? 1 : 0) + (changes.open ? 1 : 0)
         }
-        subagentPage={subagentAvailable ? focusedPage : null}
-        subagentItemId={subagentTarget?.itemId}
+        subagentPage={subagentItemId ? focusedPage : null}
+        subagentItemId={subagentItemId ?? undefined}
         edgeTriggerRef={edgeTriggerRef}
         onExpand={() => onExpandedChange?.(true)}
         onCollapse={collapse}
@@ -312,9 +312,9 @@ export function AgentArtifactPane({
           <header className="agent-artifact-pane__header">
             {hasResources ? (
               <TabsPart
+                part="AgentArtifactTabStrip"
                 views={paneViews.views}
                 selectedViewId={paneViews.selected?.id ?? null}
-                part="AgentArtifactTabStrip"
                 artifacts={artifacts}
                 selectedTarget={otherSelected ? null : selectedTarget}
                 changesTab={changes.tab}
@@ -322,13 +322,11 @@ export function AgentArtifactPane({
                 focusedPage={focusedPage}
                 previewSelected={previewSelected}
                 previewOpen={previewOpen}
-                subagentOpen={subagentAvailable}
+                subagentTabs={openSubagentTabs}
+                selectedSubagentKey={activeSubagentTab?.key ?? null}
                 subagentSelected={subagentSelected}
-                onSelectSubagent={() => {
-                  useAgentChangesState.getState().select(false);
-                  if (subagentTarget)
-                    useSubagentPaneStore.getState().show(subagentTarget, true);
-                }}
+                onSelectSubagentTab={openSubagentTab}
+                onCloseSubagentTab={closeSubagentTab}
                 record={record}
                 availableTargets={availableTargets}
                 activateTab={activateTab}
@@ -338,9 +336,9 @@ export function AgentArtifactPane({
             <AgentArtifactPaneControls
               disabled={!focusedChatId}
               launcherOpen={paneViews.launcher}
-              onNewTab={() => {
-                if (focusedChatId) showAgentPaneLauncher(focusedChatId);
-              }}
+              onNewTab={() =>
+                focusedChatId && showAgentPaneLauncher(focusedChatId)
+              }
               maximized={maximized}
               onMaximizedChange={setMaximized}
               onCollapse={collapse}
@@ -370,6 +368,8 @@ export function AgentArtifactPane({
                   projectGeneration={String(nativeTransitionEpoch)}
                   itemId={subagentTarget.itemId}
                   agentKey={subagentTarget.agentKey}
+                  maximized={maximized}
+                  onToggleFullView={() => setMaximized(!maximized)}
                 />
               </Suspense>
             ) : null}

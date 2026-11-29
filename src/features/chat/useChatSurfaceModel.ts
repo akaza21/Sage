@@ -18,7 +18,7 @@ import type { ResourceRef } from "../../domain/workbench";
 import { terminalTurnStates, type OpenResourceTarget } from "./acp";
 import { currentChatUsage } from "./acp/chatUsage";
 import { currentNonterminalTurn } from "./acp/currentNonterminalTurn";
-import { liveTurnStates } from "./acp/acpTurnState";
+import { currentSession, liveTurnStates } from "./acp/acpTurnState";
 import {
   SESSION_PROMPT_REFUSAL,
   composerDisabledReason,
@@ -111,24 +111,22 @@ export function useChatSurfaceModel({
       useNativeAcp && selectedHarness?.bindingId
         ? (selectedHarness.bindingId as CuratedBindingId)
         : null;
-    const session = page?.sessions.find(
-      (candidate) =>
-        candidate.id === page.currentSessionId && !candidate.legacy,
-    );
+    const session = page ? currentSession(page) : null;
+    const nativeSession = session && !session.legacy ? session : undefined;
     const sessionHarnessId =
-      session?.runtimeEpoch &&
-      !["closed", "failed", "incompatible"].includes(session.state)
+      nativeSession?.runtimeEpoch &&
+      !["closed", "failed", "incompatible"].includes(nativeSession.state)
         ? (harnesses.find(
             (harness) =>
               harness.transport === "acp" &&
-              harness.bindingId === session.bindingId,
+              harness.bindingId === nativeSession.bindingId,
           )?.id ?? null)
         : null;
     const selectedSession =
-      session &&
-      session.bindingId === bindingId &&
-      session.modelId === selectedModelId
-        ? session
+      nativeSession &&
+      nativeSession.bindingId === bindingId &&
+      nativeSession.modelId === selectedModelId
+        ? nativeSession
         : null;
     const harnessAvailable = selectedHarness?.installState === "available";
     const availableBinding = Boolean(
@@ -152,9 +150,10 @@ export function useChatSurfaceModel({
       selectedHarness,
       useNativeAcp,
       bindingId,
+      nativeSession,
       selectedSession,
       sessionHarnessId,
-      sessionModelId: session?.modelId ?? null,
+      sessionModelId: nativeSession?.modelId ?? null,
       selectedModelId: selectedModelId as CuratedModelId | null,
       harnessAvailable,
       availableBinding,
@@ -189,19 +188,16 @@ export function useChatSurfaceModel({
               !terminalTurnStates.has(turn.state),
           ).length
         : 0;
-    const currentSession = page?.sessions.find(
-      (session) => session.id === page.currentSessionId && !session.legacy,
-    );
     const canCloseSession = Boolean(
       model.useNativeAcp &&
-      currentSession?.runtimeEpoch &&
-      currentSession.capabilities.closeSession &&
+      model.nativeSession?.runtimeEpoch &&
+      model.nativeSession.capabilities.closeSession &&
       !activeAcpTurn,
     );
     const canEndSession = Boolean(
       model.useNativeAcp &&
-      currentSession?.runtimeEpoch &&
-      !currentSession.capabilities.closeSession,
+      model.nativeSession?.runtimeEpoch &&
+      !model.nativeSession.capabilities.closeSession,
     );
     const canPrompt = model.useNativeAcp
       ? Boolean(
@@ -227,6 +223,7 @@ export function useChatSurfaceModel({
     discoveryPhase,
     model.bindingId,
     model.harnessAvailable,
+    model.nativeSession,
     model.selectedSession,
     model.useNativeAcp,
     page,
@@ -243,10 +240,11 @@ export function useChatSurfaceModel({
     protocolCanPrompt && !accessReason && !sessionRefusesPrompts;
   const actionBusy = model.useNativeAcp ? acpActions.busy : sending;
   const legacyAttachments = !model.useNativeAcp && attachedContext.length > 0;
+  const oversize = sizeReason(composerText, attachedContext);
   const sendBlocked =
     queueSavePending ||
     (model.useNativeAcp && chatLoadFailed) ||
-    sizeReason(composerText, attachedContext) !== null ||
+    oversize !== null ||
     imageUploading ||
     (attachedContext.some((context) => context.kind === "image") &&
       !model.imageInput.available);
@@ -264,7 +262,7 @@ export function useChatSurfaceModel({
     canPrompt && !(model.useNativeAcp && chatLoadFailed) && !legacyAttachments;
   const reason =
     accessReason ??
-    sizeReason(composerText, attachedContext) ??
+    oversize ??
     (legacyAttachments
       ? "Attached context requires an ACP harness. Remove it or select an ACP harness."
       : queueSavePending
@@ -278,6 +276,7 @@ export function useChatSurfaceModel({
                 actionBusy,
                 activeTurn: Boolean(activeAcpTurn),
                 chatLoadFailed,
+                chatLoading: !page && !chatLoadFailed,
                 harnessDiscoveryPhase: discoveryPhase,
                 projectTransitioning,
               }));
@@ -403,8 +402,7 @@ export function useChatSurfaceModel({
     steerAvailable: Boolean(
       model.useNativeAcp &&
       activeAcpTurn &&
-      page?.sessions.find((session) => session.id === page.currentSessionId)
-        ?.capabilities?.activeTurnSteer,
+      (page ? currentSession(page) : null)?.capabilities?.activeTurnSteer,
     ),
     openResource,
   };

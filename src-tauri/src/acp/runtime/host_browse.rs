@@ -1,12 +1,16 @@
 #[cfg(test)]
 use std::collections::BTreeMap;
 
-use serde_json::{Map, Value, json};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::{Map, Value};
 use url::Url;
 
 use sage_acp_protocol::contract::SafeText;
+#[cfg(test)]
 use sage_acp_protocol::intent::NormalizedPayload;
 
+#[cfg(test)]
 pub(crate) const CURATED_APPLY_FILE_TOOL_NAME: &str = "sage.apply_file";
 pub(crate) const CURATED_BROWSE_TOOL_NAME: &str = "_sage/browse";
 pub(crate) const MAX_HARNESS_BROWSE_URL_BYTES: usize = 2048;
@@ -33,6 +37,7 @@ pub(crate) struct BrowseSession {
     pub revision: u64,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HostBrowseRequest {
     pub session_id: Option<String>,
@@ -46,6 +51,7 @@ pub(crate) struct BrowseHost {
     next_revision: u64,
 }
 
+#[cfg(test)]
 pub(crate) fn advertised_host_tools() -> &'static [&'static str] {
     &[CURATED_APPLY_FILE_TOOL_NAME, CURATED_BROWSE_TOOL_NAME]
 }
@@ -58,6 +64,7 @@ pub(crate) fn is_advertised_host_tool(name: &str) -> bool {
 /// The shared ACP conformance shape. Production callers must only use this
 /// after installing the owner-bound P-02 read route; deferred bindings test it
 /// as wire conformance and do not become live by serializing it.
+#[cfg(test)]
 pub(crate) fn advertised_host_client_capabilities() -> Value {
     json!({
         "fs": { "readTextFile": true, "writeTextFile": false },
@@ -131,6 +138,7 @@ pub(crate) fn browse_tool_summary(
     admitted_browse_href_from_tool(update).and_then(|href| SafeText::new(field, href).ok())
 }
 
+#[cfg(test)]
 pub(crate) fn browse_tool_payload(
     href: &str,
 ) -> Result<NormalizedPayload, sage_acp_protocol::contract::ContractError> {
@@ -145,6 +153,7 @@ pub(crate) fn browse_tool_payload(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn parse_host_browse_request(
     method: &str,
     params: Option<&Map<String, Value>>,
@@ -166,6 +175,7 @@ pub(crate) fn parse_host_browse_request(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn host_browse_session_matches(
     request: &HostBrowseRequest,
     active_session: &str,

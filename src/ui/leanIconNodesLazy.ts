@@ -69,6 +69,16 @@ export const Pause = leanIcon("pause", [
   ["rect", { x: "14", y: "3", width: "5", height: "18", rx: "1" }],
   ["rect", { x: "5", y: "3", width: "5", height: "18", rx: "1" }],
 ]);
+export const Pin = leanIcon("pin", [
+  "M12 17v5",
+  "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
+]);
+export const PinOff = leanIcon("pin-off", [
+  "M12 17v5",
+  "M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89",
+  "m2 2 20 20",
+  "M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11",
+]);
 export const RotateCw = leanIcon("rotate-cw", [
   "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8",
   "M21 3v5h-5",
@@ -85,4 +95,9 @@ export const Target = leanIcon("target", [
 ]);
 export const Unlink2 = leanIcon("unlink2 lucide-unlink-2", [
   "M15 7h2a5 5 0 0 1 0 10h-2m-6 0H7A5 5 0 0 1 7 7h2",
+]);
+export const Workflow = leanIcon("workflow", [
+  ["rect", { width: "8", height: "8", x: "3", y: "3", rx: "2" }],
+  "M7 11v4a2 2 0 0 0 2 2h4",
+  ["rect", { width: "8", height: "8", x: "13", y: "13", rx: "2" }],
 ]);

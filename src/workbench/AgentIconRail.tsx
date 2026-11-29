@@ -2,10 +2,7 @@ import { useContext } from "react";
 import { useWorkbenchStore } from "../app/store";
 import { harnessHasSignInCheck } from "../domain/harness";
 import { ComposerOptionsPart } from "../features/chat/lazyParts";
-import {
-  useAgentSettingsState,
-  type AgentSettingsPage,
-} from "../features/settings/agentSettingsState";
+import { useAgentSettingsState } from "../features/settings/agentSettingsState";
 import {
   Archive,
   Bot,
@@ -22,21 +19,13 @@ import { expandAgentRailSection } from "./agentRailViewPrefs";
 
 // Home, Recent chats, Projects and Harnesses switch the panel's list;
 // Archived chats opens its Settings page, the view Sage already has for it.
-const RAIL_ITEMS: ReadonlyArray<
-  [AgentPanelView | AgentSettingsPage, string, typeof Home]
-> = [
+const RAIL_ITEMS = [
   ["home", "Home", Home],
   ["recent", "Recent chats", History],
   ["projects", "Projects", FolderOpen],
   ["Archived chats", "Archived chats", Archive],
   ["harnesses", "Harnesses", Box],
-];
-
-const isPanelView = (target: string): target is AgentPanelView =>
-  target === "home" ||
-  target === "recent" ||
-  target === "projects" ||
-  target === "harnesses";
+] as const;
 
 /**
  * The 48 px Agent icon rail: the panel's lists on top; the harness sign-in
@@ -56,10 +45,13 @@ export function AgentIconRail({
   const signInChecks = useWorkbenchStore((state) =>
     state.harnesses.some(harnessHasSignInCheck),
   );
-  const showHarnesses = () => {
-    useAgentPanelView.setState({ view: "harnesses" });
+  const openPanel = (target: AgentPanelView) => {
+    if (target === "projects") expandAgentRailSection(target);
+    useAgentPanelView.setState({ view: target });
     onShow?.();
+    if (target === "home") navigateHome();
   };
+  const showHarnesses = () => openPanel("harnesses");
   const harnessIcon = <Bot size={18} aria-hidden="true" />;
   return (
     <nav className="project-sidebar__icon-rail" aria-label="Sidebar sections">
@@ -68,16 +60,15 @@ export function AgentIconRail({
           key={target}
           type="button"
           aria-label={label}
-          aria-pressed={isPanelView(target) ? view === target : undefined}
+          aria-pressed={
+            target === "Archived chats" ? undefined : view === target
+          }
           data-tooltip=""
-          onClick={() => {
-            if (!isPanelView(target)) return openSettings(target);
-            if (target === "harnesses") return showHarnesses();
-            if (target === "projects") expandAgentRailSection(target);
-            useAgentPanelView.setState({ view: target });
-            onShow?.();
-            if (target === "home") navigateHome();
-          }}
+          onClick={() =>
+            target === "Archived chats"
+              ? openSettings(target)
+              : openPanel(target)
+          }
         >
           <Icon size={18} aria-hidden="true" />
         </button>

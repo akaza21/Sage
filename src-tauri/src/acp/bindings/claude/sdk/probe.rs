@@ -18,10 +18,8 @@ use sage_core::limits::LIMITS;
 use sage_domain::harness::ModelOption;
 
 use crate::acp::{
-    bindings::standard_acp::surface::command_list::{MAX_COMMANDS, parse_acp},
-    command_placement::place_commands,
-    process::graceful_exit,
-    slash_commands::AvailableCommand,
+    bindings::standard_acp::surface::command_list::MAX_COMMANDS, command_placement::place_commands,
+    process::graceful_exit, slash_commands::AvailableCommand,
 };
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -147,7 +145,7 @@ pub(crate) fn known_commands(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<A
 /// The reply's commands as a session lists them, with retired ones left out. Run from the
 /// profile folder, the probe sees no project's own commands.
 fn catalog(reply: &Value) -> Vec<AvailableCommand> {
-    let Ok(commands) = parse_acp(&super::bridge::catalog_rows(reply)) else {
+    let Ok(commands) = super::bridge::catalog_commands(reply) else {
         return Vec::new();
     };
     place_commands(
@@ -339,11 +337,7 @@ pub(crate) fn launch_effort_option(
     if effort != super::config::DEFAULT_EFFORT && !model.lists_effort(effort) {
         return None;
     }
-    serde_json::from_value(super::config::effort_option(
-        levels.iter().map(String::as_str),
-        effort,
-    ))
-    .ok()
+    super::config::effort_option(levels.iter().map(String::as_str), effort).ok()
 }
 
 #[cfg(test)]

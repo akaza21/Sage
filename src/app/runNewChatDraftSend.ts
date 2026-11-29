@@ -5,7 +5,10 @@ import { errorMessage } from "../domain/errors";
 import { draftChatAccess } from "./chatAccessDrafts";
 import type { DraftFileHandoff } from "./chatAccessDraftPort";
 import { useChatEffortDraft } from "./chatEffortDraft";
-import { effectiveDraftChoice } from "./newChatDraftNavigation";
+import {
+  effectiveDraftChoice,
+  UNCONFIRMED_CHAT_ERROR,
+} from "./newChatDraftNavigation";
 import type { DraftCreation, NewChatDraft } from "./newChatDraftSlice";
 import type { WorkbenchState } from "./store";
 
@@ -27,6 +30,15 @@ export async function runNewChatDraftSend(
 ) {
   let creation = attempt.submission.creation;
   let opening = false;
+  const externalProject = (state: WorkbenchState) =>
+    state.project?.isInternal ? null : state.project?.id;
+  const fail = (fallback: string): never => {
+    throw new Error(get().error ?? fallback);
+  };
+  const assertActive = (state = get()) => {
+    if (state.pendingFirstSend !== submission)
+      throw new Error("Chat submission cancelled. Retry to continue.");
+  };
   // Each step reads the stored draft afresh; only this attempt may use it.
   const current = () => {
     const state = get();
@@ -47,10 +59,12 @@ export async function runNewChatDraftSend(
     const choice = effectiveDraftChoice(sent, initial);
     if (!choice)
       throw new Error("Choose an available harness and model before sending.");
-    if (initial.pendingFirstSend !== submission)
-      throw new Error("Chat submission cancelled. Retry to continue.");
+    assertActive(initial);
 
-    if (creation.status !== "created") {
+    let chatId: string;
+    if (creation.status === "created") {
+      chatId = creation.chatId;
+    } else {
       const result = await (creation.status === "unconfirmed"
         ? creation.reconcile()
         : initial.createChat(
@@ -59,59 +73,45 @@ export async function runNewChatDraftSend(
           ));
       // Record the durable result before validating this attempt's ownership.
       // A recovered project can invalidate the attempt, never its creation.
-      switch (result.status) {
-        case "confirmed":
-          creation = { status: "created", chatId: result.chatId };
-          break;
-        case "unconfirmed":
-          creation = {
-            status: "unconfirmed",
-            chatId: attempt.submission.chatId,
-            reconcile: result.reconcile ?? (() => Promise.resolve(result)),
-          };
-          throw new Error(
-            get().error ??
-              "Chat creation is unconfirmed. Reload chats before trying again.",
-          );
-        default:
-          creation = { status: "released" };
-          throw new Error(
-            get().error ?? "Could not create the chat. Try again.",
-          );
+      if (result.status === "confirmed") {
+        creation = { status: "created", chatId: result.chatId };
+        chatId = result.chatId;
+      } else if (result.status === "unconfirmed") {
+        creation = {
+          status: "unconfirmed",
+          chatId: attempt.submission.chatId,
+          reconcile: result.reconcile ?? (() => Promise.resolve(result)),
+        };
+        return fail(UNCONFIRMED_CHAT_ERROR);
+      } else {
+        creation = { status: "released" };
+        return fail("Could not create the chat. Try again.");
       }
     }
-    if (creation.status === "created") {
-      const state = get();
-      const createdChatId = creation.chatId;
-      const chosen =
-        attempt.targetProjectId === undefined
-          ? attempt.projectId
-          : attempt.targetProjectId;
-      // An ACP session needs a project folder; in a project without one (the
-      // local project a fresh profile opens) the chat gets a private folder.
-      const target =
-        choice.bindingId && chosen && folderless(state, chosen) ? null : chosen;
-      const actual = state.project?.isInternal ? null : state.project?.id;
-      if (target !== actual) {
-        current();
-        if (get().archivedChats.some((chat) => chat.id === createdChatId)) {
-          if (!(await get().restoreChat(createdChatId)))
-            throw new Error("Could not reopen the created chat.");
-        }
-        const source = currentProjectLayout(get());
-        if (
-          !source?.tabs.some(
-            (tab) => tab.id === createdChatId && tab.kind === "chat",
-          )
-        )
-          throw new Error("Created chat is no longer attached.");
-        await get().setChatProject(target, {
-          ...source,
-          activeTabId: createdChatId,
-        });
-        if ((get().project?.isInternal ? null : get().project?.id) !== target)
-          throw new Error(get().error ?? "Could not choose the Chat project.");
+    const state0 = get();
+    const chosen =
+      attempt.targetProjectId === undefined
+        ? attempt.projectId
+        : attempt.targetProjectId;
+    // An ACP session needs a project folder; in a project without one (the
+    // local project a fresh profile opens) the chat gets a private folder.
+    const target =
+      choice.bindingId && chosen && folderless(state0, chosen) ? null : chosen;
+    if (target !== externalProject(state0)) {
+      current();
+      if (get().archivedChats.some((chat) => chat.id === chatId)) {
+        if (!(await get().restoreChat(chatId)))
+          throw new Error("Could not reopen the created chat.");
       }
+      const source = currentProjectLayout(get());
+      if (!source?.tabs.some((tab) => tab.id === chatId && tab.kind === "chat"))
+        throw new Error("Created chat is no longer attached.");
+      await get().setChatProject(target, {
+        ...source,
+        activeTabId: chatId,
+      });
+      if (externalProject(get()) !== target)
+        fail("Could not choose the Chat project.");
     }
     const { state: scoped } = current();
     const accountModels = initial.harnesses.find(
@@ -138,9 +138,7 @@ export async function runNewChatDraftSend(
       }
     }
     current();
-    const { chatId } = creation;
-    if (get().pendingFirstSend !== submission)
-      throw new Error("Chat submission cancelled. Retry to continue.");
+    assertActive();
     opening = true;
     if (get().archivedChats.some((chat) => chat.id === chatId)) {
       if (!(await get().restoreChat(chatId)))

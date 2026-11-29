@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{
-    SdkBridge,
+    BridgeCommand, SdkBridge,
     tests::{SESSION, initialized, success},
 };
 use crate::acp::{
@@ -17,6 +17,7 @@ use crate::acp::{
         file_rewind::{FileRewindFailure, RESTORED_NOT_CUT, plan, restore_then_cut, staged_error},
     },
     store::{AdapterStoreOwner, agent_writes, turn_undo::fixture::Fixture},
+    transcript_quote::Prompt,
 };
 use crate::project_registry::ProjectRegistryStore;
 use sage_acp_protocol::{
@@ -77,11 +78,14 @@ fn agent_wrote_a_file() -> Rewind {
     transaction.commit().unwrap();
     drop(connection);
     let mut bridge = initialized();
+    let p = Prompt::new("prompt", "edit a.rs").unwrap();
     bridge
-        .outbound(
-            &json!({"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{
-            "sessionId":SESSION,"messageId":TURN,"prompt":[{"type":"text","text":"edit a.rs"}]}}),
-        )
+        .outbound(BridgeCommand::Prompt {
+            client_request_id: "3".into(),
+            prompt: &p,
+            capabilities: None,
+            message_id: Some(TURN),
+        })
         .unwrap();
     Rewind {
         _fixture: fixture,
@@ -137,7 +141,7 @@ fn rewind(
                 "subtype":"error","request_id":sdk["request_id"],"error":"Session is busy"}}),
             _ => success(&sdk, json!({"applied":{}})),
         };
-        match bridge.inbound(frame).unwrap().native.unwrap() {
+        match bridge.inbound(&frame).unwrap().native.unwrap() {
             NativeRpcReply::ControlRefused(reason) => Err(SessionControlError::Refused(reason)),
             reply => Ok(reply),
         }

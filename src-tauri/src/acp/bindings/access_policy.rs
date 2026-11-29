@@ -22,7 +22,6 @@ pub(crate) struct NativeAccessMode {
 /// The curated binding's native access modes.
 fn native_access_modes(binding: &str) -> &'static [NativeAccessMode] {
     match binding {
-        "claude-agent-acp" => super::claude::CLAUDE_ACCESS_MODES,
         "claude-code-sdk" => super::claude::CLAUDE_SDK_ACCESS_MODES,
         _ => &[],
     }
@@ -377,7 +376,6 @@ mod tests {
     fn a_binding_offering_auto_defaults_to_it_and_every_other_to_its_safest_mode() {
         use SessionAccessMode::{Auto, ReadOnly};
         for (binding, expected) in [
-            ("claude-agent-acp", Some(Auto)),
             ("claude-code-sdk", Some(Auto)),
             ("codex-app-server", Some(ReadOnly)),
             ("opencode-acp", Some(ReadOnly)),
@@ -394,18 +392,26 @@ mod tests {
 
     #[test]
     fn unsupported_saved_access_never_escalates() {
-        use SessionAccessMode::{Ask, ReadOnly, WorkspaceWrite};
+        use SessionAccessMode::{Ask, FullAccess, ReadOnly, WorkspaceWrite};
         assert_eq!(
             effective_mode("codex-app-server", PINNED_CODEX_VERSION, Some(Ask), true),
             Some(ReadOnly)
         );
         assert_eq!(
-            effective_mode("claude-agent-acp", "1", Some(ReadOnly), true),
+            effective_mode("claude-code-sdk", "2.1.320", Some(ReadOnly), true),
             None
         );
         assert_eq!(
-            effective_mode("claude-agent-acp", "1", Some(Ask), true),
+            effective_mode("claude-code-sdk", "2.1.320", Some(FullAccess), true),
+            None
+        );
+        assert_eq!(
+            effective_mode("claude-code-sdk", "2.1.320", Some(Ask), true),
             Some(Ask)
+        );
+        assert_eq!(
+            effective_mode("claude-agent-acp", "2.1.320", Some(Ask), true),
+            None
         );
         assert_eq!(
             effective_mode("opencode-acp", "1", Some(WorkspaceWrite), true),
@@ -426,9 +432,9 @@ mod tests {
                 vec!["readOnly", "workspaceWrite"],
             ),
             (
-                "claude-agent-acp",
-                "1",
-                vec!["ask", "acceptEdits", "plan", "auto", "fullAccess"],
+                "claude-code-sdk",
+                "2.1.320",
+                vec!["ask", "acceptEdits", "plan", "auto"],
             ),
             (
                 "opencode-acp",
@@ -458,10 +464,6 @@ mod tests {
                     modes[0]
                 };
                 assert_eq!(mode["fallback"], mode["id"] == default, "{binding}");
-                if mode["id"] == "fullAccess" {
-                    assert_eq!(mode["sessionModeId"], "bypassPermissions");
-                    assert_eq!(mode["fallback"], false);
-                }
             }
         }
         let codex =
@@ -474,11 +476,11 @@ mod tests {
     }
 
     #[test]
-    fn claude_access_modes_select_its_advertised_permission_modes() {
+    fn claude_sdk_access_modes_select_its_advertised_permission_modes() {
         use SessionAccessMode::{
             AcceptEdits, Ask, Auto, FullAccess, Plan, ReadOnly, WorkspaceWrite,
         };
-        let wire = serde_json::to_value(access_modes("claude-agent-acp", "0.76.0", true)).unwrap();
+        let wire = serde_json::to_value(access_modes("claude-code-sdk", "2.1.320", true)).unwrap();
         assert_eq!(
             wire.as_array()
                 .unwrap()
@@ -490,7 +492,6 @@ mod tests {
                 (json!("acceptEdits"), json!("acceptEdits")),
                 (json!("plan"), json!("plan")),
                 (json!("auto"), json!("auto")),
-                (json!("fullAccess"), json!("bypassPermissions")),
             ]
         );
         for (mode, native) in [
@@ -498,11 +499,11 @@ mod tests {
             (AcceptEdits, Some("acceptEdits")),
             (Plan, Some("plan")),
             (Auto, Some("auto")),
-            (FullAccess, Some("bypassPermissions")),
+            (FullAccess, None),
             (ReadOnly, None),
             (WorkspaceWrite, None),
         ] {
-            assert_eq!(session_mode("claude-agent-acp", mode), native, "{mode:?}");
+            assert_eq!(session_mode("claude-code-sdk", mode), native, "{mode:?}");
         }
         for binding in ["codex-app-server", "opencode-acp", "pi-rpc"] {
             assert_eq!(session_mode(binding, FullAccess), None);
@@ -520,11 +521,11 @@ mod tests {
             );
         }
         assert_eq!(
-            effective_mode("claude-agent-acp", "1", Some(FullAccess), true),
-            Some(FullAccess)
+            effective_mode("claude-code-sdk", "2.1.320", Some(FullAccess), true),
+            None
         );
         assert_eq!(
-            effective_mode("claude-agent-acp", "1", None, true),
+            effective_mode("claude-code-sdk", "2.1.320", None, true),
             Some(Auto)
         );
     }
@@ -533,10 +534,12 @@ mod tests {
     fn the_claude_sdk_binding_governs_its_modes_through_the_access_path() {
         use SessionAccessMode::{AcceptEdits, Ask, Auto, FullAccess, Plan, ReadOnly};
         let registry = crate::acp::bindings::registry::BindingRegistry::default();
-        assert_eq!(
-            governs_session_modes(&registry, "claude-code-sdk"),
-            Some(true)
-        );
+        for binding in [
+            "claude-code-sdk",
+            crate::acp::bindings::claude::LEGACY_CLAUDE_BINDING_ID,
+        ] {
+            assert_eq!(governs_session_modes(&registry, binding), Some(true));
+        }
         let wire = serde_json::to_value(access_modes("claude-code-sdk", "2.1.320", true)).unwrap();
         assert_eq!(
             wire.as_array()
@@ -571,9 +574,9 @@ mod tests {
         use SessionAccessMode::{
             AcceptEdits, Ask, Auto, FullAccess, Plan, ReadOnly, WorkspaceWrite,
         };
-        let claude = |chat, default| turn_mode("claude-agent-acp", "0.76.0", true, chat, default);
-        assert_eq!(claude(Some(FullAccess), None), Some(FullAccess));
-        assert_eq!(claude(Some(FullAccess), Some(Plan)), Some(FullAccess));
+        let claude = |chat, default| turn_mode("claude-code-sdk", "2.1.320", true, chat, default);
+        assert_eq!(claude(Some(FullAccess), None), Some(Auto));
+        assert_eq!(claude(Some(FullAccess), Some(Plan)), Some(Plan));
         assert_eq!(claude(Some(Auto), Some(AcceptEdits)), Some(Auto));
         assert_eq!(claude(Some(Plan), Some(AcceptEdits)), Some(Plan));
         assert_eq!(claude(None, None), Some(Auto));

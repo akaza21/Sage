@@ -17,42 +17,11 @@ use super::{AdapterError, ModelSummary, Operation, Outbound, PiTranslator};
 mod construct;
 mod ingress;
 mod launch;
+mod request_types;
 mod support;
 
 pub(crate) use launch::PiLaunch;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum RequestKind {
-    InitializeFirst,
-    InitializeSecond,
-    Models,
-    SetModel,
-    RefreshState,
-    ThinkingLevels,
-    Commands,
-    SetThinkingLevel,
-    SetAutoCompaction,
-    NewSession,
-    ResumeSession,
-    Prompt,
-    Steer,
-    ClearQueue,
-    Cancel,
-    /// A native RPC, written straight to Pi whether idle or mid-Turn.
-    Native,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DeliveryPhase {
-    Reserved,
-    Queued,
-}
-
-struct RequestReservation {
-    command_id: String,
-    kind: RequestKind,
-    phase: DeliveryPhase,
-}
+use request_types::{DeliveryPhase, RequestKind, RequestReservation};
 
 pub(super) struct TurnIntent {
     external_id: ExternalId,
@@ -354,6 +323,26 @@ impl HarnessAdapter for PiRuntime {
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         self.ingest_frame(frame, resources)
+    }
+
+    fn recover_structural_frame(
+        &mut self,
+        frame: &Frame,
+        error: crate::acp::transport::StructuralError,
+        resources: &dyn ResourceMapper,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        if let Ok(batch) = self.discard_invalid_response(frame) {
+            return Ok(batch);
+        }
+        match super::dense::try_compact_dense_event(frame, error) {
+            Some(super::dense::DensePiFrame::Compacted(value)) => {
+                self.ingest_dense_value(value, resources)
+            }
+            Some(super::dense::DensePiFrame::IgnoreNonCritical) => {
+                AdapterBatch::new(vec![AdapterEvent::IgnoredLate], Vec::new())
+            }
+            None => Err(AdapterRuntimeError::Frame),
+        }
     }
 
     fn unfinished_replies(&mut self) -> Result<Vec<AdapterEvent>, AdapterRuntimeError> {

@@ -13,17 +13,7 @@ use crate::{
     project_registry::ProjectRootAuthority,
 };
 
-use super::{AdmittedStandardAcpBinding, StandardAcpLaunch, StandardAcpProfile, profile_for};
-
-pub(crate) struct ClaudeLaunch {
-    pub(crate) binding_digest: [u8; 32],
-    pub(crate) runtime_epoch: u64,
-    pub(crate) runtime_path: PathBuf,
-    pub(crate) runtime_sha256: String,
-    pub(crate) runtime_byte_len: u64,
-    pub(crate) entrypoint: PathBuf,
-    pub(crate) environment: BoundedEnvironment,
-}
+use super::{AdmittedStandardAcpBinding, StandardAcpLaunch, StandardAcpProfile};
 
 struct LaunchParts {
     binding_digest: [u8; 32],
@@ -53,24 +43,6 @@ pub(crate) struct AcpLaunchAuthority {
 }
 
 impl AcpLaunchAuthority {
-    pub(crate) fn for_claude(launch: ClaudeLaunch) -> Result<Self, AdapterRuntimeError> {
-        Self::build(
-            profile_for("claude-code").ok_or(AdapterRuntimeError::LaunchUnavailable)?,
-            LaunchParts {
-                binding_digest: launch.binding_digest,
-                runtime_epoch: launch.runtime_epoch,
-                runtime_path: launch.runtime_path,
-                runtime_sha256: parse_digest(&launch.runtime_sha256)?,
-                runtime_byte_len: launch.runtime_byte_len,
-                entrypoint: Some(launch.entrypoint),
-                manifest: None,
-                environment: launch.environment,
-                artifact_identity: launch.binding_digest,
-                extra_args: Vec::new(),
-            },
-        )
-    }
-
     fn build(
         profile: &'static StandardAcpProfile,
         parts: LaunchParts,

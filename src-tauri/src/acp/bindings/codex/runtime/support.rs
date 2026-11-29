@@ -56,6 +56,36 @@ impl super::CodexRuntime {
             }
         }
     }
+
+    pub(super) fn duplicate_server_request_batch(
+        bytes: Vec<u8>,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        let request_id = denial_request_id(&bytes)?;
+        let frame = OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
+        AdapterBatch::new(
+            vec![AdapterEvent::IgnoredDuplicate],
+            vec![AdapterEgress::new(
+                frame,
+                EgressToken::mandatory_deny(request_id, true),
+            )],
+        )
+        .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)
+    }
+
+    pub(super) fn initialized_event(
+        &mut self,
+        capabilities: sage_acp_protocol::intent::CapabilitySnapshotV1,
+    ) -> Result<(AdapterEvent, Option<AdapterEgress>), AdapterRuntimeError> {
+        let frame = OutboundFrame::new(self.inner.initialized().map_err(map_adapter)?)
+            .map_err(|_| AdapterRuntimeError::Frame)?;
+        Ok((
+            AdapterEvent::Initialized { capabilities },
+            Some(AdapterEgress::new(
+                frame,
+                EgressToken::protocol_notification(),
+            )),
+        ))
+    }
 }
 
 use super::super::{
@@ -104,6 +134,15 @@ pub(super) fn browser_unavailable_notice(
             retryable: false,
         },
     ))
+}
+
+pub(super) fn terminal_reason(failure: super::super::incoming::FailureReason) -> AdapterEvent {
+    AdapterEvent::TerminalReason {
+        id: identity(failure.id),
+        reason: failure.reason,
+        message: failure.message,
+        remediation: failure.remediation,
+    }
 }
 
 pub(super) fn identity(value: ScopedExternalId) -> AdapterIdentity {

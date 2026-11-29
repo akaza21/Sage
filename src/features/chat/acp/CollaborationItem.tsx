@@ -1,19 +1,28 @@
 import { memo, useId } from "react";
-import { useAgentChangesState } from "../../../workbench/agentChangesState";
-
+import { openSubagentTab } from "../../../app/openSubagentTab";
+import { attributedSubagentKey } from "../../../app/subagentPaneStore";
 import {
-  attributedSubagentKey,
-  useSubagentPaneStore,
-} from "../../../app/subagentPaneStore";
+  Check,
+  ChevronRight,
+  Circle,
+  CircleX,
+  LoaderCircle,
+} from "../../../ui/leanIcons";
+import { LazyModuleBoundary } from "../../../ui/LazyModuleBoundary";
 import {
-  avatarColor,
   collaborationRows,
-  subagentSegments,
+  subagentMessages,
   subagentSummary,
   type CollaborationProjectionItem,
   type SubagentEntry,
   type SubagentRowState,
 } from "./subagentActivity";
+
+const INLINE_SUBAGENT_LIMIT = 8;
+const loadMarkdown = () =>
+  import("./ChatMarkdown").then(({ ChatMarkdown }) => ({
+    default: ChatMarkdown,
+  }));
 
 const collaborationStateLabels = {
   started: "Observed",
@@ -26,82 +35,61 @@ const collaborationStateLabels = {
 
 type SubagentRowEntry = SubagentEntry & {
   source?: CollaborationProjectionItem;
-  state?: SubagentRowState;
+  state: SubagentRowState;
 };
 
-function SubagentRow({
-  agents,
-  state,
-}: {
-  agents: SubagentRowEntry[];
-  state: SubagentRowState;
-}) {
-  const labels = agents.map((agent) => agent.label);
-  const segments = subagentSegments(labels, state);
-  const finished = agents.filter((agent) => agent.state === "finished");
-  const status =
-    state === "started working" && finished.length
-      ? `${subagentSummary(
-          agents
-            .filter((agent) => agent.state !== "finished")
-            .map((agent) => agent.label),
-          state,
-        )}; ${subagentSummary(
-          finished.map((agent) => agent.label),
-          "finished",
-        )}`
-      : subagentSummary(labels, state);
-  const target = (agent?: SubagentRowEntry) =>
-    agent?.source && {
-      owner: {
-        projectId: agent.source.projectId,
-        chatId: agent.source.chatId,
-        sessionId: agent.source.sessionId,
-      },
-      itemId: agent.source.id,
-      agentKey: agent.key,
-    };
-  return (
-    <div className="acp-subagent-row" data-state={state}>
-      <span className="acp-subagent-row__glyphs" aria-hidden="true">
-        {agents.slice(0, 3).map((agent) => (
-          <span
-            key={agent.key}
-            className={`acp-subagent-row__glyph acp-subagent-row__glyph--${avatarColor(agent.key)}`}
-          />
-        ))}
-      </span>
-      <span role="status" aria-label={status}>
-        {segments.map((segment, index) => {
-          const open = target(
-            segment.more
-              ? agents.find((agent) => agent.source)
-              : agents[segment.index ?? -1],
-          );
-          return open ? (
-            <button
-              key={index}
-              type="button"
-              className="acp-subagent-name"
-              aria-label={
-                segment.more
-                  ? `Show ${segment.text} subagents`
-                  : `Open subagent ${segment.text}`
-              }
-              onClick={() => {
-                useAgentChangesState.getState().select(false);
-                useSubagentPaneStore.getState().show(open, segment.more);
-              }}
-            >
-              {segment.text}
-            </button>
-          ) : (
-            segment.text
-          );
-        })}
-      </span>
-    </div>
-  );
+const ROW_VERBS: Record<SubagentRowState, string> = {
+  "started working": "Started",
+  finished: "Started",
+  "failed to start": "Failed to start",
+  failed: "Failed",
+  stopped: "Stopped",
+  "outcome unknown": "Outcome unknown",
+};
+
+function SubagentInlineIcon({ state }: { state: SubagentRowState }) {
+  if (state === "started working") {
+    return (
+      <LoaderCircle
+        size={13}
+        className="acp-subagent-row__spinner"
+        aria-hidden="true"
+      />
+    );
+  }
+  if (state === "finished") {
+    return (
+      <Check size={13} className="acp-subagent-row__check" aria-hidden="true" />
+    );
+  }
+  if (
+    state === "failed to start" ||
+    state === "failed" ||
+    state === "stopped"
+  ) {
+    return (
+      <CircleX
+        size={13}
+        className="acp-subagent-row__error"
+        aria-hidden="true"
+      />
+    );
+  }
+  return <Circle size={13} aria-hidden="true" />;
+}
+
+function targetFor(agent?: SubagentRowEntry) {
+  return agent?.source
+    ? {
+        owner: {
+          projectId: agent.source.projectId,
+          chatId: agent.source.chatId,
+          sessionId: agent.source.sessionId,
+        },
+        itemId: agent.source.id,
+        agentKey: agent.key,
+      }
+    : null;
 }
 
 function CollaborationItemContent({
@@ -116,10 +104,7 @@ function CollaborationItemContent({
   const participants = item.payload.receiverLabels.filter((label) =>
     label.trim(),
   );
-  const agents = new Map<
-    string,
-    SubagentRowEntry & { state: SubagentRowState }
-  >();
+  const agents = new Map<string, SubagentRowEntry>();
   for (const member of items) {
     for (const row of collaborationRows(member)) {
       for (const entry of row.entries) {
@@ -144,26 +129,141 @@ function CollaborationItemContent({
       }
     }
   }
-  const working = [...agents.values()].some(
-    (agent) => agent.state === "started working",
-  );
-  const rows = new Map<SubagentRowState, SubagentRowEntry[]>();
-  for (const agent of agents.values()) {
-    const state =
-      working && agent.state === "finished" ? "started working" : agent.state;
-    const entries = rows.get(state) ?? [];
-    entries.push(agent);
-    rows.set(state, entries);
-  }
-  if (rows.size > 0) {
+
+  const allAgents = [...agents.values()];
+  if (allAgents.length > 0) {
+    const working = allAgents.some(
+      (agent) => agent.state === "started working",
+    );
+    const knownNames = new Map<string, string>();
+    for (const entry of allAgents) {
+      if (entry.label) knownNames.set(entry.key, entry.label);
+    }
+    const messages = subagentMessages(items, knownNames);
+    const unnamedGroup =
+      allAgents.length > 1 && allAgents.every((entry) => !entry.label);
+    const visibleAgents = unnamedGroup
+      ? []
+      : allAgents.slice(0, INLINE_SUBAGENT_LIMIT);
+    const remaining = unnamedGroup
+      ? 0
+      : allAgents.length - visibleAgents.length;
+    const summaryLabel = (Object.keys(ROW_VERBS) as SubagentRowState[])
+      .map((state) => {
+        const matching = allAgents.filter((entry) => entry.state === state);
+        return matching.length > 0
+          ? subagentSummary(
+              matching.map((entry) => entry.label),
+              state,
+            )
+          : "";
+      })
+      .filter(Boolean)
+      .join("; ");
+    const fallbackOpen = targetFor(allAgents.find((entry) => entry.source));
+    const rootState = working ? "started working" : allAgents[0].state;
+    const owner = item.projectId
+      ? {
+          projectId: item.projectId,
+          chatId: item.chatId,
+          sessionId: item.sessionId,
+        }
+      : undefined;
+
+    const renderEntry = (
+      verb: string,
+      state: typeof rootState,
+      text: string,
+      onOpen?: () => void,
+      key?: string,
+    ) => (
+      <div key={key} className="acp-subagent-row__entry">
+        <span className="acp-subagent-row__verb">{verb}</span>
+        <SubagentInlineIcon state={state} />
+        {onOpen ? (
+          <button
+            type="button"
+            className="acp-subagent-name"
+            aria-label={`Open Subagent: ${text}`}
+            onClick={onOpen}
+          >
+            {text}
+          </button>
+        ) : (
+          <span className="acp-subagent-row__label">{text}</span>
+        )}
+      </div>
+    );
+
     return (
-      <>
-        {[...rows].map(([state, entries]) => (
-          <SubagentRow key={state} agents={entries} state={state} />
+      <div className="acp-subagent-row" data-state={rootState}>
+        <div
+          className="acp-subagent-row__entries"
+          role="status"
+          aria-label={summaryLabel}
+        >
+          {unnamedGroup
+            ? renderEntry(
+                ROW_VERBS[allAgents[0].state],
+                rootState,
+                `${allAgents.length} subagents`,
+              )
+            : visibleAgents.map((agent) => {
+                const displayName = agent.label || "Subagent";
+                const open = targetFor(agent);
+                return renderEntry(
+                  ROW_VERBS[agent.state],
+                  agent.state,
+                  displayName,
+                  open
+                    ? () => openSubagentTab({ ...open, label: displayName })
+                    : undefined,
+                  agent.key,
+                );
+              })}
+          {remaining > 0
+            ? renderEntry(
+                "Started",
+                working ? "started working" : "finished",
+                `${remaining} more`,
+                fallbackOpen ? () => openSubagentTab(fallbackOpen) : undefined,
+              )
+            : null}
+          {working ? (
+            <p className="acp-subagent-row__waiting">Waiting for subagent</p>
+          ) : null}
+        </div>
+        {messages.map((message) => (
+          <details key={message.id} className="acp-subagent-message">
+            <summary className="acp-subagent-message__summary">
+              <span className="acp-subagent-message__label">
+                Message from {message.sender}
+              </span>
+              <ChevronRight
+                size={14}
+                className="acp-subagent-message__chevron"
+                aria-hidden="true"
+              />
+            </summary>
+            <div className="acp-subagent-message__body">
+              <LazyModuleBoundary
+                label="Markdown renderer"
+                load={loadMarkdown}
+                fallback={<p>{message.text}</p>}
+                render={(ChatMarkdown) => (
+                  <ChatMarkdown
+                    text={message.text}
+                    fileReferenceOwner={owner}
+                  />
+                )}
+              />
+            </div>
+          </details>
         ))}
-      </>
+      </div>
     );
   }
+
   return (
     <article
       className="acp-collaboration"
@@ -217,6 +317,7 @@ export const CollaborationItem = memo(
         (item, index) =>
           item.id === rightItems[index].id &&
           item.revision === rightItems[index].revision &&
+          item.payload.summary === rightItems[index].payload.summary &&
           item.payload.receiverLabels.join("\0") ===
             rightItems[index].payload.receiverLabels.join("\0"),
       )

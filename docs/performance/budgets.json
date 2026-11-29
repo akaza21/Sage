@@ -187,6 +187,11 @@
         "reason": "Overview card, the right pane launcher, Ask pill and view canvas; mounts only while one of them is shown. Took 1240 B from Quick Open and search fan-out (AG-8)."
       },
       {
+        "entry": "src/workbench/BackgroundTaskOutput.tsx",
+        "maxGzipBytes": 1450,
+        "reason": "Background task streamed output reader; loads only when a readable background task tab opens."
+      },
+      {
         "entry": "src/features/chat/ComposerAccessMenu.tsx",
         "maxGzipBytes": 1790,
         "reason": "Access menu: its confirmations, per-chat access changes and the new modes' icons; loads on the first Access request. Measured 1673 B plus 7%."

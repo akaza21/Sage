@@ -97,7 +97,7 @@ describe("openAgentArtifact", () => {
     useAgentChangesState.getState().show(ownerA, 1);
     useSubagentPaneStore
       .getState()
-      .show({ owner: ownerA, itemId: "child", agentKey: "child-a" }, true);
+      .show({ owner: ownerA, itemId: "child", agentKey: "child-a" });
     useAgentArtifactFollowStore
       .getState()
       .pin(ownerA, { kind: "tab", tabId: "other-file" });

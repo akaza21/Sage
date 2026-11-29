@@ -66,6 +66,8 @@ pub(crate) struct CodexRuntime {
     rate_limits: super::incoming::rate_limits::RateLimits,
     title: Option<title_request::TitleRequest>,
     title_settings: Option<serde_json::Value>,
+    refusal_detail: Option<crate::acp::bindings::adapter::RefusalDetail>,
+    last_rejection_note: Option<&'static str>,
 }
 
 impl CodexRuntime {
@@ -195,18 +197,7 @@ impl CodexRuntime {
             }
             IngressDisposition::DuplicateServerRequest {
                 denial: Some(bytes),
-            } => {
-                let request_id = denial_request_id(&bytes)?;
-                let frame = OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
-                AdapterBatch::new(
-                    vec![AdapterEvent::IgnoredDuplicate],
-                    vec![AdapterEgress::new(
-                        frame,
-                        EgressToken::mandatory_deny(request_id, true),
-                    )],
-                )
-                .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)
-            }
+            } => Self::duplicate_server_request_batch(bytes),
         }
     }
 
@@ -216,17 +207,7 @@ impl CodexRuntime {
         request_digest: [u8; 32],
     ) -> Result<(AdapterEvent, Option<AdapterEgress>), AdapterRuntimeError> {
         let (event, egress) = match event {
-            IncomingEvent::Initialized { capabilities } => {
-                let frame = OutboundFrame::new(self.inner.initialized().map_err(map_adapter)?)
-                    .map_err(|_| AdapterRuntimeError::Frame)?;
-                (
-                    AdapterEvent::Initialized { capabilities },
-                    Some(AdapterEgress::new(
-                        frame,
-                        EgressToken::protocol_notification(),
-                    )),
-                )
-            }
+            IncomingEvent::Initialized { capabilities } => self.initialized_event(capabilities)?,
             IncomingEvent::SessionReady {
                 id,
                 current_model,
@@ -401,6 +382,8 @@ impl CodexRuntime {
                 AdapterEvent::Absorbed,
                 self.finish_mcp_refresh_egress(updated)?,
             ),
+            IncomingEvent::Unsupported(payload) => (AdapterEvent::Unsupported(payload), None),
+            IncomingEvent::TerminalReason(failure) => (terminal_reason(failure), None),
             IncomingEvent::Error(payload) => (AdapterEvent::Error(payload), None),
         };
         Ok((event, egress))

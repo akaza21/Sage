@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import {
   draftHarness,
   effectiveDraftChoice,
+  UNCONFIRMED_CHAT_ERROR,
 } from "../../app/newChatDraftNavigation";
 import { draftOwnedChatId } from "../../app/newChatDraftSlice";
 import { useWorkbenchStore } from "../../app/store";
@@ -135,8 +136,7 @@ export function NewChatDraftSurface({
   const errorNotice =
     draft.error || unconfirmed ? (
       <>
-        {draft.error ??
-          "Chat creation is unconfirmed. Reload chats before trying again."}
+        {draft.error ?? UNCONFIRMED_CHAT_ERROR}
         {unconfirmed ? (
           <button
             type="button"
@@ -157,7 +157,7 @@ export function NewChatDraftSurface({
     ) : null;
   return (
     <div
-      className="agent-chat-center surface surface--card"
+      className={`agent-chat-center surface surface--card${navigationCollapsed ? "" : " agent-chat-center--bare"}`}
       role="tabpanel"
       data-new-chat-draft
     >

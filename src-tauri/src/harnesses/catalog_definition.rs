@@ -4,6 +4,7 @@ pub(super) fn annotate_binding(
     definition: &mut HarnessDefinition,
     record: &crate::acp::bindings::registry::BindingRecord,
 ) {
+    definition.requires_project_root = record.requires_project_root();
     match record.bound_build() {
         Some(bound) => {
             definition.bound_version = safe_display_version(&bound.reported_version);
@@ -16,7 +17,13 @@ pub(super) fn annotate_binding(
                 bound.start_mode,
             );
         }
-        None => definition.unavailable_reason = record.unavailable_reason(),
+        None => {
+            definition.unavailable_reason = record.unavailable_reason();
+            if let Some(minimum) = record.refused_below() {
+                definition.description =
+                    format!("{} Requires {minimum} or newer.", definition.description);
+            }
+        }
     }
 }
 
@@ -79,8 +86,7 @@ pub(super) fn definition(
         brand: None,
         update: None,
         latest_version: None,
-        runs_version: None,
-        direct_from_version: None,
+        requires_project_root: false,
     };
     definition
         .validate_transport_contract()

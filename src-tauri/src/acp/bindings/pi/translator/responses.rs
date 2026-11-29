@@ -106,6 +106,7 @@ impl PiTranslator {
             let mut output = Vec::new();
             if !explained {
                 output.push(AdapterOutput::Error {
+                    command_id: response.id.clone(),
                     code: "command_failed",
                     message: message.clone(),
                 });
@@ -214,6 +215,7 @@ impl PiTranslator {
                 let id = self.resuming.take().ok_or(AdapterError::Correlation)?;
                 if response.data.get("cancelled").and_then(Value::as_bool) == Some(true) {
                     return Ok(vec![AdapterOutput::Error {
+                        command_id: response.id.clone(),
                         code: "session_switch_cancelled",
                         message: None,
                     }]);

@@ -50,11 +50,22 @@ impl HarnessAdapter for CodexRuntime {
     fn frames_repeat_terminal(&self, frames: &[Frame], resources: &dyn ResourceMapper) -> bool {
         self.ingests_as_duplicate_terminals(frames, resources)
     }
+    fn frame_rejection_note(&self) -> Option<&'static str> {
+        self.last_rejection_note
+    }
     fn discard_invalid_response(
         &mut self,
         frame: &Frame,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         self.discard_invalid_answer(frame)
+    }
+    fn recover_structural_frame(
+        &mut self,
+        frame: &Frame,
+        error: crate::acp::transport::StructuralError,
+        resources: &dyn ResourceMapper,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        self.recover_dense_frame(frame, error, resources)
     }
     fn available_commands(&self) -> std::sync::Arc<crate::acp::slash_commands::CommandState> {
         self.inner.project_terminal_handoff();
@@ -169,6 +180,14 @@ impl HarnessAdapter for CodexRuntime {
     fn child_read_pending(&self) -> bool {
         self.inner.oversize_recoverable() || self.may_receive_title_response()
     }
+    fn skips_oversize_frames(&self) -> bool {
+        self.inner.has_bound_thread()
+    }
+    fn oversize_frame_skipped(&mut self) {
+        tracing::warn!(
+            "Codex skipped an oversized idless protocol notification exceeding frame byte limit"
+        );
+    }
 
     fn answered_control(
         &mut self,
@@ -266,41 +285,13 @@ impl HarnessAdapter for CodexRuntime {
                 Ok(egress)
             }
             AdapterCommand::NewSession { native_root, model } => {
-                self.reset_session_model(model.clone());
-                self.begin_new_thread();
-                let config = self
-                    .mcp
-                    .codex_config()
-                    .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-                self.request(|adapter, id| {
-                    let root = adapter.project_root(native_root)?;
-                    let request = adapter.start(id, &root, model.as_ref())?;
-                    match config {
-                        Some(config) => request.with_config(config).map_err(Into::into),
-                        None => Ok(request),
-                    }
-                })
+                self.start_session_command(native_root, model)
             }
             AdapterCommand::ResumeSession {
                 external_session_id,
                 native_root,
                 model,
-            } => {
-                self.reset_session_model(model.clone());
-                let config = self
-                    .mcp
-                    .codex_config()
-                    .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-                self.request(|adapter, id| {
-                    let root = adapter.project_root(native_root)?;
-                    let request =
-                        adapter.resume(id, &external_session_id, &root, model.as_ref())?;
-                    match config {
-                        Some(config) => request.with_config(config).map_err(Into::into),
-                        None => Ok(request),
-                    }
-                })
-            }
+            } => self.resume_session_command(external_session_id, native_root, model),
             AdapterCommand::LoadSession {
                 external_session_id,
             } => {
@@ -354,6 +345,9 @@ impl HarnessAdapter for CodexRuntime {
         ))
     }
 
+    fn refusal_detail(&self) -> Option<crate::acp::bindings::adapter::RefusalDetail> {
+        self.refusal_detail.clone()
+    }
     fn ingest(
         &mut self,
         frame: &Frame,
@@ -423,4 +417,5 @@ mod command_method;
 mod native_turn;
 mod permission_egress;
 mod request_egress;
+mod session_commands;
 use command_method::command_method;

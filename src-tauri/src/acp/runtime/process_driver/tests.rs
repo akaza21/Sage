@@ -1235,7 +1235,9 @@ fn malformed_pump_input_process_exit_and_mandatory_failure_all_request_teardown(
             malformed.terminal_outcome(),
             Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
                 reason: sage_acp_protocol::lifecycle::TurnTerminalReason::ProtocolError,
-                message: Some("harness sent a malformed protocol frame".to_owned()),
+                message: Some(
+                    "harness sent a malformed protocol frame: invalid JSON syntax".to_owned()
+                ),
                 remediation: None,
             })
         );
@@ -2214,4 +2216,85 @@ fn every_teardown_cause_maps_to_a_truthful_terminal_reason() {
             TurnTerminalReason::CancelledByUser,
         ]
     );
+}
+
+#[test]
+fn malformed_and_oversized_frame_teardowns_surface_actionable_redacted_diagnostics() {
+    use sage_acp_protocol::lifecycle::{TurnTerminalOutcome, TurnTerminalReason};
+
+    runtime().block_on(async {
+        // Duplicate key carries exact structural error label and safe method tag.
+        let (mut dup_driver, _, _, _) = build_driver(Vec::new(), VecDeque::new());
+        let mailbox = DriverMailbox::new().expect("mailbox");
+        mailbox
+            .try_push_chunk(b"{\"method\":\"item/completed\",\"id\":1,\"id\":2}\n".to_vec())
+            .expect("chunk");
+        assert_eq!(
+            dup_driver.run_next(&mailbox).await,
+            Err(DriverError::TeardownRequired(
+                TeardownCause::ProtocolFailure
+            ))
+        );
+        let outcome: TurnTerminalOutcome = dup_driver.terminal_outcome().expect("outcome");
+        assert_eq!(outcome.reason, TurnTerminalReason::ProtocolError);
+        let msg = outcome.message.expect("message");
+        assert!(msg.contains("duplicate JSON object key"), "{msg}");
+        assert!(msg.contains("(method: item/completed)"), "{msg}");
+
+        // Unsafe method string carrying paths/secrets must never leak into terminal detail.
+        let (mut array_driver, _, _, _) = build_driver(Vec::new(), VecDeque::new());
+        let mailbox = DriverMailbox::new().expect("mailbox");
+        let dense_values: Vec<u32> = (0..600).collect();
+        let unsafe_payload = serde_json::json!({
+            "method": r"C:\private\alice\sk-live-secret-99",
+            "values": dense_values
+        });
+        let mut line = serde_json::to_vec(&unsafe_payload).unwrap();
+        line.push(b'\n');
+        for chunk in line.chunks(4096) {
+            mailbox.try_push_chunk(chunk.to_vec()).expect("chunk");
+        }
+        assert_eq!(
+            array_driver.run_next(&mailbox).await,
+            Err(DriverError::TeardownRequired(
+                TeardownCause::ProtocolFailure
+            ))
+        );
+        let msg = array_driver
+            .terminal_outcome()
+            .and_then(|o| o.message)
+            .expect("message");
+        assert!(msg.contains("array entry count limit exceeded"), "{msg}");
+        assert!(!msg.contains("alice"), "{msg}");
+        assert!(!msg.contains("sk-live-secret-99"), "{msg}");
+
+        // Oversize frame (> 1 MiB) when skip is off carries transport Oversize reason + method.
+        let (mut oversize_driver, _, _, _) = build_driver(Vec::new(), VecDeque::new());
+        let mailbox = DriverMailbox::new().expect("mailbox");
+        let prefix = br#"{"method":"huge/frame","blob":""#;
+        mailbox.try_push_chunk(prefix.to_vec()).expect("prefix");
+        let chunk = vec![b'a'; 8_000];
+        let mut pushed = prefix.len();
+        let mut hit_teardown = None;
+        while pushed <= LIMITS.wire.frame_bytes as usize + 8_192 {
+            mailbox.try_push_chunk(chunk.clone()).expect("body chunk");
+            pushed += chunk.len();
+            if let Err(err) = oversize_driver.run_next(&mailbox).await {
+                hit_teardown = Some(err);
+                break;
+            }
+        }
+        assert_eq!(
+            hit_teardown,
+            Some(DriverError::TeardownRequired(
+                TeardownCause::ProtocolFailure
+            ))
+        );
+        let msg = oversize_driver
+            .terminal_outcome()
+            .and_then(|o| o.message)
+            .expect("oversize message");
+        assert!(msg.contains("exceeded maximum byte limit"), "{msg}");
+        assert!(msg.contains("(method: huge/frame)"), "{msg}");
+    });
 }

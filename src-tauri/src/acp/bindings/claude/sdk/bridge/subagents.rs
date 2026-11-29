@@ -3,21 +3,21 @@
 //! subagent running in the background outlives its tool result and the turn;
 //! its `task_notification` closes it instead.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::{Inbound, MAX_TRACKED_TOOLS, SdkBridge, notices::prose};
-use crate::acp::bindings::claude::runtime::{ChildEvent, ChildOutcome, OPEN_CHILDREN};
-use crate::acp::bindings::claude::sdk::tools::{result_text, text_content, tool_fields};
+use super::{
+    BridgeChildEvent, BridgeEvent, ChildOutcome, Inbound, MAX_TRACKED_TOOLS, SdkBridge,
+    notices::prose,
+};
+use crate::acp::bindings::claude::OPEN_CHILDREN;
+use crate::acp::bindings::claude::sdk::tools::result_text;
 
 #[derive(Debug, Default)]
 pub(super) struct Subagent {
-    /// Claude Code's task id for the subagent, from its task events, its
-    /// async launch result (`agentId`) or its own frames (`agent_id`).
     task_id: Option<String>,
     background: bool,
 }
 
-/// Claude Code's subagent tool, under its current and earlier name.
 fn spawns(name: &str) -> bool {
     matches!(name, "Agent" | "Task")
 }
@@ -41,7 +41,7 @@ impl SdkBridge {
                 .and_then(|text| prose(text, max))
         };
         self.subagents.insert(id.to_owned(), Subagent::default());
-        inbound.children.push(ChildEvent::Spawned {
+        inbound.children.push(BridgeChildEvent::Spawned {
             key: id.to_owned(),
             label: text("description", 512)
                 .or_else(|| text("subagent_type", 512))
@@ -84,16 +84,11 @@ impl SdkBridge {
                             let Some(text) = block.get("text").and_then(Value::as_str) else {
                                 continue;
                             };
-                            self.child(
-                                inbound,
-                                key,
-                                json!({
-                                    "sessionUpdate": "agent_message_chunk",
-                                    "itemId": format!("{message_id}:{index}"),
-                                    "content": {"type": "text", "text": text},
-                                    "_meta": {"complete": true},
-                                }),
-                            );
+                            inbound.children.push(BridgeChildEvent::Text {
+                                key: key.to_owned(),
+                                item_id: format!("{message_id}:{index}"),
+                                text: text.to_owned(),
+                            });
                         }
                         Some("tool_use") => self.child_tool(key, block, inbound),
                         _ => {}
@@ -109,16 +104,13 @@ impl SdkBridge {
                         continue;
                     };
                     let failed = block.get("is_error").and_then(Value::as_bool) == Some(true);
-                    let mut update = json!({
-                        "sessionUpdate": "tool_call_update",
-                        "toolCallId": id,
-                        "status": if failed { "failed" } else { "completed" },
-                        "_meta": {"claudeCode": {"toolName": name}},
+                    inbound.children.push(BridgeChildEvent::ToolFinish {
+                        key: key.to_owned(),
+                        id: id.to_owned(),
+                        name,
+                        failed,
+                        text: result_text(block.get("content")),
                     });
-                    if let Some(text) = result_text(block.get("content")) {
-                        update["content"] = json!([text_content(&text)]);
-                    }
-                    self.child(inbound, key, update);
                 }
             }
             _ => {}
@@ -137,17 +129,11 @@ impl SdkBridge {
         }
         self.child_tools
             .insert(id.to_owned(), (key.to_owned(), name.to_owned()));
-        let mut update = tool_fields(name, block.get("input").unwrap_or(&Value::Null));
-        update.insert("sessionUpdate".into(), "tool_call".into());
-        update.insert("toolCallId".into(), id.into());
-        update.insert("status".into(), "in_progress".into());
-        self.child(inbound, key, update.into());
-    }
-
-    fn child(&self, inbound: &mut Inbound, key: &str, update: Value) {
-        inbound.children.push(ChildEvent::Update {
+        inbound.children.push(BridgeChildEvent::ToolStart {
             key: key.to_owned(),
-            update: self.update(update),
+            id: id.to_owned(),
+            name: name.to_owned(),
+            input: block.get("input").cloned().unwrap_or(Value::Null),
         });
     }
 
@@ -163,43 +149,45 @@ impl SdkBridge {
             .collect();
         for (id, name) in open {
             self.child_tools.remove(&id);
-            self.child(
-                inbound,
-                key,
-                json!({
-                    "sessionUpdate": "tool_call_update", "toolCallId": id, "status": "failed",
-                    "_meta": {"claudeCode": {"toolName": name}},
-                }),
-            );
+            inbound.children.push(BridgeChildEvent::ToolFinish {
+                key: key.to_owned(),
+                id,
+                name,
+                failed: true,
+                text: None,
+            });
         }
-        inbound.children.push(ChildEvent::Ended {
+        inbound.children.push(BridgeChildEvent::Ended {
             key: key.to_owned(),
             outcome,
         });
     }
 
     /// How a finished turn closes its unfinished rows: failed, except a
-    /// tool it allowed a background subagent to run. That row only carried
-    /// the approval, so it completes with it; the tool's own row in the
-    /// subagent's transcript takes its result, or fails when the subagent ends.
-    pub(super) fn unfinished_tools(&mut self) -> Vec<(String, String, &'static str)> {
+    /// tool it allowed a background subagent to run.
+    pub(super) fn unfinished_tools(&mut self) -> Vec<BridgeEvent> {
         let allowed = std::mem::take(&mut self.allowed_tools);
         std::mem::take(&mut self.tools)
             .into_iter()
-            .map(|(tool, name)| {
+            .filter_map(|(tool, name)| {
                 let delegated = allowed
                     .get(&tool)
                     .and_then(|agent| self.asking_subagent(agent.as_deref(), &tool))
                     .is_some_and(|subagent| subagent.background);
-                let status = if delegated { "completed" } else { "failed" };
-                (tool, name, status)
+                if self.interrupted && !delegated {
+                    return None;
+                }
+                Some(BridgeEvent::ToolFinish {
+                    id: tool,
+                    name,
+                    failed: !delegated,
+                    text: None,
+                    exit_code: None,
+                })
             })
             .collect()
     }
 
-    /// The subagent that asked to run `tool`: the one Claude Code named by
-    /// `agent`, its agent id, or else the one that reported the tool. Asked
-    /// once the turn ends, when Sage has had the most frames to learn the id.
     fn asking_subagent(&self, agent: Option<&str>, tool: &str) -> Option<&Subagent> {
         agent
             .and_then(|agent| {
@@ -227,9 +215,6 @@ impl SdkBridge {
         }
     }
 
-    /// A subagent's tool result that only reports its launch into the
-    /// background leaves its transcript open, and names the task whose
-    /// `task_notification` will settle it.
     pub(super) fn keeps_open_after_launch(&mut self, key: &str, output: Option<&Value>) -> bool {
         let Some(subagent) = self.subagents.get_mut(key) else {
             return false;
@@ -244,9 +229,6 @@ impl SdkBridge {
         subagent.background
     }
 
-    /// Follows a subagent's background task: `task_started` names it,
-    /// `task_updated` may move it to the background and `task_notification`
-    /// ends it.
     pub(super) fn subagent_task(&mut self, sdk: &Value, inbound: &mut Inbound) {
         let field = |key: &str| sdk.get(key).and_then(Value::as_str);
         let Some(task_id) = field("task_id") else {

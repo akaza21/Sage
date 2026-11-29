@@ -1,7 +1,10 @@
 use serde_json::Value;
 
 use super::SdkBridge;
-use crate::acp::goal::{GoalProgress, GoalSnapshot, GoalState, GoalStatus, valid_objective};
+use crate::acp::{
+    goal::{GoalProgress, GoalSnapshot, GoalState, GoalStatus, valid_objective},
+    slash_commands::{AvailableCommand, CommandSource},
+};
 use sage_acp_protocol::intent::GoalCapabilities;
 
 /// Only the CLI's built-in command proves native goal support; custom commands may share its name.
@@ -20,13 +23,11 @@ impl SdkBridge {
         }
     }
 
-    /// Follows each catalog Claude Code reports, as Sage lists it, and hands
-    /// the list back. A failed read reports no catalog and changes nothing.
-    pub(super) fn goal_support(&mut self, commands: Value) -> Value {
-        self.goals_enabled = commands.as_array().is_some_and(|commands| {
-            commands.iter().any(|command| {
-                command["name"] == GOAL_COMMAND && command["_meta"]["source"] == "builtin"
-            })
+    /// Follows each catalog Claude Code reports, as Sage lists it. A failed read
+    /// reports no catalog and changes nothing.
+    pub(super) fn goal_support(&mut self, commands: &[AvailableCommand]) {
+        self.goals_enabled = commands.iter().any(|command| {
+            command.name == GOAL_COMMAND && command.source == CommandSource::Builtin
         });
         if !self.goals_enabled {
             self.goal = GoalState::Unsupported;
@@ -34,7 +35,6 @@ impl SdkBridge {
             // A listed command does not prove that no goal is set.
             self.goal = GoalState::Unavailable;
         }
-        commands
     }
 
     pub(in crate::acp::bindings::claude::sdk) fn goal_command_name(&self) -> &'static str {

@@ -27,7 +27,7 @@
   min-height: 28px;
   align-items: center;
   gap: 6px;
-  padding-inline: var(--space-2);
+  padding: 0 var(--space-2);
   color: var(--color-text-muted);
   font-size: var(--font-size-xs);
 }
@@ -38,22 +38,20 @@
   flex: none;
 }
 
-.acp-permission-prompt__kind > span {
-  margin-inline-start: auto;
+.acp-permission-prompt__kind > :is(span, p + *) {
+  margin-left: auto;
 }
 
 .acp-permission-prompt__question {
   min-width: 0;
   margin: 0;
-  color: var(--color-text-primary);
-  font-size: var(--font-size-md);
   font-weight: var(--font-weight-medium);
 }
 
 .acp-permission-prompt__reason {
   display: -webkit-box;
   margin: 0;
-  padding-inline: var(--space-2);
+  padding: 0 var(--space-2);
   overflow: hidden;
   color: var(--color-text-muted);
   -webkit-box-orient: vertical;
@@ -99,7 +97,6 @@
   color: var(--color-text-secondary);
   background: transparent;
   font-size: var(--font-size-md);
-  transition: box-shadow 0.15s cubic-bezier(0.4, 0, 0.2, 1);
   text-align: start;
   cursor: pointer;
 }
@@ -136,6 +133,10 @@ button.acp-permission-prompt__option:first-child {
   margin: 2px var(--space-1);
   padding: 6px 10px;
   resize: vertical;
+}
+
+.acp-permission-prompt__write-in,
+.acp-user-input__text {
   border: var(--border-width) solid var(--color-hairline-strong);
   border-radius: var(--radius-approval-box);
   color: var(--color-text-primary);
@@ -182,20 +183,17 @@ button.acp-permission-prompt__option:first-child {
   background: var(--color-fill-soft);
 }
 
-.acp-permission-prompt__actions
-  :is(.acp-permission-prompt__submit, button[type="submit"]) {
+.acp-permission-prompt__actions .acp-permission-prompt__submit {
   color: var(--color-status-foreground);
   background: var(--color-accent);
 }
 
 .acp-permission-prompt__actions
-  :is(.acp-permission-prompt__submit, button[type="submit"]):hover:not(
-    :disabled
-  ) {
+  .acp-permission-prompt__submit:hover:not(:disabled) {
   background: var(--color-accent-hover);
 }
 
-.acp-permission-prompt button:focus-visible {
+.acp-permission-prompt :is(button, .acp-user-input__text):focus-visible {
   outline: var(--focus-ring);
   outline-offset: 1px;
 }
@@ -221,7 +219,7 @@ button.acp-permission-prompt__option:first-child {
 
 .acp-permission-prompt__risk {
   margin: 0;
-  padding-inline: var(--space-2);
+  padding: 0 var(--space-2);
   color: var(--color-danger);
 }
 

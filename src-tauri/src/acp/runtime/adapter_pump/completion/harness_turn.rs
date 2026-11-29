@@ -18,7 +18,11 @@ pub(crate) fn refused_turn_notice() -> Result<SessionNotice, AdapterPumpError> {
         identity: None,
         level: SessionNoticeLevel::Error,
         diagnostic: false,
-        text: RequiredText::new("text", REFUSED_TURN).map_err(|_| AdapterPumpError::Frame)?,
+        text: RequiredText::new("text", REFUSED_TURN).map_err(|_| {
+            AdapterPumpError::Frame(crate::acp::transport::FrameFailure::kind_only(
+                crate::acp::transport::FrameFailureKind::PayloadContract,
+            ))
+        })?,
         source: None,
     })
 }
@@ -59,9 +63,12 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         self.turn_started = false;
         crate::acp::runtime::adapter_pump::write_idle_egress(&mut self.adapter, egress, transport)?;
         let frame = if self.idle_decoder.has_pending_input() {
-            self.idle_decoder
-                .drain_pending()
-                .map_err(|_| AdapterPumpError::Frame)?
+            self.idle_decoder.drain_pending().map_err(|error| {
+                let method = self.idle_decoder.take_rejected_method();
+                AdapterPumpError::Frame(crate::acp::transport::FrameFailure::from_transport(
+                    error, method,
+                ))
+            })?
         } else {
             None
         };

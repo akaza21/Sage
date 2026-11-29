@@ -15,6 +15,8 @@ import {
   isOneOf,
   isRecord,
   safeIdentifier,
+  safeInt,
+  safeList,
   safeNullableIdentifier,
   safeNullableText,
   safeText,
@@ -77,13 +79,7 @@ export function safeResourceLocation(
 }
 
 function safeNullableBoundedNumber(value: unknown): number | null | undefined {
-  if (value === null) return null;
-  return typeof value === "number" &&
-    Number.isSafeInteger(value) &&
-    value >= 0 &&
-    value <= 1_000_000
-    ? value
-    : undefined;
+  return value === null ? null : (safeInt(value, 0, 1_000_000) ?? undefined);
 }
 
 function safeNullableInteger(
@@ -91,13 +87,9 @@ function safeNullableInteger(
   minimum: number,
   maximum: number,
 ): number | null | undefined {
-  if (value === undefined || value === null) return null;
-  return typeof value === "number" &&
-    Number.isSafeInteger(value) &&
-    value >= minimum &&
-    value <= maximum
-    ? value
-    : undefined;
+  return value === undefined || value === null
+    ? null
+    : (safeInt(value, minimum, maximum) ?? undefined);
 }
 
 function safeFlag(value: unknown): boolean | undefined {
@@ -105,16 +97,8 @@ function safeFlag(value: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
 }
 
-function safeToolResources(
-  value: unknown,
-  limit: number,
-): SafeResourceLocation[] | undefined {
-  if (!Array.isArray(value) || value.length > limit) return undefined;
-  const resources = value.map(safeResourceLocation);
-  return resources.some((resource) => !resource)
-    ? undefined
-    : (resources as SafeResourceLocation[]);
-}
+const safeToolResources = (value: unknown, limit: number) =>
+  safeList(value, limit, safeResourceLocation) ?? undefined;
 
 function safeOptionalText(
   value: unknown,
@@ -198,17 +182,13 @@ function safeFilePair(value: Record<string, unknown>): FilePairMetadata | null {
       : null;
   }
   const snapshotRevision = safeCounter(value.snapshotRevision, false);
+  const oldBytes = safeInt(value.oldBytes, 0, AGENT_DIFF_SIDE_BYTES);
+  const newBytes = safeInt(value.newBytes, 0, AGENT_DIFF_SIDE_BYTES);
   if (
     value.pairState !== "available" ||
     !snapshotRevision ||
-    typeof value.oldBytes !== "number" ||
-    !Number.isSafeInteger(value.oldBytes) ||
-    value.oldBytes < 0 ||
-    value.oldBytes > AGENT_DIFF_SIDE_BYTES ||
-    typeof value.newBytes !== "number" ||
-    !Number.isSafeInteger(value.newBytes) ||
-    value.newBytes < 0 ||
-    value.newBytes > AGENT_DIFF_SIDE_BYTES ||
+    oldBytes === null ||
+    newBytes === null ||
     typeof value.contentDigest !== "string" ||
     !/^[0-9a-f]{64}$/.test(value.contentDigest)
   )
@@ -216,8 +196,8 @@ function safeFilePair(value: Record<string, unknown>): FilePairMetadata | null {
   return {
     pairState: "available",
     snapshotRevision,
-    oldBytes: value.oldBytes,
-    newBytes: value.newBytes,
+    oldBytes,
+    newBytes,
     contentDigest: value.contentDigest,
   };
 }

@@ -121,10 +121,7 @@ export function SourceRepositoryControl({
             const store = useWorkbenchStore.getState();
             if (transport.kind === "pull") {
               void store.pullRepository(repository.rootId);
-            } else if (
-              transport.kind === "push" ||
-              transport.kind === "publish"
-            ) {
+            } else if ("remote" in transport) {
               void store.pushRemote(repository.rootId, transport.remote);
             }
           }}

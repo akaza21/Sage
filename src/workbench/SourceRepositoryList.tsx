@@ -46,11 +46,9 @@ export const SourceRepositoryList = memo(function SourceRepositoryList({
                 type="button"
                 className="source-repositories__row"
                 aria-label={
-                  !summary
-                    ? name
-                    : isRepo
-                      ? `${name}, ${summary.branch ?? "no branch"}, ${count} change${count === "1" ? "" : "s"}`
-                      : `${name}, unavailable`
+                  summary
+                    ? `${name}, ${isRepo ? `${summary.branch ?? "no branch"}, ${count} change${count === "1" ? "" : "s"}` : "unavailable"}`
+                    : name
                 }
                 aria-current={current ? "true" : undefined}
                 title={summary?.message ?? undefined}

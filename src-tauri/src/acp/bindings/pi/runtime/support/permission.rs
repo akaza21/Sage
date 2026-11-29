@@ -231,7 +231,17 @@ impl PiRuntime {
                     {
                         Some(Prepared::Edit(_)) => ToolCategory::Edit,
                         Some(Prepared::Shell(_)) => ToolCategory::Execute,
-                        Some(Prepared::Extension(_)) => ToolCategory::Extension,
+                        Some(Prepared::Extension(ext)) => match self
+                            .active_turn
+                            .as_ref()
+                            .and_then(|turn| turn.tools.get(&ext.tool_id))
+                        {
+                            Some(NormalizedPayload::ToolCall {
+                                category: ToolCategory::Mcp,
+                                ..
+                            }) => ToolCategory::Mcp,
+                            _ => ToolCategory::Extension,
+                        },
                         None => ToolCategory::Other,
                     },
                     // Prepare admits only paths and commands that fit and show exactly.

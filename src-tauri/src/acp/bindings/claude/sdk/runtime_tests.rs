@@ -7,6 +7,8 @@ mod cancel;
 mod child_store;
 #[path = "runtime_elicitation_tests.rs"]
 mod elicitation;
+#[path = "parity_tests.rs"]
+mod parity;
 #[path = "runtime_plan_tests.rs"]
 mod plan;
 #[path = "runtime_refresh_tests.rs"]
@@ -56,14 +58,20 @@ fn runtime() -> ClaudeSdkRuntime {
 
 fn runtime_at(native_root: &str) -> ClaudeSdkRuntime {
     let mut runtime = ClaudeSdkRuntime {
-        session: ClaudeRuntime::for_session(
-            [7; 32],
-            RuntimeEpoch::new(1).unwrap(),
-            SageAgentSessionId::parse("session-claude-sdk").unwrap(),
-            super::super::admission::CLAUDE_CODE_VERSION,
-        ),
         bridge: None,
-        children: Default::default(),
+        translator: SdkTranslator::default(),
+        capabilities: None,
+        active: None,
+        next_turn_seq: 0,
+        denials: BTreeMap::new(),
+        next_denial_sequence: 0,
+        next_egress_id: 0,
+        pending_session_open: None,
+        pending_config: false,
+        selected_mode: None,
+        refusal_detail: None,
+        deferred: Vec::new(),
+        delivery_unknown: None,
         native: None,
         usage: Arc::default(),
         sent: Vec::new(),
@@ -74,6 +82,7 @@ fn runtime_at(native_root: &str) -> ClaudeSdkRuntime {
         root: None,
         cwd: None,
         epoch: RuntimeEpoch::new(1).unwrap(),
+        session_id: SageAgentSessionId::parse("session-claude-sdk").unwrap(),
     };
     runtime.bind_activation(&ActivationMode::New {
         native_root: native_root.into(),
@@ -2224,5 +2233,65 @@ fn an_expired_sign_in_is_refused_with_claude_codes_own_words_and_retry_first() {
             .remediation()
             .is_some_and(|hint| hint.starts_with("Retry")),
         "{detail:?}"
+    );
+}
+
+#[test]
+fn dense_sdk_tool_result_compacts_preserving_tool_outcome_and_live_turn() {
+    use crate::acp::transport::StructuralError;
+
+    let mut runtime = prompted();
+    let assistant = frame(json!({
+        "type": "assistant",
+        "parent_tool_use_id": null,
+        "message": {
+            "id": "msg-tool-1",
+            "content": [{
+                "type": "tool_use",
+                "id": "call-dense-1",
+                "name": "mcp_fetch",
+                "input": { "url": "https://example.test/tree" }
+            }]
+        }
+    }));
+    runtime.ingest(&assistant, &Mapper).expect("tool use");
+
+    let dense_entries: Vec<Value> = (0..700)
+        .map(|i| json!({"path": format!("src/f{i}.rs"), "mode": "100644"}))
+        .collect();
+    let dense_result = frame(json!({
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+            "id": "msg-tool-res-1",
+            "content": [{
+                "type": "tool_result",
+                "tool_use_id": "call-dense-1",
+                "is_error": false,
+                "content": { "tree": dense_entries }
+            }]
+        }
+    }));
+    assert_eq!(
+        runtime.validate_ingress(&dense_result),
+        Err(StructuralError::ArrayTooLarge)
+    );
+    let recovered = runtime
+        .recover_structural_frame(&dense_result, StructuralError::ArrayTooLarge, &Mapper)
+        .expect("dense SDK tool result recovers cleanly");
+    assert!(
+        recovered
+            .events()
+            .iter()
+            .any(|event| matches!(event, AdapterEvent::Item { .. })),
+        "tool update must project bounded output: {:?}",
+        recovered.events()
+    );
+
+    assert!(
+        runtime
+            .recover_structural_frame(&dense_result, StructuralError::DuplicateKey, &Mapper)
+            .is_err(),
+        "non-density structural errors must fail closed"
     );
 }

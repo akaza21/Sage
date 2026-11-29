@@ -110,7 +110,7 @@ fn live_reject_only_permission_is_published_without_approval() {
 #[test]
 fn advertised_claude_ask_emits_prompt_then_requires_permission() {
     let capabilities =
-        crate::acp::bindings::access_policy::access_modes("claude-agent-acp", "0.76.0", true);
+        crate::acp::bindings::access_policy::access_modes("claude-code-sdk", "2.1.300", true);
     assert_eq!(
         capabilities[0].id,
         sage_acp_protocol::access_mode::SessionAccessMode::Ask

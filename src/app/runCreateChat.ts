@@ -22,6 +22,16 @@ export type CreateChatResult =
   | { status: "not-created" }
   | { status: "unconfirmed"; reconcile?: () => Promise<CreateChatResult> };
 
+const CREATE_CHAT_FAILED = "Could not create the chat. Try again.";
+
+function failCreate(
+  set: StoreApi<WorkbenchState>["setState"],
+  error = CREATE_CHAT_FAILED,
+): CreateChatResult {
+  set({ projectTransitioning: false, error });
+  return { status: "not-created" };
+}
+
 export async function runCreateChat(
   input: {
     set: StoreApi<WorkbenchState>["setState"];
@@ -61,19 +71,11 @@ export async function runCreateChat(
   try {
     await get().flushActiveEditor();
   } catch {
-    set({
-      projectTransitioning: false,
-      error: "Could not save the editor. Try again.",
-    });
-    return { status: "not-created" };
+    return failCreate(set, "Could not save the editor. Try again.");
   }
   const current = currentProjectLayout(get());
   if (!current && projectId !== null) {
-    set({
-      projectTransitioning: false,
-      error: "Open a project before starting a new chat.",
-    });
-    return { status: "not-created" };
+    return failCreate(set, "Open a project before starting a new chat.");
   }
   if (foreign && current && !chatId) {
     const confirmed = await commitIdentityChatResult({
@@ -81,7 +83,7 @@ export async function runCreateChat(
       get,
       applyProjection,
       loadAuthoritativeProjection,
-      failedMessage: "Could not create the chat. Try again.",
+      failedMessage: CREATE_CHAT_FAILED,
       failureMessage:
         "Chat creation is unconfirmed. Reopen the project before retrying.",
       invoke: () =>
@@ -174,7 +176,7 @@ async function createOnActiveProject(input: {
       const outcome = await loadAuthoritativeProjection(generation, classify);
       if (outcome === "committed") return await confirm();
       if (outcome === "unchanged") {
-        set({ error: "Could not create the chat. Try again." });
+        set({ error: CREATE_CHAT_FAILED });
         return { status: "not-created" };
       }
     } catch {
@@ -200,13 +202,7 @@ async function createOnActiveProject(input: {
     );
     committed = result.committed;
     validateTransitionIntent(result, input.expectedTransitionEpoch);
-    if (!result.committed) {
-      set({
-        projectTransitioning: false,
-        error: "Could not create the chat. Try again.",
-      });
-      return { status: "not-created" };
-    }
+    if (!result.committed) return failCreate(set);
     const generation = nextProjectGeneration(get().projectGeneration);
     set({ projectGeneration: generation, repositoryRefreshing: false });
     if (result.snapshot) {
@@ -229,14 +225,7 @@ async function createOnActiveProject(input: {
     }
     return await confirm();
   } catch {
-    if (mutationInvoked) {
-      return reconcile();
-    } else {
-      set({
-        projectTransitioning: false,
-        error: "Could not create the chat. Try again.",
-      });
-    }
+    if (mutationInvoked) return reconcile();
+    return failCreate(set);
   }
-  return { status: "not-created" };
 }

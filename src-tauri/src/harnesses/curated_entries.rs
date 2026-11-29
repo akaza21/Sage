@@ -246,6 +246,27 @@ mod tests {
     }
 
     #[test]
+    fn catalog_reports_which_bindings_need_a_project_root() {
+        let definitions = HarnessCatalog::with_codex_registration_and_presence(
+            CodexBindingRegistration::unavailable_for_test(),
+            CodexHostPresence::Absent,
+        )
+        .settled_for_test()
+        .definitions();
+        for (id, required) in [
+            ("codex", true),
+            ("claude-code", false),
+            ("opencode", false),
+            ("pi", false),
+            ("gemini-cli", false),
+            (SIMULATOR_ID, false),
+        ] {
+            let wire = serde_json::to_value(by_id(&definitions, id)).unwrap();
+            assert_eq!(wire["requiresProjectRoot"], required, "{id}");
+        }
+    }
+
+    #[test]
     fn catalog_projects_an_absent_unbound_acp_harness_without_a_binding() {
         let catalog = HarnessCatalog::with_codex_registration_and_presence(
             CodexBindingRegistration::unavailable_for_test(),
@@ -381,8 +402,7 @@ mod tests {
                     "brand",
                     "update",
                     "latestVersion",
-                    "runsVersion",
-                    "directFromVersion"
+                    "requiresProjectRoot"
                 ]
                 .into_iter()
                 .collect()
@@ -403,7 +423,7 @@ mod tests {
             by_id(&snapshot.harnesses, "claude-code")
                 .binding_id
                 .as_deref(),
-            Some("claude-agent-acp")
+            Some("claude-code-sdk")
         );
         assert_eq!(
             by_id(&snapshot.harnesses, "opencode").binding_id.as_deref(),

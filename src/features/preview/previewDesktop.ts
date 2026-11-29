@@ -41,6 +41,15 @@ type PreviewFailure = {
 };
 
 const MAX_PREVIEW_TARGETS = 16;
+const REQUEST_KEYS = [
+  "projectId",
+  "projectGeneration",
+  "expectedTransitionEpoch",
+  "chatId",
+  "sessionId",
+  "runtimeEpoch",
+] as const;
+const TARGET_KEYS = [...REQUEST_KEYS, "rootId", "scriptName"] as const;
 
 export function previewDesktopAvailable(): boolean {
   return isTauriRuntime();
@@ -76,26 +85,25 @@ function isLoopbackOrigin(value: unknown): value is string {
   }
 }
 
+function validIdentity(value: Record<string, unknown>, numericMatch: boolean) {
+  return (
+    safeIdentifier(value.projectId) &&
+    safeCounter(value.projectGeneration, true) &&
+    safeEpoch(value.expectedTransitionEpoch) &&
+    (numericMatch
+      ? Number(value.projectGeneration) === value.expectedTransitionEpoch
+      : value.projectGeneration === String(value.expectedTransitionEpoch)) &&
+    safeIdentifier(value.chatId) &&
+    safeIdentifier(value.sessionId) &&
+    safeCounter(value.runtimeEpoch, false)
+  );
+}
+
 function assertTarget(value: unknown): asserts value is PreviewTargetRef {
   if (
     !isRecord(value) ||
-    !hasExactKeys(value, [
-      "projectId",
-      "projectGeneration",
-      "expectedTransitionEpoch",
-      "chatId",
-      "sessionId",
-      "runtimeEpoch",
-      "rootId",
-      "scriptName",
-    ]) ||
-    !safeIdentifier(value.projectId) ||
-    !safeCounter(value.projectGeneration, true) ||
-    !safeEpoch(value.expectedTransitionEpoch) ||
-    value.projectGeneration !== String(value.expectedTransitionEpoch) ||
-    !safeIdentifier(value.chatId) ||
-    !safeIdentifier(value.sessionId) ||
-    !safeCounter(value.runtimeEpoch, false) ||
+    !hasExactKeys(value, TARGET_KEYS) ||
+    !validIdentity(value, false) ||
     !safeIdentifier(value.rootId) ||
     (value.scriptName !== "dev" && value.scriptName !== "start")
   ) {
@@ -113,17 +121,15 @@ function hasExactKeys(
   );
 }
 
+function sameRequest(
+  left: PreviewDiscoveryRequest,
+  right: PreviewDiscoveryRequest,
+): boolean {
+  return REQUEST_KEYS.every((key) => left[key] === right[key]);
+}
+
 function sameTarget(left: PreviewTargetRef, right: PreviewTargetRef): boolean {
-  return (
-    left.projectId === right.projectId &&
-    left.projectGeneration === right.projectGeneration &&
-    left.expectedTransitionEpoch === right.expectedTransitionEpoch &&
-    left.chatId === right.chatId &&
-    left.sessionId === right.sessionId &&
-    left.runtimeEpoch === right.runtimeEpoch &&
-    left.rootId === right.rootId &&
-    left.scriptName === right.scriptName
-  );
+  return TARGET_KEYS.every((key) => left[key] === right[key]);
 }
 
 function assertRequest(
@@ -131,21 +137,8 @@ function assertRequest(
 ): asserts value is PreviewDiscoveryRequest {
   if (
     !isRecord(value) ||
-    !hasExactKeys(value, [
-      "projectId",
-      "projectGeneration",
-      "expectedTransitionEpoch",
-      "chatId",
-      "sessionId",
-      "runtimeEpoch",
-    ]) ||
-    !safeIdentifier(value.projectId) ||
-    !safeCounter(value.projectGeneration, true) ||
-    !safeEpoch(value.expectedTransitionEpoch) ||
-    Number(value.projectGeneration) !== value.expectedTransitionEpoch ||
-    !safeIdentifier(value.chatId) ||
-    !safeIdentifier(value.sessionId) ||
-    !safeCounter(value.runtimeEpoch, false)
+    !hasExactKeys(value, REQUEST_KEYS) ||
+    !validIdentity(value, true)
   ) {
     throw new PreviewDesktopError(
       invalid("Preview request identity is invalid."),
@@ -225,16 +218,7 @@ export async function discoverPreviewTargets(
     response.transitionEpoch !== exactRequest.expectedTransitionEpoch ||
     response.targets.length > MAX_PREVIEW_TARGETS ||
     typeof response.truncated !== "boolean" ||
-    !response.targets.every(
-      (target) =>
-        target.projectId === exactRequest.projectId &&
-        target.projectGeneration === exactRequest.projectGeneration &&
-        target.expectedTransitionEpoch ===
-          exactRequest.expectedTransitionEpoch &&
-        target.chatId === exactRequest.chatId &&
-        target.sessionId === exactRequest.sessionId &&
-        target.runtimeEpoch === exactRequest.runtimeEpoch,
-    )
+    !response.targets.every((target) => sameRequest(target, exactRequest))
   ) {
     throw new PreviewDesktopError(
       invalid("Preview discovery returned an invalid response."),
@@ -244,76 +228,64 @@ export async function discoverPreviewTargets(
 }
 
 function safeEpoch(value: unknown): value is number {
-  return (
-    typeof value === "number" &&
-    Number.isSafeInteger(value) &&
-    value >= 0 &&
-    value <= Number.MAX_SAFE_INTEGER
-  );
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+async function invokeTarget<T extends { ref: PreviewTargetRef }>(
+  command: string,
+  ref: PreviewTargetRef,
+  invalidMessage: string,
+  check?: (response: Record<string, unknown>) => string | null,
+): Promise<T> {
+  assertTarget(ref);
+  const response = await invokePreview<unknown>(command, ref);
+  if (!isRecord(response) || response.ref === undefined) {
+    throw new PreviewDesktopError(invalid(invalidMessage));
+  }
+  const extraError = check?.(response);
+  if (extraError) throw new PreviewDesktopError(invalid(extraError));
+  assertTarget(response.ref);
+  if (!sameTarget(response.ref, ref)) {
+    throw new PreviewDesktopError(invalid(invalidMessage));
+  }
+  return response as T;
 }
 
 export async function getPreviewHealth(
   ref: PreviewTargetRef,
 ): Promise<PreviewHealthResponse> {
-  assertTarget(ref);
-  const response = await invokePreview<unknown>("get_preview_health", ref);
-  if (
-    !isRecord(response) ||
-    response.ref === undefined ||
-    typeof response.healthy !== "boolean" ||
-    (response.origin !== null && !isLoopbackOrigin(response.origin))
-  ) {
-    throw new PreviewDesktopError(
-      invalid("Preview health returned an invalid response."),
-    );
-  }
-  assertTarget(response.ref);
-  if (!sameTarget(response.ref, ref)) {
-    throw new PreviewDesktopError(
-      invalid("Preview health returned an invalid response."),
-    );
-  }
-  return response as PreviewHealthResponse;
+  return invokeTarget<PreviewHealthResponse>(
+    "get_preview_health",
+    ref,
+    "Preview health returned an invalid response.",
+    (response) =>
+      typeof response.healthy === "boolean" &&
+      (response.origin === null || isLoopbackOrigin(response.origin))
+        ? null
+        : "Preview health returned an invalid response.",
+  );
 }
 
 export async function startPreviewTarget(
   ref: PreviewTargetRef,
 ): Promise<PreviewStartResponse> {
-  assertTarget(ref);
-  const response = await invokePreview<unknown>("start_preview_target", ref);
-  if (
-    !isRecord(response) ||
-    response.ref === undefined ||
-    !isLoopbackOrigin(response.origin)
-  ) {
-    throw new PreviewDesktopError(
-      invalid("Preview start returned an invalid origin."),
-    );
-  }
-  assertTarget(response.ref);
-  if (!sameTarget(response.ref, ref)) {
-    throw new PreviewDesktopError(
-      invalid("Preview start returned an invalid response."),
-    );
-  }
-  return response as PreviewStartResponse;
+  return invokeTarget<PreviewStartResponse>(
+    "start_preview_target",
+    ref,
+    "Preview start returned an invalid response.",
+    (response) =>
+      isLoopbackOrigin(response.origin)
+        ? null
+        : "Preview start returned an invalid origin.",
+  );
 }
 
 export async function stopPreviewTarget(
   ref: PreviewTargetRef,
 ): Promise<PreviewStopResponse> {
-  assertTarget(ref);
-  const response = await invokePreview<unknown>("stop_preview_target", ref);
-  if (!isRecord(response) || response.ref === undefined) {
-    throw new PreviewDesktopError(
-      invalid("Preview stop returned an invalid response."),
-    );
-  }
-  assertTarget(response.ref);
-  if (!sameTarget(response.ref, ref)) {
-    throw new PreviewDesktopError(
-      invalid("Preview stop returned an invalid response."),
-    );
-  }
-  return response as PreviewStopResponse;
+  return invokeTarget<PreviewStopResponse>(
+    "stop_preview_target",
+    ref,
+    "Preview stop returned an invalid response.",
+  );
 }

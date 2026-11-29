@@ -1295,7 +1295,10 @@ describe("ChatSurface ACP resource integration", () => {
     expect(composer).toHaveAccessibleDescription(
       /Enter queues a message while this turn runs\. Shift\+Enter adds a new line\./,
     );
-    expect(composer).toHaveAttribute("placeholder", "Do anything");
+    expect(composer).toHaveAttribute(
+      "placeholder",
+      "Ask anything, @ to mention, / for commands",
+    );
     fireEvent.change(composer, { target: { value: "Follow up" } });
     const stop = screen.getByRole("button", { name: "Cancel turn" });
     expect(stop.closest("form")?.querySelectorAll(".send-button")).toHaveLength(
@@ -5554,7 +5557,9 @@ describe("ChatSurface per-chat composer", () => {
         <ChatSurface chatId="chat-b" />
       </>,
     );
-    const composers = screen.getAllByPlaceholderText("Do anything");
+    const composers = screen.getAllByPlaceholderText(
+      "Ask anything, @ to mention, / for commands",
+    );
     fireEvent.change(composers[0], { target: { value: "Draft A" } });
     fireEvent.change(composers[1], { target: { value: "Draft B" } });
     expect(composers[0]).toHaveValue("Draft A");
@@ -5747,7 +5752,10 @@ describe("ChatSurface composer focus hotkey", () => {
     expect(
       screen.queryByRole("button", { name: "Composer options" }),
     ).toBeDisabled();
-    expect(composer).toHaveAttribute("placeholder", "Do anything");
+    expect(composer).toHaveAttribute(
+      "placeholder",
+      "Ask anything, @ to mention, / for commands",
+    );
     composer.blur();
     expect(composer).not.toHaveFocus();
     fireEvent.keyDown(window, { key: "l", ctrlKey: true });

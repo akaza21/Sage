@@ -39,95 +39,10 @@ pub(crate) struct CompletedActivationDriverParts<A, J, R, T, C> {
     pub(crate) clock: Arc<dyn DriverClock>,
 }
 
-impl<A, J, R, T, C> CompletedActivationDriverParts<A, J, R, T, C>
-where
-    A: HarnessAdapter,
-    R: ResourceMapper,
-    T: StdinTransport,
-{
-    pub(crate) fn accept_idle_stdout_chunk(
-        &mut self,
-        chunk: &[u8],
-    ) -> Result<(), AdapterPumpError> {
-        if self.parts.child_read_pending() {
-            self.idle_decoder.enable_recoverable_oversize();
-        } else {
-            self.idle_decoder.disable_recoverable_oversize();
-        }
-        self.idle_decoder
-            .set_oversize_skip(self.parts.skips_oversize_frames());
-        let mut frame = if chunk.is_empty() {
-            self.idle_decoder.drain_pending()
-        } else {
-            self.idle_decoder.push_chunk(chunk)
-        }
-        .map_err(|_| AdapterPumpError::Frame)?;
-        let mut nonfatal_refusal = None;
-        loop {
-            if let Some(id) = self.idle_decoder.take_oversize_id() {
-                self.parts
-                    .accept_oversized_response(id)
-                    .map_err(|_| AdapterPumpError::Frame)?;
-                if !self.parts.child_read_pending() {
-                    self.idle_decoder.disable_recoverable_oversize();
-                }
-            }
-            if let Some(frame) = frame {
-                if self.parts.validate_ingress(&frame).is_err() {
-                    let batch = self.parts.discard_invalid_response(&frame).map_err(|_| {
-                        log_idle_frame_rejection(&frame, "invalid-structure");
-                        AdapterPumpError::Frame
-                    })?;
-                    self.parts.accept_idle_batch(batch, &mut self.transport)?;
-                } else if crate::acp::runtime::activation_pump::is_available_commands_update(
-                    &frame,
-                    self.parts.session().external_session_id.as_str(),
-                ) {
-                    self.parts
-                        .receive_command_update(&frame)
-                        .map_err(|_| AdapterPumpError::Frame)?;
-                } else {
-                    match self.parts.ingest_idle_frame(&frame) {
-                        Ok(batch) => {
-                            if let Err(error) = self.parts.accept_idle_batch(batch, &mut self.transport) {
-                                log_idle_frame_rejection(&frame, "non-ignorable-event");
-                                return Err(error);
-                            }
-                        }
-                        Err(
-                            crate::acp::bindings::adapter::AdapterRuntimeError::ConfigMutationRejected,
-                        ) => {
-                            nonfatal_refusal =
-                                Some(crate::acp::runtime::NonfatalRefusal::ConfigMutation);
-                        }
-                        Err(crate::acp::bindings::adapter::AdapterRuntimeError::BatchBytes
-                            | crate::acp::bindings::adapter::AdapterRuntimeError::BatchCount) => {
-                            return Err(AdapterPumpError::BatchCapacity);
-                        }
-                        Err(_) => {
-                            log_idle_frame_rejection(&frame, "adapter-rejected");
-                            return Err(AdapterPumpError::Frame);
-                        }
-                    }
-                }
-            }
-            if self.parts.turn_started() || !self.idle_decoder.has_pending_input() {
-                return nonfatal_refusal.map_or(Ok(()), |nonfatal_refusal| {
-                    Err(AdapterPumpError::Refused(nonfatal_refusal))
-                });
-            }
-            frame = self
-                .idle_decoder
-                .drain_pending()
-                .map_err(|_| AdapterPumpError::Frame)?;
-        }
-    }
-}
-
 mod harness_turn;
 mod idle_diagnostic;
+mod idle_stdout;
 mod prepare;
-use idle_diagnostic::log_idle_frame_rejection;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PrepareActivationTurnError {

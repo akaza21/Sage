@@ -365,7 +365,13 @@ it("silently replaces an inherited unavailable harness in catalog order", async 
     harnessId: expected,
     error: null,
   });
-  expect(composer()).toHaveAttribute("placeholder", "Do anything");
+  expect(composer()).toHaveAttribute(
+    "placeholder",
+    "Ask anything, @ to mention, / for commands",
+  );
+  expect(document.querySelector("[data-new-chat-draft]")).toHaveClass(
+    "agent-chat-center--bare",
+  );
   expect(screen.queryByRole("region", { name: "Composer notices" })).toBeNull();
   expect(
     screen.queryByText(

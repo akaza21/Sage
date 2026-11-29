@@ -358,3 +358,241 @@ fn pi_bridge_memory_peak_and_settled() {
         "Pi bridge memory (KiB): baseline RSS={baseline}, pending RSS={peak}, settled RSS={settled}; pending content allocation bytes={retained}, settled content allocation bytes=0"
     );
 }
+
+#[test]
+fn pi_bridge_exempts_only_matching_readonly_builtins_and_matches_digest() {
+    use sha2::{Digest, Sha256};
+
+    let expected_digest: String = Sha256::digest(include_bytes!("extension.mjs"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(install::digest(), expected_digest);
+
+    let f = Fixture::new();
+    let stub_pkg = f.path.join("node_modules/@earendil-works/pi-coding-agent");
+    std::fs::create_dir_all(&stub_pkg).unwrap();
+    std::fs::write(
+        stub_pkg.join("package.json"),
+        r#"{"name":"@earendil-works/pi-coding-agent","type":"module","exports":"./index.js"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        stub_pkg.join("index.js"),
+        "export function createBashToolDefinition(){return{name:'bash',parameters:{},async execute(){return{content:[],details:{}}}};}export function createReadToolDefinition(){return{name:'read',parameters:{},async execute(){return{content:[],details:{}}}};}",
+    )
+    .unwrap();
+    let bridge = f.path.join("extension.mjs");
+    std::fs::write(&bridge, include_bytes!("extension.mjs")).unwrap();
+    let probe = f.path.join("probe.mjs");
+    std::fs::write(
+        &probe,
+        r#"
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+
+const bridgeUrl = pathToFileURL(process.argv[2]).href;
+const mod = await import(bridgeUrl);
+const handlers = {};
+const calls = [];
+const tools = [
+  { name: "read", sourceInfo: { path: "builtin:read" } },
+  { name: "grep", sourceInfo: { path: "builtin:grep" } },
+  { name: "find", sourceInfo: { path: "builtin:find" } },
+  { name: "ls", sourceInfo: { path: "builtin:ls" } },
+  { name: "mcp__github__list_prs", sourceInfo: { path: "builtin:mcp" } },
+  { name: "custom_grep", sourceInfo: { path: "/ext/search.ts" } },
+  { name: "write", sourceInfo: { path: "builtin:read" } },
+];
+const pi = {
+  registerTool() {},
+  on(name, fn) { handlers[name] = fn; },
+  getAllTools() { return tools; },
+};
+mod.default(pi);
+const ctx = {
+  cwd: process.cwd(),
+  ui: {
+    setStatus() {},
+    async input(title, placeholder) {
+      calls.push({ title, placeholder: JSON.parse(placeholder) });
+      return "approved";
+    },
+  },
+};
+
+for (const name of ["read", "grep", "find", "ls"]) {
+  const res = await handlers.tool_call({ toolName: name, toolCallId: `b-${name}`, input: {} }, ctx);
+  assert.equal(res, undefined, `builtin ${name} should be exempted`);
+}
+assert.equal(calls.length, 0, "exempt read-only built-ins must not trigger prepare");
+
+await handlers.tool_call({ toolName: "mcp__github__list_prs", toolCallId: "m1", input: { repo: "sage" } }, ctx);
+await handlers.tool_call({ toolName: "custom_grep", toolCallId: "e1", input: { pattern: "x" } }, ctx);
+await handlers.tool_call({ toolName: "write", toolCallId: "spoof", input: { path: "a" } }, ctx);
+assert.deepEqual(
+  calls.map((c) => [c.title, c.placeholder.tool]),
+  [
+    ["sage.pi.prepare.v1", "mcp__github__list_prs"],
+    ["sage.pi.prepare.v1", "custom_grep"],
+    ["sage.pi.prepare.v1", "write"],
+  ],
+);
+"#,
+    )
+    .unwrap();
+    let mut cmd = std::process::Command::new("node");
+    cmd.arg(&probe).arg(&bridge);
+    for key in ["PATH", "SystemRoot"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    let output = cmd.output().expect("spawn node probe for extension.mjs");
+    assert!(
+        output.status.success(),
+        "bridge exemption probe failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn pi_harness_wire_driver_runs_scenarios_offline_with_bridge_and_agent_settled() {
+    let f = Fixture::new();
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repo root");
+    let driver = repo.join("scripts/harness-wire/pi.mjs");
+    let stub = f.path.join("pi-stub.mjs");
+    std::fs::write(
+        &stub,
+        r#"
+import readline from "node:readline";
+const scenario = process.argv[2];
+const rl = readline.createInterface({ input: process.stdin });
+const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
+let activePromptId = null;
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (["get_state", "get_available_models", "get_commands"].includes(msg.type)) {
+    send({ type: "response", id: msg.id, command: msg.type, success: true, data: {} });
+    return;
+  }
+  if (msg.type === "prompt") {
+    activePromptId = msg.id;
+    send({ type: "response", id: msg.id, command: "prompt", success: true });
+    if (scenario === "compaction") {
+      send({ type: "agent_end", messages: [], willRetry: false });
+      send({ type: "agent_settled" });
+    } else if (scenario === "abort-tool") {
+      send({ type: "tool_execution_start", toolCallId: "ab-1", toolName: "bash", args: { command: "sleep 5" } });
+      send({ type: "extension_ui_request", id: "prep-ab", method: "input", title: "sage.pi.prepare.v1", placeholder: JSON.stringify({ version: 1, toolCallId: "ab-1", tool: "bash", args: { command: "sleep 5" } }) });
+    } else if (scenario === "edit") {
+      send({ type: "tool_execution_start", toolCallId: "ed-1", toolName: "edit", args: { path: "README.md", oldText: "hello\n", newText: "hello\nbye\n" } });
+      send({ type: "extension_ui_request", id: "prep-ed", method: "input", title: "sage.pi.prepare.v1", placeholder: JSON.stringify({ version: 1, toolCallId: "ed-1", tool: "edit", args: { path: "README.md", oldText: "hello\n", newText: "hello\nbye\n" } }) });
+    } else if (scenario === "decline") {
+      send({ type: "extension_ui_request", id: "prep-dec", method: "input", title: "sage.pi.prepare.v1", placeholder: JSON.stringify({ version: 1, toolCallId: "dec-1", tool: "bash", args: { command: "echo no" } }) });
+    } else {
+      send({ type: "tool_execution_start", toolCallId: "t1", toolName: scenario === "missing-read" ? "read" : "bash", args: {} });
+      send({ type: "agent_end", messages: [], willRetry: false });
+      // Verify driver waits past premature retry `agent_end` until `agent_settled`.
+      setTimeout(() => send({ type: "agent_settled" }), 20);
+    }
+    return;
+  }
+  if (msg.type === "extension_ui_response") {
+    if (scenario === "edit" && msg.value === "approved") {
+      send({ type: "extension_ui_request", id: "comm-ed", method: "input", title: "sage.pi.commit.v1", placeholder: "ed-1" });
+    } else if (scenario === "edit" && msg.value === "written") {
+      send({ type: "agent_end", messages: [], willRetry: false });
+      send({ type: "agent_settled" });
+    } else if (scenario === "decline") {
+      send({ type: "agent_end", messages: [], willRetry: false });
+      send({ type: "agent_settled" });
+    }
+    return;
+  }
+  if (msg.type === "abort") {
+    send({ type: "response", id: msg.id, command: "abort", success: true });
+    send({ type: "agent_settled" });
+    return;
+  }
+  if (msg.type === "compact") {
+    send({ type: "compaction_start", reason: "manual" });
+    send({ type: "compaction_end", reason: "manual", aborted: false, willRetry: false, result: { summary: "ok", tokensBefore: 1000, estimatedTokensAfter: 250 } });
+    send({ type: "response", id: msg.id, command: "compact", success: true, data: {} });
+  }
+});
+"#,
+    )
+    .unwrap();
+
+    let runner = f.path.join("driver-test.mjs");
+    std::fs::write(
+        &runner,
+        r#"
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [driverPath, stubPath, workDir] = process.argv.slice(2);
+const mod = await import(pathToFileURL(driverPath).href);
+
+for (const needed of ["commands", "shell", "edit", "image", "auth-fail", "bash-nonzero", "missing-read", "abort-tool", "decline", "compaction"]) {
+  assert.ok(mod.SCENARIOS.includes(needed), `missing scenario ${needed}`);
+}
+const spec = mod.launch({ cwd: workDir, env: process.env });
+assert.equal(spec.command, "pi");
+assert.ok(spec.args.includes("-e"));
+const bridgeArg = spec.args[spec.args.indexOf("-e") + 1];
+assert.ok(fs.existsSync(bridgeArg), `bridge extension missing at ${bridgeArg}`);
+assert.ok(spec.args.includes("--no-builtin-tools"));
+
+for (const scenario of ["edit", "bash-nonzero", "missing-read", "abort-tool", "decline", "compaction"]) {
+  if (scenario === "edit") {
+    fs.writeFileSync(path.join(workDir, "README.md"), "hello\n", "utf8");
+  }
+  const res = await mod.run(scenario, {
+    cwd: workDir,
+    env: process.env,
+    launchSpec: { command: process.execPath, args: [stubPath, scenario], cwd: workDir, env: process.env, shell: false },
+  });
+  assert.equal(res.outcome, "completed", `${scenario} outcome=${res.outcome}`);
+  assert.equal(res.gap, undefined, `${scenario} gap=${res.gap}`);
+  const outCmds = res.wire.records.filter((r) => r.direction === "out").map((r) => r.frame.type);
+  const inTypes = res.wire.records.filter((r) => r.direction === "in").map((r) => r.frame.type);
+  if (scenario === "edit") {
+    assert.deepEqual(res.decisions, ["allow"]);
+    assert.equal(fs.readFileSync(path.join(workDir, "README.md"), "utf8"), "hello\nbye\n");
+  } else if (scenario === "bash-nonzero" || scenario === "missing-read") {
+    assert.ok(inTypes.includes("agent_settled"), `${scenario} settled`);
+  } else if (scenario === "abort-tool") {
+    assert.ok(outCmds.includes("abort"), "abort-tool sends abort command");
+    assert.deepEqual(res.decisions, ["allow"]);
+  } else if (scenario === "decline") {
+    assert.deepEqual(res.decisions, ["deny"]);
+  } else if (scenario === "compaction") {
+    assert.ok(outCmds.includes("compact"), "compaction sends compact command");
+  }
+}
+"#,
+    )
+    .unwrap();
+
+    let mut cmd = std::process::Command::new("node");
+    cmd.arg(&runner).arg(&driver).arg(&stub).arg(&f.path);
+    for key in ["PATH", "SystemRoot"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    let output = cmd.output().expect("spawn node pi.mjs offline test");
+    assert!(
+        output.status.success(),
+        "pi.mjs offline test failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

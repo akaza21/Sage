@@ -28,6 +28,7 @@ mod coordinator_journal;
 mod ingress;
 mod intent;
 mod mode;
+mod models;
 mod parts;
 mod phase;
 mod startup_step;
@@ -124,8 +125,8 @@ pub(crate) enum ActivationPumpError {
     Capacity,
     #[error("activation command is backpressured at its bounded capacity")]
     Backpressure,
-    #[error("activation stdout is malformed")]
-    Frame,
+    #[error("{0}")]
+    Frame(#[from] crate::acp::transport::FrameFailure),
     #[error("activation zero-byte retry is exhausted")]
     RetryExhausted,
     #[error("activation is blocked pending authoritative projection bootstrap")]

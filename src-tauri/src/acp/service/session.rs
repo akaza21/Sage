@@ -184,7 +184,9 @@ impl AcpService {
             identity.binding_digest_hex,
             identity.harness_version,
         )?;
-        if session.binding_digest != identity.binding_digest_hex {
+        if session.binding_id != registered_binding_id
+            || session.binding_digest != identity.binding_digest_hex
+        {
             rebind_claude_sdk_session(
                 &self.database,
                 &owner,
@@ -347,8 +349,9 @@ fn activation_mode(
     )
 }
 
-/// Moves a cold Claude Code SDK session to the admitted CLI after an
-/// update; validation admits no other binding whose digest differs.
+/// Moves a cold Claude Code session (including legacy `claude-agent-acp`
+/// rows) to the admitted Claude Code SDK CLI; validation admits no other
+/// binding whose digest differs.
 fn rebind_claude_sdk_session(
     database: &sage_db::database::Database,
     owner: &RuntimeOwner,
@@ -358,8 +361,9 @@ fn rebind_claude_sdk_session(
     let updated = database
         .connection()
         .execute(
-            "UPDATE agent_sessions SET binding_digest=?4,harness_version=?5
-             WHERE project_id=?1 AND chat_id=?2 AND id=?3 AND binding_id=?6
+            "UPDATE agent_sessions SET binding_id=?6,binding_digest=?4,harness_version=?5
+             WHERE project_id=?1 AND chat_id=?2 AND id=?3
+               AND binding_id IN (?6, ?7)
                AND state IN ('created','ready') AND residency='cold'",
             params![
                 owner.project_id.as_str(),
@@ -368,6 +372,7 @@ fn rebind_claude_sdk_session(
                 binding_digest,
                 harness_version,
                 crate::acp::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID,
+                crate::acp::bindings::claude::LEGACY_CLAUDE_BINDING_ID,
             ],
         )
         .map_err(|_| CodexSessionError::Intent)?;
@@ -382,10 +387,11 @@ fn validate_session_identity(
     binding_digest: &str,
     harness_version: &str,
 ) -> Result<(), CodexSessionError> {
-    // Claude Code keeps its own sessions across updates, and admission
-    // already pins the protocol line, so a resumable chat follows the CLI.
+    // Claude Code keeps its own sessions across updates (and from legacy
+    // `claude-agent-acp` chats), and admission already pins the protocol line.
     if binding_id == crate::acp::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID
-        && session.binding_id == binding_id
+        && (session.binding_id == binding_id
+            || session.binding_id == crate::acp::bindings::claude::LEGACY_CLAUDE_BINDING_ID)
     {
         return Ok(());
     }

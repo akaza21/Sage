@@ -18,10 +18,6 @@ export function SettingsBrowserPage({ visible }: { visible: Set<string> }) {
   const preferences = useBrowserPreferencesStore((state) => state.preferences);
   const ready = useBrowserPreferencesStore((state) => state.ready);
   const error = useBrowserPreferencesStore((state) => state.error);
-  const restore = useBrowserPreferencesStore((state) => state.restore);
-  const setShowFullUrl = useBrowserPreferencesStore(
-    (state) => state.setShowFullUrl,
-  );
   useEffect(() => {
     if (desktop) ensureBrowserPreferences();
   }, [desktop]);
@@ -54,7 +50,9 @@ export function SettingsBrowserPage({ visible }: { visible: Set<string> }) {
                   <button
                     className="button button--compact"
                     type="button"
-                    onClick={() => void restore()}
+                    onClick={() =>
+                      void useBrowserPreferencesStore.getState().restore()
+                    }
                   >
                     Retry
                   </button>
@@ -83,7 +81,11 @@ export function SettingsBrowserPage({ visible }: { visible: Set<string> }) {
                       checked={preferences.showFullUrl}
                       disabled={!ready}
                       aria-describedby={`${SHOW_FULL_URL}-description ${SHOW_FULL_URL}-default`}
-                      onChange={(event) => setShowFullUrl(event.target.checked)}
+                      onChange={(event) =>
+                        useBrowserPreferencesStore
+                          .getState()
+                          .setShowFullUrl(event.target.checked)
+                      }
                     />
                   </div>
                 </div>
@@ -126,3 +128,5 @@ export function SettingsBrowserPage({ visible }: { visible: Set<string> }) {
     </section>
   );
 }
+
+export default SettingsBrowserPage;

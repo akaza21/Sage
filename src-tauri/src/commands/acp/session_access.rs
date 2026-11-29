@@ -59,6 +59,14 @@ fn access_unreadable() -> AcpIpcError {
     }
 }
 
+fn default_binding_key(binding_id: &str) -> &str {
+    if binding_id == crate::acp::bindings::claude::LEGACY_CLAUDE_BINDING_ID {
+        crate::acp::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID
+    } else {
+        binding_id
+    }
+}
+
 /// The access a prompt in `session_id` runs under: the chat's own choice
 /// while its binding still offers it, else the binding's stored default.
 pub(super) fn turn_access_mode(
@@ -71,15 +79,15 @@ pub(super) fn turn_access_mode(
         .settings
         .session_access_modes()
         .map_err(|_| access_unreadable())?;
-    turn_mode_for_binding(
-        state.acp.binding_registry(),
-        binding_id,
-        chat,
-        defaults.get(binding_id).copied(),
+    let default = defaults
+        .get(binding_id)
+        .or_else(|| defaults.get(default_binding_key(binding_id)))
+        .copied();
+    turn_mode_for_binding(state.acp.binding_registry(), binding_id, chat, default).ok_or_else(
+        || AcpIpcError::InvalidRequest {
+            message: safe_message("Choose a supported access mode before sending."),
+        },
     )
-    .ok_or_else(|| AcpIpcError::InvalidRequest {
-        message: safe_message("Choose a supported access mode before sending."),
-    })
 }
 
 /// What a Turn the harness starts on its own in `owner`'s session may run

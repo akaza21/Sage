@@ -1,14 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { useSubagentPaneStore } from "../app/subagentPaneStore";
+import { openSubagentTab } from "../app/openSubagentTab";
 import type { AcpChatPage, AcpItem } from "../domain/acpProjection";
-import { avatarColor } from "../features/chat/acp/subagentActivity";
+import { Check, Circle, CircleX, LoaderCircle } from "../ui/leanIcons";
 import { focusPopoverDialog } from "../ui/menuPopoverDialogFocus";
-import {
-  liveAgent,
-  projectRecentAgents,
-  type RecentAgent,
-} from "./agentArtifactTabPresentation";
+import { type RecentAgent } from "./agentArtifactTabPresentation";
 
 export type SubagentTime = { startedAt: number; updatedAt: number };
 
@@ -123,79 +119,36 @@ export function subagentAge(updatedAt: number, now: number, active: boolean) {
         : `${minutes}m`;
 }
 
-export function SubagentAvatar({ agentKey }: { agentKey: string }) {
+function SubagentStatusIcon({ status }: { status: RecentAgent["status"] }) {
+  if (status === "starting" || status === "working") {
+    return (
+      <LoaderCircle
+        size={13}
+        className="agent-subagent-row__icon agent-subagent-row__spinner"
+        aria-hidden="true"
+      />
+    );
+  }
+  if (status === "done") {
+    return (
+      <Check
+        size={13}
+        className="agent-subagent-row__icon agent-subagent-row__check"
+        aria-hidden="true"
+      />
+    );
+  }
+  if (status === "stopped" || status === "failed") {
+    return (
+      <CircleX
+        size={13}
+        className="agent-subagent-row__icon agent-subagent-row__error"
+        aria-hidden="true"
+      />
+    );
+  }
   return (
-    <span
-      className={`acp-subagent-row__glyph acp-subagent-row__glyph--${avatarColor(agentKey)} subagent-avatar`}
-      aria-hidden="true"
-    />
-  );
-}
-
-export function SubagentList({ page }: { page: AcpChatPage }) {
-  const agents = useMemo(() => projectRecentAgents(page, page.chatId), [page]);
-  const times = subagentTimes(page, agents);
-  const active = agents.filter((agent) => liveAgent(agent.status));
-  const done = agents.filter((agent) => !liveAgent(agent.status));
-  const now = useNow(active.length > 0);
-  const section = (title: string, rows: RecentAgent[], live: boolean) =>
-    rows.length ? (
-      <section aria-label={`${title} subagents`}>
-        <h2>
-          {title} · {rows.length}
-        </h2>
-        {rows.map((agent, index) => {
-          const time =
-            agent.status === "unknown" ? undefined : times.get(agent.id);
-          const status =
-            agent.status === "done" ? null : statusText[agent.status];
-          const content = (
-            <>
-              <SubagentAvatar agentKey={agent.agentKey ?? agent.id} />
-              <span className="subagent-list__text">
-                <span>{agent.label}</span>
-                {status ? (
-                  <span
-                    className={
-                      agent.status === "working"
-                        ? "acp-live-shimmer"
-                        : undefined
-                    }
-                  >
-                    {status}
-                  </span>
-                ) : null}
-              </span>
-              {time ? (
-                <time>{subagentAge(time.updatedAt, now, live)}</time>
-              ) : null}
-            </>
-          );
-          const target = agent.target;
-          return target ? (
-            <button
-              key={agent.id}
-              type="button"
-              className="subagent-list__row"
-              aria-label={`Open subagent ${agent.label === "Subagent" ? `Subagent ${index + 1}` : agent.label}`}
-              onClick={() => useSubagentPaneStore.getState().show(target)}
-            >
-              {content}
-            </button>
-          ) : (
-            <p key={agent.id} className="subagent-list__row">
-              {content}
-            </p>
-          );
-        })}
-      </section>
-    ) : null;
-  return (
-    <div className="subagent-list">
-      {section("Active", active, true)}
-      {section("Done", done, false)}
-      {agents.length ? null : <p>No subagents in recent turns.</p>}
-    </div>
+    <Circle size={13} className="agent-subagent-row__icon" aria-hidden="true" />
   );
 }
 
@@ -218,23 +171,37 @@ export function SubagentResourceRows({
       {agents.map((agent, index) => {
         const target = agent.target;
         const Row = target ? "button" : "p";
+        const showInlineStatus =
+          agent.status === "stopped" ||
+          agent.status === "failed" ||
+          agent.status === "unknown";
         return (
           <Row
-            className="agent-task-header__agent agent-task-header__resource-row"
+            className="agent-overview__row agent-task-header__agent agent-task-header__resource-row"
             key={agent.id}
+            title={agent.label}
             {...(target
               ? {
                   type: "button" as const,
                   "aria-label": `Open subagent ${agent.label === "Subagent" ? `Subagent ${index + 1}, ${agent.status}` : agent.label}`,
                   onClick: () => {
-                    useSubagentPaneStore.getState().show(target);
+                    openSubagentTab({ ...target, label: agent.label });
                     onSelect();
                   },
                 }
               : {})}
           >
-            <span>{agent.label}</span>
-            <span>{statusText[agent.status]}</span>
+            <span className="agent-subagent-row__main">
+              <SubagentStatusIcon status={agent.status} />
+              <span className="agent-subagent-row__label">{agent.label}</span>
+            </span>
+            {showInlineStatus ? (
+              <span className="agent-subagent-row__status">
+                {statusText[agent.status]}
+              </span>
+            ) : (
+              <span className="sr-only">{statusText[agent.status]}</span>
+            )}
           </Row>
         );
       })}

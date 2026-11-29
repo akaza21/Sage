@@ -1,52 +1,54 @@
+//! Direct translation from Claude Code's native `stream-json` wire frames
+//! into typed `Inbound` events without any intermediate ACP JSON envelope.
+
 use serde_json::{Value, json};
 
 use super::{
-    BridgeError, Inbound, MAX_TRACKED_TOOLS, Pending, RECENT_STREAMED_MESSAGES, SdkBridge,
-    acp_error, acp_result,
+    AuthFailureKind, BridgeError, BridgeEvent, Inbound, Pending, RECENT_STREAMED_MESSAGES,
+    SdkBridge,
 };
-use crate::acp::bindings::claude::runtime::ChildOutcome;
 use crate::acp::bindings::claude::sdk::{
-    config::{EFFORT_ID, MODE_ID, MODEL_ID, SessionSettings},
-    tools::{command_exit_code, plan_entries, result_text, text_content, tool_fields},
+    config::{self, SessionSettings},
+    tools::{ToolSpec, command_exit_code, plan_entries, result_text},
 };
+use sage_acp_protocol::intent::ToolCategory;
 
-/// The JSON-RPC code for a failed request; `acp_auth_error` carries the
-/// sign-in refusal.
-pub(super) const INTERNAL_ERROR: i64 = -32603;
-/// Sage launches in `default`; any other starting mode would make the
-/// mode picker misstate whether approvals are asked for.
-const UNKNOWN_MODE: &str = "Claude Code started in a permission mode Sage cannot show";
+const UNKNOWN_MODE: &str = "Claude Code started in a permission mode Sage does not offer.";
 
 impl SdkBridge {
     pub(in crate::acp::bindings::claude::sdk) fn inbound(
         &mut self,
-        sdk: Value,
+        sdk: &Value,
     ) -> Result<Inbound, BridgeError> {
         let mut inbound = Inbound::default();
         let nested = !sdk.get("parent_tool_use_id").is_none_or(Value::is_null);
         let kind = sdk.get("type").and_then(Value::as_str);
-        if !nested && !self.observe_run(&sdk, &mut inbound) {
+        if !nested && !self.observe_run(sdk, &mut inbound) {
+            return Ok(inbound);
+        }
+        if nested && self.declining {
             return Ok(inbound);
         }
         match kind {
             Some("control_response") => self.control_response(&sdk["response"], &mut inbound)?,
-            Some("control_request") => self.control_request(&sdk, &mut inbound)?,
-            Some("control_cancel_request") => self.withdraw(&sdk, &mut inbound)?,
+            Some("control_request") => self.control_request(sdk, &mut inbound)?,
+            Some("control_cancel_request") => self.withdraw(sdk, &mut inbound)?,
             // Results still finish the rows a subagent's approvals opened.
             Some("user") => {
-                self.tool_results(&sdk, &mut inbound);
+                self.tool_results(sdk, &mut inbound);
                 if nested {
-                    self.nested(&sdk, &mut inbound);
+                    self.nested(sdk, &mut inbound);
                 }
             }
-            Some(_) if nested => self.nested(&sdk, &mut inbound),
+            Some(_) if nested => self.nested(sdk, &mut inbound),
+            Some("auth_status") => self.auth_status(sdk, &mut inbound),
+            Some("system") => self.system(sdk, &mut inbound),
             Some("stream_event") => self.stream_event(&sdk["event"], &mut inbound),
-            Some("assistant") => self.assistant(&sdk, &mut inbound),
-            Some("result") => self.result(&sdk, &mut inbound),
-            Some("system") => self.system(&sdk, &mut inbound),
-            Some("active_goal") => self.active_goal(&sdk),
-            Some("rate_limit_event") => Self::rate_limit(&sdk, &mut inbound),
-            Some("command_lifecycle") => self.lifecycle(&sdk, &mut inbound),
+            Some("assistant") => self.assistant(sdk, &mut inbound),
+            Some("rate_limit_event") => Self::rate_limit(sdk, &mut inbound),
+            Some("command_lifecycle") => self.lifecycle(sdk, &mut inbound),
+            Some("active_goal") => self.active_goal(sdk),
+            Some("result") => self.result(sdk, &mut inbound),
             Some(_) => {}
             None => return Err(BridgeError::Frame),
         }
@@ -69,10 +71,17 @@ impl SdkBridge {
                 .get("error")
                 .and_then(Value::as_str)
                 .unwrap_or("Claude Code refused the request");
+            if let Some(kind) = pending.failed_kind() {
+                inbound.events.push(BridgeEvent::PendingFailed {
+                    pending: kind,
+                    message: message.to_owned(),
+                });
+                return Ok(());
+            }
             match &pending {
-                Pending::Commands => inbound.acp.push(self.update(
-                    json!({"sessionUpdate":"available_commands_update","availableCommands":[]}),
-                )),
+                Pending::Commands => inbound
+                    .events
+                    .push(BridgeEvent::CommandsUpdated(Vec::new())),
                 Pending::Control | Pending::Barrier | Pending::Restore => {
                     Self::controlled(Err(message), inbound);
                 }
@@ -82,78 +91,57 @@ impl SdkBridge {
                 Pending::Withdraw(uuid) => self.withdrawn(uuid, None, inbound),
                 _ => {}
             }
-            if let Some(id) = pending.acp_id() {
-                inbound.acp.push(acp_error(id, INTERNAL_ERROR, message));
-            }
             return Ok(());
         }
         let reply = response.get("response").unwrap_or(&Value::Null);
         match pending {
             Pending::Commands => {
-                let commands = super::commands::commands(reply);
-                inbound.acp.push(self.catalog_update(commands));
+                let commands = super::commands::available_commands(reply).unwrap_or_default();
+                let event = self.catalog_update(commands);
+                inbound.events.push(event);
             }
-            Pending::Initialize(id) => {
-                self.settings =
-                    SessionSettings::from_initialize(reply, self.launch_model.as_deref());
-                if self.settings.is_none() {
-                    inbound
-                        .acp
-                        .push(acp_error(id, INTERNAL_ERROR, UNKNOWN_MODE));
+            Pending::Initialize => {
+                let Some(settings) =
+                    SessionSettings::from_initialize(reply, self.launch_model.as_deref())
+                else {
+                    inbound.events.push(BridgeEvent::PendingFailed {
+                        pending: super::FailedPending::Initialize,
+                        message: UNKNOWN_MODE.to_owned(),
+                    });
                     return Ok(());
-                }
-                self.commands = self.goal_support(super::commands::commands(reply));
-                inbound.acp.push(acp_result(
-                    id,
-                    json!({
-                        "protocolVersion": 1,
-                        "agentCapabilities": {
-                            "loadSession": false,
-                            "promptCapabilities": {"image": true, "embeddedContext": true},
-                            "sessionCapabilities": {"resume": {}},
-                        },
-                        "authMethods": [],
-                    }),
-                ));
-            }
-            Pending::Session(id) => {
-                let settings = self.settings.as_ref().ok_or(BridgeError::Frame)?;
+                };
+                let commands =
+                    super::commands::available_commands(reply).map_err(|_| BridgeError::Frame)?;
+                self.goal_support(&commands);
+                self.commands = commands.clone();
+                self.settings = Some(settings.clone());
                 inbound
-                    .acp
-                    .push(acp_result(id, settings.session_result(&self.session_id)));
-                let commands = self.commands.take();
-                inbound.acp.push(self.update(json!({
-                    "sessionUpdate": "available_commands_update",
-                    "availableCommands": commands,
-                })));
+                    .events
+                    .push(BridgeEvent::Initialized { settings, commands });
             }
-            Pending::Mode { id, mode } => {
-                self.settings
-                    .as_mut()
-                    .ok_or(BridgeError::Frame)?
-                    .mode
-                    .clone_from(&mode);
-                inbound.acp.push(acp_result(id, json!({})));
-                inbound.acp.push(self.update(
-                    json!({"sessionUpdate": "current_mode_update", "currentModeId": mode}),
-                ));
+            Pending::Session => {
+                if self.settings.is_none() {
+                    return Err(BridgeError::Frame);
+                }
+                let commands = std::mem::take(&mut self.commands);
+                inbound.events.push(BridgeEvent::SessionReady { commands });
             }
-            Pending::Option {
-                id,
-                config_id,
-                value,
-            } => {
+            Pending::Mode(mode) => {
+                let settings = self.settings.as_mut().ok_or(BridgeError::Frame)?;
+                settings.mode.clone_from(&mode);
+                inbound.events.push(BridgeEvent::ModeUpdated(mode));
+            }
+            Pending::Option { config_id, value } => {
                 let settings = self.settings.as_mut().ok_or(BridgeError::Frame)?;
                 match config_id.as_str() {
-                    MODE_ID => settings.mode = value,
-                    MODEL_ID => settings.select_model(&value),
-                    EFFORT_ID => settings.effort = value,
+                    config::MODE_ID => settings.mode = value,
+                    config::MODEL_ID => settings.select_model(&value),
+                    config::EFFORT_ID => settings.effort = value,
                     _ => return Err(BridgeError::Frame),
                 }
-                inbound.acp.push(acp_result(
-                    id,
-                    json!({"configOptions": settings.config_options()}),
-                ));
+                inbound
+                    .events
+                    .push(BridgeEvent::ConfigUpdated(settings.clone()));
             }
             Pending::Interrupt => self.interrupted_idle(inbound),
             Pending::Withdraw(uuid) => self.withdrawn(&uuid, Some(reply), inbound),
@@ -170,8 +158,8 @@ impl SdkBridge {
         Ok(())
     }
 
-    /// Sage answers every control request it does not serve with an error, so Claude Code never
-    /// waits on it.
+    /// Sage answers every control request it does not serve with an error, so
+    /// Claude Code never waits on it.
     fn control_request(&mut self, sdk: &Value, inbound: &mut Inbound) -> Result<(), BridgeError> {
         let request_id = sdk
             .get("request_id")
@@ -206,23 +194,39 @@ impl SdkBridge {
             }
             Some("content_block_delta") => {
                 let delta = &event["delta"];
-                let (kind, text) = match delta.get("type").and_then(Value::as_str) {
-                    Some("text_delta") => ("agent_message_chunk", delta.get("text")),
-                    Some("thinking_delta") => ("agent_thought_chunk", delta.get("thinking")),
-                    _ => return,
-                };
-                if let Some(text) = text.and_then(Value::as_str).filter(|text| !text.is_empty()) {
-                    let mut update =
-                        json!({"sessionUpdate": kind, "content": {"type": "text", "text": text}});
-                    // Each answer block is its own item, so text before and
-                    // after a tool call stays apart instead of running on.
-                    if kind == "agent_message_chunk" {
+                match delta.get("type").and_then(Value::as_str) {
+                    Some("text_delta") => {
+                        let Some(text) = delta
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .filter(|text| !text.is_empty())
+                        else {
+                            return;
+                        };
                         let block = event.get("index").and_then(Value::as_u64);
-                        if let (Some(message), Some(block)) = (self.streamed.back(), block) {
-                            update["itemId"] = json!(format!("{message}:{block}"));
-                        }
+                        let item_id = match (self.streamed.back(), block) {
+                            (Some(message), Some(block)) => Some(format!("{message}:{block}")),
+                            _ => None,
+                        };
+                        inbound.events.push(BridgeEvent::Text {
+                            item_id,
+                            text: text.to_owned(),
+                            complete: false,
+                        });
                     }
-                    inbound.acp.push(self.update(update));
+                    Some("thinking_delta") => {
+                        let Some(text) = delta
+                            .get("thinking")
+                            .and_then(Value::as_str)
+                            .filter(|text| !text.is_empty())
+                        else {
+                            return;
+                        };
+                        inbound.events.push(BridgeEvent::Thought {
+                            text: text.to_owned(),
+                        });
+                    }
+                    _ => {}
                 }
             }
             _ => {}
@@ -232,8 +236,12 @@ impl SdkBridge {
     /// Its text already streamed unless Claude Code produced it itself (errors such as a sign-in
     /// failure).
     fn assistant(&mut self, sdk: &Value, inbound: &mut Inbound) {
-        if sdk.get("error").and_then(Value::as_str) == Some("authentication_failed") {
-            self.auth_failed = true;
+        if let Some(kind) = sdk
+            .get("error")
+            .and_then(Value::as_str)
+            .and_then(AuthFailureKind::parse)
+        {
+            self.auth_error = Some(kind);
         }
         let message = &sdk["message"];
         self.track_context(&message["usage"], inbound);
@@ -252,15 +260,11 @@ impl SdkBridge {
             match block.get("type").and_then(Value::as_str) {
                 Some("text") if !streamed => {
                     if let Some(text) = block.get("text").and_then(Value::as_str) {
-                        let mut update = json!({
-                            "sessionUpdate": "agent_message_chunk",
-                            "content": {"type": "text", "text": text},
-                            "_meta": {"complete": true},
+                        inbound.events.push(BridgeEvent::Text {
+                            item_id: message_id.map(|id| format!("{id}:{index}")),
+                            text: text.to_owned(),
+                            complete: true,
                         });
-                        if let Some(message_id) = message_id {
-                            update["itemId"] = json!(format!("{message_id}:{index}"));
-                        }
-                        inbound.acp.push(self.update(update));
                     }
                 }
                 Some("tool_use") => self.tool_use(block, inbound),
@@ -287,23 +291,18 @@ impl SdkBridge {
             return;
         }
         if let Some(entries) = plan_entries(name, input) {
-            inbound
-                .acp
-                .push(self.update(json!({"sessionUpdate": "plan", "entries": entries})));
+            inbound.events.push(BridgeEvent::Plan(entries));
             return;
         }
-        // A row is shown only while it can be finished, and once: an
-        // approval may have opened it already. Claude Code runs the tool as
-        // soon as it sends it; an approval it then asks for holds the row.
-        if self.tools.len() >= MAX_TRACKED_TOOLS {
+        if self.tools.len() >= super::MAX_TRACKED_TOOLS {
             return;
         }
         self.tools.insert(id.to_owned(), name.to_owned());
-        let mut update = tool_fields(name, input);
-        update.insert("sessionUpdate".into(), "tool_call".into());
-        update.insert("toolCallId".into(), id.into());
-        update.insert("status".into(), "in_progress".into());
-        inbound.acp.push(self.update(update.into()));
+        inbound.events.push(BridgeEvent::ToolStart {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            input: input.clone(),
+        });
     }
 
     fn tool_results(&mut self, sdk: &Value, inbound: &mut Inbound) {
@@ -323,7 +322,7 @@ impl SdkBridge {
             let status = if failed { "failed" } else { "completed" };
             if self.subagents.contains_key(id) {
                 if !self.keeps_open_after_launch(id, sdk.get("tool_use_result")) {
-                    self.end_child(id, ChildOutcome::settled(Some(status)), inbound);
+                    self.end_child(id, super::ChildOutcome::settled(Some(status)), inbound);
                 }
                 continue;
             }
@@ -333,30 +332,23 @@ impl SdkBridge {
             let Some(name) = self.tools.remove(id) else {
                 continue;
             };
-            // A tool the user's stop killed stays open; the turn's cancelled
-            // end settles it as cancelled, not failed.
             if failed && self.interrupted {
                 continue;
             }
-            let mut update = json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": id,
-                "status": status,
-                "_meta": {"claudeCode": {"toolName": name}},
+            let category = ToolSpec::from_call(&name, &Value::Null).category;
+            let raw_text = result_text(block.get("content"));
+            let exit_code = raw_text
+                .as_deref()
+                .filter(|_| failed && category == ToolCategory::Execute)
+                .and_then(command_exit_code);
+            let text = raw_text.filter(|_| failed || category != ToolCategory::Edit);
+            inbound.events.push(BridgeEvent::ToolFinish {
+                id: id.to_owned(),
+                name,
+                failed,
+                text,
+                exit_code,
             });
-            let kind = &tool_fields(&name, &Value::Null)["kind"];
-            if let Some(text) = result_text(block.get("content")) {
-                if let Some(code) = (failed && kind == "execute")
-                    .then(|| command_exit_code(&text))
-                    .flatten()
-                {
-                    update["rawOutput"] = json!({"exitCode": code});
-                }
-                if failed || kind != "edit" {
-                    update["content"] = json!([text_content(&text)]);
-                }
-            }
-            inbound.acp.push(self.update(update));
         }
     }
 }

@@ -4,6 +4,7 @@ import {
   isRecord,
   safeCounter,
   safeIdentifier,
+  safeList,
   safeNullableIdentifier,
   safeNullableText,
   safeOrdinal,
@@ -21,6 +22,15 @@ import {
 } from "./acpDesktopResponsePayloads";
 
 const MAX_PLAN_ENTRIES = 512;
+const TOOL_STATES = [
+  "pending",
+  "inProgress",
+  "waitingForApproval",
+  "completed",
+  "failed",
+  "declined",
+  "cancelled",
+] as const;
 
 function safeItemIdentity(
   value: Record<string, unknown>,
@@ -130,13 +140,8 @@ export function safeItem(value: unknown): AcpItem | null {
         ? { ...identity, kind, toolState, payload }
         : null;
     case "plan": {
-      if (
-        toolState !== null ||
-        !Array.isArray(payload.entries) ||
-        payload.entries.length > MAX_PLAN_ENTRIES
-      )
-        return null;
-      const entries = payload.entries.map((entry) => {
+      if (toolState !== null) return null;
+      const entries = safeList(payload.entries, MAX_PLAN_ENTRIES, (entry) => {
         if (!isRecord(entry)) return null;
         const label = safeText(entry.label, 512);
         return label !== null &&
@@ -150,20 +155,9 @@ export function safeItem(value: unknown): AcpItem | null {
           ? { label, state: entry.state }
           : null;
       });
-      return entries.some((entry) => !entry)
-        ? null
-        : {
-            ...identity,
-            kind,
-            toolState,
-            payload: {
-              entries: entries as {
-                label: string;
-                state:
-                  "pending" | "inProgress" | "completed" | "failed" | "skipped";
-              }[],
-            },
-          };
+      return entries
+        ? { ...identity, kind, toolState, payload: { entries } }
+        : null;
     }
     case "toolCall": {
       const presentation = safeToolPresentation(payload.presentation);
@@ -172,15 +166,7 @@ export function safeItem(value: unknown): AcpItem | null {
         payload.outputSummary === undefined
           ? null
           : safeNullableText(payload.outputSummary, 65_536);
-      return !isOneOf(toolState, [
-        "pending",
-        "inProgress",
-        "waitingForApproval",
-        "completed",
-        "failed",
-        "declined",
-        "cancelled",
-      ] as const) ||
+      return !isOneOf(toolState, TOOL_STATES) ||
         !presentation ||
         inputSummary === undefined ||
         outputSummary === undefined
@@ -193,25 +179,21 @@ export function safeItem(value: unknown): AcpItem | null {
           };
     }
     case "fileChangeDiff": {
-      if (
-        toolState !== null ||
-        !Array.isArray(payload.changes) ||
-        payload.changes.length > MAX_FILE_CHANGES ||
-        typeof payload.truncated !== "boolean"
-      )
+      if (toolState !== null || typeof payload.truncated !== "boolean")
         return null;
-      const changes = payload.changes.map(safeFileChange);
-      return changes.some((change) => !change)
-        ? null
-        : {
+      const changes = safeList(
+        payload.changes,
+        MAX_FILE_CHANGES,
+        safeFileChange,
+      );
+      return changes
+        ? {
             ...identity,
             kind,
             toolState,
-            payload: {
-              changes: changes as NonNullable<(typeof changes)[number]>[],
-              truncated: payload.truncated,
-            },
-          };
+            payload: { changes, truncated: payload.truncated },
+          }
+        : null;
     }
     case "image": {
       const image = admittedImageDataUrl(payload.mediaType, payload.dataUrl);
@@ -256,15 +238,7 @@ export function safeItem(value: unknown): AcpItem | null {
       return userInput === undefined ||
         alwaysAllowScopes === null ||
         answers === null ||
-        !isOneOf(toolState, [
-          "pending",
-          "inProgress",
-          "waitingForApproval",
-          "completed",
-          "failed",
-          "declined",
-          "cancelled",
-        ] as const) ||
+        !isOneOf(toolState, TOOL_STATES) ||
         !requestId ||
         label === null ||
         summary === null ||

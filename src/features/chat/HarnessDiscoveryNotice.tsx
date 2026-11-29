@@ -14,11 +14,6 @@ import type {
 import { useAgentSettingsState } from "../settings/agentSettingsState";
 import "./build-notice.css";
 
-// The harness menu's tail loads with the harness notice it sits beside.
-export { ComposerHarnessMenuExtras } from "./ComposerHarnessMenuExtras";
-export { AgentHarnessPanel } from "../harness/AgentHarnessPanel";
-export { refreshHarnessDiscovery } from "../harness/refreshHarnessDiscovery";
-
 /** Facts are shared; Settings retains its existing presentation until its phase. */
 export function HarnessDiscoveryNotice({
   harness: provided,
@@ -43,9 +38,8 @@ export function HarnessDiscoveryNotice({
   } = useWorkbenchStore.getState();
   const localDismissal = useState<HarnessNoticeDismissal[0]>({});
   const [dismissed, setDismissed] = dismissal ?? localDismissal;
-  const dismiss =
-    (kind: "build" | "release" | "direct", identity: string) => () =>
-      setDismissed((current) => ({ ...current, [kind]: identity }));
+  const dismiss = (kind: "build" | "release", identity: string) => () =>
+    setDismissed((current) => ({ ...current, [kind]: identity }));
   const harness =
     provided === undefined
       ? harnesses.find((h) => h.id === selectedId)
@@ -93,20 +87,7 @@ export function HarnessDiscoveryNotice({
   const build = JSON.stringify([id, harness.boundVersion]);
   const release = JSON.stringify([id, update?.latestVersion]);
   const newer = harness.characterisation === "newerThanTested";
-  const direct = harness.directFromVersion;
-  const fallback = JSON.stringify([id, "direct", direct]);
   const builds: NoticeProps[] = [];
-  // Settings explains the fallback in the harness's own version rows.
-  if (direct && !SettingsPresentation && dismissed.direct !== fallback)
-    builds.push({
-      identity: fallback,
-      severity: "info",
-      message: `Sage runs ${harness.runsVersion ? `${harness.name} ${harness.runsVersion}` : "the release"} bundled with its adapter. Update ${harness.name} to ${direct} or newer and Sage runs it directly.`,
-      action: {
-        label: "Dismiss adapter notice",
-        onClick: dismiss("direct", fallback),
-      },
-    });
   if (
     (newer || harness.characterisation === "uncharacterised") &&
     dismissed.build !== build

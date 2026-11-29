@@ -126,15 +126,13 @@
 }
 
 .acp-subagent-row {
-  display: flex;
-  align-items: center;
+  display: grid;
   gap: var(--space-2);
-  min-height: 28px;
   margin: 0;
+  padding: var(--space-1) 0;
   color: var(--color-text-secondary);
   font-size: var(--font-size-xs);
   width: 100%;
-  padding: 0;
   text-align: left;
 }
 
@@ -142,11 +140,50 @@
   color: var(--color-text-muted);
 }
 
+.acp-subagent-row__entries {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.acp-subagent-row__entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 22px;
+}
+
+.acp-subagent-row__verb {
+  color: var(--color-text-muted);
+}
+
+.acp-subagent-row__spinner {
+  flex: none;
+  color: var(--color-text-secondary);
+  animation: sage-spin var(--motion-duration-spin) linear infinite;
+}
+
+.acp-subagent-row__check,
+.acp-subagent-row__error {
+  flex: none;
+  color: var(--color-text-muted);
+}
+
+.acp-subagent-row__label {
+  color: var(--color-text-secondary);
+}
+
+.acp-subagent-row__waiting {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
 .acp-subagent-name {
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
-  color: inherit;
+  color: var(--color-text-primary);
   background: transparent;
   font: inherit;
   cursor: pointer;
@@ -154,7 +191,8 @@
 
 .acp-subagent-name:hover,
 .acp-subagent-name:focus-visible {
-  color: var(--color-text-primary);
+  color: var(--color-accent);
+  text-decoration: underline;
 }
 
 .acp-subagent-name:focus-visible {
@@ -162,80 +200,43 @@
   outline-offset: var(--focus-ring-offset);
 }
 
-.acp-subagent-row__glyphs {
-  display: inline-flex;
-  min-width: 14px;
-  flex: none;
+.acp-subagent-message {
+  display: grid;
   gap: var(--space-2);
 }
 
-.acp-subagent-row__glyph {
-  display: block;
-  width: 14px;
-  aspect-ratio: 1;
+.acp-subagent-message__summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+  list-style: none;
+}
+
+.acp-subagent-message__summary::-webkit-details-marker {
+  display: none;
+}
+
+.acp-subagent-message__summary:hover,
+.acp-subagent-message__summary:focus-visible {
+  color: var(--color-text-secondary);
+}
+
+.acp-subagent-message__chevron {
   flex: none;
-  color: var(--agent-subagent-violet);
-  background: currentColor;
-  clip-path: polygon(
-    50% 0%,
-    61.5% 22.3%,
-    85.4% 14.6%,
-    77.7% 38.5%,
-    100% 50%,
-    77.7% 61.5%,
-    85.4% 85.4%,
-    61.5% 77.7%,
-    50% 100%,
-    38.5% 77.7%,
-    14.6% 85.4%,
-    22.3% 61.5%,
-    0% 50%,
-    22.3% 38.5%,
-    14.6% 14.6%,
-    38.5% 22.3%
-  );
+  transition: transform var(--motion-duration-fast) ease;
 }
 
-.acp-subagent-row > [role="status"] {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.acp-subagent-message[open] .acp-subagent-message__chevron {
+  transform: rotate(90deg);
 }
 
-.acp-subagent-row__glyph--1 {
-  color: var(--agent-subagent-teal);
-  clip-path: polygon(
-    69.1% 3.8%,
-    76.9% 23.1%,
-    96.2% 30.9%,
-    88% 50%,
-    96.2% 69.1%,
-    76.9% 76.9%,
-    69.1% 96.2%,
-    50% 88%,
-    30.9% 96.2%,
-    23.1% 76.9%,
-    3.8% 69.1%,
-    12% 50%,
-    3.8% 30.9%,
-    23.1% 23.1%,
-    30.9% 3.8%,
-    50% 12%
-  );
-  mask: radial-gradient(circle, transparent 22%, currentColor 23%);
-}
-
-.acp-subagent-row__glyph--2 {
-  color: var(--agent-subagent-coral);
-  clip-path: polygon(
-    50% 0%,
-    61.3% 38.7%,
-    100% 50%,
-    61.3% 61.3%,
-    50% 100%,
-    38.7% 61.3%,
-    0% 50%,
-    38.7% 38.7%
-  );
+.acp-subagent-message__body {
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
 }
 
 .acp-collaboration {
@@ -274,12 +275,13 @@
     border-inline-start-color: CanvasText;
   }
 
-  .acp-subagent-row__glyph {
-    forced-color-adjust: none;
-    background: CanvasText;
-  }
-
   .acp-child-activity__item::before {
     border-block-start-color: CanvasText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acp-subagent-row__spinner {
+    animation: none;
   }
 }

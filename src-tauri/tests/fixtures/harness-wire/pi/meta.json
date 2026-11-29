@@ -31,7 +31,12 @@
     "plan-decline": "Pi has no plan mode",
     "shell": "the prompt was refused: No API key found for the selected model.",
     "edit": "the prompt was refused: No API key found for the selected model.",
-    "image": "the prompt was refused: No API key found for the selected model."
+    "image": "the prompt was refused: No API key found for the selected model.",
+    "bash-nonzero": "not yet recorded: requires signed-in Pi via PI_CODING_AGENT_DIR with scripts/harness-wire/capture.mjs pi",
+    "missing-read": "not yet recorded: requires signed-in Pi via PI_CODING_AGENT_DIR with scripts/harness-wire/capture.mjs pi",
+    "abort-tool": "not yet recorded: requires signed-in Pi via PI_CODING_AGENT_DIR with scripts/harness-wire/capture.mjs pi",
+    "decline": "not yet recorded: requires signed-in Pi via PI_CODING_AGENT_DIR with scripts/harness-wire/capture.mjs pi",
+    "compaction": "not yet recorded: requires signed-in Pi via PI_CODING_AGENT_DIR with scripts/harness-wire/capture.mjs pi"
   },
   "args": [
     "--mode",

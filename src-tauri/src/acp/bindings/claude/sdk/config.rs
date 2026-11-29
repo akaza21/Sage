@@ -4,33 +4,25 @@
 
 use serde_json::{Value, json};
 
+use sage_acp_protocol::{
+    contract::{BoundedVec, SafeText},
+    session_config::{
+        Choice, Choices, ConfigId, ConfigKind, ConfigOption, ConfigOptions, Label, Mode, Modes,
+        SessionConfig,
+    },
+};
+
 /// Permission modes Claude Code switches between with `set_permission_mode`
 /// without extra launch flags.
-const MODES: [(&str, &str, &str, &str); 4] = [
-    (
-        "default",
-        "Manual",
-        "Always ask before making changes",
-        "standard",
-    ),
+const MODES: [(&str, &str, &str); 4] = [
+    ("default", "Manual", "Always ask before making changes"),
     (
         "acceptEdits",
         "Accept edits",
         "Automatically accept all file edits",
-        "standard",
     ),
-    (
-        "plan",
-        "Plan",
-        "Create a plan before making changes",
-        "plan",
-    ),
-    (
-        "auto",
-        "Auto",
-        "Claude handles permission decisions",
-        "auto_review",
-    ),
+    ("plan", "Plan", "Create a plan before making changes"),
+    ("auto", "Auto", "Claude handles permission decisions"),
 ];
 
 pub(super) const MODE_ID: &str = "mode";
@@ -40,7 +32,7 @@ const DEFAULT: &str = "default";
 /// The effort value that leaves the level to Claude Code.
 pub(super) const DEFAULT_EFFORT: &str = DEFAULT;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct SessionSettings {
     models: Vec<Value>,
     pub(super) mode: String,
@@ -105,46 +97,81 @@ impl SessionSettings {
         }
     }
 
-    pub(super) fn session_result(&self, session_id: &str) -> Value {
-        json!({
-            "sessionId": session_id,
-            "modes": {
-                "currentModeId": self.mode,
-                "availableModes": MODES.map(|(id, name, description, kind)| json!({
-                    "id": id, "name": name, "description": description, "_meta": {"kind": kind},
-                })),
-            },
-            "configOptions": self.config_options(),
-        })
+    pub(super) fn session_config(&self) -> Result<SessionConfig, String> {
+        let available_modes = MODES
+            .into_iter()
+            .map(|(id, name, description)| {
+                Ok(Mode {
+                    id: ConfigId::new("modeId", id).map_err(|e| e.to_string())?,
+                    name: Label::new("modeName", name).map_err(|e| e.to_string())?,
+                    description: Some(
+                        SafeText::new("modeDescription", description).map_err(|e| e.to_string())?,
+                    ),
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let modes = Modes {
+            current_mode_id: ConfigId::new("currentModeId", &self.mode)
+                .map_err(|e| e.to_string())?,
+            available_modes: BoundedVec::new("availableModes", available_modes)
+                .map_err(|e| e.to_string())?,
+        };
+        let config = SessionConfig {
+            modes: Some(modes),
+            config_options: self.config_options()?,
+            confirmed_model: None,
+            confirmed_effort: None,
+            unreported: Default::default(),
+        };
+        config.validate()?;
+        Ok(config)
     }
 
-    pub(super) fn config_options(&self) -> Value {
-        let models = self.models.iter().filter_map(|model| {
-            Some(json!({
-                "value": model.get("value")?.as_str()?,
-                "name": model.get("displayName").and_then(Value::as_str)
-                    .or_else(|| model.get("value").and_then(Value::as_str))?,
-                "description": model.get("description").and_then(Value::as_str).unwrap_or_default(),
-            }))
-        });
+    pub(super) fn config_options(&self) -> Result<ConfigOptions, String> {
+        let mode_choices = MODES
+            .into_iter()
+            .map(|(id, name, description)| {
+                choice(id, name, (!description.is_empty()).then_some(description))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let model_choices = self
+            .models
+            .iter()
+            .filter_map(|model| {
+                let value = model.get("value")?.as_str()?;
+                let name = model
+                    .get("displayName")
+                    .and_then(Value::as_str)
+                    .or_else(|| model.get("value").and_then(Value::as_str))?;
+                let description = model
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                Some(choice(value, name, Some(description)))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let mut options = vec![
-            json!({
-                "id": MODE_ID, "name": "Mode", "description": "Session permission mode",
-                "category": "mode", "type": "select", "currentValue": self.mode,
-                "options": MODES.map(|(id, name, description, kind)| json!({
-                    "value": id, "name": name, "description": description, "_meta": {"kind": kind},
-                })),
-            }),
-            json!({
-                "id": MODEL_ID, "name": "Model", "description": "AI model to use",
-                "category": "model", "type": "select", "currentValue": self.model,
-                "options": models.collect::<Vec<_>>(),
-            }),
+            select_option(
+                MODE_ID,
+                "Mode",
+                "Session permission mode",
+                "mode",
+                &self.mode,
+                mode_choices,
+            )?,
+            select_option(
+                MODEL_ID,
+                "Model",
+                "AI model to use",
+                "model",
+                &self.model,
+                model_choices,
+            )?,
         ];
         if self.effort_levels().next().is_some() {
-            options.push(effort_option(self.effort_levels(), &self.effort));
+            options.push(effort_option(self.effort_levels(), &self.effort)?);
         }
-        options.into()
+        ConfigOptions::new("configOptions", options).map_err(|e| e.to_string())
     }
 
     fn model_entry(&self, model: &str) -> Option<&Value> {
@@ -153,7 +180,7 @@ impl SessionSettings {
             .find(|entry| entry.get("value").and_then(Value::as_str) == Some(model))
     }
 
-    fn effort_levels(&self) -> impl Iterator<Item = &str> {
+    pub(super) fn effort_levels(&self) -> impl Iterator<Item = &str> {
         self.model_entry(&self.model)
             .filter(|entry| entry.get("supportsEffort").and_then(Value::as_bool) == Some(true))
             .and_then(|entry| entry.get("supportedEffortLevels"))
@@ -165,15 +192,59 @@ impl SessionSettings {
 }
 
 /// The session's effort option: Default, then `levels`, set to `current`.
-pub(super) fn effort_option<'a>(levels: impl Iterator<Item = &'a str>, current: &str) -> Value {
+pub(super) fn effort_option<'a>(
+    levels: impl Iterator<Item = &'a str>,
+    current: &str,
+) -> Result<ConfigOption, String> {
     let efforts = std::iter::once(DEFAULT)
         .chain(levels)
-        .map(|level| json!({"value": level, "name": capitalized(level)}));
-    json!({
-        "id": EFFORT_ID, "name": "Effort",
-        "description": "Available effort levels for this model",
-        "category": "thought_level", "type": "select", "currentValue": current,
-        "options": efforts.collect::<Vec<_>>(),
+        .map(|level| {
+            let title = capitalized(level);
+            choice(level, &title, None)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    select_option(
+        EFFORT_ID,
+        "Effort",
+        "Available effort levels for this model",
+        "thought_level",
+        current,
+        efforts,
+    )
+}
+
+fn choice(value: &str, name: &str, description: Option<&str>) -> Result<Choice, String> {
+    Ok(Choice {
+        value: ConfigId::new("configValue", value).map_err(|e| e.to_string())?,
+        name: Label::new("configChoiceName", name).map_err(|e| e.to_string())?,
+        description: description
+            .map(|text| SafeText::new("configDescription", text).map_err(|e| e.to_string()))
+            .transpose()?,
+    })
+}
+
+fn select_option(
+    id: &str,
+    name: &str,
+    description: &str,
+    category: &str,
+    current: &str,
+    choices: Vec<Choice>,
+) -> Result<ConfigOption, String> {
+    Ok(ConfigOption {
+        id: ConfigId::new("configId", id).map_err(|e| e.to_string())?,
+        name: Label::new("configName", name).map_err(|e| e.to_string())?,
+        description: Some(
+            SafeText::new("configDescription", description).map_err(|e| e.to_string())?,
+        ),
+        category: Some(ConfigId::new("configCategory", category).map_err(|e| e.to_string())?),
+        default_value: None,
+        kind: ConfigKind::Select {
+            current_value: ConfigId::new("currentValue", current).map_err(|e| e.to_string())?,
+            options: Choices::Flat(
+                BoundedVec::new("configChoices", choices).map_err(|e| e.to_string())?,
+            ),
+        },
     })
 }
 
@@ -203,21 +274,33 @@ mod tests {
     }
 
     #[test]
-    fn session_result_offers_modes_models_and_the_current_models_effort_levels() {
-        let result = settings().session_result("s-1");
-        assert_eq!(result["sessionId"], "s-1");
-        assert_eq!(result["modes"]["currentModeId"], "default");
-        let options = result["configOptions"].as_array().unwrap();
-        let ids: Vec<_> = options.iter().map(|o| o["id"].as_str().unwrap()).collect();
+    fn session_config_offers_modes_models_and_the_current_models_effort_levels() {
+        let config = settings().session_config().unwrap();
+        assert_eq!(config.modes.unwrap().current_mode_id.as_str(), "default");
+        let options = config.config_options.as_slice();
+        let ids: Vec<_> = options.iter().map(|o| o.id.as_str()).collect();
         assert_eq!(ids, ["mode", "model", "effort"]);
-        let efforts: Vec<_> = options[2]["options"]
-            .as_array()
-            .unwrap()
+        let ConfigKind::Select {
+            options: Choices::Flat(efforts),
+            ..
+        } = &options[2].kind
+        else {
+            panic!("select option");
+        };
+        let effort_values: Vec<_> = efforts
+            .as_slice()
             .iter()
-            .map(|o| o["value"].as_str().unwrap())
+            .map(|c| c.value.as_str())
             .collect();
-        assert_eq!(efforts, ["default", "low", "high"]);
-        assert_eq!(options[1]["options"][1]["name"], "Haiku");
+        assert_eq!(effort_values, ["default", "low", "high"]);
+        let ConfigKind::Select {
+            options: Choices::Flat(models),
+            ..
+        } = &options[1].kind
+        else {
+            panic!("model option");
+        };
+        assert_eq!(models.as_slice()[1].name.as_str(), "Haiku");
     }
 
     #[test]
@@ -226,8 +309,8 @@ mod tests {
         settings.effort = "high".into();
         settings.select_model("haiku");
         assert_eq!(settings.effort, "default");
-        let options = settings.config_options();
-        assert_eq!(options.as_array().unwrap().len(), 2);
+        let options = settings.config_options().unwrap();
+        assert_eq!(options.as_slice().len(), 2);
     }
 
     #[test]
@@ -246,14 +329,19 @@ mod tests {
             "models": [{"value":"default","displayName":"Default (recommended)"}],
         });
         let settings = SessionSettings::from_initialize(&reply, Some("sonnet")).unwrap();
-        let options = settings.config_options();
-        let model = &options[1];
-        assert_eq!(model["currentValue"], "sonnet");
-        let values: Vec<_> = model["options"]
-            .as_array()
-            .unwrap()
+        let options = settings.config_options().unwrap();
+        let ConfigKind::Select {
+            current_value,
+            options: Choices::Flat(models),
+        } = &options.as_slice()[1].kind
+        else {
+            panic!("model option");
+        };
+        assert_eq!(current_value.as_str(), "sonnet");
+        let values: Vec<_> = models
+            .as_slice()
             .iter()
-            .map(|o| (o["value"].as_str().unwrap(), o["name"].as_str().unwrap()))
+            .map(|o| (o.value.as_str(), o.name.as_str()))
             .collect();
         assert_eq!(
             values,

@@ -149,31 +149,38 @@ export function resetAgentRailViewPrefs() {
   emit();
 }
 
+function setPref<K extends AgentRailViewField>(
+  field: K,
+  value: AgentRailViewPrefs[K],
+) {
+  if (prefs[field] === value) return;
+  update({ ...prefs, [field]: value }, field);
+}
+
 export function setAgentRailOrganize(organize: AgentRailOrganizeMode) {
-  if (prefs.organize === organize) return;
-  update({ ...prefs, organize }, "organize");
+  setPref("organize", organize);
 }
 
 export function setAgentRailOrdering(ordering: AgentRailOrdering) {
-  if (prefs.ordering === ordering) return;
-  update({ ...prefs, ordering }, "ordering");
+  setPref("ordering", ordering);
 }
 
 export function agentRailSectionCollapsed(id: string): boolean {
   return collapsed.has(id);
 }
 
-export function toggleAgentRailSection(id: string) {
-  if (collapsed.has(id)) collapsed.delete(id);
-  else collapsed.add(id);
+function emitSections() {
   prefs = { ...prefs };
   emit();
 }
 
+export function toggleAgentRailSection(id: string) {
+  if (!collapsed.delete(id)) collapsed.add(id);
+  emitSections();
+}
+
 export function expandAgentRailSection(id: string) {
-  if (!collapsed.delete(id)) return;
-  prefs = { ...prefs };
-  emit();
+  if (collapsed.delete(id)) emitSections();
 }
 
 export function useAgentRailViewPrefs(): AgentRailViewPrefs {

@@ -131,7 +131,21 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         Ok(accepted)
     }
 
-    pub(super) async fn fail_deferred_frame<T>(&mut self) -> Result<T, AdapterPumpError> {
+    pub(super) async fn fail_frame_for_mode<T>(
+        &mut self,
+        mode: IngestMode,
+        failure: crate::acp::transport::FrameFailure,
+    ) -> Result<T, AdapterPumpError> {
+        match mode {
+            IngestMode::Immediate => self.latch_frame(failure),
+            IngestMode::Deferred => self.fail_deferred_frame(failure).await,
+        }
+    }
+
+    pub(super) async fn fail_deferred_frame<T>(
+        &mut self,
+        failure: crate::acp::transport::FrameFailure,
+    ) -> Result<T, AdapterPumpError> {
         if !self.pending.is_empty() && self.flush_deferred().await.is_err() {
             self.pending.clear();
             self.teardown = true;
@@ -139,7 +153,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         }
         self.pending.clear();
         self.teardown = true;
-        Err(AdapterPumpError::Frame)
+        Err(AdapterPumpError::Frame(failure))
     }
 
     pub(super) async fn fail_deferred_mandatory_deny<T>(

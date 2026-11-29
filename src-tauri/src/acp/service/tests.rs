@@ -9,7 +9,6 @@ use crate::workbench_persistence::store::WorkbenchStore;
 use crate::{
     acp::{
         bindings::{
-            claude::ClaudeBindingRegistration,
             codex::CodexBindingRegistration,
             registry::{BindingProjectRoot, BindingRegistry},
         },
@@ -49,8 +48,6 @@ use crate::acp::bindings::codex::CodexProjectRootAuthority;
 #[cfg(windows)]
 use sage_acp_protocol::contract::SafeText;
 
-use crate::harness_discovery::{ClaudeLaunchDiscovery, DiscoveredClaudeLaunch};
-
 use super::AcpService;
 
 #[test]
@@ -59,22 +56,8 @@ fn admitted_claude_session_starts_and_prepares_activation_without_codex_admissio
         let fixture_root =
             std::env::temp_dir().join(format!("sage-claude-activation-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&fixture_root).unwrap();
-        let adapter = fixture_root.join("adapter.js");
-        let node = fixture_root.join("node.exe");
-        fs::write(&adapter, b"adapter").unwrap();
-        fs::write(&node, b"node").unwrap();
-        let registration = ClaudeBindingRegistration::admitted_for_test(
-            ClaudeLaunchDiscovery::Present(Box::new(DiscoveredClaudeLaunch {
-                adapter_path: adapter.clone(),
-                adapter_version: "0.76.0".into(),
-                acp_sdk_version: "1.4.0".into(),
-                node_engine: ">=22".into(),
-                node_path: node.clone(),
-                node_version: "22.18.0".into(),
-                adapter_sha256: crate::harness_discovery::sha256_file(&adapter).unwrap(),
-                node_sha256: crate::harness_discovery::sha256_file(&node).unwrap(),
-            })),
-        );
+        let launcher = fixture_root.join("claude.exe");
+        fs::write(&launcher, b"claude").unwrap();
         let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
         let project_root = std::env::current_dir().unwrap().canonicalize().unwrap();
         let project = database.create_project_with_chat(&project_root).unwrap();
@@ -88,14 +71,15 @@ fn admitted_claude_session_starts_and_prepares_activation_without_codex_admissio
             &project_root,
         )
         .unwrap();
-        let service = AcpService::new_with_registry_for_test(
-            database,
-            Arc::new(BindingRegistry::new(
-                CodexBindingRegistration::unavailable_for_test(),
-                registration,
-            )),
-        )
-        .unwrap();
+        let registry = BindingRegistry::new(CodexBindingRegistration::unavailable_for_test());
+        registry.claude_sdk_admission().apply_discovery(Some(
+            &crate::harness_discovery::InstalledHarness {
+                id: "claude-code",
+                executable: launcher,
+                version: Some("2.1.300".into()),
+            },
+        ));
+        let service = AcpService::new_with_registry_for_test(database, Arc::new(registry)).unwrap();
         let revision = service
             .load_chat_page(project_id.clone(), chat_id.clone(), None)
             .unwrap()
@@ -104,7 +88,7 @@ fn admitted_claude_session_starts_and_prepares_activation_without_codex_admissio
             .start_session(
                 service
                     .binding_registry()
-                    .resolve("claude-agent-acp")
+                    .resolve("claude-code-sdk")
                     .unwrap(),
                 &BindingProjectRoot::Claude(root_authority),
                 StartSessionCommand {
@@ -114,7 +98,7 @@ fn admitted_claude_session_starts_and_prepares_activation_without_codex_admissio
                     client_intent_id: ClientIntentId::new(),
                     binding_id: sage_acp_protocol::intent::BindingId::new(
                         "bindingId",
-                        "claude-agent-acp",
+                        "claude-code-sdk",
                     )
                     .unwrap(),
                     binding_digest: "forged".into(),
@@ -136,7 +120,7 @@ fn admitted_claude_session_starts_and_prepares_activation_without_codex_admissio
             .prepare_session_activation(
                 service
                     .binding_registry()
-                    .resolve("claude-agent-acp")
+                    .resolve("claude-code-sdk")
                     .unwrap(),
                 ActivateSessionCommand {
                     project_id,
@@ -157,17 +141,118 @@ fn admitted_claude_session_starts_and_prepares_activation_without_codex_admissio
         ));
         assert!(
             prepared.intent.curated_ceiling.prompt,
-            "an admitted Claude ACP binding must leave promptability to its initialize offer"
+            "an admitted Claude SDK binding must leave promptability to its initialize offer"
         );
         assert!(
             prepared.intent.sage_policy.prompt,
-            "the activation policy must not suppress the admitted ACP prompt capability"
+            "the activation policy must not suppress the admitted prompt capability"
         );
         assert!(prepared.intent.curated_ceiling.resume_session);
         assert!(!prepared.intent.curated_ceiling.load_session);
         assert!(prepared.intent.curated_ceiling.close_session);
         assert!(prepared.intent.curated_ceiling.cancel);
         assert_eq!(prepared.intent.curated_ceiling.model_count, 0);
+        service.shutdown_blocking().unwrap();
+        fs::remove_dir_all(fixture_root).unwrap();
+    });
+}
+
+#[test]
+fn legacy_claude_acp_sqlite_session_rebinds_cleanly_to_claude_sdk() {
+    tauri::async_runtime::block_on(async {
+        let fixture_root =
+            std::env::temp_dir().join(format!("sage-claude-rebind-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&fixture_root).unwrap();
+        let launcher = fixture_root.join("claude.exe");
+        fs::write(&launcher, b"claude").unwrap();
+        let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
+        let project_root = std::env::current_dir().unwrap().canonicalize().unwrap();
+        let project = database.create_project_with_chat(&project_root).unwrap();
+        let snapshot = database.bootstrap_snapshot().unwrap();
+        let project_id = SageProjectId::parse(project.id).unwrap();
+        let chat_id = SageChatId::parse(snapshot.active_tab_id.unwrap()).unwrap();
+        let legacy_session_id =
+            sage_acp_protocol::contract::SageAgentSessionId::parse("session-legacy-claude")
+                .unwrap();
+        {
+            let connection = database.connection();
+            connection
+                .execute(
+                    "INSERT INTO agent_sessions(id,project_id,chat_id,ordinal,binding_id,binding_digest,harness_version,model_id,external_session_id,capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at)
+                     VALUES(?1,?2,?3,0,'claude-agent-acp',?4,'0.76.0',NULL,'0b7d6c8e-3c1a-4f7e-9a51-2f6d8c1e4b90','{}','ready','cold',0,0,0,1,1)",
+                    rusqlite::params![
+                        legacy_session_id.as_str(),
+                        project_id.as_str(),
+                        chat_id.as_str(),
+                        "b".repeat(64),
+                    ],
+                )
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT OR REPLACE INTO chat_session_heads(project_id,chat_id,session_id,installed_revision,installed_at) VALUES(?1,?2,?3,0,1)",
+                    rusqlite::params![
+                        project_id.as_str(),
+                        chat_id.as_str(),
+                        legacy_session_id.as_str(),
+                    ],
+                )
+                .unwrap();
+        }
+        let registry = BindingRegistry::new(CodexBindingRegistration::unavailable_for_test());
+        registry.claude_sdk_admission().apply_discovery(Some(
+            &crate::harness_discovery::InstalledHarness {
+                id: "claude-code",
+                executable: launcher,
+                version: Some("2.1.300".into()),
+            },
+        ));
+        let service =
+            AcpService::new_with_registry_for_test(database.clone(), Arc::new(registry)).unwrap();
+        let revision = service
+            .load_chat_page(project_id.clone(), chat_id.clone(), None)
+            .unwrap()
+            .projection_revision;
+        let legacy_binding =
+            sage_acp_protocol::intent::BindingId::new("bindingId", "claude-agent-acp").unwrap();
+        let admitted = service.resolve_session_binding(&legacy_binding).unwrap();
+        assert_eq!(admitted.binding_id(), "claude-code-sdk");
+        let root_authority = ProjectRootAuthority::for_test(
+            project_id.clone(),
+            ProjectGeneration::ZERO,
+            SageRootId::parse(project.roots[0].id.clone()).unwrap(),
+            &project_root,
+        )
+        .unwrap();
+        let (_, prepared) = service
+            .prepare_session_activation(
+                admitted,
+                ActivateSessionCommand {
+                    project_id,
+                    chat_id,
+                    expected_projection_revision: revision,
+                    client_intent_id: ClientIntentId::new(),
+                    session_id: legacy_session_id.clone(),
+                    runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+                    artifact_digest: String::new(),
+                    now_millis: sage_core::time::now_millis(),
+                },
+                BindingProjectRoot::Claude(root_authority),
+            )
+            .unwrap();
+        assert!(matches!(
+            prepared.intent.mode,
+            ActivationMode::Resume { .. }
+        ));
+        let stored_binding: String = database
+            .connection()
+            .query_row(
+                "SELECT binding_id FROM agent_sessions WHERE id=?1",
+                [legacy_session_id.as_str()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored_binding, "claude-code-sdk");
         service.shutdown_blocking().unwrap();
         fs::remove_dir_all(fixture_root).unwrap();
     });

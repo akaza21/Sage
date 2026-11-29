@@ -156,7 +156,6 @@ pub(crate) fn state_with_internal_opencode_registry()
     let registry = Arc::new(
         crate::acp::bindings::registry::BindingRegistry::new_with_opencode_for_test(
             crate::acp::bindings::codex::CodexBindingRegistration::unavailable_for_test(),
-            crate::acp::bindings::claude::ClaudeBindingRegistration::absent_for_test(),
             crate::acp::bindings::standard_acp::OpenCodeBindingRegistration::admitted_for_test(
                 &shim, "1.18.21",
             ),
@@ -2199,7 +2198,6 @@ fn admitted_codex_send_command_routes_only_to_the_exact_owned_host() {
 #[test]
 fn admitted_claude_default_access_sends_without_requiring_a_preference_change() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
-        use crate::harness_discovery::{ClaudeLaunchDiscovery, DiscoveredClaudeLaunch};
         let (mut state, project, chat, root) = state_with_admitted_codex_project();
         state
             .settings
@@ -2208,27 +2206,23 @@ fn admitted_claude_default_access_sends_without_requiring_a_preference_change() 
                 sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite,
             )]))
             .unwrap();
-        let adapter = root.join("adapter.js");
-        let node = root.join("node.exe");
-        fs::write(&adapter, b"adapter").unwrap();
-        fs::write(&node, b"node").unwrap();
-        let claude = crate::acp::bindings::claude::ClaudeBindingRegistration::admitted_for_test(
-            ClaudeLaunchDiscovery::Present(Box::new(DiscoveredClaudeLaunch {
-                adapter_sha256: crate::harness_discovery::sha256_file(&adapter).unwrap(),
-                node_sha256: crate::harness_discovery::sha256_file(&node).unwrap(),
-                adapter_path: adapter,
-                adapter_version: "0.76.0".into(),
-                acp_sdk_version: "9.9.9".into(),
-                node_engine: ">=22".into(),
-                node_path: node,
-                node_version: "22.18.0".into(),
-            })),
-        );
+        let launcher = root.join("claude.exe");
+        fs::write(&launcher, b"claude").unwrap();
         let registry = Arc::new(crate::acp::bindings::registry::BindingRegistry::new(
             crate::acp::bindings::codex::CodexBindingRegistration::admitted_for_test(),
-            claude,
         ));
-        assert!(registry.claude().bound_build().is_some());
+        registry.claude_sdk_admission().apply_discovery(Some(
+            &crate::harness_discovery::InstalledHarness {
+                id: "claude-code",
+                executable: launcher,
+                version: Some("2.1.300".into()),
+            },
+        ));
+        assert!(
+            registry
+                .for_harness("claude-code")
+                .is_some_and(|record| record.bound_build().is_some())
+        );
         state.acp = crate::acp::service::AcpService::new_with_registry_for_test(
             state.database.clone(),
             Arc::clone(&registry),
@@ -2244,7 +2238,7 @@ fn admitted_claude_default_access_sends_without_requiring_a_preference_change() 
         let admitted = state
             .acp
             .binding_registry()
-            .resolve("claude-agent-acp")
+            .resolve("claude-code-sdk")
             .unwrap();
         let project_root = admitted.project_root(&state.database, &context).unwrap();
         drop(context);
@@ -2262,7 +2256,7 @@ fn admitted_claude_default_access_sends_without_requiring_a_preference_change() 
                     chat_id: chat_id.clone(),
                     expected_projection_revision: page.projection_revision,
                     client_intent_id: ClientIntentId::new(),
-                    binding_id: BindingId::new("bindingId", "claude-agent-acp").unwrap(),
+                    binding_id: BindingId::new("bindingId", "claude-code-sdk").unwrap(),
                     binding_digest: String::new(),
                     harness_version: None,
                     model_id: None,

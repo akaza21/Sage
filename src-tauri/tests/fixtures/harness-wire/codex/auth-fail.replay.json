@@ -1,6 +1,8 @@
 {
   "refused": [],
-  "ingestErrors": [],
+  "ingestErrors": [
+    "the harness reports that it is not signed in"
+  ],
   "clientOnly": [],
   "sageOnly": [
     "skills/list",
@@ -32,7 +34,6 @@
     "Error {\"kind\":\"error\",\"payload\":{\"code\":\"codex\",\"message\":\"Reconnecting... 5/5\",\"retryable\":true}}",
     "IgnoredLate",
     "Error {\"kind\":\"error\",\"payload\":{\"code\":\"codex\",\"message\":\"unexpected status 401 Unauthorized: Missing bear…\",\"retryable\":false}}",
-    "IgnoredLate",
-    "Turn {\"id\":\"#2\",\"state\":\"failed\"}"
+    "IgnoredLate"
   ]
 }

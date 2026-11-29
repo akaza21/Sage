@@ -348,6 +348,7 @@ impl StandardAcpTranslator {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn permission_cancel_committed(
         &mut self,
         request_id: &str,

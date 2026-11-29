@@ -1,15 +1,41 @@
-import { useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useWorkbenchStore } from "../../app/store";
 import { errorMessage } from "../../domain/errors";
 import type { HarnessDefinition } from "../../domain/harness";
+import { isTauriRuntime } from "../../ports/desktopRuntime";
 import { PickerLogo } from "../../ui/PickerLogo";
 import { RefreshCw } from "../../ui/leanIcons";
+import {
+  ensureHarnessSignInChecked,
+  harnessSignInRevision,
+  subscribeHarnessSignIn,
+} from "../harness/harnessSignIn";
 import { refreshHarnessDiscovery } from "../harness/refreshHarnessDiscovery";
 import { useAgentSettingsState } from "../settings/agentSettingsState";
 import { notInstalledHarnesses } from "./harnessAvailability";
 
-const openHarnessSettings = () =>
+export const MAX_LISTED = 32;
+
+export const openHarnessSettings = () =>
   useAgentSettingsState.getState().open("Harnesses");
+
+/** Subscribes a harness status view to sign-in checks while visible. */
+export function useHarnessSignIn(recheckOnFocus = false) {
+  const harnesses = useWorkbenchStore((state) => state.harnesses);
+  const projectId = useWorkbenchStore((state) => state.project?.id);
+  const epoch = useWorkbenchStore((state) => state.nativeTransitionEpoch);
+  useSyncExternalStore(subscribeHarnessSignIn, harnessSignInRevision);
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const ids = harnesses.slice(0, MAX_LISTED).map((harness) => harness.id);
+    ensureHarnessSignInChecked(ids);
+    if (!recheckOnFocus) return;
+    const focus = () => ensureHarnessSignInChecked(ids, true);
+    window.addEventListener("focus", focus);
+    return () => window.removeEventListener("focus", focus);
+  }, [harnesses, projectId, epoch, recheckOnFocus]);
+  return harnesses;
+}
 
 /** Harnesses discovery knows but this computer lacks, each with Install
  * (Settings' harness page, where installing is explained). */

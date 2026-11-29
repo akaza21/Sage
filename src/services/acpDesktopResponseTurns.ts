@@ -1,5 +1,4 @@
 import type {
-  AcpItem,
   HarnessActivityProjection,
   TurnProjection,
   TurnSessionActivity,
@@ -11,6 +10,8 @@ import {
   isRecord,
   safeCounter,
   safeIdentifier,
+  safeInt,
+  safeList,
   safeNullableIdentifier,
   safeNullableText,
   safeOrdinal,
@@ -135,13 +136,12 @@ function safeUsage(value: unknown): TurnProjection["usage"] | undefined | null {
   const contextWindow =
     value.contextWindow === undefined
       ? undefined
-      : safeOrdinal(value.contextWindow);
+      : safeInt(value.contextWindow, 0, 0xffff_ffff);
   if (
     inputTokens === null ||
     outputTokens === null ||
     totalTokens === null ||
-    contextWindow === null ||
-    (contextWindow !== undefined && contextWindow > 0xffff_ffff)
+    contextWindow === null
   )
     return null;
   return {
@@ -164,7 +164,7 @@ export function safeActivity(value: unknown): HarnessActivityProjection | null {
     value.provenance.extensionSchemaId,
   );
   const safeLabel = safeNullableText(value.provenance.safeLabel, 512);
-  const depth = safeOrdinal(value.depth);
+  const depth = safeInt(value.depth, 0, 255);
   if (
     !id ||
     !turnId ||
@@ -180,7 +180,6 @@ export function safeActivity(value: unknown): HarnessActivityProjection | null {
       "unsupported",
     ] as const) ||
     depth === null ||
-    depth > 255 ||
     value.provenance.schemaVersion !== 1 ||
     !isOneOf(value.provenance.sourceKind, [
       "tool",
@@ -247,14 +246,10 @@ function safeTerminalText(value: unknown): string | undefined | null {
 }
 
 export function safeTurn(value: unknown): TurnProjection | null {
-  if (
-    !isRecord(value) ||
-    !Array.isArray(value.items) ||
-    !Array.isArray(value.activities) ||
-    value.items.length > 512 ||
-    value.activities.length > 128
-  )
-    return null;
+  if (!isRecord(value)) return null;
+  const items = safeList(value.items, 512, safeItem);
+  const activities = safeList(value.activities, 128, safeActivity);
+  if (!items || !activities) return null;
   const id = safeIdentifier(value.id);
   const rawContext = value.attachedContext ?? [];
   if (!Array.isArray(rawContext)) return null;
@@ -310,28 +305,22 @@ export function safeTurn(value: unknown): TurnProjection | null {
   if (usage === null) return null;
   const terminalReason = safeTerminalReason(value.terminalReason);
   if (terminalReason === null) return null;
-  const items = value.items.map(safeItem);
-  const activities = value.activities.map(safeActivity);
-  const rawBrowserOperations = value.browserOperations ?? [];
-  if (!Array.isArray(rawBrowserOperations) || rawBrowserOperations.length > 32)
-    return null;
-  const browserOperations = rawBrowserOperations.map(safeBrowserOperation);
+  const browserOperations = safeList(
+    value.browserOperations ?? [],
+    32,
+    safeBrowserOperation,
+  );
   const browserOperationsCollapsed = safeOrdinal(
     value.browserOperationsCollapsed ?? 0,
   );
   // Absent or an array; null is malformed.
-  const rawSessionActivities =
-    value.sessionActivities === undefined ? [] : value.sessionActivities;
-  if (
-    !Array.isArray(rawSessionActivities) ||
-    rawSessionActivities.length > SESSION_ACTIVITIES_MAX
-  )
-    return null;
-  const sessionActivities = rawSessionActivities.map(safeSessionActivity);
-  return items.some((item) => !item) ||
-    activities.some((activity) => !activity) ||
-    browserOperations.some((operation) => !operation) ||
-    sessionActivities.some((activity) => !activity) ||
+  const sessionActivities = safeList(
+    value.sessionActivities === undefined ? [] : value.sessionActivities,
+    SESSION_ACTIVITIES_MAX,
+    safeSessionActivity,
+  );
+  return !browserOperations ||
+    !sessionActivities ||
     browserOperationsCollapsed === null
     ? null
     : {
@@ -352,12 +341,10 @@ export function safeTurn(value: unknown): TurnProjection | null {
         terminalAt,
         ...(usage === undefined ? {} : { usage }),
         ...(terminalReason === undefined ? {} : { terminalReason }),
-        items: items as AcpItem[],
-        activities: activities as HarnessActivityProjection[],
-        browserOperations: browserOperations as BrowserOperationProjection[],
+        items,
+        activities,
+        browserOperations,
         browserOperationsCollapsed,
-        ...(sessionActivities.length
-          ? { sessionActivities: sessionActivities as TurnSessionActivity[] }
-          : {}),
+        ...(sessionActivities.length ? { sessionActivities } : {}),
       };
 }

@@ -53,7 +53,7 @@ export async function openNewChatDraft(
   const draftFocusRequest = state.draftFocusRequest;
   const preferred = retainedDraft
     ? draftHarness(state, retainedDraft.harnessId)
-    : newChatDefaultHarness(state);
+    : newChatDefaultHarness(state, (projectId ?? null) === null);
   const resolvedDraft =
     retainedDraft?.submission.status === "released" &&
     retainedDraft.harnessId !== (preferred?.id ?? null)
@@ -119,13 +119,21 @@ const knownSignedOut =
       state.harnessDiscoveryPhase === "signInRequired");
 
 /** A new chat's harness: the last-used one when it can start and is not
- * known to be signed out, else the first available signed-in harness. */
-export const newChatDefaultHarness = (state: HarnessChoiceState) =>
-  preferredAvailableHarness(
+ * known to be signed out, else the first available signed-in harness. A
+ * chat without a Project passes over a harness that needs a Project root
+ * the same way, while another can start. */
+export const newChatDefaultHarness = (
+  state: HarnessChoiceState,
+  withoutProject = false,
+) => {
+  const signedOut = knownSignedOut(state);
+  return preferredAvailableHarness(
     state.harnesses,
     state.selectedHarnessId,
-    knownSignedOut(state),
+    (harness) =>
+      signedOut(harness) || (withoutProject && !!harness.requiresProjectRoot),
   );
+};
 
 /** A draft keeps the user's choice while it can start; a replacement is
  * picked as a new chat's default is. */
@@ -187,6 +195,9 @@ export function effectiveDraftChoice(
       : null,
   };
 }
+export const UNCONFIRMED_CHAT_ERROR =
+  "Chat creation is unconfirmed. Reload chats before trying again.";
+
 export async function selectDraftHarness(
   set: Set,
   get: Get,

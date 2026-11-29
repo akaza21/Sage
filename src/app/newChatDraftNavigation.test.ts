@@ -89,3 +89,26 @@ it("keeps a draft's own choice even when signed out, and replaces an unavailable
     )?.id,
   ).toBe("other");
 });
+
+it("passes over a harness that needs a Project root for a chat without a Project, but not for a Project chat", () => {
+  const rooted = { ...harness("rooted"), requiresProjectRoot: true };
+  const harnesses = [rooted, harness("other")];
+  expect(newChatDefaultHarness(state(harnesses, "rooted"), true)?.id).toBe(
+    "other",
+  );
+  expect(newChatDefaultHarness(state(harnesses, null), true)?.id).toBe("other");
+  expect(newChatDefaultHarness(state(harnesses, "rooted"), false)?.id).toBe(
+    "rooted",
+  );
+  expect(newChatDefaultHarness(state(harnesses, null), false)?.id).toBe(
+    "rooted",
+  );
+  // As with signed-out harnesses: when every harness is passed over, the
+  // last-used one is kept, and a lone root-requiring harness stays the
+  // fallback.
+  rememberSignInEvidence("other-binding", 1, "signedOut");
+  expect(newChatDefaultHarness(state(harnesses, "other"), true)?.id).toBe(
+    "other",
+  );
+  expect(newChatDefaultHarness(state([rooted], null), true)?.id).toBe("rooted");
+});

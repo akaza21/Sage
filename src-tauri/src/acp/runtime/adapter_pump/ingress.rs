@@ -4,6 +4,7 @@ use super::{
     *,
 };
 
+mod decode;
 mod harness_turn;
 mod held;
 mod request_deadlines;
@@ -20,7 +21,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     ) -> Result<bool, AdapterPumpError> {
         let frame = match self.decode_chunk(chunk) {
             Ok(frame) => frame,
-            Err(AdapterPumpError::Frame) => return self.latch_frame(),
+            Err(AdapterPumpError::Frame(failure)) => return self.latch_frame(failure),
             Err(error) => return Err(error),
         };
         self.accept_optional(frame, now_millis, IngestMode::Immediate)
@@ -31,7 +32,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     pub(crate) async fn drain_stdout(&mut self, now_millis: i64) -> Result<bool, AdapterPumpError> {
         let frame = match self.decode_pending() {
             Ok(frame) => frame,
-            Err(AdapterPumpError::Frame) => return self.latch_frame(),
+            Err(AdapterPumpError::Frame(failure)) => return self.latch_frame(failure),
             Err(error) => return Err(error),
         };
         self.accept_optional(frame, now_millis, IngestMode::Immediate)
@@ -45,7 +46,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     ) -> Result<bool, AdapterPumpError> {
         let frame = match self.decode_finish() {
             Ok(frame) => frame,
-            Err(AdapterPumpError::Frame) => return self.latch_frame(),
+            Err(AdapterPumpError::Frame(failure)) => return self.latch_frame(failure),
             Err(error) => return Err(error),
         };
         self.accept_optional(frame, now_millis, IngestMode::Immediate)
@@ -59,7 +60,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     ) -> Result<bool, AdapterPumpError> {
         let frame = match self.decode_chunk(chunk) {
             Ok(frame) => frame,
-            Err(AdapterPumpError::Frame) => return self.fail_deferred_frame().await,
+            Err(AdapterPumpError::Frame(failure)) => {
+                return self.fail_deferred_frame(failure).await;
+            }
             Err(error) => return Err(error),
         };
         self.accept_optional(frame, now_millis, IngestMode::Deferred)
@@ -72,7 +75,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     ) -> Result<bool, AdapterPumpError> {
         let frame = match self.decode_pending() {
             Ok(frame) => frame,
-            Err(AdapterPumpError::Frame) => return self.fail_deferred_frame().await,
+            Err(AdapterPumpError::Frame(failure)) => {
+                return self.fail_deferred_frame(failure).await;
+            }
             Err(error) => return Err(error),
         };
         self.accept_optional(frame, now_millis, IngestMode::Deferred)
@@ -85,20 +90,34 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     ) -> Result<bool, AdapterPumpError> {
         let frame = match self.decode_pending() {
             Ok(frame) => frame,
-            Err(AdapterPumpError::Frame) => return self.fail_deferred_frame().await,
+            Err(AdapterPumpError::Frame(failure)) => {
+                return self.fail_deferred_frame(failure).await;
+            }
             Err(error) => return Err(error),
         };
         let Some(frame) = frame else {
             return Ok(std::mem::take(&mut self.oversize_event));
         };
         self.enforce_provisional_deadline(now_millis)?;
-        if self.adapter.validate_ingress(&frame).is_err() {
-            if let Ok(batch) = self.adapter.discard_invalid_response(&frame) {
-                self.accept_batch(batch, now_millis, IngestMode::Deferred)
-                    .await?;
-                return Ok(true);
+        if let Err(structural_error) = self.adapter.validate_ingress(&frame) {
+            match self
+                .adapter
+                .recover_structural_frame(&frame, structural_error, &self.resources)
+            {
+                Ok(batch) => {
+                    self.accept_batch(batch, now_millis, IngestMode::Deferred)
+                        .await?;
+                    return Ok(true);
+                }
+                Err(_) => {
+                    let failure = crate::acp::transport::FrameFailure::from_structure(
+                        structural_error,
+                        &frame,
+                        self.adapter.frame_rejection_note(),
+                    );
+                    return self.fail_deferred_frame(failure).await;
+                }
             }
-            return self.fail_deferred_frame().await;
         }
         match self.adapter.ingest(&frame, &self.resources) {
             Ok(batch) => {
@@ -112,7 +131,13 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                     .fail_deferred_mandatory_deny(IngestMode::Deferred)
                     .await;
             }
-            Err(AdapterRuntimeError::Frame) => return self.fail_deferred_frame().await,
+            Err(AdapterRuntimeError::Frame) => {
+                let failure = crate::acp::transport::FrameFailure::from_adapter(
+                    &frame,
+                    self.adapter.frame_rejection_note(),
+                );
+                return self.fail_deferred_frame(failure).await;
+            }
             Err(error) => {
                 if !self.pending.is_empty() {
                     let _ = self.flush_deferred().await;
@@ -131,7 +156,9 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     ) -> Result<bool, AdapterPumpError> {
         let frame = match self.decode_finish() {
             Ok(frame) => frame,
-            Err(AdapterPumpError::Frame) => return self.fail_deferred_frame().await,
+            Err(AdapterPumpError::Frame(failure)) => {
+                return self.fail_deferred_frame(failure).await;
+            }
             Err(error) => return Err(error),
         };
         let accepted = self.accept_last_frame(frame, now_millis).await?;
@@ -171,82 +198,6 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         Ok(true)
     }
 
-    fn decode_chunk(&mut self, chunk: &[u8]) -> Result<Option<Frame>, AdapterPumpError> {
-        self.ensure_live()?;
-        if self.next_turn_started {
-            return Err(AdapterPumpError::Intent);
-        }
-        self.configure_oversize_mode();
-        let was_aligned = self.decoder_frame_aligned;
-        let frame = self.decoder.push_chunk(chunk).map_err(|_| {
-            self.decoder_frame_aligned = false;
-            AdapterPumpError::Frame
-        })?;
-        self.accept_oversize_event()?;
-        self.decoder_frame_aligned = match &frame {
-            Some(_) => !self.decoder.has_pending_input(),
-            None if self.oversize_event => !self.decoder.has_pending_input(),
-            None => was_aligned && chunk.is_empty(),
-        };
-        Ok(frame)
-    }
-
-    fn decode_pending(&mut self) -> Result<Option<Frame>, AdapterPumpError> {
-        self.ensure_live()?;
-        if self.next_turn_started {
-            return Ok(None);
-        }
-        self.configure_oversize_mode();
-        let frame = self.decoder.drain_pending().map_err(|_| {
-            self.decoder_frame_aligned = false;
-            AdapterPumpError::Frame
-        })?;
-        self.accept_oversize_event()?;
-        if (frame.is_some() || self.oversize_event) && !self.decoder.has_pending_input() {
-            self.decoder_frame_aligned = true;
-        }
-        Ok(frame)
-    }
-
-    fn decode_finish(&mut self) -> Result<Option<Frame>, AdapterPumpError> {
-        self.ensure_live()?;
-        if self.next_turn_started {
-            return Ok(None);
-        }
-        let frame = self.decoder.finish().map_err(|_| {
-            self.decoder_frame_aligned = false;
-            AdapterPumpError::Frame
-        })?;
-        self.accept_oversize_event()?;
-        self.decoder_frame_aligned = !self.decoder.has_pending_input();
-        Ok(frame)
-    }
-
-    fn configure_oversize_mode(&mut self) {
-        self.decoder
-            .set_oversize_skip(self.adapter.skips_oversize_frames());
-        if self.adapter.child_read_pending() {
-            self.decoder.enable_recoverable_oversize();
-        } else {
-            self.decoder.disable_recoverable_oversize();
-        }
-    }
-
-    fn accept_oversize_event(&mut self) -> Result<(), AdapterPumpError> {
-        if self.decoder.take_skipped_oversize() {
-            self.adapter.oversize_frame_skipped();
-            self.oversize_event = true;
-        }
-        if let Some(id) = self.decoder.take_oversize_id() {
-            self.adapter
-                .accept_oversized_response(id)
-                .map_err(|_| AdapterPumpError::Frame)?;
-            self.oversize_event = true;
-            self.configure_oversize_mode();
-        }
-        Ok(())
-    }
-
     async fn accept_optional(
         &mut self,
         frame: Option<Frame>,
@@ -258,18 +209,23 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         };
         self.ensure_live()?;
         self.enforce_provisional_deadline(now_millis)?;
-        if self.adapter.validate_ingress(&frame).is_err() {
+        if let Err(structural_error) = self.adapter.validate_ingress(&frame) {
             if self.skip_stdout_preamble(&frame) {
                 return Ok(false);
             }
-            if let Ok(batch) = self.adapter.discard_invalid_response(&frame) {
+            if let Ok(batch) =
+                self.adapter
+                    .recover_structural_frame(&frame, structural_error, &self.resources)
+            {
                 self.accept_batch(batch, now_millis, mode).await?;
                 return Ok(true);
             }
-            return match mode {
-                IngestMode::Immediate => self.latch_frame(),
-                IngestMode::Deferred => self.fail_deferred_frame().await,
-            };
+            let failure = crate::acp::transport::FrameFailure::from_structure(
+                structural_error,
+                &frame,
+                self.adapter.frame_rejection_note(),
+            );
+            return self.fail_frame_for_mode(mode, failure).await;
         }
         self.stdout_preamble = None;
         let batch = match self.adapter.ingest(&frame, &self.resources) {
@@ -281,10 +237,11 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                 return self.fail_deferred_mandatory_deny(mode).await;
             }
             Err(AdapterRuntimeError::Frame) => {
-                return match mode {
-                    IngestMode::Immediate => self.latch_frame(),
-                    IngestMode::Deferred => self.fail_deferred_frame().await,
-                };
+                let failure = crate::acp::transport::FrameFailure::from_adapter(
+                    &frame,
+                    self.adapter.frame_rejection_note(),
+                );
+                return self.fail_frame_for_mode(mode, failure).await;
             }
             Err(error) if let Some(refusal) = NonfatalRefusal::from_adapter(&error) => {
                 if matches!(mode, IngestMode::Deferred) && !self.pending.is_empty() {

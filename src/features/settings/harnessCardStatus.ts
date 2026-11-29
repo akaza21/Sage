@@ -27,6 +27,29 @@ export interface HarnessCardStatus {
   showSignInHint: boolean;
 }
 
+const SIGN_IN_REQUIRED = "Sign-in required.";
+const CHECKING: readonly [HarnessBadge, string] = [
+  "available",
+  "Checking sign-in...",
+];
+
+const DISCOVERY: Partial<Record<Phase, readonly [HarnessBadge, string]>> = {
+  ready: ["ready", "Signed in; account models discovered."],
+  signInRequired: ["signInNeeded", SIGN_IN_REQUIRED],
+  consent: ["signInNeeded", SIGN_IN_REQUIRED],
+  waiting: ["signInNeeded", "Waiting for sign-in."],
+  checking: CHECKING,
+};
+
+const PROBE: Partial<
+  Record<HarnessSignInState, readonly [HarnessBadge, string]>
+> = {
+  unsupported: ["available", "Sign-in status is not exposed by this harness."],
+  signedIn: ["ready", "Signed in."],
+  signedOut: ["signInNeeded", "Not signed in."],
+  checking: CHECKING,
+};
+
 /**
  * Derives a card's badge from capability data only: the account-model
  * discovery phase for harnesses that expose it, the shared sign-in cache
@@ -63,74 +86,15 @@ export function harnessCardStatus({
       summary: disabledReason,
       showSignInHint: false,
     };
-  const signIn = harness.accountModelDiscovery
-    ? discoverySignIn(selected, phase)
-    : probeSignIn(probe);
-  return {
-    badge: signIn.state,
-    summary: signIn.summary,
-    showSignInHint: signIn.state !== "ready",
-  };
+  const [badge, summary] = (harness.accountModelDiscovery
+    ? selected
+      ? DISCOVERY[phase]
+      : (["available", "Select this harness to check sign-in."] as const)
+    : PROBE[probe]) ?? ["available", "Sign-in status unknown."];
+  return { badge, summary, showSignInHint: badge !== "ready" };
 }
-
-function discoverySignIn(
-  selected: boolean,
-  phase: Phase,
-): { state: HarnessBadge; summary: string } {
-  if (!selected)
-    return {
-      state: "available",
-      summary: "Select this harness to check sign-in.",
-    };
-  switch (phase) {
-    case "ready":
-      return {
-        state: "ready",
-        summary: "Signed in; account models discovered.",
-      };
-    case "signInRequired":
-    case "consent":
-      return { state: "signInNeeded", summary: "Sign-in required." };
-    case "waiting":
-      return { state: "signInNeeded", summary: "Waiting for sign-in." };
-    case "checking":
-      return { state: "available", summary: "Checking sign-in..." };
-    default:
-      return { state: "available", summary: "Sign-in status unknown." };
-  }
-}
-
-function probeSignIn(probe: HarnessSignInState): {
-  state: HarnessBadge;
-  summary: string;
-} {
-  switch (probe) {
-    case "unsupported":
-      return {
-        state: "available",
-        summary: "Sign-in status is not exposed by this harness.",
-      };
-    case "signedIn":
-      return { state: "ready", summary: "Signed in." };
-    case "signedOut":
-      return { state: "signInNeeded", summary: "Not signed in." };
-    case "checking":
-      return { state: "available", summary: "Checking sign-in..." };
-    default:
-      return { state: "available", summary: "Sign-in status unknown." };
-  }
-}
-
-const GROUP_ORDER: Record<HarnessBadge, number> = {
-  ready: 0,
-  checking: 0,
-  available: 0,
-  signInNeeded: 0,
-  unavailable: 1,
-  notInstalled: 2,
-};
 
 /** Runnable harnesses first, then unavailable, then not installed; stable. */
 export function harnessGroupRank(badge: HarnessBadge): number {
-  return GROUP_ORDER[badge];
+  return badge === "notInstalled" ? 2 : badge === "unavailable" ? 1 : 0;
 }

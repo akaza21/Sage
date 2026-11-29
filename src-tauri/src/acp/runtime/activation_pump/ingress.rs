@@ -45,10 +45,16 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
     ) -> Result<bool, ActivationPumpError> {
         self.ensure_live()?;
         let was_aligned = self.decoder_frame_aligned;
-        let frame = self.decoder.push_chunk(chunk).map_err(|_| {
+        let frame = self.decoder.push_chunk(chunk).map_err(|error| {
             self.decoder_frame_aligned = false;
             self.fail_closed();
-            ActivationPumpError::Frame
+            let method = self
+                .decoder
+                .take_rejected_method()
+                .or_else(|| crate::acp::transport::extract_wire_tag(chunk));
+            ActivationPumpError::Frame(crate::acp::transport::FrameFailure::from_transport(
+                error, method,
+            ))
         })?;
         self.decoder_frame_aligned = match &frame {
             Some(_) => !self.decoder.has_pending_input(),
@@ -62,10 +68,13 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         now_millis: i64,
     ) -> Result<bool, ActivationPumpError> {
         self.ensure_live()?;
-        let frame = self.decoder.drain_pending().map_err(|_| {
+        let frame = self.decoder.drain_pending().map_err(|error| {
             self.decoder_frame_aligned = false;
             self.fail_closed();
-            ActivationPumpError::Frame
+            let method = self.decoder.take_rejected_method();
+            ActivationPumpError::Frame(crate::acp::transport::FrameFailure::from_transport(
+                error, method,
+            ))
         })?;
         if frame.is_some() && !self.decoder.has_pending_input() {
             self.decoder_frame_aligned = true;
@@ -78,10 +87,13 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         now_millis: i64,
     ) -> Result<bool, ActivationPumpError> {
         self.ensure_live()?;
-        let frame = self.decoder.finish().map_err(|_| {
+        let frame = self.decoder.finish().map_err(|error| {
             self.decoder_frame_aligned = false;
             self.fail_closed();
-            ActivationPumpError::Frame
+            let method = self.decoder.take_rejected_method();
+            ActivationPumpError::Frame(crate::acp::transport::FrameFailure::from_transport(
+                error, method,
+            ))
         })?;
         self.decoder_frame_aligned = !self.decoder.has_pending_input();
         self.accept_optional(frame, now_millis).await
@@ -93,31 +105,46 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         now_millis: i64,
     ) -> Result<bool, ActivationPumpError> {
         let Some(frame) = frame else { return Ok(false) };
-        let batch = if self.adapter.validate_ingress(&frame).is_err() {
-            self.adapter.discard_invalid_response(&frame).map_err(|_| {
-                self.fail_closed();
-                ActivationPumpError::Frame
-            })?
-        } else {
-            if self.is_ready_handoff_available_commands_update(&frame) {
+        let batch = match self.adapter.validate_ingress(&frame) {
+            Ok(()) => {
+                if self.is_ready_handoff_available_commands_update(&frame) {
+                    self.adapter
+                        .receive_command_update(&frame)
+                        .map_err(|error| {
+                            self.fail_closed();
+                            ActivationPumpError::Adapter(error)
+                        })?;
+                    return Ok(true);
+                }
                 self.adapter
-                    .receive_command_update(&frame)
+                    .ingest(&frame, &self.resources)
                     .map_err(|error| {
-                        self.fail_closed();
-                        ActivationPumpError::Adapter(error)
-                    })?;
-                return Ok(true);
+                        if error == crate::acp::bindings::adapter::AdapterRuntimeError::ApprovalBridgeUnavailable {
+                            self.fail_closed_at(ActivationStartupStep::ApprovalBridge);
+                        } else {
+                            self.fail_closed();
+                        }
+                        if error == crate::acp::bindings::adapter::AdapterRuntimeError::Frame {
+                            ActivationPumpError::Frame(crate::acp::transport::FrameFailure::from_adapter(
+                                &frame,
+                                self.adapter.frame_rejection_note(),
+                            ))
+                        } else {
+                            ActivationPumpError::Adapter(error)
+                        }
+                    })?
             }
-            self.adapter
-                .ingest(&frame, &self.resources)
-                .map_err(|error| {
-                    if error == crate::acp::bindings::adapter::AdapterRuntimeError::ApprovalBridgeUnavailable {
-                        self.fail_closed_at(ActivationStartupStep::ApprovalBridge);
-                    } else {
-                        self.fail_closed();
-                    }
-                    ActivationPumpError::Adapter(error)
-                })?
+            Err(structural_error) => self
+                .adapter
+                .recover_structural_frame(&frame, structural_error, &self.resources)
+                .map_err(|_| {
+                    self.fail_closed();
+                    ActivationPumpError::Frame(crate::acp::transport::FrameFailure::from_structure(
+                        structural_error,
+                        &frame,
+                        self.adapter.frame_rejection_note(),
+                    ))
+                })?,
         };
         match self.accept_batch(batch, now_millis).await {
             Ok(()) => Ok(true),
@@ -249,36 +276,6 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         self.enqueue(value)
     }
 
-    fn accept_models(
-        &mut self,
-        values: Vec<AdapterModel>,
-        next_cursor: Option<PageCursor>,
-    ) -> Result<(), ActivationPumpError> {
-        if !matches!(self.phase, Phase::Initialized | Phase::AwaitingSession) {
-            return self.protocol_error();
-        }
-        let count = self
-            .models
-            .len()
-            .checked_add(values.len())
-            .ok_or(ActivationPumpError::Capacity)?;
-        if count > LIMITS.wire.models_or_config_entries as usize {
-            return self.capacity_error();
-        }
-        let mut candidate = Vec::new();
-        candidate
-            .try_reserve_exact(count)
-            .map_err(|_| ActivationPumpError::Capacity)?;
-        candidate.extend(self.models.iter().cloned());
-        candidate.extend(values);
-        if crate::acp::semantic_ingress::validate_models(&candidate).is_err() {
-            return self.capacity_error();
-        }
-        self.models = candidate;
-        self.next_model_cursor = next_cursor;
-        Ok(())
-    }
-
     fn validate_session_ready(
         &mut self,
         id: crate::acp::bindings::adapter::AdapterIdentity,
@@ -385,12 +382,12 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
         self.egress.data_usage().0 == 0 && self.egress.control_usage().0 == 0
     }
 
-    fn protocol_error<T>(&mut self) -> Result<T, ActivationPumpError> {
+    pub(super) fn protocol_error<T>(&mut self) -> Result<T, ActivationPumpError> {
         self.fail_closed();
         Err(ActivationPumpError::Intent)
     }
 
-    fn capacity_error<T>(&mut self) -> Result<T, ActivationPumpError> {
+    pub(super) fn capacity_error<T>(&mut self) -> Result<T, ActivationPumpError> {
         self.fail_closed();
         Err(ActivationPumpError::Capacity)
     }

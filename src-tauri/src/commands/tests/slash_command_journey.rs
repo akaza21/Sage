@@ -1,6 +1,5 @@
-//! The `claude-slash-commands` fixture advertises `compact`, `review` (with
-//! an input hint) and `init`, then refuses any prompt whose wire text differs
-//! from `/review 42`, `/compact` and a plain prompt, in that order.
+//! The `claude-sdk-compact` fixture advertises `compact`, answers an
+//! opening prompt, and runs `/compact` when invoked with the live revision.
 
 use super::*;
 use crate::acp::bindings::registry::BindingRegistry;
@@ -86,7 +85,7 @@ fn claude_slash_commands_run_through_the_command_route_with_the_live_revision() 
             b"sage-disposable-profile-v1\n",
         )
         .unwrap();
-        let selection = fixture_selection(&directory, "claude-slash-commands");
+        let selection = fixture_selection(&directory, "claude-sdk-compact");
         let database =
             crate::database::open_database(&directory.join("profile/durable/sage.db")).unwrap();
         let project = database
@@ -128,7 +127,7 @@ fn claude_slash_commands_run_through_the_command_route_with_the_live_revision() 
                 chat_id: chat_id.clone(),
                 expected_projection_revision: page.projection_revision,
                 client_intent_id: ClientIntentId::new(),
-                binding_id: BindingId::new("bindingId", "claude-agent-acp").unwrap(),
+                binding_id: BindingId::new("bindingId", "claude-code-sdk").unwrap(),
                 model_id: None,
                 effort: None,
             },
@@ -163,12 +162,12 @@ fn claude_slash_commands_run_through_the_command_route_with_the_live_revision() 
         });
         let list = state.acp.available_commands(&owner).unwrap().snapshot();
         let names: Vec<_> = list.commands.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["compact", "review", "init"]);
+        assert_eq!(names, ["compact"]);
         let revision = list.revision;
 
         let stale = run(
             &state,
-            command(&state, &owner, revision + 1, "review", Some("42")),
+            command(&state, &owner, revision + 1, "compact", None),
         )
         .await;
         assert!(matches!(
@@ -180,21 +179,6 @@ fn claude_slash_commands_run_through_the_command_route_with_the_live_revision() 
         ));
         assert_eq!(completed_turns(&state, &owner), 0);
 
-        run(
-            &state,
-            command(&state, &owner, revision, "review", Some("42")),
-        )
-        .await
-        .unwrap();
-        sage_test_support::test_wait::until("the /review turn", || {
-            completed_turns(&state, &owner) == 1
-        });
-        run(&state, command(&state, &owner, revision, "compact", None))
-            .await
-            .unwrap();
-        sage_test_support::test_wait::until("the /compact turn", || {
-            completed_turns(&state, &owner) == 2
-        });
         let page = state
             .acp
             .load_chat_page(project_id.clone(), chat_id.clone(), None)
@@ -216,8 +200,14 @@ fn claude_slash_commands_run_through_the_command_route_with_the_live_revision() 
         )
         .await
         .unwrap();
-        sage_test_support::test_wait::until("the plain turn", || {
-            completed_turns(&state, &owner) == 3
+        sage_test_support::test_wait::until("the opening turn", || {
+            completed_turns(&state, &owner) == 1
+        });
+        run(&state, command(&state, &owner, revision, "compact", None))
+            .await
+            .unwrap();
+        sage_test_support::test_wait::until("the /compact turn", || {
+            completed_turns(&state, &owner) == 2
         });
 
         let page = state

@@ -6,38 +6,12 @@ use crate::acp::{
     transport::{Frame, request_payload_digest},
 };
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
-use sha2::{Digest, Sha256};
 
 use super::super::wire::decode_frame;
 use super::{
     PendingRequest, PermissionReply, PermissionState, StandardAcpRuntime,
     ingress::permission_egress, map_translation,
 };
-
-pub(super) fn response_id(value: &serde_json::Value) -> Result<u64, AdapterRuntimeError> {
-    value
-        .get("id")
-        .and_then(serde_json::Value::as_u64)
-        .filter(|id| *id <= i64::MAX as u64)
-        .ok_or(AdapterRuntimeError::Frame)
-}
-
-pub(crate) fn scoped_permission_id(
-    session: &sage_acp_protocol::contract::SageAgentSessionId,
-    epoch: sage_acp_protocol::contract::RuntimeEpoch,
-    wire: &str,
-) -> Result<sage_acp_protocol::intent::ExternalId, AdapterRuntimeError> {
-    let session_digest = Sha256::digest(session.as_str().as_bytes());
-    let wire_digest = Sha256::digest(wire.as_bytes());
-    sage_acp_protocol::intent::ExternalId::new(
-        "permissionIntentId",
-        format!(
-            "standard-acp:{session_digest:x}:{}:{wire_digest:x}",
-            epoch.get()
-        ),
-    )
-    .map_err(|_| AdapterRuntimeError::Frame)
-}
 
 impl HarnessAdapter for StandardAcpRuntime {
     fn child_read_pending(&self) -> bool {
@@ -59,6 +33,34 @@ impl HarnessAdapter for StandardAcpRuntime {
         self.reject_title_read(id)
             .then_some(())
             .ok_or(AdapterRuntimeError::Frame)
+    }
+    fn skips_oversize_frames(&self) -> bool {
+        self.active.is_some()
+    }
+    fn oversize_frame_skipped(&mut self) {
+        tracing::warn!(
+            "Standard ACP skipped an oversized idless notification exceeding frame byte limit"
+        );
+    }
+    fn recover_structural_frame(
+        &mut self,
+        frame: &Frame,
+        error: crate::acp::transport::StructuralError,
+        resources: &dyn SharedResourceMapper,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        if let Ok(batch) = self.discard_invalid_response(frame) {
+            return Ok(batch);
+        }
+        match super::dense::try_compact_dense_notification(frame, error) {
+            Some(super::dense::DenseAcpFrame::Compacted(value)) => {
+                self.ingest_notification(value, resources, None)
+            }
+            Some(super::dense::DenseAcpFrame::IgnoreUnprojected) => AdapterBatch::new(
+                vec![crate::acp::bindings::adapter::AdapterEvent::IgnoredLate],
+                Vec::new(),
+            ),
+            None => Err(AdapterRuntimeError::Frame),
+        }
     }
     fn title_requires_teardown(&self) -> bool {
         self.delivery_unknown.is_some()

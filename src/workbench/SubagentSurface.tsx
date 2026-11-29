@@ -1,21 +1,26 @@
 import { useCallback, useMemo, useState } from "react";
-import { useSubagentPaneStore } from "../app/subagentPaneStore";
-import type { AcpChatPage, AcpItem } from "../domain/acp";
-import { ItemView } from "../features/chat/acp/TurnActivityItem";
-import { AnswerActions } from "../features/chat/AnswerActions";
+import { useStore } from "zustand";
+import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
+import { useWorkbenchStore } from "../app/store";
+import type { AcpChatPage } from "../domain/acp";
+import type { AgentPaneView } from "./agentPaneViews";
 import { formatDuration } from "../features/chat/transcriptSummary";
 import type { ChildTranscript } from "../services/acpChildTranscript";
-import { ArrowLeft } from "../ui/leanIcons";
+import { Maximize2 } from "../ui/leanIcons";
 import { liveAgent, projectRecentAgents } from "./agentArtifactTabPresentation";
 import {
-  childActivityLabel,
   choiceName,
   invocationOf,
-  SubagentAvatar,
-  SubagentList,
   subagentTimes,
   useNow,
 } from "./SubagentResourceRows";
+import {
+  childRows,
+  MAX_VISIBLE_CHILD_ITEMS,
+  SubagentCapturedTranscript,
+  SubagentReadableTranscript,
+  type ChildRead,
+} from "./SubagentChildTranscript";
 import {
   childReadFor,
   MAX_STALE_RETRIES,
@@ -27,9 +32,7 @@ import {
 export { AgentTaskSubagentSummary } from "./AgentTaskSubagentSummary";
 
 const MAX_CHILD_ACTIVITIES = 32;
-const MAX_VISIBLE_CHILD_ITEMS = 256;
 
-type ChildRead = Extract<ChildTranscript, { turns: unknown }>;
 type ReadState = {
   key: string;
   value: ChildTranscript | "error";
@@ -37,49 +40,20 @@ type ReadState = {
   stale: number;
 };
 
-function childRows(read: ChildRead | undefined) {
-  const seen = new Set<string>();
-  const rows: AcpItem[] = [];
-  for (const [turnIndex, childTurn] of (read?.turns ?? []).entries())
-    for (const [index, child] of childTurn.items.entries()) {
-      const prompt =
-        turnIndex === 0 &&
-        index === 0 &&
-        child.kind === "text" &&
-        child.payload.role === "user";
-      if (prompt || seen.has(child.id)) continue;
-      seen.add(child.id);
-      rows.push(child);
-    }
-  return rows;
-}
-
-export function SubagentSurface(props: {
-  page: AcpChatPage;
-  projectGeneration?: string;
-  itemId: string;
-  agentKey?: string;
-}) {
-  const list = useSubagentPaneStore((state) => state.list);
-  return list ? (
-    <section className="subagent-surface" aria-label="Subagents">
-      <SubagentList page={props.page} />
-    </section>
-  ) : (
-    <SubagentChild {...props} />
-  );
-}
-
-function SubagentChild({
+export function SubagentSurface({
   page,
   projectGeneration,
   itemId,
   agentKey,
+  maximized = false,
+  onToggleFullView,
 }: {
   page: AcpChatPage;
   projectGeneration?: string;
   itemId: string;
   agentKey?: string;
+  maximized?: boolean;
+  onToggleFullView?: () => void;
 }) {
   const turn = page.turns.find((candidate) =>
     candidate.items.some((item) => item.id === itemId),
@@ -109,6 +83,10 @@ function SubagentChild({
     : undefined;
   const live = liveAgent(observed?.status);
   const [read, setRead] = useState<ReadState | null>(null);
+  const [workOpenPref, setWorkOpenPref] = useState<{
+    key: string;
+    open: boolean;
+  } | null>(null);
   const current = read?.key === identity ? read : null;
   const good = current?.good;
   const settled =
@@ -197,38 +175,39 @@ function SubagentChild({
   const state = good ?? (current ? current.value : "loading");
   const rows = childRows(good);
   const visible = rows.slice(0, MAX_VISIBLE_CHILD_ITEMS);
-  const last =
-    settled && !good?.retentionLimited && rows.length === visible.length
-      ? rows.at(-1)
-      : undefined;
-  const answer =
-    last?.kind === "text" &&
-    last.payload.role === "assistant" &&
-    last.payload.text;
+  const workKey = `${identity}:${itemId}:${agentKey ?? ""}`;
+  const defaultWorkExpanded =
+    live ||
+    !canRead ||
+    !settled ||
+    visible.every(
+      (entry) => entry.kind !== "text" || entry.payload.role !== "assistant",
+    );
+  const workExpanded =
+    workOpenPref?.key === workKey ? workOpenPref.open : defaultWorkExpanded;
+  const toggleWork = () =>
+    setWorkOpenPref({ key: workKey, open: !workExpanded });
+
   return (
     <section className="subagent-surface" aria-label="Subagent activity">
       <header>
         <div className="subagent-surface__bar">
-          <button
-            type="button"
-            aria-label="Back to subagents"
-            onClick={() => useSubagentPaneStore.setState({ list: true })}
-          >
-            <ArrowLeft size={14} aria-hidden="true" />
-          </button>
-          <SubagentAvatar agentKey={agentKey ?? itemId} />
           <h1>{label}</h1>
           {model ? (
             <span className="subagent-surface__model">{model}</span>
           ) : null}
+          {onToggleFullView ? (
+            <button
+              type="button"
+              className="subagent-surface__full-view"
+              aria-pressed={maximized}
+              onClick={onToggleFullView}
+            >
+              <Maximize2 size={13} aria-hidden="true" />
+              <span>{maximized ? "Exit Full View" : "Full View"}</span>
+            </button>
+          ) : null}
         </div>
-        {duration ? (
-          <p
-            className={`subagent-surface__duration${live ? " acp-live-shimmer" : ""}`}
-          >
-            {duration}
-          </p>
-        ) : null}
       </header>
       {superseded ? (
         <p>
@@ -236,74 +215,31 @@ function SubagentChild({
           available here.
         </p>
       ) : canRead ? (
-        <div className="subagent-surface__transcript" aria-live="polite">
-          {state === "loading" ? <p>Loading child transcript…</p> : null}
-          {state === "error" ? (
-            <p>Child transcript is unavailable. Try reopening this view.</p>
-          ) : null}
-          {typeof state === "object" && !("turns" in state) ? (
-            <p>
-              {
-                {
-                  tooLarge: "Child transcript is too large to display.",
-                  stale:
-                    "Child transcript read is stale. Reopen this view after the chat updates.",
-                  rejected:
-                    "Child transcript read was rejected. No transcript was loaded.",
-                  recoveryRequired:
-                    "Child transcript read needs recovery. Reload the session.",
-                  unavailable:
-                    "Child transcript is unavailable. Try reopening this view.",
-                }[state.kind]
-              }
-            </p>
-          ) : null}
-          {typeof state === "object" && "turns" in state ? (
-            <>
-              {state.kind === "fromEarlierSession" ? (
-                <p>From an earlier session</p>
-              ) : null}
-              {state.retentionLimited ? (
-                <p>Some later child activity was not retained.</p>
-              ) : null}
-              {rows.length > visible.length ? (
-                <p>
-                  Showing the first {MAX_VISIBLE_CHILD_ITEMS} retained child
-                  items.
-                </p>
-              ) : null}
-              {visible.length === 0 ? (
-                <p>No child activity was captured.</p>
-              ) : (
-                <div className="acp-turn__items" aria-label="Child transcript">
-                  {visible.map((child) => (
-                    <ItemView key={child.id} item={child} interactive={false} />
-                  ))}
-                </div>
-              )}
-
-              {answer ? <AnswerActions text={answer} /> : null}
-            </>
-          ) : null}
-        </div>
+        <SubagentReadableTranscript
+          state={state}
+          rows={rows}
+          visible={visible}
+          settled={settled}
+          duration={duration}
+          live={live}
+          workExpanded={workExpanded}
+          onToggleWork={toggleWork}
+        />
       ) : (
-        <p>
-          Bounded activity recorded in the originating turn. A full child
-          transcript is not available in this harness projection.
-        </p>
+        <>
+          <p>
+            Bounded activity recorded in the originating turn. A full child
+            transcript is not available in this harness projection.
+          </p>
+          <SubagentCapturedTranscript
+            childItems={childItems}
+            duration={duration}
+            live={live}
+            workExpanded={workExpanded}
+            onToggleWork={toggleWork}
+          />
+        </>
       )}
-      {!superseded && !canRead && childItems.length > 0 ? (
-        <ol aria-label="Captured child activity">
-          {childItems.map((child) => (
-            <li key={child.id}>
-              <span>{childActivityLabel(child)}</span>
-              <small>{child.lifecycle}</small>
-            </li>
-          ))}
-        </ol>
-      ) : !superseded && !canRead ? (
-        <p>No separate child activity was captured for this row.</p>
-      ) : null}
       {keys.length > 1 ? (
         <p>
           This event includes {keys.length} subagents; individual child activity
@@ -311,5 +247,25 @@ function SubagentChild({
         </p>
       ) : null}
     </section>
+  );
+}
+
+/** A subagent's transcript resolved from the pane view's chat and source. */
+export function SubagentPaneView({ view }: { view: AgentPaneView }) {
+  const page = useStore(
+    acpProjectionStoreFor(view.chatId),
+    (state) => state.page,
+  );
+  const generation = useWorkbenchStore((state) => state.nativeTransitionEpoch);
+  const [itemId, agentKey] = view.source?.split("\u0000") ?? [];
+  return page && itemId && agentKey ? (
+    <SubagentSurface
+      page={page}
+      projectGeneration={String(generation)}
+      itemId={itemId}
+      agentKey={agentKey}
+    />
+  ) : (
+    <p role="status">This subagent is no longer in the chat.</p>
   );
 }

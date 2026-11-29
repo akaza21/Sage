@@ -1,14 +1,16 @@
 mod auth;
 mod commands;
+pub(in crate::acp::bindings) mod dense;
 mod elicitation;
 mod factory;
+mod ids;
 mod ingress;
 mod launch;
 mod title_read;
 mod turn;
-use commands::response_id;
-pub(super) use commands::scoped_permission_id;
 pub(crate) use factory::{StandardAcpBindingSource, StandardAcpRuntimeFactory};
+use ids::response_id;
+pub(super) use ids::scoped_permission_id;
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
