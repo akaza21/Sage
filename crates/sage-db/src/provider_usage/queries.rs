@@ -26,10 +26,11 @@ CREATE TABLE IF NOT EXISTS harness_quota_snapshots (
 CREATE TABLE IF NOT EXISTS harness_quota_windows (
   harness_id TEXT NOT NULL,
   window_minutes INTEGER NOT NULL,
+  label TEXT NOT NULL DEFAULT '',
   used_percent REAL NOT NULL,
   resets_at_ms INTEGER,
   updated_at_ms INTEGER NOT NULL,
-  PRIMARY KEY (harness_id, window_minutes),
+  PRIMARY KEY (harness_id, window_minutes, label),
   FOREIGN KEY (harness_id) REFERENCES harness_quota_snapshots(harness_id) ON DELETE CASCADE
 ) STRICT;
 
@@ -81,6 +82,46 @@ pub(super) fn configure_connection(connection: &Connection) -> AppResult<()> {
         .pragma_update(None, "journal_size_limit", 8 * 1024 * 1024)
         .db()?;
     connection.execute_batch(SCHEMA_SQL).db()?;
+    migrate_quota_window_labels(connection)?;
+    Ok(())
+}
+
+fn migrate_quota_window_labels(connection: &Connection) -> AppResult<()> {
+    let mut stmt = connection
+        .prepare("PRAGMA table_info(harness_quota_windows)")
+        .db()?;
+    let has_label = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .db()?
+        .filter_map(Result::ok)
+        .any(|col| col == "label");
+    drop(stmt);
+    if has_label {
+        return Ok(());
+    }
+    connection
+        .execute_batch(
+            "BEGIN IMMEDIATE;
+             CREATE TABLE harness_quota_windows_v2 (
+               harness_id TEXT NOT NULL,
+               window_minutes INTEGER NOT NULL,
+               label TEXT NOT NULL DEFAULT '',
+               used_percent REAL NOT NULL,
+               resets_at_ms INTEGER,
+               updated_at_ms INTEGER NOT NULL,
+               PRIMARY KEY (harness_id, window_minutes, label),
+               FOREIGN KEY (harness_id) REFERENCES harness_quota_snapshots(harness_id) ON DELETE CASCADE
+             ) STRICT;
+             INSERT INTO harness_quota_windows_v2(
+               harness_id, window_minutes, label, used_percent, resets_at_ms, updated_at_ms
+             )
+             SELECT harness_id, window_minutes, '', used_percent, resets_at_ms, updated_at_ms
+             FROM harness_quota_windows;
+             DROP TABLE harness_quota_windows;
+             ALTER TABLE harness_quota_windows_v2 RENAME TO harness_quota_windows;
+             COMMIT;",
+        )
+        .db()?;
     Ok(())
 }
 
@@ -192,10 +233,10 @@ fn load_quotas(conn: &Connection) -> AppResult<Vec<HarnessQuotaSummary>> {
         .db()?;
     let mut win_stmt = conn
         .prepare(
-            "SELECT window_minutes, used_percent, resets_at_ms, updated_at_ms
+            "SELECT label, window_minutes, used_percent, resets_at_ms, updated_at_ms
              FROM harness_quota_windows
              WHERE harness_id = ?1
-             ORDER BY window_minutes ASC
+             ORDER BY CASE WHEN label = '' THEN 0 ELSE 1 END, window_minutes ASC, label ASC
              LIMIT ?2",
         )
         .db()?;
@@ -216,11 +257,13 @@ fn load_quotas(conn: &Connection) -> AppResult<Vec<HarnessQuotaSummary>> {
             .query_map(
                 params![&harness_id, MAX_QUOTA_WINDOWS_PER_HARNESS as i64],
                 |row| {
+                    let raw_label: String = row.get(0)?;
                     Ok(QuotaWindowSummary {
-                        window_minutes: row.get(0)?,
-                        used_percent: row.get(1)?,
-                        resets_at_ms: row.get(2)?,
-                        updated_at_ms: row.get(3)?,
+                        label: (!raw_label.is_empty()).then_some(raw_label),
+                        window_minutes: row.get(1)?,
+                        used_percent: row.get(2)?,
+                        resets_at_ms: row.get(3)?,
+                        updated_at_ms: row.get(4)?,
                     })
                 },
             )

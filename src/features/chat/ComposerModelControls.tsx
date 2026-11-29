@@ -142,15 +142,19 @@ export function ComposerModelControls({
     ) : null;
   const levelText = selectEffort || draftLevels ? shownLevel : effortLabel;
   const harnessName = unified?.selectedHarness?.name;
+  const label =
+    /^default \(recommended\)$/i.test(modelLabel.trim())
+      ? (harnessName ?? "Model")
+      : modelLabel;
   const triggerLabel = unified
-    ? modelLabel === "Model"
+    ? label === "Model"
       ? (harnessName ?? "Select harness")
-      : modelLabel === "Default" || modelLabel === "Loading…"
+      : label === "Default" || label === "Loading…"
         ? harnessName
-          ? `${harnessName} · ${modelLabel}`
-          : modelLabel
-        : modelLabel
-    : modelLabel;
+          ? `${harnessName} · ${label}`
+          : label
+        : label
+    : label;
   const modelDescription = unified
     ? [
         harnessName,

@@ -8,20 +8,28 @@ import type {
 import { errorMessage } from "../../domain/errors";
 import { capitalizeLabel } from "../../domain/text";
 import { PickerLogo } from "../../ui/PickerLogo";
+import { lucideIcon } from "../../ui/leanIconCore";
 import { RefreshCw, Search } from "../../ui/leanIcons";
 import { refreshHarnessDiscovery } from "../harness/refreshHarnessDiscovery";
 import { useAgentSettingsState } from "../settings/agentSettingsState";
 import { ChatModelPicker, type ComposerModelChoice } from "./ChatModelPicker";
+import { ComposerStarredModelsList } from "./ComposerStarredModelsList";
 import type { DraftEffort } from "./DraftEffortControl";
 import type { HarnessNoticeDismissal } from "./harnessNoticePresentation";
 import { LazyHarnessNotice } from "./lazyParts";
+import { useAllStarredModels } from "./starredModelsStore";
 import type { UnifiedHarnessPickerProps } from "./ComposerModelControls";
 import {
+  collectStarredEntries,
   moveHorizontalFocus,
   resolveEffortControls,
   unavailableSummary,
   visibleTabHarnesses,
 } from "./ComposerModelMenuUnifiedParts";
+
+const Star = lucideIcon("star", [
+  "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z",
+]);
 
 /**
  * Unified composer picker: select harness first, filter/pick from its derived
@@ -57,11 +65,13 @@ export default function ComposerModelMenuUnified({
   onSetOption?: (configId: string, value: AcpConfigValue) => Promise<unknown>;
 }) {
   const [query, setQuery] = useState("");
+  const [starredTab, setStarredTab] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const dismissal = useState<HarnessNoticeDismissal[0]>({});
   const listWrapRef = useRef<HTMLDivElement>(null);
   const storedDraft = useChatEffortDraft((state) => state.draft);
+  const allStarred = useAllStarredModels();
 
   const activePhase = useWorkbenchStore((state) =>
     unified.selectedHarnessId === state.selectedHarnessId
@@ -82,6 +92,29 @@ export default function ComposerModelMenuUnified({
   );
 
   const tabs = visibleTabHarnesses(unified.harnesses, unified.selectedHarness);
+  const starredEntries = useMemo(
+    () =>
+      collectStarredEntries(
+        tabs,
+        unified.selectedHarnessId,
+        choices,
+        allStarred,
+      ),
+    [tabs, unified.selectedHarnessId, choices, allStarred],
+  );
+  const filteredStarred = useMemo(
+    () =>
+      normalizedQuery
+        ? starredEntries.filter((entry) =>
+            `${entry.label} ${entry.modelId} ${entry.harness.name}`
+              .toLocaleLowerCase()
+              .includes(normalizedQuery),
+          )
+        : starredEntries,
+    [starredEntries, normalizedQuery],
+  );
+  const showStarredTab = !unified.harnessSwitchDisabled && tabs.length > 0;
+  const activeStarredView = showStarredTab && starredTab;
   const summary = unavailableSummary(unified.harnesses);
   const effort = resolveEffortControls({
     effortOption,
@@ -119,8 +152,25 @@ export default function ComposerModelMenuUnified({
               void moveHorizontalFocus(event, '[role="tab"]:not(:disabled)')
             }
           >
+            {showStarredTab ? (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeStarredView}
+                tabIndex={activeStarredView ? 0 : -1}
+                className="composer-unified__tab"
+                onClick={() => {
+                  setQuery("");
+                  setStarredTab(true);
+                }}
+              >
+                <Star size={13} aria-hidden="true" />
+                <span className="composer-unified__tab-label">Starred</span>
+              </button>
+            ) : null}
             {tabs.map((harness) => {
-              const selected = harness.id === unified.selectedHarnessId;
+              const selected =
+                !activeStarredView && harness.id === unified.selectedHarnessId;
               const disabledTab =
                 unified.harnessSwitchDisabled ||
                 (harness.installState !== "available" && !selected);
@@ -130,11 +180,14 @@ export default function ComposerModelMenuUnified({
                   type="button"
                   role="tab"
                   aria-selected={selected}
-                  tabIndex={harness.id === tabStopId ? 0 : -1}
+                  tabIndex={
+                    !activeStarredView && harness.id === tabStopId ? 0 : -1
+                  }
                   disabled={disabledTab}
                   className="composer-unified__tab"
                   onClick={() => {
-                    if (!selected) {
+                    setStarredTab(false);
+                    if (harness.id !== unified.selectedHarnessId) {
                       setQuery("");
                       unified.onSelectHarness(harness.id);
                     }
@@ -207,7 +260,18 @@ export default function ComposerModelMenuUnified({
       </div>
 
       <div ref={listWrapRef} className="composer-unified__models">
-        {!choices.length ? (
+        {activeStarredView ? (
+          <ComposerStarredModelsList
+            panelId={panelId}
+            entries={filteredStarred}
+            hasAnyStarred={starredEntries.length > 0}
+            selectedHarnessId={unified.selectedHarnessId}
+            selectedModelId={selectedId}
+            disabled={disabled}
+            onSelectModel={onSelect}
+            onDismiss={onDismiss}
+          />
+        ) : !choices.length ? (
           unified.modelsLoading ? (
             <p className="menu-empty" role="status">
               Loading models…

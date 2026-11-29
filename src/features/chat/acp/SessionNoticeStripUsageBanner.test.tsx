@@ -155,10 +155,17 @@ it("suppresses usage banners below 80% unless reached and opens MCP pill popover
           },
         },
         {
-          identity: "mcp-init:linear",
+          identity: "mcp-init:linear-auth",
           level: "warning",
           diagnostic: true,
-          text: "The MCP server linear needs sign-in.",
+          text: "The MCP server linear needs sign-in before its tools can be used.",
+          source: "claude code",
+        },
+        {
+          identity: "mcp-init:broken",
+          level: "warning",
+          diagnostic: true,
+          text: "The MCP server broken failed to connect; its tools are unavailable.",
           source: "claude code",
         },
       ])}
@@ -171,7 +178,7 @@ it("suppresses usage banners below 80% unless reached and opens MCP pill popover
   await settleLazyModules();
   expect(
     await screen.findByRole("dialog", { name: "MCP server status" }),
-  ).toHaveTextContent("The MCP server linear needs sign-in.");
+  ).toHaveTextContent("The MCP server broken failed to connect");
 });
 
 const composerProps = {

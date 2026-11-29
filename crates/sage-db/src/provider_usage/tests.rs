@@ -64,13 +64,21 @@ fn quota_snapshot_and_single_window_merge_preserve_siblings() {
             updated_at_ms: 1_000,
             windows: vec![
                 QuotaWindowInput {
+                    label: None,
                     window_minutes: 300,
                     used_percent: 32.0,
                     resets_at_ms: Some(9_000_000),
                 },
                 QuotaWindowInput {
+                    label: None,
                     window_minutes: 10_080,
                     used_percent: 51.0,
+                    resets_at_ms: Some(90_000_000),
+                },
+                QuotaWindowInput {
+                    label: Some("Fable".into()),
+                    window_minutes: 10_080,
+                    used_percent: 9.0,
                     resets_at_ms: Some(90_000_000),
                 },
             ],
@@ -83,6 +91,7 @@ fn quota_snapshot_and_single_window_merge_preserve_siblings() {
             None,
             false,
             &QuotaWindowInput {
+                label: None,
                 window_minutes: 300,
                 used_percent: 44.0,
                 resets_at_ms: None,
@@ -95,11 +104,15 @@ fn quota_snapshot_and_single_window_merge_preserve_siblings() {
     assert_eq!(summary.quotas.len(), 1);
     let claude = &summary.quotas[0];
     assert_eq!(claude.plan.as_deref(), Some("max"));
-    assert_eq!(claude.windows.len(), 2);
+    assert_eq!(claude.windows.len(), 3);
+    assert_eq!(claude.windows[0].label, None);
     assert_eq!(claude.windows[0].window_minutes, 300);
     assert!((claude.windows[0].used_percent - 44.0).abs() < 0.01);
     assert_eq!(claude.windows[0].resets_at_ms, Some(9_000_000));
+    assert_eq!(claude.windows[1].label, None);
     assert!((claude.windows[1].used_percent - 51.0).abs() < 0.01);
+    assert_eq!(claude.windows[2].label.as_deref(), Some("Fable"));
+    assert!((claude.windows[2].used_percent - 9.0).abs() < 0.01);
 }
 
 #[test]

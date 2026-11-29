@@ -181,22 +181,16 @@ const forkable = (projection: AcpChatPage): AcpChatPage => ({
   ] as never,
 });
 
-it('puts "…" on an earlier answer, offering only Copy there (s2/f0066)', async () => {
-  const writeText = vi.fn().mockResolvedValue(undefined);
-  vi.stubGlobal("navigator", { clipboard: { writeText } });
+it('hides redundant "…" on an earlier answer when fork is not offered', () => {
   presentation(forkable(twoTurns()));
   const row = within(turnSection(1)).getByRole("group", {
     name: "Message actions",
   });
-  expect(await moreItems(row)).toEqual(["Copy"]);
-  fireEvent.click(within(row).getByRole("button", { name: "More actions" }));
-  await act(async () => {
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Copy" }));
-  });
-  expect(writeText).toHaveBeenCalledWith("Normalized answer");
+  expect(within(row).getByRole("button", { name: "Copy" })).toBeEnabled();
+  expect(within(row).queryByRole("button", { name: "More actions" })).toBeNull();
 });
 
-it('keeps Copy and "…" usable on inherited fork answers, with no fork there (s2/f0066)', async () => {
+it('keeps Copy usable and omits redundant "…" on inherited fork answers', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   const { container } = render(<InheritedTurns page={forkable(twoTurns())} />);
@@ -213,7 +207,7 @@ it('keeps Copy and "…" usable on inherited fork answers, with no fork there (s
   for (const turn of container.querySelectorAll(".acp-turn"))
     expect(turn).toHaveAttribute("inert");
   for (const row of rows) expect(row.closest("[inert]")).toBeNull();
-  expect(await moreItems(rows[1])).toEqual(["Copy"]);
+  expect(within(rows[1]).queryByRole("button", { name: "More actions" })).toBeNull();
   await act(async () => {
     fireEvent.click(within(rows[1]).getByRole("button", { name: "Copy" }));
   });
@@ -316,7 +310,7 @@ it("offers Retry and Branch only on the latest answer, following its session's r
     });
   expect(within(row(1)).queryByRole("button", { name: "Retry" })).toBeNull();
   expect(within(row(2)).getByRole("button", { name: "Retry" })).toBeVisible();
-  expect(await moreItems(row(1))).toEqual(["Copy"]);
+  expect(within(row(1)).queryByRole("button", { name: "More actions" })).toBeNull();
   expect(await moreItems(row(2))).toEqual(["Branch in new chat"]);
 
   // A rewind at any turn keeps the fork through the latest answer.
@@ -339,7 +333,7 @@ it("offers Retry and Branch only on the latest answer, following its session's r
     acpProjectionStoreFor(projection.chatId).setState({ page: anyTurn });
   });
   rerender(ui(anyTurn));
-  expect(await moreItems(row(1))).toEqual(["Copy"]);
+  expect(within(row(1)).queryByRole("button", { name: "More actions" })).toBeNull();
   expect(await moreItems(row(2))).toEqual(["Branch in new chat"]);
 
   const parked: AcpChatPage = {
@@ -353,7 +347,7 @@ it("offers Retry and Branch only on the latest answer, following its session's r
     acpProjectionStoreFor(projection.chatId).setState({ page: parked });
   });
   rerender(ui(parked));
-  expect(await moreItems(row(2))).toEqual(["Copy"]);
+  expect(within(row(2)).queryByRole("button", { name: "More actions" })).toBeNull();
 });
 
 it("gives the latest answer the same timed row", () => {

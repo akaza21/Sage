@@ -35,7 +35,7 @@ it("offers Sage tools with real shortcuts and no invented history", () => {
   fireEvent.click(artifacts);
   expect(onOpenArtifacts).toHaveBeenCalledOnce();
   expect(screen.getByRole("button", { name: "Side chat" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "New page" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Browser tab" })).toBeEnabled();
   expect(screen.queryByText("Suggested")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Terminal options" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Open terminal dock" }));
@@ -58,7 +58,7 @@ it("navigates supplied history and opens a real new page", () => {
   );
   fireEvent.click(screen.getByRole("button", { name: "Example Domain" }));
   expect(onNavigate).toHaveBeenCalledWith("https://example.com/");
-  fireEvent.click(screen.getByRole("button", { name: "New page" }));
+  fireEvent.click(screen.getByRole("button", { name: "Browser tab" }));
   expect(onNewTab).toHaveBeenCalledOnce();
   expect(screen.getByRole("button", { name: "Terminal" })).toBeDisabled();
 });
@@ -81,5 +81,5 @@ it("disables chat-bound launchers on a draft while keeping Terminal and New page
     expect(button).toHaveAttribute("title", "Open a chat in Agent mode first");
   }
   expect(screen.getByRole("button", { name: "Terminal" })).toBeEnabled();
-  expect(screen.getByRole("button", { name: "New page" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Browser tab" })).toBeEnabled();
 });

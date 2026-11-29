@@ -66,6 +66,7 @@ impl SessionSettings {
             .filter(|value| !value.is_empty())
             .map(str::to_owned);
         let model = launch_model
+            .filter(|value| !value.eq_ignore_ascii_case(DEFAULT))
             .map(str::to_owned)
             .or(first_concrete)
             .unwrap_or_else(|| DEFAULT.to_owned());

@@ -28,11 +28,23 @@ export function SessionStrip({
   hasEarlier?: boolean;
   active?: true;
 }) {
+  const latest = page.turns.at(-1);
+  const latestHasAnswer = Boolean(
+    latest &&
+      ["completed", "failed", "cancelled", "interrupted"].includes(latest.state) &&
+      latest.items.some(
+        (item) =>
+          item.kind === "text" &&
+          item.payload.role === "assistant" &&
+          !!item.payload.text.trim(),
+      ),
+  );
   return active ? (
     <ConversationView
       view="SessionSurfacePanel"
       surface={page.sessionSurface}
       chatId={page.chatId}
+      hideUndo={latestHasAnswer}
     />
   ) : (
     <>

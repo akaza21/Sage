@@ -24,6 +24,7 @@ use sage_db::provider_usage::{
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct QuotaWindowDto {
+    pub label: Option<String>,
     pub window_minutes: i64,
     pub used_percent: f64,
     pub resets_at_ms: Option<i64>,
@@ -82,33 +83,37 @@ fn current_unix_ms() -> i64 {
 }
 
 fn windows_from_snapshot(snapshot: &UsageSnapshot) -> Vec<QuotaWindowInput> {
-    // SQLite stores one primary row per `(harness_id, window_minutes)`. When a
-    // harness emits both an overall window (unlabeled) and model-scoped weekly
-    // buckets sharing `10080`, prefer the primary unlabeled window.
-    let mut deduped: Vec<(QuotaWindowInput, bool)> = Vec::new();
+    // Preserve both primary unlabeled windows (e.g. 5-hour, weekly) and
+    // model-scoped windows (e.g. Fable weekly, Sonnet weekly, Codex named
+    // buckets), deduplicating by `(window_minutes, normalized_label)`.
+    let mut deduped: Vec<QuotaWindowInput> = Vec::new();
     for win in &snapshot.windows {
         let Some(minutes) = win.window_minutes else {
             continue;
         };
         let window_minutes = i64::from(minutes);
+        let label = win
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
         let input = QuotaWindowInput {
+            label: label.clone(),
             window_minutes,
             used_percent: f64::from(win.used_percent),
             resets_at_ms: win.resets_at.map(|secs| secs.saturating_mul(1_000)),
         };
-        let is_primary = win.label.is_none();
-        if let Some(index) = deduped
-            .iter()
-            .position(|(existing, _)| existing.window_minutes == window_minutes)
+        if let Some(existing) = deduped
+            .iter_mut()
+            .find(|existing| existing.window_minutes == window_minutes && existing.label == label)
         {
-            if is_primary && !deduped[index].1 {
-                deduped[index] = (input, true);
-            }
+            *existing = input;
             continue;
         }
-        deduped.push((input, is_primary));
+        deduped.push(input);
     }
-    deduped.into_iter().map(|(input, _)| input).collect()
+    deduped
 }
 
 pub(crate) fn quota_observer(database: Database, harness_id: String) -> UsageObserver {
@@ -157,6 +162,7 @@ fn map_summary(summary: ProviderUsageSummary) -> ProviderUsageSummaryDto {
                     .windows
                     .into_iter()
                     .map(|w: QuotaWindowSummary| QuotaWindowDto {
+                        label: w.label,
                         window_minutes: w.window_minutes,
                         used_percent: w.used_percent,
                         resets_at_ms: w.resets_at_ms,
@@ -302,27 +308,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn windows_from_snapshot_deduplicates_matching_window_durations_preferring_primary() {
+    fn windows_from_snapshot_preserves_primary_and_model_scoped_windows() {
         let mut snapshot = UsageSnapshot::default();
         snapshot.push(Some("Sonnet"), 72, Some(10_080), Some(1_800_000_000));
         snapshot.push(None, 35, Some(10_080), Some(1_800_000_000));
+        snapshot.push(Some("Fable"), 9, Some(10_080), Some(1_800_000_000));
         snapshot.push(None, 18, Some(300), Some(1_799_000_000));
 
         let windows = windows_from_snapshot(&snapshot);
-        assert_eq!(windows.len(), 2);
-        assert_eq!(windows[0].window_minutes, 10_080);
-        assert_eq!(windows[0].used_percent, 35.0);
-        assert_eq!(windows[1].window_minutes, 300);
-        assert_eq!(windows[1].used_percent, 18.0);
+        assert_eq!(windows.len(), 4);
+        assert_eq!(windows[0].label.as_deref(), Some("Sonnet"));
+        assert_eq!(windows[0].used_percent, 72.0);
+        assert_eq!(windows[1].label, None);
+        assert_eq!(windows[1].used_percent, 35.0);
+        assert_eq!(windows[2].label.as_deref(), Some("Fable"));
+        assert_eq!(windows[2].used_percent, 9.0);
+        assert_eq!(windows[3].window_minutes, 300);
+        assert_eq!(windows[3].used_percent, 18.0);
     }
 
     #[test]
-    fn quota_observer_persists_claude_and_codex_windows_even_when_weekly_buckets_repeat() {
+    fn quota_observer_persists_claude_and_codex_windows_including_model_scoped_buckets() {
         let store = sage_db::provider_usage::ProviderUsageStore::open_in_memory().unwrap();
         let mut snapshot = UsageSnapshot::default();
         snapshot.set_plan("max");
         snapshot.push(None, 14, Some(300), Some(1_799_000_000));
         snapshot.push(None, 28, Some(10_080), Some(1_800_000_000));
+        snapshot.push(Some("Fable"), 9, Some(10_080), Some(1_800_000_000));
         snapshot.push(Some("Sonnet"), 61, Some(10_080), Some(1_800_000_000));
         let record = HarnessQuotaRecord {
             harness_id: "claude-code".to_owned(),
@@ -340,8 +352,13 @@ mod tests {
             .find(|q| q.harness_id == "claude-code")
             .expect("claude quota persisted");
         assert_eq!(claude.plan.as_deref(), Some("Max"));
-        assert_eq!(claude.windows.len(), 2);
+        assert_eq!(claude.windows.len(), 4);
+        assert_eq!(claude.windows[0].label, None);
         assert_eq!(claude.windows[0].window_minutes, 300);
+        assert_eq!(claude.windows[1].label, None);
+        assert_eq!(claude.windows[1].window_minutes, 10_080);
+        assert_eq!(claude.windows[2].label.as_deref(), Some("Fable"));
+        assert_eq!(claude.windows[3].label.as_deref(), Some("Sonnet"));
         assert_eq!(claude.windows[0].used_percent, 14.0);
         assert_eq!(claude.windows[1].window_minutes, 10_080);
         assert_eq!(claude.windows[1].used_percent, 28.0);

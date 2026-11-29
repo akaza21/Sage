@@ -199,11 +199,50 @@
   gap: var(--space-2);
 }
 .agent-settings__page :where(button) {
-  padding: var(--space-2) var(--space-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   color: var(--text);
   background: var(--surface-hover);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-normal);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.agent-settings__action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  height: var(--control-height-compact);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.agent-settings__action:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.agent-settings__action > svg,
+.agent-settings__page :where(button) > svg {
+  flex: none;
 }
 .agent-settings__page :where(ul) {
   max-width: 100%;
@@ -290,23 +329,38 @@
 .harness-card h3 {
   margin: 0;
   font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+}
+
+.harness-card__copy code {
+  color: var(--text-muted);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
 }
 
 .harness-badge {
-  padding: 0 var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.4;
 }
 
 .harness-badge[data-status="ready"]::before,
 .harness-badge[data-status="signInNeeded"]::before {
-  content: "● ";
-  color: var(--success);
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-circle);
+  background: var(--success);
 }
 
 .harness-badge[data-status="signInNeeded"]::before {
-  color: var(--warning);
+  background: var(--warning);
 }
 
 .harness-card__chevron {
@@ -321,6 +375,22 @@
   align-items: stretch;
   font-size: var(--font-size-xs);
   color: var(--text-muted);
+}
+
+.harness-card__meta code {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--surface-hover);
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-xs);
+}
+
+.harness-card__path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .harness-card[data-status="unavailable"],

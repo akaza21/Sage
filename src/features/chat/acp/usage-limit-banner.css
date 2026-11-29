@@ -50,11 +50,19 @@
   outline: var(--focus-ring);
 }
 
+.mcp-status-row {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  width: fit-content;
+  gap: 2px;
+  margin: 0 0 var(--space-1);
+}
+
 .mcp-status-pill {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  margin: 0 0 var(--space-1);
   padding: 2px var(--space-2);
   border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-pill);
@@ -62,6 +70,26 @@
   background: var(--color-warning-muted);
   font-size: var(--font-size-xs);
   cursor: pointer;
+}
+
+.mcp-status-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  color: var(--color-text-muted);
+  background: transparent;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.mcp-status-dismiss:hover {
+  color: var(--color-text-primary);
+  background: var(--color-fill-hover);
 }
 
 .mcp-status-pill::before {

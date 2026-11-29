@@ -62,7 +62,11 @@ export interface HarnessSlice {
   // Native epoch ms is comparable with persisted turn terminal times.
   harnessAccountReadStartedAt: number | null;
   pendingHarnessSignIn: CodexAuthScope | null;
-  selectHarness: (harnessId: string, refresh?: boolean) => Promise<void>;
+  selectHarness: (
+    harnessId: string,
+    refresh?: boolean,
+    preferredModel?: string | null,
+  ) => Promise<void>;
   applyHarnessDiscovery: (harnesses: HarnessDefinition[]) => Promise<void>;
   loadHarnessModelsForProjection: (
     harnessId: string,
@@ -268,13 +272,17 @@ export const createHarnessSlice: StateCreator<
     harnessAccount: null,
     harnessAccountReadStartedAt: null,
     pendingHarnessSignIn: null,
-    selectHarness: async (harnessId, refresh) => {
+    selectHarness: async (harnessId, refresh, preferredModel) => {
       if (get().projectTransitioning) return;
       const generation = get().projectGeneration;
       const projectId = get().project?.id;
       if (!projectId) return;
       const previous =
-        get().selectedHarnessId === harnessId ? get().selectedModelId : null;
+        preferredModel !== undefined
+          ? preferredModel
+          : get().selectedHarnessId === harnessId
+            ? get().selectedModelId
+            : null;
       await load(harnessId, previous, generation, projectId, refresh);
     },
     applyHarnessDiscovery: async (harnesses) => {

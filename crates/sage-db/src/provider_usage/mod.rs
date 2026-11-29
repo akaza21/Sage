@@ -98,13 +98,23 @@ impl ProviderUsageStore {
                 if window.window_minutes <= 0 {
                     continue;
                 }
+                let label = window
+                    .label
+                    .as_deref()
+                    .map(|value| truncate_utf8(value, 64))
+                    .unwrap_or_default();
                 tx.execute(
                     "INSERT INTO harness_quota_windows(
-                       harness_id, window_minutes, used_percent, resets_at_ms, updated_at_ms
-                     ) VALUES (?1, ?2, ?3, ?4, ?5)",
+                       harness_id, window_minutes, label, used_percent, resets_at_ms, updated_at_ms
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT(harness_id, window_minutes, label) DO UPDATE SET
+                       used_percent = excluded.used_percent,
+                       resets_at_ms = COALESCE(excluded.resets_at_ms, harness_quota_windows.resets_at_ms),
+                       updated_at_ms = excluded.updated_at_ms",
                     params![
                         harness_id,
                         window.window_minutes,
+                        label,
                         clamp_percent(window.used_percent),
                         window.resets_at_ms.filter(|ts| *ts > 0),
                         record.updated_at_ms.max(0)
@@ -146,17 +156,23 @@ impl ProviderUsageStore {
             params![harness_id, plan, i64::from(limit_reached), ts],
         )
         .db()?;
+        let label = window
+            .label
+            .as_deref()
+            .map(|value| truncate_utf8(value, 64))
+            .unwrap_or_default();
         tx.execute(
             "INSERT INTO harness_quota_windows(
-               harness_id, window_minutes, used_percent, resets_at_ms, updated_at_ms
-             ) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(harness_id, window_minutes) DO UPDATE SET
+               harness_id, window_minutes, label, used_percent, resets_at_ms, updated_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(harness_id, window_minutes, label) DO UPDATE SET
                used_percent = excluded.used_percent,
                resets_at_ms = COALESCE(excluded.resets_at_ms, harness_quota_windows.resets_at_ms),
                updated_at_ms = excluded.updated_at_ms",
             params![
                 harness_id,
                 window.window_minutes,
+                label,
                 clamp_percent(window.used_percent),
                 window.resets_at_ms.filter(|value| *value > 0),
                 ts
@@ -165,10 +181,10 @@ impl ProviderUsageStore {
         .db()?;
         tx.execute(
             "DELETE FROM harness_quota_windows
-             WHERE harness_id = ?1 AND window_minutes NOT IN (
-               SELECT window_minutes FROM harness_quota_windows
+             WHERE harness_id = ?1 AND rowid NOT IN (
+               SELECT rowid FROM harness_quota_windows
                WHERE harness_id = ?1
-               ORDER BY updated_at_ms DESC, window_minutes ASC
+               ORDER BY updated_at_ms DESC, window_minutes ASC, label ASC
                LIMIT ?2
              )",
             params![harness_id, MAX_QUOTA_WINDOWS_PER_HARNESS as i64],

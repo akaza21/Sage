@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import {
   FileDiff,
   FileText,
+  Globe2,
   MoreHorizontal,
   TerminalSquare,
 } from "../../ui/leanIcons";
@@ -140,9 +141,14 @@ export function BrowserNewTab({
               <kbd aria-hidden="true">{artifactsCount}</kbd>
             ) : null}
           </button>
-          <button type="button" disabled={newPageDisabled} onClick={onNewTab}>
-            <FileText size={14} aria-hidden="true" />
-            New page
+          <button
+            type="button"
+            disabled={newPageDisabled}
+            title="Open a live in-app browser tab"
+            onClick={onNewTab}
+          >
+            <Globe2 size={14} aria-hidden="true" />
+            Browser tab
           </button>
         </div>
       </section>

@@ -21,7 +21,7 @@
   min-height: var(--control-height-default);
   align-items: center;
   gap: var(--space-1);
-  padding: 0 var(--space-2);
+  padding: 0;
   border-radius: var(--radius-sm);
   color: var(--color-text-muted);
   font-weight: var(--font-weight-regular);
@@ -31,6 +31,8 @@
 }
 
 .chat-transcript-work__toggle {
+  padding: 0 var(--space-2);
+  margin-inline-start: calc(var(--space-2) * -1);
   border: 0;
   background: transparent;
   font: inherit;
@@ -65,7 +67,7 @@
 .chat-transcript-work__groups {
   display: grid;
   gap: var(--space-1);
-  padding: 0 0 0 var(--space-3);
+  padding: 0;
 }
 
 .chat-transcript-work--running > .chat-transcript-work__groups {

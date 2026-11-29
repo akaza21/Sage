@@ -44,6 +44,7 @@ export type AcpUsageState =
   | { kind: "usage"; snapshot: UsageSnapshot };
 
 export interface QuotaWindowSummary {
+  label?: string | null;
   windowMinutes: number;
   usedPercent: number;
   resetsAtMs: number | null;

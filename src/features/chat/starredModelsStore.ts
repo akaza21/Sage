@@ -28,9 +28,7 @@ export function toggleModelStarred(bindingId: string, modelId: string): void {
   }).then((s) => Array.isArray(s) && put(bindingId, s), noop);
 }
 
-export function useStarredModelIds(
-  bindingId: string | null | undefined,
-): readonly string[] {
+export function useAllStarredModels(): Readonly<Record<string, string[]>> {
   useEffect(() => {
     if (loaded || !isTauriRuntime()) return;
     loaded = true;
@@ -39,11 +37,17 @@ export function useStarredModelIds(
       noop,
     );
   }, []);
-  const map = useSyncExternalStore(
+  return useSyncExternalStore(
     (fn) => (listeners.add(fn), () => void listeners.delete(fn)),
     snap,
     snap,
   );
+}
+
+export function useStarredModelIds(
+  bindingId: string | null | undefined,
+): readonly string[] {
+  const map = useAllStarredModels();
   return bindingId ? (map[bindingId] ?? EMPTY) : EMPTY;
 }
 

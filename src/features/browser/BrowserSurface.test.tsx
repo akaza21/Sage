@@ -187,7 +187,7 @@ it("shows a New page creation failure in the browser without changing composer f
   });
   try {
     render(<BrowserSurface tab={tab} />);
-    fireEvent.click(await screen.findByRole("button", { name: "New page" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Browser tab" }));
     expect(await screen.findByText("Browser tab limit reached.")).toBeVisible();
     expect(useWorkbenchStore.getState().error).toBe(
       "Existing composer feedback",

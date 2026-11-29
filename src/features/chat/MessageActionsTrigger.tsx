@@ -1,5 +1,6 @@
 import { useContext, useId, useState, type ComponentProps } from "react";
 import { Ellipsis } from "../../ui/leanIcons";
+import { isSideChatId } from "../../workbench/sideChatState";
 import { AnswerActionButton, AnswerActions } from "./AnswerActions";
 import { ComposerMenuLoading } from "./ComposerMenuLoading";
 import { lazyParts } from "./lazyParts";
@@ -65,6 +66,16 @@ export function PromptActions({
   ) : null;
 }
 
+function canForkAnswer(page: AcpChatPage, forkable?: boolean) {
+  const turn = forkable && !isSideChatId(page.chatId) ? page.turns.at(-1) : undefined;
+  const s =
+    turn?.state === "completed" && turn.sessionId === page.currentSessionId
+      ? page.sessions.find((x) => x.id === turn.sessionId)
+      : undefined;
+  const r = s?.residency === "hot" ? s.capabilities?.rewind : undefined;
+  return !!(r?.forkAt && (r.targets === "latestTurn" || r.forkLatest));
+}
+
 /** Row chrome shares the already visible transcript controls; details load on open. */
 export function MessageActionsTrigger(
   props: Omit<
@@ -76,19 +87,31 @@ export function MessageActionsTrigger(
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const close = () => setTrigger(null);
   const ref = { current: trigger };
+  const showMore = Boolean(props.turn || canForkAnswer(props.page, props.forkable));
+  const showUndo = Boolean(!props.turn && props.forkable && props.page.sessionSurface);
+  if (!showMore && !showUndo) return null;
   return (
     <>
-      <AnswerActionButton
-        label={props.turn ? "Message actions" : "More actions"}
-        aria-haspopup="menu"
-        aria-expanded={!!trigger}
-        aria-controls={trigger ? menuId : undefined}
-        data-fork-trigger={props.forkable || undefined}
-        onClick={(e) => setTrigger(trigger ? null : e.currentTarget)}
-      >
-        <Ellipsis size={14} aria-hidden="true" />
-      </AnswerActionButton>
-      {trigger && (
+      {showMore ? (
+        <AnswerActionButton
+          label={props.turn ? "Message actions" : "More actions"}
+          aria-haspopup="menu"
+          aria-expanded={!!trigger}
+          aria-controls={trigger ? menuId : undefined}
+          data-fork-trigger={props.forkable || undefined}
+          onClick={(e) => setTrigger(trigger ? null : e.currentTarget)}
+        >
+          <Ellipsis size={14} aria-hidden="true" />
+        </AnswerActionButton>
+      ) : null}
+      {showUndo ? (
+        <ConversationView
+          view="InlineUndoTurnAction"
+          surface={props.page.sessionSurface}
+          chatId={props.page.chatId}
+        />
+      ) : null}
+      {trigger && showMore && (
         <ConversationPart
           part="AnswerMoreActions"
           {...props}

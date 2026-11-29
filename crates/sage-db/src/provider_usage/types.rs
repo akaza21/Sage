@@ -10,6 +10,7 @@ pub const MAX_PROVIDER_SUMMARIES: usize = 32;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuotaWindowInput {
+    pub label: Option<String>,
     pub window_minutes: i64,
     pub used_percent: f64,
     pub resets_at_ms: Option<i64>,
@@ -50,6 +51,7 @@ pub struct SpendBudgetInput {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuotaWindowSummary {
+    pub label: Option<String>,
     pub window_minutes: i64,
     pub used_percent: f64,
     pub resets_at_ms: Option<i64>,

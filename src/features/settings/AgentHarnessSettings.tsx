@@ -139,7 +139,7 @@ export function AgentHarnessSettings({
           disabled={disabled}
           onClick={() => void refresh()}
         >
-          <RefreshCw aria-hidden="true" />
+          <RefreshCw size={14} aria-hidden="true" />
           {refreshing ? "Checking harnesses..." : "Refresh discovery"}
         </button>
         <HarnessUpdateCheckSetting />

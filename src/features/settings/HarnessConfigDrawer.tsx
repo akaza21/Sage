@@ -164,14 +164,14 @@ export default function HarnessConfigDrawer({
                     void persist(null, cleanField(configInput));
                   }}
                 >
-                  <RotateCcw aria-hidden="true" />
+                  <RotateCcw size={13} aria-hidden="true" />
                   Reset to auto
                 </button>
               ) : null}
             </div>
             {validation?.valid ? (
               <p className="harness-drawer__feedback" data-state="valid">
-                <Check aria-hidden="true" />
+                <Check size={13} aria-hidden="true" />
                 Valid{versionTag ? ` · ${versionTag}` : ""}
                 {validation.resolvedPath &&
                 validation.resolvedPath !== binaryInput.trim()

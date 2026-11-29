@@ -435,7 +435,7 @@ describe("Unified Harness + Model + Effort picker", () => {
       within(dialog)
         .getAllByRole("tab")
         .map((tab) => tab.textContent?.trim()),
-    ).toEqual(["Claude Code", "Codex", "OpenCode", "Pi"]);
+    ).toEqual(["Starred", "Claude Code", "Codex", "OpenCode", "Pi"]);
 
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Star Claude Haiku 4.5" }),
@@ -447,6 +447,11 @@ describe("Unified Harness + Model + Effort picker", () => {
     const starredGroup = within(dialog).getByRole("group", { name: "Starred" });
     expect(
       within(starredGroup).getByRole("option", { name: "Claude Haiku 4.5" }),
+    ).toBeVisible();
+
+    fireEvent.click(within(dialog).getByRole("tab", { name: "Starred" }));
+    expect(
+      within(dialog).getByRole("option", { name: /Claude Haiku 4\.5/ }),
     ).toBeVisible();
   });
 });

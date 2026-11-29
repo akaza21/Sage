@@ -59,7 +59,11 @@ function CopyActionButton({
       aria-label={ariaLabel}
       onClick={() => void copy()}
     >
-      {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+      {copied ? (
+        <Check size={13} aria-hidden="true" />
+      ) : (
+        <Copy size={13} aria-hidden="true" />
+      )}
       {copied ? copiedLabel : label}
     </button>
   );
@@ -176,6 +180,7 @@ export function HarnessCard({
             >
               Configure
               <ChevronRight
+                size={14}
                 className="harness-card__chevron"
                 data-open={open || undefined}
                 aria-hidden="true"

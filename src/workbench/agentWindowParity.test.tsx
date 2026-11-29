@@ -262,7 +262,7 @@ it("keeps the right-pane toggle in the toolbar for a new chat and opens the laun
     await within(launcher).findByRole("button", { name: "Changes" }),
   ).toBeDisabled();
   expect(
-    within(launcher).getByRole("button", { name: "New page" }),
+    within(launcher).getByRole("button", { name: "Browser tab" }),
   ).toBeInTheDocument();
   const hide = within(toolbar).getByRole("button", {
     name: "Hide files and preview",
@@ -288,7 +288,7 @@ it("opens a chat's pane with Changes and Browser one click away", async () => {
     await within(launcher).findByRole("button", { name: "Changes" }),
   ).toBeEnabled();
   expect(
-    within(launcher).getByRole("button", { name: "New page" }),
+    within(launcher).getByRole("button", { name: "Browser tab" }),
   ).toBeInTheDocument();
 });
 

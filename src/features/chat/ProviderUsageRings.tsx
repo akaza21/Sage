@@ -6,7 +6,10 @@ import {
   type RefObject,
 } from "react";
 import { useWorkbenchStore } from "../../app/store";
-import type { ProviderUsageSummary } from "../../domain/acpUsage";
+import type {
+  ProviderUsageSummary,
+  QuotaWindowSummary,
+} from "../../domain/acpUsage";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
 import { acpProviderUsageDesktop } from "../../services/acpProviderUsageDesktop";
 import { MenuPopover } from "../../ui/MenuPopover";
@@ -34,14 +37,32 @@ const BADGE: Record<string, string> = {
 const tone = (p: number) =>
   p >= 85 ? "ur-bad" : p >= 60 ? "ur-warn" : "ur-ok";
 
+function windowTitle({ label, windowMinutes: m }: QuotaWindowSummary): string {
+  const span =
+    m === 10_080
+      ? "weekly"
+      : !(m % 1_440)
+        ? `${m / 1_440}-day`
+        : !(m % 60)
+          ? `${m / 60}-hour`
+          : `${m}-minute`;
+  return `${label ? `${label} ${span}` : span[0].toUpperCase() + span.slice(1)} limit`;
+}
+
 function resetText(at: number) {
   const m = Math.round((at - Date.now()) / 6e4);
   if (m <= 1) return "Resets soon";
   if (m < 60) return `Resets in ${m}m`;
-  if (m < 1440) {
-    return `Resets in ${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}`;
+  const date = new Date(at);
+  const sameDay = date.toDateString() === new Date().toDateString();
+  if (m < 1440 && sameDay) {
+    return `Resets in ${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""} (${date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })})`;
   }
-  return `Resets ${new Date(at).toLocaleDateString()}`;
+  return `Resets ${date.toLocaleString(undefined, {
+    weekday: sameDay ? undefined : "short",
+    hour: "numeric",
+    minute: "2-digit",
+  })}`;
 }
 
 export type UsageProviderId = (typeof IDS)[number];
@@ -61,7 +82,6 @@ export function ProviderUsageRings({
     harnessSignInRevision,
     harnessSignInRevision,
   );
-  const [weekly, setWeekly] = useState(false);
   const [data, setData] = useState<ProviderUsageSummary | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -94,29 +114,6 @@ export function ProviderUsageRings({
 
   return (
     <section className="ur-sec" aria-label="Provider usage">
-      <div className="ur-hd">
-        <div className="ur-tog" role="group" aria-label="Usage window">
-          {(["5h", "Weekly"] as const).map((label, i) => (
-            <button
-              key={label}
-              type="button"
-              aria-pressed={weekly === Boolean(i)}
-              onClick={() => setWeekly(Boolean(i))}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <button
-          type="button"
-          className="ur-ref"
-          aria-label="Refresh provider usage"
-          disabled={busy}
-          onClick={() => (setBusy(true), setErr(null), read(true))}
-        >
-          <RefreshCw size={12} aria-hidden="true" />
-        </button>
-      </div>
       {err && <p className="composer__harness-error">{err}</p>}
       <div className="ur-list">
         {visibleIds.map((id) => {
@@ -125,48 +122,21 @@ export function ProviderUsageRings({
           const q = data?.quotas.find(
             (row) => row.harnessId === id || row.harnessId.startsWith(`${id}-`),
           );
-          const w = q
-            ? (q.windows.find((x) =>
-                weekly ? x.windowMinutes >= 1440 : x.windowMinutes < 1440,
-              ) ?? (weekly ? q.windows.at(-1) : q.windows[0]))
-            : undefined;
           const signIn = harnessSignInStatus(id).state;
           const available = h?.installState === "available";
           const needsSignIn = signIn === "signedOut" || signIn === "refused";
-          const pct = w
-            ? Math.max(0, Math.min(100, Math.round(w.usedPercent)))
-            : 0;
-          const badge = q?.plan ?? BADGE[signIn];
-          const subtitle = w
-            ? `${q?.limitReached ? "Limit reached" : `${Math.max(0, 100 - pct)}% left`}${w.resetsAtMs ? ` · ${resetText(w.resetsAtMs)}` : ""}`
-            : !available && h
-              ? "Not installed"
-              : needsSignIn
-                ? "Sign in to track usage"
-                : "Signed in · Usage appears after a prompt";
+          const planLabel = q?.plan ? `${q.plan} plan` : null;
+          const badge = planLabel ?? BADGE[signIn];
+          const windows = q?.windows ?? [];
+          const emptyText = !available && h
+            ? "Not installed"
+            : needsSignIn
+              ? "Sign in to track usage"
+              : "Signed in · Usage appears after a prompt";
           const canSignIn = available && needsSignIn;
           return (
-            <div key={id} className="ur-card">
-              <div className={`ur-ring ${w ? tone(pct) : "ur-idle"}`}>
-                <svg
-                  width={44}
-                  height={44}
-                  viewBox="0 0 44 44"
-                  aria-hidden="true"
-                >
-                  <circle className="ur-trk" cx={22} cy={22} r={18} />
-                  <circle
-                    className="ur-fill"
-                    cx={22}
-                    cy={22}
-                    r={18}
-                    strokeDasharray={C}
-                    strokeDashoffset={w ? C * (1 - pct / 100) : C}
-                  />
-                </svg>
-                <span className="ur-val">{w ? `${pct}%` : "—"}</span>
-              </div>
-              <div className="ur-meta">
+            <div key={id} className="ur-provider">
+              <div className="ur-hd">
                 <div className="ur-top">
                   <span className="ur-ttl">{h?.name ?? NAMES[idx]}</span>
                   {badge ? (
@@ -175,22 +145,78 @@ export function ProviderUsageRings({
                     </span>
                   ) : null}
                 </div>
-                <span className="ur-sub">{subtitle}</span>
+                <div className="ur-hd-actions">
+                  <button
+                    type="button"
+                    className="ur-ref"
+                    aria-label="Refresh provider usage"
+                    disabled={busy}
+                    onClick={() => (setBusy(true), setErr(null), read(true))}
+                  >
+                    <RefreshCw size={12} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="ur-act"
+                    onClick={() => {
+                      if (canSignIn && harnessSupportsSignIn(id)) {
+                        void startHarnessSignIn(id);
+                        return;
+                      }
+                      onClose?.();
+                      useAgentSettingsState.getState().open("Harnesses");
+                    }}
+                  >
+                    {canSignIn ? "Sign in" : "Manage"}
+                  </button>
+                </div>
               </div>
-              <button
-                type="button"
-                className="ur-act"
-                onClick={() => {
-                  if (canSignIn && harnessSupportsSignIn(id)) {
-                    void startHarnessSignIn(id);
-                    return;
-                  }
-                  onClose?.();
-                  useAgentSettingsState.getState().open("Harnesses");
-                }}
-              >
-                {canSignIn ? "Sign in" : "Manage"}
-              </button>
+              {windows.length > 0 ? (
+                <ul className="ur-windows">
+                  {windows.map((w) => {
+                    const pct = Math.max(0, Math.min(100, Math.round(w.usedPercent)));
+                    const left = Math.max(0, 100 - pct);
+                    return (
+                      <li
+                        key={`${w.label ?? ""}:${w.windowMinutes}`}
+                        className="ur-card"
+                      >
+                        <div className={`ur-ring ur-ring--sm ${tone(pct)}`}>
+                          <svg
+                            width={32}
+                            height={32}
+                            viewBox="0 0 44 44"
+                            aria-hidden="true"
+                          >
+                            <circle className="ur-trk" cx={22} cy={22} r={18} />
+                            <circle
+                              className="ur-fill"
+                              cx={22}
+                              cy={22}
+                              r={18}
+                              strokeDasharray={C}
+                              strokeDashoffset={C * (1 - pct / 100)}
+                            />
+                          </svg>
+                        </div>
+                        <div className="ur-meta">
+                          <div className="ur-win-row">
+                            <span className="ur-win-title">{windowTitle(w)}</span>
+                            <span className="ur-win-left">{`${left}% left`}</span>
+                          </div>
+                          {w.resetsAtMs ? (
+                            <span className="ur-sub">{resetText(w.resetsAtMs)}</span>
+                          ) : null}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <div className="ur-card">
+                  <span className="ur-sub">{emptyText}</span>
+                </div>
+              )}
             </div>
           );
         })}

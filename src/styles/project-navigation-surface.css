@@ -34,12 +34,34 @@
 }
 
 .workbench--agent .project-chat__working {
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--agent-shell-spinner-track);
-  border-top-color: var(--agent-shell-spinner-head);
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  width: auto;
+  height: 11px;
+  border: 0;
   background: transparent;
-  animation: sage-spin var(--motion-duration-spin) linear infinite;
+  animation: none;
+}
+
+.workbench--agent .project-chat__working > i {
+  display: block;
+  width: 2px;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  animation: sage-working-pulse var(--motion-duration-pulse) ease-in-out
+    infinite;
+}
+
+.workbench--agent .project-chat__working > i:nth-child(2) {
+  height: 70%;
+  animation-delay: 0.16s;
+}
+
+.workbench--agent .project-chat__working > i:nth-child(3) {
+  height: 45%;
+  animation-delay: 0.32s;
 }
 
 @media (prefers-reduced-motion: reduce) {

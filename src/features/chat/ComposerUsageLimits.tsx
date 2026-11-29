@@ -159,12 +159,18 @@ export default function ComposerUsageLimits({
           </p>
         </>
       )}
-      <UsageReport request={request} />
+      <UsageReport request={request} includeLimits={false} />
     </MenuPopover>
   );
 }
 
-export function UsageReport({ request }: { request: AcpUsageRequest }) {
+export function UsageReport({
+  request,
+  includeLimits = true,
+}: {
+  request: AcpUsageRequest;
+  includeLimits?: boolean;
+}) {
   const [state, setState] = useState<AcpUsageState | string>();
   const id = useId();
   useEffect(() => {
@@ -181,30 +187,32 @@ export function UsageReport({ request }: { request: AcpUsageRequest }) {
     typeof state === "object" && state?.kind === "usage"
       ? state.snapshot
       : null;
-  const sessionOnly = !!(snap && !snap.windows.length && snap.session);
+  const visibleWindows = includeLimits && snap ? snap.windows : [];
+  const sessionOnly = !includeLimits || !!(snap && !visibleWindows.length && snap.session);
   const sid = sessionOnly ? id : `${id}s`;
+  if (!includeLimits && snap && !snap.session) return null;
   return (
     <>
       <div className="composer-usage__heading">
         <span id={id}>{sessionOnly ? "This session" : "Usage limits"}</span>
-        {snap?.plan && <span>{`${snap.plan} plan`}</span>}
+        {includeLimits && snap?.plan && <span>{`${snap.plan} plan`}</span>}
       </div>
       {state == null ? (
         <p role="status">Checking usage…</p>
       ) : typeof state === "string" ? (
         <p role="alert">{state}</p>
       ) : state.kind !== "usage" ? (
-        <p role="status">{NOTICE[state.kind]}</p>
+        includeLimits ? <p role="status">{NOTICE[state.kind]}</p> : null
       ) : (
         <>
-          {snap!.limitReached && (
+          {includeLimits && snap!.limitReached && (
             <p role="alert" className="composer-usage__reached">
               Usage limit reached.
             </p>
           )}
-          {!!snap!.windows.length && (
+          {!!visibleWindows.length && (
             <ul className="composer-usage__windows">
-              {snap!.windows.map((w, i) => (
+              {visibleWindows.map((w, i) => (
                 <UsageLimit key={i} window={w} />
               ))}
             </ul>

@@ -251,7 +251,11 @@ export function ProjectChatRailGlyph({
       aria-label={GLYPH_LABELS[state.kind]}
     >
       {state.kind === "working" || state.kind === "recovering" ? (
-        <span className="project-chat__working" aria-hidden="true" />
+        <span className="project-chat__working" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
       ) : null}
     </span>
   );

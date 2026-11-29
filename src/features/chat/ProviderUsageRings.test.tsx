@@ -74,8 +74,16 @@ it("shows only Claude Code and Codex quotas with 5h/Weekly toggle and no API spe
                 updatedAtMs: Date.now(),
               },
               {
+                label: null,
                 windowMinutes: 10_080,
                 usedPercent: 74,
+                resetsAtMs: future + 86_400_000,
+                updatedAtMs: Date.now(),
+              },
+              {
+                label: "Fable",
+                windowMinutes: 10_080,
+                usedPercent: 9,
                 resetsAtMs: future + 86_400_000,
                 updatedAtMs: Date.now(),
               },
@@ -127,20 +135,20 @@ it("shows only Claude Code and Codex quotas with 5h/Weekly toggle and no API spe
   });
   render(<ProviderUsageRings />);
 
-  expect(await screen.findByText("32%")).toBeVisible();
-  expect(screen.getByText(/68% left/)).toBeVisible();
+  expect(await screen.findByText("5-hour limit")).toBeVisible();
+  expect(screen.getByText("68% left")).toBeVisible();
+  expect(screen.getByText("Weekly limit")).toBeVisible();
+  expect(screen.getByText("26% left")).toBeVisible();
+  expect(screen.getByText("Fable weekly limit")).toBeVisible();
+  expect(screen.getByText("91% left")).toBeVisible();
   expect(
     screen.getByText("Signed in · Usage appears after a prompt"),
   ).toBeVisible();
   expect(screen.queryByText("Set cap")).toBeNull();
   expect(screen.queryByText("Anthropic")).toBeNull();
 
-  fireEvent.click(screen.getByRole("button", { name: "Weekly" }));
-  expect(await screen.findByText("74%")).toBeVisible();
-  expect(screen.getByText(/26% left/)).toBeVisible();
-
   fireEvent.click(
-    screen.getByRole("button", { name: "Refresh provider usage" }),
+    screen.getAllByRole("button", { name: "Refresh provider usage" })[0],
   );
   await waitFor(() =>
     expect(calls.some((entry) => entry.refresh === true)).toBe(true),

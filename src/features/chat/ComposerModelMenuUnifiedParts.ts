@@ -11,7 +11,13 @@ import {
   flattenChoices,
   selectedConfigChoice,
 } from "../../domain/acpSessionConfigControls";
+import {
+  cachedHarnessModels,
+  harnessModelIdentity,
+} from "../../app/harnessModelCache";
 import type { HarnessDefinition } from "../../domain/harness";
+import type { ComposerModelChoice } from "./ChatModelPicker";
+import { composerModelName } from "./composerModelName";
 import type { DraftEffort } from "./DraftEffortControl";
 
 const isVisibleHarness = (h: HarnessDefinition) =>
@@ -22,6 +28,41 @@ const isVisibleHarness = (h: HarnessDefinition) =>
 export interface EffortChoice {
   value: string;
   name: string;
+}
+
+export interface StarredModelEntry {
+  harness: HarnessDefinition;
+  bindingKey: string;
+  modelId: string;
+  label: string;
+}
+
+export function collectStarredEntries(
+  tabs: readonly HarnessDefinition[],
+  selectedHarnessId: string | null,
+  currentChoices: readonly ComposerModelChoice[],
+  allStarred: Readonly<Record<string, string[]>>,
+): StarredModelEntry[] {
+  const entries: StarredModelEntry[] = [];
+  for (const harness of tabs) {
+    const key = harness.bindingId ?? harness.id;
+    const ids = allStarred[key] ?? (harness.id !== key ? allStarred[harness.id] : undefined);
+    if (!ids?.length) continue;
+    const known =
+      harness.id === selectedHarnessId
+        ? currentChoices
+        : (cachedHarnessModels(harnessModelIdentity(harness)) ?? []);
+    const nameById = new Map(known.map((m) => [m.id, m.name]));
+    for (const modelId of ids) {
+      entries.push({
+        harness,
+        bindingKey: key,
+        modelId,
+        label: composerModelName(nameById.get(modelId) ?? modelId),
+      });
+    }
+  }
+  return entries;
 }
 
 export function visibleTabHarnesses(

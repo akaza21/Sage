@@ -109,7 +109,7 @@ async function launcherBrowser() {
   fireEvent.click(screen.getByRole("button", { name: "New tab" }));
   return within(
     await screen.findByRole("region", { name: "New tab" }),
-  ).findByRole("button", { name: "New page" });
+  ).findByRole("button", { name: "Browser tab" });
 }
 
 function mountArtifactHeader() {
@@ -2971,7 +2971,7 @@ describe("Agent pane launcher, diagram views and Ask pill", () => {
       within(launcher).getByRole("button", { name: "Terminal options" }),
     ).toBeInTheDocument();
     expect(
-      within(launcher).getByRole("button", { name: "New page" }),
+      within(launcher).getByRole("button", { name: "Browser tab" }),
     ).toBeEnabled();
     const address = within(launcher).getByRole("textbox", {
       name: "Search or enter a URL",

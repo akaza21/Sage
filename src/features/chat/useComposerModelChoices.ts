@@ -40,8 +40,8 @@ export function useComposerModelChoices(
     | readonly ComposerModelChoice[]
     | Extract<AcpConfigOption, { type: "select" }>,
 ) {
-  return useMemo(
-    () =>
+  return useMemo(() => {
+    const raw =
       "type" in source
         ? source.options.flatMap((entry) =>
             "group" in entry
@@ -52,7 +52,12 @@ export function useComposerModelChoices(
                 }))
               : [{ id: entry.value, name: entry.name || entry.value }],
           )
-        : source,
-    [source],
-  );
+        : source;
+    const concrete = raw.filter(
+      (m) =>
+        !/^default(\s+\(recommended\))?$/i.test(m.name.trim()) &&
+        !(m.id.toLowerCase() === "default" && !m.name.trim()),
+    );
+    return concrete.length ? concrete : raw;
+  }, [source]);
 }

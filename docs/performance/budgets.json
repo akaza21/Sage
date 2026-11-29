@@ -88,9 +88,9 @@
       },
       {
         "entry": "src/features/chat/ComposerCommandPanel.tsx",
-        "maxGzipBytes": 2850,
+        "maxGzipBytes": 2950,
         "maxCssGzipBytes": 520,
-        "reason": "`/status` and `/mcp` panels, MCP port, decoder, per-harness actions and shared usage helpers. Measured 2759 B JS, 491 B CSS."
+        "reason": "`/status` and `/mcp` panels, MCP port, decoder, per-harness actions and shared multi-window usage helpers. Measured 2868 B JS, 491 B CSS."
       },
       {
         "entry": "src/workbench/AgentTaskResources.tsx",
@@ -203,9 +203,9 @@
       },
       {
         "entry": "src/features/chat/ComposerModelMenu.tsx",
-        "maxGzipBytes": 3300,
+        "maxGzipBytes": 4020,
         "maxCssGzipBytes": 243,
-        "reason": "Unified Harness+Model+Effort popover (harness tabs, model filter, derived model groups, inline effort pills, harness actions); loads on first picker open. Measured 3068 B, plus ~7%."
+        "reason": "Unified Harness+Model+Effort popover with cross-harness Starred tab, model filter, and inline effort pills; loads on first open. Measured 3891 B JS."
       },
       {
         "entry": "src/features/chat/ComposerEffortMenu.tsx",
@@ -236,8 +236,8 @@
       {
         "entry": "src/features/settings/AgentSettingsSurface.tsx",
         "maxGzipBytes": 3915,
-        "maxCssGzipBytes": 1490,
-        "reason": "Agent settings dialog, loaded only by a settings entry; Browser controls load separately. CSS 1234 B on main; 250 B moved from ConversationActions for harness cards."
+        "maxCssGzipBytes": 1800,
+        "reason": "Agent settings dialog, loaded only by a settings entry; Browser controls load separately. CSS 1716 B includes polished harness action buttons and code pills."
       },
       {
         "entry": "src/features/settings/AgentHarnessSettings.tsx",
@@ -292,9 +292,9 @@
       },
       {
         "entry": "src/features/chat/acp/SessionNoticeStrip.tsx",
-        "maxGzipBytes": 3225,
-        "maxCssGzipBytes": 737,
-        "reason": "Session notices, activities, Undo, the prompt actions trigger with its rewind/fork check, the usage-limit banner. JS 3218 B, CSS 621 B; cap from ConversationActions; 780 B from QuickOpen."
+        "maxGzipBytes": 3680,
+        "maxCssGzipBytes": 880,
+        "reason": "Session notices, activities, inline Undo trigger, fork-gated actions trigger, usage-limit banner and dismissible MCP failure pill."
       },
       {
         "entry": "src/features/chatSearch/ChatSearchControl.tsx",
@@ -557,9 +557,9 @@
       },
       {
         "entry": "src/features/chat/ComposerUsageLimits.tsx",
-        "maxGzipBytes": 2020,
+        "maxGzipBytes": 2120,
         "maxCssGzipBytes": 400,
-        "reason": "Usage popover, its bounded decoder and session token and cost rows; loads when the context meter is clicked or `/status` opens, and unmounts when closed. Measured 1915 B."
+        "reason": "Context window and session spend popover plus `/status` report; loads on click and unmounts when closed. Measured 2055 B JS, 397 B CSS."
       },
       {
         "entry": "src/features/chat/CreateChatProjectDialog.tsx",
@@ -594,9 +594,9 @@
       },
       {
         "entry": "src/features/chat/ConversationActions.tsx",
-        "maxGzipBytes": 5150,
+        "maxGzipBytes": 5460,
         "maxCssGzipBytes": 1250,
-        "reason": "Prompt rewind/fork menus, confirmations, last-turn Undo, fork history, background tasks. JS 4957 B; 600 B to SessionNoticeStrip; from QuickOpen 300 B T11d, 450 B BG-TASKS; 250 B CSS to AgentSettings."
+        "reason": "Prompt rewind/fork menus, confirmations, inline Undo last turn action, fork history, background tasks; loads on demand. Measured 5335 B JS, 1020 B CSS."
       },
       {
         "entry": "src/features/artifacts/ArtifactSurface.tsx",

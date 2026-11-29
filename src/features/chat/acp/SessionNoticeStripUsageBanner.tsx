@@ -14,16 +14,25 @@ const okN = (v: unknown, max = 1e12) =>
 const okS = (v: unknown) =>
   typeof v === "string" && v && v.length <= 128 ? v : null;
 
+const isPassiveMcpNeedsAuth = (text: string) =>
+  /needs sign-in before its tools can be used/i.test(text);
+
 /** Usage-limit warnings (>=80% or reached) + compact MCP status pill above composer. */
 export function UsageLimitBanner({ page }: { page: AcpChatPage }) {
   const session = `${page.chatId}\0${page.currentSessionId}`;
   const [now] = useState(Date.now);
   const [mcpBtn, setMcpBtn] = useState<HTMLButtonElement | null>(null);
   const [hidden, setHidden] = useState<string[]>([]);
+  const [dismissedMcp, setDismissedMcp] = useState<string | null>(null);
   const all = page.sessionNotices ?? [];
-  const mcp = all.filter(
-    (n) => n.identity?.startsWith("mcp-") || n.source === "codex mcp",
-  );
+  const mcp =
+    dismissedMcp === session
+      ? []
+      : all.filter(
+          (n) =>
+            (n.identity?.startsWith("mcp-") || n.source === "codex mcp") &&
+            (n.level === "error" || !isPassiveMcpNeedsAuth(n.text)),
+        );
   const today = new Date(now).toDateString();
   const rows = all.flatMap((n) => {
     const key = `${session}\0${n.identity}\0${n.level}`;
@@ -89,7 +98,7 @@ export function UsageLimitBanner({ page }: { page: AcpChatPage }) {
         </ul>
       )}
       {mcp.length > 0 && (
-        <>
+        <div className="mcp-status-row">
           <button
             type="button"
             className="mcp-status-pill"
@@ -103,6 +112,17 @@ export function UsageLimitBanner({ page }: { page: AcpChatPage }) {
           >
             MCP · {mcp.length}
           </button>
+          <button
+            type="button"
+            className="mcp-status-dismiss"
+            aria-label="Dismiss MCP issues for this session"
+            onClick={() => {
+              setMcpBtn(null);
+              setDismissedMcp(session);
+            }}
+          >
+            ×
+          </button>
           {mcpBtn && (
             <CommandPanelPart
               part="McpStatusPopover"
@@ -112,7 +132,7 @@ export function UsageLimitBanner({ page }: { page: AcpChatPage }) {
               onClose={() => setMcpBtn(null)}
             />
           )}
-        </>
+        </div>
       )}
     </>
   );
