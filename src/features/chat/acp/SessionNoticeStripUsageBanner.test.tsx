@@ -35,9 +35,9 @@ const wire = (level: string, usedPercent: number, resetsAt = inAnHour()) => [
     },
   },
   {
-    identity: "mcp-start:calendar",
+    identity: "access-mode-guard",
     level: "warning",
-    text: "Sign in to calendar.",
+    text: "Access mode restricted.",
     source: "runtime",
   },
 ];
@@ -70,7 +70,7 @@ it("shows the limit above the composer field and not in the transcript strip", a
   cleanup();
   render(<SessionNoticeStrip session="s" notices={page.sessionNotices!} />);
   const strip = screen.getByRole("region", { name: "Session notices" });
-  expect(within(strip).getByText("Sign in to calendar.")).toBeVisible();
+  expect(within(strip).getByText("Access mode restricted.")).toBeVisible();
   expect(within(strip).queryByText(/Claude weekly limit/)).toBeNull();
 });
 
@@ -137,6 +137,41 @@ it("hides a limit whose window has already reset", () => {
   const passed = Math.floor(Date.now() / 1_000) - 60;
   render(<UsageLimitBanner page={pageWith(wire("error", 100, passed))} />);
   expect(screen.queryByRole("list", { name: "Usage limits" })).toBeNull();
+});
+
+it("suppresses usage banners below 80% unless reached and opens MCP pill popover", async () => {
+  render(
+    <UsageLimitBanner
+      page={pageWith([
+        {
+          identity: "usage-limit:seven_day",
+          level: "warning",
+          text: "55% used",
+          usageLimit: {
+            provider: "Claude",
+            usedPercent: 55,
+            windowMinutes: 10_080,
+            resetsAt: inAnHour(),
+          },
+        },
+        {
+          identity: "mcp-init:linear",
+          level: "warning",
+          diagnostic: true,
+          text: "The MCP server linear needs sign-in.",
+          source: "claude code",
+        },
+      ])}
+    />,
+  );
+  expect(screen.queryByRole("list", { name: "Usage limits" })).toBeNull();
+  const pill = screen.getByRole("button", { name: /MCP server issues \(1\)/ });
+  expect(pill).toHaveTextContent("MCP · 1");
+  fireEvent.click(pill);
+  await settleLazyModules();
+  expect(
+    await screen.findByRole("dialog", { name: "MCP server status" }),
+  ).toHaveTextContent("The MCP server linear needs sign-in.");
 });
 
 const composerProps = {

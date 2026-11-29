@@ -112,6 +112,10 @@ pub(super) fn summary(
     let mut ids = Ids::default();
     let mut rows: Vec<(String, usize)> = Vec::new();
     for event in events {
+        // Durable SQLite spend accounting runs out-of-band and emits no chat wire state.
+        if matches!(event, AdapterEvent::TurnSpend { .. }) {
+            continue;
+        }
         let row = ids.row(event);
         match rows.last_mut() {
             Some((last, count)) if *last == row => *count += 1,

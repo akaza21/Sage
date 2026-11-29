@@ -431,4 +431,21 @@ describe("TurnFailure", () => {
       screen.getByText("The harness gave no error details."),
     ).toBeVisible();
   });
+
+  it("unwraps stray raw JSON provider errors and offers Switch model action when applicable", () => {
+    const projection = page("failed", {
+      kind: "other",
+      message:
+        '401 {"type":"error","error":{"type":"authentication_error","message":"Invalid API key provided"}}',
+      remediation:
+        "The selected model is unavailable or unsupported. Switch models, then retry.",
+    });
+    render(<TurnFailure turn={projection.turns[0]} page={projection} />);
+    const failure = screen.getByRole("group", { name: "Turn failed" });
+    expect(within(failure).getByText("Invalid API key provided")).toBeVisible();
+    expect(failure.textContent).not.toContain('"authentication_error"');
+    expect(
+      within(failure).getByRole("button", { name: "Switch model" }),
+    ).toBeVisible();
+  });
 });

@@ -260,6 +260,12 @@ impl ClaudeSdkRuntime {
                     return Err(AdapterRuntimeError::SignInRequired);
                 }
             }
+            BridgeEvent::RateLimitWindow {
+                limit_reached,
+                window,
+            } => {
+                self.usage.upsert_window(limit_reached, window);
+            }
             BridgeEvent::TurnEnd {
                 client_request_id,
                 outcome,
@@ -370,6 +376,10 @@ impl ClaudeSdkRuntime {
                     BridgeEvent::Usage { used, size } => {
                         self.translator
                             .translate_usage(used, size, &ids, &mut out)?;
+                    }
+                    BridgeEvent::TurnSpend(spend) => {
+                        self.translator
+                            .translate_turn_spend(spend, &ids, &mut out)?;
                     }
                     _ => unreachable!(),
                 }

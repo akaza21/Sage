@@ -7,6 +7,7 @@ import { chatFileChipBasename } from "./chatFileChip";
 import { CURATED_BROWSE_TOOL_NAME, invokeBrowseTool } from "./toolHost";
 import type { ToolItemProps, OpenResourceTarget } from "./ToolItem";
 import { ChatCodeBlock } from "./ChatCodeBlock";
+import { readableErrorText } from "./statusSemantics";
 
 function ToolResult({
   item,
@@ -17,7 +18,7 @@ function ToolResult({
   if (item.toolState === "failed")
     return (
       <div className="acp-tool-error" role="alert">
-        {output}
+        {readableErrorText(output) ?? output}
       </div>
     );
   let language = "plaintext";

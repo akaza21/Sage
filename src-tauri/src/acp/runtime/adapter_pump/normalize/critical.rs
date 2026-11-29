@@ -10,6 +10,7 @@ pub(in crate::acp::runtime::adapter_pump) fn control_critical(fact: &NormalizedF
             NormalizedPayload::Error { .. } | NormalizedPayload::Unsupported { .. }
         ),
         DurableAdapterEvent::UsageSnapshot { .. } => false,
+        DurableAdapterEvent::TurnSpend { .. } => false,
         DurableAdapterEvent::TerminalReason { .. } => true,
         // A steered message is durable before its accept completes.
         DurableAdapterEvent::Item { payload, .. } => {

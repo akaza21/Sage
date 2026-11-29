@@ -1,3 +1,10 @@
+use std::{
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use serde::Serialize;
+
 use super::*;
 use crate::acp::{
     goal::{NativeRpcIntent, NativeRpcRequest},
@@ -6,8 +13,152 @@ use crate::acp::{
 };
 use sage_acp_protocol::{
     scheduler::RuntimeOwner,
-    usage::{UsageCell, UsageState},
+    usage::{UsageCell, UsageObserver, UsageSnapshot, UsageState},
 };
+use sage_core::error::AppResult;
+use sage_db::provider_usage::{
+    HarnessQuotaRecord, HarnessQuotaSummary, ProviderSpendSummary, ProviderUsageSummary,
+    QuotaWindowInput, QuotaWindowSummary, SpendBudgetInput, SpendWindowTotals,
+};
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct QuotaWindowDto {
+    pub window_minutes: i64,
+    pub used_percent: f64,
+    pub resets_at_ms: Option<i64>,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HarnessQuotaDto {
+    pub harness_id: String,
+    pub plan: Option<String>,
+    pub limit_reached: bool,
+    pub updated_at_ms: i64,
+    pub windows: Vec<QuotaWindowDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SpendTotalsDto {
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cache_write_tokens: i64,
+    pub total_tokens: i64,
+    pub cost_usd: f64,
+    pub turn_count: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProviderSpendDto {
+    pub provider_id: String,
+    pub label: String,
+    pub harnesses: Vec<String>,
+    pub day: SpendTotalsDto,
+    pub week: SpendTotalsDto,
+    pub daily_usd_cap: Option<f64>,
+    pub weekly_usd_cap: Option<f64>,
+    pub last_recorded_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProviderUsageSummaryDto {
+    pub quotas: Vec<HarnessQuotaDto>,
+    pub providers: Vec<ProviderSpendDto>,
+    pub updated_at_ms: i64,
+}
+
+fn current_unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_millis()).ok())
+        .unwrap_or(0)
+}
+
+pub(crate) fn quota_observer(database: Database, harness_id: String) -> UsageObserver {
+    Arc::new(move |snapshot: &UsageSnapshot| {
+        let now_ms = current_unix_ms();
+        let windows = snapshot
+            .windows
+            .iter()
+            .filter_map(|win| {
+                Some(QuotaWindowInput {
+                    window_minutes: i64::from(win.window_minutes?),
+                    used_percent: f64::from(win.used_percent),
+                    resets_at_ms: win.resets_at.map(|secs| secs.saturating_mul(1_000)),
+                })
+            })
+            .collect();
+        let record = HarnessQuotaRecord {
+            harness_id: harness_id.clone(),
+            plan: snapshot.plan.clone(),
+            limit_reached: snapshot.limit_reached,
+            updated_at_ms: now_ms,
+            windows,
+        };
+        if let Err(error) = database.provider_usage().record_harness_quota(&record) {
+            tracing::warn!(%error, harness_id = harness_id.as_str(), "failed to persist harness quota snapshot");
+        }
+    })
+}
+
+fn map_totals(totals: SpendWindowTotals) -> SpendTotalsDto {
+    SpendTotalsDto {
+        input_tokens: totals.input_tokens,
+        output_tokens: totals.output_tokens,
+        cache_read_tokens: totals.cache_read_tokens,
+        cache_write_tokens: totals.cache_write_tokens,
+        total_tokens: totals.total_tokens,
+        cost_usd: totals.cost_usd,
+        turn_count: totals.turn_count,
+    }
+}
+
+fn map_summary(summary: ProviderUsageSummary) -> ProviderUsageSummaryDto {
+    ProviderUsageSummaryDto {
+        quotas: summary
+            .quotas
+            .into_iter()
+            .map(|q: HarnessQuotaSummary| HarnessQuotaDto {
+                harness_id: q.harness_id,
+                plan: q.plan,
+                limit_reached: q.limit_reached,
+                updated_at_ms: q.updated_at_ms,
+                windows: q
+                    .windows
+                    .into_iter()
+                    .map(|w: QuotaWindowSummary| QuotaWindowDto {
+                        window_minutes: w.window_minutes,
+                        used_percent: w.used_percent,
+                        resets_at_ms: w.resets_at_ms,
+                        updated_at_ms: w.updated_at_ms,
+                    })
+                    .collect(),
+            })
+            .collect(),
+        providers: summary
+            .providers
+            .into_iter()
+            .map(|p: ProviderSpendSummary| ProviderSpendDto {
+                provider_id: p.provider_id,
+                label: p.label,
+                harnesses: p.harnesses,
+                day: map_totals(p.day),
+                week: map_totals(p.week),
+                daily_usd_cap: p.daily_usd_cap,
+                weekly_usd_cap: p.weekly_usd_cap,
+                last_recorded_at_ms: p.last_recorded_at_ms,
+            })
+            .collect(),
+        updated_at_ms: summary.updated_at_ms,
+    }
+}
 
 impl AcpService {
     /// A read that misses its deadline is abandoned and still serves the last
@@ -36,6 +187,51 @@ impl AcpService {
             self.retain_config_effect_recovery(owner, host);
         }
         cell.state()
+    }
+
+    pub(crate) fn provider_usage(&self) -> AppResult<ProviderUsageSummaryDto> {
+        let now_ms = current_unix_ms();
+        match self.database.pinned_reader() {
+            Ok(Some(reader)) => {
+                let _ = self
+                    .database
+                    .provider_usage()
+                    .backfill_from_sage_connection(&reader, now_ms);
+            }
+            Ok(None) => {
+                let conn = self.database.connection();
+                let _ = self
+                    .database
+                    .provider_usage()
+                    .backfill_from_sage_connection(&conn, now_ms);
+            }
+            Err(_) => {}
+        }
+        self.database
+            .provider_usage()
+            .query_summary(now_ms)
+            .map(map_summary)
+    }
+
+    pub(crate) fn set_provider_spend_budget(
+        &self,
+        provider_id: String,
+        daily_usd_cap: Option<f64>,
+        weekly_usd_cap: Option<f64>,
+    ) -> AppResult<ProviderUsageSummaryDto> {
+        let now_ms = current_unix_ms();
+        self.database
+            .provider_usage()
+            .set_budget(&SpendBudgetInput {
+                provider_id,
+                daily_usd_cap,
+                weekly_usd_cap,
+                updated_at_ms: now_ms,
+            })?;
+        self.database
+            .provider_usage()
+            .query_summary(now_ms)
+            .map(map_summary)
     }
 
     pub(super) fn compose_usage(&self, page: &mut AcpChatPage) {

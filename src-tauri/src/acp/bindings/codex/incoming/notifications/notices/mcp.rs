@@ -67,6 +67,7 @@ pub(in super::super) fn mcp_startup_failed(
     };
     let mut notice = notice(SessionNoticeLevel::Warning, "codex mcp", message)?;
     if let SessionScopedEvent::Notice(record) = &mut notice {
+        record.diagnostic = true;
         record.identity = Some(
             RequiredText::new("noticeIdentity", problem_identity)
                 .map_err(|_| IngressError::Content)?,

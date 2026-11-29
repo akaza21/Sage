@@ -89,6 +89,34 @@
   color: var(--color-danger);
 }
 
+.acp-compaction-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  list-style: none;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.acp-compaction-divider::before,
+.acp-compaction-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--color-hairline);
+}
+
+.acp-compaction-divider__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-hairline);
+  white-space: nowrap;
+}
+
 .acp-activity__edit-reference {
   margin: var(--space-2) 0 0;
 }

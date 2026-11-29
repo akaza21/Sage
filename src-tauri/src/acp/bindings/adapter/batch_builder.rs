@@ -82,3 +82,36 @@ impl AdapterBatchBuilder {
         }
     }
 }
+
+impl AdapterBatch {
+    pub(crate) fn new(
+        events: Vec<AdapterEvent>,
+        egress: Vec<AdapterEgress>,
+    ) -> Result<Self, AdapterRuntimeError> {
+        let mut builder = AdapterBatchBuilder::new();
+        for event in events {
+            builder.push_event(event)?;
+        }
+        for value in egress {
+            builder.push_egress(value)?;
+        }
+        Ok(builder.finish())
+    }
+
+    pub(crate) fn events(&self) -> &[AdapterEvent] {
+        &self.events
+    }
+
+    #[cfg(test)]
+    pub(crate) fn egress(&self) -> &[AdapterEgress] {
+        &self.egress
+    }
+
+    pub(crate) fn actual_bytes(&self) -> usize {
+        self.actual_bytes
+    }
+
+    pub(crate) fn into_parts(self) -> (Vec<AdapterEvent>, Vec<AdapterEgress>) {
+        (self.events, self.egress)
+    }
+}

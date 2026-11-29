@@ -771,10 +771,18 @@ fn claude_codes_status_messages_become_notices_and_activities() {
         ("compaction".into(), SessionActivityState::Completed)
     );
     let boundary = bridge.inbound(&json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":9000,"post_tokens":1200}})).unwrap();
-    let [SessionScopedEvent::Notice(notice)] = &boundary.session[..] else {
-        panic!("notice")
+    let [SessionScopedEvent::Activity(compact)] = &boundary.session[..] else {
+        panic!("compaction activity expected, got {:?}", boundary.session)
     };
-    assert!(notice.text.as_str().contains("9000 to 1200"));
+    assert_eq!(compact.kind.as_str(), "compaction");
+    assert_eq!(compact.label.as_str(), "Context compacted");
+    assert_eq!(compact.state, SessionActivityState::Completed);
+    assert!(
+        compact
+            .progress
+            .as_ref()
+            .is_some_and(|p| p.as_str().contains("9000") && p.as_str().contains("1200"))
+    );
 
     let task = bridge.inbound(&json!({"type":"system","subtype":"task_started","task_id":"b1","description":"Run the test suite"})).unwrap();
     assert_eq!(
@@ -1612,4 +1620,83 @@ fn answer_text_on_either_side_of_a_tool_call_stays_two_items() {
             complete: true,
         }]
     );
+}
+
+#[test]
+fn startup_diagnostics_low_limits_and_provider_errors_follow_zero_spam_rules() {
+    use sage_acp_protocol::intent::session_event::SessionNoticeLevel;
+    let mut bridge = initialized();
+    let init = bridge
+        .inbound(&json!({
+            "type": "system",
+            "subtype": "init",
+            "session_id": SESSION,
+            "mcp_servers": [{"name": "linear", "status": "needs-auth"}],
+            "plugin_errors": [{"plugin": "lint", "message": "manifest missing"}],
+        }))
+        .unwrap();
+    assert_eq!(init.session.len(), 2);
+    for event in &init.session {
+        let SessionScopedEvent::Notice(notice) = event else {
+            panic!("expected diagnostic notice");
+        };
+        assert!(
+            notice.diagnostic,
+            "MCP/plugin startup noise must be diagnostic"
+        );
+    }
+
+    let limit = bridge
+        .inbound(&json!({
+            "type": "rate_limit_event",
+            "rate_limit_info": {
+                "status": "allowed_warning",
+                "rateLimitType": "five_hour",
+                "utilization": 0.55,
+                "resetsAt": 1_795_600_000
+            }
+        }))
+        .unwrap();
+    let [SessionScopedEvent::Notice(notice)] = &limit.session[..] else {
+        panic!("expected limit notice");
+    };
+    assert_eq!(notice.level, SessionNoticeLevel::Info);
+    assert!(matches!(
+        &limit.events[..],
+        [BridgeEvent::RateLimitWindow { limit_reached: false, window }]
+            if window.used_percent == 55 && window.window_minutes == Some(300)
+    ));
+
+    prompt(&mut bridge, 3);
+    let err = bridge
+        .inbound(&json!({
+            "type": "result",
+            "subtype": "error_during_execution",
+            "is_error": true,
+            "result": r#"API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"Invalid API key"}}"#,
+            "total_cost_usd": 0.015,
+            "modelUsage": {
+                "claude-sonnet-4-5": {
+                    "inputTokens": 120,
+                    "outputTokens": 45,
+                    "cacheReadInputTokens": 300,
+                    "cacheCreationInputTokens": 10,
+                    "costUSD": 0.015,
+                    "contextWindow": 200000
+                }
+            }
+        }))
+        .unwrap();
+    assert!(matches!(
+        turn_end(&err, 3),
+        Some(TurnOutcome::AuthRequired { detail }) if !detail.contains('{') && detail.contains("Invalid API key")
+    ));
+    assert!(err.events.iter().any(|ev| matches!(
+        ev,
+        BridgeEvent::TurnSpend(spend)
+            if spend.model_id.as_deref() == Some("claude-sonnet-4-5")
+                && spend.input_tokens == 120
+                && spend.output_tokens == 45
+                && spend.cost_micros == Some(15_000)
+    )));
 }

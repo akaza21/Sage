@@ -76,33 +76,28 @@ export function HarnessRefreshButton({
 }) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const refresh = async () => {
-    setRefreshing(true);
-    setError(null);
-    try {
-      await refreshHarnessDiscovery();
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setRefreshing(false);
-    }
-  };
   return (
     <>
       <button
         type="button"
         className="composer__harness-refresh"
         disabled={disabled || refreshing}
-        onClick={() => void refresh()}
+        onClick={() => {
+          setRefreshing(true);
+          setError(null);
+          void refreshHarnessDiscovery()
+            .catch((cause) => setError(errorMessage(cause)))
+            .finally(() => setRefreshing(false));
+        }}
       >
         <RefreshCw size={14} aria-hidden="true" />
         {refreshing ? "Checking harnesses…" : "Refresh harnesses"}
       </button>
-      {error ? (
+      {error && (
         <p className="composer__harness-error" role="alert">
           {error}
         </p>
-      ) : null}
+      )}
     </>
   );
 }

@@ -52,12 +52,45 @@ pub(super) fn failure_reason(
         }
         _ => (None, None),
     };
-    let (reason, remediation) = classify(variant.unwrap_or_default(), http_status);
+    let (mut reason, mut remediation) = classify(variant.unwrap_or_default(), http_status);
+    let formatted = crate::acp::runtime::error_format::format_provider_error(message);
+    if remediation.is_none() {
+        reason = formatted.reason;
+        remediation = formatted.remediation;
+    }
+    let clean_msg = if formatted.had_raw_json {
+        formatted.headline
+    } else {
+        sanitize(message)
+    };
     Some(FailureReason {
         id,
         reason,
-        message: SafeText::new("turnTerminalReasonMessage", sanitize(message)).ok(),
+        message: SafeText::new("turnTerminalReasonMessage", clean_msg).ok(),
         remediation,
+    })
+}
+
+pub(super) fn fallback_failure_reason(
+    id: ScopedExternalId,
+    message: &str,
+) -> Option<FailureReason> {
+    let formatted = crate::acp::runtime::error_format::format_provider_error(message);
+    if formatted.category == crate::acp::runtime::error_format::ErrorCategory::Other
+        && !formatted.had_raw_json
+    {
+        return None;
+    }
+    let clean_msg = if formatted.had_raw_json {
+        formatted.headline
+    } else {
+        sanitize(message)
+    };
+    Some(FailureReason {
+        id,
+        reason: formatted.reason,
+        message: SafeText::new("turnTerminalReasonMessage", clean_msg).ok(),
+        remediation: formatted.remediation,
     })
 }
 
@@ -89,5 +122,38 @@ fn classify(variant: &str, http_status: Option<u64>) -> (TurnTerminalReason, Opt
         // Policy refusals carry their own wording; the rest have no action
         // Sage can name.
         _ => (Other, None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::acp::bindings::codex::state::{ExternalKind, ScopedExternalId};
+    use sage_acp_protocol::{
+        contract::{RuntimeEpoch, SageAgentSessionId},
+        intent::ExternalId,
+    };
+
+    #[test]
+    fn fallback_classifies_provider_json_without_codex_error_info() {
+        let id = ScopedExternalId {
+            binding_digest: [0; 32],
+            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
+            session_id: SageAgentSessionId::parse("s1").unwrap(),
+            turn_id: None,
+            turn_client_message_id: None,
+            kind: ExternalKind::Turn,
+            external_id: ExternalId::new("tid", "t1").unwrap(),
+        };
+        let auth = fallback_failure_reason(
+            id.clone(),
+            r#"401 {"error":{"type":"authentication_error","message":"Token expired"}}"#,
+        )
+        .expect("auth fallback");
+        assert_eq!(auth.reason, TurnTerminalReason::AuthRequired);
+        assert!(auth.message.unwrap().as_str().contains("Token expired"));
+        assert!(auth.remediation.is_some());
+
+        assert!(fallback_failure_reason(id, "Generic fatal cause").is_none());
     }
 }

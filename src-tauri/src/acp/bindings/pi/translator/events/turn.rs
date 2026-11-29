@@ -100,20 +100,46 @@ impl PiTranslator {
         } else {
             None
         };
-        Ok(message
-            .and_then(|message| message.get("usage"))
-            .map(|usage| {
-                let tokens = |key| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-                // Cached prompt tokens still occupy the context window.
-                AdapterOutput::Usage {
-                    input_tokens: tokens("input")
-                        .saturating_add(tokens("cacheRead"))
-                        .saturating_add(tokens("cacheWrite")),
-                    output_tokens: tokens("output"),
-                }
-            })
-            .into_iter()
-            .collect())
+        let mut outputs = Vec::new();
+        if let Some(usage) = message.and_then(|message| message.get("usage")) {
+            let tokens = |key| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+            let input_raw = tokens("input");
+            let output_tokens = tokens("output");
+            let cache_read_tokens = tokens("cacheRead");
+            let cache_write_tokens = tokens("cacheWrite");
+            // Cached prompt tokens still occupy the context window.
+            outputs.push(AdapterOutput::Usage {
+                input_tokens: input_raw
+                    .saturating_add(cache_read_tokens)
+                    .saturating_add(cache_write_tokens),
+                output_tokens,
+            });
+            let cost_usd = usage.pointer("/cost/total").and_then(Value::as_f64);
+            let model_id = message
+                .and_then(|msg| msg.get("model"))
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let provider_id = message
+                .and_then(|msg| msg.get("provider"))
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            if cost_usd.is_some() || model_id.is_some() || provider_id.is_some() {
+                outputs.push(AdapterOutput::Spend(
+                    sage_acp_protocol::usage::TurnSpendReport {
+                        input_tokens: input_raw,
+                        output_tokens,
+                        cache_read_tokens,
+                        cache_write_tokens,
+                        cost_micros: None,
+                        model_id,
+                        provider_id,
+                    }
+                    .with_cost_usd(cost_usd)
+                    .sanitized(),
+                ));
+            }
+        }
+        Ok(outputs)
     }
 
     pub(super) fn agent_settled(&mut self) -> Result<Vec<AdapterOutput>, AdapterError> {
@@ -282,7 +308,7 @@ pub(super) fn summary_retry(value: &Value) -> AdapterOutput {
         attempt("attempt"),
         attempt("maxAttempts"),
     ));
-    super::notice(super::SessionNoticeLevel::Warning, "Pi", Some(&text))
+    super::diagnostic_notice(super::SessionNoticeLevel::Warning, "Pi", Some(&text))
 }
 
 impl ActiveTurn {

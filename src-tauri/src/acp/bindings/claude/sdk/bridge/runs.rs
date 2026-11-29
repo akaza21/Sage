@@ -144,6 +144,9 @@ impl SdkBridge {
         {
             self.report_context(used, inbound);
         }
+        if let Some(spend) = super::usage::turn_spend(&sdk) {
+            inbound.events.push(BridgeEvent::TurnSpend(spend));
+        }
         let outcome = turn_outcome(&sdk, self.interrupted, self.auth_error.take());
         self.interrupted = false;
         self.streamed.clear();
@@ -193,11 +196,25 @@ fn turn_outcome(
                     "Claude declined to continue generating this response.".to_owned()
                 }),
             },
-            _ if failed => TurnOutcome::Failed {
-                detail: failure_text(sdk)
-                    .or_else(|| terminal_reason_detail(sdk))
-                    .unwrap_or_else(|| "Claude Code stopped with an error.".to_owned()),
-            },
+            _ if failed => {
+                let raw = failure_text(sdk).or_else(|| terminal_reason_detail(sdk));
+                if let Some(text) = raw {
+                    let formatted = crate::acp::runtime::error_format::format_provider_error(&text);
+                    if formatted.category
+                        == crate::acp::runtime::error_format::ErrorCategory::AuthRequired
+                    {
+                        TurnOutcome::AuthRequired {
+                            detail: formatted.headline,
+                        }
+                    } else {
+                        TurnOutcome::Failed { detail: text }
+                    }
+                } else {
+                    TurnOutcome::Failed {
+                        detail: "Claude Code stopped with an error.".to_owned(),
+                    }
+                }
+            }
             _ => TurnOutcome::Completed,
         },
     }

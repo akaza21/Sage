@@ -238,6 +238,7 @@ impl<A: HarnessAdapter, J: ActivationJournal, R: ResourceMapper> ActivationPump<
                 | AdapterEvent::FilePair { .. }
                 | AdapterEvent::ActivityItem(_)
                 | AdapterEvent::Usage { .. }
+                | AdapterEvent::TurnSpend { .. }
                 | AdapterEvent::PermissionRequest { .. }
                 | AdapterEvent::PermissionResolved { .. } => return self.protocol_error(),
             }

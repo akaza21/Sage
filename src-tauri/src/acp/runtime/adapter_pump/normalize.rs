@@ -249,6 +249,33 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                     measured.bytes,
                 )))
             }
+            AdapterEvent::TurnSpend {
+                turn_id,
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                cost_micros,
+                model_id,
+                provider_id,
+            } if self.exact_turn(&turn_id) => {
+                let extra = model_id.as_ref().map_or(0, String::len)
+                    + provider_id.as_ref().map_or(0, String::len);
+                Ok(Some(NormalizedFact::new(
+                    DurableAdapterEvent::TurnSpend {
+                        scope: self.scope(),
+                        input_tokens,
+                        output_tokens,
+                        cache_read_tokens,
+                        cache_write_tokens,
+                        cost_micros,
+                        model_id,
+                        provider_id,
+                        now_millis,
+                    },
+                    64 + extra,
+                )))
+            }
             AdapterEvent::PermissionRequest {
                 turn_id,
                 item_id,
@@ -292,6 +319,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             | AdapterEvent::FilePair { .. }
             | AdapterEvent::ActivityItem(_)
             | AdapterEvent::Usage { .. }
+            | AdapterEvent::TurnSpend { .. }
             | AdapterEvent::Session { .. }
             | AdapterEvent::PermissionResolved { .. }
             | AdapterEvent::Error(_)

@@ -299,6 +299,7 @@ pub enum AdapterOutput {
         input_tokens: u64,
         output_tokens: u64,
     },
+    Spend(sage_acp_protocol::usage::TurnSpendReport),
     PermissionRequested {
         external_id: String,
     },
@@ -307,6 +308,11 @@ pub enum AdapterOutput {
         accepted: bool,
     },
     Notice {
+        level: sage_acp_protocol::intent::session_event::SessionNoticeLevel,
+        source: &'static str,
+        text: String,
+    },
+    DiagnosticNotice {
         level: sage_acp_protocol::intent::session_event::SessionNoticeLevel,
         source: &'static str,
         text: String,

@@ -8,6 +8,7 @@ import {
   openHarnessSettings,
   useHarnessSignIn,
 } from "../chat/ComposerHarnessMenuExtras";
+import { CommandPanelPart } from "../chat/lazyParts";
 import { harnessRowStatus } from "../chat/harnessAvailability";
 import { harnessSignInStatus, type HarnessSignInState } from "./harnessSignIn";
 // Styles live in harness-picker.css loaded with ComposerHarnessPicker in agent-workbench.
@@ -19,60 +20,57 @@ const SIGN_IN_LABELS: Partial<Record<HarnessSignInState, string>> = {
   refused: "sign-in needed",
 };
 
-/**
- * The Agent rail's Harnesses panel: installed harnesses with availability
- * and sign-in, then not-installed ones with Install, then Refresh. It reads
- * the same catalog, status helpers and refresh as the composer's harness
- * menu. A row selects the harness for the new-chat draft when one is open;
- * otherwise, or when the harness cannot start, it opens Settings › Harnesses.
- */
+/** Agent rail Harnesses panel: availability, sign-in, durable usage rings, and settings link. */
 export function AgentHarnessPanel() {
   const harnesses = useHarnessSignIn();
-  const current = useWorkbenchStore((state) =>
-    state.agentCenter === "draft" && state.newChatDraft
-      ? state.newChatDraft.harnessId
-      : state.selectedHarnessId,
+  const current = useWorkbenchStore((s) =>
+    s.agentCenter === "draft" && s.newChatDraft
+      ? s.newChatDraft.harnessId
+      : s.selectedHarnessId,
   );
   const installed = harnesses
-    .filter((harness) => harness.installState !== "notInstalled")
+    .filter((h) => h.installState !== "notInstalled")
     .slice(0, MAX_LISTED);
-  const choose = (harnessId: string, runnable: boolean) => {
-    const state = useWorkbenchStore.getState();
-    if (runnable && state.agentCenter === "draft" && state.newChatDraft)
-      return void state.selectDraftHarness(harnessId);
-    openHarnessSettings();
-  };
   return (
     <div className="agent-harness-panel">
       <div role="group" aria-label="Installed">
-        {installed.map((harness) => {
-          const { status: rowStatus, disabledReason } =
-            harnessRowStatus(harness);
+        {installed.map((h) => {
+          const row = harnessRowStatus(h);
           const account =
-            harness.installState === "available"
-              ? SIGN_IN_LABELS[harnessSignInStatus(harness.id).state]
+            h.installState === "available"
+              ? SIGN_IN_LABELS[harnessSignInStatus(h.id).state]
               : undefined;
-          const status = account ? `${rowStatus} · ${account}` : rowStatus;
+          const status = account ? `${row.status} · ${account}` : row.status;
           return (
             <button
-              key={harness.id}
+              key={h.id}
               type="button"
               className="agent-harness-panel__row"
-              aria-current={harness.id === current || undefined}
-              aria-label={`${harness.name} — ${status}`}
-              onClick={() => choose(harness.id, !disabledReason)}
+              aria-current={h.id === current || undefined}
+              aria-label={`${h.name} — ${status}`}
+              onClick={() => {
+                const s = useWorkbenchStore.getState();
+                if (
+                  !row.disabledReason &&
+                  s.agentCenter === "draft" &&
+                  s.newChatDraft
+                )
+                  s.selectDraftHarness(h.id);
+                else openHarnessSettings();
+              }}
             >
-              <PickerLogo icon={harness.brand ?? "generic"} />
-              <span className="agent-harness-panel__name">{harness.name}</span>
+              <PickerLogo icon={h.brand ?? "generic"} />
+              <span className="agent-harness-panel__name">{h.name}</span>
               <span className="agent-harness-panel__status">{status}</span>
             </button>
           );
         })}
-        {installed.length === 0 ? (
+        {!installed.length && (
           <p className="project-empty-copy">No harness is installed yet.</p>
-        ) : null}
+        )}
       </div>
       <NotInstalledHarnesses harnesses={harnesses} />
+      <CommandPanelPart part="ProviderUsageRings" />
       <HarnessRefreshButton />
       <button
         type="button"

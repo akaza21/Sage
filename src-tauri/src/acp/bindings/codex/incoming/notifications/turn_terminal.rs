@@ -4,7 +4,7 @@ use sage_acp_protocol::lifecycle::{ItemLifecycle, TerminalUpdate, TurnState};
 
 use super::super::{
     CodexAdapter, IncomingEvent, IngressDisposition, IngressError,
-    error_info::failure_reason,
+    error_info::{failure_reason, fallback_failure_reason},
     support::{error_payload, identity, text},
 };
 use super::{hooks::cancelled_hooks, plan};
@@ -40,9 +40,11 @@ pub(super) fn turn_completed(
                 )?;
                 let payload = error_payload("codex", message, false)?;
                 let id = adapter.scoped_turn(external).map_err(identity)?;
+                let failure = failure_reason(id.clone(), error, message)
+                    .or_else(|| fallback_failure_reason(id, message));
                 Ok::<_, IngressError>((
                     (!adapter.has_unretried_error(external, message)).then_some(payload),
-                    failure_reason(id, error, message),
+                    failure,
                 ))
             })
             .transpose()?

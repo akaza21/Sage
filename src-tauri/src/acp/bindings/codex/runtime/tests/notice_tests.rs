@@ -119,7 +119,7 @@ fn thread_less_notices_before_binding_are_buffered_then_delivered_on_bind() {
                 SessionNoticeLevel::Info,
                 "codex deprecation",
                 &format!("Codex deprecation notice: Notice {index}."),
-                false,
+                true,
             )
         })
         .collect();
@@ -202,7 +202,7 @@ fn deprecation_notice_is_an_info_notice_with_its_guidance() {
             SessionNoticeLevel::Info,
             "codex deprecation",
             "Codex deprecation notice: `experimental_instructions_file` is deprecated.",
-            false
+            true
         )]
     );
     let events = notify(
@@ -216,7 +216,7 @@ fn deprecation_notice_is_an_info_notice_with_its_guidance() {
             SessionNoticeLevel::Info,
             "codex deprecation",
             "Codex deprecation notice: Old flag.\nUse the new flag.",
-            false
+            true
         )]
     );
 }

@@ -113,6 +113,7 @@ export const Turn = memo(
       primary,
       attachmentIds,
       terminal,
+      turn.sessionActivities?.some((a) => a.kind === "compaction"),
     );
     const newestItems = [...chronologicalItems].reverse();
     const finalAnswer = terminal

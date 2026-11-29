@@ -49,3 +49,29 @@
 .usage-limit-banner__dismiss:focus-visible {
   outline: var(--focus-ring);
 }
+
+.mcp-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0 0 var(--space-1);
+  padding: 2px var(--space-2);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-secondary);
+  background: var(--color-warning-muted);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.mcp-status-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-warning);
+}
+
+.mcp-status-pill[data-level="error"]::before {
+  background: var(--color-danger);
+}

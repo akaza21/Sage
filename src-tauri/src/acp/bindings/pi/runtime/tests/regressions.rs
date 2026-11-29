@@ -303,18 +303,20 @@ fn pi_compaction_outcomes_use_shared_completed_failed_and_cancelled_lifecycles()
                 _,
                 AdapterEvent::Session {
                     event:
-                        sage_acp_protocol::intent::session_event::SessionScopedEvent::Notice(notice),
+                        sage_acp_protocol::intent::session_event::SessionScopedEvent::Activity(activity),
                     ..
                 },
             ] = batch.events()
             else {
                 panic!(
-                    "compaction detail notice expected, got {:?}",
+                    "compaction detail activity expected, got {:?}",
                     batch.events()
                 );
             };
-            assert!(notice.text.as_str().contains("threshold"));
-            assert!(notice.text.as_str().contains("120000"));
+            assert_eq!(activity.kind.as_str(), "compaction");
+            let progress = activity.progress.as_ref().expect("progress").as_str();
+            assert!(progress.contains("threshold"), "{progress}");
+            assert!(progress.contains("120000"), "{progress}");
             saw_detail_notice = true;
         } else {
             assert_eq!(batch.events().len(), 1, "{:?}", batch.events());
@@ -931,17 +933,18 @@ fn pi_compaction_end_surfaces_reason_and_estimated_tokens_after() {
             ..
         },
         AdapterEvent::Session {
-            event: sage_acp_protocol::intent::session_event::SessionScopedEvent::Notice(notice),
+            event: sage_acp_protocol::intent::session_event::SessionScopedEvent::Activity(activity),
             ..
         },
     ] = ended.events()
     else {
         panic!(
-            "expected compaction item + notice, got {:?}",
+            "expected compaction item + activity, got {:?}",
             ended.events()
         );
     };
-    assert!(notice.text.as_str().contains("overflow"));
-    assert!(notice.text.as_str().contains("120000"));
-    assert!(notice.text.as_str().contains("38000"));
+    let progress = activity.progress.as_ref().expect("progress").as_str();
+    assert!(progress.contains("overflow"), "{progress}");
+    assert!(progress.contains("120000"), "{progress}");
+    assert!(progress.contains("38000"), "{progress}");
 }

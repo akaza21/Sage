@@ -190,6 +190,16 @@ pub(crate) enum AdapterEvent {
         turn_id: AdapterIdentity,
         payload: NormalizedPayload,
     },
+    TurnSpend {
+        turn_id: AdapterIdentity,
+        input_tokens: u64,
+        output_tokens: u64,
+        cache_read_tokens: u64,
+        cache_write_tokens: u64,
+        cost_micros: Option<u64>,
+        model_id: Option<String>,
+        provider_id: Option<String>,
+    },
     /// A fact about the session rather than one Turn: a notice, the harness
     /// title, the effective model, or long-lived activity. `id` is the exact
     /// session identity; it is admitted with or without an open Turn.
@@ -408,39 +418,6 @@ pub(crate) struct AdapterBatch {
     events: Vec<AdapterEvent>,
     egress: Vec<AdapterEgress>,
     actual_bytes: usize,
-}
-
-impl AdapterBatch {
-    pub(crate) fn new(
-        events: Vec<AdapterEvent>,
-        egress: Vec<AdapterEgress>,
-    ) -> Result<Self, AdapterRuntimeError> {
-        let mut builder = AdapterBatchBuilder::new();
-        for event in events {
-            builder.push_event(event)?;
-        }
-        for value in egress {
-            builder.push_egress(value)?;
-        }
-        Ok(builder.finish())
-    }
-
-    pub(crate) fn events(&self) -> &[AdapterEvent] {
-        &self.events
-    }
-
-    #[cfg(test)]
-    pub(crate) fn egress(&self) -> &[AdapterEgress] {
-        &self.egress
-    }
-
-    pub(crate) fn actual_bytes(&self) -> usize {
-        self.actual_bytes
-    }
-
-    pub(crate) fn into_parts(self) -> (Vec<AdapterEvent>, Vec<AdapterEgress>) {
-        (self.events, self.egress)
-    }
 }
 
 pub(crate) struct AdapterBatchBuilder {

@@ -112,6 +112,17 @@ pub(crate) enum DurableAdapterEvent {
         context_window: Option<u32>,
         now_millis: i64,
     },
+    TurnSpend {
+        scope: TurnScope,
+        input_tokens: u64,
+        output_tokens: u64,
+        cache_read_tokens: u64,
+        cache_write_tokens: u64,
+        cost_micros: Option<u64>,
+        model_id: Option<String>,
+        provider_id: Option<String>,
+        now_millis: i64,
+    },
     TerminalReason {
         scope: TurnScope,
         reason: TurnTerminalReason,

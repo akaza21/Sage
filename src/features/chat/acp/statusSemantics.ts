@@ -76,17 +76,39 @@ export function getTurnStatusLabel(turn: TurnProjection): string {
     : turnStateLabels[turn.state];
 }
 
+export function readableErrorText(raw?: string | null): string | undefined {
+  const s = raw?.trim();
+  if (!s) return;
+  const idx = s.indexOf("{");
+  if (idx >= 0) {
+    try {
+      for (
+        let i = 0, c: unknown = JSON.parse(s.slice(idx));
+        i < 3 && c && typeof c === "object";
+        i++, c = (c as { error?: unknown }).error
+      ) {
+        const m = (c as { message?: unknown }).message;
+        if (typeof m === "string" && m.trim()) return m.trim();
+      }
+    } catch {
+      const m = /"message"\s*:\s*"([^"]{1,240})"/.exec(s)?.[1];
+      if (m) return m;
+    }
+  }
+  return s;
+}
+
 /** A stopped turn may carry its denial on a tool rather than its terminal event. */
 export function turnReasonMessage(turn: TurnProjection): string | undefined {
-  const detail = turn.terminalReason?.message?.trim();
+  const detail = readableErrorText(turn.terminalReason?.message);
   if (detail) return detail;
   if (turn.state === "failed")
-    return turnReasonErrorItem(turn)?.payload.message?.trim();
+    return readableErrorText(turnReasonErrorItem(turn)?.payload.message);
   if (turn.state !== "interrupted" && turn.state !== "cancelled") return;
   for (let index = turn.items.length; index--;) {
     const item = turn.items[index];
     if (item.kind === "error" && item.payload.kind === undefined) {
-      const message = item.payload.message?.trim();
+      const message = readableErrorText(item.payload.message);
       if (message) return message;
     }
     if (

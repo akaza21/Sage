@@ -60,6 +60,17 @@ impl NativeRuntime {
         }
     }
 
+    pub(crate) fn observe_usage(&self, observer: sage_acp_protocol::usage::UsageObserver) {
+        if let Some((owner, channel)) = &self.4
+            && let Some(cell) = channel.cell(owner)
+        {
+            if let sage_acp_protocol::usage::UsageState::Usage { ref snapshot } = cell.state() {
+                observer(snapshot);
+            }
+            cell.set_observer(Some(observer));
+        }
+    }
+
     pub(crate) fn attach_config(
         &mut self,
         owner: RuntimeOwner,

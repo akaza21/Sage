@@ -24,8 +24,7 @@ export function HarnessLoginAction({
   menuItem?: boolean;
   check?: boolean;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
+  const [wait, setWait] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const checkRequirement = useWorkbenchStore(() =>
     check ? signInProvider(harness.id)?.refreshRequirement : null,
@@ -42,9 +41,9 @@ export function HarnessLoginAction({
     ) && !canCancel;
   const actionLabel = canCancel
     ? "Cancel sign-in"
-    : busy && !check
+    : wait === 1 && !check
       ? "Signing in…"
-      : busy || checking
+      : wait === 1 || checking
         ? "Checking…"
         : check
           ? "Check sign-in"
@@ -63,48 +62,36 @@ export function HarnessLoginAction({
               : `Sign in to ${harness.name}`
         }
         aria-disabled={checking || undefined}
-        disabled={!!checkRequirement || (canCancel ? cancelling : busy)}
+        disabled={!!checkRequirement || wait === (canCancel ? 2 : 1)}
         onClick={() => {
           if (checking) return;
-          const run = (
-            work: Promise<unknown>,
-            setWait: (next: boolean) => void,
-            failure: string,
-          ) => {
-            setError(null);
-            setWait(true);
-            void work
-              .catch(() => setError(failure))
-              .finally(() => setWait(false));
-          };
-          if (canCancel) {
-            run(
-              useWorkbenchStore.getState().cancelHarnessSignIn(),
-              setCancelling,
-              "Could not cancel sign-in. Try again.",
-            );
-            return;
-          }
-          const action = check
-            ? refreshHarnessSignIn(harness.id).then((state) => {
-                if (state !== "signedIn" && state !== "signedOut")
-                  throw new Error(state);
-                if (state === "signedOut")
-                  setError(`${harness.name} is still signed out.`);
-              })
-            : startHarnessSignIn(harness.id);
-          run(
-            action,
-            setBusy,
-            `Could not ${check ? "check" : "start"} sign-in. ${harness.signIn?.command ? `Run ${harness.signIn.command} in a terminal.` : "Try again."}`,
-          );
+          setError(null);
+          setWait(canCancel ? 2 : 1);
+          const work = canCancel
+            ? useWorkbenchStore.getState().cancelHarnessSignIn()
+            : check
+              ? refreshHarnessSignIn(harness.id).then((s) => {
+                  if (s !== "signedIn" && s !== "signedOut") throw new Error(s);
+                  if (s === "signedOut")
+                    setError(`${harness.name} is still signed out.`);
+                })
+              : startHarnessSignIn(harness.id);
+          void work
+            .catch(() =>
+              setError(
+                canCancel
+                  ? "Could not cancel sign-in. Try again."
+                  : `Could not ${check ? "check" : "start"} sign-in. ${harness.signIn?.command ? `Run ${harness.signIn.command} in a terminal.` : "Try again."}`,
+              ),
+            )
+            .finally(() => setWait(0));
         }}
       >
-        {menuItem ? <span>{harness.name}</span> : null}
+        {menuItem && <span>{harness.name}</span>}
         <span>{actionLabel}</span>
       </button>
-      {checkRequirement ? <span>{checkRequirement}</span> : null}
-      {error ? <span role="alert">{error}</span> : null}
+      {checkRequirement && <span>{checkRequirement}</span>}
+      {error && <span role="alert">{error}</span>}
     </>
   );
 }

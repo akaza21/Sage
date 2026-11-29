@@ -42,3 +42,45 @@ export interface UsageSnapshot {
 export type AcpUsageState =
   | { kind: "unsupported" | "offline" | "unavailable" }
   | { kind: "usage"; snapshot: UsageSnapshot };
+
+export interface QuotaWindowSummary {
+  windowMinutes: number;
+  usedPercent: number;
+  resetsAtMs: number | null;
+  updatedAtMs: number;
+}
+
+export interface HarnessQuotaSummary {
+  harnessId: string;
+  plan: string | null;
+  limitReached: boolean;
+  updatedAtMs: number;
+  windows: QuotaWindowSummary[];
+}
+
+export interface SpendWindowTotals {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  turnCount: number;
+}
+
+export interface ProviderSpendSummary {
+  providerId: string;
+  label: string;
+  harnesses: string[];
+  day: SpendWindowTotals;
+  week: SpendWindowTotals;
+  dailyUsdCap: number | null;
+  weeklyUsdCap: number | null;
+  lastRecordedAtMs: number;
+}
+
+export interface ProviderUsageSummary {
+  quotas: HarnessQuotaSummary[];
+  providers: ProviderSpendSummary[];
+  updatedAtMs: number;
+}

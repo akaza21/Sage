@@ -105,10 +105,10 @@ export class AcpDesktopError extends Error {
   }
 }
 
-export async function invokeAcp<T, Request extends object>(
-  command: string,
-  request: Request,
-): Promise<T> {
+export async function invokeAcp<
+  T,
+  Request extends object = Record<string, never>,
+>(command: string, request?: Request): Promise<T> {
   if (!isTauriRuntime()) {
     throw new AcpDesktopError({
       kind: "unavailable",
@@ -118,7 +118,7 @@ export async function invokeAcp<T, Request extends object>(
   }
 
   try {
-    return await invokeNative<T>(command, { request });
+    return await invokeNative<T>(command, request && { request });
   } catch (error: unknown) {
     if (error instanceof AcpDesktopError) {
       throw error;
