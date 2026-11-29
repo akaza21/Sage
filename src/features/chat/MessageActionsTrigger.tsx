@@ -24,7 +24,7 @@ export function ConversationView({ view, ...props }: ConversationViewProps) {
     <ConversationPart
       part={view}
       {...props}
-      onLoadFailed={"onClose" in props ? props.onClose : undefined}
+      onLoadFailed={(props as { onClose?: () => void }).onClose}
     />
   );
 }
@@ -75,6 +75,7 @@ export function MessageActionsTrigger(
   const menuId = useId();
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const close = () => setTrigger(null);
+  const ref = { current: trigger };
   return (
     <>
       <AnswerActionButton
@@ -83,26 +84,21 @@ export function MessageActionsTrigger(
         aria-expanded={!!trigger}
         aria-controls={trigger ? menuId : undefined}
         data-fork-trigger={props.forkable || undefined}
-        onClick={(event) => setTrigger(trigger ? null : event.currentTarget)}
+        onClick={(e) => setTrigger(trigger ? null : e.currentTarget)}
       >
         <Ellipsis size={14} aria-hidden="true" />
       </AnswerActionButton>
-      {trigger ? (
+      {trigger && (
         <ConversationPart
           part="AnswerMoreActions"
           {...props}
-          trigger={{ current: trigger }}
+          trigger={ref}
           menuId={menuId}
           onDismiss={close}
           onLoadFailed={close}
-          fallback={
-            <ComposerMenuLoading
-              triggerRef={{ current: trigger }}
-              onDismiss={close}
-            />
-          }
+          fallback={<ComposerMenuLoading triggerRef={ref} onDismiss={close} />}
         />
-      ) : null}
+      )}
     </>
   );
 }

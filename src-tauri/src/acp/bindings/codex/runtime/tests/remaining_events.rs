@@ -120,6 +120,7 @@ fn auth_recovery_start_and_completion_are_session_notices() {
                 "message":"Refreshing the access token.\u{202e}"}),
         ));
         assert_eq!(notice.level, SessionNoticeLevel::Info);
+        assert!(notice.diagnostic);
         assert_eq!(notice.text.as_str(), text);
         assert_eq!(notice.source.unwrap().as_str(), "codex sign-in");
     }

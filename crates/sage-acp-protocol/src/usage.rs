@@ -91,14 +91,103 @@ pub enum UsageState {
     },
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnSpendReport {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub cost_micros: Option<u64>,
+    pub model_id: Option<String>,
+    pub provider_id: Option<String>,
+}
+
+impl TurnSpendReport {
+    pub fn with_cost_usd(mut self, cost: Option<f64>) -> Self {
+        self.cost_micros = cost
+            .filter(|usd| usd.is_finite() && *usd >= 0.0)
+            .map(|usd| (usd * 1_000_000.0).round() as u64);
+        self
+    }
+
+    pub fn sanitized(mut self) -> Self {
+        self.model_id = self.model_id.as_deref().and_then(bounded_label);
+        self.provider_id = self.provider_id.as_deref().and_then(bounded_label);
+        self
+    }
+}
+
+pub type UsageObserver = Arc<dyn Fn(&UsageSnapshot) + Send + Sync>;
+
 /// What a binding last learned about its account's usage. The binding owns
 /// it for the life of its runtime and the runtime lane only borrows it.
 #[derive(Default)]
-pub struct UsageCell(Mutex<UsageState>);
+pub struct UsageCell {
+    state: Mutex<UsageState>,
+    observer: Mutex<Option<UsageObserver>>,
+}
 
 impl UsageCell {
+    pub fn set_observer(&self, observer: Option<UsageObserver>) {
+        *self.observer.lock().unwrap_or_else(PoisonError::into_inner) = observer;
+    }
+
     pub fn replace(&self, snapshot: UsageSnapshot) {
+        let observed = self
+            .observer_handle()
+            .map(|observer| (observer, snapshot.clone()));
         *self.lock() = UsageState::Usage { snapshot };
+        if let Some((observer, snapshot)) = observed {
+            observer(&snapshot);
+        }
+    }
+
+    /// Merges a single rate-limit window into any existing snapshot while preserving
+    /// sibling windows and plan metadata, then notifies any attached observer.
+    pub fn upsert_window(&self, limit_reached: bool, window: UsageWindow) {
+        let updated_snapshot = {
+            let mut guard = self.lock();
+            match &mut *guard {
+                UsageState::Usage { snapshot } => {
+                    snapshot.limit_reached = limit_reached;
+                    let existing = snapshot.windows.iter_mut().find(|item| {
+                        (window.window_minutes.is_some()
+                            && item.window_minutes == window.window_minutes)
+                            || (window.window_minutes.is_none()
+                                && item.window_minutes.is_none()
+                                && item.label == window.label)
+                    });
+                    if let Some(target) = existing {
+                        target.used_percent = window.used_percent;
+                        if window.resets_at.is_some() {
+                            target.resets_at = window.resets_at;
+                        }
+                        if target.label.is_none() {
+                            target.label = window.label;
+                        }
+                    } else if snapshot.windows.len() < MAX_USAGE_WINDOWS {
+                        snapshot.windows.push(window);
+                    }
+                    snapshot.clone()
+                }
+                state => {
+                    let snapshot = UsageSnapshot {
+                        plan: None,
+                        limit_reached,
+                        windows: vec![window],
+                        session: None,
+                    };
+                    *state = UsageState::Usage {
+                        snapshot: snapshot.clone(),
+                    };
+                    snapshot
+                }
+            }
+        };
+        if let Some(observer) = self.observer_handle() {
+            observer(&updated_snapshot);
+        }
     }
 
     /// The harness refused to report usage for this account.
@@ -120,7 +209,14 @@ impl UsageCell {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, UsageState> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn observer_handle(&self) -> Option<UsageObserver> {
+        self.observer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 
@@ -225,5 +321,50 @@ mod tests {
         assert!(channel.cell(&owner(1)).is_some());
         channel.clear(&owner(1));
         assert!(channel.cell(&owner(1)).is_none());
+    }
+
+    #[test]
+    fn observer_receives_replace_and_merged_windows() {
+        let seen = Arc::new(Mutex::new(Vec::<UsageSnapshot>::new()));
+        let seen_clone = Arc::clone(&seen);
+        let cell = UsageCell::default();
+        cell.set_observer(Some(Arc::new(move |snapshot| {
+            seen_clone.lock().unwrap().push(snapshot.clone());
+        })));
+
+        let mut initial = UsageSnapshot::default();
+        initial.set_plan("max");
+        initial.push(Some("7d"), 51, Some(10_080), Some(1_800_000_000));
+        cell.replace(initial);
+
+        cell.upsert_window(
+            true,
+            UsageWindow {
+                label: Some("5h".into()),
+                used_percent: 100,
+                window_minutes: Some(300),
+                resets_at: Some(1_799_000_000),
+            },
+        );
+        cell.upsert_window(
+            false,
+            UsageWindow {
+                label: None,
+                used_percent: 25,
+                window_minutes: Some(300),
+                resets_at: None,
+            },
+        );
+
+        let captured = seen.lock().unwrap();
+        assert_eq!(captured.len(), 3);
+        let last = captured.last().unwrap();
+        assert_eq!(last.plan.as_deref(), Some("Max"));
+        assert!(!last.limit_reached);
+        assert_eq!(last.windows.len(), 2);
+        assert_eq!(last.windows[0].used_percent, 51);
+        assert_eq!(last.windows[1].label.as_deref(), Some("5h"));
+        assert_eq!(last.windows[1].used_percent, 25);
+        assert_eq!(last.windows[1].resets_at, Some(1_799_000_000));
     }
 }

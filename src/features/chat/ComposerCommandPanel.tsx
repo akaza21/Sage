@@ -6,6 +6,7 @@ import { useChatAccessStore } from "../../app/sessionAccessActions";
 import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage } from "../../domain/acp";
+import type { SessionNotice } from "../../domain/acpProjection";
 import type { AcpCommandPanel } from "../../domain/acpCommand";
 import type { AcpUsageRequest } from "../../domain/acpUsage";
 import { MenuPopover } from "../../ui/MenuPopover";
@@ -17,6 +18,8 @@ import { confirmedComposerModel } from "./inheritedComposerModel";
 import type * as McpChunk from "./ComposerMcpServers";
 import type * as LimitsChunk from "./ComposerUsageLimits";
 import { lazyParts } from "./lazyParts";
+
+export { ProviderUsageRings } from "./ProviderUsageRings";
 
 const Mcp = lazyParts<typeof McpChunk>(() => import("./ComposerMcpServers"));
 const Usage = lazyParts<typeof LimitsChunk>(
@@ -43,11 +46,13 @@ export function ComposerCommandPanel({
   kind,
   boundChatId,
   fieldRef,
+  notices,
   onClose,
 }: {
   kind: AcpCommandPanel;
   boundChatId?: string;
-  fieldRef: RefObject<HTMLTextAreaElement | null>;
+  fieldRef: RefObject<HTMLElement | null>;
+  notices?: readonly SessionNotice[];
   onClose: () => void;
 }) {
   const id = useId();
@@ -61,17 +66,34 @@ export function ComposerCommandPanel({
     <MenuPopover
       id={id}
       role="dialog"
-      ariaLabel={kind === "mcp" ? "MCP servers" : "Session status"}
+      ariaLabel={
+        notices
+          ? "MCP server status"
+          : kind === "mcp"
+            ? "MCP servers"
+            : "Session status"
+      }
       className="composer__popover composer-command-panel"
       placement="above-start"
       open
       triggerRef={fieldRef}
       onDismiss={onClose}
     >
-      {kind === "mcp" ? (
+      {notices?.length ? (
+        <ul className="mcp-status-popover__notes">
+          {notices.map((n, index) => (
+            <li key={n.identity ?? index}>{n.text}</li>
+          ))}
+        </ul>
+      ) : null}
+      {kind !== "mcp" ? (
+        <SessionStatus page={page} request={request} />
+      ) : request || !notices ? (
         <Mcp part="ComposerMcpServers" request={request} />
       ) : (
-        <SessionStatus page={page} request={request} />
+        <p role="status">
+          Start a session to sign in or reconnect MCP servers.
+        </p>
       )}
     </MenuPopover>
   );
@@ -143,5 +165,27 @@ function SessionStatus({
         </div>
       ) : null}
     </>
+  );
+}
+
+export function McpStatusPopover({
+  boundChatId,
+  notices,
+  triggerRef,
+  onClose,
+}: {
+  boundChatId?: string;
+  notices: readonly SessionNotice[];
+  triggerRef: RefObject<HTMLElement | null>;
+  onClose: () => void;
+}) {
+  return (
+    <ComposerCommandPanel
+      kind="mcp"
+      boundChatId={boundChatId}
+      fieldRef={triggerRef}
+      notices={notices}
+      onClose={onClose}
+    />
   );
 }

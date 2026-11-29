@@ -7,7 +7,7 @@ use sage_acp_protocol::{
         ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory, ToolExecution,
         UnavailableResourceReason,
     },
-    lifecycle::{ItemLifecycle, ToolState, TurnState, TurnTerminalReason},
+    lifecycle::{ItemLifecycle, ToolState, TurnState},
 };
 use sage_core::limits::{COMMAND_RESOURCE_LIMIT, LIMITS};
 use sha2::{Digest, Sha256};
@@ -213,15 +213,48 @@ impl SdkTranslator {
                     state: TurnState::Cancelled,
                 });
             }
-            TurnOutcome::MaxTokens { detail }
-            | TurnOutcome::MaxTurns { detail }
-            | TurnOutcome::Refusal { detail } => {
-                let msg = clean_terminal_message(&detail);
+            TurnOutcome::MaxTokens { detail } => {
+                let formatted = crate::acp::runtime::error_format::format_provider_error(&detail);
+                let msg = clean_terminal_message(&formatted.headline);
                 out.push(AdapterEvent::TerminalReason {
                     id: identity.turn_id()?,
-                    reason: TurnTerminalReason::Other,
+                    reason: formatted.reason,
                     message: msg,
-                    remediation: None,
+                    remediation: formatted.remediation.or(Some(
+                        "Output reached the model's token limit. Ask the agent to continue.",
+                    )),
+                });
+                out.push(AdapterEvent::Turn {
+                    id: identity.turn_id()?,
+                    state: TurnState::Failed,
+                });
+            }
+            TurnOutcome::MaxTurns { detail } => {
+                let formatted = crate::acp::runtime::error_format::format_provider_error(&detail);
+                let msg = clean_terminal_message(&formatted.headline);
+                out.push(AdapterEvent::TerminalReason {
+                    id: identity.turn_id()?,
+                    reason: formatted.reason,
+                    message: msg,
+                    remediation: formatted.remediation.or(Some(
+                        "Reached turn limit before finishing. Send another message to continue.",
+                    )),
+                });
+                out.push(AdapterEvent::Turn {
+                    id: identity.turn_id()?,
+                    state: TurnState::Failed,
+                });
+            }
+            TurnOutcome::Refusal { detail } => {
+                let formatted = crate::acp::runtime::error_format::format_provider_error(&detail);
+                let msg = clean_terminal_message(&formatted.headline);
+                out.push(AdapterEvent::TerminalReason {
+                    id: identity.turn_id()?,
+                    reason: formatted.reason,
+                    message: msg,
+                    remediation: formatted.remediation.or(Some(
+                        "The model declined this request. Rephrase your prompt or switch models.",
+                    )),
                 });
                 out.push(AdapterEvent::Turn {
                     id: identity.turn_id()?,
@@ -229,7 +262,8 @@ impl SdkTranslator {
                 });
             }
             TurnOutcome::Failed { detail } => {
-                let msg = clean_terminal_message(&detail);
+                let formatted = crate::acp::runtime::error_format::format_provider_error(&detail);
+                let msg = clean_terminal_message(&formatted.headline);
                 if let Some(ref text) = msg {
                     let err_key = ExternalId::new(
                         "externalItemId",
@@ -252,9 +286,9 @@ impl SdkTranslator {
                 }
                 out.push(AdapterEvent::TerminalReason {
                     id: identity.turn_id()?,
-                    reason: TurnTerminalReason::Other,
+                    reason: formatted.reason,
                     message: msg,
-                    remediation: None,
+                    remediation: formatted.remediation,
                 });
                 out.push(AdapterEvent::Turn {
                     id: identity.turn_id()?,
@@ -267,6 +301,26 @@ impl SdkTranslator {
         self.turn_running_emitted = false;
         self.clear_turn_items();
         Ok(None)
+    }
+
+    pub(in crate::acp::bindings::claude::sdk) fn translate_turn_spend(
+        &self,
+        spend: sage_acp_protocol::usage::TurnSpendReport,
+        identity: &TurnIds<'_>,
+        out: &mut Vec<AdapterEvent>,
+    ) -> Result<(), AdapterRuntimeError> {
+        let turn_id = identity.turn_id()?;
+        out.push(AdapterEvent::TurnSpend {
+            turn_id,
+            input_tokens: spend.input_tokens,
+            output_tokens: spend.output_tokens,
+            cache_read_tokens: spend.cache_read_tokens,
+            cache_write_tokens: spend.cache_write_tokens,
+            cost_micros: spend.cost_micros,
+            model_id: spend.model_id,
+            provider_id: spend.provider_id,
+        });
+        Ok(())
     }
 }
 

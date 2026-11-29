@@ -18,9 +18,13 @@ export function HarnessTurnFailureDetails({
   return (
     <>
       <details>
-        <summary>Raw</summary>
+        <summary>Details (redacted)</summary>
         <pre>
-          {JSON.stringify({ reason: turn.terminalReason, error }, null, 2)}
+          {JSON.stringify(
+            { reason: turn.terminalReason, error },
+            null,
+            2,
+          ).replace(/(sk-|Bearer )\S{8,}/g, "[redacted]")}
         </pre>
       </details>
       {turn.terminalReason?.kind === "authRequired" && page ? (
@@ -40,17 +44,14 @@ function HarnessTurnSignInRecovery({
   page: AcpChatPage;
   turn: TurnProjection;
 }) {
-  const bindingId = page.sessions.find(
-    (session) => session.id === turn.sessionId,
-  )?.bindingId;
   const [done, setDone] = useState(() => answered.includes(turn.id));
-  const harness = useWorkbenchStore((state) =>
-    done || state.chatUiById[page.chatId]?.errorKind === "signInRequired"
-      ? undefined
-      : state.harnesses.find((entry) => entry.bindingId === bindingId),
-  );
-  if (!harness) return null;
-  return (
+  const harness = useWorkbenchStore((s) => {
+    if (done || s.chatUiById[page.chatId]?.errorKind === "signInRequired")
+      return undefined;
+    const id = page.sessions.find((x) => x.id === turn.sessionId)?.bindingId;
+    return s.harnesses.find((e) => e.bindingId === id);
+  });
+  return harness ? (
     <HarnessSignInRecovery
       refusal={
         <p>
@@ -60,11 +61,11 @@ function HarnessTurnSignInRecovery({
       recovery={{
         harnessId: harness.id,
         scope: `${page.projectId}\0${page.chatId}\0${turn.id}`,
-        onSignedIn: () => {
-          if (answered.push(turn.id) > 64) answered.shift();
-          setDone(true);
-        },
+        onSignedIn: () => (
+          answered.push(turn.id) > 64 && answered.shift(),
+          setDone(true)
+        ),
       }}
     />
-  );
+  ) : null;
 }

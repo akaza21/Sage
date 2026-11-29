@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { AcpChatPage, TurnProjection } from "../../../domain/acp";
+import { useAgentSettingsState } from "../../settings/agentSettingsState";
 import { HarnessSignInPart } from "../lazyParts";
 import {
   turnReasonErrorItem,
@@ -42,6 +43,26 @@ export function TurnFailure({
     turnReasonMessage(turn) ||
     turnTerminalReasonLabels[reason?.kind ?? "other"];
   const error = turnReasonErrorItem(turn);
+  const remediation = reason?.remediation?.trim();
+  const openHarnesses = () =>
+    useAgentSettingsState.getState().open("Harnesses");
+  const action = onRetry
+    ? { label: "Retry", onClick: onRetry }
+    : page
+      ? reason?.kind === "authRequired"
+        ? { label: "Sign in", onClick: openHarnesses }
+        : remediation && /switch models?/i.test(remediation)
+          ? {
+              label: "Switch model",
+              onClick: () =>
+                (
+                  (document.querySelector('[aria-label="Model"]') as {
+                    click(): void;
+                  } | null) ?? { click: openHarnesses }
+                ).click(),
+            }
+          : undefined
+      : undefined;
   return (
     <div
       className="acp-turn-failure"
@@ -55,9 +76,9 @@ export function TurnFailure({
         message={
           <>
             <span data-turn-reason-message="">{message}</span>
-            {reason?.remediation ? (
-              <span data-turn-reason-remediation=""> {reason.remediation}</span>
-            ) : null}
+            {remediation && (
+              <span data-turn-reason-remediation=""> {remediation}</span>
+            )}
           </>
         }
         announce={false}
@@ -72,7 +93,7 @@ export function TurnFailure({
             />
           ) : undefined
         }
-        action={onRetry ? { label: "Retry", onClick: onRetry } : undefined}
+        action={action}
         // The latest failure holds the turn's only Retry, so it stays.
         onDismiss={
           latest

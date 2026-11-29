@@ -25,43 +25,37 @@ export function HarnessSignInRecovery({
   const harnesses = useHarnessSignIn(true);
   const { harnessId: recoveryId, scope, onSignedIn, receivedAt } = recovery;
   const completed = useRef<string | null>(null);
-  const { state: recoveryState, evidenceAt: accountReadStartedAt } =
-    harnessSignInStatus(recoveryId);
+  const { state: recoveryState, evidenceAt } = harnessSignInStatus(recoveryId);
   const awaitingFreshRead =
-    receivedAt != null &&
-    (accountReadStartedAt == null || accountReadStartedAt <= receivedAt);
+    receivedAt != null && (evidenceAt == null || evidenceAt <= receivedAt);
   useEffect(() => {
-    if (
-      awaitingFreshRead ||
-      harnessSignInStatus(recoveryId).state !== "signedIn"
-    ) {
+    if (awaitingFreshRead || recoveryState !== "signedIn") {
       completed.current = null;
     } else if (completed.current !== scope) {
       completed.current = scope;
       onSignedIn();
     }
-  }, [onSignedIn, recoveryId, recoveryState, scope, awaitingFreshRead]);
+  }, [onSignedIn, recoveryState, scope, awaitingFreshRead]);
   if (recoveryState === "unsupported") return refusal;
   const harness =
     recoveryState !== "signedIn" || awaitingFreshRead
       ? harnesses.find((entry) => entry.id === recoveryId)
       : undefined;
-  if (!harness) return null;
-  return (
+  return harness ? (
     <div className="acp-turn__sign-in" role="status">
       <span>
         {recoveryState !== "signedOut"
           ? `Recheck ${harness.name} sign-in`
           : `${harness.name} isn't signed in`}
       </span>
-      <HarnessLoginAction key={harness.id} harness={harness} />
+      <HarnessLoginAction harness={harness} />
       <HarnessLoginAction
         key={`${harness.id}:${scope}`}
         harness={harness}
         check
       />
     </div>
-  );
+  ) : null;
 }
 
 /** With `onShowHarnesses` this is the Agent rail's harness button: a green
@@ -91,25 +85,22 @@ export function HarnessAccountMenu({
           missing ? "Account: sign-in needed" : "Harnesses: signed in"
         }
         onClick={() => (missing ? setOpen((v) => !v) : onShowHarnesses?.())}
-        {...(missing && {
-          "aria-haspopup": "menu",
-          "aria-expanded": open,
-          "aria-controls": open ? menuId : undefined,
-          onKeyDown: (event) => {
-            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-              event.preventDefault();
-              setOpen(true);
-            }
-          },
-        })}
+        aria-haspopup={missing ? "menu" : undefined}
+        aria-expanded={missing ? open : undefined}
+        aria-controls={missing && open ? menuId : undefined}
+        onKeyDown={
+          missing
+            ? (e) =>
+                (e.key === "ArrowDown" || e.key === "ArrowUp") &&
+                (e.preventDefault(), setOpen(true))
+            : undefined
+        }
       >
-        {missing ? <span aria-hidden="true">{avatar}</span> : avatar}
+        <span aria-hidden={missing || undefined}>{avatar}</span>
         <span
           className={`harness-account__attention${missing ? "" : " harness-account__attention--ok"}`}
-          {...(missing && {
-            role: "img",
-            "aria-label": "Harness sign-in needs attention",
-          })}
+          role={missing ? "img" : undefined}
+          aria-label={missing ? "Harness sign-in needs attention" : undefined}
         />
       </button>
       {missing && open ? (

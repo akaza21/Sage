@@ -3,6 +3,7 @@ mod adapter_pump;
 mod adapter_store_journal;
 mod bounded_thread;
 mod coordinator;
+pub(crate) mod error_format;
 pub(crate) mod host_browse;
 mod journal;
 mod journal_support;

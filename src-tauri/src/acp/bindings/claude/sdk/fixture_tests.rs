@@ -25,6 +25,7 @@ struct Replay {
     events: Vec<BridgeEvent>,
     steers: Vec<(String, bool)>,
     notices: Vec<String>,
+    activities: Vec<(String, String, String)>,
     forked: Option<String>,
 }
 
@@ -83,6 +84,7 @@ fn replay_in(case: &str, prompts: &[Prompt], launched: &Launched) -> Replay {
     let mut events = Vec::new();
     let mut steers = Vec::new();
     let mut notices = Vec::new();
+    let mut activities = Vec::new();
     let mut forked = None;
     let mut prompts = prompts.iter().zip(3..);
     let client = |kind: Option<&str>, frames: Vec<Value>| {
@@ -91,10 +93,23 @@ fn replay_in(case: &str, prompts: &[Prompt], launched: &Launched) -> Replay {
             let inbound = bridge.inbound(&frame).expect("SDK frame maps");
             sent.extend(inbound.replies);
             steers.extend(inbound.steers);
-            notices.extend(inbound.session.into_iter().filter_map(|event| match event {
-                SessionScopedEvent::Notice(notice) => Some(notice.text.as_str().to_owned()),
-                _ => None,
-            }));
+            for event in inbound.session {
+                match event {
+                    SessionScopedEvent::Notice(notice) => {
+                        notices.push(notice.text.as_str().to_owned());
+                    }
+                    SessionScopedEvent::Activity(activity) => {
+                        activities.push((
+                            activity.kind.as_str().to_owned(),
+                            activity.label.as_str().to_owned(),
+                            activity
+                                .progress
+                                .map_or_else(String::new, |p| p.as_str().to_owned()),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
             if let Some(NativeRpcReply::Forked(id)) = inbound.native {
                 forked = Some(id.as_str().to_owned());
             }
@@ -160,6 +175,7 @@ fn replay_in(case: &str, prompts: &[Prompt], launched: &Launched) -> Replay {
         events,
         steers,
         notices,
+        activities,
         forked,
     }
 }
@@ -362,12 +378,28 @@ fn stop_withdraws_a_waiting_message_and_cancels_the_turn() {
 #[test]
 fn compact_after_an_answer_ends_its_own_turn_and_keeps_the_summary_private() {
     let Replay {
-        events, notices, ..
+        events,
+        notices,
+        activities,
+        ..
     } = replay_with("claude-sdk-compact", &[text("Inspect"), text("/compact")]);
     assert_eq!(prompt_outcome(&events, 3), &TurnOutcome::Completed);
     assert_eq!(prompt_outcome(&events, 4), &TurnOutcome::Completed);
-    assert_eq!(notices, ["Claude Code compacted the conversation."]);
-    let shown = said(&events) + &notices.concat();
+    assert!(
+        notices.is_empty(),
+        "compaction must not spam notice banners: {notices:?}"
+    );
+    assert!(
+        activities
+            .iter()
+            .any(|(kind, label, _)| kind == "compaction" && label == "Context compacted"),
+        "expected compaction timeline activity, got {activities:?}"
+    );
+    let activity_text: String = activities
+        .iter()
+        .flat_map(|(_, l, p)| [l.as_str(), p.as_str()])
+        .collect();
+    let shown = said(&events) + &notices.concat() + &activity_text;
     assert!(!shown.contains("the synthetic example was reviewed"));
 }
 

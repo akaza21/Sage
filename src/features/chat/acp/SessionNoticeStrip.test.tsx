@@ -60,22 +60,22 @@ describe("SessionNoticeStrip", () => {
   it("shows one notice per problem identity, the latest, across wording and sources", () => {
     const decoded = safeSessionNotices([
       {
-        identity: "mcp-start:calendar",
+        identity: "provider-check:calendar",
         level: "warning",
         text: "Calendar tools are unavailable.",
         source: "runtime",
       },
       {
-        identity: "mcp-start:calendar",
+        identity: "provider-check:calendar",
         level: "error",
-        text: "Calendar needs sign-in.",
+        text: "Calendar needs attention.",
         source: "adapter",
       },
     ]);
     render(<SessionNoticeStrip session="s1" notices={decoded} />);
     expect(screen.getAllByRole("listitem")).toHaveLength(1);
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Calendar needs sign-in.",
+      "Calendar needs attention.",
     );
     expect(screen.queryByText("Calendar tools are unavailable.")).toBeNull();
   });
@@ -86,13 +86,13 @@ describe("SessionNoticeStrip", () => {
         session="s1"
         notices={safeSessionNotices([
           {
-            identity: "mcp-start:calendar",
+            identity: "provider-check:calendar",
             level: "warning",
             text: "Tools unavailable.",
             source: "runtime",
           },
           {
-            identity: "mcp-start:mail",
+            identity: "provider-check:mail",
             level: "warning",
             text: "Tools unavailable.",
             source: "runtime",
@@ -103,22 +103,33 @@ describe("SessionNoticeStrip", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getAllByText("Tools unavailable.")).toHaveLength(2);
   });
-  it("replays legacy actionable warnings visibly in chat", () => {
+  it("routes MCP and plugin startup chatter out of chat while keeping actionable warnings", () => {
     const legacy = safeSessionNotices([
       {
+        identity: "mcp-init:calendar",
         level: "warning",
-        text: "The MCP server calendar needs you to sign in again; its tools are unavailable until then.",
+        text: "The MCP server calendar needs you to sign in again.",
+        source: "claude code",
+        diagnostic: true,
+      },
+      {
+        level: "warning",
+        text: "The MCP server calendar failed to start.",
         source: "codex mcp",
+      },
+      {
+        identity: "plugin-init:lint",
+        level: "warning",
+        text: "Plugin lint failed to load.",
+        source: "claude code",
+        diagnostic: true,
       },
       { level: "warning", text: "Sandbox is degraded.", source: "codex" },
       { level: "error", text: "Legacy blocking failure", source: null },
     ]);
     render(<SessionNoticeStrip session="restored" notices={legacy} />);
-    expect(
-      screen.getByText(
-        "The MCP server calendar needs you to sign in again; its tools are unavailable until then.",
-      ),
-    ).toBeVisible();
+    expect(screen.queryByText(/MCP server calendar/)).toBeNull();
+    expect(screen.queryByText(/Plugin lint failed/)).toBeNull();
     expect(screen.getByText("Sandbox is degraded.")).toBeVisible();
     expect(screen.getByText("Legacy blocking failure")).toBeVisible();
   });

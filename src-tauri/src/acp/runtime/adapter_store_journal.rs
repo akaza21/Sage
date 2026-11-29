@@ -281,6 +281,10 @@ impl JournalRejectionContext {
                     kind: "usage",
                     external_item_id: "turn-scoped".to_owned(),
                 }),
+                DurableAdapterEvent::TurnSpend { .. } => Some(JournalRejectionItem {
+                    kind: "turnSpend",
+                    external_item_id: "turn-scoped".to_owned(),
+                }),
                 DurableAdapterEvent::TerminalReason { .. } => Some(JournalRejectionItem {
                     kind: "terminalReason",
                     external_item_id: "turn-scoped".to_owned(),

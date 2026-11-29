@@ -23,6 +23,7 @@ mod turns;
 mod usage;
 
 pub(crate) use terminal_reason::TurnTerminalReasonCommand;
+pub(crate) use usage::{TurnSpendCommand, collect_provider_turn_spends};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AdapterStoreOwner {
@@ -90,6 +91,7 @@ pub(crate) enum AdapterInboundEvent {
         now_millis: i64,
     },
     UsageSnapshot(TurnUsageSnapshotCommand),
+    TurnSpend(TurnSpendCommand),
     TerminalReason(TurnTerminalReasonCommand),
     /// Bounded old/new bytes for the `FileChangeDiff` item with the same
     /// owner and external key. Applied in the same transaction as its item.
@@ -228,6 +230,10 @@ impl AdapterInboundBatchCommand {
         &self.owner
     }
 
+    pub(crate) fn events(&self) -> &[AdapterInboundEvent] {
+        &self.events
+    }
+
     pub(crate) fn ends_turn(&self) -> bool {
         self.events.iter().any(
             |event| matches!(event, AdapterInboundEvent::Turn { state, .. } if state.is_terminal()),
@@ -360,6 +366,7 @@ fn apply_event(
             *now_millis,
         ),
         AdapterInboundEvent::UsageSnapshot(command) => usage::apply(transaction, owner, command),
+        AdapterInboundEvent::TurnSpend(_) => Ok(false),
         AdapterInboundEvent::TerminalReason(command) => {
             terminal_reason::apply(transaction, owner, command)
         }

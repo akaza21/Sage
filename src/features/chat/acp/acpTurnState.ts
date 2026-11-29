@@ -119,11 +119,13 @@ export function chronologicalTurnItems(
   primary: readonly AcpItem[],
   attachmentIds: ReadonlySet<string>,
   terminal: boolean,
+  hideCompactionNotice = false,
 ) {
   return primary
     .filter(
       (item) =>
         !attachmentIds.has(item.id) &&
+        !(hideCompactionNotice && item.kind === "compactionNotice") &&
         // Settled reasoning stays only when it has a summary to open to.
         !(
           item.kind === "thoughtSummary" &&

@@ -27,6 +27,7 @@ import type * as EditSummaryChunk from "./acp/TurnEditSummary";
 import type * as ComposerOptionsChunk from "./ComposerAddActions";
 import type * as GoalChunk from "./BoundChatGoalControl";
 import type * as AttachmentsChunk from "./ComposerAttachments";
+import type * as CommandPanelChunk from "./ComposerCommandPanel";
 import type * as HarnessSignInChunk from "../harness/HarnessSignInStatus";
 import type * as ImportChunk from "./ImportedHistory";
 
@@ -241,3 +242,6 @@ export const GoalPart = lazyParts<typeof GoalChunk>(
 export const AttachmentsPart = lazyParts<
   Pick<typeof AttachmentsChunk, "ComposerAttachments">
 >(() => import("./ComposerAttachments"));
+export const CommandPanelPart = lazyParts<
+  Pick<typeof CommandPanelChunk, "McpStatusPopover" | "ProviderUsageRings">
+>(() => import("./ComposerCommandPanel"));

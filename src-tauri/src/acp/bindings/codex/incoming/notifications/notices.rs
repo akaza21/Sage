@@ -147,7 +147,11 @@ pub(super) fn deprecation_notice(
     }
     thread_less(
         adapter,
-        notice(SessionNoticeLevel::Info, "codex deprecation", message)?,
+        diagnostic(notice(
+            SessionNoticeLevel::Info,
+            "codex deprecation",
+            message,
+        )?),
     )
 }
 
@@ -252,7 +256,7 @@ pub(super) fn auth_recovery(
     }
     single(
         session,
-        notice(SessionNoticeLevel::Info, "codex sign-in", message)?,
+        diagnostic(notice(SessionNoticeLevel::Info, "codex sign-in", message)?),
     )
 }
 

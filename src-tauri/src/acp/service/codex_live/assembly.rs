@@ -9,6 +9,7 @@ impl Lane<'_> {
         deadlines: (Instant, Instant),
     ) -> Result<(), CodexSessionError> {
         let title_capability = admitted.title_capability();
+        let binding_id = admitted.binding_id().to_owned();
         let root = project_root.configured_resource_root();
         let (command, mut prepared) =
             self.prepare_session_activation(admitted, command, project_root)?;
@@ -88,6 +89,12 @@ impl Lane<'_> {
         prepared
             .runtime
             .attach_usage(abort.owner.clone(), Arc::clone(&self.runtime.usage));
+        prepared
+            .runtime
+            .observe_usage(crate::acp::service::usage::quota_observer(
+                self.database.clone(),
+                binding_id,
+            ));
         prepared.runtime.attach_catalog_capabilities(
             super::super::catalog_capabilities::CatalogCapabilities::new(
                 abort.owner.clone(),

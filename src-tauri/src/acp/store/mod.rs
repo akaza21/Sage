@@ -96,7 +96,8 @@ pub(crate) use adapter_batch::apply_adapter_inbound_batch;
 pub(crate) use adapter_batch::{
     AdapterActivityItemCommand, AdapterBatchMutation, AdapterInboundBatchCommand,
     AdapterInboundEvent, AdapterStoreOwner, AdapterTurnCursor, ChildLiveItemCommand,
-    TurnTerminalReasonCommand, TurnUsageSnapshotCommand,
+    TurnSpendCommand, TurnTerminalReasonCommand, TurnUsageSnapshotCommand,
+    collect_provider_turn_spends,
 };
 pub(crate) use cancel::{begin_cancel, turn_is_terminal};
 #[cfg(test)]

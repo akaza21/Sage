@@ -9,8 +9,8 @@ use sage_acp_protocol::{
 
 use super::RateLimitBucket;
 
-/// Codex's TUI first warns at 75% of a window.
-const WARN_PERCENT: i64 = 75;
+/// Warn in chat banners only from 80% utilization upward.
+const WARN_PERCENT: i64 = 80;
 
 impl RateLimitBucket {
     /// Every window is reported, all-clear included: Sage stores an
@@ -114,7 +114,7 @@ mod tests {
         );
 
         let quiet = json!({"rateLimits":{"limitId":"codex_bengalfox",
-            "limitName":"GPT-5.3-Codex-Spark","primary":{"usedPercent":12,"windowDurationMins":300}}});
+            "limitName":"GPT-5.3-Codex-Spark","primary":{"usedPercent":79,"windowDurationMins":300}}});
         let [clear] = &pushed_bucket(quiet.as_object().unwrap())
             .unwrap()
             .limit_notices()[..]

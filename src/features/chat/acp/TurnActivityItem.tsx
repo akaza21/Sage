@@ -235,13 +235,13 @@ export function TurnActivityItem({
     case "compactionNotice":
       if (item.lifecycle === "unsupported") return null;
       return (
-        <p
-          className="acp-compaction-notice acp-activity-row"
+        <div
+          className="acp-activity-row acp-compaction-notice acp-compaction-divider"
           data-activity-kind="compactionNotice"
           data-activity-state={item.lifecycle}
           role="status"
         >
-          <Archive size={14} aria-hidden="true" />
+          <Archive size={12} aria-hidden="true" />
           <span>
             {item.lifecycle === "completed"
               ? "Context automatically compacted"
@@ -251,7 +251,7 @@ export function TurnActivityItem({
                   ? "Context compaction failed"
                   : "Context compaction cancelled"}
           </span>
-        </p>
+        </div>
       );
     case "error":
       return <ErrorActivity item={item} />;

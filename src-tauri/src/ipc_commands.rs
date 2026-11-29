@@ -157,6 +157,8 @@ pub(crate) fn handle_main_invoke(invoke: tauri::ipc::Invoke) -> bool {
         commands::acp::slash_commands::refresh_acp_commands,
         commands::acp::slash_commands::run_acp_command,
         commands::acp::usage::get_acp_usage,
+        commands::acp::usage::get_acp_provider_usage,
+        commands::acp::usage::set_acp_provider_spend_budget,
         commands::acp::background_output::get_background_task_output,
         commands::acp::background_terminals::get_background_terminals,
         commands::acp::background_terminals::stop_background_terminals,

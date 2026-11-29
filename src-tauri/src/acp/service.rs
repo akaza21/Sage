@@ -93,7 +93,7 @@ mod turn_undo;
 pub(crate) use turn_undo::UndoneRelaunchError;
 mod session_error;
 mod slash_commands;
-mod usage;
+pub(crate) mod usage;
 pub(crate) use session_error::{CodexSessionError, SessionDispatchError};
 mod shutdown;
 

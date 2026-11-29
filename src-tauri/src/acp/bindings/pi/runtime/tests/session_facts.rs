@@ -115,11 +115,16 @@ fn a_summary_retry_is_a_warning_and_its_progress_events_stay_quiet() {
     let mut runtime = fixture_runtime(1);
     ready(&mut runtime);
     running(&mut runtime);
+    let retry_event = session_event(
+        &mut runtime,
+        json!({"type":"summarization_retry_scheduled","attempt":1,"maxAttempts":3,"delayMs":2000,"errorMessage":"terminated"}),
+    );
+    let Some(SessionScopedEvent::Notice(ref retry_notice)) = retry_event else {
+        panic!("expected summary retry notice");
+    };
+    assert!(retry_notice.diagnostic);
     assert_eq!(
-        notice(session_event(
-            &mut runtime,
-            json!({"type":"summarization_retry_scheduled","attempt":1,"maxAttempts":3,"delayMs":2000,"errorMessage":"terminated"})
-        )),
+        notice(retry_event),
         (
             SessionNoticeLevel::Warning,
             "Pi is retrying a summary (attempt 1 of 3): terminated".into(),
@@ -132,4 +137,57 @@ fn a_summary_retry_is_a_warning_and_its_progress_events_stay_quiet() {
     ] {
         assert_eq!(session_event(&mut runtime, event), None);
     }
+}
+
+#[test]
+fn pi_emits_provider_spend_and_cleans_json_errors() {
+    let mut runtime = fixture_runtime(1);
+    ready(&mut runtime);
+    running(&mut runtime);
+    let end = runtime
+        .ingest(
+            &frame(json!({
+                "type": "agent_end",
+                "messages": [{
+                    "role": "assistant",
+                    "provider": "openrouter",
+                    "model": "anthropic/claude-3.7-sonnet",
+                    "stopReason": "error",
+                    "errorMessage": r#"429 {"error":{"type":"rate_limit_error","message":"Too many requests today"}}"#,
+                    "usage": {
+                        "input": 500,
+                        "output": 40,
+                        "cacheRead": 100,
+                        "cacheWrite": 0,
+                        "cost": { "total": 0.012 }
+                    }
+                }],
+                "willRetry": false
+            })),
+            &Mapper,
+        )
+        .unwrap();
+    assert!(end.events().iter().any(|ev| matches!(
+        ev,
+        AdapterEvent::TurnSpend {
+            input_tokens: 500,
+            output_tokens: 40,
+            cache_read_tokens: 100,
+            cost_micros: Some(12_000),
+            model_id: Some(m),
+            provider_id: Some(p),
+            ..
+        } if m == "anthropic/claude-3.7-sonnet" && p == "openrouter"
+    )));
+    let settled = runtime
+        .ingest(&frame(json!({"type":"agent_settled"})), &Mapper)
+        .unwrap();
+    assert!(settled.events().iter().any(|ev| matches!(
+        ev,
+        AdapterEvent::TerminalReason {
+            message: Some(msg),
+            remediation: Some(_),
+            ..
+        } if !msg.as_str().contains('{') && msg.as_str().contains("Too many requests today")
+    )));
 }

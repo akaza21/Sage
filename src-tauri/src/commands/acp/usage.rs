@@ -1,4 +1,5 @@
 use super::*;
+use crate::acp::service::usage::ProviderUsageSummaryDto;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},
     usage::UsageState,
@@ -31,6 +32,49 @@ pub(crate) async fn get_acp_usage(
     })
     .await
     .map_err(|_| internal_error())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AcpProviderBudgetRequest {
+    pub(super) provider_id: String,
+    pub(super) daily_usd_cap: Option<f64>,
+    pub(super) weekly_usd_cap: Option<f64>,
+}
+
+#[tauri::command]
+pub(crate) async fn get_acp_provider_usage(
+    app: tauri::AppHandle,
+) -> Result<ProviderUsageSummaryDto, AcpIpcError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        app.state::<AppState>()
+            .acp
+            .provider_usage()
+            .map_err(|_| internal_error())
+    })
+    .await
+    .map_err(|_| internal_error())?
+}
+
+#[tauri::command]
+pub(crate) async fn set_acp_provider_spend_budget(
+    app: tauri::AppHandle,
+    request: AcpProviderBudgetRequest,
+) -> Result<ProviderUsageSummaryDto, AcpIpcError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        app.state::<AppState>()
+            .acp
+            .set_provider_spend_budget(
+                request.provider_id,
+                request.daily_usd_cap,
+                request.weekly_usd_cap,
+            )
+            .map_err(|_| internal_error())
+    })
+    .await
+    .map_err(|_| internal_error())?
 }
 
 pub(super) async fn current_owner(
@@ -84,6 +128,15 @@ mod tests {
         };
         assert_eq!(state.acp.read_usage(retired), UsageState::Offline);
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        let budget_updated = state
+            .acp
+            .set_provider_spend_budget("anthropic".into(), Some(10.0), Some(40.0))
+            .expect("budget update");
+        assert!(budget_updated.quotas.is_empty());
+        let summary = state.acp.provider_usage().expect("provider usage");
+        assert!(summary.updated_at_ms >= 0);
+
         state.acp.shutdown_blocking().unwrap();
     }
 }

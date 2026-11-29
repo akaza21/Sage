@@ -24,6 +24,21 @@ export function TurnSessionActivities({
     <WorkRow>
       <ul className="acp-session-activities">
         {activities.map((activity, index) => {
+          if (activity.kind === "compaction") {
+            return (
+              <li
+                key={`${index}:${activity.label}`}
+                className="acp-compaction-divider"
+                data-activity-kind="compaction"
+                data-activity-state={activity.state}
+                role="status"
+              >
+                <span className="acp-compaction-divider__chip">
+                  {`${activity.label}${activity.progress ? ` · ${activity.progress}` : ""}`}
+                </span>
+              </li>
+            );
+          }
           const running = activity.state === "running";
           const Icon = stateIcons[activity.state];
           return (
@@ -43,11 +58,11 @@ export function TurnSessionActivities({
                 {activity.label}
               </span>
               <span className="sr-only">{`, ${stateLabels[activity.state]}${activity.progress ? ": " : ""}`}</span>
-              {activity.progress ? (
+              {activity.progress && (
                 <span className="acp-session-activity__detail">
                   {activity.progress}
                 </span>
-              ) : null}
+              )}
             </li>
           );
         })}

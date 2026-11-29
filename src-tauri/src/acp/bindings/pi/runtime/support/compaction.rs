@@ -1,11 +1,21 @@
 use crate::acp::bindings::adapter::{AdapterEvent, AdapterRuntimeError};
 use crate::acp::bindings::pi::protocol::CompactionSummary;
+use crate::acp::redaction::text::{clip_display, neutralized};
 use sage_acp_protocol::{
-    intent::{NormalizedPayload, session_event::SessionNoticeLevel},
+    contract::RequiredText,
+    intent::{
+        ExternalId, NormalizedPayload,
+        session_event::{
+            SESSION_ACTIVITY_LABEL_BYTES, SESSION_ACTIVITY_PROGRESS_BYTES, SessionActivity,
+            SessionActivityState, SessionScopedEvent,
+        },
+    },
     lifecycle::ItemLifecycle,
 };
 
 use super::super::PiRuntime;
+
+const PI_COMPACTION_ACTIVITY: &str = "pi-compaction";
 
 impl PiRuntime {
     pub(super) fn start_compaction(&mut self) -> Result<AdapterEvent, AdapterRuntimeError> {
@@ -27,8 +37,8 @@ impl PiRuntime {
         summary: CompactionSummary,
     ) -> Result<(AdapterEvent, Option<AdapterEvent>), AdapterRuntimeError> {
         let item = self.terminal_compaction(ItemLifecycle::Completed)?;
-        let notice = self.compaction_detail_notice(&summary)?;
-        Ok((item, notice))
+        let activity = self.compaction_activity(&summary)?;
+        Ok((item, activity))
     }
 
     pub(super) fn interrupt_compaction(&mut self) -> Result<AdapterEvent, AdapterRuntimeError> {
@@ -39,29 +49,44 @@ impl PiRuntime {
         self.terminal_compaction(ItemLifecycle::Failed)
     }
 
-    fn compaction_detail_notice(
+    fn compaction_activity(
         &self,
         summary: &CompactionSummary,
     ) -> Result<Option<AdapterEvent>, AdapterRuntimeError> {
-        let header = match summary.reason.as_deref() {
-            Some(reason) => format!("Context compacted ({reason})"),
-            None if summary.tokens_before.is_some() || summary.estimated_tokens_after.is_some() => {
-                "Context compacted".to_owned()
-            }
-            None => return Ok(None),
-        };
         let tokens = match (summary.tokens_before, summary.estimated_tokens_after) {
-            (Some(before), Some(after)) => Some(format!("{before} -> ~{after} tokens")),
+            (Some(before), Some(after)) => Some(format!("{before} \u{2192} ~{after} tokens")),
             (Some(before), None) => Some(format!("{before} tokens before")),
             (None, Some(after)) => Some(format!("~{after} tokens after")),
             (None, None) => None,
         };
-        let message = match tokens {
-            Some(tokens) => format!("{header}: {tokens}"),
-            None => header,
+        let progress = match (tokens, summary.reason.as_deref()) {
+            (Some(t), Some(reason)) => Some(format!("{t} ({reason})")),
+            (Some(t), None) => Some(t),
+            (None, Some(reason)) => Some(reason.to_owned()),
+            (None, None) => return Ok(None),
         };
-        self.notice(SessionNoticeLevel::Info, "Pi", &message, None)
-            .map(Some)
+        let label = clip_display("Context compacted", SESSION_ACTIVITY_LABEL_BYTES);
+        let progress = progress
+            .map(|text| clip_display(&neutralized(&text, true), SESSION_ACTIVITY_PROGRESS_BYTES))
+            .filter(|text| !text.is_empty())
+            .map(|text| RequiredText::new("activityProgress", text))
+            .transpose()
+            .map_err(|_| AdapterRuntimeError::Frame)?;
+        let activity = SessionActivity {
+            id: ExternalId::new("activityId", PI_COMPACTION_ACTIVITY)
+                .map_err(|_| AdapterRuntimeError::Frame)?,
+            kind: RequiredText::new("activityKind", "compaction")
+                .map_err(|_| AdapterRuntimeError::Frame)?,
+            label: RequiredText::new("activityLabel", label)
+                .map_err(|_| AdapterRuntimeError::Frame)?,
+            state: SessionActivityState::Completed,
+            progress,
+            stoppable: false,
+            in_previous_turn: false,
+        };
+        Ok(Some(
+            self.session_event(SessionScopedEvent::Activity(activity)),
+        ))
     }
 
     fn terminal_compaction(

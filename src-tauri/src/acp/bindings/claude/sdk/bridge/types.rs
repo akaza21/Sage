@@ -184,6 +184,11 @@ pub(in crate::acp::bindings::claude::sdk) enum BridgeEvent {
         used: u64,
         size: Option<u64>,
     },
+    RateLimitWindow {
+        limit_reached: bool,
+        window: sage_acp_protocol::usage::UsageWindow,
+    },
+    TurnSpend(sage_acp_protocol::usage::TurnSpendReport),
     TurnEnd {
         client_request_id: String,
         outcome: TurnOutcome,

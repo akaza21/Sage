@@ -1,4 +1,6 @@
-use super::{AcpStore, StoreCommit, StoreError, StoreMutation, commit_batch};
+use super::{
+    AcpStore, StoreCommit, StoreError, StoreMutation, collect_provider_turn_spends, commit_batch,
+};
 
 pub(crate) struct DatabaseAcpStore {
     pub(super) database: sage_db::database::Database,
@@ -10,7 +12,21 @@ impl AcpStore for DatabaseAcpStore {
             .database
             .write_connection()
             .map_err(|_| StoreError::Corrupt("storage recovery required"))?;
-        commit_batch(&mut connection, batch)
+        let committed = commit_batch(&mut connection, batch)?;
+        let spends = match batch {
+            [StoreMutation::AdapterInboundBatch(command)] => {
+                collect_provider_turn_spends(&connection, command)
+            }
+            _ => Vec::new(),
+        };
+        drop(connection);
+        let usage = self.database.provider_usage();
+        for spend in &spends {
+            if let Err(error) = usage.record_turn_spend(spend) {
+                tracing::warn!(%error, "failed to record provider turn spend");
+            }
+        }
+        Ok(committed)
     }
 }
 

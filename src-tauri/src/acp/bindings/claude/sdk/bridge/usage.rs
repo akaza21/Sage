@@ -3,7 +3,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use super::{BridgeEvent, Inbound, SdkBridge};
 use crate::acp::goal::NativeRpcReply;
-use sage_acp_protocol::usage::UsageSnapshot;
+use sage_acp_protocol::usage::{TurnSpendReport, UsageSnapshot};
 
 const FIVE_HOURS: i64 = 5 * 60;
 const SEVEN_DAYS: i64 = 7 * 24 * 60;
@@ -81,6 +81,94 @@ pub(super) fn context_window(sdk: &Value) -> Option<u64> {
         .values()
         .filter_map(|usage| usage.get("contextWindow").and_then(Value::as_u64))
         .max()
+}
+
+pub(super) fn turn_spend(sdk: &Value) -> Option<TurnSpendReport> {
+    let usage = &sdk["usage"];
+    let mut input_tokens = count(usage, "input_tokens");
+    let mut output_tokens = count(usage, "output_tokens");
+    let mut cache_read_tokens = count(usage, "cache_read_input_tokens");
+    let mut cache_write_tokens = count(usage, "cache_creation_input_tokens");
+    let mut summed_cost = 0.0_f64;
+    let mut has_model_cost = false;
+    let mut primary_model: Option<(String, u64, f64)> = None;
+
+    if let Some(models) = sdk.get("modelUsage").and_then(Value::as_object) {
+        let mut model_in = 0_u64;
+        let mut model_out = 0_u64;
+        let mut model_cr = 0_u64;
+        let mut model_cw = 0_u64;
+        for (model_id, entry) in models {
+            let entry_in = count(entry, "inputTokens");
+            let entry_out = count(entry, "outputTokens");
+            let entry_cr = count(entry, "cacheReadInputTokens");
+            let entry_cw = count(entry, "cacheCreationInputTokens");
+            model_in = model_in.saturating_add(entry_in);
+            model_out = model_out.saturating_add(entry_out);
+            model_cr = model_cr.saturating_add(entry_cr);
+            model_cw = model_cw.saturating_add(entry_cw);
+            let entry_cost = entry
+                .get("costUSD")
+                .and_then(Value::as_f64)
+                .filter(|c| c.is_finite() && *c >= 0.0)
+                .unwrap_or(0.0);
+            if entry.get("costUSD").and_then(Value::as_f64).is_some() {
+                has_model_cost = true;
+                summed_cost += entry_cost;
+            }
+            let entry_tokens = entry_in
+                .saturating_add(entry_out)
+                .saturating_add(entry_cr)
+                .saturating_add(entry_cw);
+            let replace = match &primary_model {
+                None => true,
+                Some((_, best_tokens, best_cost)) => {
+                    entry_cost > *best_cost
+                        || (entry_cost == *best_cost && entry_tokens > *best_tokens)
+                }
+            };
+            if replace {
+                primary_model = Some((model_id.clone(), entry_tokens, entry_cost));
+            }
+        }
+        if input_tokens == 0
+            && output_tokens == 0
+            && cache_read_tokens == 0
+            && cache_write_tokens == 0
+        {
+            input_tokens = model_in;
+            output_tokens = model_out;
+            cache_read_tokens = model_cr;
+            cache_write_tokens = model_cw;
+        }
+    }
+
+    let total_cost = sdk
+        .get("total_cost_usd")
+        .and_then(Value::as_f64)
+        .filter(|cost| cost.is_finite() && *cost >= 0.0)
+        .or_else(|| has_model_cost.then_some(summed_cost));
+    let any_tokens = input_tokens
+        .saturating_add(output_tokens)
+        .saturating_add(cache_read_tokens)
+        .saturating_add(cache_write_tokens)
+        > 0;
+    if !any_tokens && !total_cost.is_some_and(|cost| cost > 0.0) {
+        return None;
+    }
+    Some(
+        TurnSpendReport {
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            cost_micros: None,
+            model_id: primary_model.map(|(model, _, _)| model),
+            provider_id: Some("anthropic".to_owned()),
+        }
+        .with_cost_usd(total_cost)
+        .sanitized(),
+    )
 }
 
 /// The read asks only for the limits; the transcript scan behind `/usage`'s

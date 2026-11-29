@@ -11,6 +11,7 @@ mod agent_write;
 mod bytes;
 mod child_threads;
 mod hashing;
+mod permission;
 
 use bytes::owner_bytes;
 pub(super) use bytes::scope_heap_bytes;
@@ -163,6 +164,18 @@ fn event_bytes(
             }
             Ok(scope_heap_bytes(scope) + payload_bytes)
         }
+        DurableAdapterEvent::TurnSpend {
+            scope,
+            model_id,
+            provider_id,
+            ..
+        } => {
+            verify_scope(intent, scope)?;
+            Ok(scope_heap_bytes(scope)
+                + model_id.as_ref().map_or(0, String::len)
+                + provider_id.as_ref().map_or(0, String::len)
+                + 64)
+        }
         DurableAdapterEvent::ActivityItem(activity) => {
             super::activity::event_bytes(intent, activity)
         }
@@ -199,42 +212,8 @@ fn event_bytes(
                 + new_text.len())
         }
         event @ DurableAdapterEvent::AgentWrite { .. } => agent_write::event_bytes(intent, event),
-        DurableAdapterEvent::PermissionRequest { intent: deny, .. } => {
-            if deny.project_id != intent.project_id
-                || deny.chat_id != intent.chat_id
-                || deny.session_id != intent.session_id
-                || deny.turn_id != intent.active_turn.turn_id
-                || deny.runtime_epoch != intent.runtime_epoch
-                || deny.binding_digest != hex(&intent.binding_digest)
-                || deny.normalized_payload_json.len()
-                    > LIMITS.wire.permission_payload_bytes as usize
-                || digest(deny.normalized_payload_json.as_bytes()) != deny.normalized_payload_digest
-            {
-                return Err(PumpJournalError::Rejected);
-            }
-            Ok(deny.request_id.as_str().len()
-                + deny.project_id.as_str().len()
-                + deny.chat_id.as_str().len()
-                + deny.session_id.as_str().len()
-                + deny.turn_id.as_str().len()
-                + deny.external_request_id.as_str().len()
-                + deny.binding_digest.len()
-                + deny.normalized_payload_json.len()
-                + deny.payload_digest.len()
-                + deny.normalized_payload_digest.len())
-        }
-        DurableAdapterEvent::PermissionResolved {
-            scope,
-            request_id,
-            state,
-            ..
-        } => {
-            verify_scope(intent, scope)?;
-            if !state.is_terminal() {
-                return Err(PumpJournalError::Rejected);
-            }
-            Ok(scope_heap_bytes(scope) + request_id.as_str().len())
-        }
+        event @ (DurableAdapterEvent::PermissionRequest { .. }
+        | DurableAdapterEvent::PermissionResolved { .. }) => permission::event_bytes(intent, event),
     }
 }
 
@@ -302,6 +281,26 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             context_window,
             now_millis,
         }),
+        DurableAdapterEvent::TurnSpend {
+            scope: _,
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            cost_micros,
+            model_id,
+            provider_id,
+            now_millis,
+        } => AdapterInboundEvent::TurnSpend(crate::acp::store::TurnSpendCommand {
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
+            cost_micros,
+            model_id,
+            provider_id,
+            now_millis,
+        }),
         DurableAdapterEvent::TerminalReason {
             reason,
             message,
@@ -327,25 +326,8 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             now_millis,
         }),
         event @ DurableAdapterEvent::AgentWrite { .. } => agent_write::convert(event)?,
-        DurableAdapterEvent::PermissionRequest { intent, now_millis } => {
-            AdapterInboundEvent::PermissionRequest { intent, now_millis }
-        }
-        DurableAdapterEvent::PermissionResolved {
-            scope,
-            request_id,
-            state,
-            now_millis,
-        } => AdapterInboundEvent::PermissionResolved(crate::acp::store::RequestStateCommand {
-            project_id: scope.project_id,
-            chat_id: scope.chat_id,
-            session_id: scope.session_id,
-            turn_id: scope.turn_id,
-            runtime_epoch: scope.runtime_epoch,
-            request_id,
-            state,
-            kept_answers: None,
-            now_millis,
-        }),
+        event @ (DurableAdapterEvent::PermissionRequest { .. }
+        | DurableAdapterEvent::PermissionResolved { .. }) => permission::convert(event)?,
         DurableAdapterEvent::RuntimePayload {
             scope,
             external_item_id,

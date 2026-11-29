@@ -3,12 +3,13 @@
 
 use serde_json::Value;
 
-use super::{Inbound, SdkBridge};
+use super::{BridgeEvent, Inbound, SdkBridge};
 use sage_acp_protocol::{
     contract::RequiredText,
     intent::session_event::{
         SessionNotice, SessionNoticeLevel, SessionScopedEvent, UsageLimitNotice,
     },
+    usage::UsageWindow,
 };
 
 const FIVE_HOURS: u32 = 5 * 60;
@@ -33,14 +34,14 @@ impl SdkBridge {
     /// window it never warned about.
     pub(super) fn rate_limit(sdk: &Value, inbound: &mut Inbound) {
         let info = &sdk["rate_limit_info"];
-        let level = match info.get("status").and_then(Value::as_str) {
+        let raw_level = match info.get("status").and_then(Value::as_str) {
             Some("allowed") => SessionNoticeLevel::Info,
             Some("allowed_warning") => SessionNoticeLevel::Warning,
             Some("rejected") => SessionNoticeLevel::Error,
             _ => return,
         };
         let kind = info.get("rateLimitType").and_then(Value::as_str);
-        if level == SessionNoticeLevel::Info && kind.is_none() {
+        if raw_level == SessionNoticeLevel::Info && kind.is_none() {
             return;
         }
         let kind = kind.filter(|kind| kind.len() <= 64).unwrap_or("usage");
@@ -50,6 +51,13 @@ impl SdkBridge {
             .and_then(Value::as_f64)
             .filter(|used| used.is_finite())
             .map(|used| (used * 100.0).round().clamp(0.0, 100.0) as u8);
+        let level = if raw_level == SessionNoticeLevel::Warning
+            && used_percent.is_some_and(|pct| pct < 80)
+        {
+            SessionNoticeLevel::Info
+        } else {
+            raw_level
+        };
         let used = used_percent
             .map(|used| format!(" ({used}% used)"))
             .unwrap_or_default();
@@ -64,6 +72,19 @@ impl SdkBridge {
             .get("resetsAt")
             .and_then(Value::as_i64)
             .filter(|at| (0..=LAST_SECOND).contains(at));
+        if let Some(pct) = used_percent
+            && window_minutes.is_some()
+        {
+            inbound.events.push(BridgeEvent::RateLimitWindow {
+                limit_reached: level == SessionNoticeLevel::Error,
+                window: UsageWindow {
+                    label: label.map(str::to_owned),
+                    used_percent: pct,
+                    window_minutes,
+                    resets_at,
+                },
+            });
+        }
         let (Ok(identity), Ok(text), Ok(source), Ok(provider)) = (
             RequiredText::new("noticeIdentity", format!("usage-limit:{kind}")),
             RequiredText::new("noticeText", text),

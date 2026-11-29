@@ -15,7 +15,7 @@ impl PiRuntime {
         update: ChromeUpdate,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
         match self.chrome.apply(update) {
-            Some(note) => self.notice(
+            Some(note) => self.diagnostic_notice(
                 SessionNoticeLevel::Info,
                 "Pi extension",
                 note.text(),
@@ -68,6 +68,27 @@ impl PiRuntime {
         message: &str,
         identity: Option<&str>,
     ) -> Result<AdapterEvent, AdapterRuntimeError> {
+        self.notice_with_diagnostic(level, source, message, identity, false)
+    }
+
+    pub(super) fn diagnostic_notice(
+        &self,
+        level: SessionNoticeLevel,
+        source: &str,
+        message: &str,
+        identity: Option<&str>,
+    ) -> Result<AdapterEvent, AdapterRuntimeError> {
+        self.notice_with_diagnostic(level, source, message, identity, true)
+    }
+
+    fn notice_with_diagnostic(
+        &self,
+        level: SessionNoticeLevel,
+        source: &str,
+        message: &str,
+        identity: Option<&str>,
+        diagnostic: bool,
+    ) -> Result<AdapterEvent, AdapterRuntimeError> {
         Ok(
             self.session_event(SessionScopedEvent::Notice(SessionNotice {
                 usage_limit: None,
@@ -75,7 +96,7 @@ impl PiRuntime {
                     .map(|identity| text("noticeIdentity", identity))
                     .transpose()?,
                 level,
-                diagnostic: false,
+                diagnostic,
                 text: text("noticeText", message)?,
                 source: Some(text("noticeSource", source)?),
             })),

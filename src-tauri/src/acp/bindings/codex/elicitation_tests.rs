@@ -290,6 +290,7 @@ fn startup_failure_notice(adapter: &mut CodexAdapter, failure: Value) -> String 
     else {
         panic!("expected one session notice, got {events:?}");
     };
+    assert!(notice.diagnostic, "MCP startup notice must be diagnostic");
     running_delta(adapter);
     notice.text.as_str().to_owned()
 }

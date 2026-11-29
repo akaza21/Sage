@@ -319,6 +319,19 @@ impl PiRuntime {
                 }),
                 None,
             ),
+            AdapterOutput::Spend(spend) => (
+                Some(AdapterEvent::TurnSpend {
+                    turn_id: self.turn_identity()?,
+                    input_tokens: spend.input_tokens,
+                    output_tokens: spend.output_tokens,
+                    cache_read_tokens: spend.cache_read_tokens,
+                    cache_write_tokens: spend.cache_write_tokens,
+                    cost_micros: spend.cost_micros,
+                    model_id: spend.model_id,
+                    provider_id: spend.provider_id,
+                }),
+                None,
+            ),
             AdapterOutput::SteerResolved {
                 command_id,
                 accepted,
@@ -329,6 +342,14 @@ impl PiRuntime {
                 source,
                 text,
             } => (Some(self.notice(level, source, &text, None)?), None),
+            AdapterOutput::DiagnosticNotice {
+                level,
+                source,
+                text,
+            } => (
+                Some(self.diagnostic_notice(level, source, &text, None)?),
+                None,
+            ),
             AdapterOutput::Title(title) => (
                 Some(
                     crate::acp::bindings::session_title::harness_title_event(&title)
@@ -352,20 +373,9 @@ impl PiRuntime {
             AdapterOutput::Image { media_type, data } => {
                 (Some(self.image_event(media_type, data)?), None)
             }
-            AdapterOutput::Error { code, message, .. } => (
-                Some(AdapterEvent::Error(NormalizedPayload::Error {
-                    kind: None,
-                    code: SafeText::new("errorCode", code)
-                        .map_err(|_| AdapterRuntimeError::Frame)?,
-                    message: SafeText::new(
-                        "errorMessage",
-                        message.unwrap_or_else(|| "Pi RPC command failed".into()),
-                    )
-                    .map_err(|_| AdapterRuntimeError::Frame)?,
-                    retryable: false,
-                })),
-                None,
-            ),
+            AdapterOutput::Error { code, message, .. } => {
+                (Some(self.rpc_error_event(code, message)?), None)
+            }
             AdapterOutput::Unsupported { kind } => {
                 (Some(unsupported(kind, "Unsupported Pi RPC event")), None)
             }

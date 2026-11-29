@@ -2,7 +2,6 @@
 //! session.
 
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use super::{AuthFailureKind, BridgeEvent, Inbound, SdkBridge};
 use crate::acp::redaction::text::{neutralized, redact_reply};
@@ -18,13 +17,15 @@ use sage_acp_protocol::{
     },
 };
 
+mod startup;
+
 const SOURCE: &str = "claude code";
 const RETRY_ACTIVITY: &str = "claude-api-retry";
 const COMPACT_ACTIVITY: &str = "claude-compaction";
-const ID_BYTES: usize = 256;
+pub(super) const ID_BYTES: usize = 256;
 pub(super) const TASK_PREFIX: &str = "task:";
 const CLIPPED: &str = "\u{2026}";
-const MAX_STARTUP_NOTICES: usize = 16;
+pub(super) const MAX_STARTUP_NOTICES: usize = 16;
 
 impl SdkBridge {
     pub(super) fn system(&mut self, sdk: &Value, inbound: &mut Inbound) {
@@ -35,20 +36,25 @@ impl SdkBridge {
             Some("compact_boundary") => {
                 let meta = &sdk["compact_metadata"];
                 let tokens = |key: &str| meta.get(key).and_then(Value::as_u64);
-                let how = if meta["trigger"] == "manual" {
-                    ""
-                } else {
-                    " automatically"
-                };
+                self.compacting = false;
                 self.context_tokens = tokens("post_tokens");
                 self.report_context(self.context_tokens.unwrap_or(0), inbound);
-                let text = match (tokens("pre_tokens"), tokens("post_tokens")) {
-                    (Some(before), Some(after)) => format!(
-                        "Claude Code compacted the conversation{how}, from {before} to {after} tokens."
-                    ),
-                    _ => format!("Claude Code compacted the conversation{how}."),
+                let progress = match (tokens("pre_tokens"), tokens("post_tokens")) {
+                    (Some(before), Some(after)) => {
+                        Some(format!("{before} \u{2192} {after} tokens"))
+                    }
+                    (Some(before), None) => Some(format!("{before} tokens before")),
+                    (None, Some(after)) => Some(format!("{after} tokens after")),
+                    (None, None) => None,
                 };
-                notice(inbound, SessionNoticeLevel::Info, &text);
+                activity(
+                    inbound,
+                    COMPACT_ACTIVITY,
+                    "compaction",
+                    "Context compacted",
+                    SessionActivityState::Completed,
+                    progress.as_deref(),
+                );
             }
             Some("api_retry") => {
                 let attempt = sdk.get("attempt").and_then(Value::as_u64).unwrap_or(1);
@@ -77,27 +83,36 @@ impl SdkBridge {
                 self.task(sdk, inbound);
             }
             Some("notification") => {
-                let level = match field("priority") {
-                    Some("high" | "immediate") => SessionNoticeLevel::Warning,
-                    _ => SessionNoticeLevel::Info,
+                let high = matches!(field("priority"), Some("high" | "immediate"));
+                let level = if high {
+                    SessionNoticeLevel::Warning
+                } else {
+                    SessionNoticeLevel::Info
                 };
                 if let Some(text) = field("text") {
-                    notice(inbound, level, text);
+                    push_notice(inbound, level, None, !high, text);
                 }
             }
             Some("informational") => {
                 let level = match field("level") {
+                    Some("error") => SessionNoticeLevel::Error,
                     Some("warning") => SessionNoticeLevel::Warning,
                     _ => SessionNoticeLevel::Info,
                 };
                 if let Some(text) = field("content") {
-                    notice(inbound, level, text);
+                    push_notice(
+                        inbound,
+                        level,
+                        None,
+                        level != SessionNoticeLevel::Error,
+                        text,
+                    );
                 }
             }
             Some("model_refusal_fallback") => {
                 if let (Some(from), Some(to)) = (field("original_model"), field("fallback_model")) {
                     let text = format!("Claude Code switched from {from} to {to} after a refusal.");
-                    notice(inbound, SessionNoticeLevel::Warning, &text);
+                    push_notice(inbound, SessionNoticeLevel::Warning, None, true, &text);
                     if let Ok(model_id) = ModelId::new("modelId", clip(to, ID_BYTES)) {
                         inbound
                             .session
@@ -106,20 +121,31 @@ impl SdkBridge {
                 }
             }
             Some("model_refusal_no_fallback") => {
-                let text = field("content").unwrap_or("Claude declined to answer this request.");
-                notice(inbound, SessionNoticeLevel::Error, text);
+                let raw = field("content").unwrap_or("Claude declined to answer this request.");
+                let formatted = crate::acp::runtime::error_format::format_provider_error(raw);
+                push_notice(
+                    inbound,
+                    SessionNoticeLevel::Error,
+                    None,
+                    false,
+                    &formatted.headline,
+                );
             }
             Some("permission_denied") => {
                 if let Some(tool) = field("tool_name") {
                     let text = format!("Claude Code's automatic review denied {tool}.");
-                    notice(inbound, SessionNoticeLevel::Warning, &text);
+                    push_notice(inbound, SessionNoticeLevel::Warning, None, false, &text);
                 }
             }
-            Some("session_writes_lost") => notice(
-                inbound,
-                SessionNoticeLevel::Error,
-                "Claude Code could not save this chat: the disk is full.",
-            ),
+            Some("session_writes_lost") => {
+                push_notice(
+                    inbound,
+                    SessionNoticeLevel::Error,
+                    None,
+                    false,
+                    "Claude Code could not save this chat: the disk is full.",
+                );
+            }
             Some("local_command_output") => {
                 if let Some(text) = field("content").filter(|text| !text.is_empty()) {
                     inbound.events.push(BridgeEvent::Text {
@@ -162,82 +188,13 @@ impl SdkBridge {
         } else if self.pending_session() {
             inbound.events.push(BridgeEvent::AuthRequired { detail });
         } else {
-            keyed_notice(
+            push_notice(
                 inbound,
                 SessionNoticeLevel::Warning,
-                "claude-auth-status",
+                Some("claude-auth-status"),
+                false,
                 &detail,
             );
-        }
-    }
-
-    /// Surfaces MCP connection failures/auth prompts and plugin load errors from
-    /// `system/init` instead of silently hiding them until a drawer is opened.
-    fn startup_diagnostics(&self, sdk: &Value, inbound: &mut Inbound) {
-        let mut emitted = 0usize;
-        for server in sdk
-            .get("mcp_servers")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if emitted >= MAX_STARTUP_NOTICES {
-                break;
-            }
-            let status = server.get("status").and_then(Value::as_str);
-            let name = server
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .unwrap_or("unknown");
-            let text = match status {
-                Some("failed") => {
-                    format!("The MCP server {name} failed to connect; its tools are unavailable.")
-                }
-                Some("needs-auth" | "needs_auth") => {
-                    format!("The MCP server {name} needs sign-in before its tools can be used.")
-                }
-                _ => continue,
-            };
-            let identity = format!("mcp-init:{:x}", Sha256::digest(name.as_bytes()));
-            if keyed_notice(inbound, SessionNoticeLevel::Warning, &identity, &text) {
-                emitted += 1;
-            }
-        }
-        for plugin in sdk
-            .get("plugin_errors")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            if emitted >= MAX_STARTUP_NOTICES {
-                break;
-            }
-            let name = plugin
-                .get("plugin")
-                .or_else(|| plugin.get("name"))
-                .and_then(Value::as_str)
-                .or_else(|| plugin.pointer("/managed_lock/name").and_then(Value::as_str))
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .unwrap_or("plugin");
-            let detail = plugin
-                .get("message")
-                .and_then(Value::as_str)
-                .or_else(|| plugin.get("error").and_then(Value::as_str))
-                .or_else(|| plugin.get("reason").and_then(Value::as_str))
-                .or_else(|| plugin.get("type").and_then(Value::as_str))
-                .map(str::trim)
-                .filter(|detail| !detail.is_empty());
-            let text = match detail {
-                Some(detail) => format!("Plugin {name} failed to load: {detail}"),
-                None => format!("Plugin {name} failed to load."),
-            };
-            let identity = format!("plugin-init:{:x}", Sha256::digest(name.as_bytes()));
-            if keyed_notice(inbound, SessionNoticeLevel::Warning, &identity, &text) {
-                emitted += 1;
-            }
         }
     }
 
@@ -313,23 +270,20 @@ fn hook(sdk: &Value, inbound: &mut Inbound) {
     );
 }
 
-fn notice(inbound: &mut Inbound, level: SessionNoticeLevel, text: &str) {
-    emit_notice(inbound, level, None, text);
-}
-
-fn keyed_notice(inbound: &mut Inbound, level: SessionNoticeLevel, id: &str, text: &str) -> bool {
-    let Ok(identity) = RequiredText::new("noticeIdentity", clip(id, ID_BYTES)) else {
-        return false;
-    };
-    emit_notice(inbound, level, Some(identity), text)
-}
-
-fn emit_notice(
+pub(super) fn push_notice(
     inbound: &mut Inbound,
     level: SessionNoticeLevel,
-    identity: Option<RequiredText<1024>>,
+    id: Option<&str>,
+    diagnostic: bool,
     text: &str,
 ) -> bool {
+    let identity = match id {
+        Some(raw) => match RequiredText::new("noticeIdentity", clip(raw, ID_BYTES)) {
+            Ok(id) => Some(id),
+            Err(_) => return false,
+        },
+        None => None,
+    };
     let Some(text) = prose(text, SESSION_NOTICE_TEXT_BYTES) else {
         return false;
     };
@@ -344,7 +298,7 @@ fn emit_notice(
         .push(SessionScopedEvent::Notice(SessionNotice {
             usage_limit: None,
             identity,
-            diagnostic: false,
+            diagnostic,
             level,
             text,
             source: Some(source),

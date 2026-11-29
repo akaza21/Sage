@@ -97,22 +97,24 @@ fn slash_compact_runs_pis_compaction_as_a_turn_with_its_compaction_item() {
     let [
         AdapterEvent::Item { .. },
         AdapterEvent::Session {
-            event: sage_acp_protocol::intent::session_event::SessionScopedEvent::Notice(notice),
+            event: sage_acp_protocol::intent::session_event::SessionScopedEvent::Activity(activity),
             ..
         },
     ] = ended.events()
     else {
         panic!(
-            "completed compaction and detail notice expected, got {:?}",
+            "completed compaction and detail activity expected, got {:?}",
             ended.events()
         );
     };
+    assert_eq!(activity.kind.as_str(), "compaction");
     assert_eq!(
-        notice.level,
-        sage_acp_protocol::intent::session_event::SessionNoticeLevel::Info
+        activity.state,
+        sage_acp_protocol::intent::session_event::SessionActivityState::Completed
     );
-    assert!(notice.text.as_str().contains("manual"));
-    assert!(notice.text.as_str().contains("9000"));
+    let progress = activity.progress.as_ref().expect("progress").as_str();
+    assert!(progress.contains("manual"), "{progress}");
+    assert!(progress.contains("9000"), "{progress}");
     let done = runtime
         .ingest(&response(&request, json!({"summary":"s"})), &Mapper)
         .unwrap();

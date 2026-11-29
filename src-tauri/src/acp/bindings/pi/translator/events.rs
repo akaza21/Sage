@@ -381,6 +381,20 @@ pub(super) fn notice(
     })
 }
 
+pub(super) fn diagnostic_notice(
+    level: SessionNoticeLevel,
+    source: &'static str,
+    text: Option<&Value>,
+) -> AdapterOutput {
+    display_text(text, SESSION_NOTICE_TEXT_BYTES).map_or(AdapterOutput::Absorbed, |text| {
+        AdapterOutput::DiagnosticNotice {
+            level,
+            source,
+            text,
+        }
+    })
+}
+
 fn required_tool_id(value: &Value) -> Result<String, AdapterError> {
     external_id(
         value
