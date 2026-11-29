@@ -173,35 +173,6 @@ fn relaunch(
     )
 }
 
-fn approve_permission(setup: &FixtureSetup, owner: &RuntimeOwner) {
-    let open = || {
-        setup
-            .service
-            .database
-            .connection()
-            .query_row(
-                "SELECT id,turn_id FROM server_requests WHERE kind='permission' AND state IN ('received','asked')",
-                [],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-            )
-            .ok()
-    };
-    setup.wait_until(|| open().is_some());
-    let (request, turn) = open().unwrap();
-    setup
-        .service
-        .resolve_permission_decision(crate::acp::service::PermissionDecisionIntent {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
-            turn_id: SageTurnId::parse(turn).unwrap(),
-            request_id: sage_acp_protocol::contract::SageServerRequestId::parse(request).unwrap(),
-            decision: sage_acp_protocol::permissions::PermissionDecision::AllowOnce,
-        })
-        .unwrap();
-}
-
 fn claude_root(setup: &FixtureSetup) -> BindingProjectRoot {
     BindingProjectRoot::Claude(
         ProjectRootAuthority::for_test(
