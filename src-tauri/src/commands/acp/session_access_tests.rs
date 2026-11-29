@@ -294,10 +294,10 @@ fn a_chat_can_step_down_while_its_harness_is_unavailable() {
     use SessionAccessMode::{AcceptEdits, Ask, Auto, FullAccess, Plan, ReadOnly, WorkspaceWrite};
     let registry = crate::acp::bindings::registry::BindingRegistry::default();
     for binding in ["claude-code-sdk", "claude-agent-acp"] {
-        for mode in [Ask, AcceptEdits, Plan, Auto, FullAccess] {
+        for mode in [Ask, AcceptEdits, Plan, Auto] {
             assert!(chat::carries_mode(&registry, binding, mode));
         }
-        for mode in [ReadOnly, WorkspaceWrite] {
+        for mode in [ReadOnly, WorkspaceWrite, FullAccess] {
             assert!(!chat::carries_mode(&registry, binding, mode));
         }
     }
