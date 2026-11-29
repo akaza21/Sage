@@ -224,15 +224,16 @@
 }
 
 .composer-unified-picker.composer__model-menu.menu-popover {
-  width: min(352px, calc(100vw - 24px));
-  max-width: min(352px, calc(100vw - 24px));
-  max-height: min(460px, calc(100vh - 16px));
+  width: min(376px, calc(100vw - 24px));
+  max-width: min(376px, calc(100vw - 24px));
+  max-height: min(480px, calc(100vh - 24px));
   padding: 0;
   overflow: hidden;
 }
 
 .composer-unified__harnesses {
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
   gap: 6px;
   padding: var(--space-2);
@@ -256,11 +257,11 @@
 .composer-unified__tab {
   display: inline-flex;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 5px var(--space-2);
+  padding: 4px var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--radius-menu-item);
   color: var(--color-text-secondary);
@@ -268,6 +269,12 @@
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
   cursor: pointer;
+}
+
+.composer-unified__tab > svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
 }
 
 .composer-unified__tab:hover:not(:disabled) {
@@ -311,6 +318,7 @@
 
 .composer-unified__search {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 6px;
   padding: var(--space-2);
@@ -346,14 +354,17 @@
 
 .composer-unified__models {
   display: flex;
-  min-height: 0;
+  min-height: 120px;
+  max-height: 220px;
   flex: 1 1 auto;
   flex-direction: column;
   padding: var(--space-1);
+  overflow-y: auto;
 }
 
 .composer-unified__effort {
   display: flex;
+  flex: 0 0 auto;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
@@ -398,6 +409,7 @@
 
 .composer-unified__footer {
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
   gap: 4px;
   padding: var(--space-2);
