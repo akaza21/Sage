@@ -20,6 +20,42 @@ impl HarnessCatalog {
         self.models_for(harness_id, simulator_in_catalog(), false)
     }
 
+    /// Installed non-simulator harnesses eligible for background pre-warming.
+    pub(crate) fn available_harness_ids(&self) -> Vec<String> {
+        self.definitions_for(false)
+            .into_iter()
+            .filter(|definition| definition.install_state == "available")
+            .map(|definition| definition.id)
+            .collect()
+    }
+
+    pub(crate) fn binding_id_for_harness(&self, harness_id: &str) -> Option<String> {
+        self.registry
+            .for_harness(harness_id)
+            .map(|record| record.binding_id().to_owned())
+    }
+
+    pub(crate) fn known_probed_usage(
+        &self,
+        harness_id: &str,
+    ) -> Option<(String, sage_acp_protocol::usage::UsageSnapshot)> {
+        let record = self.registry.for_harness(harness_id)?;
+        let snapshot = record.known_probed_usage()?;
+        Some((record.binding_id().to_owned(), snapshot))
+    }
+
+    pub(crate) fn probe_usage(
+        &self,
+        harness_id: &str,
+    ) -> Option<(String, sage_acp_protocol::usage::UsageSnapshot)> {
+        if harness_id == "codex" {
+            let _ = self.refresh_codex_registration();
+        }
+        let record = self.registry.for_harness(harness_id)?;
+        let snapshot = record.probe_usage()?;
+        Some((record.binding_id().to_owned(), snapshot))
+    }
+
     /// The harness's name when its build should list models and its latest
     /// probe listed none (it may still have been starting).
     pub fn models_unlisted(&self, harness_id: &str) -> Option<String> {

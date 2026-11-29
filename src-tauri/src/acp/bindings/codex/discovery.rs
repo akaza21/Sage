@@ -4,6 +4,7 @@ mod protocol;
 mod runner;
 pub(crate) mod schema;
 mod transport;
+mod usage_probe;
 
 pub(crate) use probe::CodexModelCatalog;
 pub(crate) use protocol::{CodexDiscoveryProtocol, DiscoveryRequest};

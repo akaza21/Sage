@@ -106,10 +106,30 @@ export function ProviderUsageRings({
 
   useEffect(() => {
     let alive = true;
+    let unlisten: (() => void) | undefined;
     read(false, () => alive);
     read(true, () => alive);
+    if (isTauriRuntime()) {
+      void import("@tauri-apps/api/event").then(({ listen }) =>
+        listen<ProviderUsageSummary>("provider-usage-changed-v1", (event) => {
+          if (!alive || !event.payload) return;
+          setData(event.payload);
+          setBusy(false);
+          window.dispatchEvent(
+            new CustomEvent("sage:usage", { detail: event.payload.quotas }),
+          );
+        }).then(
+          (remove) => {
+            if (alive) unlisten = remove;
+            else remove();
+          },
+          () => undefined,
+        ),
+      );
+    }
     return () => {
       alive = false;
+      unlisten?.();
     };
   }, []);
 
@@ -133,7 +153,9 @@ export function ProviderUsageRings({
             ? "Not installed"
             : needsSignIn
               ? "Sign in to track usage"
-              : "Signed in · Usage appears after a prompt";
+              : busy || !data
+                ? "Signed in · Checking usage…"
+                : "Signed in · Refresh to check usage";
           const canSignIn = available && needsSignIn;
           return (
             <div key={id} className="ur-provider">

@@ -143,6 +143,26 @@ impl BindingRecord {
         }
     }
 
+    pub(crate) fn known_probed_usage(&self) -> Option<sage_acp_protocol::usage::UsageSnapshot> {
+        match &self.admission {
+            Admission::ClaudeSdk(registration) => registration
+                .admitted()
+                .and_then(|binding| crate::acp::bindings::claude::sdk::known_usage(&binding)),
+            Admission::Codex(registration) => registration.known_probed_usage(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn probe_usage(&self) -> Option<sage_acp_protocol::usage::UsageSnapshot> {
+        match &self.admission {
+            Admission::ClaudeSdk(registration) => registration
+                .admitted()
+                .and_then(|binding| crate::acp::bindings::claude::sdk::probe_usage(&binding)),
+            Admission::Codex(registration) => registration.probe_usage(),
+            _ => None,
+        }
+    }
+
     #[cfg(any(test, all(windows, feature = "acp-fixture", debug_assertions)))]
     pub(crate) fn harness_id(&self) -> &'static str {
         self.harness_id

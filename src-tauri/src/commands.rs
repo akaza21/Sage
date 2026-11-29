@@ -67,6 +67,35 @@ pub async fn list_harness_models(
     models
 }
 
+/// Runs a harness's model probe synchronously off the main thread during
+/// background pre-warming, persisting models, draft commands, and any
+/// discovered default access mode changes.
+pub(crate) fn prewarm_harness_models(app: &tauri::AppHandle, state: &AppState, harness_id: &str) {
+    let access = |harnesses: &HarnessCatalog| {
+        harnesses
+            .definitions()
+            .into_iter()
+            .find(|definition| definition.id == harness_id)
+            .and_then(|definition| serde_json::to_value(definition.access_modes).ok())
+    };
+    let before = access(&state.harnesses);
+    if let Ok(models) = list_harness_models_inner(&state.harnesses, harness_id) {
+        let _ = state.settings.remember_harness_models(
+            harness_id,
+            &models,
+            sage_core::time::now_millis(),
+        );
+    }
+    if access(&state.harnesses) != before {
+        use tauri::Emitter;
+        let _ = app.emit(
+            "harness-discovery-changed-v1",
+            state.harnesses.onboarding_definitions(),
+        );
+    }
+    draft_commands::follow_probe(app, state, harness_id);
+}
+
 trait HarnessModelLookup: Clone + Send + Sync + 'static {
     fn list_models(&self, harness_id: &str) -> Result<Vec<ModelOption>, String>;
     /// The name the WebView shows for the harness, for an error about it.

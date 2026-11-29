@@ -378,6 +378,10 @@ impl CodexDiscoveryProtocol {
         })
     }
 
+    pub(super) fn next_probe_id(&mut self) -> Result<u64, CodexDiscoveryError> {
+        self.next_id()
+    }
+
     fn next_id(&mut self) -> Result<u64, CodexDiscoveryError> {
         self.next_request_id = self
             .next_request_id

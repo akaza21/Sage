@@ -14,6 +14,7 @@ use std::{
 use serde_json::{Value, json};
 
 use super::admission::{AdmittedClaudeSdkBinding, SDK_ARGS, launch_environment};
+use sage_acp_protocol::usage::UsageSnapshot;
 use sage_core::limits::LIMITS;
 use sage_domain::harness::ModelOption;
 
@@ -27,6 +28,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 const PROBE_BYTES: u64 = 4 * 1024 * 1024;
 const REQUEST_ID: &str = "sage-model-probe";
 const SETTINGS_ID: &str = "sage-settings-probe";
+const USAGE_ID: &str = "sage-usage-probe";
+const USAGE_REFRESH_COOLDOWN: Duration = Duration::from_secs(10);
 const MAX_EFFORT_LEVELS: usize = 16;
 const MAX_EFFORT_BYTES: usize = 64;
 /// A failed probe is most often a CLI still starting (the first launch after an update can
@@ -57,6 +60,7 @@ enum Probed {
 }
 
 static PROBED: Mutex<Option<([u8; 32], Probed)>> = Mutex::new(None);
+static PROBED_USAGE: Mutex<Option<([u8; 32], Instant, UsageSnapshot)>> = Mutex::new(None);
 /// Held while a probe runs, so concurrent lookups share its outcome.
 static PROBING: Mutex<()> = Mutex::new(());
 
@@ -84,9 +88,16 @@ pub(crate) fn models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOpti
         .and(binding.probe_executable())
         .and_then(|executable| run(executable, &launch_environment()));
     let unanswered = matches!(started, Some(None));
-    let probed = started
-        .flatten()
-        .map(|(reply, settings)| {
+    let raw = started.flatten();
+    if let Some(snapshot) = raw
+        .as_ref()
+        .and_then(|(_, _, usage)| usage.as_ref())
+        .and_then(super::bridge::parse_usage_snapshot)
+    {
+        *lock(&PROBED_USAGE) = Some((digest, Instant::now(), snapshot));
+    }
+    let probed = raw
+        .map(|(reply, settings, _)| {
             let commands = catalog(&reply);
             (
                 model_options(&reply),
@@ -103,6 +114,46 @@ pub(crate) fn models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOpti
         ),
     ));
     probed.map(|(models, ..)| models)
+}
+
+pub(crate) fn known_usage(binding: &AdmittedClaudeSdkBinding) -> Option<UsageSnapshot> {
+    match lock(&PROBED_USAGE).as_ref() {
+        Some((key, _, snapshot)) if *key == binding.binding_digest() => Some(snapshot.clone()),
+        _ => None,
+    }
+}
+
+/// Runs a bounded promptless `initialize` + `get_usage` probe when no fresh
+/// probed snapshot exists (coalesced under `PROBING` with a short cooldown).
+pub(crate) fn probe_usage(binding: &AdmittedClaudeSdkBinding) -> Option<UsageSnapshot> {
+    let digest = binding.binding_digest();
+    let fresh = || match lock(&PROBED_USAGE).as_ref() {
+        Some((key, at, snapshot)) if *key == digest && at.elapsed() < USAGE_REFRESH_COOLDOWN => {
+            Some(snapshot.clone())
+        }
+        _ => None,
+    };
+    if let Some(snapshot) = fresh() {
+        return Some(snapshot);
+    }
+    let _probing = lock(&PROBING);
+    if let Some(snapshot) = fresh() {
+        return Some(snapshot);
+    }
+    let reply = binding
+        .revalidate()
+        .ok()
+        .and(binding.probe_executable())
+        .and_then(|executable| run(executable, &launch_environment()))
+        .flatten();
+    let snapshot = reply
+        .as_ref()
+        .and_then(|(_, _, usage)| usage.as_ref())
+        .and_then(super::bridge::parse_usage_snapshot);
+    if let Some(snapshot) = snapshot.clone() {
+        *lock(&PROBED_USAGE) = Some((digest, Instant::now(), snapshot));
+    }
+    snapshot
 }
 
 pub(crate) fn known_models(binding: &AdmittedClaudeSdkBinding) -> Option<Vec<ModelOption>> {
@@ -181,12 +232,11 @@ fn profile_directory(environment: &[(OsString, OsString)]) -> Option<PathBuf> {
         .filter(|path| path.is_absolute() && path.is_dir())
 }
 
-/// `None` when the CLI could not be started; otherwise the `initialize` reply, and the
-/// `get_settings` reply when Claude Code gave one, or `None` when it gave no answer in time.
-fn run(
-    executable: &Path,
-    environment: &[(OsString, OsString)],
-) -> Option<Option<(Value, Option<Value>)>> {
+type ProbeReplies = (Value, Option<Value>, Option<Value>);
+
+/// `None` when the CLI could not be started; otherwise the `initialize` reply,
+/// the `get_settings` reply, and the `get_usage` reply when Claude Code gave them.
+fn run(executable: &Path, environment: &[(OsString, OsString)]) -> Option<Option<ProbeReplies>> {
     let mut command = Command::new(executable);
     command
         .args(SDK_ARGS)
@@ -205,7 +255,7 @@ fn run(
     let mut child = command.spawn().ok()?;
     let stdout = child.stdout.take();
     let mut stdin = child.stdin.take();
-    let (sender, receiver) = mpsc::sync_channel(2);
+    let (sender, receiver) = mpsc::sync_channel(4);
     if let Some(stdout) = stdout {
         thread::spawn(move || {
             let lines = BufReader::new(stdout.take(PROBE_BYTES)).lines();
@@ -216,12 +266,29 @@ fn run(
             }
         });
     }
-    let request = |id: &str, subtype: &str| json!({"type": "control_request", "request_id": id, "request": {"subtype": subtype}});
+    let request = |id: &str, body: Value| json!({"type": "control_request", "request_id": id, "request": body});
     let written = stdin.as_mut().is_some_and(|stdin| {
-        writeln!(stdin, "{}", request(REQUEST_ID, "initialize"))
-            .and_then(|()| writeln!(stdin, "{}", request(SETTINGS_ID, "get_settings")))
-            .and_then(|()| stdin.flush())
-            .is_ok()
+        writeln!(
+            stdin,
+            "{}",
+            request(REQUEST_ID, json!({"subtype": "initialize"}))
+        )
+        .and_then(|()| {
+            writeln!(
+                stdin,
+                "{}",
+                request(SETTINGS_ID, json!({"subtype": "get_settings"}))
+            )
+        })
+        .and_then(|()| {
+            writeln!(
+                stdin,
+                "{}",
+                request(USAGE_ID, super::bridge::usage_read_request())
+            )
+        })
+        .and_then(|()| stdin.flush())
+        .is_ok()
     });
     let reply = written.then(|| collect(&receiver)).flatten();
     // Never a bare kill: closing stdin ends Claude Code's stream-json input,
@@ -236,12 +303,13 @@ fn run(
 
 type Answer = (&'static str, Option<Value>);
 
-/// The `initialize` reply and the settings reply, matched by id in whatever order they come.
-/// Settings that have not come [`SETTINGS_TIMEOUT`] after `initialize` stay unknown.
-fn collect(answers: &mpsc::Receiver<Answer>) -> Option<(Value, Option<Value>)> {
+/// The `initialize`, `get_settings`, and `get_usage` replies, matched by id in
+/// whatever order they come. Optional replies that have not arrived within
+/// [`SETTINGS_TIMEOUT`] after `initialize` stay unknown.
+fn collect(answers: &mpsc::Receiver<Answer>) -> Option<ProbeReplies> {
     let deadline = Instant::now() + PROBE_TIMEOUT;
-    let (mut initialized, mut settings) = (None, None);
-    while settings.is_none() || initialized.is_none() {
+    let (mut initialized, mut settings, mut usage) = (None, None, None);
+    while initialized.is_none() || settings.is_none() || usage.is_none() {
         let until = match initialized {
             Some(_) => deadline.min(Instant::now() + SETTINGS_TIMEOUT),
             None => deadline,
@@ -252,11 +320,13 @@ fn collect(answers: &mpsc::Receiver<Answer>) -> Option<(Value, Option<Value>)> {
         };
         if id == REQUEST_ID {
             initialized = Some(reply?);
-        } else {
+        } else if id == SETTINGS_ID {
             settings = Some(reply);
+        } else if id == USAGE_ID {
+            usage = Some(reply);
         }
     }
-    initialized.map(|initialized| (initialized, settings.flatten()))
+    initialized.map(|initialized| (initialized, settings.flatten(), usage.flatten()))
 }
 
 /// An answer to one of the probe's requests: its id, and its reply when it succeeded.
@@ -266,7 +336,7 @@ fn answer(line: &str) -> Option<(&'static str, Option<Value>)> {
     if value["type"] != "control_response" {
         return None;
     }
-    let id = [REQUEST_ID, SETTINGS_ID]
+    let id = [REQUEST_ID, SETTINGS_ID, USAGE_ID]
         .into_iter()
         .find(|id| response["request_id"] == *id)?;
     let reply = (response["subtype"] == "success").then(|| response["response"].clone());
@@ -376,19 +446,29 @@ mod tests {
     #[test]
     fn answers_are_matched_by_id_in_either_order_and_a_refused_initialize_fails() {
         let collected = |answers: Vec<Answer>| {
-            let (sender, receiver) = mpsc::sync_channel(2);
+            let (sender, receiver) = mpsc::sync_channel(4);
             for answer in answers {
                 sender.send(answer).unwrap();
             }
+            drop(sender);
             collect(&receiver)
         };
         let models = || Some(json!({"models": [{"value": "default"}]}));
         let settings = || Some(json!({"effective": {}}));
-        let (reply, read) =
-            collected(vec![(SETTINGS_ID, settings()), (REQUEST_ID, models())]).unwrap();
-        assert_eq!((reply, read), (models().unwrap(), settings()));
-        let (reply, read) = collected(vec![(SETTINGS_ID, None), (REQUEST_ID, models())]).unwrap();
-        assert_eq!((reply, read), (models().unwrap(), None));
+        let usage = || Some(json!({"rate_limits_available": true, "rate_limits": {}}));
+        let (reply, read, read_usage) = collected(vec![
+            (USAGE_ID, usage()),
+            (SETTINGS_ID, settings()),
+            (REQUEST_ID, models()),
+        ])
+        .unwrap();
+        assert_eq!(
+            (reply, read, read_usage),
+            (models().unwrap(), settings(), usage())
+        );
+        let (reply, read, read_usage) =
+            collected(vec![(SETTINGS_ID, None), (REQUEST_ID, models())]).unwrap();
+        assert_eq!((reply, read, read_usage), (models().unwrap(), None, None));
         assert!(collected(vec![(REQUEST_ID, None), (SETTINGS_ID, settings())]).is_none());
     }
 

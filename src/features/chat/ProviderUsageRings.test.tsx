@@ -142,7 +142,7 @@ it("shows only Claude Code and Codex quotas with 5h/Weekly toggle and no API spe
   expect(screen.getByText("Fable weekly limit")).toBeVisible();
   expect(screen.getByText("91% left")).toBeVisible();
   expect(
-    screen.getByText("Signed in · Usage appears after a prompt"),
+    screen.getByText("Signed in · Refresh to check usage"),
   ).toBeVisible();
   expect(screen.queryByText("Set cap")).toBeNull();
   expect(screen.queryByText("Anthropic")).toBeNull();

@@ -173,8 +173,17 @@ pub(super) fn turn_spend(sdk: &Value) -> Option<TurnSpendReport> {
 
 /// The read asks only for the limits; the transcript scan behind `/usage`'s
 /// breakdown reads a week of local transcripts that Sage never shows.
-pub(super) fn read_request() -> Value {
+pub(in crate::acp::bindings::claude::sdk) fn read_request() -> Value {
     json!({"subtype": "get_usage", "skip_behaviors": true})
+}
+
+pub(in crate::acp::bindings::claude::sdk) fn parse_usage_snapshot(
+    reply: &Value,
+) -> Option<UsageSnapshot> {
+    match usage_reply(reply)? {
+        UsageReply::Limits(snapshot) => Some(snapshot),
+        UsageReply::Unsupported => None,
+    }
 }
 
 /// A failed or unreadable reply is refused and leaves the last snapshot standing.

@@ -5,7 +5,44 @@ impl AppState {
     pub(crate) fn refresh_harnesses_after_window_shown(app: tauri::AppHandle) {
         tauri::async_runtime::spawn_blocking(move || {
             Self::rediscover_harnesses(&app);
+            Self::prewarm_installed_harnesses(&app);
         });
+    }
+
+    /// Pre-warms model catalogs, draft commands, and promptless quota snapshots
+    /// for every installed harness in parallel off the main thread so switching
+    /// harnesses and inspecting provider usage work immediately without waiting
+    /// for a first prompt.
+    pub(crate) fn prewarm_installed_harnesses(app: &tauri::AppHandle) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tauri::Emitter;
+
+        let state = app.state::<AppState>();
+        let harness_ids = state.harnesses.available_harness_ids();
+        if harness_ids.is_empty() {
+            return;
+        }
+        let usage_updated = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            for harness_id in &harness_ids {
+                let usage_updated = &usage_updated;
+                let state = &*state;
+                scope.spawn(move || {
+                    crate::commands::prewarm_harness_models(app, state, harness_id);
+                    if let Some((binding_id, snapshot)) =
+                        state.harnesses.known_probed_usage(harness_id)
+                        && state.acp.record_probed_quota(&binding_id, &snapshot)
+                    {
+                        usage_updated.store(true, Ordering::Relaxed);
+                    }
+                });
+            }
+        });
+        if usage_updated.load(Ordering::Relaxed)
+            && let Ok(summary) = state.acp.provider_usage()
+        {
+            let _ = app.emit("provider-usage-changed-v1", summary);
+        }
     }
 
     /// Discovers the installed harnesses again and re-admits them, so a

@@ -36,6 +36,7 @@ export function AgentRailTelemetry({
       onQuotas(readProviderQuotas((e as CustomEvent).detail));
     addEventListener("sage:usage", onUsage);
     let alive = true;
+    let unlisten: (() => void) | undefined;
     if (isTauriRuntime()) {
       const noop = () => undefined;
       void invokeNative<{ hostName?: string }>("get_local_host_info").then(
@@ -46,9 +47,18 @@ export function AgentRailTelemetry({
         (r) => alive && onQuotas(readProviderQuotas(r?.quotas)),
         noop,
       );
+      void import("@tauri-apps/api/event").then(({ listen }) =>
+        listen<{ quotas?: unknown }>("provider-usage-changed-v1", (event) => {
+          if (alive) onQuotas(readProviderQuotas(event.payload?.quotas));
+        }).then((remove) => {
+          if (alive) unlisten = remove;
+          else remove();
+        }, noop),
+      );
     }
     return () => {
       alive = false;
+      unlisten?.();
       removeEventListener("sage:usage", onUsage);
     };
   }, [onHost, onQuotas]);

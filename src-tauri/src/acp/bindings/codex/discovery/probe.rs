@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use sage_acp_protocol::contract::RuntimeEpoch;
+use sage_acp_protocol::{contract::RuntimeEpoch, usage::UsageSnapshot};
 use sage_domain::harness::ModelOption;
 #[cfg(unix)]
 use sage_process::process_group::ProcessGroup as ProbeTree;
@@ -27,8 +27,9 @@ use super::{
     CodexDiscoveryProtocol,
     runner::{
         CodexDiscoveryDeadline, CodexDiscoveryRunError, DiscoveryTransport, DiscoveryZeroProcess,
-        RevalidationCheckpoint, run_discovery_protocol,
+        RevalidationCheckpoint, run_discovery_protocol_with_usage,
     },
+    usage_probe::run_usage_only,
 };
 use crate::acp::{
     bindings::codex::AdmittedCodexBinding,
@@ -46,6 +47,7 @@ const SETTLE_POLL: Duration = Duration::from_millis(5);
 /// Startup output and four catalog pages; this bounds a misbehaving CLI.
 const PROBE_BYTES: u64 = 4 * 1024 * 1024;
 const RETRY_AFTER: Duration = Duration::from_secs(60);
+const USAGE_REFRESH_COOLDOWN: Duration = Duration::from_secs(10);
 /// Time kept before the cleanup deadline to stop a reader whose output a
 /// process outside the probe's tree still holds open.
 const READER_STOP: Duration = Duration::from_millis(200);
@@ -71,12 +73,35 @@ struct CatalogState {
     /// does not replace it.
     revision: u64,
     listed: Option<([u8; 32], Listed)>,
+    usage: Option<([u8; 32], Instant, UsageSnapshot)>,
 }
 
 impl CatalogState {
     fn store(&mut self, binding_digest: [u8; 32], listed: Listed) {
         self.revision = self.revision.wrapping_add(1);
         self.listed = Some((binding_digest, listed));
+    }
+
+    fn store_usage(&mut self, binding_digest: [u8; 32], snapshot: UsageSnapshot) {
+        self.usage = Some((binding_digest, Instant::now(), snapshot));
+    }
+
+    fn known_usage(&self, binding_digest: [u8; 32]) -> Option<UsageSnapshot> {
+        match &self.usage {
+            Some((digest, _, snapshot)) if *digest == binding_digest => Some(snapshot.clone()),
+            _ => None,
+        }
+    }
+
+    fn fresh_usage(&self, binding_digest: [u8; 32]) -> Option<UsageSnapshot> {
+        match &self.usage {
+            Some((digest, at, snapshot))
+                if *digest == binding_digest && at.elapsed() < USAGE_REFRESH_COOLDOWN =>
+            {
+                Some(snapshot.clone())
+            }
+            _ => None,
+        }
     }
 
     fn models(&self, binding_digest: [u8; 32]) -> Option<Vec<ModelOption>> {
@@ -130,13 +155,19 @@ impl CodexModelCatalog {
             let state = lock(&self.state);
             (state.generation, state.revision)
         };
-        let models = CodexDiscoveryDeadline::starting_now(operation, cleanup)
+        let probed = CodexDiscoveryDeadline::starting_now(operation, cleanup)
             .ok()
-            .and_then(|deadline| probe(binding, deadline, &self.unresolved))
-            .filter(|models| !models.is_empty());
+            .and_then(|deadline| probe(binding, deadline, &self.unresolved));
+        let (models, usage) = match probed {
+            Some((models, usage)) => ((!models.is_empty()).then_some(models), usage),
+            None => (None, None),
+        };
         let mut state = lock(&self.state);
         if state.generation != generation {
             return None;
+        }
+        if let Some(snapshot) = usage {
+            state.store_usage(digest, snapshot);
         }
         if state.revision != revision {
             return state.models(digest);
@@ -146,6 +177,33 @@ impl CodexModelCatalog {
             .map_or_else(|| Listed::Failed(Instant::now()), Listed::Models);
         state.store(digest, listed);
         models
+    }
+
+    pub(crate) fn known_usage(&self, binding_digest: [u8; 32]) -> Option<UsageSnapshot> {
+        lock(&self.state).known_usage(binding_digest)
+    }
+
+    pub(crate) fn probe_usage(&self, binding: &AdmittedCodexBinding) -> Option<UsageSnapshot> {
+        let digest = binding.binding_digest();
+        if let Some(fresh) = lock(&self.state).fresh_usage(digest) {
+            return Some(fresh);
+        }
+        let _probing = lock(&self.probing);
+        if let Some(fresh) = lock(&self.state).fresh_usage(digest) {
+            return Some(fresh);
+        }
+        let generation = lock(&self.state).generation;
+        let snapshot = CodexDiscoveryDeadline::starting_now(PROBE_OPERATION, PROBE_CLEANUP)
+            .ok()
+            .and_then(|deadline| probe_usage_only(binding, deadline, &self.unresolved));
+        let mut state = lock(&self.state);
+        if state.generation != generation {
+            return None;
+        }
+        if let Some(snapshot) = snapshot.clone() {
+            state.store_usage(digest, snapshot);
+        }
+        snapshot
     }
 
     fn settled(&self, binding_digest: [u8; 32]) -> Option<Option<Vec<ModelOption>>> {
@@ -187,6 +245,7 @@ impl CodexModelCatalog {
         let mut state = lock(&self.state);
         state.generation = state.generation.wrapping_add(1);
         state.listed = None;
+        state.usage = None;
     }
 }
 
@@ -196,7 +255,38 @@ fn probe(
     binding: &AdmittedCodexBinding,
     deadline: CodexDiscoveryDeadline,
     unresolved: &Arc<AtomicUsize>,
-) -> Option<Vec<ModelOption>> {
+) -> Option<(Vec<ModelOption>, Option<UsageSnapshot>)> {
+    let mut transport = spawn_probe_transport(binding, deadline, unresolved)?;
+    let runtime_epoch = RuntimeEpoch::new(PROBE_EPOCH).ok()?;
+    let mut protocol = CodexDiscoveryProtocol::from_admitted_binding(binding, runtime_epoch);
+    run_discovery_protocol_with_usage(&mut protocol, &mut transport, PROBE_EPOCH, deadline)
+        .ok()
+        .map(|(content, usage)| {
+            let models = content
+                .models
+                .iter()
+                .map(|model| (&CodexDiscoveryModel::from(model)).into())
+                .collect();
+            (models, usage)
+        })
+}
+
+fn probe_usage_only(
+    binding: &AdmittedCodexBinding,
+    deadline: CodexDiscoveryDeadline,
+    unresolved: &Arc<AtomicUsize>,
+) -> Option<UsageSnapshot> {
+    let mut transport = spawn_probe_transport(binding, deadline, unresolved)?;
+    let runtime_epoch = RuntimeEpoch::new(PROBE_EPOCH).ok()?;
+    let mut protocol = CodexDiscoveryProtocol::from_admitted_binding(binding, runtime_epoch);
+    run_usage_only(&mut protocol, &mut transport, PROBE_EPOCH, deadline)
+}
+
+fn spawn_probe_transport<'a>(
+    binding: &'a AdmittedCodexBinding,
+    deadline: CodexDiscoveryDeadline,
+    unresolved: &Arc<AtomicUsize>,
+) -> Option<ProbeTransport<'a>> {
     if !binding.is_observed() || binding.is_desktop_fixture() {
         return None;
     }
@@ -224,23 +314,12 @@ fn probe(
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     isolate(&mut command);
-    let mut transport = ProbeTransport::spawn(
+    ProbeTransport::spawn(
         command,
         binding,
         deadline.cleanup_end(),
         Arc::clone(unresolved),
-    )?;
-    let runtime_epoch = RuntimeEpoch::new(PROBE_EPOCH).ok()?;
-    let mut protocol = CodexDiscoveryProtocol::from_admitted_binding(binding, runtime_epoch);
-    run_discovery_protocol(&mut protocol, &mut transport, PROBE_EPOCH, deadline)
-        .ok()
-        .map(|content| {
-            content
-                .models
-                .iter()
-                .map(|model| (&CodexDiscoveryModel::from(model)).into())
-                .collect()
-        })
+    )
 }
 
 fn profile_directory(environment: &[(OsString, OsString)]) -> Option<PathBuf> {

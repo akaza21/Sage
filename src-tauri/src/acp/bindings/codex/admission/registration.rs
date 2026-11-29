@@ -148,6 +148,16 @@ impl CodexBindingRegistration {
         }
     }
 
+    pub(crate) fn known_probed_usage(&self) -> Option<sage_acp_protocol::usage::UsageSnapshot> {
+        let binding = self.admitted()?;
+        self.authority.models.known_usage(binding.binding_digest())
+    }
+
+    pub(crate) fn probe_usage(&self) -> Option<sage_acp_protocol::usage::UsageSnapshot> {
+        let binding = self.admitted()?;
+        self.authority.models.probe_usage(&binding)
+    }
+
     pub(crate) fn invalidate_drift(&self) {
         *self.lock_state() = CodexRegistrationState::Unavailable(CodexAdmissionUnavailable::Drift);
     }

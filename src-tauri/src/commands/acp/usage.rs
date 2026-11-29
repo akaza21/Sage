@@ -56,11 +56,36 @@ pub(crate) async fn get_acp_provider_usage(
     let refresh = request.and_then(|req| req.refresh).unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
-        let acp = &app.state::<AppState>().acp;
+        let state = app.state::<AppState>();
         if refresh {
-            acp.refresh_live_quotas();
+            let live_bindings = state.acp.refresh_live_quotas();
+            let cold_harnesses: Vec<String> = state
+                .harnesses
+                .available_harness_ids()
+                .into_iter()
+                .filter(|harness_id| {
+                    state
+                        .harnesses
+                        .binding_id_for_harness(harness_id)
+                        .is_some_and(|binding_id| !live_bindings.contains(&binding_id))
+                })
+                .collect();
+            if !cold_harnesses.is_empty() {
+                std::thread::scope(|scope| {
+                    for harness_id in &cold_harnesses {
+                        let state = &*state;
+                        scope.spawn(move || {
+                            if let Some((binding_id, snapshot)) =
+                                state.harnesses.probe_usage(harness_id)
+                            {
+                                state.acp.record_probed_quota(&binding_id, &snapshot);
+                            }
+                        });
+                    }
+                });
+            }
         }
-        acp.provider_usage().map_err(|_| internal_error())
+        state.acp.provider_usage().map_err(|_| internal_error())
     })
     .await
     .map_err(|_| internal_error())?

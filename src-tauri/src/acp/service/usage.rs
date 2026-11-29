@@ -218,7 +218,28 @@ impl AcpService {
         cell.state()
     }
 
-    pub(crate) fn refresh_live_quotas(&self) {
+    pub(crate) fn record_probed_quota(&self, binding_id: &str, snapshot: &UsageSnapshot) -> bool {
+        let windows = windows_from_snapshot(snapshot);
+        if windows.is_empty() && !snapshot.limit_reached && snapshot.plan.is_none() {
+            return false;
+        }
+        let record = HarnessQuotaRecord {
+            harness_id: binding_id.to_owned(),
+            plan: snapshot.plan.clone(),
+            limit_reached: snapshot.limit_reached,
+            updated_at_ms: current_unix_ms(),
+            windows,
+        };
+        match self.database.provider_usage().record_harness_quota(&record) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(%error, binding_id, "failed to persist probed harness quota");
+                false
+            }
+        }
+    }
+
+    pub(crate) fn refresh_live_quotas(&self) -> std::collections::HashSet<String> {
         let targets: Vec<_> = self
             .lanes()
             .filter_map(|lane| {
@@ -231,7 +252,7 @@ impl AcpService {
             })
             .collect();
         if targets.is_empty() {
-            return;
+            return std::collections::HashSet::new();
         }
         for (owner, _, _) in &targets {
             let _ = self.read_usage(owner.clone());
@@ -255,6 +276,21 @@ impl AcpService {
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
+        let mut refreshed = std::collections::HashSet::new();
+        let conn = self.database.connection();
+        for (owner, cell, _) in &targets {
+            if !matches!(cell.state(), UsageState::Usage { .. }) {
+                continue;
+            }
+            if let Ok(binding_id) = conn.query_row(
+                "SELECT binding_id FROM agent_sessions WHERE id = ?1",
+                [owner.session_id.as_str()],
+                |row| row.get::<_, String>(0),
+            ) {
+                refreshed.insert(binding_id);
+            }
+        }
+        refreshed
     }
 
     pub(crate) fn provider_usage(&self) -> AppResult<ProviderUsageSummaryDto> {

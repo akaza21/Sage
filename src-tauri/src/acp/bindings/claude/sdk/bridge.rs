@@ -34,7 +34,7 @@ mod usage;
 
 pub(in crate::acp::bindings::claude::sdk) use outbound::BridgeCommand;
 pub(super) use types::*;
-pub(super) use usage::UsageReply;
+pub(super) use usage::{UsageReply, parse_usage_snapshot, read_request as usage_read_request};
 
 const MAX_PENDING: usize = 32;
 /// Approval cards the session holds until the user's answer is written:
