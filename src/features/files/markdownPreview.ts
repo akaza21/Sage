@@ -235,20 +235,20 @@ function webLink(destination: string): string | null {
 function fileLinkCandidate(destination: string): boolean {
   if (
     utf8Bytes(destination).length > MAX_CHAT_FILE_LINK_PATH_BYTES ||
-    destination.startsWith("//") ||
-    destination.startsWith("\\\\")
+    /^(?:\/\/|\\\\)/.test(destination)
   )
     return false;
   const path = destination.replace(/:[1-9][0-9]*$/u, "");
   if (
     /[?#]/u.test(path) ||
-    path
-      .split("")
-      .some((character) => character < " " || character === "\u007f") ||
+    [...path].some((c) => c < " " || c === "\u007f") ||
     path.split(/[\\/]/u).includes("..")
   )
     return false;
-  return !/^[a-z][a-z0-9+.-]*:/iu.test(path) || /^[a-z]:[\\/]/iu.test(path);
+  return (
+    !/^(?!artifact:)[a-z][a-z0-9+.-]*:/iu.test(path) ||
+    /^[a-z]:[\\/]/iu.test(path)
+  );
 }
 
 export function latestMarkdownLine(source: string): string {

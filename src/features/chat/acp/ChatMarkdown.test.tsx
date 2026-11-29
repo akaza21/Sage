@@ -22,6 +22,7 @@ import {
 } from "../../../app/openAgentArtifact";
 import { useWorkbenchStore } from "../../../app/store";
 import { useAgentPaneViews } from "../../../workbench/agentPaneViews";
+import { useChatArtifactsStore } from "../../../workbench/chatArtifactsStore";
 import type { AgentArtifactOwner } from "../../../domain/agentArtifact";
 
 vi.mock("../../../app/openAgentArtifact", () => ({
@@ -631,5 +632,67 @@ describe("ChatMarkdown inline code file and folder chips", () => {
     );
     render(<ChatMarkdown text={items} fileReferenceOwner={owner} />);
     await waitFor(() => expect(resolve).toHaveBeenCalledTimes(32));
+  });
+
+  it("opens inline artifact links and inline artifact code chips in the right pane", () => {
+    useAgentPaneViews.setState({
+      views: [],
+      selected: null,
+      tab: null,
+      opened: 0,
+    });
+    useChatArtifactsStore.setState({
+      artifactsByChat: {
+        "chat-inline": [
+          {
+            id: "plan-inline-1",
+            projectId: "project-inline",
+            chatId: "chat-inline",
+            turnId: "turn-1",
+            title: "Migration Plan",
+            kind: "markdown",
+            summary: "Plan summary",
+            actionable: true,
+            version: 1,
+            unresolvedAnnotationCount: 0,
+            resolvedAnnotationCount: 0,
+            createdAt: 100,
+            updatedAt: 100,
+            filePath: null,
+          },
+        ],
+      },
+      autoOpenArtifacts: true,
+      preferencesLoaded: true,
+    });
+    render(
+      <ChatMarkdown
+        text={
+          "See [Migration Plan](artifact:plan-inline-1) and `artifact:plan-inline-1`."
+        }
+        fileReferenceOwner={
+          {
+            projectId: "project-inline",
+            chatId: "chat-inline",
+            sessionId: "session-inline",
+          } as AgentArtifactOwner
+        }
+      />,
+    );
+    const buttons = screen.getAllByRole("button", {
+      name: "Open artifact Migration Plan",
+    });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]);
+    const pane = useAgentPaneViews.getState();
+    expect(pane.views).toEqual([
+      expect.objectContaining({
+        chatId: "chat-inline",
+        kind: "artifact",
+        title: "Migration Plan",
+        source: "plan-inline-1",
+      }),
+    ]);
+    useChatArtifactsStore.setState({ artifactsByChat: {} });
   });
 });

@@ -1,8 +1,11 @@
+use crate::acp::artifacts::ArtifactCapability;
 use serde_json::{Value, json};
 use std::fmt;
+use std::sync::Arc;
 
 mod browser_notice;
 pub(crate) mod channel;
+mod claude;
 pub(crate) mod inventory;
 
 pub(crate) use channel::{McpChangedV1, McpChannel, McpNoticeSink};
@@ -190,6 +193,7 @@ fn absolute_path(value: &str) -> bool {
 pub(crate) struct McpAdmission {
     servers: Vec<McpServerDescriptor>,
     browser_unavailable_notice: Option<&'static str>,
+    artifact_capability: Option<Arc<dyn ArtifactCapability>>,
 }
 
 impl fmt::Debug for McpAdmission {
@@ -201,6 +205,13 @@ impl fmt::Debug for McpAdmission {
 }
 
 impl McpAdmission {
+    pub(crate) fn set_artifact_capability(&mut self, capability: Arc<dyn ArtifactCapability>) {
+        self.artifact_capability = Some(capability);
+    }
+
+    pub(crate) fn artifact_capability(&self) -> Option<&Arc<dyn ArtifactCapability>> {
+        self.artifact_capability.as_ref()
+    }
     #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
     pub(crate) fn is_empty(&self) -> bool {
         self.servers.is_empty()
@@ -288,23 +299,7 @@ impl McpAdmission {
     }
 
     pub(crate) fn codex_environment(&self) -> Result<Vec<(String, String)>, McpDescriptorError> {
-        let mut result = Vec::new();
-        for server in &self.servers {
-            let env = match server {
-                McpServerDescriptor::Stdio { env, .. } => env,
-                McpServerDescriptor::BrowserStdio(browser) => &browser.env,
-            };
-            for item in env {
-                if result
-                    .iter()
-                    .any(|(name, _): &(String, String)| name.eq_ignore_ascii_case(&item.name))
-                {
-                    return Err(McpDescriptorError::Invalid);
-                }
-                result.push((item.name.clone(), item.value.clone()));
-            }
-        }
-        Ok(result)
+        self.stdio_environment()
     }
 
     #[cfg_attr(
@@ -340,6 +335,7 @@ impl McpAdmission {
         Ok(Self {
             servers,
             browser_unavailable_notice: None,
+            artifact_capability: None,
         })
     }
 

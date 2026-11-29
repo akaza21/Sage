@@ -6,6 +6,7 @@ import type { ResourceRef } from "../../../domain/workbench";
 import { isTauriRuntime } from "../../../ports/desktopRuntime";
 import { acpDesktop } from "../../../services/acpDesktop";
 import { RotateCcw } from "../../../ui/leanIcons";
+import { TurnArtifactsSlot } from "../../../workbench/TurnArtifactsSlot";
 import { isSideChatId } from "../../../workbench/sideChatState";
 import { AnswerActionButton, AnswerActions } from "../AnswerActions";
 import type { TurnListHost } from "../chatScroll";
@@ -16,8 +17,7 @@ import { TurnDaySeparator } from "./AcpTurnDates";
 import {
   chronologicalTurnItems,
   promptAttachmentItems,
-  turnBindingId,
-  currentSession,
+  turnPropsUnchanged,
 } from "./acpTurnState";
 import { projectRootLabelKey, projectRootLabels } from "./agentEditSummary";
 import {
@@ -49,271 +49,258 @@ import { VirtualTurnList } from "./VirtualTurnList";
 import type { AcpChatPresentationProps } from "./acpChatPresentationTypes";
 export type { AcpChatPresentationProps } from "./acpChatPresentationTypes";
 
-export const Turn = memo(
-  function Turn({
-    page,
-    turn,
-    rootLabels,
-    workspaceChanges,
-    workspaceIncomplete = false,
-    onOpenResource,
-    onRetry,
-    inherited = false,
-    latest = false,
-    fileSummaryInDock = false,
-  }: {
-    page: AcpChatPage;
-    turn: TurnProjection;
-    inherited?: boolean;
-    latest?: boolean;
-    fileSummaryInDock?: boolean;
-    rootLabels?: Readonly<Record<string, string>>;
-    workspaceChanges?: readonly TurnWorkspaceChange[];
-    workspaceIncomplete?: boolean;
-    onOpenResource?: AcpChatPresentationProps["onOpenResource"];
-    onRetry?: () => void;
-  }) {
-    const primary = turn.items.filter(
-      (item) => item.origin === "primary" && item.kind !== "fileChangeDiff",
-    );
-    const interactive = !inherited && turn.sessionId === page.currentSessionId;
-    const failurePage = latest && interactive ? page : undefined;
-    const fileReferenceOwner: AgentArtifactOwner | undefined =
-      rootLabels && page.projectId && page.chatId && page.currentSessionId
-        ? {
-            projectId: page.projectId,
-            chatId: page.chatId,
-            sessionId: page.currentSessionId,
-          }
-        : undefined;
-    const openForTurn = useMemo(() => {
-      if (!interactive || !onOpenResource) return undefined;
-      const actionOrigin = {
-        projectId: page.projectId,
-        chatId: page.chatId,
-        sessionId: turn.sessionId,
-      };
-      return (resource: ResourceRef, target: OpenResourceTarget = "file") =>
-        onOpenResource(resource, target, actionOrigin);
-    }, [
-      interactive,
-      onOpenResource,
-      page.chatId,
-      page.projectId,
-      turn.sessionId,
-    ]);
-    const terminal = terminalTurnStates.has(turn.state);
-    const stopped = turn.state === "cancelled" || turn.state === "interrupted";
-    const promptItems = primary.filter(
-      (item) => item.kind === "text" && item.payload.role === "user",
-    );
-    const attachmentItems = promptAttachmentItems(primary);
-    const attachmentIds = new Set(attachmentItems.map((item) => item.id));
-    const chronologicalItems = chronologicalTurnItems(
-      primary,
-      attachmentIds,
-      terminal,
-      turn.sessionActivities?.some((a) => a.kind === "compaction"),
-    );
-    const newestItems = [...chronologicalItems].reverse();
-    const finalAnswer = terminal
-      ? newestItems.find(
-          (item): item is Extract<AcpItem, { kind: "text" }> =>
-            item.kind === "text" && item.payload.role === "assistant",
-        )
+export const Turn = memo(function Turn({
+  page,
+  turn,
+  rootLabels,
+  workspaceChanges,
+  workspaceIncomplete = false,
+  onOpenResource,
+  onRetry,
+  inherited = false,
+  latest = false,
+  fileSummaryInDock = false,
+}: {
+  page: AcpChatPage;
+  turn: TurnProjection;
+  inherited?: boolean;
+  latest?: boolean;
+  fileSummaryInDock?: boolean;
+  rootLabels?: Readonly<Record<string, string>>;
+  workspaceChanges?: readonly TurnWorkspaceChange[];
+  workspaceIncomplete?: boolean;
+  onOpenResource?: AcpChatPresentationProps["onOpenResource"];
+  onRetry?: () => void;
+}) {
+  const primary = turn.items.filter(
+    (item) => item.origin === "primary" && item.kind !== "fileChangeDiff",
+  );
+  const interactive = !inherited && turn.sessionId === page.currentSessionId;
+  const failurePage = latest && interactive ? page : undefined;
+  const fileReferenceOwner: AgentArtifactOwner | undefined =
+    rootLabels && page.projectId && page.chatId && page.currentSessionId
+      ? {
+          projectId: page.projectId,
+          chatId: page.chatId,
+          sessionId: page.currentSessionId,
+        }
       : undefined;
-    const liveThought = newestItems.find(
-      (item) =>
-        item.kind === "thoughtSummary" &&
-        !terminalItemLifecycles.has(item.lifecycle),
-    );
-    const failureItem =
-      turn.state === "failed" ? turnReasonErrorItem(turn) : undefined;
-    const plan = settledPlan(chronologicalItems, terminal);
-    // Settled reasoning stays as a "Thought for" row; only the latest live
-    // one shimmers. A settled plan folds into the chip beside Worked for.
-    const workingItems = chronologicalItems.filter(
-      (item) =>
-        item.id !== failureItem?.id &&
-        item.id !== finalAnswer?.id &&
-        !(terminal && item.kind === "plan") &&
-        (item.kind !== "thoughtSummary" ||
-          terminalItemLifecycles.has(item.lifecycle) ||
-          (!terminal && item.id === liveThought?.id)),
-    );
-    const text = finalAnswer?.payload.text;
-    // Rust forks only the latest Turn.
-    const actions = text ? (
-      <AnswerActions
-        text={text}
-        createdAt={finalAnswer.createdAt}
-        page={page}
-        forkable={latest}
+  const openForTurn = useMemo(() => {
+    if (!interactive || !onOpenResource) return undefined;
+    const actionOrigin = {
+      projectId: page.projectId,
+      chatId: page.chatId,
+      sessionId: turn.sessionId,
+    };
+    return (resource: ResourceRef, target: OpenResourceTarget = "file") =>
+      onOpenResource(resource, target, actionOrigin);
+  }, [
+    interactive,
+    onOpenResource,
+    page.chatId,
+    page.projectId,
+    turn.sessionId,
+  ]);
+  const terminal = terminalTurnStates.has(turn.state);
+  const stopped = turn.state === "cancelled" || turn.state === "interrupted";
+  const promptItems = primary.filter(
+    (item) => item.kind === "text" && item.payload.role === "user",
+  );
+  const attachmentItems = promptAttachmentItems(primary);
+  const attachmentIds = new Set(attachmentItems.map((item) => item.id));
+  const chronologicalItems = chronologicalTurnItems(
+    primary,
+    attachmentIds,
+    terminal,
+    turn.sessionActivities?.some((a) => a.kind === "compaction"),
+  );
+  const newestItems = [...chronologicalItems].reverse();
+  const finalAnswer = terminal
+    ? newestItems.find(
+        (item): item is Extract<AcpItem, { kind: "text" }> =>
+          item.kind === "text" && item.payload.role === "assistant",
+      )
+    : undefined;
+  const liveThought = newestItems.find(
+    (item) =>
+      item.kind === "thoughtSummary" &&
+      !terminalItemLifecycles.has(item.lifecycle),
+  );
+  const failureItem =
+    turn.state === "failed" ? turnReasonErrorItem(turn) : undefined;
+  const plan = settledPlan(chronologicalItems, terminal);
+  // Settled reasoning stays as a "Thought for" row; only the latest live
+  // one shimmers. A settled plan folds into the chip beside Worked for.
+  const workingItems = chronologicalItems.filter(
+    (item) =>
+      item.id !== failureItem?.id &&
+      item.id !== finalAnswer?.id &&
+      !(terminal && item.kind === "plan") &&
+      (item.kind !== "thoughtSummary" ||
+        terminalItemLifecycles.has(item.lifecycle) ||
+        (!terminal && item.id === liveThought?.id)),
+  );
+  const text = finalAnswer?.payload.text;
+  // Rust forks only the latest Turn.
+  const actions = text ? (
+    <AnswerActions
+      text={text}
+      createdAt={finalAnswer.createdAt}
+      page={page}
+      forkable={latest}
+    >
+      {onRetry && turn.state !== "failed" ? (
+        <AnswerActionButton label="Retry" onClick={onRetry}>
+          <RotateCcw size={14} aria-hidden="true" />
+        </AnswerActionButton>
+      ) : null}
+    </AnswerActions>
+  ) : null;
+  const renderWorkingItem = (item: AcpItem) => (
+    <ItemView
+      key={item.id}
+      item={item}
+      interactive={interactive}
+      fileReferenceOwner={fileReferenceOwner}
+      onOpenResource={openForTurn}
+    />
+  );
+  const content = (
+    <>
+      <section
+        className="acp-turn"
+        inert={inherited}
+        data-turn-state={turn.state}
+        aria-label={inherited ? undefined : `Turn ${turn.ordinal}`}
+        data-turn-id={turn.id}
+        data-session-id={turn.sessionId}
+        data-runtime-epoch={turn.runtimeEpoch}
+        data-turn-ordinal={turn.ordinal}
       >
-        {onRetry && turn.state !== "failed" ? (
-          <AnswerActionButton label="Retry" onClick={onRetry}>
-            <RotateCcw size={14} aria-hidden="true" />
-          </AnswerActionButton>
-        ) : null}
-      </AnswerActions>
-    ) : null;
-    const renderWorkingItem = (item: AcpItem) => (
-      <ItemView
-        key={item.id}
-        item={item}
-        interactive={interactive}
-        fileReferenceOwner={fileReferenceOwner}
-        onOpenResource={openForTurn}
-      />
-    );
-    const content = (
-      <>
-        <section
-          className="acp-turn"
-          inert={inherited}
-          data-turn-state={turn.state}
-          aria-label={inherited ? undefined : `Turn ${turn.ordinal}`}
-          data-turn-id={turn.id}
-          data-session-id={turn.sessionId}
-          data-runtime-epoch={turn.runtimeEpoch}
-          data-turn-ordinal={turn.ordinal}
-        >
-          {!stopped ? <TurnHeader turn={turn} /> : null}
-          <div className="acp-turn__items">
-            {turn.attachedContext ? (
-              <TranscriptPart
-                part="SentAnnotations"
-                contexts={turn.attachedContext}
-              />
-            ) : null}
-            {attachmentItems.length > 0 ? (
-              <div
-                className="acp-turn__attachments"
-                aria-label="Prompt attachments"
-              >
-                {attachmentItems.map((item) => (
-                  <ImageItem key={item.id} item={item} thumbnail />
-                ))}
-              </div>
-            ) : null}
-            {renderTurnPrompts(promptItems, turn, interactive)}
-            <ChatTranscriptTurnSummary
-              turn={turn}
-              runningHeading={!isSideChatId(page.chatId)}
-              steered={workingItems
-                .filter((item) => item.kind === "userPrompt")
-                .map(renderWorkingItem)}
-              hasActivities={turnHasActivities(
-                turn,
-                workingItems.length + (plan ? 1 : 0),
-              )}
-              aside={plan ? <PlanChip item={plan} /> : null}
-            >
-              {workingItems.length > 0 ? (
-                <PrimaryActivities
-                  items={workingItems}
-                  running={
-                    turn.state === "running" || turn.state === "waitingModel"
-                  }
-                  interactive={interactive}
-                  onOpenResource={openForTurn}
-                  renderItem={renderWorkingItem}
-                />
-              ) : null}
-              <TurnSessionActivities activities={turn.sessionActivities} />
-              <BrowserOperations
-                operations={turn.browserOperations ?? []}
-                collapsed={turn.browserOperationsCollapsed ?? 0}
-              />
-            </ChatTranscriptTurnSummary>
-            {finalAnswer ? (
-              <ItemView
-                key={finalAnswer.id}
-                item={finalAnswer}
-                selectableTurnId={inherited ? undefined : turn.id}
-                turnState={turn.state}
-                interactive={interactive}
-                fileReferenceOwner={fileReferenceOwner}
-              />
-            ) : null}
-            <RootHarnessActivities
-              turn={turn}
-              renderItem={(item) =>
-                item.id === failureItem?.id ? null : (
-                  <ItemView
-                    item={item}
-                    turnState={turn.state}
-                    interactive={interactive}
-                    fileReferenceOwner={fileReferenceOwner}
-                    onOpenResource={openForTurn}
-                  />
-                )
-              }
+        {!stopped ? <TurnHeader turn={turn} /> : null}
+        <div className="acp-turn__items">
+          {turn.attachedContext ? (
+            <TranscriptPart
+              part="SentAnnotations"
+              contexts={turn.attachedContext}
             />
-            {isEditingFiles(page, turn) &&
-            !turn.items.some(
-              (item) =>
-                item.kind === "toolCall" &&
-                item.toolState === "inProgress" &&
-                item.payload.presentation.kind === "edit",
-            ) ? (
-              <div className="acp-editing-files acp-tool-rollup__summary-copy">
-                <ToolRunningIndicator />
-                <span className="acp-live-shimmer">Editing files</span>
-              </div>
+          ) : null}
+          {attachmentItems.length > 0 ? (
+            <div
+              className="acp-turn__attachments"
+              aria-label="Prompt attachments"
+            >
+              {attachmentItems.map((item) => (
+                <ImageItem key={item.id} item={item} thumbnail />
+              ))}
+            </div>
+          ) : null}
+          {renderTurnPrompts(promptItems, turn, interactive)}
+          <ChatTranscriptTurnSummary
+            turn={turn}
+            runningHeading={!isSideChatId(page.chatId)}
+            steered={workingItems
+              .filter((item) => item.kind === "userPrompt")
+              .map(renderWorkingItem)}
+            hasActivities={turnHasActivities(
+              turn,
+              workingItems.length + (plan ? 1 : 0),
+            )}
+            aside={plan ? <PlanChip item={plan} /> : null}
+          >
+            {workingItems.length > 0 ? (
+              <PrimaryActivities
+                items={workingItems}
+                running={
+                  turn.state === "running" || turn.state === "waitingModel"
+                }
+                interactive={interactive}
+                onOpenResource={openForTurn}
+                renderItem={renderWorkingItem}
+              />
             ) : null}
-            {terminal ? (
-              fileSummaryInDock ? (
-                workspaceIncomplete ? (
-                  <NavigationPart part="WorkspaceTrackingNotice" />
-                ) : null
-              ) : (
-                <TurnFileActivity
-                  page={page}
-                  turn={turn}
-                  workspaceChanges={workspaceChanges}
-                  workspaceIncomplete={workspaceIncomplete}
-                  rootLabels={rootLabels}
-                  onOpenResource={interactive ? onOpenResource : undefined}
+            <TurnSessionActivities activities={turn.sessionActivities} />
+            <BrowserOperations
+              operations={turn.browserOperations ?? []}
+              collapsed={turn.browserOperationsCollapsed ?? 0}
+            />
+          </ChatTranscriptTurnSummary>
+          {finalAnswer ? (
+            <ItemView
+              key={finalAnswer.id}
+              item={finalAnswer}
+              selectableTurnId={inherited ? undefined : turn.id}
+              turnState={turn.state}
+              interactive={interactive}
+              fileReferenceOwner={fileReferenceOwner}
+            />
+          ) : null}
+          <RootHarnessActivities
+            turn={turn}
+            renderItem={(item) =>
+              item.id === failureItem?.id ? null : (
+                <ItemView
+                  item={item}
+                  turnState={turn.state}
+                  interactive={interactive}
+                  fileReferenceOwner={fileReferenceOwner}
+                  onOpenResource={openForTurn}
                 />
               )
-            ) : null}
-            {stopped ? <TurnHeader turn={turn} /> : null}
-            {stopped && !finalAnswer && onRetry ? (
-              <RetryTurnButton onRetry={onRetry} />
-            ) : null}
-            <TurnFailure
-              turn={turn}
-              onRetry={onRetry}
-              page={failurePage}
-              latest={latest}
-            />
-          </div>
-          {!inherited && actions}
-        </section>
-        {inherited && actions}
-      </>
-    );
-    return content;
-  },
-  (left, right) =>
-    left.turn === right.turn &&
-    currentSession(left.page)?.runtimeEpoch ===
-      currentSession(right.page)?.runtimeEpoch &&
-    left.page.projectId === right.page.projectId &&
-    left.page.chatId === right.page.chatId &&
-    left.page.currentSessionId === right.page.currentSessionId &&
-    // `inherited` is fixed per mount: only InheritedTurns passes it.
-    left.rootLabels === right.rootLabels &&
-    left.workspaceChanges === right.workspaceChanges &&
-    left.workspaceIncomplete === right.workspaceIncomplete &&
-    left.latest === right.latest &&
-    turnBindingId(left.page, left.turn) ===
-      turnBindingId(right.page, right.turn) &&
-    left.fileSummaryInDock === right.fileSummaryInDock &&
-    left.onOpenResource === right.onOpenResource &&
-    left.onRetry === right.onRetry,
-);
+            }
+          />
+          {isEditingFiles(page, turn) &&
+          !turn.items.some(
+            (item) =>
+              item.kind === "toolCall" &&
+              item.toolState === "inProgress" &&
+              item.payload.presentation.kind === "edit",
+          ) ? (
+            <div className="acp-editing-files acp-tool-rollup__summary-copy">
+              <ToolRunningIndicator />
+              <span className="acp-live-shimmer">Editing files</span>
+            </div>
+          ) : null}
+          {terminal ? (
+            fileSummaryInDock ? (
+              workspaceIncomplete ? (
+                <NavigationPart part="WorkspaceTrackingNotice" />
+              ) : null
+            ) : (
+              <TurnFileActivity
+                page={page}
+                turn={turn}
+                workspaceChanges={workspaceChanges}
+                workspaceIncomplete={workspaceIncomplete}
+                rootLabels={rootLabels}
+                onOpenResource={interactive ? onOpenResource : undefined}
+              />
+            )
+          ) : null}
+          {stopped ? <TurnHeader turn={turn} /> : null}
+          {stopped && !finalAnswer && onRetry ? (
+            <RetryTurnButton onRetry={onRetry} />
+          ) : null}
+          <TurnFailure
+            turn={turn}
+            onRetry={onRetry}
+            page={failurePage}
+            latest={latest}
+          />
+          <TurnArtifactsSlot
+            chatId={page.chatId}
+            turnId={turn.id}
+            latest={latest}
+            interactive={interactive}
+          />
+        </div>
+        {!inherited && actions}
+      </section>
+      {inherited && actions}
+    </>
+  );
+  return content;
+}, turnPropsUnchanged);
 
 export function AcpChatPresentation({
   page,

@@ -11,6 +11,7 @@ use sage_core::limits::LIMITS;
 use super::PiRuntime;
 use crate::acp::bindings::pi::{AdapterOutput, TerminalOutcome};
 
+mod artifacts;
 mod authority;
 mod bridge;
 mod bridge_ready;

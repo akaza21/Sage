@@ -8,6 +8,7 @@
 //! migration and the startup recovery steps run in the app, which hands this
 //! crate a migrated connection; tables belong to the modules that use them.
 
+pub mod artifacts;
 pub mod database;
 pub mod error;
 pub mod files;

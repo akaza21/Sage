@@ -99,8 +99,16 @@ impl PiRuntime {
             title_launch: None,
             title_request: None,
             title_result: None,
+            artifact_capability: None,
             #[cfg(test)]
             remove_file_for_test: |path| std::fs::remove_file(path),
         }
+    }
+
+    pub(crate) fn set_artifact_capability(
+        &mut self,
+        capability: std::sync::Arc<dyn crate::acp::artifacts::ArtifactCapability>,
+    ) {
+        self.artifact_capability = Some(capability);
     }
 }

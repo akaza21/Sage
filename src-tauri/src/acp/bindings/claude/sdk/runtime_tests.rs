@@ -80,6 +80,7 @@ fn runtime_at(native_root: &str) -> ClaudeSdkRuntime {
         launch: None,
         binding: Arc::new(AdmittedClaudeSdkBinding::for_test()),
         root: None,
+        mcp: Default::default(),
         cwd: None,
         epoch: RuntimeEpoch::new(1).unwrap(),
         session_id: SageAgentSessionId::parse("session-claude-sdk").unwrap(),

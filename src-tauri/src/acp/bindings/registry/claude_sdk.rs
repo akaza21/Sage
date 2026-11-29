@@ -52,9 +52,8 @@ fn launch_factory(
     else {
         unreachable!("Claude SDK record receives only Claude SDK admission and root authority")
     };
-    // Sage's browser tools reach Claude Code over MCP in a later stage.
-    drop(mcp);
-    Box::new(ClaudeSdkRuntimeFactory { binding, root })
+    // Forward Sage's session-scoped local MCP server (browser + artifacts) to Claude Code.
+    Box::new(ClaudeSdkRuntimeFactory { binding, root, mcp })
 }
 
 fn capabilities(

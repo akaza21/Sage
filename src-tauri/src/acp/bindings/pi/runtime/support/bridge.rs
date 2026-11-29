@@ -22,7 +22,11 @@ use sage_acp_protocol::{
 };
 use serde_json::{Value, json};
 
-fn reply(id: &str, value: &str, token: EgressToken) -> Result<AdapterEgress, AdapterRuntimeError> {
+pub(super) fn reply(
+    id: &str,
+    value: &str,
+    token: EgressToken,
+) -> Result<AdapterEgress, AdapterRuntimeError> {
     let bytes = serde_json::to_vec(&json!({"type":"extension_ui_response", "id":id,"value":value}))
         .map_err(|_| AdapterRuntimeError::Frame)?;
     Ok(AdapterEgress::new(
@@ -100,6 +104,9 @@ impl PiRuntime {
         }
         if self.active_turn.is_none() || self.poisoned {
             return refused(Refusal::Inactive);
+        }
+        if title == "sage.pi.artifact.v1" {
+            return self.ingest_artifact_bridge(id, body);
         }
         let Some(bridge) = self.bridge.as_mut() else {
             return refused(Refusal::Unsupported);

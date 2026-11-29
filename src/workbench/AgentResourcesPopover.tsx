@@ -1,9 +1,12 @@
 import type { RefObject } from "react";
 import { FileDiff, FileText, GitBranch, Globe2 } from "../ui/leanIcons";
+import { Workflow } from "../ui/leanIconNodesLazy";
 import { openAgentArtifact } from "../app/openAgentArtifact";
 import { useSubagentPaneStore } from "../app/subagentPaneStore";
 import { MenuPopover } from "../ui/MenuPopover";
+import { openAgentPaneView } from "./agentPaneViewOpen";
 import { openPaneBrowser } from "./AgentArtifactPaneControls";
+import { useChatArtifacts } from "./chatArtifactsStore";
 import {
   AgentOverviewEntries,
   countBadge,
@@ -33,6 +36,7 @@ export function AgentResourcesPopover({
   onToggleSources: () => void;
   onDismiss: () => void;
 }) {
+  const chatArtifacts = useChatArtifacts(chatId);
   const openItem = (
     item: TaskChange,
     target: "file" | "diff" | "workingTreeDiff",
@@ -60,6 +64,48 @@ export function AgentResourcesPopover({
     const visibleChanges = changes.slice(0, MAX_INLINE_CHANGES);
     return (
       <>
+        {chatArtifacts.length > 0 ? (
+          <section aria-label="Artifacts">
+            <strong className="agent-overview__heading">
+              Artifacts{countBadge(chatArtifacts.length)}
+            </strong>
+            {chatArtifacts.map((artifact) => {
+              const Icon =
+                artifact.kind === "diagram"
+                  ? Workflow
+                  : artifact.kind === "html"
+                    ? Globe2
+                    : FileText;
+              const detail =
+                artifact.unresolvedAnnotationCount > 0
+                  ? `v${artifact.version} · ${artifact.unresolvedAnnotationCount} open`
+                  : `v${artifact.version}`;
+              return overviewRowButton(
+                artifact.title,
+                <Icon size={15} aria-hidden="true" />,
+                () =>
+                  finish(() => {
+                    useSubagentPaneStore.getState().select(false);
+                    openAgentPaneView(
+                      {
+                        chatId,
+                        kind: "artifact",
+                        title: artifact.title,
+                        source: artifact.id,
+                      },
+                      artifact.id,
+                    );
+                  }),
+                {
+                  key: artifact.id,
+                  ariaLabel: `Open artifact ${artifact.title}`,
+                  title: artifact.summary || artifact.title,
+                  detail,
+                },
+              );
+            })}
+          </section>
+        ) : null}
         {visibleChanges.length > 0 ? (
           <section aria-label="Changed files">
             <strong className="agent-overview__heading">

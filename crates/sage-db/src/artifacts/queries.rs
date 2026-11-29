@@ -1,0 +1,240 @@
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use sage_core::error::{AppError, AppResult};
+
+use crate::error::SqliteResultExt;
+
+use super::read::read_artifact;
+use super::types::{
+    ArtifactRecord, CreateArtifactInput, MAX_ARTIFACTS_PER_CHAT, MAX_SEGMENT_BYTES,
+    MAX_SUMMARY_BYTES, MAX_TITLE_BYTES, MAX_VERSIONS_PER_ARTIFACT, UpdateArtifactInput,
+    validate_artifact_id, validate_content, validate_path_segment, validate_single_line_text,
+};
+
+pub(super) fn create_artifact(
+    connection: &mut Connection,
+    input: &CreateArtifactInput,
+) -> AppResult<ArtifactRecord> {
+    validate_path_segment("project_id", &input.project_id, MAX_SEGMENT_BYTES)?;
+    validate_path_segment("chat_id", &input.chat_id, MAX_SEGMENT_BYTES)?;
+    validate_artifact_id(&input.id)?;
+    let title = validate_single_line_text("title", &input.title, MAX_TITLE_BYTES, false)?;
+    let summary = validate_single_line_text("summary", &input.summary, MAX_SUMMARY_BYTES, true)?;
+    validate_content(&input.content)?;
+
+    let tx = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .db()?;
+
+    let existing: Option<(String, i64)> = tx
+        .query_row(
+            "SELECT kind, version FROM chat_artifacts
+             WHERE project_id = ?1 AND chat_id = ?2 AND id = ?3",
+            params![&input.project_id, &input.chat_id, &input.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .db()?;
+
+    let next_version = match existing {
+        Some((existing_kind, current_version)) => {
+            if existing_kind != input.kind.as_str() {
+                return Err(AppError::InvalidRequest(format!(
+                    "artifact '{}' already exists with kind '{existing_kind}'",
+                    input.id
+                )));
+            }
+            if current_version >= MAX_VERSIONS_PER_ARTIFACT {
+                return Err(AppError::ResourceLimit(format!(
+                    "maximum {MAX_VERSIONS_PER_ARTIFACT} versions reached for artifact '{}'",
+                    input.id
+                )));
+            }
+            let version = current_version + 1;
+            tx.execute(
+                "UPDATE chat_artifacts
+                 SET turn_id = COALESCE(?4, turn_id),
+                     title = ?5,
+                     summary = ?6,
+                     actionable = ?7,
+                     version = ?8,
+                     updated_at = ?9
+                 WHERE project_id = ?1 AND chat_id = ?2 AND id = ?3",
+                params![
+                    &input.project_id,
+                    &input.chat_id,
+                    &input.id,
+                    input.turn_id.as_deref(),
+                    &title,
+                    &summary,
+                    i64::from(input.actionable),
+                    version,
+                    input.now_ms
+                ],
+            )
+            .db()?;
+            version
+        }
+        None => {
+            let count: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*) FROM chat_artifacts WHERE project_id = ?1 AND chat_id = ?2",
+                    params![&input.project_id, &input.chat_id],
+                    |row| row.get(0),
+                )
+                .db()?;
+            if count >= MAX_ARTIFACTS_PER_CHAT as i64 {
+                return Err(AppError::ResourceLimit(format!(
+                    "maximum {MAX_ARTIFACTS_PER_CHAT} artifacts reached for this chat"
+                )));
+            }
+            tx.execute(
+                "INSERT INTO chat_artifacts
+                 (id, project_id, chat_id, turn_id, title, kind, summary, actionable, version, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?9)",
+                params![
+                    &input.id,
+                    &input.project_id,
+                    &input.chat_id,
+                    input.turn_id.as_deref(),
+                    &title,
+                    input.kind.as_str(),
+                    &summary,
+                    i64::from(input.actionable),
+                    input.now_ms
+                ],
+            )
+            .db()?;
+            1
+        }
+    };
+
+    tx.execute(
+        "INSERT INTO artifact_versions
+         (project_id, chat_id, artifact_id, version, title, summary, content, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            &input.project_id,
+            &input.chat_id,
+            &input.id,
+            next_version,
+            &title,
+            &summary,
+            &input.content,
+            input.now_ms
+        ],
+    )
+    .db()?;
+
+    tx.commit().db()?;
+    read_artifact(
+        connection,
+        &input.project_id,
+        &input.chat_id,
+        &input.id,
+        None,
+    )
+}
+
+pub(super) fn update_artifact(
+    connection: &mut Connection,
+    input: &UpdateArtifactInput,
+) -> AppResult<ArtifactRecord> {
+    validate_path_segment("project_id", &input.project_id, MAX_SEGMENT_BYTES)?;
+    validate_path_segment("chat_id", &input.chat_id, MAX_SEGMENT_BYTES)?;
+    validate_artifact_id(&input.id)?;
+    validate_content(&input.content)?;
+
+    let tx = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .db()?;
+    let (current_version, existing_title, existing_summary): (i64, String, String) = tx
+        .query_row(
+            "SELECT version, title, summary FROM chat_artifacts
+             WHERE project_id = ?1 AND chat_id = ?2 AND id = ?3",
+            params![&input.project_id, &input.chat_id, &input.id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .db()?
+        .ok_or_else(|| {
+            AppError::InvalidRequest(format!("artifact '{}' was not found", input.id))
+        })?;
+
+    if current_version >= MAX_VERSIONS_PER_ARTIFACT {
+        return Err(AppError::ResourceLimit(format!(
+            "maximum {MAX_VERSIONS_PER_ARTIFACT} versions reached for artifact '{}'",
+            input.id
+        )));
+    }
+    let next_version = current_version + 1;
+    let title = match input.title.as_deref() {
+        Some(value) => validate_single_line_text("title", value, MAX_TITLE_BYTES, false)?,
+        None => existing_title,
+    };
+    let summary = match input.summary.as_deref() {
+        Some(value) => validate_single_line_text("summary", value, MAX_SUMMARY_BYTES, true)?,
+        None => existing_summary,
+    };
+
+    tx.execute(
+        "UPDATE chat_artifacts
+         SET turn_id = COALESCE(?4, turn_id),
+             title = ?5,
+             summary = ?6,
+             version = ?7,
+             updated_at = ?8
+         WHERE project_id = ?1 AND chat_id = ?2 AND id = ?3",
+        params![
+            &input.project_id,
+            &input.chat_id,
+            &input.id,
+            input.turn_id.as_deref(),
+            &title,
+            &summary,
+            next_version,
+            input.now_ms
+        ],
+    )
+    .db()?;
+
+    tx.execute(
+        "INSERT INTO artifact_versions
+         (project_id, chat_id, artifact_id, version, title, summary, content, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            &input.project_id,
+            &input.chat_id,
+            &input.id,
+            next_version,
+            &title,
+            &summary,
+            &input.content,
+            input.now_ms
+        ],
+    )
+    .db()?;
+
+    tx.commit().db()?;
+    read_artifact(
+        connection,
+        &input.project_id,
+        &input.chat_id,
+        &input.id,
+        None,
+    )
+}
+
+pub(super) fn purge_chat(
+    connection: &Connection,
+    project_id: &str,
+    chat_id: &str,
+) -> AppResult<usize> {
+    validate_path_segment("project_id", project_id, MAX_SEGMENT_BYTES)?;
+    validate_path_segment("chat_id", chat_id, MAX_SEGMENT_BYTES)?;
+    connection
+        .execute(
+            "DELETE FROM chat_artifacts WHERE project_id = ?1 AND chat_id = ?2",
+            params![project_id, chat_id],
+        )
+        .db()
+}

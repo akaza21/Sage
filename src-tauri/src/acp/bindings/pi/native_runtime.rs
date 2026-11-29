@@ -23,9 +23,6 @@ impl RuntimeFactory for PiNativeRuntimeFactory {
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
     ) -> Result<NativeRuntime, AdapterRuntimeError> {
-        // Pi loads its configured MCP extension. Sage's browser MCP descriptor
-        // is not forwarded until this binding supports that admission surface.
-        drop(self.mcp);
         self.binding
             .revalidate()
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
@@ -37,9 +34,16 @@ impl RuntimeFactory for PiNativeRuntimeFactory {
         super::bridge::install::installed(self.binding.harness_version())
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
         adapter.enable_bridge_for_root(&self.root)?;
+        let artifact_tools = if let Some(capability) = self.mcp.artifact_capability() {
+            adapter.set_artifact_capability(Arc::clone(capability));
+            true
+        } else {
+            false
+        };
         Ok(NativeRuntime::new(adapter.with_launch(InstalledPi {
             binding: self.binding,
             root: Some(self.root),
+            artifact_tools,
         })))
     }
 }
@@ -47,6 +51,7 @@ impl RuntimeFactory for PiNativeRuntimeFactory {
 struct InstalledPi {
     binding: Arc<AdmittedPiBinding>,
     root: Option<crate::project_registry::ProjectRootAuthority>,
+    artifact_tools: bool,
 }
 
 impl PiLaunch for InstalledPi {
@@ -63,6 +68,7 @@ impl PiLaunch for InstalledPi {
             .root
             .take()
             .ok_or(AdapterRuntimeError::LaunchUnavailable)?;
-        self.binding.launch_spec(epoch.get(), root)
+        self.binding
+            .launch_spec(epoch.get(), root, self.artifact_tools)
     }
 }

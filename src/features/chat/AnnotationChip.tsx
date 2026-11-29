@@ -9,6 +9,7 @@ import {
 import { createPortal } from "react-dom";
 import {
   attachedContextKey,
+  isArtifactAnnotation,
   MAX_ATTACHED_CONTEXTS_PER_TURN,
   type AttachedContext,
 } from "../../domain/attachedContext";
@@ -275,12 +276,27 @@ export function SentAnnotations({
   contexts: readonly AttachedContext[];
   chatId?: string;
 }) {
+  const artifactNotes = contexts.filter(isArtifactAnnotation);
   return (
     <>
       <AnnotationChip
         selection={isSideChatId(chatId)}
         quotes={contexts.filter(isTranscriptQuote)}
       />
+      {artifactNotes.map((note) => (
+        <span
+          key={attachedContextKey(note)}
+          className="annotation-chip annotation-chip--sent"
+          title={`${note.quote}\n\n${note.comment}`}
+        >
+          <span className="annotation-chip__trigger">
+            <CommentSquare size={12} aria-hidden="true" />
+            <span className="annotation-chip__label">
+              {`Review · ${note.title} (v${note.version})`}
+            </span>
+          </span>
+        </span>
+      ))}
       <SentBrowserContext contexts={contexts} />
     </>
   );

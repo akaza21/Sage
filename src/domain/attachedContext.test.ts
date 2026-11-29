@@ -11,6 +11,10 @@ import {
   parseBrowserPageContext,
   parseImageAttachedContext,
 } from "./attachedContext";
+import {
+  MAX_ARTIFACT_COMMENT_BYTES,
+  parseArtifactAnnotationContext,
+} from "./artifactAnnotationContext";
 
 const ref = {
   projectId: "project-a",
@@ -171,5 +175,54 @@ describe("attached diff context", () => {
     expect(
       attachedContextsEqual([context], [{ ...context, note: "other" }]),
     ).toBe(false);
+  });
+});
+
+describe("attached artifact annotation context", () => {
+  const validAnnotation = {
+    kind: "artifactAnnotation" as const,
+    artifactId: "plan-1",
+    annotationId: "note-1",
+    title: "Architecture Plan",
+    version: "2",
+    quote: "Keep Rust and SQLite as durable truth.",
+    anchor: "heading:design#offset:42",
+    comment: "Add rollback criteria here.",
+  };
+
+  it("admits valid artifact annotations and rejects forged or out-of-range fields", () => {
+    expect(parseArtifactAnnotationContext(validAnnotation)).toEqual(
+      validAnnotation,
+    );
+    expect(validateAttachedContexts([validAnnotation])).toEqual([
+      validAnnotation,
+    ]);
+    expect(
+      parseArtifactAnnotationContext({ ...validAnnotation, version: "0" }),
+    ).toBeNull();
+    expect(
+      parseArtifactAnnotationContext({ ...validAnnotation, version: "21" }),
+    ).toBeNull();
+    expect(
+      parseArtifactAnnotationContext({ ...validAnnotation, comment: "   " }),
+    ).toBeNull();
+    expect(
+      parseArtifactAnnotationContext({
+        ...validAnnotation,
+        comment: "a".repeat(MAX_ARTIFACT_COMMENT_BYTES + 1),
+      }),
+    ).toBeNull();
+    expect(
+      parseArtifactAnnotationContext({
+        ...validAnnotation,
+        title: "bad\u202etitle",
+      }),
+    ).toBeNull();
+    expect(
+      parseArtifactAnnotationContext({
+        ...validAnnotation,
+        extra: "forged",
+      }),
+    ).toBeNull();
   });
 });

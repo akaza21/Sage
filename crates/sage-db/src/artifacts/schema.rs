@@ -1,0 +1,169 @@
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+use rusqlite::Connection;
+use sage_core::error::{AppError, AppResult};
+
+use crate::{error::SqliteResultExt, files::reject_path_alias};
+
+use super::types::{ArtifactKind, MAX_SEGMENT_BYTES, validate_artifact_id, validate_path_segment};
+
+pub(super) const SCHEMA_SQL: &str = "
+CREATE TABLE IF NOT EXISTS chat_artifacts (
+    id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    turn_id TEXT,
+    title TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('markdown', 'diagram', 'html')),
+    summary TEXT NOT NULL,
+    actionable INTEGER NOT NULL DEFAULT 0 CHECK(actionable IN (0, 1)),
+    version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1 AND version <= 20),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (project_id, chat_id, id)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_chat_artifacts_chat_updated
+    ON chat_artifacts (project_id, chat_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS artifact_versions (
+    project_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    artifact_id TEXT NOT NULL,
+    version INTEGER NOT NULL CHECK(version >= 1 AND version <= 20),
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (project_id, chat_id, artifact_id, version),
+    FOREIGN KEY (project_id, chat_id, artifact_id)
+        REFERENCES chat_artifacts (project_id, chat_id, id)
+        ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS artifact_annotations (
+    id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    artifact_id TEXT NOT NULL,
+    version INTEGER NOT NULL CHECK(version >= 1 AND version <= 20),
+    quote TEXT NOT NULL,
+    anchor TEXT NOT NULL,
+    comment TEXT NOT NULL,
+    resolved INTEGER NOT NULL DEFAULT 0 CHECK(resolved IN (0, 1)),
+    created_at INTEGER NOT NULL,
+    resolved_at INTEGER,
+    PRIMARY KEY (project_id, chat_id, artifact_id, id),
+    FOREIGN KEY (project_id, chat_id, artifact_id)
+        REFERENCES chat_artifacts (project_id, chat_id, id)
+        ON DELETE CASCADE
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_artifact_annotations_unresolved
+    ON artifact_annotations (project_id, chat_id, artifact_id, resolved, created_at);
+";
+
+pub(super) fn configure_connection(connection: &Connection) -> AppResult<()> {
+    connection
+        .execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA busy_timeout = 5000;
+             PRAGMA foreign_keys = ON;",
+        )
+        .db()?;
+    connection.execute_batch(SCHEMA_SQL).db()?;
+    Ok(())
+}
+
+pub(super) fn reject_sidecar_aliases(database_path: &Path) -> AppResult<()> {
+    reject_path_alias(database_path)?;
+    if let Some(base) = database_path.to_str() {
+        for suffix in ["-wal", "-shm", "-journal"] {
+            reject_path_alias(Path::new(&format!("{base}{suffix}")))?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn ensure_directory_no_alias(path: &Path) -> AppResult<()> {
+    reject_path_alias(path)?;
+    fs::create_dir_all(path)?;
+    reject_path_alias(path)?;
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_dir() {
+        return Err(AppError::InvalidRequest(
+            "artifact directory path is not a directory".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn resolve_artifact_path(
+    root: &Path,
+    project_id: &str,
+    chat_id: &str,
+    id: &str,
+    kind: ArtifactKind,
+) -> AppResult<PathBuf> {
+    validate_path_segment("project_id", project_id, MAX_SEGMENT_BYTES)?;
+    validate_path_segment("chat_id", chat_id, MAX_SEGMENT_BYTES)?;
+    validate_artifact_id(id)?;
+    Ok(root
+        .join(project_id)
+        .join(chat_id)
+        .join(format!("{id}.{}", kind.extension())))
+}
+
+pub(super) fn write_artifact_mirror(
+    root: &Path,
+    project_id: &str,
+    chat_id: &str,
+    id: &str,
+    kind: ArtifactKind,
+    content: &str,
+) -> AppResult<PathBuf> {
+    let target = resolve_artifact_path(root, project_id, chat_id, id, kind)?;
+    ensure_directory_no_alias(root)?;
+    let project_dir = root.join(project_id);
+    ensure_directory_no_alias(&project_dir)?;
+    let chat_dir = project_dir.join(chat_id);
+    ensure_directory_no_alias(&chat_dir)?;
+    reject_path_alias(&target)?;
+
+    let staging = chat_dir.join(format!(".tmp.{id}.{}", kind.extension()));
+    reject_path_alias(&staging)?;
+    let mut file = OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(&staging)?;
+    file.write_all(content.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    reject_path_alias(&target)?;
+    fs::rename(&staging, &target)?;
+    Ok(target)
+}
+
+pub(super) fn remove_chat_mirror_dir(
+    root: &Path,
+    project_id: &str,
+    chat_id: &str,
+) -> AppResult<()> {
+    validate_path_segment("project_id", project_id, MAX_SEGMENT_BYTES)?;
+    validate_path_segment("chat_id", chat_id, MAX_SEGMENT_BYTES)?;
+    reject_path_alias(root)?;
+    let project_dir = root.join(project_id);
+    reject_path_alias(&project_dir)?;
+    let chat_dir = project_dir.join(chat_id);
+    reject_path_alias(&chat_dir)?;
+    if chat_dir.exists() {
+        fs::remove_dir_all(&chat_dir)?;
+    }
+    Ok(())
+}

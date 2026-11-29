@@ -229,6 +229,7 @@ impl AdmittedClaudeSdkBinding {
         epoch: u64,
         root: crate::project_registry::ProjectRootAuthority,
         session: &SessionLaunch,
+        mcp: &crate::acp::mcp::McpAdmission,
     ) -> Result<LaunchSpec, AdapterRuntimeError> {
         fn unavailable<E>(_: E) -> AdapterRuntimeError {
             AdapterRuntimeError::LaunchUnavailable
@@ -252,12 +253,21 @@ impl AdmittedClaudeSdkBinding {
         let mut environment = launch_environment();
         let config = super::fork::config_directory(&environment);
         environment.extend(SESSION_ENVIRONMENT.map(|(key, value)| (key.into(), value.into())));
+        let mut args = session.args(config.as_deref())?;
+        if let Some(mcp_json) = mcp.claude_config().map_err(unavailable)? {
+            args.extend(["--mcp-config".into(), OsString::from(mcp_json)]);
+            if let Some(allowed) = mcp.claude_artifact_allowed_tools() {
+                args.extend(["--allowedTools".into(), OsString::from(allowed)]);
+            }
+            for (key, value) in mcp.stdio_environment().map_err(unavailable)? {
+                environment.push((key.into(), value.into()));
+            }
+        }
         Ok(LaunchSpec {
             binding_id: identity,
             runtime_epoch: epoch,
             artifact: artifact.map_err(unavailable)?,
-            fixed_args: BoundedOsArgs::new(session.args(config.as_deref())?)
-                .map_err(unavailable)?,
+            fixed_args: BoundedOsArgs::new(args).map_err(unavailable)?,
             environment: BoundedEnvironment::new(environment).map_err(unavailable)?,
             project_root: root,
             required_guarantee: if cfg!(windows) {
