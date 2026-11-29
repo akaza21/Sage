@@ -1,11 +1,28 @@
 import { chatDisplayTitle } from "../../domain/chatTitle";
-import {
-  chatSearchResultFolderName,
-  chatSearchResultKey,
-  type ChatSearchFanoutPick,
-  type ChatSearchFanoutView,
+import type {
+  ChatSearchFanoutPick,
+  ChatSearchFanoutView,
 } from "./chatSearchFanout";
-import type { ChatSearchFolderOption } from "./chatSearchScope";
+import {
+  CHAT_SEARCH_ALL_FOLDERS_ID,
+  type ChatSearchFolderOption,
+} from "./chatSearchScope";
+
+export function chatSearchResultFolderName(
+  folders: ReadonlyArray<{ id: string; name: string }>,
+  projectId: string,
+): string | null {
+  if (projectId === CHAT_SEARCH_ALL_FOLDERS_ID) return null;
+  for (const folder of folders) {
+    if (folder.id === projectId && folder.id !== CHAT_SEARCH_ALL_FOLDERS_ID) {
+      return folder.name;
+    }
+  }
+  return null;
+}
+
+export const chatSearchResultKey = (result: ChatSearchFanoutPick) =>
+  `${result.projectId}:${result.chatId}`;
 
 export function ChatSearchResults({
   response,

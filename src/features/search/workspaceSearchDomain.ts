@@ -67,8 +67,6 @@ export interface WorkspaceSearchNavigationRequest {
   caseSensitive: boolean;
 }
 
-export { searchResultFileName } from "./searchResultFileName";
-
 export interface WorkspaceSearchRootReport {
   rootId: string;
   rootName: string;

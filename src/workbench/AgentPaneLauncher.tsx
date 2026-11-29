@@ -22,7 +22,10 @@ import { validFocusedSubagentPage } from "../app/subagentPaneStore";
 import { useWorkbenchStore } from "../app/store";
 import { useTerminalDockStore } from "../app/terminalDockStore";
 import { NoticePart } from "../features/chat/lazyParts";
-import { projectRecentAgents } from "./agentArtifactTabPresentation";
+import {
+  countBackgroundActivities,
+  projectRecentAgents,
+} from "./agentArtifactTabPresentation";
 import {
   openPaneBrowser,
   useBrowserPaneDisabled,
@@ -99,19 +102,7 @@ export function AgentOverviewEntries({
   );
   // Counts what BackgroundProcesses lists (background tasks, plus running
   // subagents that can still be stopped); that list decodes the surface.
-  const activities = (
-    page?.sessionSurface as { activities?: unknown } | undefined
-  )?.activities;
-  const taskCount =
-    validPage && Array.isArray(activities)
-      ? activities.filter(
-          (activity: { kind?: string; state?: string; stoppable?: boolean }) =>
-            activity?.kind === "backgroundTask" ||
-            (activity?.kind === "subagent" &&
-              activity.state === "running" &&
-              activity.stoppable === true),
-        ).length
-      : 0;
+  const taskCount = validPage ? countBackgroundActivities(page) : 0;
   const noSession = !validPage || !page?.currentSessionId;
   const browserDisabled = useBrowserPaneDisabled();
   const finish = (run: () => void) => {

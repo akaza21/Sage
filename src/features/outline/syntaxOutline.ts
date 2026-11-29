@@ -13,16 +13,12 @@ import {
   type EditorLanguage,
 } from "../files/editorLanguage";
 import {
-  MAX_OUTLINE_SOURCE_CHARS,
-  outlineAvailability,
-} from "./outlineAvailability";
-import {
   collectorFor,
   type Collect,
   type OutlineSink,
 } from "./outlineCollectors";
 
-export { MAX_OUTLINE_SOURCE_CHARS };
+export const MAX_OUTLINE_SOURCE_CHARS = 1024 * 1024;
 
 /** Matches the WebView list caps (Explorer 500, Search 500). */
 export const MAX_OUTLINE_SYMBOLS = 500;
@@ -63,7 +59,7 @@ export async function syntaxOutline(
   source: string,
   current: () => boolean = () => true,
 ): Promise<SyntaxOutline | null> {
-  if (outlineAvailability(path, source.length) !== "available") return null;
+  if (source.length > MAX_OUTLINE_SOURCE_CHARS) return null;
   const language = editorLanguageForPath(path);
   const collect = collectorFor(language);
   if (!collect) return null;

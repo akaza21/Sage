@@ -8,7 +8,7 @@ import { BrowserClearData } from "../browser/BrowserClearData";
 import { useBrowserDownloads } from "../browser/useBrowserDownloads";
 import { Notice } from "../../ui/Notice";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
-import { BrowserSitePermissions } from "../browser/BrowserSitePermissions";
+import { LiveTabSitePermissions } from "../browser/BrowserSitePermissions";
 import { BrowserSitePermissionsGroup } from "../browser/BrowserSiteSettings";
 import { useAgentSettingsState } from "./agentSettingsState";
 import { SettingsRow } from "./SettingsRow";
@@ -107,36 +107,6 @@ function LiveTabRows({ tabId }: { tabId: string }) {
       </SettingsRow>
       {downloads ? <LiveTabDownloads tabId={tabId} /> : null}
     </>
-  );
-}
-
-function LiveTabSitePermissions({
-  tabId,
-  title,
-  open,
-}: {
-  tabId: string;
-  title: string;
-  open: boolean;
-}) {
-  const [permissions, setPermissions] = useState(open);
-  return (
-    <div className="agent-settings__card">
-      <SettingsRow
-        title={title}
-        description="Review and reset this tab's permissions. Reload to end revoked access."
-      >
-        <button
-          type="button"
-          className="button button--compact"
-          aria-expanded={permissions}
-          onClick={() => setPermissions(!permissions)}
-        >
-          Manage site permissions
-        </button>
-      </SettingsRow>
-      {permissions ? <BrowserSitePermissions tabId={tabId} showEmpty /> : null}
-    </div>
   );
 }
 

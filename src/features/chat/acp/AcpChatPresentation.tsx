@@ -20,9 +20,10 @@ import {
   currentSession,
 } from "./acpTurnState";
 import { projectRootLabelKey, projectRootLabels } from "./agentEditSummary";
-import "./browser-operations.css";
-import { BrowserOperations } from "./BrowserOperations";
-import { DeferredTurnFileActivity as TurnFileActivity } from "./DeferredChatDetails";
+import {
+  DeferredBrowserOperations as BrowserOperations,
+  DeferredTurnFileActivity as TurnFileActivity,
+} from "./DeferredChatDetails";
 import { isEditingFiles } from "./editingFiles";
 import { RootHarnessActivities } from "./HarnessActivity";
 import { ImageItem } from "./ImageItem";

@@ -7,6 +7,7 @@ import type { DraftFileHandoff } from "./chatAccessDraftPort";
 import { useChatEffortDraft } from "./chatEffortDraft";
 import {
   effectiveDraftChoice,
+  isFolderlessProject,
   UNCONFIRMED_CHAT_ERROR,
 } from "./newChatDraftNavigation";
 import type { DraftCreation, NewChatDraft } from "./newChatDraftSlice";
@@ -96,7 +97,9 @@ export async function runNewChatDraftSend(
     // An ACP session needs a project folder; in a project without one (the
     // local project a fresh profile opens) the chat gets a private folder.
     const target =
-      choice.bindingId && chosen && folderless(state0, chosen) ? null : chosen;
+      choice.bindingId && chosen && isFolderlessProject(state0, chosen)
+        ? null
+        : chosen;
     if (target !== externalProject(state0)) {
       current();
       if (get().archivedChats.some((chat) => chat.id === chatId)) {
@@ -216,9 +219,3 @@ export async function runNewChatDraftSend(
     };
   }
 }
-
-const folderless = (state: WorkbenchState, projectId: string) =>
-  projectId === state.project?.id
-    ? state.project.roots.length === 0
-    : state.projects.find((project) => project.id === projectId)?.rootCount ===
-      0;

@@ -10,13 +10,7 @@ import { USER_INPUT_MAX_QUESTIONS } from "../../../domain/acpPermission";
 import { acpDesktop } from "../../../services/acpDesktop";
 import { ChevronDown, ChevronUp, X } from "../../../ui/leanIcons";
 import { approvalHold, resolveApproval } from "../useApprovalSlot";
-import {
-  arrivalFocusAllowed,
-  logCardArrival,
-  parkFocus,
-  useCardKeyGuard,
-} from "./approvalCard";
-import { ToolKindIcon } from "./ToolKindIcon";
+import { ApprovalCard, runCardArrival, useCardKeyGuard } from "./approvalCard";
 import {
   type FieldState,
   UserInputField,
@@ -112,23 +106,22 @@ export function UserInputPrompt({
   const secondsLeft = useSecondsLeft(deadline);
   useEffect(() => {
     // A Deny pressed on the loading fallback carries into the card.
-    approvalHold.denies.get(item.id)?.catch(() => setSent(false));
     const card = sectionRef.current;
-    logCardArrival(item, card);
-    // Each request mounts its own card (keyed), so a field of this card can
-    // only hold focus from this card's own arrival (a replayed effect).
-    const active = document.activeElement;
-    if (active !== card && card?.contains(active)) return;
-    if (arrivalFocusAllowed(item.id, card, focused, canTakeFocus)) {
-      card
-        ?.querySelector<HTMLElement>(
-          "input:not(:disabled), textarea:not(:disabled), button[type=submit]",
-        )
-        ?.focus();
-    } else {
-      parkFocus(card);
-      setAnnounce(true);
-    }
+    runCardArrival(
+      item,
+      card,
+      focused,
+      canTakeFocus,
+      () => setSent(false),
+      () =>
+        card
+          ?.querySelector<HTMLElement>(
+            "input:not(:disabled), textarea:not(:disabled), button[type=submit]",
+          )
+          ?.focus(),
+      () => setAnnounce(true),
+      true,
+    );
     // Focus is decided once per request; later renders never steal it.
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const pending = sent ?? approvalHold.denies.has(item.id);
@@ -173,15 +166,13 @@ export function UserInputPrompt({
     ? "The agent asks you to open a link"
     : `The agent has ${questions.length > 1 ? "questions" : "a question"}`;
   return (
-    <section
-      ref={sectionRef}
-      tabIndex={-1}
-      className="acp-permission-prompt acp-user-input"
-      data-collapsed={collapsed || undefined}
-      role="group"
-      aria-label={link ? "Agent link" : "Agent question"}
-      data-acp-item-id={item.id}
-      {...keyGuard}
+    <ApprovalCard
+      cardRef={sectionRef}
+      className="acp-user-input"
+      collapsed={collapsed}
+      ariaLabel={link ? "Agent link" : "Agent question"}
+      itemId={item.id}
+      keyGuard={keyGuard}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.preventDefault();
@@ -206,38 +197,56 @@ export function UserInputPrompt({
         option.focus();
         option.click();
       }}
-    >
-      <header className="acp-permission-prompt__kind">
-        <ToolKindIcon kind="other" />
-        <p className="acp-permission-prompt__question">{title}</p>
-        {items.length > 1 ? <span>1 of {items.length}</span> : null}
+      kind="other"
+      title={title}
+      count={items.length}
+      headerEnd={
         <div className="acp-user-input__head-actions">
-          <button
-            type="button"
-            className="pill-button pill-button--inline"
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? "Expand question" : "Collapse question"}
-            data-tooltip={collapsed ? "Expand" : "Collapse"}
-            onClick={() => setCollapsed((value) => !value)}
-          >
-            {collapsed ? (
-              <ChevronUp size={14} aria-hidden="true" />
-            ) : (
-              <ChevronDown size={14} aria-hidden="true" />
-            )}
-          </button>
-          <button
-            type="button"
-            className="pill-button pill-button--inline"
-            aria-label={link ? "Cancel link" : "Cancel question"}
-            data-tooltip="Cancel"
-            disabled={pending}
-            onClick={decline}
-          >
-            <X size={14} aria-hidden="true" />
-          </button>
+          {(
+            [
+              [
+                collapsed ? ChevronUp : ChevronDown,
+                collapsed ? "Expand question" : "Collapse question",
+                collapsed ? "Expand" : "Collapse",
+                !collapsed,
+                false,
+                () => setCollapsed((value) => !value),
+              ],
+              [
+                X,
+                link ? "Cancel link" : "Cancel question",
+                "Cancel",
+                undefined,
+                pending,
+                decline,
+              ],
+            ] as const
+          ).map(([Icon, label, tip, expanded, disabled, onClick]) => (
+            <button
+              key={tip === "Cancel" ? "cancel" : "toggle"}
+              type="button"
+              className="pill-button pill-button--inline"
+              aria-expanded={expanded}
+              aria-label={label}
+              data-tooltip={tip}
+              disabled={disabled}
+              onClick={onClick}
+            >
+              <Icon size={14} aria-hidden="true" />
+            </button>
+          ))}
         </div>
-      </header>
+      }
+      failed={sent === false}
+      failedNoun="answer"
+      announcement={announce ? `Question from the agent: ${title}` : null}
+      canSkip
+      pending={pending}
+      onSkip={decline}
+      submitLabel={link ? "Open link" : confirm ? "Allow once" : "Submit"}
+      submitDisabled={pending || !complete}
+      form={formId}
+    >
       {item.payload.reason ? (
         <p className="acp-user-input__message">{item.payload.reason}</p>
       ) : null}
@@ -281,32 +290,6 @@ export function UserInputPrompt({
             : "Closing unanswered…"}
         </p>
       ) : null}
-      {sent === false ? (
-        <p className="acp-permission__error" role="alert">
-          This answer could not be sent. Try again, or cancel the turn.
-        </p>
-      ) : null}
-      <p className="sr-only" role="status">
-        {announce ? `Question from the agent: ${title}` : null}
-      </p>
-      <div className="acp-permission-prompt__actions">
-        <button
-          className="button--compact"
-          type="button"
-          disabled={pending}
-          onClick={decline}
-        >
-          Skip
-        </button>
-        <button
-          className="button--compact acp-permission-prompt__submit"
-          type="submit"
-          form={formId}
-          disabled={pending || !complete}
-        >
-          {link ? "Open link" : confirm ? "Allow once" : "Submit"}
-        </button>
-      </div>
-    </section>
+    </ApprovalCard>
   );
 }

@@ -59,14 +59,7 @@ export const GAPS = {
 export function launch({ cwd, env }) {
   return {
     command: "pi",
-    args: [
-      "--mode",
-      "rpc",
-      "--no-builtin-tools",
-      "--no-themes",
-      "-e",
-      BRIDGE,
-    ],
+    args: ["--mode", "rpc", "--no-builtin-tools", "--no-themes", "-e", BRIDGE],
     cwd,
     env,
     shell: process.platform === "win32",
@@ -94,7 +87,7 @@ export function createBridgeResponder({ cwd, scenario, wire, decisions }) {
   return (frame) => {
     if (frame.type !== "extension_ui_request" || !frame.id) return;
     if (frame.method === "input" && frame.title === "sage.pi.prepare.v1") {
-      let prepared = {};
+      let prepared;
       try {
         prepared = JSON.parse(frame.placeholder ?? "{}");
       } catch {
@@ -130,7 +123,10 @@ export function createBridgeResponder({ cwd, scenario, wire, decisions }) {
       if (entry && cwd) {
         const target = resolveInside(cwd, entry.args?.path);
         if (target) {
-          if (entry.tool === "write" && typeof entry.args?.content === "string") {
+          if (
+            entry.tool === "write" &&
+            typeof entry.args?.content === "string"
+          ) {
             fs.mkdirSync(path.dirname(target), { recursive: true });
             fs.writeFileSync(target, entry.args.content, "utf8");
           } else if (

@@ -206,6 +206,23 @@ export function artifactTabParts(tab: ArtifactTab) {
   return [full, base, full.slice(0, full.length - base.length)];
 }
 
+export function countBackgroundActivities(
+  page: AcpChatPage | null | undefined,
+): number {
+  const activities = (
+    page?.sessionSurface as { activities?: unknown } | undefined
+  )?.activities;
+  return Array.isArray(activities)
+    ? activities.filter(
+        (activity: { kind?: string; state?: string; stoppable?: boolean }) =>
+          activity?.kind === "backgroundTask" ||
+          (activity?.kind === "subagent" &&
+            activity.state === "running" &&
+            activity.stoppable === true),
+      ).length
+    : 0;
+}
+
 export function activeArtifactForTarget<T extends { id: string }>(
   artifacts: readonly T[],
   target: { kind: string; tabId?: string } | null,

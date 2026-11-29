@@ -3,16 +3,16 @@ import { describe, expect, it } from "vitest";
 import { MAX_CHAT_SEARCH_RESULTS } from "./chatSearchDomain";
 import {
   CHAT_SEARCH_ALL_FOLDERS_ID,
-  MAX_CHAT_SEARCH_FANOUT_FOLDERS,
-  chatSearchFanoutFolderIds,
   chatSearchFolderOptions,
-  chatSearchResultFolderName,
-  isChatSearchFanout,
 } from "./chatSearchFanout";
 import {
+  MAX_CHAT_SEARCH_FANOUT_FOLDERS,
+  chatSearchFanoutFolderIds,
+  isChatSearchFanout,
   mergeChatSearchFanout,
   runScopedChatSearch,
 } from "./chatSearchExecution";
+import { chatSearchResultFolderName } from "./ChatSearchResults";
 
 describe("Chat search folder fan-out", () => {
   it("keeps newer results from later folders even after the first folder fills the result cap", async () => {

@@ -16,6 +16,7 @@ import {
 } from "../../app/projectCreationState";
 import { boundedError } from "../../domain/errors";
 import { projectChatSearchDesktop } from "./chatSearchDesktop";
+import { validateProjectChatSearchRequest } from "./chatSearchDomain";
 import {
   CHAT_SEARCH_ALL_FOLDERS_ID,
   admitChatSearchFolder,
@@ -218,6 +219,7 @@ export function ChatSearchControl({
         query: normalized,
         isCurrent: () =>
           requestGeneration.current === intent && matchesScope(scope),
+        validate: validateProjectChatSearchRequest,
         search: (request) => projectChatSearchDesktop.search(request),
       });
       if (requestGeneration.current !== intent || !matchesScope(scope)) return;

@@ -1,19 +1,43 @@
-import {
-  MAX_CHAT_SEARCH_RESULTS,
-  validateProjectChatSearchRequest,
-  type ProjectChatSearchGateway,
-  type ProjectChatSearchRequest,
-  type ProjectChatSearchResponse,
+import type {
+  ProjectChatSearchGateway,
+  ProjectChatSearchRequest,
+  ProjectChatSearchResponse,
 } from "./chatSearchDomain";
+import {
+  CHAT_SEARCH_ALL_FOLDERS_ID,
+  MAX_CHAT_SEARCH_RESULTS,
+} from "./chatSearchScope";
 import { MAX_AGENT_RAIL_PROJECTS } from "../../domain/agentRailLimits";
 import { boundedError } from "../../domain/errors";
-import {
-  MAX_CHAT_SEARCH_FANOUT_FOLDERS,
-  chatSearchFanoutFolderIds,
-  isChatSearchFanout,
-  type ChatSearchFanoutPick,
-  type ChatSearchFanoutView,
+import type {
+  ChatSearchFanoutPick,
+  ChatSearchFanoutView,
 } from "./chatSearchFanout";
+
+export const MAX_CHAT_SEARCH_FANOUT_FOLDERS = 8;
+
+export function isChatSearchFanout(id: string) {
+  return id === CHAT_SEARCH_ALL_FOLDERS_ID;
+}
+
+export function chatSearchFanoutFolderIds(
+  options: ReadonlyArray<{ id: string }>,
+): string[] {
+  const next: string[] = [];
+  for (const folder of options) {
+    if (
+      typeof folder.id !== "string" ||
+      folder.id.length === 0 ||
+      folder.id.length > 512 ||
+      isChatSearchFanout(folder.id)
+    ) {
+      continue;
+    }
+    next.push(folder.id);
+    if (next.length >= MAX_CHAT_SEARCH_FANOUT_FOLDERS) break;
+  }
+  return next;
+}
 function mergePage(
   current: ChatSearchFanoutPick[],
   page: ProjectChatSearchResponse,
@@ -54,6 +78,7 @@ export async function searchChatFolders(args: {
   expectedTransitionEpoch: number;
   query: string;
   isCurrent?: () => boolean;
+  validate?: (request: ProjectChatSearchRequest) => void;
   search: ProjectChatSearchGateway["search"];
 }): Promise<Omit<ChatSearchFanoutView, "query">> {
   let results: ChatSearchFanoutPick[] = [];
@@ -74,7 +99,7 @@ export async function searchChatFolders(args: {
       expectedTransitionEpoch: args.expectedTransitionEpoch,
       query: args.query,
     };
-    validateProjectChatSearchRequest(request);
+    args.validate?.(request);
     visited += 1;
     try {
       const page = await args.search(request);
@@ -100,6 +125,7 @@ export async function runScopedChatSearch(args: {
   expectedTransitionEpoch: number;
   query: string;
   isCurrent?: () => boolean;
+  validate?: (request: ProjectChatSearchRequest) => void;
   search: ProjectChatSearchGateway["search"];
 }): Promise<ChatSearchFanoutView> {
   if (isChatSearchFanout(args.searchProjectId)) {
@@ -118,6 +144,7 @@ export async function runScopedChatSearch(args: {
       expectedTransitionEpoch: args.expectedTransitionEpoch,
       query: args.query,
       isCurrent: args.isCurrent,
+      validate: args.validate,
       search: args.search,
     });
     return {

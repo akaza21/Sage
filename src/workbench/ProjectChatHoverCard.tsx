@@ -1,6 +1,5 @@
 import { createPortal } from "react-dom";
 import { Folder } from "../ui/leanIcons";
-import { agentRailHoverAge } from "./agentRailHoverAge";
 
 const HOVER_CARD_WIDTH = 288;
 
@@ -8,18 +7,15 @@ const HOVER_CARD_WIDTH = 288;
 // aria-hidden.
 export function ProjectChatHoverCard({
   row,
-  shownAt,
+  age,
   title,
-  updatedAt,
   project,
 }: {
   row: DOMRect;
-  shownAt: number;
+  age?: string;
   title: string;
-  updatedAt?: number;
   project?: string;
 }) {
-  const age = agentRailHoverAge(updatedAt, shownAt);
   const left = Math.max(
     8,
     Math.min(row.right, window.innerWidth - HOVER_CARD_WIDTH - 8),

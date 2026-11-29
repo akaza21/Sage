@@ -8,7 +8,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useShallow } from "zustand/react/shallow";
 
 import {
   editorAppearanceFrom,
@@ -73,9 +72,20 @@ export const EditorAdapter = forwardRef<
   const showWhitespace = useEditorSettingsStore(
     (state) => state.settings["editor.renderWhitespace"],
   );
-  // One shallow-compared object, so a change to another setting skips it.
-  const editing = useEditorSettingsStore(
-    useShallow((state) => editorEditingFrom(state.settings)),
+  const matchBrackets = useEditorSettingsStore(
+    (state) => state.settings["editor.matchBrackets"],
+  );
+  const autoClosingBrackets = useEditorSettingsStore(
+    (state) => state.settings["editor.autoClosingBrackets"],
+  );
+  const folding = useEditorSettingsStore(
+    (state) => state.settings["editor.folding"],
+  );
+  const occurrencesHighlight = useEditorSettingsStore(
+    (state) => state.settings["editor.occurrencesHighlight"],
+  );
+  const multiCursorModifier = useEditorSettingsStore(
+    (state) => state.settings["editor.multiCursorModifier"],
   );
   latestPropsRef.current = props;
 
@@ -136,11 +146,23 @@ export const EditorAdapter = forwardRef<
           lineNumbers,
           showWhitespace,
         },
-        editing: props.readOnly ? null : editing,
+        editing: props.readOnly
+          ? null
+          : {
+              matchBrackets,
+              autoClosingBrackets,
+              folding,
+              occurrencesHighlight,
+              multiCursorModifier,
+            },
       });
     }
   }, [
-    editing,
+    autoClosingBrackets,
+    folding,
+    matchBrackets,
+    multiCursorModifier,
+    occurrencesHighlight,
     props.readOnly,
     fontSize,
     lineNumbers,

@@ -102,7 +102,7 @@ it("renders durable browser actions separately from harness tool rows", async ()
   toggleWorked(
     screen.getByText(/^Worked for /).closest(".chat-transcript-work"),
   );
-  const browserActions = screen.getByRole("region", {
+  const browserActions = await screen.findByRole("region", {
     name: "Browser actions",
   });
   expect(

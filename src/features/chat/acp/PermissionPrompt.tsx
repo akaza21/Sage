@@ -2,13 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { AcpItem, PermissionDecision } from "../../../domain/acp";
 import { approvalHold, resolveApproval } from "../useApprovalSlot";
-import {
-  arrivalFocusAllowed,
-  logCardArrival,
-  parkFocus,
-  useCardKeyGuard,
-} from "./approvalCard";
-import { ToolKindIcon } from "./ToolKindIcon";
+import { ApprovalCard, runCardArrival, useCardKeyGuard } from "./approvalCard";
 import { leavePlanAccess } from "./leavePlanAccess";
 
 type PermissionProjectionItem = Extract<AcpItem, { kind: "permissionRequest" }>;
@@ -75,19 +69,21 @@ export function PermissionPrompt({
   useEffect(() => {
     if (!item) return;
     // A Deny pressed on the loading fallback carries into the card.
-    const denied = approvalHold.denies.get(item.id);
-    denied?.catch(() => setSent([item.id, false]));
     const card = sectionRef.current;
     const first = option(0);
-    logCardArrival(item, card);
-    if (arrivalFocusAllowed(item.id, card, focused, canTakeFocus)) {
-      // Developer mode is never one key away: focus rests on the card.
-      (developer ? card : first)?.focus();
-      setFocusState([item.id, document.activeElement === first]);
-    } else {
-      parkFocus(card);
-      setFocusState([item.id, false]);
-    }
+    runCardArrival(
+      item,
+      card,
+      focused,
+      canTakeFocus,
+      () => setSent([item.id, false]),
+      () => {
+        // Developer mode is never one key away: focus rests on the card.
+        (developer ? card : first)?.focus();
+        setFocusState([item.id, document.activeElement === first]);
+      },
+      () => setFocusState([item.id, false]),
+    );
     // Focus is decided once per request; later renders never steal it.
   }, [item?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!item) return null;
@@ -148,14 +144,11 @@ export function PermissionPrompt({
   };
   const Detail = execute || item.payload.category === "extension" ? "pre" : "p";
   return (
-    <section
-      ref={sectionRef}
-      tabIndex={-1}
-      className="acp-permission-prompt"
-      role="group"
-      aria-label={browser ? "Browser permission" : "Permission request"}
-      data-acp-item-id={item.id}
-      {...keyGuard}
+    <ApprovalCard
+      cardRef={sectionRef}
+      ariaLabel={browser ? "Browser permission" : "Permission request"}
+      itemId={item.id}
+      keyGuard={keyGuard}
       onKeyDown={(event) => {
         const typing = event.target instanceof HTMLTextAreaElement;
         const digit = Number(event.key);
@@ -191,17 +184,30 @@ export function PermissionPrompt({
           pick((current + step) % choices.length);
         }
       }}
-    >
-      <header className="acp-permission-prompt__kind">
-        <ToolKindIcon
-          kind={browser ? "fetch" : (payload.category ?? "other")}
-        />
-        <p className="acp-permission-prompt__question">{question}</p>
-        {developer ? (
+      kind={browser ? "fetch" : (payload.category ?? "other")}
+      title={question}
+      count={items.length}
+      headerExtra={
+        developer ? (
           <b className="acp-permission-prompt__elevated">Elevated</b>
-        ) : null}
-        {items.length > 1 ? <span>1 of {items.length}</span> : null}
-      </header>
+        ) : null
+      }
+      failed={Boolean(sent?.[0] === item.id && !sent[1])}
+      failedNoun="decision"
+      announcement={
+        initialFocus === false ? `Approval needed: ${question}` : null
+      }
+      canSkip={canDeny}
+      pending={pending}
+      onSkip={() => resolve(denyChoice)}
+      submitLabel={
+        <>
+          Submit <span aria-hidden="true">↵</span>
+        </>
+      }
+      submitDisabled={pending || choices.length === 0}
+      onSubmit={() => resolve(choices[current])}
+    >
       {payload.reason ? (
         <p className="acp-permission-prompt__reason" title={payload.reason}>
           <span>Agent&apos;s reason:</span> {payload.reason}
@@ -261,34 +267,6 @@ export function PermissionPrompt({
           onFocus={() => setPicked(choices.length - 1)}
         />
       ) : null}
-      {sent?.[0] === item.id && !sent[1] ? (
-        <p className="acp-permission__error" role="alert">
-          This decision could not be sent. Try again, or cancel the turn.
-        </p>
-      ) : null}
-      <p className="sr-only" role="status">
-        {initialFocus === false ? `Approval needed: ${question}` : null}
-      </p>
-      <div className="acp-permission-prompt__actions">
-        {canDeny ? (
-          <button
-            className="button--compact"
-            type="button"
-            disabled={pending}
-            onClick={() => resolve(denyChoice)}
-          >
-            Skip
-          </button>
-        ) : null}
-        <button
-          className="button--compact acp-permission-prompt__submit"
-          type="button"
-          disabled={pending || choices.length === 0}
-          onClick={() => resolve(choices[current])}
-        >
-          Submit <span aria-hidden="true">↵</span>
-        </button>
-      </div>
-    </section>
+    </ApprovalCard>
   );
 }

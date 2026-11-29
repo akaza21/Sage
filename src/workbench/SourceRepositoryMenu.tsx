@@ -13,10 +13,14 @@ import {
 import { Ellipsis } from "../ui/leanIcons";
 import { MenuPopover } from "../ui/MenuPopover";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
-import { SourceCommitList } from "./SourceCommitList";
 const SourceBranchList = lazy(() =>
   import("./StatusBarDetails").then((module) => ({
     default: module.SourceBranchList,
+  })),
+);
+const SourceCommitList = lazy(() =>
+  import("./StatusBarDetails").then((module) => ({
+    default: module.SourceCommitList,
   })),
 );
 
@@ -88,11 +92,13 @@ export function SourceRepositoryMenu({
           role={commits ? "dialog" : "menu"}
         >
           {commits ? (
-            <SourceCommitList
-              rootLabel={rootLabel}
-              commits={repository.recentCommits}
-              truncated={repository.recentCommitsTruncated}
-            />
+            <Suspense fallback={null}>
+              <SourceCommitList
+                rootLabel={rootLabel}
+                commits={repository.recentCommits}
+                truncated={repository.recentCommitsTruncated}
+              />
+            </Suspense>
           ) : (
             <>
               {writable ? (

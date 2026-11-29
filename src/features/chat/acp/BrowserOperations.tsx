@@ -1,3 +1,4 @@
+import "./browser-operations.css";
 import { type BrowserOperationProjection } from "../../../domain/browserOperation";
 import { WorkRow } from "../WorkRow";
 import { BrowserOperationItem } from "./BrowserOperationItem";

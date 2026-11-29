@@ -8,6 +8,7 @@ import {
   type BrowserPermissionSnapshot,
 } from "../../ports/nativeBrowserPort";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
+import { SettingsRow } from "../settings/SettingsRow";
 import { subscribeBrowserTab } from "./browserTabEvents";
 
 const labels: Record<BrowserPermissionKind, string> = {
@@ -160,5 +161,35 @@ export function BrowserSitePermissions({
       ) : null}
       {error ? <p role="alert">{error}</p> : null}
     </aside>
+  );
+}
+
+export function LiveTabSitePermissions({
+  tabId,
+  title,
+  open,
+}: {
+  tabId: string;
+  title: string;
+  open: boolean;
+}) {
+  const [permissions, setPermissions] = useState(open);
+  return (
+    <div className="agent-settings__card">
+      <SettingsRow
+        title={title}
+        description="Review and reset this tab's permissions. Reload to end revoked access."
+      >
+        <button
+          type="button"
+          className="button button--compact"
+          aria-expanded={permissions}
+          onClick={() => setPermissions(!permissions)}
+        >
+          Manage site permissions
+        </button>
+      </SettingsRow>
+      {permissions ? <BrowserSitePermissions tabId={tabId} showEmpty /> : null}
+    </div>
   );
 }

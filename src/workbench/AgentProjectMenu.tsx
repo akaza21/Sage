@@ -2,7 +2,13 @@ import { useId, useRef, useState } from "react";
 import { MoreHorizontal } from "../ui/leanIcons";
 import { MenuPopover } from "../ui/MenuPopover";
 
-function Item({ label, onClick }: { label: string; onClick: () => void }) {
+function ProjectMenuItem({
+  text,
+  onClick,
+}: {
+  text: string;
+  onClick: () => void;
+}) {
   return (
     <button
       className="menu-item"
@@ -10,7 +16,7 @@ function Item({ label, onClick }: { label: string; onClick: () => void }) {
       role="menuitem"
       onClick={onClick}
     >
-      {label}
+      {text}
     </button>
   );
 }
@@ -31,10 +37,11 @@ export function AgentProjectMenu({
   const [confirming, setConfirming] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
-  const complete = (action: () => void) => {
+  const label = `Project actions for ${name}`;
+  const complete = (action?: () => void) => {
     setOpen(false);
     trigger.current?.focus();
-    action();
+    action?.();
   };
   return (
     <div className="project-chat-actions">
@@ -42,7 +49,7 @@ export function AgentProjectMenu({
         ref={trigger}
         type="button"
         className="project-chat__actions"
-        aria-label={`Project actions for ${name}`}
+        aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
@@ -57,7 +64,7 @@ export function AgentProjectMenu({
         id={menuId}
         open={open}
         triggerRef={trigger}
-        ariaLabel={`Project actions for ${name}`}
+        ariaLabel={label}
         ariaDescribedBy={confirming ? `${menuId}-note` : undefined}
         focusKey={confirming}
         onDismiss={() => setOpen(false)}
@@ -67,9 +74,9 @@ export function AgentProjectMenu({
             <p className="menu-item" role="none" id={`${menuId}-note`}>
               Delete {name} and its chats? Files stay.
             </p>
-            <Item label="Cancel" onClick={() => complete(() => {})} />
-            <Item
-              label="Remove project"
+            <ProjectMenuItem text="Cancel" onClick={() => complete()} />
+            <ProjectMenuItem
+              text="Remove project"
               onClick={() =>
                 complete(
                   () =>
@@ -82,15 +89,18 @@ export function AgentProjectMenu({
           </>
         ) : (
           <>
-            <Item
-              label="New chat in project"
+            <ProjectMenuItem
+              text="New chat in project"
               onClick={() => complete(onCreateChat)}
             />
-            <Item
-              label="Open project"
+            <ProjectMenuItem
+              text="Open project"
               onClick={() => complete(onOpenProject)}
             />
-            <Item label="Remove project…" onClick={() => setConfirming(true)} />
+            <ProjectMenuItem
+              text="Remove project…"
+              onClick={() => setConfirming(true)}
+            />
           </>
         )}
       </MenuPopover>

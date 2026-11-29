@@ -742,7 +742,7 @@ it("lists local branches and marks the current named branch", async () => {
   expect(list).not.toHaveTextContent("topic (current)");
 });
 
-it("lists recent commits newest first with a shortened SHA", () => {
+it("lists recent commits newest first with a shortened SHA", async () => {
   useWorkbenchStore.setState({
     project: {
       id: "project-a",
@@ -772,7 +772,9 @@ it("lists recent commits newest first with a shortened SHA", () => {
     screen.getByRole("button", { name: "More Source Control Actions" }),
   );
   fireEvent.click(screen.getByRole("menuitem", { name: "Recent commits…" }));
-  const list = screen.getByRole("list", { name: "Recent commits in Root A" });
+  const list = await screen.findByRole("list", {
+    name: "Recent commits in Root A",
+  });
   expect(list.querySelectorAll(".source-commit__sha")[0]).toHaveTextContent(
     "aaaaaaa",
   );

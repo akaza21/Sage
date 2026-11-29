@@ -9,10 +9,14 @@
   flex: 0 0 auto;
 }
 
-.text-field-suggestions__list {
+.text-field-suggestions__list,
+.text-field-suggestions__list > [role="group"] {
   display: grid;
-  min-height: 0;
   gap: 2px;
+}
+
+.text-field-suggestions__list {
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -77,11 +81,6 @@
   .text-field-suggestions__option[data-active="true"] span {
     color: inherit;
   }
-}
-
-.text-field-suggestions__list > [role="group"] {
-  display: grid;
-  gap: 2px;
 }
 
 .text-field-suggestions__list > [role="group"] > [aria-hidden="true"] {

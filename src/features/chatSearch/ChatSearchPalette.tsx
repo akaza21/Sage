@@ -1,4 +1,3 @@
-import { NEW_PROJECT_ACTION } from "../../ui/projectPickerActions";
 import {
   useId,
   useLayoutEffect,
@@ -8,7 +7,7 @@ import {
   type RefObject,
 } from "react";
 import { useWorkbenchStore } from "../../app/store";
-import { SquarePen } from "../../ui/leanIcons";
+import { Plus, SquarePen } from "../../ui/leanIcons";
 import { isImeComposing } from "../../ui/imeComposition";
 import {
   hasNavigationModifier,
@@ -16,17 +15,17 @@ import {
 } from "../../ui/listNavigation";
 import { ModalDialog } from "../../ui/ModalDialog";
 import { shortcutLabel, usesMetaModifier } from "../../ui/shortcutLabel";
-import { ChatSearchResults } from "./ChatSearchResults";
-import {
-  chatSearchResultKey,
-  type ChatSearchFanoutPick,
-  type ChatSearchFanoutView,
+import { ChatSearchResults, chatSearchResultKey } from "./ChatSearchResults";
+import type {
+  ChatSearchFanoutPick,
+  ChatSearchFanoutView,
 } from "./chatSearchFanout";
 import {
   MAX_CHAT_SEARCH_QUERY_BYTES,
   type ChatSearchFolderOption,
 } from "./chatSearchScope";
 
+const NEW_PROJECT_ID = "scope:new";
 const ACTIONS = [
   {
     id: "action:new-chat",
@@ -35,8 +34,11 @@ const ACTIONS = [
     shortcut: shortcutLabel("n", usesMetaModifier()),
   },
   {
-    ...NEW_PROJECT_ACTION,
-    icon: NEW_PROJECT_ACTION.leadingIcon,
+    id: NEW_PROJECT_ID,
+    label: "New project",
+    icon: Plus,
+    separatorBefore: true,
+    alwaysVisible: true,
     shortcut: null,
   },
 ];
@@ -144,7 +146,7 @@ export function ChatSearchPalette({
     };
   }, []);
   const selectAction = (id: string) => {
-    if (id === NEW_PROJECT_ACTION.id) onCreateProject();
+    if (id === NEW_PROJECT_ID) onCreateProject();
     else {
       onClose(false);
       void useWorkbenchStore.getState().openNewChatDraft(null);

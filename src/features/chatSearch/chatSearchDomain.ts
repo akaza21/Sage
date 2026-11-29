@@ -1,9 +1,11 @@
 import { isRecord } from "../../domain/guards";
 import { utf8ByteLength } from "../../domain/text";
-import { MAX_CHAT_SEARCH_QUERY_BYTES } from "./chatSearchScope";
+import {
+  MAX_CHAT_SEARCH_QUERY_BYTES,
+  MAX_CHAT_SEARCH_RESULTS,
+} from "./chatSearchScope";
 
-export { MAX_CHAT_SEARCH_QUERY_BYTES };
-export const MAX_CHAT_SEARCH_RESULTS = 64;
+export { MAX_CHAT_SEARCH_QUERY_BYTES, MAX_CHAT_SEARCH_RESULTS };
 export const MAX_CHAT_SEARCH_SNIPPET_BYTES = 2 * 1024;
 export const MAX_CHAT_SEARCH_RESPONSE_BYTES = 64 * 1024;
 

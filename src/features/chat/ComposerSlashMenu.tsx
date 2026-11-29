@@ -21,9 +21,14 @@ import {
   type TextFieldSuggestionsState,
 } from "../../ui/textFieldSuggestionNavigation";
 import { isImeComposing } from "../../ui/imeComposition";
-import { SuggestionsPart } from "./composerSuggestionsPart";
+import type * as SuggestionsChunk from "../../ui/TextFieldSuggestions";
 import { SlashCommandIcon } from "./SlashCommandIcon";
 import type { PickedSlashCommand } from "./composerSlashCommand";
+
+const SuggestionsPart = lazyParts<typeof SuggestionsChunk>(
+  () => import("../../ui/TextFieldSuggestions"),
+);
+SuggestionsPart.preload().catch(() => {});
 
 import type { SessionCommandsLoad } from "./useSessionCommands";
 /**

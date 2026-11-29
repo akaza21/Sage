@@ -2,12 +2,11 @@ import { useMemo, useState } from "react";
 import type { AcpChatPage, TurnProjection } from "../../../domain/acp";
 import type { AgentArtifactOpenHandler } from "../../../domain/agentArtifact";
 import { ChevronDown, FilePenLine } from "../../../ui/leanIcons";
-import { projectTurnEditSummary } from "./chatEditSummary";
+import { editDiffAction, projectTurnEditSummary } from "./chatEditSummary";
 import "./edited-files-card.css";
 import { FileChangeTotals } from "./FileChangeTotals";
 import { rootDisplayName } from "./rootDisplayName";
 import type { TurnWorkspaceChange } from "./turnWorkspaceChanges";
-import { editDiffAction } from "./chatEditSummary";
 import { NavigationPart } from "../lazyParts";
 
 export function TurnFileActivity({
@@ -101,7 +100,11 @@ export function TurnFileActivity({
       </header>
       <ul>
         {visible.map((change, index) => {
-          const action = editDiffAction(change);
+          const {
+            resource,
+            unavailable: missing,
+            title,
+          } = editDiffAction(change);
           const location = change.resource;
           const label =
             location.kind === "resource"
@@ -111,15 +114,15 @@ export function TurnFileActivity({
             <li key={index}>
               <button
                 type="button"
-                disabled={!open || !action.resource}
+                disabled={!open || !resource}
                 title={
                   !open
                     ? unavailable
-                    : !action.resource
-                      ? action.unavailable
+                    : !resource
+                      ? missing
                       : change.diffRef
                         ? label
-                        : `${label}: ${action.title}`
+                        : `${label}: ${title}`
                 }
                 onClick={() => view(change)}
               >

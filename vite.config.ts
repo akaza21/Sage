@@ -79,7 +79,7 @@ export const DESKTOP_NATIVE_CODE_SPLITTING_GROUPS: NonNullable<
   {
     name: "agent-workbench",
     priority: 1,
-    test: /src[\\/](?:workbench[\\/]AgentWorkbenchBody\.tsx$|features[\\/]chat[\\/]acp[\\/](?!(?:ChatMarkdown|ExtensionMessage|MermaidFigure|mermaid|AcpChatProjection|AcpAnnouncementRegions|InlineSavedDiff|PermissionPrompt|UserInputPrompt|UserInputField|SessionNoticeStrip|approvalCard|TurnFileActivity|streamTail|turnWorkspace|TurnEditSummary|BackgroundTerminal|chatEditSummary|useGoalMutation|goalMutability|SessionSurfacePanel|useSessionControl|ComposerChrome|sessionChrome))[^\\/]+\.(?:tsx|ts)$)/,
+    test: /src[\\/](?:workbench[\\/]AgentWorkbenchBody\.tsx$|features[\\/]chat[\\/]acp[\\/](?!(?:ChatMarkdown|ExtensionMessage|MermaidFigure|mermaid|AcpChatProjection|AcpAnnouncementRegions|InlineSavedDiff|PermissionPrompt|UserInputPrompt|UserInputField|SessionNoticeStrip|approvalCard|TurnFileActivity|streamTail|turnWorkspace|TurnEditSummary|BackgroundTerminal|BrowserOperation|chatEditSummary|useGoalMutation|goalMutability|SessionSurfacePanel|useSessionControl|ComposerChrome|sessionChrome))[^\\/]+\.(?:tsx|ts)$)/,
   },
   {
     name: "chat-setup",
@@ -120,6 +120,21 @@ export const DESKTOP_NATIVE_CODE_SPLITTING_GROUPS: NonNullable<
     priority: 2,
     includeDependenciesRecursively: false,
     test: /(?:src[\\/]domain[\\/]agentDiff\.ts$|src[\\/]features[\\/]chat[\\/]acp[\\/]agentEditSummary\.ts$)/,
+  },
+  {
+    name: "lezer-shared",
+    priority: 2,
+    includeDependenciesRecursively: false,
+    test: /node_modules[\\/](?:@lezer[\\/](?:lr|javascript|css|html)|@codemirror[\\/]lang-(?:javascript|css|html))[\\/]/,
+  },
+  {
+    name: "deferred-js",
+    priority: 2,
+    includeDependenciesRecursively: false,
+    // Off-startup, CSS-free deferred modules shared by demand-loaded panels
+    // and services. Keeping them CSS-free avoids leaking stylesheet preloads
+    // into unrelated lazy chunks while eliminating duplicate chunk overhead.
+    test: /src[\\/](?:app[\\/](?:agentWorkingDiffRepository|browserAnnotations|browserPopupNative|editorConflictActions|workspaceNotifyLifecycle)\.ts|features[\\/]browser[\\/](?:(?:Browser(?:ClearData|AnnotatePopover|FindControls)|ClosedBrowserSurface)\.tsx|(?:browserClipboard|attachBrowserPageContext)\.ts)|features[\\/]chat[\\/](?:ComposerMcpServers|ImportedHistory|ChatQueueRuntime)\.tsx|features[\\/]chat[\\/]acp[\\/]ChatMarkdown\.tsx|features[\\/]files[\\/](?:(?:FileConflictCompare|FileMarkdownPreview)\.tsx|(?:markdownTable|workspaceNotifyRefreshes|resourceTrashContract|newFileResult|editorNoticeState)\.ts)|features[\\/]preview[\\/](?:AgentPreviewSurface\.tsx|(?:previewDesktop|previewPresentation|previewProjectionStore)\.ts)|features[\\/]quickOpen[\\/]QuickOpenHost\.tsx|ports[\\/](?:editorWatchSession|nativeBrowserHistoryPort)\.ts|services[\\/](?:acpChildTranscript|acpDesktopUserInputAnswer|acpMcpDesktop)\.ts|ui[\\/](?:ConfirmDialog\.tsx|usePortalHost\.ts)|workbench[\\/](?:(?:ArchivedChatList|AgentRecentChats|AgentHeaderMenu|ChatRowErrorNotice|DirtyTabDialog)\.tsx|(?:chatRowError|useAgentRailStatus)\.ts))$/,
   },
 ];
 

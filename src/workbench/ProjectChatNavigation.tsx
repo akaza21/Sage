@@ -30,6 +30,7 @@ import { agentRailTrailingState } from "./agentRailStatusView";
 import { ProjectChatActionMenu } from "./ProjectChatActionMenu";
 import { ProjectChatTrailingState } from "./ProjectChatTrailingState";
 import type * as HoverChunk from "./ProjectChatHoverCard";
+import { agentRailHoverAge } from "./agentRailHoverAge";
 import type * as RenameChunk from "./ProjectChatRename";
 import { chatRowErrorId } from "./chatRowError";
 import { openRailChat, useHeldRailChatScope } from "./heldRailChatOpen";
@@ -162,9 +163,8 @@ export function ProjectChatNavigation({
         <HoverCardPart
           part="ProjectChatHoverCard"
           row={hoverCard.card.row}
-          shownAt={hoverCard.card.shownAt}
+          age={agentRailHoverAge(hoverChat.updatedAt, hoverCard.card.shownAt)}
           title={chatDisplayTitle(hoverChat.title)}
-          updatedAt={hoverChat.updatedAt}
           project={projectName}
         />
       ) : null}

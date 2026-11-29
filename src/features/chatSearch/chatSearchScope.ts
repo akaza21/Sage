@@ -1,6 +1,7 @@
 // Eager half of Chat search; everything the dialog needs lives in the lazy
 // ChatSearchControl.tsx chunk.
 export const MAX_CHAT_SEARCH_QUERY_BYTES = 256;
+export const MAX_CHAT_SEARCH_RESULTS = 64;
 export const CHAT_SEARCH_ALL_FOLDERS_ID = "all-folders";
 
 export interface ChatSearchScope {

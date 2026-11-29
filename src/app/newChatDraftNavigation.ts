@@ -198,6 +198,15 @@ export function effectiveDraftChoice(
 export const UNCONFIRMED_CHAT_ERROR =
   "Chat creation is unconfirmed. Reload chats before trying again.";
 
+export const isFolderlessProject = (
+  state: WorkbenchState,
+  projectId: string,
+) =>
+  projectId === state.project?.id
+    ? state.project.roots.length === 0
+    : state.projects.find((project) => project.id === projectId)?.rootCount ===
+      0;
+
 export async function selectDraftHarness(
   set: Set,
   get: Get,

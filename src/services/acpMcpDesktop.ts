@@ -8,6 +8,7 @@ import {
   type McpServerRequest,
 } from "../domain/acpMcp";
 import type { AcpUsageRequest } from "../domain/acpUsage";
+import { isTauriRuntime } from "../ports/nativeInvoke";
 import { AcpDesktopError, invokeAcp } from "./acpDesktopCommand";
 import { isOneOf, isRecord, safeText } from "./acpDesktopGuards";
 
@@ -141,37 +142,33 @@ function isNoticeId(value: unknown): value is string {
 }
 
 export function decodeMcpNotice(value: unknown): AcpMcpChangedV1 | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return null;
-  }
-  const notice = value as Record<string, unknown>;
-  if (notice.schemaVersion !== 1 || Object.keys(notice).length !== 6) {
-    return null;
-  }
   if (
-    !isNoticeId(notice.sageProjectId) ||
-    !isNoticeId(notice.sageChatId) ||
-    !isNoticeId(notice.sageAgentSessionId) ||
-    !isNoticeId(notice.runtimeEpoch) ||
-    typeof notice.revision !== "number" ||
-    !Number.isSafeInteger(notice.revision) ||
-    notice.revision <= 0
+    !isRecord(value) ||
+    value.schemaVersion !== 1 ||
+    Object.keys(value).length !== 6 ||
+    !isNoticeId(value.sageProjectId) ||
+    !isNoticeId(value.sageChatId) ||
+    !isNoticeId(value.sageAgentSessionId) ||
+    !isNoticeId(value.runtimeEpoch) ||
+    typeof value.revision !== "number" ||
+    !Number.isSafeInteger(value.revision) ||
+    value.revision <= 0
   ) {
     return null;
   }
   return {
-    sageProjectId: notice.sageProjectId,
-    sageChatId: notice.sageChatId,
-    sageAgentSessionId: notice.sageAgentSessionId,
-    runtimeEpoch: notice.runtimeEpoch,
-    revision: notice.revision,
+    sageProjectId: value.sageProjectId,
+    sageChatId: value.sageChatId,
+    sageAgentSessionId: value.sageAgentSessionId,
+    runtimeEpoch: value.runtimeEpoch,
+    revision: value.revision,
   };
 }
 
 export async function subscribeMcpChanges(
   onChange: (event: AcpMcpChangedV1) => void,
 ): Promise<UnlistenFn> {
-  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+  if (!isTauriRuntime()) {
     return () => undefined;
   }
   const { listen } = await import("@tauri-apps/api/event");

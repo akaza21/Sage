@@ -9,7 +9,6 @@ import {
 } from "./chatSearchScope";
 
 export { CHAT_SEARCH_ALL_FOLDERS_ID };
-export const MAX_CHAT_SEARCH_FANOUT_FOLDERS = 8;
 
 export function admitChatSearchFolder(
   folders: ReadonlyArray<ChatSearchFolderOption>,
@@ -72,42 +71,3 @@ export interface ChatSearchFanoutView {
   hasMore: boolean;
   errors: { projectId: string; message: string }[];
 }
-
-export function isChatSearchFanout(id: string) {
-  return id === CHAT_SEARCH_ALL_FOLDERS_ID;
-}
-
-export function chatSearchResultFolderName(
-  folders: ReadonlyArray<{ id: string; name: string }>,
-  projectId: string,
-): string | null {
-  if (isChatSearchFanout(projectId)) return null;
-  for (const folder of folders) {
-    if (folder.id === projectId && !isChatSearchFanout(folder.id)) {
-      return folder.name;
-    }
-  }
-  return null;
-}
-
-export function chatSearchFanoutFolderIds(
-  options: ReadonlyArray<{ id: string }>,
-): string[] {
-  const next: string[] = [];
-  for (const folder of options) {
-    if (
-      typeof folder.id !== "string" ||
-      folder.id.length === 0 ||
-      folder.id.length > 512 ||
-      isChatSearchFanout(folder.id)
-    ) {
-      continue;
-    }
-    next.push(folder.id);
-    if (next.length >= MAX_CHAT_SEARCH_FANOUT_FOLDERS) break;
-  }
-  return next;
-}
-
-export const chatSearchResultKey = (result: ChatSearchFanoutPick) =>
-  `${result.projectId}:${result.chatId}`;

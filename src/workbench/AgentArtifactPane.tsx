@@ -12,7 +12,6 @@ import {
 import { closeSubagentTab, openSubagentTab } from "../app/openSubagentTab";
 import { useWorkbenchStore } from "../app/store";
 import { orderedTabs } from "../app/tabState";
-import { AgentPreviewSurface } from "../features/preview/AgentPreviewSurface";
 import { RetainedActivity } from "../ui/RetainedActivity";
 import { useRetainedElement } from "../ui/useRetainedElement";
 import {
@@ -51,16 +50,15 @@ const SubagentSurface = lazy(() =>
     default: module.SubagentSurface,
   })),
 );
+const PreviewPart = lazyParts(
+  () => import("../features/preview/AgentPreviewSurface"),
+);
 const TabsPart = lazyParts(() => import("./AgentArtifactTabStrip"));
 // The launcher and Ask pill share the Overview card chunk.
 const OverviewPart = lazyParts<typeof OverviewChunk>(
   () => import("./AgentResourcesPopover"),
 );
-const AgentArtifactHeader = lazy(() =>
-  import("./AgentArtifactHeader").then((module) => ({
-    default: module.AgentArtifactHeader,
-  })),
-);
+const HeaderPart = lazyParts(() => import("./AgentArtifactHeader"));
 
 const PANE_CANVAS = { readOnly: true, hostHeader: true };
 
@@ -214,17 +212,19 @@ export function AgentArtifactPane({
     nativeTransitionEpoch,
     projectGeneration,
   });
-  const previewController = (
-    <AgentPreviewSurface
-      onTargetChange={onPreviewTargetChange}
-      key={JSON.stringify(Object.values(previewControllerOwner ?? {}))}
-      owner={previewControllerOwner}
-      browseOwner={browseOwner}
-      selected={previewSelected}
-      visible={expanded && previewSelected}
-      container={canvasNode}
-    />
-  );
+  const previewController =
+    previewControllerOwner || browseOwner || previewSelected ? (
+      <PreviewPart
+        part="AgentPreviewSurface"
+        onTargetChange={onPreviewTargetChange}
+        key={JSON.stringify(Object.values(previewControllerOwner ?? {}))}
+        owner={previewControllerOwner}
+        browseOwner={browseOwner}
+        selected={previewSelected}
+        visible={expanded && previewSelected}
+        container={canvasNode}
+      />
+    ) : null;
   const activeArtifact = otherSelected
     ? null
     : activeArtifactForTarget(artifacts, selectedTarget);
@@ -345,18 +345,17 @@ export function AgentArtifactPane({
             />
           </header>
           {activeArtifact && activeArtifact.kind !== "browser" ? (
-            <Suspense fallback={null}>
-              <AgentArtifactHeader
-                key={activeArtifact.id}
-                tab={activeArtifact}
-                admitted={activeArtifactAdmitted}
-                page={focusedOwner ? focusedPage : null}
-                position={selectedPosition}
-                total={availableTargets.length}
-                onStep={stepArtifact}
-                onOpenInEditor={() => onOpenInEditor?.(activeArtifact.id)}
-              />
-            </Suspense>
+            <HeaderPart
+              part="AgentArtifactHeader"
+              key={activeArtifact.id}
+              tab={activeArtifact}
+              admitted={activeArtifactAdmitted}
+              page={focusedOwner ? focusedPage : null}
+              position={selectedPosition}
+              total={availableTargets.length}
+              onStep={stepArtifact}
+              onOpenInEditor={() => onOpenInEditor?.(activeArtifact.id)}
+            />
           ) : null}
           <div ref={setCanvasNode} className="agent-artifact-pane__canvas">
             <AgentBrowserPaneStatus />

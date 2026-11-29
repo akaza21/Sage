@@ -14,7 +14,13 @@ import {
 import { queryQuickOpen } from "../quickOpen/quickOpenGateway";
 import { recentFiles } from "../quickOpen/quickOpenState";
 import { isImeComposing } from "../../ui/imeComposition";
-import { SuggestionsPart } from "./composerSuggestionsPart";
+import type * as SuggestionsChunk from "../../ui/TextFieldSuggestions";
+import { lazyParts } from "./lazyParts";
+
+const SuggestionsPart = lazyParts<typeof SuggestionsChunk>(
+  () => import("../../ui/TextFieldSuggestions"),
+);
+SuggestionsPart.preload().catch(() => {});
 import {
   suggestionOptionId,
   useSuggestionNavigation,

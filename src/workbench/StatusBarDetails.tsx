@@ -4,6 +4,7 @@ import { GitBranch } from "../ui/leanIcons";
 import type { ProjectRepositoryStatus } from "../domain/workbench";
 import { SourceBranchList } from "./SourceBranchList";
 export { SourceBranchList } from "./SourceBranchList";
+export { SourceCommitList } from "./SourceCommitList";
 
 function repositoryStatusLabel(repositories: ProjectRepositoryStatus) {
   const roots = repositories.roots;
