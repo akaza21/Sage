@@ -135,10 +135,7 @@ mod tests {
             HarnessInstallState::Detecting.as_str()
         );
 
-        catalog.apply_discovery(
-            crate::harness_discovery::ClaudeLaunchDiscovery::AdapterAbsent,
-            Vec::new(),
-        );
+        catalog.apply_discovery(Vec::new());
 
         let claude = by_id(&catalog.definitions(), "claude-code");
         assert_eq!(
@@ -147,7 +144,7 @@ mod tests {
         );
         assert_eq!(
             claude.unavailable_reason,
-            Some(HarnessUnavailableReason::AdapterAbsent)
+            Some(HarnessUnavailableReason::CandidateInvalid)
         );
     }
 
@@ -175,7 +172,6 @@ mod tests {
         let registry = Arc::new(
             crate::acp::bindings::registry::BindingRegistry::new_with_opencode_for_test(
                 CodexBindingRegistration::unavailable_for_test(),
-                crate::acp::bindings::claude::ClaudeBindingRegistration::absent_for_test(),
                 crate::acp::bindings::standard_acp::OpenCodeBindingRegistration::admitted_for_test(
                     &shim, version,
                 ),
@@ -262,7 +258,7 @@ mod tests {
         );
         assert_eq!(
             by_id(&definitions, "claude-code").unavailable_reason,
-            Some(sage_domain::harness::HarnessUnavailableReason::AdapterAbsent),
+            Some(sage_domain::harness::HarnessUnavailableReason::AdmissionIncomplete),
         );
         assert_eq!(
             by_id(&definitions, "opencode").unavailable_reason,
@@ -278,46 +274,29 @@ mod tests {
     }
 
     #[test]
-    fn a_bound_uncharacterised_build_is_projected_as_uncharacterised() {
-        use crate::acp::bindings::claude::ClaudeBindingRegistration;
-        use crate::harness_discovery::{ClaudeLaunchDiscovery, DiscoveredClaudeLaunch};
-
-        let root = std::env::temp_dir().join(format!(
-            "sage-catalog-uncharacterised-{}",
-            uuid::Uuid::new_v4()
-        ));
+    fn a_claude_cli_below_the_sdk_floor_surfaces_version_too_old() {
+        let root =
+            std::env::temp_dir().join(format!("sage-catalog-too-old-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
-        let adapter = root.join("adapter.js");
-        let node = root.join("node.exe");
-        std::fs::write(&adapter, b"adapter").unwrap();
-        std::fs::write(&node, b"node").unwrap();
-        let claude = ClaudeBindingRegistration::admitted_for_test(ClaudeLaunchDiscovery::Present(
-            Box::new(DiscoveredClaudeLaunch {
-                adapter_path: adapter.clone(),
-                adapter_version: "0.75.0".into(),
-                acp_sdk_version: "1.4.0".into(),
-                node_engine: ">=22".into(),
-                node_path: node.clone(),
-                node_version: "22.18.0".into(),
-                adapter_sha256: crate::harness_discovery::sha256_file(&adapter).unwrap(),
-                node_sha256: crate::harness_discovery::sha256_file(&node).unwrap(),
-            }),
-        ));
+        let launcher = root.join("claude.exe");
+        std::fs::write(&launcher, b"claude").unwrap();
         let catalog = HarnessCatalog::with_registry(Arc::new(BindingRegistry::new(
             CodexBindingRegistration::unavailable_for_test(),
-            claude,
-        )))
-        .settled_for_test();
+        )));
+        catalog.apply_discovery(vec![crate::harness_discovery::InstalledHarness {
+            id: "claude-code",
+            executable: launcher,
+            version: Some("2.1.250".into()),
+        }]);
         let entry = by_id(&catalog.definitions(), "claude-code");
         std::fs::remove_dir_all(&root).ok();
 
-        assert_eq!(entry.install_state, "available");
+        assert_eq!(entry.install_state, "unavailable");
         assert_eq!(
-            entry.characterisation,
-            Some(sage_domain::harness::HarnessCharacterisation::Uncharacterised)
+            entry.unavailable_reason,
+            Some(sage_domain::harness::HarnessUnavailableReason::VersionTooOld)
         );
-        assert_eq!(entry.bound_version.as_deref(), Some("0.75.0"));
-        assert!(entry.unavailable_reason.is_none());
+        assert!(entry.description.contains("Requires 2.1.300 or newer."));
     }
 
     #[test]

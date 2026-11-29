@@ -56,29 +56,15 @@ export function HarnessVersionDetails({
 }: {
   harness: HarnessDefinition;
 }) {
-  const { name, version, update, runsVersion, directFromVersion } = harness;
+  const { name, version, update } = harness;
   if (!version) return null;
   const available = harness.installState === "available";
   return (
     <>
       <p>
-        Installed {version} · Sage runs{" "}
-        {!available
-          ? "nothing yet"
-          : (runsVersion ??
-            (directFromVersion
-              ? "the adapter's bundled release"
-              : version))}{" "}
-        · Latest {harness.latestVersion ?? "not checked"}
+        Installed {version} · Sage runs {available ? version : "nothing yet"} ·
+        Latest {harness.latestVersion ?? "not checked"}
       </p>
-      {available && directFromVersion ? (
-        <p>
-          Sage runs {runsVersion ? `the ${runsVersion} release` : "the release"}{" "}
-          bundled with its adapter, because {version} is older than{" "}
-          {directFromVersion}. Update {name} to {directFromVersion} or newer and
-          Sage runs it directly.
-        </p>
-      ) : null}
       {update ? (
         <>
           <p>

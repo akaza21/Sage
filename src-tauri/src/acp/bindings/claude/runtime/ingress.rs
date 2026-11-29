@@ -6,12 +6,6 @@ mod session_info;
 const MAX_CANCELLED_PROMPT_ERRORS: usize = 16;
 
 impl ClaudeRuntime {
-    fn binding_is_characterised(&self) -> bool {
-        self.launch_binding
-            .as_ref()
-            .is_none_or(|binding| binding.characterisation().runs_tested_features())
-    }
-
     fn ingest_response(&mut self, value: Value) -> Result<AdapterBatch, AdapterRuntimeError> {
         let id = response_id(&value)?;
         let Some(pending) = self.pending.remove(&id) else {
@@ -56,10 +50,6 @@ impl ClaudeRuntime {
             PendingRequest::Prompt => self.prompt_response(value),
             PendingRequest::SetMode => self.config_response(value, false),
             PendingRequest::SetConfig => self.config_response(value, true),
-            PendingRequest::Fork(source) => self.fork_response(&value, &source),
-            PendingRequest::DeleteFork(background, _) => {
-                self.delete_fork_response(&value, background)
-            }
         };
         if result.is_ok() && self.delivery_unknown == Some(DeliveryUnknown::Request(id)) {
             self.delivery_unknown = None;
@@ -90,12 +80,6 @@ impl ClaudeRuntime {
             })
             .collect::<Result<Vec<_>, AdapterRuntimeError>>()?;
         capabilities.model_count = u16::from(!models.is_empty());
-        if !self.binding_is_characterised() {
-            capabilities.resume_session = false;
-            capabilities.rewind.fork_at = false;
-            capabilities.child_conversation_projection = false;
-            capabilities.collaboration_event_projection = false;
-        }
         // `session/load` requires cwd/MCP context that the frozen shared command
         // does not carry. Intersect the source offer with Sage's safe surface.
         capabilities.load_session = false;
@@ -230,9 +214,6 @@ impl ClaudeRuntime {
                 vec![SharedEvent::Unsupported(unsupported(method)?)],
                 Vec::new(),
             );
-        }
-        if self.absorbs_fork_update(&value) {
-            return AdapterBatch::new(vec![SharedEvent::Absorbed], Vec::new());
         }
         if self.commands_notification(&value)? {
             return AdapterBatch::new(vec![SharedEvent::Absorbed], Vec::new());

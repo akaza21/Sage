@@ -58,7 +58,7 @@ impl ClaudeRuntime {
                 // An access mode Claude has no permission mode for is never
                 // sent at all.
                 let native_mode = crate::acp::bindings::access_policy::session_mode(
-                    super::super::CLAUDE_BINDING_ID,
+                    super::super::sdk::CLAUDE_SDK_BINDING_ID,
                     access_mode,
                 )
                 .ok_or(AdapterRuntimeError::Operation)?;

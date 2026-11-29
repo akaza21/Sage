@@ -35,7 +35,6 @@ impl AdmittedBindingRecord<'_> {
             }
             Admission::Codex(_)
             | Admission::OpenCode(_)
-            | Admission::Claude(_)
             | Admission::ClaudeSdk(_)
             | Admission::CustomAcp(_)
             | Admission::PiNative(_) => Receive,

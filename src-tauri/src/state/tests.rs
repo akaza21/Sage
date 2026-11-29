@@ -40,13 +40,17 @@ fn shared_registry_rejects_unknown_dormant_and_unavailable_launch_authority() {
     }
     assert!(registry.for_harness("claude-code").is_some());
     assert!(!matches!(
+        registry.resolve("claude-code-sdk"),
+        Err(RegistryUnavailable::UnknownBinding)
+    ));
+    assert!(!matches!(
         registry.resolve("claude-agent-acp"),
         Err(RegistryUnavailable::UnknownBinding)
     ));
     assert!(
         !state
             .acp
-            .accepts_codex_binding(&BindingId::new("bindingId", "claude-agent-acp").unwrap())
+            .accepts_codex_binding(&BindingId::new("bindingId", "claude-code-sdk").unwrap())
     );
     // A known catalog identity must not become launch authority after admission is lost.
     registry.codex_admission().invalidate_drift();
@@ -72,7 +76,7 @@ fn shared_registry_rejects_unknown_dormant_and_unavailable_launch_authority() {
         .iter()
         .find(|entry| entry.id == "claude-code")
         .unwrap();
-    assert_eq!(claude.binding_id.as_deref(), Some("claude-agent-acp"));
+    assert_eq!(claude.binding_id.as_deref(), Some("claude-code-sdk"));
     // Pi has a curated read-only binding that stays unadmitted until
     // discovery finds the installed package.
     assert!(registry.for_harness("pi").is_some());

@@ -402,8 +402,6 @@ mod tests {
                     "brand",
                     "update",
                     "latestVersion",
-                    "runsVersion",
-                    "directFromVersion",
                     "requiresProjectRoot"
                 ]
                 .into_iter()
@@ -425,7 +423,7 @@ mod tests {
             by_id(&snapshot.harnesses, "claude-code")
                 .binding_id
                 .as_deref(),
-            Some("claude-agent-acp")
+            Some("claude-code-sdk")
         );
         assert_eq!(
             by_id(&snapshot.harnesses, "opencode").binding_id.as_deref(),

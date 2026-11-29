@@ -45,7 +45,7 @@ fn prompt(
 fn planning(runtime: &mut ClaudeRuntime, mode: SessionAccessMode) {
     ready(runtime);
     let native = crate::acp::bindings::access_policy::session_mode(
-        crate::acp::bindings::claude::CLAUDE_BINDING_ID,
+        crate::acp::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID,
         mode,
     )
     .unwrap();

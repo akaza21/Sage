@@ -16,14 +16,10 @@ impl HarnessCatalog {
     }
 
     pub(crate) fn claude_auth_environment(&self) -> Option<Vec<(OsString, OsString)>> {
-        if self.registry.claude_sdk_admission().is_available() {
-            return Some(crate::acp::bindings::claude::sdk::launch_environment());
-        }
         self.registry
-            .claude_admission()
-            .admitted()?
-            .launch_environment()
-            .ok()
+            .claude_sdk_admission()
+            .is_available()
+            .then(crate::acp::bindings::claude::sdk::launch_environment)
     }
 }
 

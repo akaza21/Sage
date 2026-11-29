@@ -1,6 +1,5 @@
 use super::*;
 use crate::acp::bindings::registry::{BindingProjectRoot, BindingRegistry};
-use crate::acp::runtime::HostPromptIntent;
 use crate::launch_profile::FixtureSelection;
 use sage_acp_protocol::lifecycle::Residency;
 use sage_acp_protocol::session_config::{
@@ -174,35 +173,6 @@ fn relaunch(
     )
 }
 
-fn approve_permission(setup: &FixtureSetup, owner: &RuntimeOwner) {
-    let open = || {
-        setup
-            .service
-            .database
-            .connection()
-            .query_row(
-                "SELECT id,turn_id FROM server_requests WHERE kind='permission' AND state IN ('received','asked')",
-                [],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-            )
-            .ok()
-    };
-    setup.wait_until(|| open().is_some());
-    let (request, turn) = open().unwrap();
-    setup
-        .service
-        .resolve_permission_decision(crate::acp::service::PermissionDecisionIntent {
-            project_id: owner.project_id.clone(),
-            chat_id: owner.chat_id.clone(),
-            session_id: owner.session_id.clone(),
-            runtime_epoch: owner.runtime_epoch,
-            turn_id: SageTurnId::parse(turn).unwrap(),
-            request_id: sage_acp_protocol::contract::SageServerRequestId::parse(request).unwrap(),
-            decision: sage_acp_protocol::permissions::PermissionDecision::AllowOnce,
-        })
-        .unwrap();
-}
-
 fn claude_root(setup: &FixtureSetup) -> BindingProjectRoot {
     BindingProjectRoot::Claude(
         ProjectRootAuthority::for_test(
@@ -213,110 +183,6 @@ fn claude_root(setup: &FixtureSetup) -> BindingProjectRoot {
         )
         .unwrap(),
     )
-}
-
-async fn activate_claude(setup: &FixtureSetup, owner: &RuntimeOwner) {
-    setup
-        .service
-        .activate_session(
-            setup
-                .service
-                .binding_registry()
-                .resolve("claude-agent-acp")
-                .unwrap(),
-            setup.activate_command(owner),
-            claude_root(setup),
-        )
-        .await
-        .unwrap_or_else(|error| panic!("Claude activation failed: {error:?}"));
-    setup.wait_for_ready(owner);
-}
-
-fn claude_turn_with_approval(setup: &FixtureSetup, owner: &RuntimeOwner) {
-    let before = setup.completed_turns(owner);
-    setup
-        .service
-        .send_session_turn(HostPromptIntent {
-            command: setup.turn_command(owner),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::Ask,
-        })
-        .unwrap();
-    approve_permission(setup, owner);
-    setup.wait_for_completed_after(owner, &before);
-}
-
-#[test]
-fn claude_config_choices_survive_a_graceful_restart() {
-    let _serial = sage_test_support::test_wait::serial_process_guard();
-    tauri::async_runtime::block_on(async {
-        let profile = profile("claude-config-resume");
-        let registry = || {
-            Arc::new(BindingRegistry::desktop_claude_fixture(profile.selection.clone()).unwrap())
-        };
-        let setup = FixtureSetup::open_with_registry_at_root(
-            &profile.database_path,
-            Some(profile.database_path.clone()),
-            registry(),
-            &profile.selection.project_root,
-        )
-        .await;
-        let revision = setup
-            .service
-            .load_chat_page(setup.project_id.clone(), setup.chat_id.clone(), None)
-            .unwrap()
-            .projection_revision;
-        let mut start = setup.start_command_for(&setup.chat_id, revision);
-        start.binding_id = BindingId::new("bindingId", "claude-agent-acp").unwrap();
-        let started = setup
-            .service
-            .start_session(
-                setup
-                    .service
-                    .binding_registry()
-                    .resolve("claude-agent-acp")
-                    .unwrap(),
-                &claude_root(&setup),
-                start,
-            )
-            .await
-            .unwrap();
-        let first = RuntimeOwner {
-            project_id: setup.project_id.clone(),
-            chat_id: setup.chat_id.clone(),
-            session_id: started.session_id,
-            runtime_epoch: RuntimeEpoch::new(1).unwrap(),
-        };
-        activate_claude(&setup, &first).await;
-        claude_turn_with_approval(&setup, &first);
-        wait_shown(&setup, &first, "model", "fixture-model");
-        choose(&setup, &first, "model", "fixture-model-deep");
-        wait_shown(&setup, &first, "model", "fixture-model-deep");
-        choose(&setup, &first, "effort", "high");
-        wait_shown(&setup, &first, "effort", "high");
-
-        let place = exit_gracefully(setup, &first);
-        let setup = relaunch(&profile, registry(), place);
-        let resumed = RuntimeOwner {
-            runtime_epoch: RuntimeEpoch::new(2).unwrap(),
-            ..first.clone()
-        };
-        let restored = restored(&setup, &resumed);
-        assert_eq!(option_value(&restored, "model"), "fixture-model-deep");
-        assert_eq!(option_value(&restored, "effort"), "high");
-        activate_claude(&setup, &resumed).await;
-        wait_shown(&setup, &resumed, "model", "fixture-model-deep");
-        wait_shown(&setup, &resumed, "effort", "high");
-        claude_turn_with_approval(&setup, &resumed);
-        assert_eq!(
-            shown(&setup, &resumed, "model").as_deref(),
-            Some("fixture-model-deep")
-        );
-        assert_eq!(shown(&setup, &resumed, "effort").as_deref(), Some("high"));
-        setup.service.shutdown_blocking().unwrap();
-        setup.wait_for_job_zero();
-        drop(setup);
-        fs::remove_dir_all(&profile.directory).unwrap();
-    });
 }
 
 #[test]

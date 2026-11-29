@@ -28,15 +28,6 @@ const AUTO: NativeAccessMode = NativeAccessMode {
     description: "Claude runs the actions it judges safe and asks about the rest. No filesystem sandbox.",
     session_mode: "auto",
 };
-const FULL_ACCESS: NativeAccessMode = NativeAccessMode {
-    id: SessionAccessMode::FullAccess,
-    label: "Full access",
-    description: "Every edit, tool and command runs without asking, with no filesystem sandbox. This chat only.",
-    session_mode: "bypassPermissions",
-};
-
-pub(crate) const CLAUDE_ACCESS_MODES: &[NativeAccessMode] =
-    &[ASK, ACCEPT_EDITS, PLAN, AUTO, FULL_ACCESS];
 
 /// Its `bypassPermissions` mode needs a launch flag Sage does not pass, so Full access is not
 /// offered there.

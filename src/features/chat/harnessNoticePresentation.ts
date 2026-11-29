@@ -13,11 +13,10 @@ export interface HarnessNoticePresentationProps {
 export type HarnessNoticePresentation =
   ComponentType<HarnessNoticePresentationProps>;
 
-/** One compatibility, one adapter-fallback and one release identity, never a history. */
+/** One compatibility and one release identity, never a history. */
 type DismissalIdentities = {
   build?: string;
   release?: string;
-  direct?: string;
 };
 export type HarnessNoticeDismissal = [
   DismissalIdentities,

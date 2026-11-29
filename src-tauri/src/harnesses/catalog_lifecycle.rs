@@ -64,12 +64,8 @@ impl HarnessCatalog {
         self.registry.codex_admission().refresh().map(drop)
     }
 
-    pub(crate) fn apply_discovery(
-        &self,
-        claude: crate::harness_discovery::ClaudeLaunchDiscovery,
-        discovered: Vec<InstalledHarness>,
-    ) {
-        self.discovered.apply(&self.registry, claude, discovered);
+    pub(crate) fn apply_discovery(&self, discovered: Vec<InstalledHarness>) {
+        self.discovered.apply(&self.registry, discovered);
     }
 
     /// Admits one harness whose probe answered while the others still run.

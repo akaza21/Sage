@@ -44,7 +44,7 @@ pub(crate) use admission::{
 };
 pub(crate) use custom::{CUSTOM_ACP_POLICY_ID, CustomAcpRegistration, CustomAcpUnavailable};
 pub(crate) use handshake::{StandardAcpHandshake, StandardAcpHandshakeError};
-pub(crate) use launch::{AcpLaunchAuthority, ClaudeLaunch};
+pub(crate) use launch::AcpLaunchAuthority;
 #[cfg(test)]
 pub(crate) use opencode::candidate_from_global_npm_shim;
 pub(crate) use opencode::{

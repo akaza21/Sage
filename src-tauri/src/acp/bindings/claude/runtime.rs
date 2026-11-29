@@ -9,9 +9,8 @@ use crate::acp::{
     bindings::{
         adapter::{
             AdapterBatch, AdapterBatchBuilder, AdapterCommand, AdapterEgress,
-            AdapterEvent as SharedEvent, AdapterModel, AdapterOptionalEgress, AdapterRuntimeError,
-            EgressResolution, EgressToken, HarnessAdapter, RefusalDetail,
-            ResourceMapper as SharedResourceMapper,
+            AdapterEvent as SharedEvent, AdapterModel, AdapterRuntimeError, EgressResolution,
+            EgressToken, HarnessAdapter, RefusalDetail, ResourceMapper as SharedResourceMapper,
         },
         standard_acp::{profile_for, surface::auth_refusal_detail},
     },
@@ -29,31 +28,25 @@ use sage_core::limits::LIMITS;
 
 use super::{
     AdapterEvent, CLAUDE_PROFILE_ID, ClaudeCapabilityOffer, ClaudeTranslator, PromptTerminal,
-    admission::AdmittedClaudeBinding, is_auth_required_error, is_auth_status_update,
-    negotiate_capabilities, wire::decode_frame,
+    is_auth_required_error, is_auth_status_update, negotiate_capabilities, wire::decode_frame,
 };
 
 mod browse_host;
 mod children;
 mod commands;
 mod egress;
-mod fork;
 mod harness_turn;
 mod ingress;
-mod launch;
 mod mode_guard;
 mod session_config;
 mod slash_commands;
 mod support;
 pub(crate) use children::{ChildEvent, ChildOutcome, Children, OPEN_CHILDREN};
-pub(crate) use launch::ClaudeRuntimeFactory;
 use support::*;
 
 const MAX_PENDING_REQUESTS: usize = 16;
 
 pub(crate) struct ClaudeRuntime {
-    launch_binding: Option<Arc<AdmittedClaudeBinding>>,
-    pending_project_root: Option<crate::project_registry::ProjectRootAuthority>,
     binding_digest: [u8; 32],
     runtime_epoch: RuntimeEpoch,
     session_id: SageAgentSessionId,
@@ -71,7 +64,6 @@ pub(crate) struct ClaudeRuntime {
     next_user_input: Option<Box<sage_acp_protocol::intent::user_input::UserInputRequest>>,
     session_root: Option<String>,
     native_rpc_reply: Option<crate::acp::goal::NativeRpcReply>,
-    forks: Vec<fork::TrackedFork>,
     /// The SDK bridge reports subagents, so their transcripts are stored.
     stores_children: bool,
     /// The SDK bridge answers `/status` and `/mcp`, so they open panels.
@@ -116,9 +108,6 @@ enum PendingRequest {
     SetMode,
     SetConfig,
     Prompt,
-    Fork(ExternalId),
-    /// `true` for a deferred (background) delete nobody waits for.
-    DeleteFork(bool, ExternalId),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -128,22 +117,6 @@ enum DeliveryUnknown {
 }
 
 impl ClaudeRuntime {
-    pub(crate) fn from_admitted_binding(
-        binding: Arc<AdmittedClaudeBinding>,
-        runtime_epoch: RuntimeEpoch,
-        session_id: SageAgentSessionId,
-    ) -> Result<Self, AdapterRuntimeError> {
-        binding
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        Ok(Self::new(
-            Some(binding.clone()),
-            binding.binding_digest(),
-            runtime_epoch,
-            session_id,
-        ))
-    }
-
     pub(crate) fn for_session(
         binding_digest: [u8; 32],
         runtime_epoch: RuntimeEpoch,
@@ -157,14 +130,13 @@ impl ClaudeRuntime {
             command_version: crate::acp::bindings::release_version::ReleaseVersion::parse(
                 harness_version,
             ),
-            ..Self::new(None, binding_digest, runtime_epoch, session_id)
+            ..Self::new(binding_digest, runtime_epoch, session_id)
         }
     }
 
     #[cfg(test)]
     pub(super) fn fixture() -> Self {
         Self::new(
-            None,
             [7; 32],
             RuntimeEpoch::new(3).expect("runtime epoch"),
             SageAgentSessionId::parse("session-claude-runtime").expect("session"),
@@ -172,14 +144,11 @@ impl ClaudeRuntime {
     }
 
     fn new(
-        launch_binding: Option<Arc<AdmittedClaudeBinding>>,
         binding_digest: [u8; 32],
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
     ) -> Self {
         Self {
-            launch_binding,
-            pending_project_root: None,
             binding_digest,
             runtime_epoch,
             session_id,
@@ -197,7 +166,6 @@ impl ClaudeRuntime {
             next_user_input: None,
             session_root: None,
             native_rpc_reply: None,
-            forks: Vec::new(),
             stores_children: false,
             opens_panels: false,
             sdk_bridge: false,
@@ -281,21 +249,6 @@ impl HarnessAdapter for ClaudeRuntime {
     }
     fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
         self.capabilities.clone()
-    }
-    fn native_rpc_pending(&self) -> bool {
-        self.fork_pending()
-    }
-    fn fork_session(&mut self) -> Result<AdapterEgress, AdapterRuntimeError> {
-        self.fork_command()
-    }
-    fn release_fork(&mut self, fork: &ExternalId, done: bool) -> AdapterOptionalEgress {
-        self.release_fork_command(fork, done)
-    }
-    fn defer_fork_release(&mut self, fork: &ExternalId, done: bool) -> bool {
-        self.defer_fork_release_command(fork, done)
-    }
-    fn deferred_fork_release(&mut self) -> AdapterOptionalEgress {
-        self.deferred_fork_delete()
     }
     fn take_native_rpc_reply(&mut self) -> Option<crate::acp::goal::NativeRpcReply> {
         self.native_rpc_reply.take()
@@ -385,8 +338,6 @@ mod browser_mcp_tests;
 mod config_tests;
 #[cfg(test)]
 mod durable_turn_tests;
-#[cfg(test)]
-mod fork_tests;
 #[cfg(test)]
 mod in_memory;
 #[cfg(test)]

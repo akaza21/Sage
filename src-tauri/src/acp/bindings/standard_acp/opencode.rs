@@ -386,7 +386,6 @@ mod tests {
         let shim = root.0.join("npm").join(OPENCODE_SHIM);
         let registry = crate::acp::bindings::registry::BindingRegistry::new_with_opencode_for_test(
             crate::acp::bindings::codex::CodexBindingRegistration::unavailable_for_test(),
-            crate::acp::bindings::claude::ClaudeBindingRegistration::absent_for_test(),
             OpenCodeBindingRegistration::admitted_for_test(&shim, version),
         );
         let admitted = registry.resolve("opencode-acp").expect("resolve OpenCode");
