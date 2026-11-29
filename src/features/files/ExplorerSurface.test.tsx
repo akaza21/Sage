@@ -49,13 +49,17 @@ it("keeps Add folder root on Editor Explorer, not as a chat blocker", () => {
 });
 
 it("asks to open a folder when Explorer has no project roots", () => {
+  const addProjectRoot = vi.fn(async () => undefined);
   useWorkbenchStore.setState({
     project: { id: "project-a", name: "A", roots: [] },
+    addProjectRoot,
   });
 
   render(<ExplorerSurface />);
 
-  expect(screen.getByText("Open a folder to see files.")).toBeInTheDocument();
+  expect(screen.getByText("No Folder Opened")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Open Folder" }));
+  expect(addProjectRoot).toHaveBeenCalledTimes(1);
 });
 
 it("discloses the full resource path for truncated Explorer rows", () => {
@@ -611,4 +615,58 @@ it("preserves all rows and their order for a single root below the cap", () => {
   expect(
     screen.queryByText(/More entries are hidden by the view limit/),
   ).not.toBeInTheDocument();
+});
+
+it("refreshes open roots and expanded folders and collapses all expanded folders", () => {
+  const loadDirectory = vi.fn(async () => undefined);
+  const root = childResource("root-a");
+  const src = childResource("root-a", "src");
+  useWorkbenchStore.setState({
+    project: {
+      id: "project-a",
+      name: "Workspace",
+      roots: [
+        {
+          id: "root-a",
+          name: "repo",
+          ordinal: 0,
+          availability: "available",
+          message: null,
+        },
+      ],
+    },
+    directoryListings: {
+      [resourceKey(root)]: {
+        phase: "ready",
+        value: {
+          resource: root,
+          entries: [
+            { name: "src", resource: src, kind: "directory", byteLen: null },
+          ],
+          truncated: false,
+        },
+      },
+      [resourceKey(src)]: {
+        phase: "ready",
+        value: {
+          resource: src,
+          entries: [],
+          truncated: false,
+        },
+      },
+    },
+    expandedDirectories: { [resourceKey(src)]: true },
+    loadDirectory,
+  });
+
+  render(<ExplorerSurface />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Refresh Explorer" }));
+  expect(loadDirectory).toHaveBeenCalledWith(root, true);
+  expect(loadDirectory).toHaveBeenCalledWith(src, true);
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Collapse Folders in Explorer" }),
+  );
+  expect(useWorkbenchStore.getState().expandedDirectories).toEqual({});
 });

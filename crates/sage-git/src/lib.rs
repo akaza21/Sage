@@ -448,4 +448,60 @@ mod tests {
         );
         fs::remove_dir_all(parent).unwrap();
     }
+
+    #[test]
+    fn status_ignores_untracked_nested_git_repository_directory_in_root() {
+        let root =
+            std::env::temp_dir().join(format!("sage-git-nested-untracked-{}", Uuid::new_v4()));
+        let nested = root.join("sub-api");
+        fs::create_dir_all(&nested).unwrap();
+
+        git(&root, &["init", "-q", "-b", "main"]);
+        git(&root, &["config", "user.email", "sage@example.invalid"]);
+        git(&root, &["config", "user.name", "Sage Test"]);
+        fs::write(root.join("README.md"), "root\n").unwrap();
+        git(&root, &["add", "README.md"]);
+        git(&root, &["commit", "-qm", "root init"]);
+        fs::write(root.join("README.md"), "root updated\n").unwrap();
+        fs::write(root.join("notes.txt"), "root untracked\n").unwrap();
+
+        git(&nested, &["init", "-q", "-b", "main"]);
+        git(&nested, &["config", "user.email", "sage@example.invalid"]);
+        git(&nested, &["config", "user.name", "Sage Test"]);
+        fs::write(nested.join("app.py"), "print('nested')\n").unwrap();
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let root_ws = Workspace::open("project-test", "root-main", &root).unwrap();
+        let nested_ws = Workspace::open("project-test", "root-sub-api", &nested).unwrap();
+
+        let root_status = runtime.block_on(status(&root_ws)).unwrap();
+        assert_eq!(root_status.state, "repository");
+        assert!(root_status.message.is_none());
+        let root_paths: Vec<&str> = root_status
+            .changes
+            .iter()
+            .map(|change| change.resource.relative_path.as_str())
+            .collect();
+        assert_eq!(root_paths, vec!["README.md", "notes.txt"]);
+
+        let multi_status = runtime.block_on(project_status(vec![
+            ("root-main".into(), Ok(root_ws)),
+            ("root-sub-api".into(), Ok(nested_ws)),
+        ]));
+        assert_eq!(multi_status.roots.len(), 2);
+        assert!(
+            multi_status
+                .roots
+                .iter()
+                .all(|entry| entry.state == "repository")
+        );
+        assert!(
+            multi_status
+                .roots
+                .iter()
+                .all(|entry| entry.message.is_none())
+        );
+
+        fs::remove_dir_all(root).unwrap();
+    }
 }

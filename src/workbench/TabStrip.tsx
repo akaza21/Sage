@@ -8,7 +8,7 @@ import {
   X,
 } from "../ui/leanIcons";
 
-import { useRef } from "react";
+import { lazy, Suspense, useRef, useState } from "react";
 
 import type { TabKind } from "../domain/workbench";
 import { orderedTabs } from "../app/tabState";
@@ -24,6 +24,13 @@ import {
 } from "../features/git/gitDecorationsGate";
 import type { ResourceRef } from "../domain/workbench";
 import { useResourceTabStrip } from "./useResourceTabStrip";
+
+const TabContextMenu = lazy(() => import("./TabContextMenu"));
+
+interface TabMenuState {
+  tabId: string;
+  point: { x: number; y: number };
+}
 
 function BrowserTabPresence({
   tabId,
@@ -103,6 +110,20 @@ export function TabStrip({
     ? orderedTabs(tabs).filter((tab) => kinds.includes(tab.kind))
     : orderedTabs(tabs);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const menuAnchorRef = useRef<HTMLElement | null>(null);
+  const [contextMenu, setContextMenu] = useState<TabMenuState | null>(null);
+  const contextMenuTab = contextMenu
+    ? (visibleTabs.find((candidate) => candidate.id === contextMenu.tabId) ??
+      null)
+    : null;
+  const openContextMenuForTab = (
+    tab: WorkbenchTab,
+    anchor: HTMLElement,
+    point: { x: number; y: number },
+  ) => {
+    menuAnchorRef.current = anchor;
+    setContextMenu({ tabId: tab.id, point });
+  };
 
   // Selecting a tab opens its resource, so arrowing past a tab only moves
   // focus; Enter or Space selects it.
@@ -139,6 +160,13 @@ export function TabStrip({
                 event.preventDefault();
                 if (!tab.pinned && !closeDisabled) closeTab(tab.id);
               }}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                openContextMenuForTab(tab, event.currentTarget, {
+                  x: event.clientX,
+                  y: event.clientY,
+                });
+              }}
             >
               <button
                 className="tab__activate"
@@ -147,6 +175,20 @@ export function TabStrip({
                 aria-selected={active}
                 title={tab.resource?.relativePath ?? tab.title}
                 onClick={() => void activateTab(tab.id)}
+                onKeyDown={(event) => {
+                  if (
+                    event.key !== "ContextMenu" &&
+                    !(event.shiftKey && event.key === "F10")
+                  ) {
+                    return;
+                  }
+                  event.preventDefault();
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  openContextMenuForTab(tab, event.currentTarget, {
+                    x: rect.left + rect.width / 2,
+                    y: rect.bottom,
+                  });
+                }}
               >
                 {tab.kind === "browser" ? (
                   <BrowserFavicon
@@ -185,7 +227,7 @@ export function TabStrip({
                 {tab.status === "working" ? (
                   <span className="tab__status" title="Working" />
                 ) : null}
-                {tab.dirty ? (
+                {tab.pinned && tab.dirty ? (
                   <span className="tab__dirty" title="Unsaved changes" />
                 ) : null}
               </button>
@@ -197,6 +239,9 @@ export function TabStrip({
                   disabled={closeDisabled}
                   onClick={() => closeTab(tab.id)}
                 >
+                  {tab.dirty ? (
+                    <span className="tab__dirty" title="Unsaved changes" />
+                  ) : null}
                   <X size={14} aria-hidden="true" />
                 </button>
               ) : null}
@@ -204,6 +249,20 @@ export function TabStrip({
           );
         })}
       </div>
+      {contextMenu && contextMenuTab ? (
+        <Suspense fallback={null}>
+          <TabContextMenu
+            tab={contextMenuTab}
+            visibleTabs={visibleTabs}
+            point={contextMenu.point}
+            anchorRef={menuAnchorRef}
+            closeDisabled={
+              contextMenuTab.kind === "chat" && attachedChatCount <= 1
+            }
+            onClose={() => setContextMenu(null)}
+          />
+        </Suspense>
+      ) : null}
       {showNewChat ? (
         <button
           className="icon-button tab-strip__new"

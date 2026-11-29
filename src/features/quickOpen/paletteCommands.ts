@@ -9,6 +9,7 @@ import {
   isEditorTabKind,
 } from "../../app/closeActiveEditor";
 import type * as ConflictActions from "../../app/editorConflictActions";
+import { useEditorSettingsStore } from "../../app/editorSettingsStore";
 import { useWorkbenchStore } from "../../app/store";
 import type { SidebarView } from "../../app/store";
 import { formatKeymapChords, keymapBinding } from "../../domain/keymapRegistry";
@@ -41,6 +42,9 @@ function shortcutOf(id: string, apple: boolean) {
   return formatKeymapChords(keymapBinding(id), apple)[0] ?? null;
 }
 
+const emit = (type: string, detail?: string) =>
+  window.dispatchEvent(new CustomEvent(type, { detail }));
+
 const FILE_COMMANDS: Array<[FileSurfaceCommand, string]> = [
   ["goToLine", "Go to Line…"],
   ["goToSymbol", "Go to Symbol in File…"],
@@ -59,22 +63,24 @@ const VIEWS: Array<[SidebarView, string]> = [
 export function paletteCommands(apple: boolean): PaletteCommand[] {
   const store = useWorkbenchStore.getState();
   const activeTab = store.tabs.find((tab) => tab.id === store.activeTabId);
-  const commands: PaletteCommand[] = [
-    {
-      id: "quickOpen",
-      label: "Go to File…",
-      shortcut: shortcutOf("quickOpen", apple),
-      run: "files",
-    },
-  ];
+  const commands: PaletteCommand[] = [];
+  const add = (
+    id: string,
+    label: string,
+    run: PaletteCommand["run"],
+    shortcut: string | null = null,
+  ) => commands.push({ id, label, shortcut, run });
+
+  add("quickOpen", "Go to File…", "files", shortcutOf("quickOpen", apple));
   for (const [command, label] of FILE_COMMANDS) {
-    if (!fileSurfaceCommandAvailable(command)) continue;
-    commands.push({
-      id: command,
-      label,
-      shortcut: shortcutOf(command, apple),
-      run: () => void runFileSurfaceCommand(command),
-    });
+    if (fileSurfaceCommandAvailable(command)) {
+      add(
+        command,
+        label,
+        () => void runFileSurfaceCommand(command),
+        shortcutOf(command, apple),
+      );
+    }
   }
   const editor = store.activeEditor;
   if (
@@ -84,65 +90,99 @@ export function paletteCommands(apple: boolean): PaletteCommand[] {
     editor?.phase === "ready" &&
     !isDeletedOnDisk(editor)
   ) {
-    commands.push({
-      id: "revert",
-      label: "Revert File",
-      shortcut: null,
-      // The File shown now, even if another is active once the action runs.
-      run: () =>
-        runConflictAction((a) => a.reloadActiveEditor(editor.resource)),
-    });
+    add("revert", "Revert File", () =>
+      runConflictAction((a) => a.reloadActiveEditor(editor.resource)),
+    );
   }
   if (store.tabs.some((tab) => tab.kind === "file" && tab.dirty)) {
-    commands.push({
-      id: "saveAll",
-      label: "Save All",
-      shortcut: shortcutOf("saveAll", apple),
-      run: () => runConflictAction((a) => a.saveAllEditors()),
-    });
+    add(
+      "saveAll",
+      "Save All",
+      () => runConflictAction((a) => a.saveAllEditors()),
+      shortcutOf("saveAll", apple),
+    );
   }
   if (canGoBack()) {
-    commands.push({
-      id: "navigateBack",
-      label: "Go Back",
-      shortcut: shortcutOf("navigateBack", apple),
-      run: () => void goBack(),
-    });
+    add(
+      "navigateBack",
+      "Go Back",
+      () => void goBack(),
+      shortcutOf("navigateBack", apple),
+    );
   }
   if (canGoForward()) {
-    commands.push({
-      id: "navigateForward",
-      label: "Go Forward",
-      shortcut: shortcutOf("navigateForward", apple),
-      run: () => void goForward(),
-    });
+    add(
+      "navigateForward",
+      "Go Forward",
+      () => void goForward(),
+      shortcutOf("navigateForward", apple),
+    );
   }
   for (const [view, label] of VIEWS) {
-    commands.push({
-      id: `view.${view}`,
-      label,
-      shortcut: null,
-      run: () => useWorkbenchStore.getState().setSidebarView(view),
-    });
+    add(`view.${view}`, label, () => store.setSidebarView(view));
+  }
+  add(
+    "toggleSidebar",
+    "Toggle Left Sidebar",
+    () => store.toggleSidebar(),
+    shortcutOf("toggleSidebar", apple),
+  );
+  add(
+    "toggleTerminal",
+    "Toggle Terminal",
+    () =>
+      void import("../../app/terminalDockStore").then(
+        ({ useTerminalDockStore }) => {
+          const dock = useTerminalDockStore.getState();
+          if (dock.ready) dock.setVisible(!dock.visible);
+        },
+      ),
+    shortcutOf("agent.terminal", apple),
+  );
+  add(
+    "toggleWordWrap",
+    "Toggle Word Wrap",
+    () => {
+      const s = useEditorSettingsStore.getState();
+      s.setSettings({ "editor.wordWrap": !s.settings["editor.wordWrap"] });
+    },
+    apple ? "Option+Z" : "Alt+Z",
+  );
+  add("switchToAgent", "Switch to Agent Mode", () =>
+    emit("sage:switch-window-mode", "agent"),
+  );
+  if (store.repositories.roots.some((root) => root.state === "repository")) {
+    add("switchBranch", "Switch Branch…", () =>
+      emit("sage:open-branch-picker"),
+    );
   }
   if (activeTab?.kind !== "settings") {
-    commands.push({
-      id: "openSettings",
-      label: "Open Settings",
-      shortcut: shortcutOf("openSettings", apple),
-      run: () => void useWorkbenchStore.getState().openSettings(),
-    });
+    add(
+      "openSettings",
+      "Open Settings",
+      () => void store.openSettings(),
+      shortcutOf("openSettings", apple),
+    );
   }
   if (activeTab && isEditorTabKind(activeTab.kind)) {
-    commands.push({
-      id: "closeEditor",
-      label: "Close Editor",
-      shortcut: shortcutOf("closeEditor", apple),
-      // The tab active when it runs, which the list may not have seen.
-      run: closeActiveEditor,
-    });
+    add(
+      "closeEditor",
+      "Close Editor",
+      closeActiveEditor,
+      shortcutOf("closeEditor", apple),
+    );
   }
   return commands;
+}
+
+function subsequenceMatch(label: string, word: string): boolean {
+  let cursor = 0;
+  for (const ch of word) {
+    cursor = label.indexOf(ch, cursor);
+    if (cursor === -1) return false;
+    cursor += 1;
+  }
+  return true;
 }
 
 export function filterCommands(
@@ -150,8 +190,13 @@ export function filterCommands(
   query: string,
 ): PaletteCommand[] {
   const words = query.toLowerCase().split(/\s+/u).filter(Boolean);
-  return commands.filter((command) => {
-    const label = command.label.toLowerCase();
-    return words.every((word) => label.includes(word));
-  });
+  if (!words.length) return [...commands];
+  const exact: PaletteCommand[] = [];
+  const fuzzy: PaletteCommand[] = [];
+  for (const cmd of commands) {
+    const lower = cmd.label.toLowerCase();
+    if (words.every((w) => lower.includes(w))) exact.push(cmd);
+    else if (words.every((w) => subsequenceMatch(lower, w))) fuzzy.push(cmd);
+  }
+  return [...exact, ...fuzzy];
 }

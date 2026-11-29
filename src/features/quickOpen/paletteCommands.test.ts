@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { notePlace, resetEditorHistory } from "../../app/editorHistory";
+import { useEditorSettingsStore } from "../../app/editorSettingsStore";
 import { useWorkbenchStore } from "../../app/store";
 import { registerFileSurfaceCommands } from "../files/fileSurfaceCommandBus";
 import { filterCommands, paletteCommands } from "./paletteCommands";
@@ -120,12 +121,100 @@ describe("palette commands", () => {
     expect(labels()).toContain("Close Editor");
   });
 
-  it("matches every typed word, in any order", () => {
+  it("matches every typed word, in any order, and supports fuzzy subsequence queries", () => {
     const commands = paletteCommands(false);
     expect(
       filterCommands(commands, "control show").map((item) => item.label),
     ).toEqual(["Show Source Control"]);
     expect(filterCommands(commands, "  ")).toHaveLength(commands.length);
+    expect(
+      filterCommands(commands, "tglwrap").map((item) => item.label),
+    ).toContain("Toggle Word Wrap");
+    expect(
+      filterCommands(commands, "tglsb").map((item) => item.label),
+    ).toContain("Toggle Left Sidebar");
+  });
+
+  it("includes workbench layout, word wrap, branch switcher, and agent switch commands", async () => {
+    useWorkbenchStore.setState({
+      sidebarOpen: true,
+      repositories: {
+        roots: [
+          {
+            id: "root-a",
+            rootId: "root-a",
+            state: "repository",
+            branch: "main",
+            upstream: null,
+            ahead: 0,
+            behind: 0,
+            branches: ["main", "dev"],
+            branchesTruncated: false,
+            recentCommits: [],
+            recentCommitsTruncated: false,
+            remotes: [],
+            remotesTruncated: false,
+            mergeInProgress: false,
+            rebaseInProgress: false,
+            cherryPickInProgress: false,
+            revertInProgress: false,
+            changes: [],
+            truncated: false,
+            elapsedMs: 1,
+            message: null,
+          } as never,
+        ],
+        truncated: false,
+        elapsedMs: 1,
+      },
+    });
+    const commands = paletteCommands(false);
+    const byLabel = new Map(commands.map((item) => [item.label, item]));
+
+    expect(byLabel.get("Toggle Left Sidebar")?.shortcut).toBe("Ctrl+B");
+    expect(byLabel.get("Toggle Word Wrap")?.shortcut).toBe("Alt+Z");
+    expect(byLabel.has("Toggle Terminal")).toBe(true);
+    expect(byLabel.has("Switch Branch…")).toBe(true);
+    expect(byLabel.has("Switch to Agent Mode")).toBe(true);
+
+    const run = (label: string) => {
+      const cmd = byLabel.get(label);
+      if (typeof cmd?.run === "function") cmd.run();
+    };
+    run("Toggle Left Sidebar");
+    expect(useWorkbenchStore.getState().sidebarOpen).toBe(false);
+
+    const events: string[] = [];
+    const onBranch = () => events.push("branch");
+    const onMode = (event: Event) =>
+      events.push(String((event as CustomEvent).detail));
+    window.addEventListener("sage:open-branch-picker", onBranch);
+    window.addEventListener("sage:switch-window-mode", onMode);
+    try {
+      run("Switch Branch…");
+      run("Switch to Agent Mode");
+      expect(events).toEqual(["branch", "agent"]);
+
+      const initialSettings = useEditorSettingsStore.getState();
+      useEditorSettingsStore.setState({
+        persistenceReady: true,
+        persistenceClosing: false,
+        settings: { ...initialSettings.settings, "editor.wordWrap": false },
+      });
+      try {
+        run("Toggle Word Wrap");
+        await vi.waitFor(() =>
+          expect(
+            useEditorSettingsStore.getState().settings["editor.wordWrap"],
+          ).toBe(true),
+        );
+      } finally {
+        useEditorSettingsStore.setState(initialSettings, true);
+      }
+    } finally {
+      window.removeEventListener("sage:open-branch-picker", onBranch);
+      window.removeEventListener("sage:switch-window-mode", onMode);
+    }
   });
 });
 

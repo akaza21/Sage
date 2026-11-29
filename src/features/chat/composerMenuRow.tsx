@@ -10,7 +10,10 @@ export interface ComposerMenuRowContent {
 
 /** Shared label, description and trailing columns; callers own the action. */
 export function composerMenuRow(
-  props: ComponentProps<"button"> & { "data-restored"?: boolean },
+  props: ComponentProps<"button"> & {
+    "data-restored"?: boolean;
+    "data-slash-command"?: "true";
+  },
   { text, hint, description, icon, trailing }: ComposerMenuRowContent,
 ) {
   return (

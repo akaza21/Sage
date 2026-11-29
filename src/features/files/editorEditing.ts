@@ -49,6 +49,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 
+import { useEditorSettingsStore } from "../../app/editorSettingsStore";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 import type { EditorEditing } from "./editorAppearance";
 
@@ -120,6 +121,23 @@ const macBlockComment: KeyBinding = {
     // Handled even without block comment syntax, so "Å" is never typed.
     if (chord) toggleBlockComment(view);
     return chord;
+  },
+};
+
+const toggleWordWrapKey: KeyBinding = {
+  any: (_view, event) => {
+    const match =
+      event.code === "KeyZ" &&
+      event.altKey &&
+      !event.shiftKey &&
+      !event.metaKey &&
+      !event.ctrlKey;
+    if (!match) return false;
+    const store = useEditorSettingsStore.getState();
+    store.setSettings({
+      "editor.wordWrap": !store.settings["editor.wordWrap"],
+    });
+    return true;
   },
 };
 
@@ -356,6 +374,7 @@ export function editingExtensions(editing: EditorEditing): Extension {
     editing.occurrencesHighlight ? occurrences : [],
     keymap.of([
       macBlockComment,
+      toggleWordWrapKey,
       ...EDITING_KEYS.filter(
         (binding) =>
           editing.folding ||

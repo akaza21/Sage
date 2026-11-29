@@ -1,10 +1,19 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { Text } from "@codemirror/state";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useEditorSettingsStore } from "../app/editorSettingsStore";
 import { useEditorCaretStore } from "../app/editorCaretStore";
 import { useWorkbenchStore } from "../app/store";
+import { registerFileSurfaceCommands } from "../features/files/fileSurfaceCommandBus";
+import { childResource } from "../domain/resourceIdentity";
 import { StatusBar } from "./StatusBar";
 
 const initialState = useWorkbenchStore.getState();
@@ -48,7 +57,9 @@ describe("StatusBar repository truth", () => {
     expect(
       screen.queryByRole("group", { name: "Editor appearance" }),
     ).toBeNull();
-    expect(screen.getByTitle("Indentation")).toHaveTextContent("Spaces: 2");
+    expect(await screen.findByTitle("Indentation")).toHaveTextContent(
+      "Spaces: 2",
+    );
     expect(screen.queryByText(/Font:/)).toBeNull();
     expect(screen.queryByText(/Word wrap:/)).toBeNull();
   });
@@ -221,5 +232,66 @@ describe("StatusBar repository truth", () => {
         .publish(Text.of(["one", "two", "three"]), -1);
     });
     expect(screen.queryByTitle("Caret position")).toBeNull();
+  });
+
+  it("opens Go to Line when clicking caret position and shows UTF-8 and line ending for ready files", async () => {
+    const run = vi.fn();
+    const unregister = registerFileSurfaceCommands({
+      available: () => true,
+      run,
+    });
+    const resource = childResource("root-a", "src/app.ts");
+    useWorkbenchStore.setState({
+      tabs: [
+        {
+          id: "file:app",
+          kind: "file",
+          title: "app.ts",
+          resource,
+          position: 0,
+          pinned: false,
+          dirty: false,
+        },
+      ],
+      activeTabId: "file:app",
+      activeEditor: {
+        phase: "ready",
+        resource,
+        content: "hello\r\nworld",
+        saving: false,
+        persisting: false,
+        deleting: false,
+        error: null,
+        document: {
+          resource,
+          lineEnding: "crlf",
+          disk: {
+            fingerprint: "fp-1",
+            byteLen: 12,
+            modifiedMs: 1,
+          },
+          base: {
+            fingerprint: "fp-1",
+            text: "hello\r\nworld",
+          },
+        },
+      } as never,
+    });
+    useEditorCaretStore.getState().publish(Text.of(["hello", "world"]), 7);
+
+    try {
+      render(<StatusBar />);
+      const caret = await screen.findByRole("button", { name: /Go to Line/ });
+      expect(caret).toHaveTextContent("Ln 2, Col 2");
+      expect(screen.getByTitle("Encoding")).toHaveTextContent("UTF-8");
+      expect(screen.getByTitle("End of line sequence")).toHaveTextContent(
+        "CRLF",
+      );
+
+      fireEvent.click(caret);
+      await waitFor(() => expect(run).toHaveBeenCalledWith("goToLine"));
+    } finally {
+      unregister();
+    }
   });
 });

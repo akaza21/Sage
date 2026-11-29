@@ -18,6 +18,7 @@ interface FileEditorHeaderProps {
   canPreview?: boolean;
   previewing?: boolean;
   agentMarkdown?: boolean;
+  onSelectBreadcrumbFolder?: (folderRelativePath: string) => void;
   onTogglePreview?: () => void;
 }
 
@@ -35,6 +36,7 @@ export function FileEditorHeader({
   canPreview = false,
   previewing = false,
   agentMarkdown = false,
+  onSelectBreadcrumbFolder,
   onTogglePreview,
 }: FileEditorHeaderProps) {
   const saveState = saving
@@ -51,7 +53,11 @@ export function FileEditorHeader({
   return (
     <header className="file-header">
       <span className="file-header__path">
-        <FilePathChips path={path} projectName={projectName} />
+        <FilePathChips
+          path={path}
+          projectName={projectName}
+          onSelectFolder={onSelectBreadcrumbFolder}
+        />
       </span>
       <span className="file-header__metadata">
         UTF-8 · {lineEnding.toUpperCase()}

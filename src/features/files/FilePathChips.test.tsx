@@ -1,5 +1,5 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { FileEditorHeader } from "./FileEditorHeader";
 
@@ -60,5 +60,34 @@ describe("FilePathChips", () => {
     expect(breadcrumb.querySelectorAll(".file-breadcrumb__item")).toHaveLength(
       6,
     );
+  });
+
+  it("reveals clicked folder segments including segments after ellipsis", () => {
+    const onSelectBreadcrumbFolder = vi.fn();
+    render(
+      <FileEditorHeader
+        lineEnding="lf"
+        diskByteLen={0}
+        persisting={false}
+        dirty={false}
+        saving={false}
+        transitioning={false}
+        path="first/second/third/fourth/fifth/readme.md"
+        projectName="Sage"
+        onSelectBreadcrumbFolder={onSelectBreadcrumbFolder}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Sage" }));
+    fireEvent.click(screen.getByRole("button", { name: "first" }));
+    fireEvent.click(screen.getByRole("button", { name: "fourth" }));
+
+    expect(onSelectBreadcrumbFolder.mock.calls).toEqual([
+      [""],
+      ["first"],
+      ["first/second/third/fourth"],
+    ]);
+    expect(screen.queryByRole("button", { name: "readme.md" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "…" })).toBeNull();
   });
 });

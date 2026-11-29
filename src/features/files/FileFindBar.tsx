@@ -165,8 +165,9 @@ export function FileFindBar({
   }, [client, inWorker, options, query, text]);
   useEffect(() => {
     const box = replaceRef.current;
+    const findValue = inputRef.current?.value ?? "";
     const target =
-      shownRequest.replace && remembered.query && box && !box.disabled
+      shownRequest.replace && findValue && box && !box.disabled
         ? box
         : inputRef.current;
     target?.focus();
@@ -326,11 +327,11 @@ export function FileFindBar({
       </button>
       <div className="editor-find__field">
         <label className="editor-find__query">
-          <span className="sr-only">Find text</span>
           <input
             ref={inputRef}
             type="text"
             aria-label="Find text"
+            placeholder="Find"
             maxLength={MAX_FIND_QUERY_LENGTH}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -362,11 +363,11 @@ export function FileFindBar({
         <div className="editor-find__replace">
           <div className="editor-find__field">
             <label className="editor-find__query">
-              <span className="sr-only">Replace text</span>
               <input
                 ref={replaceRef}
                 type="text"
                 aria-label="Replace text"
+                placeholder="Replace"
                 disabled={!canReplace}
                 value={replacement}
                 onChange={(event) => setReplacement(event.target.value)}
