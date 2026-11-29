@@ -73,13 +73,9 @@ pub(crate) struct SendCoordinator<A> {
     publisher: Arc<dyn ProjectionPublisher>,
 }
 
-#[expect(
-    dead_code,
-    reason = "callers treat a duplicate as settled and never read its stored turn"
-)]
 pub(crate) enum PrepareDispatch {
-    Applied(ActiveDispatch),
-    Duplicate(PreparedTurn),
+    Applied(Box<ActiveDispatch>),
+    Duplicate,
 }
 
 pub(crate) struct ActiveDispatch {
@@ -131,8 +127,13 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
             return Err(prepare_failure(CoordinatorError::Intent));
         }
 
-        if let Some(prepared) = self.lookup(&command).await.map_err(prepare_failure)? {
-            return Ok(PrepareDispatch::Duplicate(prepared));
+        if self
+            .lookup(&command)
+            .await
+            .map_err(prepare_failure)?
+            .is_some()
+        {
+            return Ok(PrepareDispatch::Duplicate);
         }
         if snapshot.turn_id.is_some() {
             return Err(prepare_failure(SchedulerError::TurnCapacity.into()));
@@ -150,8 +151,13 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
         let reservation = match tree.reserve_turn() {
             Ok(reservation) => reservation,
             Err(SchedulerError::TurnCapacity) => {
-                if let Some(prepared) = self.lookup(&command).await.map_err(prepare_failure)? {
-                    return Ok(PrepareDispatch::Duplicate(prepared));
+                if self
+                    .lookup(&command)
+                    .await
+                    .map_err(prepare_failure)?
+                    .is_some()
+                {
+                    return Ok(PrepareDispatch::Duplicate);
                 }
                 return Err(prepare_failure(SchedulerError::TurnCapacity.into()));
             }
@@ -177,7 +183,7 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
                 prepared.projection_revision,
             )
             .map_err(prepare_failure)?;
-            return Ok(PrepareDispatch::Duplicate(prepared));
+            return Ok(PrepareDispatch::Duplicate);
         }
         let active = match build_active_dispatch(
             reservation,
@@ -204,10 +210,10 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
         ) {
             return Err(Box::new(PrepareFailure {
                 error,
-                recovery: Some(PrepareRecovery::Committed(active)),
+                recovery: Some(PrepareRecovery::Committed(Box::new(active))),
             }));
         }
-        Ok(PrepareDispatch::Applied(active))
+        Ok(PrepareDispatch::Applied(Box::new(active)))
     }
 
     async fn lookup(

@@ -10,9 +10,9 @@ use crate::acp::{
 };
 
 use super::{
-    BlockingStdoutReader, ControlMessage, CoordinatorZeroToken, DriverMailbox, DriverStep,
-    FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState, ProcessExitWatcher,
-    StdinTransport, WorkerEnvelope,
+    ActivationDriverError, BlockingStdoutReader, ControlMessage, CoordinatorZeroToken,
+    DriverMailbox, DriverStep, FirstTurnWorkerContext, FirstTurnWorkerRecovery,
+    FirstTurnWorkerState, ProcessExitWatcher, StdinTransport, WorkerEnvelope,
 };
 use crate::acp::runtime::BoundedThread;
 
@@ -109,7 +109,6 @@ where
         Err(_) => {
             let failure = recover_activation_startup(
                 activation,
-                HostError::Unavailable,
                 RunnerStartSubstep::StdoutReader,
                 mailbox.as_ref(),
                 None,
@@ -134,7 +133,6 @@ where
         Err(_) => {
             let failure = recover_activation_startup(
                 activation,
-                HostError::Unavailable,
                 RunnerStartSubstep::ProcessExitWatcher,
                 mailbox.as_ref(),
                 Some(&mut reader),
@@ -156,7 +154,6 @@ where
             Err(failure) => {
                 let failure = recover_activation_startup(
                     failure.driver,
-                    failure.error,
                     failure.substep,
                     mailbox.as_ref(),
                     Some(&mut reader),
@@ -213,7 +210,6 @@ where
 
 fn recover_activation_startup<A, R, T>(
     driver: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, TreeControl>,
-    error: HostError,
     substep: RunnerStartSubstep,
     mailbox: &DriverMailbox,
     reader: Option<&mut BoundedThread>,
@@ -227,25 +223,36 @@ where
 {
     mailbox.close();
     let failure = match driver.take_projection_recovery_before(deadline) {
-        Ok(handoff) => handle::ActivationStartFailure::Projection {
-            handoff,
-            error,
-            substep,
-        },
+        Ok(handoff) => handle::ActivationStartFailure::Projection { handoff, substep },
         Err(failure) => {
+            let error = failure.error;
             let mut driver = failure.driver;
             driver.fail_before_runner();
-            match driver.take_zero_process_handoff_before(deadline) {
-                Ok(handoff) => handle::ActivationStartFailure::Teardown {
-                    handoff,
-                    error,
-                    substep,
-                },
-                Err(failure) => handle::ActivationStartFailure::Retained {
-                    driver: failure.driver,
-                    error,
-                    substep,
-                },
+            if matches!(error, ActivationDriverError::Tree) {
+                tracing::warn!(
+                    activation_checkpoint = "live_runner.startup.recover",
+                    projection_error = ?error,
+                    ?substep,
+                    "ACP startup recovery retained driver after projection convergence timeout"
+                );
+                handle::ActivationStartFailure::Retained { driver, substep }
+            } else {
+                match driver.take_zero_process_handoff_before(deadline) {
+                    Ok(handoff) => handle::ActivationStartFailure::Teardown { handoff, substep },
+                    Err(teardown_failure) => {
+                        tracing::warn!(
+                            activation_checkpoint = "live_runner.startup.recover",
+                            projection_error = ?error,
+                            teardown_error = ?teardown_failure.error,
+                            ?substep,
+                            "ACP startup recovery retained driver after teardown wait failed"
+                        );
+                        handle::ActivationStartFailure::Retained {
+                            driver: teardown_failure.driver,
+                            substep,
+                        }
+                    }
+                }
             }
         }
     };

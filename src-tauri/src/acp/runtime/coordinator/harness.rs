@@ -74,7 +74,7 @@ impl<A: ProjectIntentAuthority> SendCoordinator<A> {
         ) {
             return Err(Box::new(PrepareFailure {
                 error,
-                recovery: Some(PrepareRecovery::Committed(dispatch)),
+                recovery: Some(PrepareRecovery::Committed(Box::new(dispatch))),
             }));
         }
         Ok(dispatch)

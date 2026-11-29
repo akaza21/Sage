@@ -220,6 +220,13 @@ where
             Some(proof) => proof,
             None => return Err(failure(self, CloseError::Proof)),
         };
+        if !matches!(
+            self.candidate.parts.terminal_cursor().state(),
+            sage_acp_protocol::lifecycle::TurnState::Completed
+        ) {
+            self.proof = Some(retained);
+            return Err(failure(self, CloseError::Intent));
+        }
         let owner = self.candidate.parts.owner.clone();
         let proof = match retained {
             ReusableProof::Validated(proof) => proof,
@@ -232,12 +239,6 @@ where
                 }
             },
         };
-        if !matches!(
-            self.candidate.parts.terminal_cursor().state(),
-            sage_acp_protocol::lifecycle::TurnState::Completed
-        ) {
-            return Ok(());
-        }
         let Some(lease) = self.candidate.parts.lease.as_mut() else {
             self.proof = Some(ReusableProof::Validated(proof));
             return Err(failure(self, CloseError::Driver(DriverError::Tree)));
@@ -249,7 +250,7 @@ where
             return Err(failure(self, CloseError::Proof));
         };
         match lease
-            .park_after_zero_process(
+            .park_after_zero_process_retained(
                 crate::acp::store::ParkSessionCommand {
                     project_id: owner.project_id,
                     chat_id: owner.chat_id,
@@ -263,7 +264,10 @@ where
             .await
         {
             Ok(_) => Ok(()),
-            Err(error) => Err(failure(self, error.into())),
+            Err((error, proof)) => {
+                self.proof = Some(ReusableProof::Validated(proof));
+                Err(failure(self, error.into()))
+            }
         }
     }
 

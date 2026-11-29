@@ -86,18 +86,7 @@ where
         WorkerCommand::BeginClose(command) => {
             super::reusable::begin(ReusableCloseBeginState::new(*parts, command), responder).await
         }
-        WorkerCommand::BeginPark => match ReusableCloseBeginState::begin_park(*parts).await {
-            Ok(closing) => {
-                responder.respond(Ok(WorkerReply::Unit));
-                FirstTurnWorkerState::ReusableDraining(Box::new(closing))
-            }
-            Err(failure) => {
-                responder.respond(Err(super::map_close(&failure.error)));
-                FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::ReusableBegin(
-                    failure,
-                )))
-            }
-        },
+        WorkerCommand::BeginPark => super::turn_park::begin_reusable(parts, responder).await,
         _ => {
             responder.respond(Err(HostError::State));
             FirstTurnWorkerState::Reusable(parts)
@@ -149,7 +138,7 @@ where
                         access_mode: intent.access_mode,
                     }
                 }
-                Err(failure) => prepare_error::settle_first(failure, responder),
+                Err(failure) => prepare_error::settle_first(*failure, responder),
             }
         }
         WorkerCommand::BeginClose(command) => {
@@ -204,12 +193,7 @@ where
     }
     let running = match turn.bind_driver(context.journal.clone(), Arc::clone(&context.publisher)) {
         Ok(running) => running,
-        Err(failure) => {
-            envelope.respond(Err(HostError::RecoveryRequired));
-            return FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::Bind(
-                failure,
-            )));
-        }
+        Err(failure) => return prepare_error::settle_bind(*failure, envelope.into_parts().1),
     };
     write_once(
         PreparedProcessWrite::new(running, prompt, access_mode),

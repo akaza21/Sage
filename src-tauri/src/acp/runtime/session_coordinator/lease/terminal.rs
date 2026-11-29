@@ -96,17 +96,32 @@ impl SessionTreeLease {
         command: ParkSessionCommand,
         proof: ZeroProcessProof,
     ) -> Result<SessionMutation, SessionCoordinatorError> {
-        self.validate_proof(&proof)?;
-        self.validate(
+        self.park_after_zero_process_retained(command, proof)
+            .await
+            .map_err(|(error, _)| error)
+    }
+
+    pub(crate) async fn park_after_zero_process_retained(
+        &mut self,
+        command: ParkSessionCommand,
+        proof: ZeroProcessProof,
+    ) -> Result<SessionMutation, (SessionCoordinatorError, ZeroProcessProof)> {
+        if let Err(error) = self.validate_proof(&proof) {
+            return Err((error, proof));
+        }
+        if let Err(error) = self.validate(
             &command.project_id,
             &command.chat_id,
             &command.session_id,
             command.runtime_epoch,
-        )?;
-        self.commit_terminal(StoreMutation::ParkSession(command), proof)
+        ) {
+            return Err((error, proof));
+        }
+        self.commit_terminal_retained(StoreMutation::ParkSession(command), proof)
             .await
     }
 
+    #[cfg(any(test, all(windows, feature = "acp-fixture")))]
     pub(super) async fn commit_terminal(
         &mut self,
         mutation: StoreMutation,

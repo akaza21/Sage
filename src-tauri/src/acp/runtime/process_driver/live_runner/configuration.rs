@@ -181,7 +181,6 @@ where
         }
         let mut state = state;
         state.commit_unfinished_replies().await;
-        state.close_stdin_after_durable_completed();
         return (RunnerAction::Shutdown(Box::new(state), envelope), None);
     }
     if let WorkerCommand::AbandonConfiguration { owner } = &envelope.command {
@@ -296,7 +295,6 @@ where
                 if matches!(&envelope.command, WorkerCommand::Shutdown) {
                     let mut state = FirstTurnWorkerState::Active(active);
                     state.commit_unfinished_replies().await;
-                    state.close_stdin_after_durable_completed();
                     return (
                         RunnerAction::Shutdown(Box::new(state), envelope),
                         terminal_callback,

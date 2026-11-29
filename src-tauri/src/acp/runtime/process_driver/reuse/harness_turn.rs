@@ -50,7 +50,7 @@ where
             Err(_) => {
                 return Err(Box::new(PrepareDriverTurnFailure {
                     parts: self,
-                    recovery: Some(PrepareRecovery::Committed(dispatch)),
+                    recovery: Some(PrepareRecovery::Committed(Box::new(dispatch))),
                     error: PrepareDriverTurnError::Identity,
                 }));
             }
@@ -59,7 +59,7 @@ where
             Ok(driver) => Ok(PreparedDriverTurn { driver, dispatch }),
             Err(failure) => Err(Box::new(PrepareDriverTurnFailure {
                 parts: failure.driver,
-                recovery: Some(PrepareRecovery::Committed(dispatch)),
+                recovery: Some(PrepareRecovery::Committed(Box::new(dispatch))),
                 error: PrepareDriverTurnError::Rebind(failure.error),
             })),
         }

@@ -17,8 +17,12 @@ use super::{
     configuration::{PendingConfig, settle_idle_refusal},
     failed,
 };
-use crate::acp::runtime::process_driver::{
-    CompletedDriverParts, PrepareDriverTurnError, PrepareDriverTurnFailure, live_worker::boxed,
+use crate::acp::runtime::{
+    PrepareRecovery,
+    process_driver::{
+        CompletedDriverParts, PrepareDriverTurnError, PrepareDriverTurnFailure,
+        live_worker::{RetainedRecoveryGuard, boxed},
+    },
 };
 
 type ReusableParts<A, R, T, C> =
@@ -115,10 +119,13 @@ where
             tracing::warn!(
                 activation_checkpoint = "live_runner.harness_turn.open",
                 error = %failure.error,
+                recovery_kind = failure.recovery.as_ref().map(PrepareRecovery::kind),
                 "ACP live runner could not open a harness-started Turn"
             );
             return Err(failed(FirstTurnWorkerState::Recovery(Box::new(
-                FirstTurnWorkerRecovery::PrepareNext(failure),
+                FirstTurnWorkerRecovery::Halted(Box::new(
+                    RetainedRecoveryGuard::from_driver_prepare("harness-turn-next", *failure),
+                )),
             ))));
         }
     };
@@ -176,8 +183,16 @@ where
                 }
                 return Ok((FirstTurnWorkerState::Idle(parts), None));
             }
+            tracing::warn!(
+                activation_checkpoint = "live_runner.harness_turn.open_first",
+                error = %failure.error,
+                recovery_kind = failure.recovery.as_ref().map(PrepareRecovery::kind),
+                "ACP live runner could not open initial harness-started Turn"
+            );
             return Err(failed(FirstTurnWorkerState::Recovery(Box::new(
-                FirstTurnWorkerRecovery::Prepare(failure),
+                FirstTurnWorkerRecovery::Halted(Box::new(
+                    RetainedRecoveryGuard::from_activation_prepare("harness-turn-first", *failure),
+                )),
             ))));
         }
     };
@@ -187,8 +202,13 @@ where
     ) {
         Ok(turn) => turn,
         Err(failure) => {
+            tracing::warn!(
+                activation_checkpoint = "live_runner.harness_turn.bind_first",
+                error = %failure.error,
+                "ACP live runner could not bind initial harness-started Turn"
+            );
             return Err(failed(FirstTurnWorkerState::Recovery(Box::new(
-                FirstTurnWorkerRecovery::Bind(failure),
+                FirstTurnWorkerRecovery::Halted(Box::new(failure.retained)),
             ))));
         }
     };

@@ -1,13 +1,46 @@
 use crate::acp::{
     bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{HostError, SqliteAdapterBatchJournal},
+    runtime::{HostError, SessionTreeLease, SqliteAdapterBatchJournal},
 };
 
 use super::super::{
-    CoordinatorZeroToken, PreparedProcessWrite, ProcessTreeControl, StdinTransport, WorkerCommand,
-    WorkerEnvelope, WorkerReply, WorkerZeroProof,
+    CompletedDriverParts, CoordinatorZeroToken, PreparedProcessWrite, ProcessTreeControl,
+    ReusableCloseBeginState, StdinTransport, WorkerCommand, WorkerEnvelope, WorkerReply,
+    WorkerZeroProof, worker_command::WorkerResponder,
 };
-use super::{FirstTurnWorkerContext, FirstTurnWorkerState};
+use super::{FirstTurnWorkerContext, FirstTurnWorkerRecovery, FirstTurnWorkerState};
+
+pub(super) async fn begin_reusable<A, R, T, C>(
+    parts: Box<CompletedDriverParts<A, SqliteAdapterBatchJournal, R, T, C, SessionTreeLease>>,
+    responder: WorkerResponder,
+) -> FirstTurnWorkerState<A, R, T, C>
+where
+    A: HarnessAdapter,
+    R: ResourceMapper,
+    T: StdinTransport,
+    C: ProcessTreeControl,
+    C::ZeroProof: CoordinatorZeroToken,
+{
+    if !matches!(
+        parts.terminal_cursor().state(),
+        sage_acp_protocol::lifecycle::TurnState::Completed
+    ) {
+        responder.respond(Err(HostError::State));
+        return FirstTurnWorkerState::Reusable(parts);
+    }
+    match ReusableCloseBeginState::begin_park(*parts).await {
+        Ok(closing) => {
+            responder.respond(Ok(WorkerReply::Unit));
+            FirstTurnWorkerState::ReusableDraining(Box::new(closing))
+        }
+        Err(failure) => {
+            responder.respond(Err(super::map_close(&failure.error)));
+            FirstTurnWorkerState::Recovery(Box::new(FirstTurnWorkerRecovery::ReusableBegin(
+                failure,
+            )))
+        }
+    }
+}
 
 pub(super) async fn accept_latest_completed<A, R, T, C, Auth>(
     active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
