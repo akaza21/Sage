@@ -4,8 +4,6 @@ use super::release_version::characterise_against;
 
 const OPENCODE_TESTED_VERSION: &str = "1.18.21";
 
-pub(crate) const NODE_ENGINE_FLOOR_MAJOR: u32 = 22;
-
 pub(crate) fn valid_numeric_version(
     value: &str,
     minimum_components: usize,
@@ -32,13 +30,6 @@ pub(crate) fn codex_characterisation(reported_version: &str) -> Characterisation
 
 pub(crate) fn opencode_characterisation(reported_version: &str) -> Characterisation {
     characterise_against(reported_version, OPENCODE_TESTED_VERSION)
-}
-
-pub(crate) fn node_satisfies_declared_engine(node_version: &str, declared_range: &str) -> bool {
-    super::node_engine::parse_node_version(node_version).is_some_and(|node| {
-        node.0 >= u64::from(NODE_ENGINE_FLOOR_MAJOR)
-            && super::node_engine::satisfies(declared_range, node) == Some(true)
-    })
 }
 
 #[cfg(test)]
@@ -126,48 +117,6 @@ mod tests {
                 Characterisation::Uncharacterised,
                 "{version}"
             );
-        }
-    }
-
-    #[test]
-    fn the_engine_ranges_adapters_declare_are_honoured() {
-        assert!(node_satisfies_declared_engine("22.0.0", ">=22"));
-        assert!(node_satisfies_declared_engine("24.1.0", ">= 24.1"));
-        assert!(node_satisfies_declared_engine("22.23.5", "^22"));
-        assert!(node_satisfies_declared_engine(
-            "22.23.5",
-            "^20.19.0 || >=22.12.0"
-        ));
-        assert!(!node_satisfies_declared_engine(
-            "22.11.0",
-            "^20.19.0 || >=22.12.0"
-        ));
-    }
-
-    #[test]
-    fn an_engine_range_sage_cannot_evaluate_is_not_treated_as_a_pass() {
-        for declared in ["", ">=", ">=a", "^22.0.0-rc.1"] {
-            assert!(
-                !node_satisfies_declared_engine("24.0.0", declared),
-                "{declared} must not be silently accepted"
-            );
-        }
-        assert!(!node_satisfies_declared_engine("garbage", ">=22"));
-    }
-
-    #[test]
-    fn sages_own_node_floor_outranks_a_lower_declared_engine() {
-        assert!(!node_satisfies_declared_engine("20.19.0", ">=18"));
-        assert!(node_satisfies_declared_engine("22.0.0", ">=18"));
-        assert!(!node_satisfies_declared_engine("22.0.0", ">=24"));
-        assert!(node_satisfies_declared_engine("24.0.0", ">=24"));
-    }
-
-    #[test]
-    fn npm_wildcards_still_respect_sages_node_floor() {
-        for declared in ["*", ">=22 ||"] {
-            assert!(node_satisfies_declared_engine("22.1.7", declared));
-            assert!(!node_satisfies_declared_engine("20.19.0", declared));
         }
     }
 }
