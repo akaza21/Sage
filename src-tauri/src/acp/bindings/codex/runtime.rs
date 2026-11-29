@@ -382,7 +382,6 @@ impl CodexRuntime {
                 AdapterEvent::Absorbed,
                 self.finish_mcp_refresh_egress(updated)?,
             ),
-            IncomingEvent::Unsupported(payload) => (AdapterEvent::Unsupported(payload), None),
             IncomingEvent::TerminalReason(failure) => (terminal_reason(failure), None),
             IncomingEvent::Error(payload) => (AdapterEvent::Error(payload), None),
         };
