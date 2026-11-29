@@ -138,7 +138,7 @@ fn activation_idle_rejects_regular_egress_alone_or_mixed_with_cancellations_befo
             let mut transport = Capture::default();
             assert!(matches!(
                 idle.parts.accept_idle_batch(batch, &mut transport),
-                Err(AdapterPumpError::Frame)
+                Err(AdapterPumpError::Frame(_))
             ));
             assert!(transport.0.is_empty());
         }

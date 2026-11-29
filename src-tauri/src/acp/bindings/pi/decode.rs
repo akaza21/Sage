@@ -69,13 +69,20 @@ pub(super) fn decode_record_with_optional_request<'a>(
         return Err(AdapterError::Malformed);
     }
     let text = std::str::from_utf8(record).map_err(|_| AdapterError::Malformed)?;
-    let mut value: Value = serde_json::from_str(text).map_err(|_| AdapterError::Malformed)?;
+    let value: Value = serde_json::from_str(text).map_err(|_| AdapterError::Malformed)?;
     match validate_shape(&value, 0, &mut 0, CommandWirePath::Other) {
         Err(AdapterError::Limit("JSON array entries")) => {
             validate_shape(&value, 0, &mut 0, CommandWirePath::for_frame(record))?;
         }
         result => result?,
     }
+    decode_value_with_optional_request(value, optional_request_id)
+}
+
+pub(crate) fn decode_value_with_optional_request<'a>(
+    mut value: Value,
+    optional_request_id: impl FnOnce(&str) -> Option<&'a str>,
+) -> Result<Record, AdapterError> {
     let object = value.as_object_mut().ok_or(AdapterError::Malformed)?;
     let kind = bounded_field(object.get("type"), "record type", 128)?;
     if kind == "response" {

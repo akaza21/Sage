@@ -2226,3 +2226,63 @@ fn an_expired_sign_in_is_refused_with_claude_codes_own_words_and_retry_first() {
         "{detail:?}"
     );
 }
+
+#[test]
+fn dense_sdk_tool_result_compacts_preserving_tool_outcome_and_live_turn() {
+    use crate::acp::transport::StructuralError;
+
+    let mut runtime = prompted();
+    let assistant = frame(json!({
+        "type": "assistant",
+        "parent_tool_use_id": null,
+        "message": {
+            "id": "msg-tool-1",
+            "content": [{
+                "type": "tool_use",
+                "id": "call-dense-1",
+                "name": "mcp_fetch",
+                "input": { "url": "https://example.test/tree" }
+            }]
+        }
+    }));
+    runtime.ingest(&assistant, &Mapper).expect("tool use");
+
+    let dense_entries: Vec<Value> = (0..700)
+        .map(|i| json!({"path": format!("src/f{i}.rs"), "mode": "100644"}))
+        .collect();
+    let dense_result = frame(json!({
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+            "id": "msg-tool-res-1",
+            "content": [{
+                "type": "tool_result",
+                "tool_use_id": "call-dense-1",
+                "is_error": false,
+                "content": { "tree": dense_entries }
+            }]
+        }
+    }));
+    assert_eq!(
+        runtime.validate_ingress(&dense_result),
+        Err(StructuralError::ArrayTooLarge)
+    );
+    let recovered = runtime
+        .recover_structural_frame(&dense_result, StructuralError::ArrayTooLarge, &Mapper)
+        .expect("dense SDK tool result recovers cleanly");
+    assert!(
+        recovered
+            .events()
+            .iter()
+            .any(|event| matches!(event, AdapterEvent::Item { .. })),
+        "tool update must project bounded output: {:?}",
+        recovered.events()
+    );
+
+    assert!(
+        runtime
+            .recover_structural_frame(&dense_result, StructuralError::DuplicateKey, &Mapper)
+            .is_err(),
+        "non-density structural errors must fail closed"
+    );
+}

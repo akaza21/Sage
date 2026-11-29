@@ -1,5 +1,6 @@
 mod auth;
 mod commands;
+pub(in crate::acp::bindings) mod dense;
 mod elicitation;
 mod factory;
 mod ingress;

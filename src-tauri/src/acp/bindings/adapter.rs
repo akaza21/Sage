@@ -13,6 +13,10 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
+mod dense_preview;
+pub(in crate::acp::bindings) use dense_preview::{
+    TRUNCATED_PAYLOAD_SUFFIX, write_bounded_json_preview,
+};
 mod egress_resolution;
 mod invalid_response;
 pub(crate) use invalid_response::{catalog_response_id, response_id_for_discard};

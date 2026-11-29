@@ -19,7 +19,7 @@ fn pump_error_summary(error: &AdapterPumpError) -> &'static str {
         AdapterPumpError::Journal(_) => "durable adapter journal failed",
         AdapterPumpError::BootstrapRequired => "projection ownership changed",
         AdapterPumpError::RecoveryRequired => "projection delivery failed",
-        AdapterPumpError::Frame => "harness sent a malformed protocol frame",
+        AdapterPumpError::Frame(_) => "harness sent a malformed protocol frame",
         AdapterPumpError::Refused(_) => "harness refused the request",
         AdapterPumpError::Adapter(
             crate::acp::bindings::adapter::AdapterRuntimeError::HarnessTurnRefused,
@@ -114,6 +114,9 @@ where
             (_, Some(TeardownDetail::Summary(summary))) => {
                 crate::acp::runtime::terminal_detail::protocol_error(summary)
             }
+            (_, Some(TeardownDetail::Frame(failure))) => {
+                crate::acp::runtime::terminal_detail::protocol_error(&failure.summary())
+            }
             (_, None) => None,
         };
         Some(sage_acp_protocol::lifecycle::TurnTerminalOutcome {
@@ -184,14 +187,23 @@ where
             return DriverError::Refused(nonfatal_refusal);
         }
         let summary = pump_error_summary(&error);
-        let cause = match error {
-            AdapterPumpError::Frame => TeardownCause::ProtocolFailure,
+        let (cause, detail) = match error {
+            AdapterPumpError::Frame(failure) => (
+                TeardownCause::ProtocolFailure,
+                Some(TeardownDetail::Frame(failure)),
+            ),
             AdapterPumpError::Adapter(
                 crate::acp::bindings::adapter::AdapterRuntimeError::MandatoryDenyTeardown,
-            ) => TeardownCause::MandatoryDenyFailure,
-            _ => TeardownCause::PumpFailure,
+            ) => (
+                TeardownCause::MandatoryDenyFailure,
+                Some(TeardownDetail::Summary(summary)),
+            ),
+            _ => (
+                TeardownCause::PumpFailure,
+                Some(TeardownDetail::Summary(summary)),
+            ),
         };
-        self.latch_detailed(cause, Some(TeardownDetail::Summary(summary)))
+        self.latch_detailed(cause, detail)
     }
 
     pub(super) fn latch(&mut self, cause: TeardownCause) -> DriverError {

@@ -404,3 +404,127 @@ fn an_unknown_dynamic_tool_call_is_refused_without_tearing_the_runtime_down() {
         .ingest(&serde_json::to_vec(&running).unwrap(), &Mapper)
         .expect("the turn must survive an unknown tool call");
 }
+
+#[test]
+fn dense_child_and_parent_mcp_notifications_preserve_live_turns_and_fail_closed_on_requests() {
+    let mut adapter = adapter();
+    ready(&mut adapter);
+    running_turn(&mut adapter);
+
+    // Spawn and bind a subagent thread, just like Codex does during multi-agent runs.
+    let spawn = json!({"method":"item/completed","params":{
+        "threadId":"thread-1","turnId":"turn-1","item":{
+            "type":"subAgentActivity","id":"sub-1","agentThreadId":"child-thread-1",
+            "agentPath":"/root/worker_1","kind":"started"
+        }
+    }});
+    ingest(&mut adapter, &spawn);
+
+    // Reproduces the live production shape: child thread completes an MCP git tree tool call
+    // whose structuredContent tree exceeds both 512 array entries and 16,384 JSON nodes.
+    let tree_entries: Vec<Value> = (0..2_500)
+        .map(|i| json!({"path": format!("src/mod_{i}.rs"), "mode": "100644", "type": "blob", "sha": format!("abc{i:06}"), "size": i, "url": format!("https://example.test/blob/{i}")}))
+        .collect();
+    let child_mcp = json!({"method":"item/completed","params":{
+        "threadId":"child-thread-1","turnId":"child-turn-1","completedAtMs":1795300010,
+        "item":{
+            "type":"mcpToolCall","id":"child-mcp-1","server":"mcp_apps","tool":"git.fetch_tree",
+            "status":"completed",
+            "arguments":{"url":"https://example.test/trees/main?recursive=1"},
+            "result":{"content":[{"type":"text","text":"truncated preview"}],"structuredContent":{"tree":tree_entries}}
+        }
+    }});
+    let child_disp = adapter
+        .ingest(&serde_json::to_vec(&child_mcp).unwrap(), &Mapper)
+        .expect("dense child mcpToolCall must not fail parent session");
+    assert!(matches!(child_disp, IngressDisposition::IgnoredLate));
+
+    // Bound child non-item progress notification after subAgentActivity completion also stays safe.
+    let child_completed_activity = json!({"method":"item/completed","params":{
+        "threadId":"thread-1","turnId":"turn-1","item":{
+            "type":"subAgentActivity","id":"sub-2","agentThreadId":"child-thread-2",
+            "agentPath":"/root/worker_2","kind":"completed"
+        }
+    }});
+    ingest(&mut adapter, &child_completed_activity);
+    let child_progress = json!({"method":"item/mcpToolCall/progress","params":{
+        "threadId":"child-thread-2","turnId":"child-turn-2","itemId":"mcp-2","message":"working"
+    }});
+    assert!(matches!(
+        ingest(&mut adapter, &child_progress),
+        IngressDisposition::IgnoredLate
+    ));
+
+    // Oversized child userMessage (>16 KiB) clips cleanly instead of tearing down parent turn.
+    let child_prompt = "a".repeat(20_000);
+    let child_user_msg = json!({"method":"item/completed","params":{
+        "threadId":"child-thread-1","turnId":"child-turn-1","item":{
+            "type":"userMessage","id":"child-user-1",
+            "content":[{"type":"text","text": child_prompt}]
+        }
+    }});
+    let child_user_disp = adapter
+        .ingest(&serde_json::to_vec(&child_user_msg).unwrap(), &Mapper)
+        .expect("oversized child userMessage clips safely");
+    assert!(matches!(child_user_disp, IngressDisposition::Events(ref ev) if !ev.is_empty()));
+
+    // Parent mcpToolCall with >512 entries & >256 object members projects bounded summary + notice.
+    let wide_obj: serde_json::Map<String, Value> =
+        (0..300).map(|k| (format!("key_{k}"), json!(k))).collect();
+    let parent_mcp = json!({"method":"item/completed","params":{
+        "threadId":"thread-1","turnId":"turn-1",
+        "item":{
+            "type":"mcpToolCall","id":"parent-mcp-1","server":"mcp_apps","tool":"git.fetch_tree",
+            "status":"completed",
+            "arguments": wide_obj,
+            "result":{"content":[],"structuredContent":{"tree":tree_entries}}
+        }
+    }});
+    let IngressDisposition::Events(events) = adapter
+        .ingest(&serde_json::to_vec(&parent_mcp).unwrap(), &Mapper)
+        .expect("dense parent mcpToolCall must project bounded output")
+    else {
+        panic!("expected projected parent MCP item");
+    };
+    let Some(IncomingEvent::Item {
+        payload: NormalizedPayload::ToolCall { output_summary, .. },
+        ..
+    }) = events.first()
+    else {
+        panic!("expected ToolCall item, got {events:?}");
+    };
+    let text = output_summary.as_ref().expect("bounded summary").as_str();
+    assert!(text.contains("[truncated oversized payload]"), "{text}");
+
+    // Dense rawResponseItem / codex/event / turn/completed with turn.items all stay non-fatal.
+    let raw_item = json!({"method":"rawResponseItem/completed","params":{
+        "threadId":"thread-1","turnId":"turn-1","item":{"type":"function_call_output","output":vec!["x"; 600]}
+    }});
+    assert!(matches!(
+        ingest(&mut adapter, &raw_item),
+        IngressDisposition::IgnoredLate
+    ));
+
+    let turn_done = json!({"method":"turn/completed","params":{
+        "threadId":"thread-1",
+        "turn":{"id":"turn-1","status":"completed","items":vec![json!({"id":"x"}); 600]}
+    }});
+    let IngressDisposition::Events(done_events) = ingest(&mut adapter, &turn_done) else {
+        panic!("turn/completed must survive dense turn.items");
+    };
+    assert!(matches!(done_events[0], IncomingEvent::Turn { .. }));
+
+    // A server request carrying dense payload MUST STILL fail closed!
+    let mut adapter_req = self::adapter();
+    ready(&mut adapter_req);
+    running_turn(&mut adapter_req);
+    let dense_req = json!({"id": 777, "method": "item/commandExecution/requestApproval", "params": {
+        "threadId":"thread-1","turnId":"turn-1","itemId":"cmd-1","extra":vec![1; 600]
+    }});
+    assert!(
+        adapter_req
+            .ingest(&serde_json::to_vec(&dense_req).unwrap(), &Mapper)
+            .is_err(),
+        "dense server request must still fail closed"
+    );
+}

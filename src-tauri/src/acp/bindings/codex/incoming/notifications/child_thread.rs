@@ -8,6 +8,7 @@ use super::super::support::text;
 use super::{
     CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ResourceMapper, normalize_item,
 };
+use crate::acp::bindings::codex::child_transcript::ChildTranscriptError;
 
 pub(super) fn native_id(
     item: &Map<String, Value>,
@@ -56,12 +57,12 @@ pub(in crate::acp::bindings::codex::incoming) fn item_event<M: ResourceMapper>(
     };
     let kind = item.get("type").and_then(Value::as_str);
     let normalized = if kind == Some("userMessage") {
-        Some((
-            super::super::super::normalize_child_user_message(item)
-                .map_err(|_| IngressError::Malformed)?,
-            None,
-            None,
-        ))
+        let payload = match super::super::super::normalize_child_user_message(item) {
+            Ok(payload) => payload,
+            Err(ChildTranscriptError::Capacity) => clipped_child_user_message(item)?,
+            Err(_) => return Err(IngressError::Malformed),
+        };
+        Some((payload, None, None))
     } else {
         normalize_item(item, requested, mapper)?
     };
@@ -115,4 +116,52 @@ pub(in crate::acp::bindings::codex::incoming) fn turn_completed(
         status,
     }
     .into())
+}
+
+fn clipped_child_user_message(
+    item: &Map<String, Value>,
+) -> Result<sage_acp_protocol::intent::NormalizedPayload, IngressError> {
+    use crate::acp::bindings::adapter::TRUNCATED_PAYLOAD_SUFFIX;
+    use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload};
+
+    const MAX_CLIPPED_USER_BYTES: usize = 16_000;
+    let content = item
+        .get("content")
+        .and_then(Value::as_array)
+        .ok_or(IngressError::Malformed)?;
+    let mut clipped = String::new();
+    for part in content.iter().take(64) {
+        let object = part.as_object().ok_or(IngressError::Malformed)?;
+        if object.get("type").and_then(Value::as_str) == Some("text") {
+            let chunk = object
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or(IngressError::Malformed)?;
+            if chunk.contains('\0') {
+                return Err(IngressError::Content);
+            }
+            if !clipped.is_empty() && clipped.len() < MAX_CLIPPED_USER_BYTES {
+                clipped.push('\n');
+            }
+            let remaining = MAX_CLIPPED_USER_BYTES.saturating_sub(clipped.len());
+            if remaining == 0 {
+                break;
+            }
+            let mut end = chunk.len().min(remaining);
+            while end > 0 && !chunk.is_char_boundary(end) {
+                end -= 1;
+            }
+            clipped.push_str(&chunk[..end]);
+            if end < chunk.len() {
+                break;
+            }
+        }
+    }
+    if !clipped.ends_with(TRUNCATED_PAYLOAD_SUFFIX) {
+        clipped.push_str(TRUNCATED_PAYLOAD_SUFFIX);
+    }
+    tracing::warn!("Clipped oversized Codex child userMessage content to keep session alive");
+    Ok(NormalizedPayload::Text {
+        text: SafeText::new("text", clipped).map_err(|_| IngressError::Content)?,
+    })
 }

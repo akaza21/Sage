@@ -54,7 +54,7 @@ fn completed_idle_pump_still_rejects_requests_notifications_allows_and_aborts_wi
             assert!(matches!(
                 idle.accept_idle_stdout_chunk(b"{}\n", 2, &mut transport)
                     .await,
-                Err(AdapterPumpError::Frame)
+                Err(AdapterPumpError::Frame(_))
             ));
             assert!(transport.0.is_empty());
             assert!(shared.0.lock().unwrap().resolutions.is_empty());

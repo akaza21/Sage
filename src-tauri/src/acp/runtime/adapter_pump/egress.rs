@@ -19,7 +19,11 @@ pub(crate) fn write_idle_egress(
     transport: &mut impl EgressTransport,
 ) -> Result<(), AdapterPumpError> {
     if egress.iter().any(|value| !value.token().idle_writable()) {
-        return Err(AdapterPumpError::Frame);
+        return Err(AdapterPumpError::Frame(
+            crate::acp::transport::FrameFailure::kind_only(
+                crate::acp::transport::FrameFailureKind::IdleEgress,
+            ),
+        ));
     }
     for value in egress {
         if value.token().is_mandatory() {

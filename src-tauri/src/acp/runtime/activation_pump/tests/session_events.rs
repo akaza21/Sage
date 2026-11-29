@@ -147,7 +147,7 @@ fn idle_parts_still_reject_turn_scoped_events_before_the_first_turn() {
     .unwrap();
     assert!(matches!(
         idle.accept_idle_batch(turn_scoped, &mut NoWrites),
-        Err(crate::acp::runtime::AdapterPumpError::Frame)
+        Err(crate::acp::runtime::AdapterPumpError::Frame(_))
     ));
 }
 

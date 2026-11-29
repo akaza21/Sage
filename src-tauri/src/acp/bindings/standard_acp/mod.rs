@@ -9,6 +9,7 @@ mod opencode;
 mod opencode_policy;
 mod profile;
 mod runtime;
+pub(in crate::acp::bindings) use runtime::dense::{DenseAcpFrame, try_compact_dense_notification};
 pub(crate) mod sanitize;
 pub(crate) mod surface;
 pub(crate) mod translator;

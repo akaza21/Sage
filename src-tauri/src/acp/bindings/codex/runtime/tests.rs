@@ -3983,3 +3983,100 @@ fn slash_commands_are_empty_when_codex_has_not_advertised_any() {
             .is_err()
     );
 }
+
+#[test]
+fn pump_tolerates_dense_and_oversized_codex_notifications_while_failing_closed_on_requests() {
+    use crate::acp::transport::StructuralError;
+
+    let mut runtime = fixture_runtime();
+    ready(&mut runtime);
+    assert!(
+        runtime.skips_oversize_frames(),
+        "bound Codex session should skip >1 MiB idless notifications"
+    );
+
+    let prompt_req = runtime
+        .command(AdapterCommand::Prompt {
+            prompt: Prompt::new("prompt", "list files").unwrap(),
+            client_message_id: RequiredText::new("client", "client-dense").unwrap(),
+            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite,
+        })
+        .unwrap();
+    let prompt_id = request_id(&prompt_req);
+    runtime
+        .resolve_egress(prompt_req.into_token(), EgressResolution::Written)
+        .unwrap();
+    runtime
+        .ingest(
+            &frame(json!({"id": prompt_id, "result": {"turn": {"id": "turn-1", "status": "inProgress"}}})),
+            &Mapper,
+        )
+        .unwrap();
+    runtime
+        .ingest(
+            &frame(json!({"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"inProgress"}}})),
+            &Mapper,
+        )
+        .unwrap();
+
+    // Dense <1 MiB item/completed notification trips validate_ingress(ArrayTooLarge),
+    // yet recover_structural_frame compacts it cleanly with zero session teardown.
+    let dense_mcp = frame(json!({"method":"item/completed","params":{
+        "threadId":"thread-1","turnId":"turn-1",
+        "item":{
+            "type":"mcpToolCall","id":"mcp-dense","server":"mcp_apps","tool":"git.fetch_tree",
+            "status":"completed","arguments":{},"result":{"structuredContent":{"tree": vec![json!({"path":"a.rs"}); 700]}}
+        }
+    }}));
+    assert_eq!(
+        runtime.validate_ingress(&dense_mcp),
+        Err(StructuralError::ArrayTooLarge)
+    );
+    let recovered = runtime
+        .recover_structural_frame(&dense_mcp, StructuralError::ArrayTooLarge, &Mapper)
+        .expect("dense parent MCP notification recovers");
+    assert!(matches!(recovered.events(), [AdapterEvent::Item { .. }]));
+
+    // >1 MiB idless notification decodes past IncrementalFrameDecoder safely via skips_oversize_frames.
+    let mut decoder = IncrementalFrameDecoder::new();
+    decoder.set_oversize_skip(runtime.skips_oversize_frames());
+    let big_blob = "x".repeat(sage_core::limits::LIMITS.wire.frame_bytes as usize + 4_096);
+    let big_line = format!(
+        "{{\"method\":\"rawResponseItem/completed\",\"params\":{{\"threadId\":\"thread-1\",\"blob\":\"{big_blob}\"}}}}\n"
+    );
+    for chunk in big_line.as_bytes().chunks(8_192) {
+        assert!(decoder.push_chunk(chunk).unwrap().is_none());
+    }
+    assert!(decoder.take_skipped_oversize());
+    runtime.oversize_frame_skipped();
+
+    // >1 MiB server request MUST still fail closed at the framer.
+    let mut req_decoder = IncrementalFrameDecoder::new();
+    req_decoder.set_oversize_skip(runtime.skips_oversize_frames());
+    let big_req = format!(
+        "{{\"id\":88,\"method\":\"item/commandExecution/requestApproval\",\"params\":{{\"threadId\":\"thread-1\",\"blob\":\"{big_blob}\"}}}}\n"
+    );
+    let mut req_err = None;
+    for chunk in big_req.as_bytes().chunks(8_192) {
+        if let Err(err) = req_decoder.push_chunk(chunk) {
+            req_err = Some(err);
+            break;
+        }
+    }
+    assert_eq!(req_err, Some(crate::acp::transport::FrameError::Oversize));
+
+    // Parent turn still finishes cleanly after both dense and >1 MiB notifications.
+    let done = runtime
+        .ingest(
+            &frame(json!({"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}})),
+            &Mapper,
+        )
+        .unwrap();
+    assert!(matches!(
+        done.events(),
+        [AdapterEvent::Turn {
+            state: sage_acp_protocol::lifecycle::TurnState::Completed,
+            ..
+        }]
+    ));
+}

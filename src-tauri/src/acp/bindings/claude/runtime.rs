@@ -317,6 +317,34 @@ impl HarnessAdapter for ClaudeRuntime {
         cancelled_permission(request_id, &record.wire_id)
     }
 
+    fn skips_oversize_frames(&self) -> bool {
+        self.active.is_some()
+    }
+    fn oversize_frame_skipped(&mut self) {
+        tracing::warn!(
+            "Claude ACP skipped an oversized idless notification exceeding frame byte limit"
+        );
+    }
+    fn recover_structural_frame(
+        &mut self,
+        frame: &Frame,
+        error: crate::acp::transport::StructuralError,
+        resources: &dyn SharedResourceMapper,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        match crate::acp::bindings::standard_acp::try_compact_dense_notification(frame, error) {
+            Some(crate::acp::bindings::standard_acp::DenseAcpFrame::Compacted(value)) => {
+                self.ingest_value(value, [0; 32], resources)
+            }
+            Some(crate::acp::bindings::standard_acp::DenseAcpFrame::IgnoreUnprojected) => {
+                AdapterBatch::new(
+                    vec![crate::acp::bindings::adapter::AdapterEvent::IgnoredLate],
+                    Vec::new(),
+                )
+            }
+            None => Err(AdapterRuntimeError::Frame),
+        }
+    }
+
     fn ingest(
         &mut self,
         frame: &Frame,

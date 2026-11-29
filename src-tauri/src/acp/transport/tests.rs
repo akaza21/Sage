@@ -446,3 +446,33 @@ fn a_queue_without_a_prompt_reserve_refuses_prompt_frames() {
         Err(QueueError::ByteCapacity)
     );
 }
+
+#[test]
+fn diagnostic_wire_tag_extracts_methods_past_leading_fields_and_redacts_secrets_or_paths() {
+    let tag = super::extract_wire_tag(br#"{"params":{"id":"x"},"method":"item/completed"}"#)
+        .expect("method after params");
+    assert_eq!(tag.as_str(), "item/completed");
+
+    let pi_tag = super::extract_wire_tag(br#"{"type":"tool_execution_end"}"#).expect("pi type");
+    assert_eq!(pi_tag.as_str(), "tool_execution_end");
+
+    for unsafe_wire in [
+        br#"{"method":"C:\\Users\\alice\\secret"}"#.as_slice(),
+        br#"{"method":"/Users/alice/token"}"#.as_slice(),
+        br#"{"method":"fetch?secret=sk-live-123"}"#.as_slice(),
+        br#"{"method":"sk-live-secret-key"}"#.as_slice(),
+        br#"{"method":"Bearer secret"}"#.as_slice(),
+    ] {
+        assert!(
+            super::extract_wire_tag(unsafe_wire).is_none(),
+            "unsafe tag leaked"
+        );
+    }
+
+    let summary = super::FrameFailure::from_transport(FrameError::Oversize, Some(tag)).summary();
+    assert!(
+        summary.contains("protocol frame exceeded maximum byte limit"),
+        "{summary}"
+    );
+    assert!(summary.contains("(method: item/completed)"), "{summary}");
+}

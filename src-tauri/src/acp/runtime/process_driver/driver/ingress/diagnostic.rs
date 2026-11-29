@@ -41,12 +41,23 @@ where
         let truncated = chunk.len() > DIAGNOSTIC_BYTES;
         let preview = &chunk[..chunk.len().min(DIAGNOSTIC_BYTES)];
         let parsed = serde_json::from_slice::<Value>(preview).ok();
+        let error_method = match error {
+            crate::acp::runtime::AdapterPumpError::Frame(failure) => {
+                failure.method.map(|tag| tag.as_str().to_owned())
+            }
+            _ => None,
+        };
         let method = parsed
             .as_ref()
             .and_then(Value::as_object)
             .and_then(|object| object.get("method"))
             .and_then(Value::as_str)
-            .map(ToOwned::to_owned);
+            .and_then(crate::acp::transport::BoundedMethodTag::from_str_sanitized)
+            .map(|tag| tag.as_str().to_owned())
+            .or(error_method)
+            .or_else(|| {
+                crate::acp::transport::extract_wire_tag(chunk).map(|tag| tag.as_str().to_owned())
+            });
         let id = parsed
             .as_ref()
             .and_then(Value::as_object)
@@ -67,6 +78,7 @@ where
         tracing::warn!(
             activation_checkpoint = "process_driver.ingress.reject",
             ?error,
+            frame_diagnostic = %error,
             json_rpc_method = method,
             json_rpc_id = id,
             json_rpc_error_code = rpc_error_code,

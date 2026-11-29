@@ -60,6 +60,34 @@ impl HarnessAdapter for StandardAcpRuntime {
             .then_some(())
             .ok_or(AdapterRuntimeError::Frame)
     }
+    fn skips_oversize_frames(&self) -> bool {
+        self.active.is_some()
+    }
+    fn oversize_frame_skipped(&mut self) {
+        tracing::warn!(
+            "Standard ACP skipped an oversized idless notification exceeding frame byte limit"
+        );
+    }
+    fn recover_structural_frame(
+        &mut self,
+        frame: &Frame,
+        error: crate::acp::transport::StructuralError,
+        resources: &dyn SharedResourceMapper,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        if let Ok(batch) = self.discard_invalid_response(frame) {
+            return Ok(batch);
+        }
+        match super::dense::try_compact_dense_notification(frame, error) {
+            Some(super::dense::DenseAcpFrame::Compacted(value)) => {
+                self.ingest_notification(value, resources, None)
+            }
+            Some(super::dense::DenseAcpFrame::IgnoreUnprojected) => AdapterBatch::new(
+                vec![crate::acp::bindings::adapter::AdapterEvent::IgnoredLate],
+                Vec::new(),
+            ),
+            None => Err(AdapterRuntimeError::Frame),
+        }
+    }
     fn title_requires_teardown(&self) -> bool {
         self.delivery_unknown.is_some()
     }

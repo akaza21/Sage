@@ -15,6 +15,7 @@ const SKIPPED_BYTES_MAX: usize = 256 * 1024 * 1024;
 struct Discarding {
     scanner: OversizeIdScanner,
     bytes: usize,
+    method: Option<super::BoundedMethodTag>,
 }
 
 /// A validated UTF-8 JSON frame. Raw bytes are deliberately private and this
@@ -44,6 +45,22 @@ pub(crate) enum FrameError {
     AfterEof,
 }
 
+impl FrameError {
+    pub(crate) fn diagnostic_label(self) -> &'static str {
+        match self {
+            Self::Io => "transport I/O or capacity reservation failed",
+            Self::InvalidUtf8 => "invalid UTF-8 sequence in protocol frame",
+            Self::Nul => "embedded NUL byte in protocol frame",
+            Self::Oversize => "protocol frame exceeded maximum byte limit",
+            Self::PartialEof => "incomplete protocol frame before EOF",
+            Self::UnexpectedDelimiter => "unexpected CR/LF delimiter in protocol frame",
+            Self::ChunkCapacity => "inbound read chunk exceeded buffer limit",
+            Self::InputPending => "unread frame bytes remained pending",
+            Self::AfterEof => "inbound bytes arrived after stream EOF",
+        }
+    }
+}
+
 /// `push_chunk`, `drain_pending`, and `finish` each yield at most one frame.
 /// When `has_pending_input` is true, callers must drain until it becomes false
 /// before pushing another chunk. Chunks are capped to the same 8 KiB size used
@@ -60,6 +77,7 @@ pub(crate) struct IncrementalFrameDecoder {
     skipped_oversize: bool,
     discarding: Option<Box<Discarding>>,
     oversize_id: Option<u64>,
+    rejected_method: Option<Box<super::BoundedMethodTag>>,
 }
 
 impl IncrementalFrameDecoder {
@@ -75,7 +93,12 @@ impl IncrementalFrameDecoder {
             skipped_oversize: false,
             discarding: None,
             oversize_id: None,
+            rejected_method: None,
         }
+    }
+
+    pub(crate) fn take_rejected_method(&mut self) -> Option<super::BoundedMethodTag> {
+        self.rejected_method.take().map(|tag| *tag)
     }
 
     pub(crate) fn enable_recoverable_oversize(&mut self) {
@@ -203,6 +226,25 @@ impl IncrementalFrameDecoder {
             self.reset_frame();
             return Err(FrameError::UnexpectedDelimiter);
         }
+        if byte == b'\n' {
+            self.pending_cr = false;
+            if let Some(discarding) = self.discarding.take() {
+                match discarding.scanner.finish() {
+                    Scanned::Reply(id) => self.oversize_id = Some(id),
+                    Scanned::Idless if self.skip_oversize => self.skipped_oversize = true,
+                    Scanned::Idless | Scanned::Invalid => {
+                        self.record_rejected_method(discarding.method);
+                        return Err(FrameError::Oversize);
+                    }
+                }
+                return Ok(None);
+            }
+            if std::str::from_utf8(&self.assembly).is_err() {
+                self.reset_frame();
+                return Err(FrameError::InvalidUtf8);
+            }
+            return Ok(Some(Frame(std::mem::take(&mut self.assembly))));
+        }
         if byte == b'\r' {
             self.pending_cr = true;
             return Ok(None);
@@ -215,7 +257,9 @@ impl IncrementalFrameDecoder {
                 DISCARD_BYTES_MAX
             };
             if discarding.bytes > limit || discarding.scanner.feed(byte).is_err() {
+                let method = discarding.method;
                 self.reset_frame();
+                self.record_rejected_method(method);
                 return Err(FrameError::Oversize);
             }
             return Ok(None);
@@ -237,8 +281,13 @@ impl IncrementalFrameDecoder {
                 self.reset_frame();
                 return Err(FrameError::Oversize);
             }
+            let method = super::extract_wire_tag(&self.assembly);
             self.assembly.clear();
-            self.discarding = Some(Box::new(Discarding { scanner, bytes: 1 }));
+            self.discarding = Some(Box::new(Discarding {
+                scanner,
+                bytes: 1,
+                method,
+            }));
             return Ok(None);
         }
         self.reserve_for_next(maximum)?;
@@ -252,6 +301,7 @@ impl IncrementalFrameDecoder {
         }
         let remaining = maximum.saturating_sub(self.assembly.capacity());
         if remaining == 0 {
+            self.record_rejected_method(super::extract_wire_tag(&self.assembly));
             return Err(FrameError::Oversize);
         }
         self.assembly
@@ -264,7 +314,17 @@ impl IncrementalFrameDecoder {
         Ok(())
     }
 
+    fn record_rejected_method(&mut self, method: Option<super::BoundedMethodTag>) {
+        self.rejected_method = method.map(Box::new);
+    }
+
     fn reset_frame(&mut self) {
+        let method = self
+            .discarding
+            .as_ref()
+            .and_then(|discarding| discarding.method)
+            .or_else(|| super::extract_wire_tag(&self.assembly));
+        self.record_rejected_method(method);
         self.assembly.clear();
         self.pending_cr = false;
         self.discarding = None;
