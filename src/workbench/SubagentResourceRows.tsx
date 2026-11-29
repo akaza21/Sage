@@ -4,7 +4,7 @@ import { openSubagentTab } from "../app/openSubagentTab";
 import type { AcpChatPage, AcpItem } from "../domain/acpProjection";
 import { Check, Circle, CircleX, LoaderCircle } from "../ui/leanIcons";
 import { focusPopoverDialog } from "../ui/menuPopoverDialogFocus";
-import { type RecentAgent } from "./agentArtifactTabPresentation";
+import { liveAgent, type RecentAgent } from "./agentArtifactTabPresentation";
 
 export type SubagentTime = { startedAt: number; updatedAt: number };
 
@@ -154,11 +154,16 @@ function SubagentStatusIcon({ status }: { status: RecentAgent["status"] }) {
 
 export function SubagentResourceRows({
   agents,
+  page,
   onSelect,
 }: {
   agents: readonly RecentAgent[];
+  page?: AcpChatPage | null;
   onSelect: () => void;
 }) {
+  const hasLive = agents.some((a) => liveAgent(a.status));
+  const now = useNow(hasLive);
+  const times = page ? subagentTimes(page, agents) : null;
   const listRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const dialog = listRef.current?.closest<HTMLElement>('[role="dialog"]');
@@ -171,10 +176,10 @@ export function SubagentResourceRows({
       {agents.map((agent, index) => {
         const target = agent.target;
         const Row = target ? "button" : "p";
-        const showInlineStatus =
-          agent.status === "stopped" ||
-          agent.status === "failed" ||
-          agent.status === "unknown";
+        const time = times?.get(agent.id);
+        const age = time
+          ? `${Math.max(0, Math.floor(((liveAgent(agent.status) ? now : time.updatedAt) - time.startedAt) / 1_000))}s`
+          : null;
         return (
           <Row
             className="agent-overview__row agent-task-header__agent agent-task-header__resource-row"
@@ -195,13 +200,10 @@ export function SubagentResourceRows({
               <SubagentStatusIcon status={agent.status} />
               <span className="agent-subagent-row__label">{agent.label}</span>
             </span>
-            {showInlineStatus ? (
-              <span className="agent-subagent-row__status">
-                {statusText[agent.status]}
-              </span>
-            ) : (
-              <span className="sr-only">{statusText[agent.status]}</span>
-            )}
+            <span className="agent-subagent-row__status">
+              <span>{statusText[agent.status]}</span>
+              {age && liveAgent(agent.status) ? ` · ${age}` : null}
+            </span>
           </Row>
         );
       })}

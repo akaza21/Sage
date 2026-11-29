@@ -188,6 +188,24 @@ export function SubagentSurface({
   const toggleWork = () =>
     setWorkOpenPref({ key: workKey, open: !workExpanded });
 
+  const rawSummary = item.payload.summary?.trim() || null;
+  const promptText =
+    rawSummary && rawSummary !== label && rawSummary !== item.payload.label
+      ? rawSummary
+      : null;
+  const statusLabel =
+    observed?.status === "working"
+      ? "Working"
+      : observed?.status === "starting"
+        ? "Starting"
+        : observed?.status === "done"
+          ? "Done"
+          : observed?.status === "stopped"
+            ? "Stopped"
+            : observed?.status === "failed"
+              ? "Failed"
+              : null;
+
   return (
     <section className="subagent-surface" aria-label="Subagent activity">
       <header>
@@ -195,6 +213,14 @@ export function SubagentSurface({
           <h1>{label}</h1>
           {model ? (
             <span className="subagent-surface__model">{model}</span>
+          ) : null}
+          {statusLabel ? (
+            <span
+              className="subagent-surface__status"
+              data-status={observed?.status}
+            >
+              {statusLabel}
+            </span>
           ) : null}
           {onToggleFullView ? (
             <button
@@ -224,10 +250,11 @@ export function SubagentSurface({
           live={live}
           workExpanded={workExpanded}
           onToggleWork={toggleWork}
+          promptText={promptText}
         />
       ) : (
         <>
-          <p>
+          <p className="subagent-surface__note">
             Bounded activity recorded in the originating turn. A full child
             transcript is not available in this harness projection.
           </p>
@@ -237,6 +264,7 @@ export function SubagentSurface({
             live={live}
             workExpanded={workExpanded}
             onToggleWork={toggleWork}
+            promptText={promptText}
           />
         </>
       )}

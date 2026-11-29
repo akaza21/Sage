@@ -30,8 +30,37 @@ import {
 import { useShownAgentChatId } from "./shownAgentChat";
 import {
   WORKBENCH_WINDOW_MODES,
+  agentChatMessageList,
+  registerWorkbenchModeSetter,
+  takeAgentChatReturnAnchor,
   type WorkbenchWindowMode,
 } from "./workbenchWindowMode";
+
+function restoreAgentChatOnReturn(projectId: string | null) {
+  const anchor = takeAgentChatReturnAnchor(projectId);
+  if (!anchor) return;
+  const state = useWorkbenchStore.getState();
+  if (
+    state.tabs.some((tab) => tab.id === anchor.chatId && tab.kind === "chat")
+  ) {
+    void state.activateTab(anchor.chatId);
+  }
+  const apply = () => {
+    const list = agentChatMessageList(anchor.chatId);
+    if (!list) return;
+    if (anchor.pauseFollow) {
+      list.dispatchEvent(new Event("sage-chat-navigation"));
+    }
+    list.scrollTop = anchor.scrollTop;
+  };
+  queueMicrotask(apply);
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      apply();
+      requestAnimationFrame(apply);
+    });
+  }
+}
 
 const modeLabels: Record<WorkbenchWindowMode, string> = {
   agent: "Agent",
@@ -96,6 +125,7 @@ export function TitleBar({
   }, [inert, chatSearchDisabled, isAgent, openChatSearch, apple]);
   const focusedId = useShownAgentChatId();
   const projectId = project?.id ?? null;
+  useEffect(() => registerWorkbenchModeSetter(onModeChange), [onModeChange]);
   useEffect(() => {
     if (!isAgent || !projectId || !focusedId || projectTransitioning) return;
     noteAgentChatVisit({ projectId, chatId: focusedId });
@@ -122,7 +152,10 @@ export function TitleBar({
           <input
             checked={mode === value}
             name="workbench-window-mode"
-            onChange={() => onModeChange(value)}
+            onChange={() => {
+              onModeChange(value);
+              if (value === "agent") restoreAgentChatOnReturn(projectId);
+            }}
             type="radio"
             value={value}
           />

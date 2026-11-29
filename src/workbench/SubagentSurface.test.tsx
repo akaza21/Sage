@@ -781,9 +781,12 @@ describe("SubagentSurface", () => {
       ],
     } as unknown as AcpChatPage;
     render(<SubagentSurface page={page} itemId="spawn" agentKey="secret" />);
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(
+      screen.getByRole("status", { name: "Review files: Completed" }),
+    ).toBeVisible();
     expect(screen.queryByText(/^Working for/)).toBeNull();
     expect(screen.getByText("Review files")).toBeVisible();
+    expect(screen.getByText("Done")).toBeVisible();
     expect(screen.getByText(/Bounded activity recorded/)).toBeVisible();
   });
   it("reconciles an attributed started row with its later completion", () => {
@@ -914,5 +917,93 @@ describe("SubagentSurface", () => {
       screen.getByText(/full child transcript is not available/),
     ).toBeInTheDocument();
     expect(screen.queryByText("secret")).toBeNull();
+  });
+
+  it("renders captured Claude Code subagent with parent prompt bubble, real ItemView tools, answer and Copy", () => {
+    const page = {
+      projectId: "project",
+      chatId: "chat",
+      currentSessionId: "session",
+      sessions: [],
+      turns: [
+        {
+          id: "turn",
+          sessionId: "session",
+          browserOperations: [],
+          activities: [{ id: "act-child", parentItemId: "spawn" }],
+          items: [
+            {
+              id: "spawn",
+              kind: "collaboration",
+              createdAt: 1_000,
+              updatedAt: 1_000,
+              payload: {
+                operation: "spawnAgent",
+                label: "spawnAgent",
+                summary: "Audit error notices across harnesses",
+                receiverLabels: ["Error Auditor"],
+                agentKeys: ["claude-child"],
+                agentStates: [["claude-child", "running"]],
+              },
+            },
+            {
+              id: "child-cmd",
+              kind: "toolCall",
+              activityId: "act-child",
+              lifecycle: "completed",
+              toolState: "completed",
+              payload: {
+                inputSummary: "rg Notice",
+                outputSummary: "Found 3 notices",
+                presentation: {
+                  kind: "execute",
+                  label: "Search notices",
+                  summary: "rg Notice",
+                  outputTail: "Found 3 notices",
+                  resources: [],
+                },
+              },
+            },
+            {
+              id: "child-answer",
+              kind: "text",
+              activityId: "act-child",
+              lifecycle: "completed",
+              payload: {
+                role: "assistant",
+                text: "All three harnesses surface errors consistently.",
+              },
+            },
+            {
+              id: "done",
+              kind: "collaboration",
+              createdAt: 6_000,
+              updatedAt: 6_000,
+              payload: {
+                operation: "completed",
+                label: "Subagent",
+                receiverLabels: [],
+                agentKey: "claude-child",
+                agentKeys: [],
+                agentStates: [],
+              },
+            },
+          ],
+        },
+      ],
+    } as unknown as AcpChatPage;
+    render(
+      <SubagentSurface page={page} itemId="spawn" agentKey="claude-child" />,
+    );
+    expect(screen.getByText("Error Auditor")).toBeVisible();
+    expect(screen.getByText("Done")).toBeVisible();
+    const prompt = screen.getByText("Audit error notices across harnesses");
+    expect(prompt.closest(".acp-message--user")).not.toBeNull();
+    expect(screen.getByText("Search notices")).toBeVisible();
+    expect(screen.getByText("Found 3 notices")).toBeVisible();
+    expect(
+      screen.getByText("All three harnesses surface errors consistently."),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Copy" })).toBeVisible();
   });
 });

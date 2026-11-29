@@ -399,3 +399,156 @@ it("offers one Stop for a running background subagent and drops it once it ends"
     1,
   );
 });
+
+it("shows live Overview trigger badge, inline changed files + View all, active background chats, and PR links", async () => {
+  const projection = seedSnapshotOwner();
+  const { page, scope } = projection.getState();
+  if (!page || !scope) throw new Error("Missing page");
+  const item = page.turns[0].items[0];
+  if (item.kind !== "fileChangeDiff") throw new Error("Missing changes");
+  const extraChangeItems = Array.from({ length: 10 }, (_, idx) => ({
+    ...item,
+    id: `item-${idx}` as AcpItem["id"],
+    ordinal: idx + 1,
+    payload: {
+      ...item.payload,
+      changes: [
+        {
+          ...item.payload.changes[0],
+          operation: idx === 0 ? ("created" as const) : ("updated" as const),
+          additions: idx + 1,
+          deletions: idx,
+          resource: {
+            kind: "resource" as const,
+            resource: { rootId: "root-a", relativePath: `src/file-${idx}.ts` },
+          },
+        },
+      ],
+    },
+  })) as AcpItem[];
+  projection.getState().applyAuthoritativePage(scope, {
+    ...page,
+    projectionRevision: "3" as AcpChatPage["projectionRevision"],
+    turns: [
+      {
+        ...page.turns[0],
+        items: [
+          ...extraChangeItems,
+          {
+            id: "pr-msg",
+            projectId: page.projectId,
+            chatId: page.chatId,
+            sessionId: page.currentSessionId,
+            turnId: page.turns[0].id,
+            runtimeEpoch: "1",
+            ordinal: 20,
+            origin: "primary",
+            activityId: null,
+            lifecycle: "completed",
+            revision: "1",
+            createdAt: 2,
+            updatedAt: 2,
+            terminalAt: 2,
+            kind: "text",
+            toolState: null,
+            payload: {
+              role: "assistant",
+              text: "Opened https://github.com/acme/sage/pull/42 and https://github.com/acme/sage/pull/42.",
+            },
+          } as unknown as AcpItem,
+        ],
+      },
+    ],
+  });
+  const activateTab = vi.fn().mockResolvedValue(undefined);
+  useWorkbenchStore.setState({
+    activateTab,
+    tabs: [
+      {
+        id: page.chatId,
+        kind: "chat",
+        title: "Current Chat",
+        position: 0,
+        pinned: false,
+        dirty: false,
+      },
+      {
+        id: "chat:bg-1",
+        kind: "chat",
+        title: "Background Worker",
+        position: 1,
+        pinned: false,
+        dirty: false,
+        status: "working",
+      },
+    ],
+  });
+  const launch = vi.fn();
+  vi.mocked(openAgentArtifact).mockResolvedValue(true);
+  render(
+    <AgentToolsContext
+      value={{ launch, chatAvailable: true, terminalAvailable: false }}
+    >
+      <AgentTaskHeader
+        tab={{
+          id: page.chatId,
+          kind: "chat",
+          title: "Current Chat",
+          position: 0,
+          pinned: false,
+          dirty: false,
+        }}
+        chatCount={2}
+        snapshot={null}
+      />
+    </AgentToolsContext>,
+  );
+
+  const trigger = screen.getByRole("button", { name: "Overview" });
+  expect(trigger).toHaveTextContent("11");
+  fireEvent.click(trigger);
+
+  const changedSection = await screen.findByRole("region", {
+    name: "Changed files",
+  });
+  expect(
+    within(changedSection).getAllByRole("button", { name: /^Diff / }),
+  ).toHaveLength(8);
+  expect(
+    within(changedSection).getByRole("button", { name: "Diff src/file-0.ts" }),
+  ).toHaveTextContent("+1 -0");
+  fireEvent.click(
+    within(changedSection).getByRole("button", {
+      name: "View all 10 changes",
+    }),
+  );
+  expect(launch).toHaveBeenCalledWith("changes", page.chatId);
+
+  fireEvent.click(trigger);
+  const bgSection = await screen.findByRole("region", {
+    name: "Active background chats",
+  });
+  fireEvent.click(
+    within(bgSection).getByRole("button", {
+      name: "Jump to Background Worker",
+    }),
+  );
+  expect(activateTab).toHaveBeenCalledWith("chat:bg-1");
+
+  fireEvent.click(trigger);
+  const openBrowser = vi
+    .spyOn(useWorkbenchStore.getState(), "openBrowser")
+    .mockResolvedValue();
+  const prSection = await screen.findByRole("region", {
+    name: "Pull requests",
+  });
+  expect(
+    within(prSection).getAllByRole("button", { name: /^Open PR / }),
+  ).toHaveLength(1);
+  fireEvent.click(
+    within(prSection).getByRole("button", { name: "Open PR acme/sage#42" }),
+  );
+  expect(openBrowser).toHaveBeenCalledWith(
+    "https://github.com/acme/sage/pull/42",
+  );
+});

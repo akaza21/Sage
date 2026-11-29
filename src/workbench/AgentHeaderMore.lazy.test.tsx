@@ -5,7 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { AgentHeaderMore } from "./ProjectChatActionMenu";
 
 afterEach(cleanup);
@@ -13,14 +13,12 @@ afterEach(cleanup);
 // No preload here: an ArrowUp before the menu body has loaded still opens
 // it on its last item once it arrives, and the body then stays mounted.
 it("opens a menu that is still loading on the requested item", async () => {
-  const onChanges = vi.fn();
   render(
     <AgentHeaderMore
       scope="chat-a"
       title="Task"
       projectName="Sage"
       disabled={false}
-      onChanges={onChanges}
     >
       <button type="button" role="menuitem">
         Project actions
@@ -33,16 +31,14 @@ it("opens a menu that is still loading on the requested item", async () => {
   fireEvent.keyDown(trigger, { key: "ArrowUp" });
   expect(trigger).toHaveAttribute("aria-expanded", "true");
   // A cold test transform of the menu chunk can take over a second.
-  const changes = await screen.findByRole(
+  const projectActions = await screen.findByRole(
     "menuitem",
-    { name: "Changes" },
+    { name: "Project actions" },
     { timeout: 4000 },
   );
-  await waitFor(() => expect(changes).toHaveFocus());
-  fireEvent.keyDown(changes, { key: "Escape" });
+  await waitFor(() => expect(projectActions).toHaveFocus());
+  expect(screen.queryByRole("menuitem", { name: "Changes" })).toBeNull();
+  fireEvent.keyDown(projectActions, { key: "Escape" });
   expect(trigger).toHaveAttribute("aria-expanded", "false");
   expect(screen.getByText("Sage")).toBeInTheDocument();
-  fireEvent.click(trigger);
-  fireEvent.click(screen.getByRole("menuitem", { name: "Changes" }));
-  expect(onChanges).toHaveBeenCalledOnce();
 });

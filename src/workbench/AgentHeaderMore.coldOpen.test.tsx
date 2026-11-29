@@ -65,7 +65,6 @@ function renderMenu() {
         title="Task"
         projectName="Sage"
         disabled={false}
-        onChanges={() => undefined}
       >
         <button type="button" role="menuitem">
           Project actions
@@ -127,7 +126,9 @@ it("leaves focus where it moved while the body loaded", async () => {
   const elsewhere = screen.getByRole("textbox", { name: "Elsewhere" });
   elsewhere.focus();
   await arrive();
-  expect(screen.getByRole("menuitem", { name: "Changes" })).toBeVisible();
+  expect(
+    screen.getByRole("menuitem", { name: "Project actions" }),
+  ).toBeVisible();
   expect(elsewhere).toHaveFocus();
 });
 
@@ -160,6 +161,6 @@ it("keeps the header when an early preload fails", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(trigger);
   expect(
-    await screen.findByRole("menuitem", { name: "Changes" }),
+    await screen.findByRole("menuitem", { name: "Project actions" }),
   ).toBeInTheDocument();
 });

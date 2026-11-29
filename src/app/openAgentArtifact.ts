@@ -13,7 +13,26 @@ import { sameAgentArtifactOwner } from "../domain/agentArtifact";
 import { agentDiffKey } from "../domain/agentDiffIdentity";
 import { useAgentChangesState } from "../workbench/agentChangesState";
 import { useSubagentPaneStore } from "./subagentPaneStore";
-import type { RepositoryRef } from "../domain/workbench";
+import type { RepositoryRef, ResourceRef } from "../domain/workbench";
+import { enterEditorModeFromChat } from "../workbench/workbenchWindowMode";
+
+export function openAgentFolderInEditor(
+  owner: AgentArtifactOwner,
+  resource: ResourceRef,
+) {
+  const state = useWorkbenchStore.getState();
+  if (state.projectTransitioning || state.project?.id !== owner.projectId) {
+    return false;
+  }
+  enterEditorModeFromChat(owner.projectId, owner.chatId);
+  useWorkbenchStore.setState({ sidebarOpen: true, sidebarView: "explorer" });
+  state.selectDirectory(resource);
+  void state.revealFile({
+    rootId: resource.rootId,
+    relativePath: resource.relativePath ? `${resource.relativePath}/_` : "_",
+  });
+  return true;
+}
 
 export function agentArtifactOwnerIsCurrent(
   owner: AgentArtifactOwner,
@@ -141,5 +160,6 @@ export async function openAgentArtifact(
       .getState()
       .pin(intent.owner, { kind: "tab", tabId: tab.id });
   }
+  enterEditorModeFromChat(intent.owner.projectId, intent.owner.chatId);
   return true;
 }

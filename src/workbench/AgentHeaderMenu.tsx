@@ -1,5 +1,4 @@
 import { useState, type ReactNode, type RefObject } from "react";
-import { FileDiff } from "../ui/leanIcons";
 import { MenuPopover } from "../ui/MenuPopover";
 import { AgentHeaderMenuContext } from "./AgentToolsProvider";
 
@@ -8,7 +7,6 @@ export function AgentHeaderMenu({
   close,
   focusMoved,
   menuId,
-  onChanges,
   open,
   openingFocus,
   projectName,
@@ -18,7 +16,6 @@ export function AgentHeaderMenu({
   close: () => void;
   focusMoved: () => boolean;
   menuId: string;
-  onChanges: () => void;
   open: boolean;
   openingFocus: "first" | "last";
   projectName: string;
@@ -47,19 +44,6 @@ export function AgentHeaderMenu({
           {children}
         </AgentHeaderMenuContext>
       </div>
-      <button
-        type="button"
-        className="menu-item"
-        role="menuitem"
-        onClick={() => {
-          close();
-          trigger.current?.focus();
-          onChanges();
-        }}
-      >
-        <FileDiff size={14} aria-hidden="true" />
-        <span>Changes</span>
-      </button>
     </MenuPopover>
   );
 }

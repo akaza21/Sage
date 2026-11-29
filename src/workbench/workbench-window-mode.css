@@ -404,24 +404,6 @@
   background: var(--color-surface-hover);
 }
 
-.agent-artifact-pane__count {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  display: grid;
-  min-width: 16px;
-  height: 16px;
-  place-items: center;
-  padding: 0 4px;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-pill);
-  color: var(--color-text-secondary);
-  background: var(--color-plane-raised);
-  font-size: var(--font-size-xs);
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-
 .agent-artifact-pane .tab__path {
   display: flex;
   min-width: 0;
@@ -581,13 +563,35 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.subagent-surface__model {
+.subagent-surface__model,
+.subagent-surface__status {
   color: var(--color-text-muted);
   font-size: var(--font-size-xs);
   white-space: nowrap;
 }
+.subagent-surface__status {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--color-fill-soft);
+}
+.subagent-surface__status[data-status="working"],
+.subagent-surface__status[data-status="starting"] {
+  color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+}
+.subagent-surface__transcript {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+.subagent-surface__note {
+  margin: 0;
+  padding: var(--space-2) var(--space-4) 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
 .subagent-surface__work {
-  margin: var(--space-2) 0 var(--space-3);
+  margin: var(--space-1) 0 var(--space-2);
 }
 .subagent-surface__duration {
   color: var(--color-text-muted);
@@ -598,21 +602,4 @@
   align-items: center;
   gap: var(--space-1);
   margin-bottom: var(--space-2);
-}
-.subagent-surface__activity-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: 24px;
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-xs);
-}
-.subagent-surface__activity-spinner {
-  animation: sage-spin var(--motion-duration-spin) linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .subagent-surface__activity-spinner {
-    animation: none;
-  }
 }

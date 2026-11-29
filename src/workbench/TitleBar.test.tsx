@@ -8,8 +8,20 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
 
 import { useWorkbenchStore } from "../app/store";
+import {
+  seedSnapshotOwner,
+  snapshotRef,
+  snapshotResource,
+} from "../app/agentDiff.fixture";
+import { clearAcpProjectionRegistry } from "../app/acpProjectionRegistry";
+import {
+  openAgentArtifact,
+  openAgentFolderInEditor,
+} from "../app/openAgentArtifact";
+import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { useQuickOpenStore } from "../features/quickOpen/quickOpenState";
 import { clearChatSearchFolderRequest } from "../features/chatSearch/chatSearchScope";
 import { LeftSidebar } from "./LeftSidebar";
@@ -36,6 +48,7 @@ afterEach(() => {
   cleanup();
   resetAgentChatHistory();
   clearChatSearchFolderRequest();
+  clearAcpProjectionRegistry();
   vi.restoreAllMocks();
   useWorkbenchStore.setState(initialState, true);
 });
@@ -328,5 +341,146 @@ describe("TitleBar center chrome", () => {
         dialog,
       ]);
     }
+  });
+});
+
+describe("TitleBar Editor mode routing and Agent return-to-chat", () => {
+  it("opens diff or folder in Editor mode and restores the originating chat tab and scroll position on Agent click", async () => {
+    seedSnapshotOwner();
+    const state = useWorkbenchStore.getState();
+    useWorkbenchStore.setState({
+      phase: "ready",
+      tabs: [
+        ...state.tabs,
+        {
+          id: snapshotRef.chatId,
+          kind: "chat",
+          title: "Origin Chat",
+          position: 0,
+          pinned: false,
+          dirty: false,
+        },
+        {
+          id: "chat:other",
+          kind: "chat",
+          title: "Other Chat",
+          position: 1,
+          pinned: false,
+          dirty: false,
+        },
+      ],
+      activeTabId: snapshotRef.chatId,
+    });
+    vi.spyOn(getWorkbenchPorts().chat, "activateChat").mockImplementation(
+      async (layout, epoch) => ({
+        committed: true,
+        transitionEpoch: epoch + 1,
+        snapshot: {
+          transitionEpoch: epoch + 1,
+          phase: "ready",
+          projects: [],
+          project: useWorkbenchStore.getState().project,
+          tabs: layout.tabs,
+          archivedChats: [],
+          activeTabId: layout.activeTabId,
+          selectedRootId: layout.selectedRootId,
+          selectedResource: layout.selectedResource,
+          harnesses: [],
+          sessionId: null,
+          selectedHarnessId: null,
+          selectedModelId: null,
+          messages: [],
+          repositories: { roots: [], truncated: false, elapsedMs: 0 },
+          turnChanges: [],
+          recoveredBuffers: [],
+          recoveryNotice: null,
+        } as never,
+        recoveryError: null,
+      }),
+    );
+    vi.spyOn(
+      getWorkbenchPorts().repository,
+      "resolveResourceRepository",
+    ).mockResolvedValue({
+      projectId: snapshotRef.projectId,
+      transitionEpoch: 1,
+      repository: { rootId: snapshotResource.rootId, relativePath: "" },
+    });
+    vi.spyOn(getWorkbenchPorts().repository, "getFileDiff").mockResolvedValue({
+      resource: snapshotResource,
+      binary: false,
+      truncated: false,
+      hunks: [],
+    });
+
+    const pane = document.createElement("div");
+    pane.className = "agent-chat-pane";
+    pane.dataset.chatId = snapshotRef.chatId;
+    const list = document.createElement("div");
+    list.className = "message-list";
+    Object.defineProperty(list, "scrollHeight", {
+      value: 1200,
+      configurable: true,
+    });
+    Object.defineProperty(list, "clientHeight", {
+      value: 400,
+      configurable: true,
+    });
+    list.scrollTop = 240;
+    const navEvents: string[] = [];
+    list.addEventListener("sage-chat-navigation", () =>
+      navEvents.push("paused"),
+    );
+    pane.append(list);
+    document.body.append(pane);
+
+    function Harness() {
+      const [mode, setMode] = useState<"agent" | "editor">("agent");
+      return (
+        <>
+          <TitleBar mode={mode} onModeChange={setMode} />
+          <span data-testid="mode">{mode}</span>
+        </>
+      );
+    }
+
+    render(<Harness />);
+    expect(screen.getByTestId("mode")).toHaveTextContent("agent");
+
+    await act(async () => {
+      await openAgentArtifact({
+        owner: snapshotRef,
+        target: "workingTreeDiff",
+        resource: snapshotResource,
+      });
+    });
+    expect(screen.getByTestId("mode")).toHaveTextContent("editor");
+
+    // Simulate Chromium resetting hidden scroller position while Agent Activity sleeps.
+    list.scrollTop = 0;
+
+    fireEvent.click(screen.getByRole("radio", { name: "Agent" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("mode")).toHaveTextContent("agent"),
+    );
+    await waitFor(() => {
+      expect(useWorkbenchStore.getState().activeTabId).toBe(snapshotRef.chatId);
+      expect(list.scrollTop).toBe(240);
+      expect(navEvents.length).toBeGreaterThanOrEqual(1);
+    });
+
+    // Folder click also enters Editor Explorer with folder selected and returns cleanly.
+    const folder = {
+      rootId: snapshotResource.rootId,
+      relativePath: "src/features",
+    };
+    act(() => {
+      openAgentFolderInEditor(snapshotRef, folder);
+    });
+    expect(screen.getByTestId("mode")).toHaveTextContent("editor");
+    expect(useWorkbenchStore.getState().sidebarOpen).toBe(true);
+    expect(useWorkbenchStore.getState().sidebarView).toBe("explorer");
+    expect(useWorkbenchStore.getState().selectedResource).toEqual(folder);
+    pane.remove();
   });
 });

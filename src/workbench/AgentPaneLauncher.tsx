@@ -13,14 +13,17 @@ import {
   ArrowUp,
   FileDiff,
   Globe2,
+  MessageSquare,
   Search,
   TerminalSquare,
 } from "../ui/leanIcons";
 import { Folders } from "../ui/leanIconNodesLazy";
+import type { AcpChatPage } from "../domain/acpProjection";
 import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
 import { validFocusedSubagentPage } from "../app/subagentPaneStore";
 import { useWorkbenchStore } from "../app/store";
 import { useTerminalDockStore } from "../app/terminalDockStore";
+import { chatDisplayTitle } from "../domain/chatTitle";
 import { NoticePart } from "../features/chat/lazyParts";
 import {
   countBackgroundActivities,
@@ -67,41 +70,89 @@ export function useOverviewPage(chatId: string) {
 
 const NO_SUGGESTIONS: never[] = [];
 
-const countBadge = (count: number) => (
+export const countBadge = (count: number) => (
   <span className="agent-overview__badge">{count}</span>
 );
 
+export function overviewRowButton(
+  label: string,
+  icon: ReactNode,
+  onClick: () => void,
+  opts?: {
+    key?: string;
+    ariaLabel?: string;
+    detail?: ReactNode;
+    disabled?: boolean;
+    title?: string;
+    cls?: string;
+  },
+) {
+  return (
+    <button
+      key={opts?.key ?? label}
+      className={`agent-overview__row${opts?.cls ? ` ${opts.cls}` : ""}`}
+      type="button"
+      aria-label={opts?.ariaLabel ?? label}
+      disabled={opts?.disabled}
+      title={opts?.title}
+      onClick={onClick}
+    >
+      {icon}
+      <span>{label}</span>
+      {opts?.detail}
+    </button>
+  );
+}
+
+export type OverviewRenderContext = {
+  page: AcpChatPage | null;
+  validPage: boolean;
+  projected: ReturnType<typeof projectTaskResources>;
+  finish: (run: () => void) => void;
+  launch: (tool: AgentTool | "sessionImport", chatId?: string) => void;
+};
+
 /**
  * The entries the Overview card and the pane's launcher share: this Chat's
- * Changes, Files, Browser and Terminal, then its subagents and background
- * tasks with counts. A tool the runtime cannot open is left out.
+ * Changes, Files, Browser and Terminal, then its subagents, background tasks,
+ * and active workspace chats.
  */
 export function AgentOverviewEntries({
   chatId,
   onDone,
   focusReturn,
-  children,
   openEntries = true,
+  renderBody,
+  renderFooter,
 }: {
   chatId: string;
   onDone: () => void;
   focusReturn?: RefObject<HTMLButtonElement | null>;
-  children?: ReactNode;
-  /** The launcher shows the Tools grid in place of these entries. */
   openEntries?: boolean;
+  renderBody?: (ctx: OverviewRenderContext) => ReactNode;
+  renderFooter?: (ctx: OverviewRenderContext) => ReactNode;
 }) {
   const { page, validPage } = useOverviewPage(chatId);
   const { launch, terminalAvailable } = useContext(AgentToolsContext);
-  const changesCount = useMemo(
-    () => projectTaskResources(validPage ? page : null, chatId).changesCount,
+  const tabs = useWorkbenchStore((state) => state.tabs);
+  const projected = useMemo(
+    () => projectTaskResources(validPage ? page : null, chatId),
     [page, chatId, validPage],
   );
   const recentAgents = useMemo(
     () => projectRecentAgents(validPage ? page : null, chatId),
     [page, chatId, validPage],
   );
-  // Counts what BackgroundProcesses lists (background tasks, plus running
-  // subagents that can still be stopped); that list decodes the surface.
+  const activeBgChats = tabs
+    .filter(
+      (t) =>
+        t.kind === "chat" &&
+        t.id !== chatId &&
+        (t.status === "working" ||
+          t.status === "recovering" ||
+          t.status === "waiting"),
+    )
+    .slice(0, 8);
   const taskCount = validPage ? countBackgroundActivities(page) : 0;
   const noSession = !validPage || !page?.currentSessionId;
   const browserDisabled = useBrowserPaneDisabled();
@@ -110,60 +161,51 @@ export function AgentOverviewEntries({
     run();
     onDone();
   };
-  const entry = (
-    label: string,
-    icon: ReactNode,
-    run: () => void,
-    detail?: ReactNode,
-    disabled = false,
-  ) => (
-    <button
-      className="agent-overview__row"
-      type="button"
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => finish(run)}
-    >
-      {icon}
-      <span>{label}</span>
-      {detail}
-    </button>
-  );
+  const ctx: OverviewRenderContext = {
+    page,
+    validPage,
+    projected,
+    finish,
+    launch,
+  };
   return (
     <>
       {openEntries ? (
         <section aria-label="Open" className="agent-overview__entries">
-          {entry(
+          {overviewRowButton(
             "Changes",
             <FileDiff size={16} aria-hidden="true" />,
-            () => launch("changes", chatId),
-            changesCount > 0 ? countBadge(changesCount) : null,
-            noSession,
+            () => finish(() => launch("changes", chatId)),
+            {
+              detail:
+                projected.changesCount > 0
+                  ? countBadge(projected.changesCount)
+                  : null,
+              disabled: noSession,
+            },
           )}
-          {entry(
+          {overviewRowButton(
             "Open file",
             <Folders size={16} aria-hidden="true" />,
-            () => launch("files", chatId),
-            null,
-            noSession,
+            () => finish(() => launch("files", chatId)),
+            { disabled: noSession },
           )}
-          {entry(
+          {overviewRowButton(
             "Browser",
             <Globe2 size={16} aria-hidden="true" />,
-            () => openPaneBrowser(),
-            null,
-            browserDisabled,
+            () => finish(() => openPaneBrowser()),
+            { disabled: browserDisabled },
           )}
           {terminalAvailable
-            ? entry(
+            ? overviewRowButton(
                 "Terminal",
                 <TerminalSquare size={16} aria-hidden="true" />,
-                () => launch("terminal", chatId),
+                () => finish(() => launch("terminal", chatId)),
               )
             : null}
         </section>
       ) : null}
-      {children}
+      {renderBody?.(ctx)}
       {recentAgents.length > 0 ? (
         <Suspense
           fallback={
@@ -174,6 +216,7 @@ export function AgentOverviewEntries({
         >
           <AgentTaskSubagentSummary
             recentAgents={recentAgents}
+            page={validPage ? page : null}
             onSelect={() => finish(() => focusReturn?.current?.focus())}
           />
         </Suspense>
@@ -183,7 +226,6 @@ export function AgentOverviewEntries({
           <strong className="agent-overview__heading">
             Background tasks{countBadge(taskCount)}
           </strong>
-          {/* Stop shares the transcript's session controls, loaded with them. */}
           <NoticePart
             part="ConversationView"
             view="BackgroundProcesses"
@@ -192,6 +234,33 @@ export function AgentOverviewEntries({
           />
         </section>
       ) : null}
+      {activeBgChats.length > 0 ? (
+        <section aria-label="Active background chats">
+          <strong className="agent-overview__heading">
+            Active background chats{countBadge(activeBgChats.length)}
+          </strong>
+          {activeBgChats.map((chat) =>
+            overviewRowButton(
+              chatDisplayTitle(chat.title),
+              <MessageSquare size={15} aria-hidden="true" />,
+              () =>
+                finish(
+                  () => void useWorkbenchStore.getState().activateTab(chat.id),
+                ),
+              {
+                key: chat.id,
+                ariaLabel: `Jump to ${chatDisplayTitle(chat.title)}`,
+                detail: (
+                  <span className="agent-overview__chat-status">
+                    {chat.status}
+                  </span>
+                ),
+              },
+            ),
+          )}
+        </section>
+      ) : null}
+      {renderFooter?.(ctx)}
     </>
   );
 }

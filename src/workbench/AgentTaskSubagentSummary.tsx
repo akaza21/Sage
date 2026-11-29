@@ -1,11 +1,14 @@
+import type { AcpChatPage } from "../domain/acpProjection";
 import { liveAgent, type RecentAgent } from "./agentArtifactTabPresentation";
 import { SubagentResourceRows } from "./SubagentResourceRows";
 
 export function AgentTaskSubagentSummary({
   recentAgents,
+  page,
   onSelect,
 }: {
   recentAgents: readonly RecentAgent[];
+  page?: AcpChatPage | null;
   onSelect: () => void;
 }) {
   const working = recentAgents.filter((agent) =>
@@ -37,7 +40,11 @@ export function AgentTaskSubagentSummary({
         </span>
         <span aria-label={`Recent subagents done: ${done}`}>{done} done</span>
       </span>
-      <SubagentResourceRows agents={recentAgents} onSelect={onSelect} />
+      <SubagentResourceRows
+        agents={recentAgents}
+        page={page}
+        onSelect={onSelect}
+      />
     </section>
   );
 }

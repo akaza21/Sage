@@ -113,7 +113,6 @@ export function AgentHeaderMore({
   title,
   projectName,
   disabled,
-  onChanges,
   onDismiss,
   children,
 }: {
@@ -121,7 +120,6 @@ export function AgentHeaderMore({
   title: string;
   projectName: string;
   disabled: boolean;
-  onChanges: () => void;
   onDismiss?: () => void;
   children: ReactNode;
 }) {
@@ -215,7 +213,6 @@ export function AgentHeaderMore({
           close={close}
           focusMoved={coldOpen.focusMoved}
           menuId={menuId}
-          onChanges={onChanges}
           open={open}
           openingFocus={openingFocus}
           projectName={projectName}
