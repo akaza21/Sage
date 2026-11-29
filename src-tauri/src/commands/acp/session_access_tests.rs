@@ -114,14 +114,23 @@ fn a_failed_select_stops_the_prompt() {
 
 #[test]
 fn a_mode_the_session_does_not_offer_is_refused() {
-    // Claude run as root advertises no bypass mode.
+    // A session advertising only default/acceptEdits/plan refuses auto and any
+    // unoffered native bypass mode.
     let session = Session::reporting("default", &["default", "acceptEdits", "plan"]);
-    for mode in [SessionAccessMode::FullAccess, SessionAccessMode::Auto] {
-        assert!(matches!(
-            select(&session, mode),
-            Err(AcpIpcError::InvalidRequest { .. })
-        ));
-    }
+    assert!(matches!(
+        select(&session, SessionAccessMode::Auto),
+        Err(AcpIpcError::InvalidRequest { .. })
+    ));
+    assert!(matches!(
+        apply_session_mode(
+            &session,
+            owner(),
+            "claude-code-sdk",
+            SessionAccessMode::FullAccess,
+            Some("bypassPermissions"),
+        ),
+        Err(AcpIpcError::InvalidRequest { .. })
+    ));
     assert!(session.applied().is_empty());
 }
 
