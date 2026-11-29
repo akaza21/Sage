@@ -44,17 +44,6 @@ pub(super) struct TurnIds<'a> {
 }
 
 impl TurnIds<'_> {
-    pub(super) fn session_id(&self) -> AdapterIdentity {
-        AdapterIdentity {
-            binding_digest: self.binding_digest,
-            runtime_epoch: self.runtime_epoch,
-            session_id: self.session_id.clone(),
-            external_id: self.external_session_id.clone(),
-            turn_id: None,
-            turn_client_message_id: None,
-        }
-    }
-
     pub(super) fn turn_id(&self) -> Result<AdapterIdentity, AdapterRuntimeError> {
         let (turn_id, client_message_id) = self.turn.ok_or(AdapterRuntimeError::Frame)?;
         Ok(AdapterIdentity {
@@ -103,8 +92,8 @@ pub(super) struct SdkTranslator {
     thought_block: usize,
     next_plan: u64,
     pub(super) context_window: Option<u64>,
-    pub(super) diffs: diffs::DiffStore,
-    pub(super) children: subagents::ChildTranslator,
+    diffs: diffs::DiffStore,
+    children: subagents::ChildTranslator,
 }
 
 impl SdkTranslator {

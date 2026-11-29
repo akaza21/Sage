@@ -137,7 +137,11 @@ impl SdkBridge {
         self.end_retry(inbound);
         self.end_children(inbound);
         self.context_size = context_window(&sdk).or(self.context_size);
-        if let Some(used) = self.context_tokens {
+        if let Some(used) = self
+            .context_tokens
+            .or_else(|| super::usage::result_tokens(&sdk["usage"]))
+            .filter(|used| *used > 0)
+        {
             self.report_context(used, inbound);
         }
         let outcome = turn_outcome(&sdk, self.interrupted, self.auth_error.take());
@@ -181,7 +185,7 @@ fn turn_outcome(
         _ => match stop_reason {
             Some("max_tokens") => TurnOutcome::MaxTokens {
                 detail: failure_text(sdk).unwrap_or_else(|| {
-                    "Claude hit the output token limit before finishing this response.".to_owned()
+                    "Claude hit its maximum output limit before finishing this response.".to_owned()
                 }),
             },
             Some("refusal") => TurnOutcome::Refusal {

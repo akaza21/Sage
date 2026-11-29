@@ -21,25 +21,30 @@ impl SdkBridge {
         sdk: &Value,
     ) -> Result<Inbound, BridgeError> {
         let mut inbound = Inbound::default();
-        let nested = !sdk["parent_tool_use_id"].is_null();
-        if nested {
-            if !self.declining {
-                self.nested(sdk, &mut inbound);
-            }
+        let nested = !sdk.get("parent_tool_use_id").is_none_or(Value::is_null);
+        let kind = sdk.get("type").and_then(Value::as_str);
+        if !nested && !self.observe_run(sdk, &mut inbound) {
             return Ok(inbound);
         }
-        if !self.observe_run(sdk, &mut inbound) {
+        if nested && self.declining {
             return Ok(inbound);
         }
-        match sdk.get("type").and_then(Value::as_str) {
+        match kind {
             Some("control_response") => self.control_response(&sdk["response"], &mut inbound)?,
             Some("control_request") => self.control_request(sdk, &mut inbound)?,
             Some("control_cancel_request") => self.withdraw(sdk, &mut inbound)?,
+            // Results still finish the rows a subagent's approvals opened.
+            Some("user") => {
+                self.tool_results(sdk, &mut inbound);
+                if nested {
+                    self.nested(sdk, &mut inbound);
+                }
+            }
+            Some(_) if nested => self.nested(sdk, &mut inbound),
             Some("auth_status") => self.auth_status(sdk, &mut inbound),
             Some("system") => self.system(sdk, &mut inbound),
             Some("stream_event") => self.stream_event(&sdk["event"], &mut inbound),
             Some("assistant") => self.assistant(sdk, &mut inbound),
-            Some("user") => self.tool_results(sdk, &mut inbound),
             Some("rate_limit_event") => Self::rate_limit(sdk, &mut inbound),
             Some("command_lifecycle") => self.lifecycle(sdk, &mut inbound),
             Some("active_goal") => self.active_goal(sdk),

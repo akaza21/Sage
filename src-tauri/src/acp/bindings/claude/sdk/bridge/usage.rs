@@ -70,6 +70,11 @@ fn with_reply(usage: &Value, prompt: u64) -> Option<u64> {
     prompt.checked_add(count(usage, "output_tokens"))
 }
 
+pub(super) fn result_tokens(usage: &Value) -> Option<u64> {
+    let prompt = prompt_tokens(usage)?;
+    with_reply(usage, prompt)
+}
+
 pub(super) fn context_window(sdk: &Value) -> Option<u64> {
     sdk.get("modelUsage")?
         .as_object()?

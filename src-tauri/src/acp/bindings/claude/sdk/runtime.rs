@@ -165,15 +165,6 @@ impl ClaudeSdkRuntime {
             turn_client_message_id: None,
         }
     }
-
-    pub(super) fn turn_ids(&self) -> Result<TurnIds<'_>, AdapterRuntimeError> {
-        turn_ids_of(
-            &self.binding,
-            self.epoch,
-            &self.session_id,
-            self.active.as_ref(),
-        )
-    }
 }
 
 pub(super) fn turn_ids_of<'a>(

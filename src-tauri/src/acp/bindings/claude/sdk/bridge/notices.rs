@@ -216,6 +216,7 @@ impl SdkBridge {
             }
             let name = plugin
                 .get("plugin")
+                .or_else(|| plugin.get("name"))
                 .and_then(Value::as_str)
                 .or_else(|| plugin.pointer("/managed_lock/name").and_then(Value::as_str))
                 .map(str::trim)
@@ -225,6 +226,7 @@ impl SdkBridge {
                 .get("message")
                 .and_then(Value::as_str)
                 .or_else(|| plugin.get("error").and_then(Value::as_str))
+                .or_else(|| plugin.get("reason").and_then(Value::as_str))
                 .or_else(|| plugin.get("type").and_then(Value::as_str))
                 .map(str::trim)
                 .filter(|detail| !detail.is_empty());

@@ -250,17 +250,8 @@ pub(super) fn file_action_label(
 ) -> String {
     let target = match resource {
         SafeResourceLocation::Resource { resource } => {
-            let file_name = resource
-                .relative_path
-                .as_str()
-                .rsplit('/')
-                .next()
-                .unwrap_or(resource.relative_path.as_str());
-            if file_name.is_empty() {
-                "file"
-            } else {
-                file_name
-            }
+            let rel = resource.relative_path.as_str();
+            if rel.is_empty() { "file" } else { rel }
         }
         SafeResourceLocation::Unavailable { .. } => "file",
     };

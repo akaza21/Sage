@@ -59,7 +59,7 @@ fn max_turns_and_max_tokens_and_refusal_end_with_explicit_terminal_reasons() {
         ),
         (
             json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"max_tokens","usage":{}}),
-            "output token limit",
+            "maximum output limit",
         ),
         (
             json!({"type":"result","subtype":"success","is_error":false,"stop_reason":"refusal","usage":{}}),
@@ -182,7 +182,9 @@ fn auth_failures_and_auth_status_map_to_sign_in_required_and_idle_warning() {
     // Active-turn `auth_status` error immediately triggers `SignInRequired`.
     let mut runtime = prompted();
     let err = runtime.ingest(
-        &frame(json!({"type":"auth_status","isAuthenticating":false,"error":"SSO token expired"})),
+        &frame(
+            json!({"type":"auth_status","isAuthenticating":false,"error":"OAuth session expired"}),
+        ),
         &Mapper,
     );
     assert!(matches!(err, Err(AdapterRuntimeError::SignInRequired)));
@@ -192,7 +194,7 @@ fn auth_failures_and_auth_status_map_to_sign_in_required_and_idle_warning() {
             .expect("detail")
             .message()
             .expect("detail message")
-            .contains("SSO token expired")
+            .contains("OAuth session expired")
     );
 
     // Authenticating heartbeat is ignored even with leftover text.
@@ -269,12 +271,12 @@ fn newer_claude_tools_project_structured_categories_and_titles() {
     assert_eq!(
         items,
         [
-            (ToolCategory::Execute, "Stop background task bg-42".into()),
+            (ToolCategory::Execute, "Stop task bg-42".into()),
             (ToolCategory::Execute, "Monitor dev server logs".into()),
             (ToolCategory::SwitchMode, "Enter plan mode".into()),
-            (ToolCategory::Edit, "Enter worktree feat-auth".into()),
-            (ToolCategory::Edit, "Exit worktree (keep)".into()),
-            (ToolCategory::Execute, "Skill /review".into()),
+            (ToolCategory::SwitchMode, "Enter worktree feat-auth".into()),
+            (ToolCategory::SwitchMode, "Exit worktree (keep)".into()),
+            (ToolCategory::Extension, "Run skill review".into()),
             (
                 ToolCategory::Search,
                 "Tool search select:ExitPlanMode".into()

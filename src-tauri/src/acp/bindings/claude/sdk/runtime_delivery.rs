@@ -136,8 +136,8 @@ impl ClaudeSdkRuntime {
                 .translator
                 .settle_tool_permission(
                     &tool_id,
-                    ToolState::Failed,
-                    "Permission denied",
+                    ToolState::Declined,
+                    "Permission declined",
                     &identity,
                     &NoResources,
                 )

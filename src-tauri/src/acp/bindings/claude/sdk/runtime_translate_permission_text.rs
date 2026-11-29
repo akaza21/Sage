@@ -187,7 +187,6 @@ pub(in crate::acp::bindings::claude::sdk) enum PermissionReply {
 
 #[derive(Debug, Clone)]
 pub(in crate::acp::bindings::claude::sdk) struct DenialRecord {
-    pub(in crate::acp::bindings::claude::sdk) wire_id: String,
     pub(in crate::acp::bindings::claude::sdk) tool_id: String,
     pub(in crate::acp::bindings::claude::sdk) reply: PermissionReply,
     pub(in crate::acp::bindings::claude::sdk) state: DenialState,
@@ -219,7 +218,6 @@ pub(super) fn reserve_denial(
     denials.insert(
         wire_id.to_owned(),
         DenialRecord {
-            wire_id: wire_id.to_owned(),
             tool_id,
             reply: PermissionReply::Deny,
             state: DenialState::Pending,
