@@ -1,15 +1,22 @@
-import { useMemo, useRef, useLayoutEffect, type RefObject } from "react";
-import { FileText, Globe2 } from "../ui/leanIcons";
-import { useSubagentPaneStore } from "../app/subagentPaneStore";
+import type { RefObject } from "react";
+import { FileDiff, FileText, GitBranch, Globe2 } from "../ui/leanIcons";
 import { openAgentArtifact } from "../app/openAgentArtifact";
+import { useSubagentPaneStore } from "../app/subagentPaneStore";
 import { MenuPopover } from "../ui/MenuPopover";
-import { projectTaskResources } from "./taskResourceProjection";
-import { useAgentChangesState } from "./agentChangesState";
-import { AgentOverviewEntries, useOverviewPage } from "./AgentPaneLauncher";
+import { openPaneBrowser } from "./AgentArtifactPaneControls";
+import {
+  AgentOverviewEntries,
+  countBadge,
+  overviewRowButton,
+  type OverviewRenderContext,
+} from "./AgentPaneLauncher";
+import type { TaskChange } from "./taskResourceProjection";
 import "./agent-resources.css";
 
 export { AgentPaneLauncher, AgentPaneAskPill } from "./AgentPaneLauncher";
 export { AgentPaneViewCanvas } from "./AgentPaneViewCanvas";
+
+const MAX_INLINE_CHANGES = 8;
 
 export function AgentResourcesPopover({
   chatId,
@@ -26,95 +33,128 @@ export function AgentResourcesPopover({
   onToggleSources: () => void;
   onDismiss: () => void;
 }) {
-  const { page, validPage } = useOverviewPage(chatId);
-  const sessionKey = `${page?.currentSessionId}:${page?.sessions.find((session) => session.id === page.currentSessionId)?.runtimeEpoch}`;
-  const previousSession = useRef(sessionKey);
-  const focusWithin = useRef(false);
-  useLayoutEffect(() => {
-    const trackFocus = () => {
-      focusWithin.current = !!document
-        .getElementById(resourcesId)
-        ?.contains(document.activeElement);
-    };
-    trackFocus();
-    document.addEventListener("focusin", trackFocus);
-    return () => document.removeEventListener("focusin", trackFocus);
-  }, [resourcesId]);
-  useLayoutEffect(() => {
-    if (previousSession.current === sessionKey) return;
-    previousSession.current = sessionKey;
-    if (focusWithin.current) resourcesTriggerRef.current?.focus();
-    if (showAllSources) onToggleSources();
-    onDismiss();
-  }, [
-    sessionKey,
-    resourcesId,
-    resourcesTriggerRef,
-    showAllSources,
-    onToggleSources,
-    onDismiss,
-  ]);
-  const { outputs, sources } = useMemo(
-    () => projectTaskResources(validPage ? page : null, chatId),
-    [page, chatId, validPage],
-  );
+  const openItem = (
+    item: TaskChange,
+    target: "file" | "diff" | "workingTreeDiff",
+    finish: (run: () => void) => void,
+  ) =>
+    void openAgentArtifact({
+      owner: item.owner,
+      target,
+      resource: item.resource,
+      ...(item.diffRef ? { diffRef: item.diffRef } : {}),
+    }).then((opened) => {
+      if (opened) {
+        useSubagentPaneStore.getState().select(false);
+        finish(() => {});
+      }
+    });
 
-  return (
-    <MenuPopover
-      id={resourcesId}
-      className="agent-task-header__resource-panel agent-overview"
-      role="dialog"
-      ariaLabel="Overview"
-      open
-      triggerRef={resourcesTriggerRef}
-      onDismiss={onDismiss}
-    >
-      <strong className="agent-overview__heading">Overview</strong>
-      <AgentOverviewEntries
-        chatId={chatId}
-        onDone={onDismiss}
-        focusReturn={resourcesTriggerRef}
-      >
+  const renderBody = ({
+    page,
+    validPage,
+    projected: { changes, outputs },
+    finish,
+    launch,
+  }: OverviewRenderContext) => {
+    const visibleChanges = changes.slice(0, MAX_INLINE_CHANGES);
+    return (
+      <>
+        {visibleChanges.length > 0 ? (
+          <section aria-label="Changed files">
+            <strong className="agent-overview__heading">
+              Changed files{countBadge(changes.length)}
+            </strong>
+            {visibleChanges.map((change) =>
+              overviewRowButton(
+                change.label,
+                <FileDiff size={15} aria-hidden="true" />,
+                () =>
+                  openItem(
+                    change,
+                    change.diffRef ? "diff" : "workingTreeDiff",
+                    finish,
+                  ),
+                {
+                  key: `${change.resource.rootId}:${change.label}`,
+                  cls: "agent-overview__change",
+                  ariaLabel: `Diff ${change.label}`,
+                  disabled:
+                    !validPage ||
+                    change.owner.sessionId !== page?.currentSessionId,
+                  title: change.label,
+                  detail:
+                    change.additions !== null || change.deletions !== null ? (
+                      <span className="agent-overview__diff-stats">
+                        {change.additions !== null
+                          ? `+${change.additions}`
+                          : ""}
+                        {change.additions !== null && change.deletions !== null
+                          ? " "
+                          : ""}
+                        {change.deletions !== null
+                          ? `-${change.deletions}`
+                          : ""}
+                      </span>
+                    ) : null,
+                },
+              ),
+            )}
+            {changes.length > MAX_INLINE_CHANGES ? (
+              <button
+                className="agent-task-header__view-all"
+                type="button"
+                onClick={() => finish(() => launch("changes", chatId))}
+              >
+                {`View all ${changes.length} changes`}
+              </button>
+            ) : null}
+          </section>
+        ) : null}
         {outputs.length > 0 ? (
           <section aria-label="Outputs">
             <strong className="agent-overview__heading">Outputs</strong>
-            {outputs.map((output) => (
-              <button
-                key={`${output.resource.rootId}:${output.label}`}
-                className="agent-overview__row"
-                type="button"
-                aria-label={`Open output ${output.label}`}
-                disabled={
-                  !validPage ||
-                  output.owner.sessionId !== page?.currentSessionId
-                }
-                title={
-                  output.owner.sessionId !== page?.currentSessionId
+            {outputs.map((output) => {
+              const stale =
+                !validPage || output.owner.sessionId !== page?.currentSessionId;
+              return overviewRowButton(
+                output.label,
+                <FileText size={16} aria-hidden="true" />,
+                () => openItem(output, output.target, finish),
+                {
+                  key: `${output.resource.rootId}:${output.label}`,
+                  ariaLabel: `Open output ${output.label}`,
+                  disabled: stale,
+                  title: stale
                     ? "This output belongs to an earlier session and cannot be opened here."
-                    : output.label
-                }
-                onClick={() => {
-                  void openAgentArtifact({
-                    owner: output.owner,
-                    target: output.target,
-                    resource: output.resource,
-                    ...(output.diffRef ? { diffRef: output.diffRef } : {}),
-                  }).then((opened) => {
-                    if (opened) {
-                      useAgentChangesState.getState().select(false);
-                      useSubagentPaneStore.getState().select(false);
-                      onDismiss();
-                    }
-                  });
-                }}
-              >
-                <FileText size={16} aria-hidden="true" />
-                <span>{output.label}</span>
-              </button>
-            ))}
+                    : output.label,
+                },
+              );
+            })}
           </section>
         ) : null}
-      </AgentOverviewEntries>
+      </>
+    );
+  };
+
+  const renderFooter = ({
+    projected: { prs, sources },
+    finish,
+  }: OverviewRenderContext) => (
+    <>
+      {prs.length > 0 ? (
+        <section aria-label="Pull requests">
+          <strong className="agent-overview__heading">Pull requests</strong>
+          {prs.map((pr) =>
+            overviewRowButton(
+              pr.label,
+              <GitBranch size={15} aria-hidden="true" />,
+              () => finish(() => openPaneBrowser(pr.url)),
+              { key: pr.url, ariaLabel: `Open PR ${pr.label}`, title: pr.url },
+            ),
+          )}
+        </section>
+      ) : null}
       {sources.length > 0 ? (
         <section aria-label="Sources">
           <strong className="agent-overview__heading">Sources</strong>
@@ -143,6 +183,27 @@ export function AgentResourcesPopover({
           ) : null}
         </section>
       ) : null}
+    </>
+  );
+
+  return (
+    <MenuPopover
+      id={resourcesId}
+      className="agent-task-header__resource-panel agent-overview"
+      role="dialog"
+      ariaLabel="Overview"
+      open
+      triggerRef={resourcesTriggerRef}
+      onDismiss={onDismiss}
+    >
+      <strong className="agent-overview__heading">Overview</strong>
+      <AgentOverviewEntries
+        chatId={chatId}
+        onDone={onDismiss}
+        focusReturn={resourcesTriggerRef}
+        renderBody={renderBody}
+        renderFooter={renderFooter}
+      />
     </MenuPopover>
   );
 }

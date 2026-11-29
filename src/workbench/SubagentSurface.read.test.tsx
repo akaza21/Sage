@@ -405,7 +405,7 @@ it("refreshes an open live child on each invalidation epoch without losing or du
     />,
   );
   expect(await screen.findByText("Step A")).toBeVisible();
-  expect(screen.queryByText("Count the README lines")).toBeNull();
+  expect(screen.getByText("Count the README lines")).toBeVisible();
   view.rerender(
     <SubagentSurface
       page={spawnPage("running", "8")}
@@ -680,7 +680,7 @@ it.each([
         agentKey="child"
       />,
     );
-    expect(await screen.findByText("Done")).toBeVisible();
+    expect(await screen.findByText("Done", { selector: "p" })).toBeVisible();
     expect(
       screen.getByRole("heading", { level: 1, name: "Count readme" }),
     ).toBeVisible();
@@ -882,4 +882,52 @@ it("collapses intermediate tool steps behind Worked for Ns toggle above the fina
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByText("Check files")).toBeVisible();
+});
+
+it("keeps initial user prompt bubble above collapsible work and answer actions below", async () => {
+  readChild.mockResolvedValueOnce(
+    childRead([
+      {
+        status: "completed",
+        items: [
+          text("prompt", "Inspect title bar layout", "user"),
+          {
+            id: "tool-1",
+            lifecycle: "completed",
+            tool_state: "completed",
+            payload: {
+              kind: "toolCall",
+              payload: {
+                category: "read",
+                label: "Read TitleBar.tsx",
+                inputSummary: "TitleBar.tsx",
+                outputSummary: null,
+                locations: [],
+                execution: null,
+              },
+            },
+          },
+          text("final-answer", "The toggle is aligned on the right."),
+        ],
+      },
+    ]),
+  );
+  const { container } = render(
+    <SubagentSurface
+      page={spawnFromEndedTurn("7", "completed", "completed", false)}
+      projectGeneration="3"
+      itemId="spawn"
+      agentKey="child"
+    />,
+  );
+  expect(
+    await screen.findByText("The toggle is aligned on the right."),
+  ).toBeVisible();
+  const promptEl = screen.getByText("Inspect title bar layout");
+  expect(promptEl.closest(".acp-message--user")).not.toBeNull();
+  const workEl = container.querySelector(".chat-transcript-work")!;
+  expect(
+    promptEl.compareDocumentPosition(workEl) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Copy" })).toBeVisible();
 });

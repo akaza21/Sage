@@ -101,3 +101,54 @@ export function isCompactDrawerOpen(
 ): boolean {
   return compact && sidebarOpen && mode === "editor";
 }
+
+export interface AgentChatReturnAnchor {
+  projectId: string;
+  chatId: string;
+  scrollTop: number;
+  pauseFollow: boolean;
+}
+
+let modeSetter: ((mode: WorkbenchWindowMode) => void) | null = null;
+let returnAnchor: AgentChatReturnAnchor | null = null;
+
+export function agentChatMessageList(chatId: string): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  for (const pane of document.querySelectorAll<HTMLElement>(
+    ".agent-chat-pane",
+  )) {
+    if (pane.dataset.chatId === chatId) {
+      return pane.querySelector<HTMLElement>(".message-list");
+    }
+  }
+  return null;
+}
+
+export function registerWorkbenchModeSetter(
+  setter: ((mode: WorkbenchWindowMode) => void) | null,
+) {
+  modeSetter = setter;
+  return () => {
+    if (modeSetter === setter) modeSetter = null;
+  };
+}
+
+export function enterEditorModeFromChat(projectId: string, chatId: string) {
+  const list = agentChatMessageList(chatId);
+  const scrollTop = list?.scrollTop ?? 0;
+  returnAnchor = {
+    projectId,
+    chatId,
+    scrollTop,
+    pauseFollow: Boolean(
+      list && list.scrollHeight - scrollTop - list.clientHeight > 64,
+    ),
+  };
+  modeSetter?.("editor");
+}
+
+export function takeAgentChatReturnAnchor(projectId: string | null) {
+  const anchor = returnAnchor;
+  returnAnchor = null;
+  return anchor && anchor.projectId === projectId ? anchor : null;
+}

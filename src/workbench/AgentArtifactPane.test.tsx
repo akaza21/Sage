@@ -1212,11 +1212,12 @@ describe("Agent artifact file chips", () => {
       />,
     );
 
-    expect(
-      screen.getByRole("button", {
-        name: "Show files and preview · Ready · 1 resource",
-      }),
-    ).toHaveTextContent("1");
+    const toggle = screen.getByRole("button", {
+      name: "Show files and preview · Ready · 1 resource",
+    });
+    expect(toggle.querySelector(".agent-artifact-pane__count")).toBeNull();
+    expect(toggle.querySelector(".agent-artifact-pane__edge-dot")).toBeNull();
+    expect(toggle).toHaveTextContent("");
   });
 
   it("keeps a standalone manual browser quiet when native Preview is unavailable", async () => {
@@ -2575,7 +2576,7 @@ describe("Agent artifact file chips", () => {
     expect(pane.contains(document.activeElement)).toBe(true);
   });
 
-  it("names the collapsed toggle with a truthful resource count badge", () => {
+  it("renders a clean split-panel collapsed toggle with accessible resource status", () => {
     const onExpandedChange = vi.fn();
     render(
       <AgentArtifactPane
@@ -2589,7 +2590,9 @@ describe("Agent artifact file chips", () => {
       name: "Show files and preview · Ready · 1 resource",
     });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(within(toggle).getByText("1")).toBeInTheDocument();
+    expect(toggle.querySelector(".agent-artifact-pane__count")).toBeNull();
+    expect(toggle.querySelector(".agent-artifact-pane__edge-dot")).toBeNull();
+    expect(toggle).toHaveTextContent("");
   });
 
   it("keeps the collapsed pane compact while announcing its ready state", () => {
@@ -2601,8 +2604,10 @@ describe("Agent artifact file chips", () => {
     });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle.querySelector(".agent-artifact-pane__edge-copy")).toBeNull();
+    expect(toggle.querySelector(".agent-artifact-pane__count")).toBeNull();
+    expect(toggle.querySelector(".agent-artifact-pane__edge-dot")).toBeNull();
     expect(toggle).not.toHaveTextContent("Ready");
-    expect(within(toggle).getByText("1")).toBeInTheDocument();
+    expect(toggle).toHaveTextContent("");
   });
 
   it("shows Preview for a browse session and removes it when the browser closes", async () => {

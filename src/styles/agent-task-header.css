@@ -49,6 +49,30 @@
   content: "";
 }
 
+.agent-task-header__resources
+  > button.agent-task-header__overview-trigger--badged {
+  display: inline-flex;
+  width: auto;
+  min-width: 28px;
+  padding: 0 var(--space-1);
+  gap: var(--space-1);
+}
+
+.agent-task-header__overview-badge {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--color-fill-soft);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.agent-task-header__overview-badge[data-active="true"] {
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  color: var(--color-accent);
+}
+
 .agent-header-more > button:focus-visible,
 .agent-header-more > button[aria-expanded="true"] {
   outline: var(--focus-ring);

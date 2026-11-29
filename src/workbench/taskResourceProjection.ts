@@ -21,7 +21,18 @@ export type TaskOutput = {
   diffRef?: AgentDiffRef;
 };
 
+export type TaskChange = TaskOutput & {
+  operation: "created" | "updated" | "deleted" | "renamed" | "unknown";
+  additions: number | null;
+  deletions: number | null;
+};
+
+export type TaskPullRequest = { label: string; url: string };
+
 export type TaskSource = { label: string; tabId: string | null };
+
+const MAX_PR_LINKS = 16;
+const GITHUB_PR_RE = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g;
 
 function httpHost(value: string): string | null {
   if (value.length > 2048) return null;
@@ -35,16 +46,30 @@ function httpHost(value: string): string | null {
   }
 }
 
-/** The chat's recent changes, created outputs and sources, for its resources panel. */
+function collectPullRequests(
+  text: string | null | undefined,
+  prs: Map<string, TaskPullRequest>,
+) {
+  if (!text || prs.size >= MAX_PR_LINKS) return;
+  for (const match of text.matchAll(GITHUB_PR_RE)) {
+    const url = `https://github.com/${match[1]}/pull/${match[2]}`;
+    if (!prs.has(url)) {
+      prs.set(url, { label: `${match[1]}#${match[2]}`, url });
+      if (prs.size >= MAX_PR_LINKS) break;
+    }
+  }
+}
+
+/** The chat's recent changes, created outputs, sources and PR links, for Overview. */
 export function projectTaskResources(
   page: AcpChatPage | null,
   chatId: string | null,
 ) {
-  const outputs = new Map<string, TaskOutput>();
+  const changes = new Map<string, TaskChange | null>();
   const sources = new Map<string, TaskSource>();
-  const changes = new Set<string>();
+  const prs = new Map<string, TaskPullRequest>();
   if (!page || page.chatId !== chatId)
-    return { outputs: [], sources: [], changesCount: 0 };
+    return { changes: [], outputs: [], sources: [], prs: [], changesCount: 0 };
   for (const turn of recentResourceTurns(page)) {
     const owner = {
       projectId: page.projectId,
@@ -52,22 +77,25 @@ export function projectTaskResources(
       sessionId: turn.sessionId,
     };
     for (const change of projectAgentEditSummary(page, turn).changes) {
-      const changedResource = projectChangeResource(change);
-      // Counts what the chat's changed-file card shows: every session's project changes.
-      if (changedResource && changes.size < MAX_RESOURCE_ENTRIES)
-        changes.add(resourceKey(changedResource));
-      if (change.operation !== "created" || change.resource.kind !== "resource")
-        continue;
-      const resource = change.resource.resource;
+      const resource = projectChangeResource(change);
+      if (!resource) continue;
       const key = resourceKey(resource);
-      if (outputs.size >= MAX_RESOURCE_ENTRIES && !outputs.has(key)) continue;
-      outputs.set(key, {
-        label: resource.relativePath,
-        owner,
-        resource,
-        target: change.diffRef ? "diff" : "file",
-        diffRef: change.diffRef,
-      });
+      if (changes.size >= MAX_RESOURCE_ENTRIES && !changes.has(key)) continue;
+      changes.set(
+        key,
+        change.resource.kind === "resource"
+          ? {
+              label: change.resource.resource.relativePath,
+              owner,
+              resource: change.resource.resource,
+              target: change.diffRef ? "diff" : "file",
+              diffRef: change.diffRef,
+              operation: change.operation,
+              additions: change.additions,
+              deletions: change.deletions,
+            }
+          : null,
+      );
     }
     for (const operation of (turn.browserOperations ?? []).slice(
       -MAX_RECENT_RESOURCE_ITEMS,
@@ -86,8 +114,17 @@ export function projectTaskResources(
       sources.set(operation.tabId, { label, tabId: operation.tabId });
     }
     for (const item of turn.items) {
+      if (item.kind === "text") {
+        collectPullRequests(item.payload.text, prs);
+        continue;
+      }
       if (item.kind !== "toolCall") continue;
       const source = item.payload.presentation;
+      collectPullRequests(
+        ("summary" in source ? source.summary : null) ??
+          item.payload.outputSummary,
+        prs,
+      );
       const label =
         source.kind === "fetch"
           ? source.url && httpHost(source.url)
@@ -100,9 +137,14 @@ export function projectTaskResources(
         sources.set(label, { label, tabId: null });
     }
   }
+  const allChanges = [...changes.values()].filter(
+    (c): c is TaskChange => c !== null,
+  );
   return {
-    outputs: [...outputs.values()],
+    changes: allChanges,
+    outputs: allChanges.filter((c) => c.operation === "created"),
     sources: [...sources.values()],
+    prs: [...prs.values()],
     changesCount: changes.size,
   };
 }

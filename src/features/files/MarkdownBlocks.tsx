@@ -10,6 +10,7 @@ export function MarkdownBlocks({
   document,
   renderLink = (index) => document.fileLinks[index].label,
   renderCode,
+  renderInlineCode,
   streamRuns,
 }: {
   document: MarkdownPreviewDocument;
@@ -17,6 +18,7 @@ export function MarkdownBlocks({
   renderCode?: (
     block: Extract<MarkdownPreviewBlock, { kind: "code" }>,
   ) => ReactNode;
+  renderInlineCode?: (text: string) => ReactNode;
   /**
    * Lengths of a contiguous suffix of one block, item or cell, oldest first.
    * Key runs by their start offset so existing fades survive newly streamed runs.
@@ -86,11 +88,21 @@ export function MarkdownBlocks({
                   },
                   render(format.children),
                 )
-              : createElement(
-                  format.tag,
-                  { key: index },
-                  render(format.children),
-                ),
+              : format.tag === "code" &&
+                  renderInlineCode &&
+                  format.children.length === 1 &&
+                  typeof format.children[0] === "string"
+                ? createElement(
+                    Fragment,
+                    { key: index },
+                    renderInlineCode(format.children[0]) ??
+                      createElement("code", null, format.children[0]),
+                  )
+                : createElement(
+                    format.tag,
+                    { key: index },
+                    render(format.children),
+                  ),
       );
     return spans.length ? render(spans) : text;
   };

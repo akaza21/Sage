@@ -165,17 +165,6 @@
   line-height: 1.2;
 }
 
-.agent-artifact-pane__edge-dot {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 8px;
-  height: 8px;
-  border: 1px solid var(--color-panel);
-  border-radius: var(--radius-circle);
-  background: var(--color-text-muted);
-}
-
 .agent-artifact-pane .tab[data-resource-kind="subagent"] .tab__activate {
   text-align: left;
 }
@@ -468,6 +457,14 @@ button.agent-overview__row:disabled {
   font-size: var(--font-size-2xs);
   line-height: 16px;
   text-align: center;
+}
+
+.agent-overview__diff-stats,
+.agent-overview__chat-status {
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .agent-pane-launcher section[aria-label="Subagents"],

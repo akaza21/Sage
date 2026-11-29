@@ -1,8 +1,36 @@
-import { PanelRightClose, PanelRightOpen } from "../ui/leanIcons";
 import { useMemo, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { AcpChatPage } from "../domain/acp";
 import { projectRecentAgents } from "./agentArtifactTabPresentation";
+
+function RightPaneToggleIcon({ expanded }: { expanded: boolean }) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      aria-hidden="true"
+    >
+      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
+      {expanded ? (
+        <rect
+          x="10.25"
+          y="2.75"
+          width="4"
+          height="10.5"
+          rx="1"
+          fill="currentColor"
+          fillOpacity="0.26"
+          stroke="none"
+        />
+      ) : null}
+      <line x1="10.25" y1="2.75" x2="10.25" y2="13.25" />
+    </svg>
+  );
+}
 
 /**
  * The toolbar's right-pane toggle. Agent mode always shows it, for drafts
@@ -50,7 +78,6 @@ export function AgentArtifactCollapsedPane({
     : count > 0
       ? `Show files and preview · Ready · ${count} ${count === 1 ? "resource" : "resources"}`
       : "Show files and preview · Waiting";
-  const Icon = expanded ? PanelRightClose : PanelRightOpen;
   const button = (
     <button
       ref={edgeTriggerRef}
@@ -63,14 +90,7 @@ export function AgentArtifactCollapsedPane({
       data-tooltip=""
       onClick={expanded ? onCollapse : onExpand}
     >
-      <Icon size={16} aria-hidden="true" />
-      {expanded ? null : count > 0 ? (
-        <span className="agent-artifact-pane__count" aria-hidden="true">
-          {count}
-        </span>
-      ) : (
-        <span className="agent-artifact-pane__edge-dot" aria-hidden="true" />
-      )}
+      <RightPaneToggleIcon expanded={expanded} />
     </button>
   );
   return headerNode ? createPortal(button, headerNode) : null;

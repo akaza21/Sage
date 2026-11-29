@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it } from "vitest";
 import { AgentHeaderMore } from "./ProjectChatActionMenu";
 import { preloadAgentHeaderMenu } from "./agentTaskHeaderLazy";
 import { MenuPopover } from "../ui/MenuPopover";
@@ -43,9 +43,11 @@ it("skips retained nested-menu items while navigating the outer menu", () => {
       title="Task"
       projectName="Sage"
       disabled={false}
-      onChanges={vi.fn()}
     >
       <NestedActions />
+      <button type="button" role="menuitem">
+        Second action
+      </button>
     </AgentHeaderMore>,
   );
   fireEvent.click(
@@ -57,7 +59,7 @@ it("skips retained nested-menu items while navigating the outer menu", () => {
     key: "Escape",
   });
   fireEvent.keyDown(project, { key: "ArrowDown" });
-  expect(screen.getByRole("menuitem", { name: "Changes" })).toHaveFocus();
+  expect(screen.getByRole("menuitem", { name: "Second action" })).toHaveFocus();
 });
 it("opens the last item with ArrowUp", () => {
   render(
@@ -66,10 +68,12 @@ it("opens the last item with ArrowUp", () => {
       title="Task"
       projectName="Sage"
       disabled={false}
-      onChanges={vi.fn()}
     >
       <button type="button" role="menuitem">
         Project actions
+      </button>
+      <button type="button" role="menuitem">
+        Last action
       </button>
     </AgentHeaderMore>,
   );
@@ -77,19 +81,19 @@ it("opens the last item with ArrowUp", () => {
     screen.getByRole("button", { name: "Chat actions for Task task" }),
     { key: "ArrowUp" },
   );
-  expect(screen.getByRole("menuitem", { name: "Changes" })).toHaveFocus();
+  expect(screen.getByRole("menuitem", { name: "Last action" })).toHaveFocus();
 });
-it("shows the real project and Changes, and restores Escape focus", () => {
-  const onChanges = vi.fn();
+it("shows the real project without duplicate Changes, and restores Escape focus", () => {
   render(
     <AgentHeaderMore
       scope="chat-a"
       title="Task"
       projectName="Sage"
       disabled={false}
-      onChanges={onChanges}
     >
-      <button type="button">Project actions</button>
+      <button type="button" role="menuitem">
+        Project actions
+      </button>
     </AgentHeaderMore>,
   );
   const trigger = screen.getByRole("button", {
@@ -97,11 +101,10 @@ it("shows the real project and Changes, and restores Escape focus", () => {
   });
   fireEvent.click(trigger);
   expect(screen.getByText("Sage")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Project actions" })).toBeVisible();
-  fireEvent.click(screen.getByRole("menuitem", { name: "Changes" }));
-  expect(onChanges).toHaveBeenCalledOnce();
-  expect(trigger).toHaveFocus();
-  fireEvent.click(trigger);
+  expect(
+    screen.getByRole("menuitem", { name: "Project actions" }),
+  ).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: "Changes" })).toBeNull();
   fireEvent.keyDown(screen.getByRole("menu", { name: "Chat tools" }), {
     key: "Escape",
   });

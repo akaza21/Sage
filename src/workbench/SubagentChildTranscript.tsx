@@ -1,16 +1,8 @@
-import type { AcpItem } from "../domain/acp";
+import type { AcpItem, ToolPresentation } from "../domain/acp";
 import { ItemView } from "../features/chat/acp/TurnActivityItem";
 import { AnswerActions } from "../features/chat/AnswerActions";
 import type { ChildTranscript } from "../services/acpChildTranscript";
-import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Circle,
-  CircleX,
-  LoaderCircle,
-} from "../ui/leanIcons";
-import { childActivityLabel } from "./SubagentResourceRows";
+import { ChevronDown, ChevronRight } from "../ui/leanIcons";
 
 export const MAX_VISIBLE_CHILD_ITEMS = 256;
 
@@ -20,35 +12,97 @@ export type SubagentReadValue = ChildTranscript | "error" | "loading";
 export function childRows(read: ChildRead | undefined) {
   const seen = new Set<string>();
   const rows: AcpItem[] = [];
-  for (const [turnIndex, childTurn] of (read?.turns ?? []).entries())
-    for (const [index, child] of childTurn.items.entries()) {
-      const prompt =
-        turnIndex === 0 &&
-        index === 0 &&
-        child.kind === "text" &&
-        child.payload.role === "user";
-      if (prompt || seen.has(child.id)) continue;
+  for (const childTurn of read?.turns ?? [])
+    for (const child of childTurn.items) {
+      if (seen.has(child.id)) continue;
       seen.add(child.id);
       rows.push(child);
     }
   return rows;
 }
 
-const COLLAPSIBLE_WORK_KINDS = new Set<AcpItem["kind"]>([
+const WORK_KINDS = new Set<AcpItem["kind"]>([
   "toolCall",
   "thoughtSummary",
   "plan",
   "collaboration",
 ]);
 
-function splitWorkAndAnswer(visible: readonly AcpItem[], settled: boolean) {
-  let finalAnswerIndex = -1;
-  for (let i = visible.length - 1; i >= 0; i -= 1) {
-    const candidate = visible[i];
+function normalizeChildItem(item: AcpItem): AcpItem {
+  if (item.kind !== "toolCall") return item;
+  const raw = item.payload.presentation as Partial<ToolPresentation> & {
+    summary?: string | null;
+  };
+  const kind = raw.kind;
+  const lifecycle = (item as { lifecycle?: string }).lifecycle;
+  const toolState =
+    item.toolState ??
+    (lifecycle === "completed"
+      ? "completed"
+      : lifecycle === "failed" || lifecycle === "cancelled"
+        ? "failed"
+        : "running");
+  let presentation: ToolPresentation;
+  if (!kind) {
+    presentation = {
+      kind: "other",
+      rawKind: null,
+      label: raw.label ?? "Tool call",
+      summary: raw.summary ?? null,
+    };
+  } else if (
+    kind === "read" ||
+    kind === "edit" ||
+    kind === "delete" ||
+    kind === "imageView" ||
+    kind === "execute" ||
+    kind === "search"
+  ) {
+    presentation = {
+      ...raw,
+      kind,
+      resources: raw.resources ?? [],
+    } as ToolPresentation;
+  } else if (kind === "move") {
+    presentation = {
+      ...raw,
+      kind,
+      resources: raw.resources ?? [],
+      originalResources:
+        (raw as Extract<ToolPresentation, { kind: "move" }>)
+          .originalResources ?? [],
+    } as ToolPresentation;
+  } else {
+    presentation = raw as ToolPresentation;
+  }
+  return {
+    ...item,
+    toolState,
+    payload: { ...item.payload, presentation },
+  };
+}
+
+function splitTranscriptParts(visible: readonly AcpItem[], settled: boolean) {
+  const promptItems: AcpItem[] = [];
+  const rest: AcpItem[] = [];
+  for (const entry of visible) {
     if (
-      candidate.kind === "text" &&
-      candidate.payload.role === "assistant" &&
-      candidate.payload.text.trim().length > 0
+      rest.length === 0 &&
+      entry.kind === "text" &&
+      entry.payload.role === "user"
+    ) {
+      promptItems.push(entry);
+    } else {
+      rest.push(entry);
+    }
+  }
+  let finalAnswerIndex = -1;
+  for (let i = rest.length - 1; i >= 0; i -= 1) {
+    const c = rest[i];
+    if (
+      c.kind === "text" &&
+      c.payload.role === "assistant" &&
+      c.payload.text.trim().length > 0
     ) {
       finalAnswerIndex = i;
       break;
@@ -57,45 +111,32 @@ function splitWorkAndAnswer(visible: readonly AcpItem[], settled: boolean) {
   const hasCollapsibleWork =
     finalAnswerIndex > 0 &&
     settled &&
-    visible
-      .slice(0, finalAnswerIndex)
-      .some((entry) => COLLAPSIBLE_WORK_KINDS.has(entry.kind));
+    rest.slice(0, finalAnswerIndex).some((e) => WORK_KINDS.has(e.kind));
   if (!hasCollapsibleWork) {
     return {
+      promptItems,
       workItems: [] as AcpItem[],
-      remainderItems: visible,
+      remainderItems: rest,
     };
   }
   const workItems: AcpItem[] = [];
   const remainderItems: AcpItem[] = [];
-  for (const [index, entry] of visible.entries()) {
-    if (index < finalAnswerIndex && COLLAPSIBLE_WORK_KINDS.has(entry.kind)) {
+  for (const [index, entry] of rest.entries()) {
+    if (index < finalAnswerIndex && WORK_KINDS.has(entry.kind)) {
       workItems.push(entry);
     } else {
       remainderItems.push(entry);
     }
   }
-  return { workItems, remainderItems };
+  return { promptItems, workItems, remainderItems };
 }
 
-function CapturedActivityIcon({
-  lifecycle,
-}: {
-  lifecycle: AcpItem["lifecycle"];
-}) {
-  if (lifecycle === "streaming" || lifecycle === "started") {
-    return (
-      <LoaderCircle
-        size={13}
-        className="subagent-surface__activity-spinner"
-        aria-hidden="true"
-      />
-    );
-  }
-  if (lifecycle === "completed") return <Check size={13} aria-hidden="true" />;
-  if (lifecycle === "failed" || lifecycle === "cancelled")
-    return <CircleX size={13} aria-hidden="true" />;
-  return <Circle size={13} aria-hidden="true" />;
+function PromptBubble({ text }: { text: string }) {
+  return (
+    <article className="acp-message acp-message--user subagent-surface__prompt">
+      <p className="acp-user-prompt">{text}</p>
+    </article>
+  );
 }
 
 const TRANSCRIPT_ERROR_MESSAGES = {
@@ -116,6 +157,7 @@ export function SubagentReadableTranscript({
   live,
   workExpanded,
   onToggleWork,
+  promptText,
 }: {
   state: SubagentReadValue;
   rows: readonly AcpItem[];
@@ -125,8 +167,12 @@ export function SubagentReadableTranscript({
   live: boolean;
   workExpanded: boolean;
   onToggleWork: () => void;
+  promptText?: string | null;
 }) {
-  const { workItems, remainderItems } = splitWorkAndAnswer(visible, settled);
+  const { promptItems, workItems, remainderItems } = splitTranscriptParts(
+    visible,
+    settled,
+  );
   const last =
     settled && !isRetentionLimited(state) && rows.length === visible.length
       ? rows.at(-1)
@@ -140,6 +186,9 @@ export function SubagentReadableTranscript({
 
   return (
     <div className="subagent-surface__transcript" aria-live="polite">
+      {promptItems.length === 0 && promptText ? (
+        <PromptBubble text={promptText} />
+      ) : null}
       {state === "loading" ? <p>Loading child transcript…</p> : null}
       {state === "error" ? (
         <p>Child transcript is unavailable. Try reopening this view.</p>
@@ -164,6 +213,9 @@ export function SubagentReadableTranscript({
             <p>No child activity was captured.</p>
           ) : (
             <>
+              {promptItems.map((child) => (
+                <ItemView key={child.id} item={child} interactive={false} />
+              ))}
               {workItems.length > 0 ? (
                 <div className="chat-transcript-work subagent-surface__work">
                   <button
@@ -206,7 +258,9 @@ export function SubagentReadableTranscript({
                 <div
                   className="acp-turn__items"
                   aria-label={
-                    workItems.length === 0 ? "Child transcript" : undefined
+                    workItems.length === 0 && promptItems.length === 0
+                      ? "Child transcript"
+                      : undefined
                   }
                 >
                   {remainderItems.map((child) => (
@@ -235,44 +289,99 @@ export function SubagentCapturedTranscript({
   live,
   workExpanded,
   onToggleWork,
+  promptText,
 }: {
   childItems: readonly AcpItem[];
   duration: string | null;
   live: boolean;
   workExpanded: boolean;
   onToggleWork: () => void;
+  promptText?: string | null;
 }) {
-  if (childItems.length === 0) {
-    return <p>No separate child activity was captured for this row.</p>;
+  const { promptItems, workItems, remainderItems } = splitTranscriptParts(
+    childItems,
+    !live,
+  );
+  const workRows: AcpItem[] = [...workItems];
+  const answerRows: AcpItem[] = [];
+  let trailingAnswer = -1;
+  for (let i = remainderItems.length - 1; i >= 0; i -= 1) {
+    const c = remainderItems[i];
+    if (
+      c.kind === "text" &&
+      c.payload.role === "assistant" &&
+      c.payload.text.trim().length > 0
+    ) {
+      trailingAnswer = i;
+      break;
+    }
   }
+  remainderItems.forEach((entry, index) => {
+    if (trailingAnswer >= 0 && index >= trailingAnswer) answerRows.push(entry);
+    else workRows.push(entry);
+  });
+  const answerItem = !live ? answerRows.at(-1) : undefined;
+  const answer =
+    answerItem?.kind === "text" && answerItem.payload.role === "assistant"
+      ? answerItem.payload.text
+      : "";
+
   return (
-    <div className="chat-transcript-work subagent-surface__work">
-      <button
-        type="button"
-        className={`chat-transcript-work__toggle subagent-surface__duration${live ? " acp-live-shimmer" : ""}`}
-        aria-expanded={workExpanded}
-        onClick={onToggleWork}
-      >
-        <span>{duration ?? "Captured child activity"}</span>
-        {workExpanded ? (
-          <ChevronDown size={14} aria-hidden="true" />
-        ) : (
-          <ChevronRight size={14} aria-hidden="true" />
-        )}
-      </button>
-      {workExpanded ? (
-        <div
-          className="acp-turn__items chat-transcript-work__groups"
-          aria-label="Captured child activity"
-        >
-          {childItems.map((child) => (
-            <div key={child.id} className="subagent-surface__activity-row">
-              <CapturedActivityIcon lifecycle={child.lifecycle} />
-              <span>{childActivityLabel(child)}</span>
-            </div>
-          ))}
-        </div>
+    <div className="subagent-surface__transcript">
+      {promptItems.length > 0 ? (
+        promptItems.map((child) => (
+          <ItemView key={child.id} item={child} interactive={false} />
+        ))
+      ) : promptText ? (
+        <PromptBubble text={promptText} />
       ) : null}
+      {childItems.length === 0 ? (
+        <p>No separate child activity was captured for this row.</p>
+      ) : (
+        <>
+          {workRows.length > 0 ? (
+            <div className="chat-transcript-work subagent-surface__work">
+              <button
+                type="button"
+                className={`chat-transcript-work__toggle subagent-surface__duration${live ? " acp-live-shimmer" : ""}`}
+                aria-expanded={workExpanded}
+                onClick={onToggleWork}
+              >
+                <span>
+                  {duration ?? (live ? "Working" : "Captured child activity")}
+                </span>
+                {workExpanded ? (
+                  <ChevronDown size={14} aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={14} aria-hidden="true" />
+                )}
+              </button>
+              {workExpanded ? (
+                <div
+                  className="acp-turn__items chat-transcript-work__groups"
+                  aria-label="Captured child activity"
+                >
+                  {workRows.map((child) => (
+                    <ItemView
+                      key={child.id}
+                      item={normalizeChildItem(child)}
+                      interactive={false}
+                    />
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {answerRows.length > 0 ? (
+            <div className="acp-turn__items">
+              {answerRows.map((child) => (
+                <ItemView key={child.id} item={child} interactive={false} />
+              ))}
+            </div>
+          ) : null}
+          {answer ? <AnswerActions text={answer} /> : null}
+        </>
+      )}
     </div>
   );
 }

@@ -8,6 +8,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ChatMarkdown } from "./ChatMarkdown";
+import { resourceKey } from "../../../domain/resourceIdentity";
 import {
   MAX_MARKDOWN_PREVIEW_BLOCKS,
   renderMarkdownPreview,
@@ -17,6 +18,7 @@ import { acpDesktop } from "../../../services/acpDesktop";
 import {
   agentArtifactOwnerIsCurrent,
   openAgentArtifact,
+  openAgentFolderInEditor,
 } from "../../../app/openAgentArtifact";
 import { useWorkbenchStore } from "../../../app/store";
 import { useAgentPaneViews } from "../../../workbench/agentPaneViews";
@@ -24,6 +26,7 @@ import type { AgentArtifactOwner } from "../../../domain/agentArtifact";
 
 vi.mock("../../../app/openAgentArtifact", () => ({
   openAgentArtifact: vi.fn().mockResolvedValue(true),
+  openAgentFolderInEditor: vi.fn().mockReturnValue(true),
   agentArtifactOwnerIsCurrent: vi.fn().mockReturnValue(true),
 }));
 
@@ -490,4 +493,143 @@ it("reads a line ending inside a code span as a space", () => {
   expect(container.querySelector(".acp-markdown p code")?.textContent).toBe(
     "npm run check",
   );
+});
+
+describe("ChatMarkdown inline code file and folder chips", () => {
+  const owner: AgentArtifactOwner = {
+    projectId: "project-inline",
+    chatId: "chat-inline",
+    sessionId: "session-inline",
+  } as AgentArtifactOwner;
+
+  it("renders verified inline file:line and folder chips, skips missing/ignored paths, and routes to Editor", async () => {
+    const initialStore = useWorkbenchStore.getState();
+    try {
+      useWorkbenchStore.setState({
+        project: {
+          id: "project-inline",
+          name: "Sage",
+          roots: [
+            {
+              id: "root-inline",
+              name: "sage",
+              ordinal: 0,
+              availability: "available",
+              message: null,
+            },
+          ],
+        },
+        directoryListings: {
+          [resourceKey({ rootId: "root-inline", relativePath: "src" })]: {
+            phase: "ready",
+            value: {
+              entries: [
+                {
+                  kind: "directory",
+                  name: "features",
+                  resource: {
+                    rootId: "root-inline",
+                    relativePath: "src/features",
+                  },
+                },
+              ],
+              truncated: false,
+            },
+          },
+        } as ReturnType<typeof useWorkbenchStore.getState>["directoryListings"],
+      });
+      const resolve = vi
+        .spyOn(acpDesktop, "resolveChatFileReference")
+        .mockImplementation(async (_projectId, dest) => {
+          if (dest === "src/app/store.ts:42") {
+            return {
+              resource: {
+                rootId: "root-inline",
+                relativePath: "src/app/store.ts",
+              },
+              lineNumber: 42,
+            };
+          }
+          if (dest === "ComposerAttachments.tsx") {
+            return {
+              resource: {
+                rootId: "root-inline",
+                relativePath: "src/features/chat/ComposerAttachments.tsx",
+              },
+              lineNumber: null,
+            };
+          }
+          return null;
+        });
+      const openLoc = vi
+        .spyOn(useWorkbenchStore.getState(), "openFileLocation")
+        .mockResolvedValue();
+
+      render(
+        <ChatMarkdown
+          text={
+            "See `src/app/store.ts:42`, `ComposerAttachments.tsx`, `src/features/`, `node_modules/pkg/index.js`, and `missing/file.ts`."
+          }
+          fileReferenceOwner={owner}
+        />,
+      );
+
+      const fileChip = await screen.findByRole("button", {
+        name: "Open src/app/store.ts",
+      });
+      const baseChip = await screen.findByRole("button", {
+        name: "Open src/features/chat/ComposerAttachments.tsx",
+      });
+      const folderChip = await screen.findByRole("button", {
+        name: "Open folder src/features",
+      });
+      expect(baseChip).toHaveTextContent("ComposerAttachments.tsx");
+      expect(
+        screen.queryByRole("button", { name: /node_modules|missing/ }),
+      ).toBeNull();
+      expect(resolve).not.toHaveBeenCalledWith(
+        "project-inline",
+        "node_modules/pkg/index.js",
+      );
+
+      fireEvent.click(fileChip);
+      await waitFor(() =>
+        expect(openAgentArtifact).toHaveBeenCalledWith({
+          owner,
+          target: "file",
+          resource: { rootId: "root-inline", relativePath: "src/app/store.ts" },
+        }),
+      );
+      await waitFor(() =>
+        expect(openLoc).toHaveBeenCalledWith(
+          expect.objectContaining({
+            lineNumber: 42,
+            resource: {
+              rootId: "root-inline",
+              relativePath: "src/app/store.ts",
+            },
+          }),
+        ),
+      );
+
+      fireEvent.click(folderChip);
+      expect(openAgentFolderInEditor).toHaveBeenCalledWith(owner, {
+        rootId: "root-inline",
+        relativePath: "src/features",
+      });
+    } finally {
+      useWorkbenchStore.setState(initialStore, true);
+    }
+  });
+
+  it("caps inline code candidate resolution at 32 unique paths per message", async () => {
+    const resolve = vi
+      .spyOn(acpDesktop, "resolveChatFileReference")
+      .mockResolvedValue(null);
+    const items = Array.from({ length: 40 }, (_, i) => `\`src/f${i}.ts\``).join(
+      " ",
+    );
+    render(<ChatMarkdown text={items} fileReferenceOwner={owner} />);
+    await waitFor(() => expect(resolve).toHaveBeenCalledTimes(32));
+  });
 });

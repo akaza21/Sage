@@ -129,4 +129,42 @@ it("does not count repeated observations of one spawn again", () => {
   expect(trigger).toHaveAccessibleName(
     "Show files and preview · Ready · 1 resource",
   );
+  expect(trigger.querySelector(".agent-artifact-pane__count")).toBeNull();
+  expect(trigger.querySelector(".agent-artifact-pane__edge-dot")).toBeNull();
+});
+
+it("renders clean outline and active split-panel SVG without dot or count pill", () => {
+  const header = document.createElement("div");
+  document.body.append(header);
+  const { rerender } = render(
+    <AgentArtifactCollapsedPane
+      expanded={false}
+      count={0}
+      edgeTriggerRef={createRef()}
+      onExpand={() => {}}
+      paneId="pane"
+      overlay={false}
+      headerNode={header}
+    />,
+  );
+  const toggle = screen.getByRole("button");
+  expect(toggle).toHaveAccessibleName("Show files and preview · Waiting");
+  expect(toggle.querySelector(".agent-artifact-pane__count")).toBeNull();
+  expect(toggle.querySelector(".agent-artifact-pane__edge-dot")).toBeNull();
+  expect(toggle.querySelectorAll("rect")).toHaveLength(1);
+
+  rerender(
+    <AgentArtifactCollapsedPane
+      expanded
+      count={2}
+      edgeTriggerRef={createRef()}
+      onExpand={() => {}}
+      onCollapse={() => {}}
+      paneId="pane"
+      overlay={false}
+      headerNode={header}
+    />,
+  );
+  expect(toggle).toHaveAccessibleName("Hide files and preview");
+  expect(toggle.querySelectorAll("rect")).toHaveLength(2);
 });
