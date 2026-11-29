@@ -10,6 +10,7 @@ import { useState, type ReactNode } from "react";
 
 import { lazyParts } from "../features/chat/lazyParts";
 import { useWorkbenchStore } from "../app/store";
+import { useChatReadMarks } from "../features/chat/acp/chatReadMarks";
 import type { AgentRailChatItem, AgentRailProjectGroup } from "./agentChatRail";
 import {
   MAX_AGENT_RAIL_PROJECT_PREVIEW_CHATS,
@@ -20,6 +21,8 @@ import { AgentRailOptionsMenu } from "./AgentRailOptionsMenu";
 import type { AgentPanelView } from "./agentPanelView";
 import {
   compareAgentRailViewChats,
+  matchesAgentRailFilter,
+  orderAgentRailProjects,
   type AgentRailOrdering,
 } from "./agentRailStatusView";
 import {
@@ -119,10 +122,14 @@ function ProjectEntry({
   );
   const hidden =
     group.chats.length > MAX_AGENT_RAIL_PROJECT_PREVIEW_CHATS && !showAll;
+  const totalCount = group.totalChatCount ?? group.chats.length;
   const more = hidden
-    ? { label: "Show more", onClick: () => setShowAll(true) }
+    ? { label: `See all (${totalCount})`, onClick: () => setShowAll(true) }
     : group.truncated
-      ? { label: "Show more", onClick: () => onShowAll(group.id) }
+      ? {
+          label: `See all (${totalCount})`,
+          onClick: () => onShowAll(group.id),
+        }
       : showAll
         ? { label: "Show less", onClick: () => setShowAll(false) }
         : undefined;
@@ -246,6 +253,32 @@ export function AgentRailSections({
   onShowMore: (projectId: string) => void;
 }) {
   const activeArchived = useWorkbenchStore((state) => state.archivedChats);
+  const readMarks = useChatReadMarks();
+  const filteredProjects =
+    prefs.chatFilter === "all"
+      ? projects
+      : projects.map((group) => ({
+          ...group,
+          chats: group.chats.filter((chat) =>
+            matchesAgentRailFilter(chat, prefs.chatFilter, readMarks),
+          ),
+        }));
+  const sortedProjects = orderAgentRailProjects(
+    filteredProjects,
+    prefs.projectSort,
+  );
+  const visibleRecent =
+    prefs.chatFilter === "all"
+      ? recent
+      : recent.filter((item) =>
+          matchesAgentRailFilter(item.chat, prefs.chatFilter, readMarks),
+        );
+  const visibleAll =
+    prefs.chatFilter === "all"
+      ? all
+      : all.filter((item) =>
+          matchesAgentRailFilter(item.chat, prefs.chatFilter, readMarks),
+        );
   const archived = unscoped.filter(
     (group) =>
       (group.id === currentProjectId ? activeArchived : group.archived).length >
@@ -297,7 +330,7 @@ export function AgentRailSections({
 
   const projectsSection = (
     <AgentRailSection id="projects" label="Projects" actions={actions}>
-      {projects.map((group) => (
+      {sortedProjects.map((group) => (
         <ProjectEntry
           key={group.id}
           group={group}
@@ -309,7 +342,7 @@ export function AgentRailSections({
           onShowAll={onShowMore}
         />
       ))}
-      {projects.length === 0 ? (
+      {sortedProjects.length === 0 ? (
         <p className="project-empty-copy">
           Create a project to group chats and work with your files.
         </p>
@@ -324,13 +357,13 @@ export function AgentRailSections({
         {pinnedSection}
         <AgentRailSection
           id="recent"
-          label="Recents"
+          label="Conversations"
           collapsible={false}
           actions={actions}
         >
           <RecentChatsPart
             part="AgentRecentChats"
-            items={all}
+            items={visibleAll}
             groups={archived}
             currentProjectId={currentProjectId}
             onSearchMore={
@@ -347,18 +380,32 @@ export function AgentRailSections({
   return (
     <>
       {pinnedSection}
-      {recent.length === 0 && archived.length === 0 ? null : (
-        <AgentRailSection id="recent" label="Chats" collapsible={false}>
+      {projectsSection}
+      {visibleRecent.length === 0 && archived.length === 0 ? null : (
+        <AgentRailSection
+          id="recent"
+          label="Conversations"
+          collapsible={false}
+          actions={
+            <button
+              type="button"
+              aria-label="New conversation"
+              data-tooltip=""
+              onClick={() => void createChat()}
+            >
+              <Plus size={14} aria-hidden="true" />
+            </button>
+          }
+        >
           <RecentChatsPart
             part="AgentRecentChats"
-            items={recent}
+            items={visibleRecent}
             groups={archived}
             currentProjectId={currentProjectId}
             recent
           />
         </AgentRailSection>
       )}
-      {projectsSection}
     </>
   );
 }

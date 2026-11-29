@@ -15,15 +15,13 @@ it("keeps a submenu open when a hover is followed by a click", async () => {
   render(<AgentRailOptionsMenu />);
   fireEvent.click(screen.getByRole("button", { name: "Sidebar options" }));
   const organize = await screen.findByRole("menuitem", {
-    name: "Organize sidebar",
+    name: "Group By",
   });
   fireEvent.pointerEnter(organize);
   fireEvent.pointerMove(organize);
   fireEvent.click(organize);
   expect(organize).toHaveAttribute("aria-expanded", "true");
-  fireEvent.click(
-    await screen.findByRole("menuitemradio", { name: "In one list" }),
-  );
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "None" }));
   expect(agentRailViewPrefs().organize).toBe("list");
 });
 
@@ -31,8 +29,8 @@ async function openOptions() {
   render(<AgentRailOptionsMenu />);
   fireEvent.click(screen.getByRole("button", { name: "Sidebar options" }));
   return {
-    organize: await screen.findByRole("menuitem", { name: "Organize sidebar" }),
-    sort: screen.getByRole("menuitem", { name: "Sort chats by" }),
+    organize: await screen.findByRole("menuitem", { name: "Group By" }),
+    sort: screen.getByRole("menuitem", { name: "Sort Conversations" }),
   };
 }
 
@@ -52,7 +50,7 @@ it("keeps a submenu open while the pointer heads to it across the next item", as
   const { organize, sort } = await openOptions();
   hover(organize, 150, 10);
   expect(organize).toHaveAttribute("aria-expanded", "true");
-  placeSubmenu("Organize sidebar");
+  placeSubmenu("Group By");
   fireEvent.pointerLeave(organize, { clientX: 160, clientY: 20 });
   hover(sort, 180, 30);
   expect(organize).toHaveAttribute("aria-expanded", "true");
@@ -62,7 +60,7 @@ it("keeps a submenu open while the pointer heads to it across the next item", as
 it("opens the next submenu once the pointer turns away from the open one", async () => {
   const { organize, sort } = await openOptions();
   hover(organize, 150, 10);
-  placeSubmenu("Organize sidebar");
+  placeSubmenu("Group By");
   fireEvent.pointerLeave(organize, { clientX: 150, clientY: 20 });
   hover(sort, 100, 40);
   expect(sort).toHaveAttribute("aria-expanded", "true");
@@ -74,11 +72,11 @@ it("opens with ArrowRight and closes with ArrowLeft back onto its item", async (
   organize.focus();
   fireEvent.keyDown(organize, { key: "ArrowRight" });
   const current = await screen.findByRole("menuitemradio", {
-    name: "By project",
+    name: "Project",
   });
   expect(organize).toHaveAttribute(
     "aria-controls",
-    screen.getByRole("menu", { name: "Organize sidebar" }).id,
+    screen.getByRole("menu", { name: "Group By" }).id,
   );
   fireEvent.keyDown(current, { key: "ArrowLeft" });
   expect(organize).toHaveAttribute("aria-expanded", "false");
@@ -89,7 +87,7 @@ it("stays closed after Escape while the pointer rests on its item", async () => 
   const { organize } = await openOptions();
   hover(organize, 150, 10);
   const current = await screen.findByRole("menuitemradio", {
-    name: "By project",
+    name: "Project",
   });
   fireEvent.keyDown(current, { key: "Escape" });
   expect(organize).toHaveAttribute("aria-expanded", "false");

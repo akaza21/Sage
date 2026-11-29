@@ -44,9 +44,18 @@ function resetText(at: number) {
   return `Resets ${new Date(at).toLocaleDateString()}`;
 }
 
+export type UsageProviderId = (typeof IDS)[number];
+
 /** Focused Claude Code & Codex quota and sign-in summary. */
-export function ProviderUsageRings({ onClose }: { onClose?: () => void }) {
+export function ProviderUsageRings({
+  providerId,
+  onClose,
+}: {
+  providerId?: UsageProviderId;
+  onClose?: () => void;
+}) {
   const harnesses = useWorkbenchStore((s) => s.harnesses);
+  const visibleIds = providerId ? ([providerId] as const) : IDS;
   useSyncExternalStore(
     subscribeHarnessSignIn,
     harnessSignInRevision,
@@ -110,7 +119,8 @@ export function ProviderUsageRings({ onClose }: { onClose?: () => void }) {
       </div>
       {err && <p className="composer__harness-error">{err}</p>}
       <div className="ur-list">
-        {IDS.map((id, idx) => {
+        {visibleIds.map((id) => {
+          const idx = IDS.indexOf(id);
           const h = harnesses.find((item) => item.id === id);
           const q = data?.quotas.find(
             (row) => row.harnessId === id || row.harnessId.startsWith(`${id}-`),
@@ -215,25 +225,33 @@ function railPopover(
   );
 }
 
-/** Rail footer popover displaying Claude Code and Codex quotas & sign-in state. */
+/** Rail footer popover displaying Claude Code or Codex quotas & sign-in state. */
 export function ProviderUsagePopover({
   menuId,
+  providerId,
   triggerRef,
   onClose,
 }: {
   menuId?: string;
+  providerId?: UsageProviderId;
   triggerRef: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
+  const label =
+    providerId === "claude-code"
+      ? "Claude Code usage and sign-in"
+      : providerId === "codex"
+        ? "Codex usage and sign-in"
+        : "Provider usage and sign-in";
   return railPopover(
     {
       id: menuId,
       triggerRef,
-      ariaLabel: "Provider usage and sign-in",
+      ariaLabel: label,
       cls: "rail-usage-popover",
       onDismiss: onClose,
     },
-    <ProviderUsageRings onClose={onClose} />,
+    <ProviderUsageRings providerId={providerId} onClose={onClose} />,
   );
 }
 

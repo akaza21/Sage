@@ -20,6 +20,7 @@ import { triggerBlobDownload } from "./diagramExport";
 import type { ArtifactAnnotation, ArtifactKind, ArtifactRecord } from "./types";
 import "./artifact-surface.css";
 
+export { ArtifactsListView } from "./ArtifactsListView";
 export interface ArtifactSurfaceProps {
   projectId: string;
   chatId: string;

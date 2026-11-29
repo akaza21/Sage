@@ -5,18 +5,24 @@ import { invokeNative, isTauriRuntime } from "../ports/nativeInvoke";
 import {
   AGENT_RAIL_ORDERINGS,
   AGENT_RAIL_ORGANIZE_MODES,
+  type AgentRailChatFilter,
   type AgentRailOrdering,
   type AgentRailOrganizeMode,
+  type AgentRailProjectSort,
 } from "./agentRailStatusView";
 
 export interface AgentRailViewPrefs {
   organize: AgentRailOrganizeMode;
   ordering: AgentRailOrdering;
+  projectSort: AgentRailProjectSort;
+  chatFilter: AgentRailChatFilter;
 }
 
 const DEFAULT_PREFS: AgentRailViewPrefs = {
   organize: "project",
   ordering: "recency",
+  projectSort: "custom",
+  chatFilter: "all",
 };
 
 const listeners = new Set<() => void>();
@@ -51,6 +57,8 @@ function admitPrefs(input: unknown): AgentRailViewPrefs {
     ordering: oneOf(AGENT_RAIL_ORDERINGS, ordering)
       ? ordering
       : DEFAULT_PREFS.ordering,
+    projectSort: prefs.projectSort,
+    chatFilter: prefs.chatFilter,
   };
 }
 
@@ -163,6 +171,18 @@ export function setAgentRailOrganize(organize: AgentRailOrganizeMode) {
 
 export function setAgentRailOrdering(ordering: AgentRailOrdering) {
   setPref("ordering", ordering);
+}
+
+export function setAgentRailProjectSort(projectSort: AgentRailProjectSort) {
+  if (prefs.projectSort === projectSort) return;
+  prefs = { ...prefs, projectSort };
+  emit();
+}
+
+export function setAgentRailChatFilter(chatFilter: AgentRailChatFilter) {
+  if (prefs.chatFilter === chatFilter) return;
+  prefs = { ...prefs, chatFilter };
+  emit();
 }
 
 export function agentRailSectionCollapsed(id: string): boolean {

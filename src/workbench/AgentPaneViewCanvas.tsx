@@ -9,6 +9,12 @@ const ArtifactSurface = lazy(() =>
   })),
 );
 
+const ArtifactsListView = lazy(() =>
+  import("../features/artifacts/ArtifactSurface").then((module) => ({
+    default: module.ArtifactsListView,
+  })),
+);
+
 const BackgroundTaskOutput = lazy(() =>
   import("./BackgroundTaskOutput").then((module) => ({
     default: module.BackgroundTaskOutput,
@@ -52,6 +58,10 @@ export function AgentPaneViewCanvas({
             onToggleFullView={onToggleFullView}
             onRestorePane={onRestorePane}
           />
+        </Suspense>
+      ) : view.kind === "artifactsList" ? (
+        <Suspense fallback={<p role="status">Loading artifacts…</p>}>
+          <ArtifactsListView projectId={projectId} chatId={view.chatId} />
         </Suspense>
       ) : view.kind === "diagram" && view.source !== undefined ? (
         <MermaidFigureBoundary source={view.source} />

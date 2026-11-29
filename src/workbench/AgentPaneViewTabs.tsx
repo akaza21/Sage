@@ -10,6 +10,7 @@ import {
 
 const VIEW_ICON = {
   artifact: FileText,
+  artifactsList: FileText,
   diagram: Workflow,
   subagentTranscript: Bot,
   backgroundTask: TerminalSquare,

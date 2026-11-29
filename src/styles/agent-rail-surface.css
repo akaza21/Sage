@@ -251,8 +251,8 @@
   border-radius: var(--radius-sm);
   color: var(--color-text-muted);
   background: transparent;
-  font-size: var(--font-size-sm);
-  font-weight: 650;
+  font-size: var(--font-size-xs);
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -284,8 +284,21 @@
   margin: 0;
   padding: 0 var(--space-2);
   color: var(--color-text-muted);
-  font-size: var(--font-size-sm);
-  font-weight: 650;
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+}
+
+.menu-submenu__detail {
+  margin-inline-start: auto;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.agent-rail-options__sep {
+  height: 1px;
+  margin: var(--space-1) 0;
+  border: 0;
+  background: var(--color-border-subtle);
 }
 
 .agent-rail-section__disclosure:hover {

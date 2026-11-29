@@ -34,7 +34,9 @@ import {
   useBrowserPaneDisabled,
 } from "./AgentArtifactPaneControls";
 import { useAgentChangesState } from "./agentChangesState";
+import { openAgentPaneView } from "./agentPaneViewOpen";
 import { selectAgentPaneView } from "./agentPaneViews";
+import { useChatArtifacts } from "./chatArtifactsStore";
 import {
   AgentToolsContext,
   AgentToolsPart,
@@ -276,6 +278,7 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
     useContext(AgentToolsContext);
   const newPageDisabled = useBrowserPaneDisabled();
   const terminalError = useTerminalDockStore((state) => state.error);
+  const artifacts = useChatArtifacts(chatId);
   const done = () => selectAgentPaneView(null);
   const browse = (url?: string) => {
     openPaneBrowser(url);
@@ -321,6 +324,20 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
         newPageDisabled={newPageDisabled}
         onNavigate={browse}
         onNewTab={() => browse()}
+        artifactsCount={artifacts.length}
+        onOpenArtifacts={
+          chatId
+            ? () =>
+                openAgentPaneView(
+                  {
+                    chatId,
+                    kind: "artifactsList",
+                    title: "Artifacts",
+                  },
+                  "list",
+                )
+            : undefined
+        }
         onTool={(tool: AgentTool) => {
           useAgentChangesState.getState().select(false);
           launch(tool, tool === "sideChat" ? undefined : (chatId ?? undefined));

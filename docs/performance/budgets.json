@@ -88,9 +88,9 @@
       },
       {
         "entry": "src/features/chat/ComposerCommandPanel.tsx",
-        "maxGzipBytes": 2730,
+        "maxGzipBytes": 2850,
         "maxCssGzipBytes": 520,
-        "reason": "`/status` and `/mcp` panels, the MCP port, its bounded decoder and per-harness server actions. Load when a panel opens, off the first-Chat path. Measured 2697 B JS, 487 B CSS."
+        "reason": "`/status` and `/mcp` panels, MCP port, decoder, per-harness actions and shared usage helpers. Measured 2759 B JS, 491 B CSS."
       },
       {
         "entry": "src/workbench/AgentTaskResources.tsx",
@@ -241,8 +241,8 @@
       },
       {
         "entry": "src/features/settings/AgentHarnessSettings.tsx",
-        "maxGzipBytes": 3300,
-        "reason": "Harnesses page: a card per harness with install, versions, probed sign-in and account blocks; loaded only by Settings > Harnesses. 840 B moved from HarnessSignInStatus."
+        "maxGzipBytes": 3400,
+        "reason": "Harnesses page: a card per harness with install, versions, probed sign-in, mount-time onboarding hydration and account blocks; loaded only by Settings > Harnesses. Measured 3301 B JS."
       },
       {
         "entry": "src/features/settings/CustomAgentSettings.tsx",
@@ -262,9 +262,9 @@
       },
       {
         "entry": "src/features/browser/BrowserNewTab.tsx",
-        "maxGzipBytes": 3709,
+        "maxGzipBytes": 3820,
         "maxCssGzipBytes": 966,
-        "reason": "New-tab tools, chat resource picker and the Agent tool launch host (moved from core); loads on New tab or a chat-tool action. Measured JS 3544 B and CSS 897 B plus 10%."
+        "reason": "New-tab tools (Changes, Terminal, Files, Artifacts, Side chat, New page) and chat resource picker; loads on New tab. Measured 3727 B JS, 898 B CSS."
       },
       {
         "entry": "src/features/chat/ChatNavigation.tsx",
@@ -351,8 +351,8 @@
       },
       {
         "entry": "src/workbench/AgentRailOptionsPopover.tsx",
-        "maxGzipBytes": 1500,
-        "reason": "The open sidebar options menu (Organize sidebar, Sort chats by) with the shared submenu and its pointer grace area; loads on the first open. Measured 1443 B (993 B before the grace area)."
+        "maxGzipBytes": 1920,
+        "reason": "Sidebar options menu (Group By, Sort Conversations/Projects, Filter, Archived Only, Mark All as Read) with submenu; loads on first open. Measured 1821 B JS."
       },
       {
         "entry": "src/workbench/AgentProjectMenu.tsx",
@@ -601,8 +601,8 @@
       {
         "entry": "src/features/artifacts/ArtifactSurface.tsx",
         "maxGzipBytes": 10200,
-        "maxCssGzipBytes": 1980,
-        "reason": "Local artifact viewer (markdown, diagram, sandboxed HTML, version diff, inline annotations); loads only when an artifact opens in the right pane. Measured 9623 B JS, 1853 B CSS."
+        "maxCssGzipBytes": 2080,
+        "reason": "Local artifact viewer and chat artifacts list (markdown, diagram, sandboxed HTML, diff, annotations); loads on demand. Measured 10016 B JS, 1993 B CSS."
       },
       {
         "entry": "src/features/artifacts/artifactSync.ts",

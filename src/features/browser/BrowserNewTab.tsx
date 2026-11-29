@@ -21,6 +21,8 @@ type NewTabProps = {
   suggestions: BrowserSuggestedSites;
   onNavigate: (url: string) => void;
   onNewTab: () => void;
+  onOpenArtifacts?: () => void;
+  artifactsCount?: number;
   onTool: (tool: AgentTool) => void;
   chatAvailable: boolean;
   /** Defaults to whether this Chat has a selected answer or a side chat. */
@@ -34,6 +36,8 @@ export function BrowserNewTab({
   suggestions,
   onNavigate,
   onNewTab,
+  onOpenArtifacts,
+  artifactsCount = 0,
   onTool,
   chatAvailable,
   sideChatAvailable,
@@ -49,12 +53,7 @@ export function BrowserNewTab({
   const sideChat = useSideChatAvailable(chatAvailable);
   const tools = [
     ["changes", "Changes", FileDiff, chatAvailable],
-    [
-      "terminal",
-      "Terminal",
-      TerminalSquare,
-      chatAvailable && terminalAvailable,
-    ],
+    ["terminal", "Terminal", TerminalSquare, terminalAvailable],
     ["files", "Files", Folders, chatAvailable],
     [
       "sideChat",
@@ -125,6 +124,24 @@ export function BrowserNewTab({
               </div>
             );
           })}
+          {onOpenArtifacts ? (
+            <button
+              type="button"
+              disabled={!chatAvailable}
+              title={
+                chatAvailable
+                  ? "View docs, diagrams, and HTML artifacts for this chat"
+                  : "Open a chat in Agent mode first"
+              }
+              onClick={onOpenArtifacts}
+            >
+              <FileText size={14} aria-hidden="true" />
+              <span>Artifacts</span>
+              {artifactsCount > 0 ? (
+                <kbd aria-hidden="true">{artifactsCount}</kbd>
+              ) : null}
+            </button>
+          ) : null}
           <button type="button" disabled={newPageDisabled} onClick={onNewTab}>
             <FileText size={14} aria-hidden="true" />
             New page

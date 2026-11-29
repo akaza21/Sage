@@ -6,6 +6,7 @@ import type { SubmenuGrace } from "./submenuGrace";
 
 export function MenuSubmenu({
   label,
+  detail,
   leading,
   className,
   menuClassName,
@@ -15,6 +16,7 @@ export function MenuSubmenu({
   children,
 }: {
   label: string;
+  detail?: string;
   leading?: ReactNode;
   className: string;
   menuClassName: string;
@@ -67,6 +69,11 @@ export function MenuSubmenu({
       >
         {leading}
         <span>{label}</span>
+        {detail ? (
+          <span className="menu-submenu__detail" aria-hidden="true">
+            {detail}
+          </span>
+        ) : null}
         <ChevronRight
           className="menu-submenu__chevron"
           size={14}

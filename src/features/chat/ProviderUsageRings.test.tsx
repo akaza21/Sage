@@ -196,6 +196,14 @@ it("renders footer quota ring and active local host button on the left rail", as
   expect(claudeButton).toBeEnabled();
   expect(codexButton).toBeEnabled();
 
+  fireEvent.click(codexButton);
+  await settleLazyModules();
+  expect(
+    await screen.findByRole("menu", { name: "Codex usage and sign-in" }),
+  ).toBeVisible();
+  expect(screen.getByText("Codex")).toBeVisible();
+  expect(screen.queryByText("Claude Code")).toBeNull();
+
   fireEvent.click(hostButton);
   await settleLazyModules();
   expect(

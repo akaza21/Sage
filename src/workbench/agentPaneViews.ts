@@ -11,7 +11,11 @@ import { useAgentChangesState } from "./agentChangesState";
  * they stay bounded (see openAgentPaneView) and are never persisted.
  */
 export type AgentPaneViewKind =
-  "artifact" | "diagram" | "subagentTranscript" | "backgroundTask";
+  | "artifact"
+  | "artifactsList"
+  | "diagram"
+  | "subagentTranscript"
+  | "backgroundTask";
 export type AgentPaneView = {
   id: string;
   chatId: string;

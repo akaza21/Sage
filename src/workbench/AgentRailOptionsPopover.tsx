@@ -1,17 +1,24 @@
 import { useState, type ComponentType, type RefObject } from "react";
 
+import { useWorkbenchStore } from "../app/store";
+import { markChatRead } from "../features/chat/acp/chatReadMarks";
+import { useAgentSettingsState } from "../features/settings/agentSettingsState";
 import { Check, FolderOpen } from "../ui/leanIcons";
-import { ArrowDownUp, List, PanelLeft } from "../ui/leanIconNodesLazy";
+import { List } from "../ui/leanIconNodesLazy";
 import { MenuPopover } from "../ui/MenuPopover";
 import { MenuSubmenu } from "../ui/MenuSubmenu";
 import { useSubmenuGrace } from "../ui/submenuGrace";
 import type {
+  AgentRailChatFilter,
   AgentRailOrdering,
   AgentRailOrganizeMode,
+  AgentRailProjectSort,
 } from "./agentRailStatusView";
 import {
+  setAgentRailChatFilter,
   setAgentRailOrdering,
   setAgentRailOrganize,
+  setAgentRailProjectSort,
   useAgentRailViewPrefs,
 } from "./agentRailViewPrefs";
 
@@ -24,16 +31,45 @@ interface Choice<T extends string> {
 }
 
 const ORGANIZE_CHOICES: ReadonlyArray<Choice<AgentRailOrganizeMode>> = [
-  { value: "project", label: "By project", icon: FolderOpen },
-  { value: "list", label: "In one list", icon: List },
+  { value: "project", label: "Project", icon: FolderOpen },
+  { value: "list", label: "None", icon: List },
 ];
 
 const ORDERING_CHOICES: ReadonlyArray<Choice<AgentRailOrdering>> = [
-  { value: "recency", label: "Last updated" },
-  { value: "manual", label: "Manual order" },
+  { value: "recency", label: "Last Updated" },
+  { value: "manual", label: "Manual Order" },
 ];
 
-type Submenu = "organize" | "ordering";
+const PROJECT_SORT_CHOICES: ReadonlyArray<Choice<AgentRailProjectSort>> = [
+  { value: "custom", label: "Custom Order" },
+  { value: "name", label: "Name" },
+  { value: "recent", label: "Last Updated" },
+];
+
+const FILTER_CHOICES: ReadonlyArray<Choice<AgentRailChatFilter>> = [
+  { value: "all", label: "All" },
+  { value: "unread", label: "Unread" },
+  { value: "active", label: "Active" },
+];
+
+type Submenu = "organize" | "ordering" | "projectSort" | "filter";
+
+function choiceLabel<T extends string>(
+  choices: ReadonlyArray<Choice<T>>,
+  value: T,
+) {
+  return choices.find((item) => item.value === value)?.label ?? value;
+}
+
+function markAllChatsRead() {
+  const { projects, unscopedChats } = useWorkbenchStore.getState();
+  const now = Date.now();
+  for (const group of [...projects, ...unscopedChats]) {
+    for (const chat of group.railChats ?? []) {
+      markChatRead(chat.id, Math.max(now, chat.updatedAt ?? 0));
+    }
+  }
+}
 
 export function AgentRailOptionsPopover({
   menuId,
@@ -63,8 +99,8 @@ export function AgentRailOptionsPopover({
       onDismiss={onDismiss}
     >
       <MenuSubmenu
-        label="Organize sidebar"
-        leading={<PanelLeft size={14} aria-hidden="true" />}
+        label="Group By"
+        detail={choiceLabel(ORGANIZE_CHOICES, prefs.organize)}
         className={ITEM_CLASS}
         menuClassName={SUBMENU_CLASS}
         open={submenu === "organize"}
@@ -81,8 +117,8 @@ export function AgentRailOptionsPopover({
         />
       </MenuSubmenu>
       <MenuSubmenu
-        label="Sort chats by"
-        leading={<ArrowDownUp size={14} aria-hidden="true" />}
+        label="Sort Conversations"
+        detail={choiceLabel(ORDERING_CHOICES, prefs.ordering)}
         className={ITEM_CLASS}
         menuClassName={SUBMENU_CLASS}
         open={submenu === "ordering"}
@@ -98,6 +134,72 @@ export function AgentRailOptionsPopover({
           }}
         />
       </MenuSubmenu>
+      <MenuSubmenu
+        label="Sort Projects"
+        detail={choiceLabel(PROJECT_SORT_CHOICES, prefs.projectSort)}
+        className={ITEM_CLASS}
+        menuClassName={SUBMENU_CLASS}
+        open={submenu === "projectSort"}
+        onOpenChange={(open) => setSubmenu(open ? "projectSort" : null)}
+        grace={grace}
+      >
+        <Choices
+          choices={PROJECT_SORT_CHOICES}
+          selected={prefs.projectSort}
+          onSelect={(value) => {
+            setAgentRailProjectSort(value);
+            onCloseAndRestoreFocus();
+          }}
+        />
+      </MenuSubmenu>
+      <hr className="agent-rail-options__sep" />
+      <MenuSubmenu
+        label="Filter"
+        detail={
+          prefs.chatFilter === "all"
+            ? undefined
+            : choiceLabel(FILTER_CHOICES, prefs.chatFilter)
+        }
+        className={ITEM_CLASS}
+        menuClassName={SUBMENU_CLASS}
+        open={submenu === "filter"}
+        onOpenChange={(open) => setSubmenu(open ? "filter" : null)}
+        grace={grace}
+      >
+        <Choices
+          choices={FILTER_CHOICES}
+          selected={prefs.chatFilter}
+          onSelect={(value) => {
+            setAgentRailChatFilter(value);
+            onCloseAndRestoreFocus();
+          }}
+        />
+      </MenuSubmenu>
+      <button
+        className={ITEM_CLASS}
+        type="button"
+        role="menuitem"
+        tabIndex={-1}
+        onClick={() => {
+          onDismiss();
+          useAgentSettingsState.getState().open("Archived chats");
+        }}
+      >
+        <span>Archived Only</span>
+      </button>
+      <hr className="agent-rail-options__sep" />
+      <button
+        className={ITEM_CLASS}
+        type="button"
+        role="menuitem"
+        tabIndex={-1}
+        onClick={() => {
+          markAllChatsRead();
+          onCloseAndRestoreFocus();
+        }}
+      >
+        <span>Mark All as Read</span>
+      </button>
     </MenuPopover>
   );
 }

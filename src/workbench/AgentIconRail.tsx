@@ -159,6 +159,13 @@ export function AgentIconRail({
       {!inert && popover ? (
         <CommandPanelPart
           part={usageOpen ? "ProviderUsagePopover" : "LocalHostPopover"}
+          providerId={
+            popover === "claude"
+              ? "claude-code"
+              : popover === "codex"
+                ? "codex"
+                : undefined
+          }
           hostName={hostName}
           triggerRef={popover === "host" ? hostRef : providerRefs[popover]}
           onClose={() => setPopover(null)}

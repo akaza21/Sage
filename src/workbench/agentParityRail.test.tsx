@@ -163,7 +163,7 @@ it("previews five chats per project and Show more expands the list in place", as
   ]);
   const projects = () =>
     within(screen.getByRole("region", { name: "Projects" }));
-  fireEvent.click(projects().getByRole("button", { name: "Show more" }));
+  fireEvent.click(projects().getByRole("button", { name: "See all (12)" }));
   expect(rows()).toHaveLength(12);
   expect(screen.queryByRole("combobox", { name: "Search chats" })).toBeNull();
   fireEvent.click(projects().getByRole("button", { name: "Show less" }));
@@ -292,7 +292,7 @@ it("keeps the open chat in view In one list, even far down a manual order", asyn
   });
   render(<LeftSidebar />);
   await screen.findAllByRole("button", { name: /^Open chat / });
-  const recents = within(screen.getByRole("region", { name: "Recents" }));
+  const recents = within(screen.getByRole("region", { name: "Conversations" }));
   const open = await recents.findByRole("button", {
     name: "Open chat Task 39",
   });
@@ -344,11 +344,10 @@ it("keeps the open chat In one list when it is past the list's cap", async () =>
   render(<LeftSidebar />);
   await screen.findAllByRole("button", { name: /^Open chat / });
   expect(
-    await within(screen.getByRole("region", { name: "Recents" })).findByRole(
-      "button",
-      {
-        name: "Open chat Task 63",
-      },
-    ),
+    await within(
+      screen.getByRole("region", { name: "Conversations" }),
+    ).findByRole("button", {
+      name: "Open chat Task 63",
+    }),
   ).toHaveAttribute("aria-current", "page");
 });
