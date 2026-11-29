@@ -21,7 +21,16 @@ impl CodexRuntime {
             Some(McpListAnswer::Awaited) => {
                 self.native_rpc_reply = Some(unbounded_mcp_list(frame.as_bytes()));
             }
-            Some(McpListAnswer::Abandoned) => {}
+            Some(McpListAnswer::RefreshAwaited) => {
+                let reply = unbounded_mcp_list(frame.as_bytes());
+                let updated = matches!(reply, crate::acp::goal::NativeRpcReply::McpServers(_));
+                let egress = self
+                    .finish_mcp_refresh_egress(updated)?
+                    .into_iter()
+                    .collect();
+                return AdapterBatch::new(vec![AdapterEvent::IgnoredLate], egress);
+            }
+            Some(McpListAnswer::Abandoned | McpListAnswer::RefreshAbandoned) => {}
             None => return self.discard_invalid_model_page(id),
         }
         super::support::one(AdapterEvent::IgnoredLate)

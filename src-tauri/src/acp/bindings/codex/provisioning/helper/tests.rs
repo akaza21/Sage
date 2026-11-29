@@ -8,7 +8,7 @@ use crate::acp::bindings::codex::provisioning::{
 };
 
 fn packet() -> crate::acp::bindings::codex::manifest::MetadataValidatedPacket {
-    crate::acp::bindings::codex::parse_packet_metadata(include_bytes!(
+    crate::acp::bindings::codex::manifest::parse_packet_metadata(include_bytes!(
         "../../../../../../testdata/acp/codex/candidate-windows.json"
     ))
     .unwrap()
@@ -102,15 +102,15 @@ fn boundary_secret_and_observed_image_authenticate_the_core_request() {
         sha256: [0x22; 32],
         byte_len: 1_048_576,
     };
-    let request = super::boundary::seal_boundary_helper_request(
+    let request = seal_helper_request(
         &handoff(),
         packet
             .managed_package_root()
             .parent()
             .unwrap()
             .join(STAGE_NAME),
-        helper,
-        &secret,
+        &VerifiedHelperExecutable::fixture("0.1.0", [0x22; 32], 1_048_576),
+        &OneTimeHelperSecret::fixture([0x33; 32]),
     )
     .unwrap();
     let authority = match publication_authority(&AuthorityObservation {
@@ -139,29 +139,22 @@ fn boundary_secret_and_observed_image_authenticate_the_core_request() {
 
 #[test]
 fn boundary_sealer_emits_the_requested_lifecycle_operation() {
-    use crate::codex_helper_boundary::{HelperIdentity, OneShotSecret};
-
     let packet = packet();
-    let helper = HelperIdentity {
-        sha256: [0x22; 32],
-        byte_len: 1_048_576,
-    };
-    let secret = OneShotSecret::from_bytes([0x33; 32]);
-
+    let sealed_helper = VerifiedHelperExecutable::fixture("0.1.0", [0x22; 32], 1_048_576);
     for operation in [
         HelperOperation::Recover,
         HelperOperation::Update,
         HelperOperation::Remove,
     ] {
-        let request = super::boundary::seal_boundary_helper_request_operation(
+        let request = seal_helper_request_operation_with_secret(
             &handoff(),
             packet
                 .managed_package_root()
                 .parent()
                 .unwrap()
                 .join(STAGE_NAME),
-            helper,
-            &secret,
+            &sealed_helper,
+            &[0x33; 32],
             operation,
         )
         .unwrap();

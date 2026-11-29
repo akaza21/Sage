@@ -3,15 +3,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use super::{
-    super::{
-        authority::{CodexAuthorityPrerequisite, CodexLaunchEnvironment},
-        installed_role::SignedInstalledRole,
-        manifest::MetadataValidatedPacket,
-        reproduction::ReproducedPackagePrerequisite,
-    },
-    AdmittedCodexBinding, CodexAdmissionUnavailable, ObservedLaunchInputs,
-};
+use super::{AdmittedCodexBinding, CodexAdmissionUnavailable, ObservedLaunchInputs};
 use crate::acp::bindings::codex::CodexModelCatalog;
 use sage_domain::harness::ModelOption;
 
@@ -79,9 +71,7 @@ impl CodexBindingRegistration {
             // An updated CLI replaces the drifted or earlier observed build;
             // a live session keeps the binding it started with.
             CodexRegistrationState::Unavailable(
-                CodexAdmissionUnavailable::IndependentAdmission
-                | CodexAdmissionUnavailable::Platform
-                | CodexAdmissionUnavailable::Drift,
+                CodexAdmissionUnavailable::IndependentAdmission | CodexAdmissionUnavailable::Drift,
             ) => {
                 *state = CodexRegistrationState::Admitted(Arc::clone(&candidate));
                 Ok(candidate)
@@ -89,40 +79,6 @@ impl CodexBindingRegistration {
             CodexRegistrationState::Admitted(binding)
                 if binding.is_observed() && !binding.is_same_installation(&candidate) =>
             {
-                *state = CodexRegistrationState::Admitted(Arc::clone(&candidate));
-                Ok(candidate)
-            }
-            CodexRegistrationState::Unavailable(reason) => Err(*reason),
-            CodexRegistrationState::Admitted(binding) => Ok(Arc::clone(binding)),
-        }
-    }
-
-    pub(crate) fn authenticate_signed_installed_role(
-        &self,
-        packet: &MetadataValidatedPacket,
-        role: SignedInstalledRole,
-        reproduced: ReproducedPackagePrerequisite,
-        authority: CodexAuthorityPrerequisite,
-        environment: CodexLaunchEnvironment,
-    ) -> Result<Arc<AdmittedCodexBinding>, CodexAdmissionUnavailable> {
-        if self.is_fixture_only() {
-            return Err(CodexAdmissionUnavailable::IndependentAdmission);
-        }
-        let candidate = Arc::new(
-            AdmittedCodexBinding::admit_signed_installed_role(
-                packet.clone(),
-                role,
-                reproduced,
-                authority,
-                environment,
-            )
-            .map_err(|_| CodexAdmissionUnavailable::IndependentAdmission)?,
-        );
-        let mut state = self.lock_state();
-        match &*state {
-            CodexRegistrationState::Unavailable(
-                CodexAdmissionUnavailable::IndependentAdmission,
-            ) => {
                 *state = CodexRegistrationState::Admitted(Arc::clone(&candidate));
                 Ok(candidate)
             }
@@ -204,23 +160,6 @@ impl CodexBindingRegistration {
                 *state = CodexRegistrationState::Unavailable(CodexAdmissionUnavailable::Drift);
                 state
             }
-        }
-    }
-
-    pub(super) fn refuse_independent_launch_after_workstation_authenticode_observation(
-        &self,
-    ) -> CodexAdmissionUnavailable {
-        let mut state = self.lock_state();
-        let unavailable = match &*state {
-            CodexRegistrationState::Unavailable(reason) => *reason,
-            CodexRegistrationState::Admitted(_) => return CodexAdmissionUnavailable::Drift,
-        };
-        if unavailable == CodexAdmissionUnavailable::IndependentAdmission {
-            *state =
-                CodexRegistrationState::Unavailable(CodexAdmissionUnavailable::ObservationOnly);
-            CodexAdmissionUnavailable::ObservationOnly
-        } else {
-            unavailable
         }
     }
 }

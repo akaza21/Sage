@@ -16,13 +16,12 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use super::{
     DANGEROUS_ACCESS, ManagedSecuritySnapshot, ManagedStagingError, NodeSecurityClaims, OwnerClass,
-    SECURITY_DESCRIPTOR_BYTES_MAX, revalidate_snapshot, validate_snapshot,
+    SECURITY_DESCRIPTOR_BYTES_MAX, validate_snapshot,
 };
 use crate::acp::bindings::codex::{
     manifest::MetadataValidatedPacket,
     physical::{
-        ConfiguredManagedPackageRoot, HeldPhysicalNode, PhysicallyInspectedPackage,
-        inspect_managed_package, open_exact_state_root, same_native_path,
+        HeldPhysicalNode, PhysicallyInspectedPackage, open_exact_state_root, same_native_path,
     },
 };
 
@@ -86,14 +85,6 @@ pub(super) fn validate_package_acl(
     Ok(())
 }
 
-#[derive(Debug)]
-pub(super) struct WindowsManagedProof {
-    package: PhysicallyInspectedPackage,
-    state_path: PathBuf,
-    state_handle: File,
-    snapshot: ManagedSecuritySnapshot,
-}
-
 struct SecurityDescriptor {
     words: Vec<u64>,
     byte_len: usize,
@@ -150,37 +141,14 @@ impl SecurityDescriptor {
 pub(super) fn inspect(
     packet: &MetadataValidatedPacket,
     package: PhysicallyInspectedPackage,
-) -> Result<WindowsManagedProof, ManagedStagingError> {
+) -> Result<(), ManagedStagingError> {
     let (state_path, state_handle) =
         open_exact_state_root(packet.codex_home()).map_err(|_| ManagedStagingError::StateAcl)?;
     if !same_native_path(&state_path, packet.codex_home()) {
         return Err(ManagedStagingError::StateAcl);
     }
     let snapshot = observe(&package, &state_path, &state_handle)?;
-    validate_snapshot(&snapshot)?;
-    Ok(WindowsManagedProof {
-        package,
-        state_path,
-        state_handle,
-        snapshot,
-    })
-}
-
-pub(super) fn revalidate(
-    packet: &MetadataValidatedPacket,
-    proof: &WindowsManagedProof,
-) -> Result<(), ManagedStagingError> {
-    if !same_native_path(&proof.state_path, packet.codex_home())
-        || !same_native_path(proof.package.codex_home(), packet.codex_home())
-    {
-        return Err(ManagedStagingError::Binding);
-    }
-    let root = ConfiguredManagedPackageRoot::new(proof.package.package_root().to_owned())
-        .map_err(|_| ManagedStagingError::Binding)?;
-    let fresh =
-        inspect_managed_package(packet, &root).map_err(|_| ManagedStagingError::SecurityDrift)?;
-    let observed = observe(&fresh, &proof.state_path, &proof.state_handle)?;
-    revalidate_snapshot(&proof.snapshot, &observed)
+    validate_snapshot(&snapshot)
 }
 
 fn observe(

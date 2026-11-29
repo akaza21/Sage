@@ -21,6 +21,7 @@ pub(crate) struct CodexRuntimeFactory {
 }
 
 impl CodexRuntimeFactory {
+    #[cfg(test)]
     pub(crate) fn from_admitted_binding(
         binding: Arc<AdmittedCodexBinding>,
         project_root: CodexProjectRootAuthority,

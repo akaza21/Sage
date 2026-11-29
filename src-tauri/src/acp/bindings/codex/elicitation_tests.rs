@@ -263,17 +263,12 @@ fn server_request_resolved_withdraws_a_pending_elicitation() {
 }
 
 #[test]
-fn current_time_read_is_answered_with_whole_unix_seconds() {
+fn removed_current_time_read_server_request_fails_as_unsupported() {
     let mut adapter = live();
-    let before = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
     let frame = json!({"id": 77, "method": "currentTime/read", "params": {"threadId": "thread-1"}});
     let reply = immediate(&mut adapter, &frame);
     assert_eq!(reply["id"], json!(77));
-    let now = reply["result"]["currentTimeAt"].as_u64().unwrap();
-    assert!((before..before + 5).contains(&now), "{now} is not now");
+    assert_eq!(reply["error"]["code"], json!(-32601));
 }
 
 fn startup_failure_notice(adapter: &mut CodexAdapter, failure: Value) -> String {

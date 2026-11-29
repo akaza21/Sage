@@ -1,5 +1,3 @@
-use std::ffi::c_void;
-
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::Security::{
     CreateWellKnownSid, DuplicateToken, GetLengthSid, GetTokenInformation, IsValidSid, PSID,

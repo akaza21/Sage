@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
 use crate::acp::{
-    process::TreeControl,
-    runtime::{CoordinatorActivationJournal, LiveRunnerHandle, RuntimeHost, SessionTreeLease},
+    runtime::{
+        CoordinatorActivationJournal, LiveRunnerHandle, RunnerControl, RuntimeHost,
+        SessionTreeLease,
+    },
     store::ActivationAbortCategory,
 };
 use sage_acp_protocol::scheduler::RuntimeOwner;
@@ -26,7 +28,7 @@ pub(in crate::acp::service) enum PendingCodexRecovery {
         abort: ActivationAbortIntent,
         category: ActivationAbortCategory,
         lease: SessionTreeLease,
-        control: TreeControl,
+        control: RunnerControl,
     },
     ZeroToken {
         abort: ActivationAbortIntent,

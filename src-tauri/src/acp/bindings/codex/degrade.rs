@@ -5,6 +5,7 @@ use sage_acp_protocol::{
 };
 
 use super::manifest::CuratedCapabilityCeiling;
+#[cfg(any(test, all(windows, feature = "acp-fixture")))]
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
 use sage_acp_protocol::pinned_codex_version;
 

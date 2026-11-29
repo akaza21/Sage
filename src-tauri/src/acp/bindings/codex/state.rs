@@ -4,9 +4,9 @@ mod approval_reviews;
 mod background_terminals;
 pub(crate) mod capabilities;
 mod fork;
+pub(crate) use fork::fork_reply;
 #[cfg(test)]
-pub(crate) use fork::MAX_FORK_RELEASE_ATTEMPTS;
-pub(crate) use fork::{MAX_UNRELEASED_FORKS, fork_reply};
+pub(crate) use fork::{MAX_FORK_RELEASE_ATTEMPTS, MAX_UNRELEASED_FORKS};
 pub(crate) mod command_explore;
 pub(crate) mod command_output_stream;
 mod command_snapshots;
@@ -16,7 +16,7 @@ mod errors;
 mod goal;
 mod hook_runs;
 mod mcp;
-pub(crate) use mcp::{McpListAnswer, unbounded_mcp_list};
+pub(crate) use mcp::{McpListAnswer, McpTracking, unbounded_mcp_list};
 mod mcp_tools;
 mod native_read;
 #[cfg(test)]
@@ -221,7 +221,7 @@ pub(crate) struct CodexAdapter {
     listed_sessions: Vec<String>,
     rate_limits_abandoned: rate_limits::AbandonedReads,
     terminals_tombstones: Vec<u64>,
-    mcp_read_tombstones: Vec<u64>,
+    mcp: McpTracking,
     skills: skills::Skills,
     pending_fork: Option<u64>,
     forks: fork::ForkLedger,

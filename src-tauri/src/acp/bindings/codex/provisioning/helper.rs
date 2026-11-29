@@ -4,12 +4,15 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{AclPlan, STAGE_NAME, SealedHandoff, hex};
-use crate::acp::bindings::codex::{
-    managed::ManagedStagingPrerequisite, manifest::MetadataValidatedPacket,
-};
+#[cfg(test)]
+use crate::acp::bindings::codex::managed::ManagedStagingPrerequisite;
+use crate::acp::bindings::codex::manifest::MetadataValidatedPacket;
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
 
+mod crypto;
 mod transaction;
+
+use crypto::{constant_time_equal, hmac_sha256, lower_even_hex, lower_hex};
 
 #[cfg(windows)]
 mod windows;
@@ -64,6 +67,7 @@ pub(crate) enum ElevatedHelperError {
     Rollback,
     #[error("the Codex elevated-helper committed but cleanup must be retried")]
     Cleanup,
+    #[cfg(test)]
     #[error("production elevation remains unavailable until the exact helper boundary is admitted")]
     ElevationBoundaryUnavailable,
 }
@@ -94,15 +98,17 @@ impl VerifiedHelperExecutable {
     }
 }
 
+#[cfg(test)]
 pub(crate) struct OneTimeHelperSecret([u8; 32]);
 
+#[cfg(test)]
 impl OneTimeHelperSecret {
-    #[cfg(test)]
     fn fixture(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
 }
 
+#[cfg(test)]
 impl Drop for OneTimeHelperSecret {
     fn drop(&mut self) {
         self.0.fill(0);
@@ -194,6 +200,7 @@ impl AuthenticatedHelperRequest {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn seal_helper_request(
     handoff: &SealedHandoff,
     stage_root: PathBuf,
@@ -203,6 +210,7 @@ pub(crate) fn seal_helper_request(
     seal_helper_request_with_secret(handoff, stage_root, helper, &secret.0)
 }
 
+#[cfg(test)]
 fn seal_helper_request_with_secret(
     handoff: &SealedHandoff,
     stage_root: PathBuf,
@@ -218,6 +226,7 @@ fn seal_helper_request_with_secret(
     )
 }
 
+#[cfg(test)]
 fn seal_helper_request_operation_with_secret(
     handoff: &SealedHandoff,
     stage_root: PathBuf,
@@ -253,6 +262,7 @@ pub(crate) fn helper_operation(bytes: &[u8]) -> Result<HelperOperation, Elevated
         .map_err(|_| ElevatedHelperError::Malformed)
 }
 
+#[cfg(test)]
 pub(crate) fn authenticate_helper_request(
     bytes: &[u8],
     secret: &OneTimeHelperSecret,
@@ -295,6 +305,7 @@ fn authenticate_helper_request_with_secret(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn request_production_elevation(
     _request: AuthenticatedHelperRequest,
 ) -> Result<ManagedStagingPrerequisite, ElevatedHelperError> {
@@ -381,56 +392,6 @@ fn validate_acl_plan(plan: &AclPlan, package: bool) -> Result<(), ElevatedHelper
         return Err(ElevatedHelperError::AclPlan);
     }
     Ok(())
-}
-
-fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
-    const BLOCK_BYTES: usize = 64;
-    let mut inner_key = [0x36_u8; BLOCK_BYTES];
-    let mut outer_key = [0x5c_u8; BLOCK_BYTES];
-    let hashed_key;
-    let key = if key.len() > BLOCK_BYTES {
-        hashed_key = Sha256::digest(key);
-        hashed_key.as_slice()
-    } else {
-        key
-    };
-    for (index, byte) in key.iter().enumerate() {
-        inner_key[index] ^= byte;
-        outer_key[index] ^= byte;
-    }
-    let mut inner = Sha256::new();
-    inner.update(inner_key);
-    inner.update(message);
-    let mut outer = Sha256::new();
-    outer.update(outer_key);
-    outer.update(inner.finalize());
-    outer.finalize().into()
-}
-
-fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
-    let mut difference = left.len() ^ right.len();
-    for index in 0..left.len().max(right.len()) {
-        difference |= usize::from(
-            left.get(index).copied().unwrap_or(0) ^ right.get(index).copied().unwrap_or(0),
-        );
-    }
-    difference == 0
-}
-
-fn lower_hex(value: &str, length: usize) -> bool {
-    value.len() == length
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn lower_even_hex(value: &str, minimum: usize, maximum: usize) -> bool {
-    value.len().is_multiple_of(2)
-        && value.len() >= minimum
-        && value.len() <= maximum
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 #[cfg(all(test, windows, feature = "codex-provisioning-helper"))]

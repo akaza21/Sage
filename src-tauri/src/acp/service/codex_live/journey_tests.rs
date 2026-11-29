@@ -674,24 +674,18 @@ async fn assert_lost_steer_result_after_reopen(
 fn unsigned_or_observation_only_cannot_launch() {
     let _serial = sage_test_support::test_wait::serial_process_guard();
     tauri::async_runtime::block_on(async {
-        for (registration, unavailable) in [
-            (
-                CodexBindingRegistration::unsigned_for_test(),
-                CodexAdmissionUnavailable::IndependentAdmission,
-            ),
-            (
-                CodexBindingRegistration::observation_only_for_test(),
-                CodexAdmissionUnavailable::ObservationOnly,
-            ),
-        ] {
-            let setup = FixtureSetup::in_memory(registration).await;
-            assert!(matches!(
-                setup.service.start_codex_session(&setup.root(), setup.start_command()).await,
-                Err(CodexSessionError::Binding(reason)) if reason == unavailable
-            ));
-            assert_job_zero();
-            setup.service.shutdown_blocking().unwrap();
-        }
+        let setup = FixtureSetup::in_memory(CodexBindingRegistration::unsigned_for_test()).await;
+        assert!(matches!(
+            setup
+                .service
+                .start_codex_session(&setup.root(), setup.start_command())
+                .await,
+            Err(CodexSessionError::Binding(
+                CodexAdmissionUnavailable::IndependentAdmission
+            ))
+        ));
+        assert_job_zero();
+        setup.service.shutdown_blocking().unwrap();
     });
 }
 
@@ -1143,6 +1137,10 @@ mod journey_shutdown_tests;
 #[cfg(windows)]
 #[path = "journey_tests/lane_tests.rs"]
 mod lane_tests;
+
+#[cfg(windows)]
+#[path = "journey_tests/shared_host_tests.rs"]
+mod shared_host_tests;
 
 #[cfg(all(feature = "acp-fixture", debug_assertions))]
 #[path = "journey_tests/native_claude_tests.rs"]

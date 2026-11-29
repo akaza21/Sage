@@ -2,8 +2,8 @@ use std::time::{Duration, Instant};
 
 use crate::acp::{
     bindings::adapter::{HarnessAdapter, ResourceMapper},
-    process::{TreeControl, TreeExit, graceful_exit},
-    runtime::{BoundedThread, ProjectIntentAuthority, terminal_detail},
+    process::{TreeExit, graceful_exit},
+    runtime::{BoundedThread, ProjectIntentAuthority, RunnerProcessControl, terminal_detail},
 };
 use sage_acp_protocol::lifecycle::TurnTerminalOutcome;
 
@@ -17,10 +17,10 @@ use super::{
 };
 use crate::acp::runtime::process_driver::WorkerReply;
 
-pub(super) fn finish<A, R, T, Auth>(
-    exit: RunnerExit<A, R, T>,
+pub(super) fn finish<A, R, T, Auth, C>(
+    exit: RunnerExit<A, R, T, C>,
     mailbox: &DriverMailbox,
-    control: &TreeControl,
+    control: &C,
     reader: &mut BoundedThread,
     watcher: &mut BoundedThread,
     _cleanup_deadline: Instant,
@@ -32,6 +32,7 @@ where
     T: StdinTransport + Send + 'static,
     A: Send + 'static,
     Auth: ProjectIntentAuthority,
+    C: RunnerProcessControl + 'static,
 {
     let already_closed = matches!(exit.state, FirstTurnWorkerState::Closed);
     let mut exit = exit;
@@ -71,7 +72,7 @@ where
             false
         };
         let requested = if graceful {
-            control.request_graceful_termination(exit.reason, graceful_exit::EXIT_GRACE)
+            control.request_graceful_termination_with_grace(exit.reason, graceful_exit::EXIT_GRACE)
         } else {
             control.request_termination(exit.reason)
         };
@@ -168,15 +169,16 @@ where
     )
 }
 
-fn runtime_loss<A, R, T>(
-    exit: &RunnerExit<A, R, T>,
+fn runtime_loss<A, R, T, C>(
+    exit: &RunnerExit<A, R, T, C>,
     root_exit: TreeExit,
-    control: &TreeControl,
+    control: &impl RunnerProcessControl,
 ) -> TurnTerminalOutcome
 where
     A: HarnessAdapter,
     R: ResourceMapper,
     T: StdinTransport,
+    C: RunnerProcessControl,
 {
     lost_runtime_outcome(
         exit.reason,
@@ -196,7 +198,7 @@ fn lost_runtime_outcome(
     teardown: Option<TurnTerminalOutcome>,
     root_exit: TreeExit,
     turn_watermark: Option<u64>,
-    control: &TreeControl,
+    control: &impl RunnerProcessControl,
 ) -> TurnTerminalOutcome {
     let root_exit = control
         .exit_before_termination()

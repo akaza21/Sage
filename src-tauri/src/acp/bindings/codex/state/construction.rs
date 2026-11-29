@@ -2,9 +2,7 @@ use super::{
     CodexAdapter, CommandItemSnapshots, SubagentLabels, TurnStartCorrelations,
     errors::observed_platform,
 };
-use crate::acp::bindings::codex::{
-    admission::AdmittedCodexBinding, manifest::MetadataValidatedPacket,
-};
+use crate::acp::bindings::codex::admission::AdmittedCodexBinding;
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 
 impl CodexAdapter {
@@ -35,20 +33,34 @@ impl CodexAdapter {
         self.observed_build_characterisation = Some(characterisation);
     }
 
-    pub(crate) fn from_metadata_packet(
-        packet: &MetadataValidatedPacket,
+    #[cfg(test)]
+    pub(crate) fn for_test(
         binding_digest: [u8; 32],
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
+    ) -> Self {
+        Self::new_base(
+            binding_digest,
+            runtime_epoch,
+            session_id,
+            crate::acp::bindings::codex::test_identity::MANAGED_CODEX_HOME.into(),
+        )
+    }
+
+    fn new_base(
+        binding_digest: [u8; 32],
+        runtime_epoch: RuntimeEpoch,
+        session_id: SageAgentSessionId,
+        codex_home: String,
     ) -> Self {
         Self {
             binding_digest,
             runtime_epoch,
             session_id,
-            platform: packet.metadata().platform,
-            codex_home: packet.codex_home().to_string_lossy().into_owned(),
-            runtime_version: packet.metadata().codex_runtime_version.clone(),
-            capability_ceiling: packet.capability_ceiling().clone(),
+            platform: super::super::manifest::Platform::WindowsX86_64,
+            codex_home,
+            runtime_version: sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION.into(),
+            capability_ceiling: super::super::manifest::pinned_capability_ceiling(),
             observed_build_characterisation: None,
             #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
             desktop_fixture: false,
@@ -95,7 +107,7 @@ impl CodexAdapter {
             listed_sessions: Vec::new(),
             rate_limits_abandoned: super::rate_limits::AbandonedReads::default(),
             terminals_tombstones: Vec::new(),
-            mcp_read_tombstones: Vec::new(),
+            mcp: super::McpTracking::default(),
             skills: Default::default(),
             pending_fork: None,
             forks: super::fork::ForkLedger::default(),
@@ -109,11 +121,11 @@ impl CodexAdapter {
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
     ) -> Self {
-        let mut adapter = Self::from_metadata_packet(
-            binding.packet(),
+        let mut adapter = Self::new_base(
             binding.binding_digest(),
             runtime_epoch,
             session_id,
+            String::new(),
         );
         if binding.is_observed() || binding.is_desktop_fixture() {
             adapter.runtime_version = binding.harness_version().to_owned();

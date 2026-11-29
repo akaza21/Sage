@@ -6,6 +6,7 @@ impl RuntimeSlot {
         self.config.clear_all();
         self.goal.clear_all();
         self.commands.clear_all();
+        self.mcp.clear_all();
         self.usage.clear_all();
         let retained = match &*state {
             State::Primed { owner, host }
@@ -53,5 +54,13 @@ impl RuntimeSlot {
         }
         *state = State::Stopped;
         Ok(())
+    }
+
+    pub(super) fn clear_channels(&self, owner: &RuntimeOwner) {
+        self.config.clear(owner);
+        self.goal.clear(owner);
+        self.commands.clear(owner);
+        self.mcp.clear(owner);
+        self.usage.clear(owner);
     }
 }

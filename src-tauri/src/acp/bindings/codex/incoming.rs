@@ -15,7 +15,7 @@ use super::{
 pub(super) mod support;
 use support::{capability, error_payload, identity, text};
 pub(in crate::acp::bindings::codex) use support::{
-    command_output_token, sanitize, sanitize_hiding_paths, validate_shape,
+    command_output_token, sanitize_hiding_paths, validate_shape,
 };
 
 mod items;
@@ -198,8 +198,11 @@ pub(crate) enum IncomingEvent {
         request_id: u64,
         accepted: bool,
     },
-    Unsupported(NormalizedPayload),
     Error(NormalizedPayload),
+    McpOauthCompleted,
+    McpListRefreshed {
+        updated: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

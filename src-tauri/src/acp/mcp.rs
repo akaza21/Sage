@@ -2,7 +2,10 @@ use serde_json::{Value, json};
 use std::fmt;
 
 mod browser_notice;
+pub(crate) mod channel;
 pub(crate) mod inventory;
+
+pub(crate) use channel::{McpChangedV1, McpChannel, McpNoticeSink};
 
 const MAX_SERVERS: usize = 16;
 const MAX_NAME: usize = 128;

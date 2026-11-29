@@ -50,6 +50,7 @@ pub(crate) struct RuntimeSlot {
     state: Mutex<State>,
     pub(crate) config: Arc<crate::acp::session_config::ConfigChannel>,
     pub(crate) commands: Arc<crate::acp::slash_commands::CommandChannel>,
+    pub(crate) mcp: Arc<crate::acp::mcp::McpChannel>,
     pub(crate) goal: Arc<crate::acp::goal::GoalChannel>,
     pub(crate) usage: Arc<sage_acp_protocol::usage::UsageChannel>,
     pub(crate) harness_access: super::harness_access::HarnessAccessSlot,
@@ -61,6 +62,7 @@ impl RuntimeSlot {
             state: Mutex::new(State::Empty),
             config: Arc::new(crate::acp::session_config::ConfigChannel::default()),
             commands: Arc::default(),
+            mcp: Arc::default(),
             goal: Arc::new(crate::acp::goal::GoalChannel::default()),
             usage: Arc::default(),
             harness_access: Default::default(),
@@ -171,10 +173,7 @@ impl RuntimeSlot {
         let mut state = self.lock();
         match &*state {
             State::Starting { owner: current } if current == owner => {
-                self.config.clear(owner);
-                self.goal.clear(owner);
-                self.commands.clear(owner);
-                self.usage.clear(owner);
+                self.clear_channels(owner);
                 *state = State::Empty;
                 Ok(())
             }
@@ -201,10 +200,7 @@ impl RuntimeSlot {
             State::Starting { owner: current } | State::StartingRecovery { owner: current }
                 if current == owner =>
             {
-                self.config.clear(owner);
-                self.goal.clear(owner);
-                self.commands.clear(owner);
-                self.usage.clear(owner);
+                self.clear_channels(owner);
                 *state = State::Empty;
                 Ok(())
             }
@@ -239,10 +235,7 @@ impl RuntimeSlot {
                 owner: current,
                 host: current_host,
             } if current == owner && Arc::ptr_eq(current_host, host) => {
-                self.config.clear(owner);
-                self.goal.clear(owner);
-                self.commands.clear(owner);
-                self.usage.clear(owner);
+                self.clear_channels(owner);
                 *state = State::Empty;
                 Ok(())
             }
@@ -285,10 +278,7 @@ impl RuntimeSlot {
         let mut state = self.lock();
         match &*state {
             State::Starting { owner: current } if current == owner => {
-                self.config.clear(owner);
-                self.goal.clear(owner);
-                self.commands.clear(owner);
-                self.usage.clear(owner);
+                self.clear_channels(owner);
                 *state = State::StartingRecovery {
                     owner: current.clone(),
                 };
@@ -307,6 +297,7 @@ impl RuntimeSlot {
                     .map_err(|_| RuntimeSlotError::Recovery)?;
                 self.goal.clear(owner);
                 self.commands.clear(owner);
+                self.mcp.clear(owner);
                 self.usage.clear(owner);
                 *state = State::Recovery {
                     owner: current.clone(),
@@ -318,6 +309,7 @@ impl RuntimeSlot {
             State::Recovery { owner: current, .. } if current == owner => {
                 self.goal.clear(owner);
                 self.commands.clear(owner);
+                self.mcp.clear(owner);
                 self.usage.clear(owner);
                 self.config
                     .remove(owner)
@@ -344,10 +336,7 @@ impl RuntimeSlot {
                 owner: current,
                 host: current_host,
             } if current == owner && Arc::ptr_eq(current_host, host) => {
-                self.config.clear(owner);
-                self.goal.clear(owner);
-                self.commands.clear(owner);
-                self.usage.clear(owner);
+                self.clear_channels(owner);
                 *state = State::Empty;
                 Ok(())
             }
@@ -377,10 +366,7 @@ impl RuntimeSlot {
                 owner: current,
                 host: current_host,
             } if current == owner && Arc::ptr_eq(current_host, host) => {
-                self.config.clear(owner);
-                self.goal.clear(owner);
-                self.commands.clear(owner);
-                self.usage.clear(owner);
+                self.clear_channels(owner);
                 *state = State::Empty;
                 Ok(())
             }

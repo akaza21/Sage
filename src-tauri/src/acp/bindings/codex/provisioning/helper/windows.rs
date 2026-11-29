@@ -56,13 +56,6 @@ impl ElevatedHelperProcess {
     }
 }
 
-#[cfg(test)]
-impl ElevatedHelperProcess {
-    fn fixture() -> Self {
-        Self(())
-    }
-}
-
 pub(crate) fn execute_authenticated_request(
     _process: &ElevatedHelperProcess,
     request: &AuthenticatedHelperRequest,

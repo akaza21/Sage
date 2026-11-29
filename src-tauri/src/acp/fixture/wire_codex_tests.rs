@@ -73,9 +73,7 @@ fn codex_menu_negotiates_confirmed_model_and_effort_with_complete_catalog() {
         model["supportedReasoningEfforts"]
     );
     assert!(output.len() < 1_024);
-    use crate::acp::bindings::codex::{
-        CodexAdapter, IncomingEvent, IngressDisposition, parse_packet_metadata,
-    };
+    use crate::acp::bindings::codex::{CodexAdapter, IncomingEvent, IngressDisposition};
     use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
     for case_id in ["codex-model-menu", "codex-effort-menu"] {
         let frames = capture::replay_native_before(
@@ -95,12 +93,7 @@ fn codex_menu_negotiates_confirmed_model_and_effort_with_complete_catalog() {
         assert_eq!(frames[1]["result"]["model"], "fixture-model-fast");
         assert_eq!(frames[1]["result"]["reasoningEffort"], "high");
     }
-    let packet = parse_packet_metadata(include_bytes!(
-        "../../../testdata/acp/codex/candidate-windows.json"
-    ))
-    .unwrap();
-    let mut adapter = CodexAdapter::from_metadata_packet(
-        &packet,
+    let mut adapter = CodexAdapter::for_test(
         [7; 32],
         RuntimeEpoch::new(1).unwrap(),
         SageAgentSessionId::parse("menu-session").unwrap(),

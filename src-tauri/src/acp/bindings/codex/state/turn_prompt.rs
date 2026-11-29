@@ -34,6 +34,7 @@ impl CodexAdapter {
         )?)
     }
 
+    #[cfg(test)]
     pub(crate) fn prompt(
         &mut self,
         id: u64,
@@ -43,6 +44,7 @@ impl CodexAdapter {
         self.prompt_with_access_mode(id, prompt, client_message_id, SessionAccessMode::ReadOnly)
     }
 
+    #[cfg(test)]
     pub(crate) fn prompt_with_access_mode(
         &mut self,
         id: u64,

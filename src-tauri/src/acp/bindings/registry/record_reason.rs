@@ -14,8 +14,6 @@ impl BindingRecord {
                 .err()
                 .map(|_| HarnessUnavailableReason::DriftDetected),
             Admission::Codex(admission) => admission.unavailable().map(|reason| match reason {
-                Codex::Platform => HarnessUnavailableReason::PlatformUnsupported,
-                Codex::ObservationOnly => HarnessUnavailableReason::ObservationOnly,
                 Codex::IndependentAdmission => HarnessUnavailableReason::AdmissionIncomplete,
                 Codex::Drift => HarnessUnavailableReason::DriftDetected,
                 Codex::Projection(_) => HarnessUnavailableReason::CapabilityProjectionUnavailable,

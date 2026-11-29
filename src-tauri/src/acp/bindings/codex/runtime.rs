@@ -27,6 +27,7 @@ use snapshots::ItemSnapshots;
 
 mod harness;
 mod ingress;
+mod mcp_refresh;
 mod model_config;
 pub(crate) use model_config::launch_effort_option;
 mod title_request;
@@ -231,25 +232,12 @@ impl CodexRuntime {
                 current_model,
                 current_effort,
             } => (
-                {
-                    self.snapshots.clear();
-                    self.adopt_ready_settings(current_model, current_effort);
-                    AdapterEvent::SessionReady {
-                        id: identity(id),
-                        loaded: false,
-                    }
-                },
-                None,
+                self.session_ready_event(id, current_model, current_effort),
+                self.queued_mcp_refresh_egress()?,
             ),
             IncomingEvent::SessionLoaded { id } => (
-                {
-                    self.snapshots.clear();
-                    AdapterEvent::SessionReady {
-                        id: identity(id),
-                        loaded: true,
-                    }
-                },
-                None,
+                self.session_loaded_event(id),
+                self.queued_mcp_refresh_egress()?,
             ),
             IncomingEvent::Models {
                 models,
@@ -406,7 +394,13 @@ impl CodexRuntime {
                 },
                 None,
             ),
-            IncomingEvent::Unsupported(payload) => (AdapterEvent::Unsupported(payload), None),
+            IncomingEvent::McpOauthCompleted => {
+                (AdapterEvent::Absorbed, self.trigger_mcp_refresh_egress()?)
+            }
+            IncomingEvent::McpListRefreshed { updated } => (
+                AdapterEvent::Absorbed,
+                self.finish_mcp_refresh_egress(updated)?,
+            ),
             IncomingEvent::Error(payload) => (AdapterEvent::Error(payload), None),
         };
         Ok((event, egress))

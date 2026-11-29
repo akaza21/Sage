@@ -21,16 +21,6 @@ impl CodexBindingRegistration {
     }
 
     #[cfg(all(test, windows))]
-    pub(crate) fn observation_only_for_test() -> Self {
-        let registration = Self::unavailable_for_test();
-        assert_eq!(
-            registration.refuse_independent_launch_after_workstation_authenticode_observation(),
-            CodexAdmissionUnavailable::ObservationOnly
-        );
-        registration
-    }
-
-    #[cfg(all(test, windows))]
     pub(crate) fn admitted_for_test() -> Self {
         Self {
             authority: Arc::new(CodexRegistrationAuthority {
@@ -80,15 +70,7 @@ impl CodexBindingRegistration {
             CodexRegistrationState::Admitted(binding) => Arc::clone(binding),
             CodexRegistrationState::Unavailable(_) => panic!("registration already unavailable"),
         };
-        std::fs::write(
-            binding
-                .packet()
-                .codex_home()
-                .join("sessions")
-                .join("registration-drift"),
-            b"drift",
-        )
-        .unwrap();
+        std::fs::write(&binding.entrypoint().path, b"@echo off\r\nrem drifted\r\n").unwrap();
     }
 
     #[cfg(test)]

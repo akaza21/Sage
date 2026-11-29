@@ -1,11 +1,7 @@
-use super::{AdmittedCodexBinding, BINDING_ID, CodexLaunchEnvironment, EntrypointIdentity};
+use super::{AdmittedCodexBinding, BINDING_ID, EntrypointIdentity};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum CodexAdmissionUnavailable {
-    #[error("Codex Harness Admission is unavailable on this platform")]
-    Platform,
-    #[error("the workstation can only observe the Codex Authenticode role")]
-    ObservationOnly,
     #[error("the exact Codex Binding has not completed independent Harness Admission")]
     IndependentAdmission,
     #[error("the admitted Codex Binding changed after admission")]
@@ -120,16 +116,6 @@ impl AdmittedCodexBinding {
             .pop_front()
     }
 
-    pub(crate) fn packet(&self) -> &super::MetadataValidatedPacket {
-        &self.packet
-    }
-
-    pub(crate) fn environment(&self) -> &CodexLaunchEnvironment {
-        self.environment
-            .as_ref()
-            .expect("managed environment is not available for observed Codex")
-    }
-
     pub(crate) fn launch_environment(&self) -> &[(String, String)] {
         #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
         if let Some(fixture) = &self.desktop_fixture {
@@ -138,25 +124,21 @@ impl AdmittedCodexBinding {
         self.observed
             .as_ref()
             .map(|observed| observed.environment.as_slice())
-            .unwrap_or_else(|| self.environment().entries())
+            .unwrap_or(&[])
     }
 
     pub(crate) fn capability_ceiling(
         &self,
     ) -> Result<sage_acp_protocol::intent::CapabilitySnapshotV1, CodexAdmissionUnavailable> {
+        let ceiling = super::super::manifest::pinned_capability_ceiling();
         #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
         if self.is_desktop_fixture() {
-            return super::super::degrade::projected_desktop_fixture_capabilities(
-                self.packet.capability_ceiling(),
-            )
-            .map_err(CodexAdmissionUnavailable::from);
+            return super::super::degrade::projected_desktop_fixture_capabilities(&ceiling)
+                .map_err(CodexAdmissionUnavailable::from);
         }
-        super::super::degrade::projected_capabilities(
-            self.packet.capability_ceiling(),
-            self.observed_build(),
-        )
-        .map(|(snapshot, _)| snapshot)
-        .map_err(CodexAdmissionUnavailable::from)
+        super::super::degrade::projected_capabilities(&ceiling, self.observed_build())
+            .map(|(snapshot, _)| snapshot)
+            .map_err(CodexAdmissionUnavailable::from)
     }
 
     pub(crate) fn model_discovery_available(&self) -> Result<bool, CodexAdmissionUnavailable> {
@@ -172,7 +154,7 @@ impl AdmittedCodexBinding {
             return Ok(false);
         }
         super::super::degrade::projected_capabilities(
-            self.packet.capability_ceiling(),
+            &super::super::manifest::pinned_capability_ceiling(),
             self.observed_build(),
         )
         .map(|(_, available)| available)

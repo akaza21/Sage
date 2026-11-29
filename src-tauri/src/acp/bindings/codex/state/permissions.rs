@@ -117,14 +117,6 @@ impl CodexAdapter {
         Ok(())
     }
 
-    pub(crate) fn advance_permission_decline(
-        &mut self,
-        request_id: &str,
-        next: ServerRequestState,
-    ) -> Result<(), AdapterError> {
-        self.advance_permission(request_id, next)
-    }
-
     /// Returns the native app-server cancellation response. MCP elicitations
     /// cancel; command/file approvals retain their decline response, and
     /// granular permission requests return an empty permission set. The

@@ -4,7 +4,7 @@ use std::{collections::VecDeque, time::Duration};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::acp::{bindings::codex::parse_packet_metadata, transport::IncrementalFrameDecoder};
+use crate::acp::transport::IncrementalFrameDecoder;
 use sage_acp_protocol::contract::RuntimeEpoch;
 
 const LOGIN: &str = "7be3f527-7a5a-41e5-9e5f-a1a74b42f86b";
@@ -365,11 +365,7 @@ fn wrong_ids_login_identity_methods_eof_timeout_and_cleanup_fail_closed() {
 }
 
 fn protocol() -> CodexAuthProtocol {
-    let packet = parse_packet_metadata(include_bytes!(
-        "../../../../../../testdata/acp/codex/candidate-windows.json"
-    ))
-    .unwrap();
-    CodexAuthProtocol::new(&packet, [9; 32], RuntimeEpoch::new(73).unwrap())
+    CodexAuthProtocol::for_test([9; 32], RuntimeEpoch::new(73).unwrap())
 }
 
 fn transport<const N: usize>(frames: [Frame; N]) -> ScriptTransport {

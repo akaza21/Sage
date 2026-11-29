@@ -5,11 +5,10 @@ use std::{
 
 use crate::acp::{
     bindings::adapter::{HarnessAdapter, ResourceMapper},
-    process::StdoutEndpoint,
     runtime::{
         ActivationProcessDriver, ActivationProjectionRecoveryHandoff, ActivationTransport,
-        ActivationZeroProcessHandoff, CoordinatorActivationJournal, HostError,
-        ProjectIntentAuthority, RuntimeHost,
+        ActivationZeroProcessHandoff, BlockingStdout, CoordinatorActivationJournal, HostError,
+        ProjectIntentAuthority, RunnerControl, RunnerProcessControl, RuntimeHost,
     },
 };
 
@@ -55,11 +54,12 @@ impl From<ActivationStartupStep> for RunnerStartSubstep {
     dead_code,
     reason = "callers consume the retained authority; nothing reads the cause yet"
 )]
-pub(crate) enum ActivationStartFailure<A, R, T>
+pub(crate) enum ActivationStartFailure<A, R, T, C = RunnerControl>
 where
     A: HarnessAdapter,
     R: ResourceMapper,
     T: StdinTransport + ActivationTransport,
+    C: RunnerProcessControl,
 {
     Teardown {
         handoff: ActivationZeroProcessHandoff<
@@ -82,13 +82,7 @@ where
         substep: RunnerStartSubstep,
     },
     Retained {
-        driver: ActivationProcessDriver<
-            A,
-            CoordinatorActivationJournal,
-            R,
-            T,
-            crate::acp::process::TreeControl,
-        >,
+        driver: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, C>,
         error: HostError,
         substep: RunnerStartSubstep,
     },
@@ -98,19 +92,26 @@ where
     },
 }
 
-pub(crate) struct RunInput<A, R, T, Auth>
-where
+pub(crate) struct RunInput<
+    A,
+    R,
+    T,
+    Auth,
+    Out = crate::acp::process::StdoutEndpoint,
+    C = RunnerControl,
+> where
     A: HarnessAdapter,
     R: ResourceMapper,
     T: StdinTransport + ActivationTransport,
     Auth: ProjectIntentAuthority,
+    Out: BlockingStdout + Send + 'static,
+    C: RunnerProcessControl,
 {
     pub(crate) context: FirstTurnWorkerContext<Auth>,
-    pub(crate) stdout: StdoutEndpoint,
+    pub(crate) stdout: Out,
     pub(crate) host: Weak<RuntimeHost>,
     pub(crate) mailbox: Arc<DriverMailbox>,
-    pub(crate) control: crate::acp::process::TreeControl,
-    pub(crate) ready: mpsc::SyncSender<Result<(), ActivationStartFailure<A, R, T>>>,
+    pub(crate) ready: mpsc::SyncSender<Result<(), ActivationStartFailure<A, R, T, C>>>,
     pub(crate) cleanup_deadline: Instant,
 }
 

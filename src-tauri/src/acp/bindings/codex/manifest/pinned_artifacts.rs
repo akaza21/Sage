@@ -262,6 +262,7 @@ pub(super) const PINNED_ARTIFACTS: [ExpectedArtifact; 47] = [
 
 /// The bundled `vcruntime140.dll` carries Microsoft's signature instead, so it
 /// is admitted by its pinned hash alone.
+#[cfg(test)]
 pub(in crate::acp::bindings::codex) const AUTHENTICODE_SIGNED_FILES: [&str; 30] = [
     r"vendor\x86_64-pc-windows-msvc\bin\codex.exe",
     r"vendor\x86_64-pc-windows-msvc\bin\codex-code-mode-host.exe",
@@ -295,6 +296,7 @@ pub(in crate::acp::bindings::codex) const AUTHENTICODE_SIGNED_FILES: [&str; 30] 
     r"vendor\x86_64-pc-windows-msvc\codex-resources\voice\bin\z.dll",
 ];
 
+#[cfg(test)]
 pub(in crate::acp::bindings::codex) const AUTHENTICODE_UNSIGNED_FILES: [&str; 1] =
     [r"vendor\x86_64-pc-windows-msvc\codex-path\rg.exe"];
 

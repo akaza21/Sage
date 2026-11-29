@@ -5,6 +5,7 @@ use std::sync::Arc;
 impl NativeRuntime {
     pub(super) fn publish_config(&self) -> Result<(), AdapterRuntimeError> {
         self.publish_commands();
+        self.publish_mcp();
         if let Some((owner, channel)) = &self.1 {
             match self.0.session_config() {
                 Some(config) => channel.update(owner, config),
@@ -81,6 +82,15 @@ impl NativeRuntime {
         channel: Arc<crate::acp::slash_commands::CommandChannel>,
     ) {
         self.3 = Some((owner, channel));
+    }
+
+    pub(crate) fn attach_mcp(
+        &mut self,
+        owner: RuntimeOwner,
+        channel: Arc<crate::acp::mcp::McpChannel>,
+    ) {
+        channel.attach(&owner);
+        self.7 = Some((owner, channel));
     }
 
     pub(crate) fn attach_catalog_capabilities(

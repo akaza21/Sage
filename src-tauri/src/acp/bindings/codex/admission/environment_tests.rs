@@ -20,7 +20,10 @@ impl Default for TestLaunchInputs {
     fn default() -> Self {
         let home = std::env::temp_dir();
         #[cfg(windows)]
-        let windows = super::super::authority::system_windows_directory_for_test().unwrap();
+        let windows = std::env::var_os("SystemRoot")
+            .or_else(|| std::env::var_os("WINDIR"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
         #[cfg(not(windows))]
         let windows = PathBuf::from("/test/windows");
         let variables = [
@@ -66,6 +69,16 @@ impl AdmittedCodexBinding {
     ) -> Result<Self, CodexAdmissionUnavailable> {
         Self::admit_observed_with_inputs(executable, version, Arc::new(TestLaunchInputs::default()))
     }
+
+    pub(super) fn admit_observed_with_node_for_test(
+        executable: PathBuf,
+        version: String,
+        node_directory: PathBuf,
+    ) -> Result<Self, CodexAdmissionUnavailable> {
+        let inputs = Arc::new(TestLaunchInputs::default());
+        inputs.0.lock().unwrap().node = Some(node_directory);
+        Self::admit_observed_with_inputs(executable, version, inputs)
+    }
 }
 
 impl super::CodexBindingRegistration {
@@ -79,6 +92,17 @@ impl super::CodexBindingRegistration {
             version,
             Arc::new(TestLaunchInputs::default()),
         )
+    }
+
+    pub(crate) fn authenticate_observed_with_node_for_test(
+        &self,
+        executable: PathBuf,
+        version: String,
+        node_directory: PathBuf,
+    ) -> Result<Arc<AdmittedCodexBinding>, CodexAdmissionUnavailable> {
+        let inputs = Arc::new(TestLaunchInputs::default());
+        inputs.0.lock().unwrap().node = Some(node_directory);
+        self.authenticate_observed_with_inputs(executable, version, inputs)
     }
 }
 

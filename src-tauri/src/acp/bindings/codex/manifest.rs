@@ -1,3 +1,4 @@
+#[cfg(feature = "codex-provisioning-helper")]
 use std::path::{Path, PathBuf};
 
 pub(crate) fn known_commands() -> &'static crate::acp::command_placement::KnownCommandTable {
@@ -9,28 +10,39 @@ pub(crate) fn known_commands() -> &'static crate::acp::command_placement::KnownC
     )
 }
 
+#[cfg(feature = "codex-provisioning-helper")]
+use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
+use sage_acp_protocol::codex_protocol::PINNED_PROTOCOL_IDENTITY;
+use sage_acp_protocol::pinned_schema_sha256;
+#[cfg(feature = "codex-provisioning-helper")]
+use sage_acp_protocol::{pinned_codex_version, pinned_schema_prefix};
 use serde::Deserialize;
 
-use super::{
-    installed_role::{SignedInstalledRole, admit_installed_role},
-    trust_root::{WinVerifyTrustCatalog, verify_installed_authenticode},
-};
-use sage_acp_protocol::codex_protocol::{PINNED_CODEX_VERSION, PINNED_PROTOCOL_IDENTITY};
-use sage_acp_protocol::{pinned_codex_version, pinned_schema_prefix, pinned_schema_sha256};
-
+#[cfg(feature = "codex-provisioning-helper")]
 const MANIFEST_BYTES: usize = 64 * 1024;
+#[cfg(feature = "codex-provisioning-helper")]
 const ARTIFACTS_MAX: usize = 64;
+#[cfg(feature = "codex-provisioning-helper")]
 const ARTIFACT_BYTES_MAX: u64 = 1024 * 1024 * 1024;
+#[cfg(feature = "codex-provisioning-helper")]
 const PATH_BYTES_MAX: usize = 32 * 1024;
 /// Source commit of the pinned release, from the package's SLSA provenance.
+#[cfg(feature = "codex-provisioning-helper")]
 pub(super) const PINNED_CODEX_COMMIT: &str = "086ccc833bc9cf01024ad2dd6af7dbd421b6bf9a";
+#[cfg(feature = "codex-provisioning-helper")]
 const PINNED_PACKAGE_NAME: &str = "@openai/codex";
+#[cfg(feature = "codex-provisioning-helper")]
 pub(super) const PINNED_PACKAGE_VERSION: &str = concat!(pinned_codex_version!(), "-win32-x64");
+#[cfg(feature = "codex-provisioning-helper")]
 const PINNED_PACKAGE_SHA1: &str = "d79951fa28f9fd34c245c84723e2eb547c9acf73";
+#[cfg(feature = "codex-provisioning-helper")]
 const PINNED_PACKAGE_INTEGRITY: &str = "sha512-duPCBwflc8qhQdLekbL8fDYF646tW4gj0/l9BDnsVhEzoqm6OwxMAJXDFwSOLUUJPCmjBeM+eHYAx4fP/hwfjg==";
+#[cfg(feature = "codex-provisioning-helper")]
 const PINNED_PACKAGE_PACKED_BYTES: u64 = 181_015_521;
+#[cfg(feature = "codex-provisioning-helper")]
 pub(super) const PINNED_PACKAGE_UNPACKED_BYTES: u64 = 501_483_647;
 pub(crate) const PINNED_SCHEMA_SHA256: &str = pinned_schema_sha256!();
+#[cfg(feature = "codex-provisioning-helper")]
 const PINNED_CODEX_HOME_SUFFIX: &str = concat!(
     r"CodexState\codex-app-server-",
     pinned_codex_version!(),
@@ -38,11 +50,12 @@ const PINNED_CODEX_HOME_SUFFIX: &str = concat!(
     pinned_schema_prefix!()
 );
 
+#[cfg(feature = "codex-provisioning-helper")]
 mod pinned_artifacts;
 
-pub(super) use pinned_artifacts::{
-    AUTHENTICODE_SIGNED_FILES, AUTHENTICODE_UNSIGNED_FILES, PINNED_ARTIFACT_COUNT,
-};
+#[cfg(feature = "codex-provisioning-helper")]
+pub(super) use pinned_artifacts::PINNED_ARTIFACT_COUNT;
+#[cfg(feature = "codex-provisioning-helper")]
 use pinned_artifacts::{ExpectedArtifact, PINNED_ARTIFACTS};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -54,6 +67,29 @@ pub(crate) enum Platform {
     MacosX86_64,
 }
 
+#[cfg(test)]
+impl Platform {
+    pub(crate) const fn current() -> Self {
+        #[cfg(target_os = "windows")]
+        {
+            Self::WindowsX86_64
+        }
+        #[cfg(target_os = "linux")]
+        {
+            Self::LinuxX86_64
+        }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            Self::MacosAarch64
+        }
+        #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+        {
+            Self::MacosX86_64
+        }
+    }
+}
+
+#[cfg(feature = "codex-provisioning-helper")]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Artifact {
@@ -62,6 +98,7 @@ pub(crate) struct Artifact {
     pub byte_len: u64,
 }
 
+#[cfg(feature = "codex-provisioning-helper")]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct CuratedPacketMetadata {
@@ -101,18 +138,21 @@ pub(crate) struct CuratedCapabilityCeiling {
     pub collaboration_event_projection: bool,
 }
 
+#[cfg(feature = "codex-provisioning-helper")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum StatePolicy {
     IsolatedBindingDirectory,
 }
 
+#[cfg(feature = "codex-provisioning-helper")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Transport {
     StdioJsonl,
 }
 
+#[cfg(feature = "codex-provisioning-helper")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum WorkspacePolicy {
@@ -123,26 +163,13 @@ pub(crate) enum WorkspacePolicy {
 /// This type has not inspected the physical files. In particular, it does not
 /// prove canonical paths, file hashes, signatures, reparse-point safety, ACLs,
 /// immutability, or launch-time identity.
+#[cfg(feature = "codex-provisioning-helper")]
 pub(crate) struct MetadataValidatedPacket(CuratedPacketMetadata);
 
+#[cfg(feature = "codex-provisioning-helper")]
 impl MetadataValidatedPacket {
     pub(crate) fn metadata(&self) -> &CuratedPacketMetadata {
         &self.0
-    }
-
-    pub(crate) fn require_physical_admission(
-        &self,
-    ) -> Result<SignedInstalledRole, PhysicalAdmissionUnavailable> {
-        let entrypoint = &self.0.entrypoint;
-        let signature = verify_installed_authenticode(
-            &WinVerifyTrustCatalog,
-            self,
-            PINNED_ARTIFACTS[0].relative_path,
-            &entrypoint.path,
-        )
-        .map_err(|_| PhysicalAdmissionUnavailable::ArtifactNotAdmitted)?;
-        admit_installed_role(self, signature)
-            .map_err(|_| PhysicalAdmissionUnavailable::ArtifactNotAdmitted)
     }
 
     pub(crate) fn codex_home(&self) -> &Path {
@@ -156,10 +183,6 @@ impl MetadataValidatedPacket {
             debug_assert!(removed, "validated entrypoint has the pinned suffix");
         }
         root
-    }
-
-    pub(crate) fn capability_ceiling(&self) -> &CuratedCapabilityCeiling {
-        &self.0.capability_ceiling
     }
 
     pub(super) fn physical_artifact_claims(
@@ -176,19 +199,14 @@ impl MetadataValidatedPacket {
 }
 
 /// The pinned package's Windows relative paths, entrypoint first.
-#[cfg(test)]
+#[cfg(all(test, feature = "codex-provisioning-helper"))]
 pub(super) fn pinned_artifact_paths() -> impl Iterator<Item = &'static str> {
     PINNED_ARTIFACTS
         .iter()
         .map(|artifact| artifact.relative_path)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum PhysicalAdmissionUnavailable {
-    #[error("the exact Codex artifact has not been independently admitted")]
-    ArtifactNotAdmitted,
-}
-
+#[cfg(feature = "codex-provisioning-helper")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum PacketMetadataError {
     #[error("packet metadata exceeds its byte limit")]
@@ -201,6 +219,7 @@ pub(crate) enum PacketMetadataError {
     Artifact,
 }
 
+#[cfg(feature = "codex-provisioning-helper")]
 pub(crate) fn parse_packet_metadata(
     bytes: &[u8],
 ) -> Result<MetadataValidatedPacket, PacketMetadataError> {
@@ -213,6 +232,7 @@ pub(crate) fn parse_packet_metadata(
     Ok(MetadataValidatedPacket(metadata))
 }
 
+#[cfg(feature = "codex-provisioning-helper")]
 fn validate_packet_metadata(metadata: &CuratedPacketMetadata) -> Result<(), PacketMetadataError> {
     if metadata.schema_version != 1
         || metadata.binding_id != "codex-app-server"
@@ -263,7 +283,7 @@ fn validate_packet_metadata(metadata: &CuratedPacketMetadata) -> Result<(), Pack
     Ok(())
 }
 
-fn pinned_capability_ceiling() -> CuratedCapabilityCeiling {
+pub(super) fn pinned_capability_ceiling() -> CuratedCapabilityCeiling {
     CuratedCapabilityCeiling {
         protocol_identity: PINNED_PROTOCOL_IDENTITY.into(),
         new_session: true,
@@ -278,6 +298,7 @@ fn pinned_capability_ceiling() -> CuratedCapabilityCeiling {
     }
 }
 
+#[cfg(feature = "codex-provisioning-helper")]
 fn validate_expected_artifact(
     artifact: &Artifact,
     expected: ExpectedArtifact,
@@ -299,6 +320,7 @@ fn validate_expected_artifact(
     Ok(root)
 }
 
+#[cfg(feature = "codex-provisioning-helper")]
 fn validate_codex_home(path: &Path, package_root: &str) -> Result<(), PacketMetadataError> {
     let raw = path.as_os_str().to_string_lossy();
     if raw.is_empty()
@@ -319,10 +341,12 @@ fn validate_codex_home(path: &Path, package_root: &str) -> Result<(), PacketMeta
     Ok(())
 }
 
+#[cfg(feature = "codex-provisioning-helper")]
 fn same_or_descendant(path: &str, parent: &str) -> bool {
     path == parent || path.starts_with(&format!(r"{parent}\"))
 }
 
+#[cfg(feature = "codex-provisioning-helper")]
 fn validate_artifact(artifact: &Artifact, platform: Platform) -> Result<u64, PacketMetadataError> {
     let path = artifact.path.as_os_str().to_string_lossy();
     if path.is_empty()
@@ -337,6 +361,7 @@ fn validate_artifact(artifact: &Artifact, platform: Platform) -> Result<u64, Pac
     Ok(artifact.byte_len)
 }
 
+#[cfg(feature = "codex-provisioning-helper")]
 fn absolute_normalized(path: &Path, platform: Platform) -> bool {
     let raw = path.as_os_str().to_string_lossy();
     match platform {
@@ -365,6 +390,7 @@ fn absolute_normalized(path: &Path, platform: Platform) -> bool {
     }
 }
 
+#[cfg(feature = "codex-provisioning-helper")]
 fn normalized_path_key(path: &Path, platform: Platform) -> String {
     let value = path.as_os_str().to_string_lossy().into_owned();
     match platform {
@@ -373,6 +399,7 @@ fn normalized_path_key(path: &Path, platform: Platform) -> String {
     }
 }
 
+#[cfg(feature = "codex-provisioning-helper")]
 fn valid_hex(value: &str, bytes: usize) -> bool {
     value.len() == bytes
         && value

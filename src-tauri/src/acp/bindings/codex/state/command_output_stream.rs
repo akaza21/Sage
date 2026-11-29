@@ -1,7 +1,9 @@
 //! Aggregate admission must use the truthful `retained_bytes` charge rather
 //! than an assumed total heap size.
 
-use std::{collections::VecDeque, fmt, mem::size_of};
+#[cfg(test)]
+use std::mem::size_of;
+use std::{collections::VecDeque, fmt};
 
 use crate::acp::bindings::codex::incoming::command_output_token;
 use sage_acp_protocol::command_output::{RetainedCommandOutput, retain_command_output};
@@ -173,6 +175,7 @@ impl CommandOutputStream {
     /// Reports observed string/deque backing capacity for diagnostics. It does
     /// not include allocator metadata. A clone has separate backing storage;
     /// projection creates bounded marker-free/display strings on demand.
+    #[cfg(test)]
     pub(crate) fn allocated_bytes(&self) -> usize {
         let chunk_bytes = self.chunks.iter().fold(0_usize, |total, chunk| {
             total.saturating_add(chunk.text.capacity())

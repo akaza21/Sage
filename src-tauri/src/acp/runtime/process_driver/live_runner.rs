@@ -2,10 +2,10 @@ use std::{any::Any, sync::Arc, time::Instant};
 
 use crate::acp::{
     bindings::adapter::{HarnessAdapter, ResourceMapper},
-    process::{TreeControl, TreeExit},
+    process::TreeExit,
     runtime::{
-        ActivationProcessDriver, ActivationTransport, CoordinatorActivationJournal, HostError,
-        ProjectIntentAuthority,
+        ActivationProcessDriver, ActivationTransport, BlockingStdout, CoordinatorActivationJournal,
+        HostError, ProjectIntentAuthority, RunnerControl, RunnerProcessControl,
     },
 };
 
@@ -39,7 +39,7 @@ pub(crate) use handle::{
 use shutdown::{cleanup_budget, finish};
 use terminal::{acknowledge as acknowledge_terminal, cursor as terminal_cursor};
 
-type WorkerState<A, R, T, C = TreeControl> = FirstTurnWorkerState<A, R, T, C>;
+type WorkerState<A, R, T, C = RunnerControl> = FirstTurnWorkerState<A, R, T, C>;
 type RetainedRunnerRecovery = Box<dyn Any + Send>;
 
 struct RunOutcome {
@@ -56,7 +56,7 @@ impl RunOutcome {
     }
 }
 
-enum RunnerAction<A, R, T, C = TreeControl>
+enum RunnerAction<A, R, T, C = RunnerControl>
 where
     A: HarnessAdapter,
     R: ResourceMapper,
@@ -69,7 +69,7 @@ where
     Shutdown(Box<WorkerState<A, R, T, C>>, WorkerEnvelope),
 }
 
-pub(super) struct RunnerExit<A, R, T, C = TreeControl>
+pub(super) struct RunnerExit<A, R, T, C = RunnerControl>
 where
     A: HarnessAdapter,
     R: ResourceMapper,
@@ -82,22 +82,24 @@ where
     pub(super) reason: TreeExit,
 }
 
-fn run<A, R, T, Auth>(
-    activation: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, TreeControl>,
-    input: RunInput<A, R, T, Auth>,
+fn run<A, R, T, Auth, C, Out>(
+    activation: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, C>,
+    input: RunInput<A, R, T, Auth, Out, C>,
 ) -> RunOutcome
 where
     A: HarnessAdapter + Send + 'static,
     R: ResourceMapper + Send + 'static,
     T: StdinTransport + ActivationTransport + Send + 'static,
     Auth: ProjectIntentAuthority + 'static,
+    C: RunnerProcessControl + Clone + Send + 'static,
+    Out: BlockingStdout + Send + 'static,
 {
+    let control = activation.clone_control();
     let RunInput {
         context,
         stdout,
         host,
         mailbox,
-        control,
         ready,
         cleanup_deadline,
     } = input;
@@ -211,19 +213,20 @@ where
     }
 }
 
-fn recover_activation_startup<A, R, T>(
-    driver: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, TreeControl>,
+fn recover_activation_startup<A, R, T, C>(
+    driver: ActivationProcessDriver<A, CoordinatorActivationJournal, R, T, C>,
     error: HostError,
     substep: RunnerStartSubstep,
     mailbox: &DriverMailbox,
     reader: Option<&mut BoundedThread>,
     watcher: Option<&mut BoundedThread>,
     deadline: Instant,
-) -> handle::ActivationStartFailure<A, R, T>
+) -> handle::ActivationStartFailure<A, R, T, C>
 where
     A: HarnessAdapter,
     R: ResourceMapper,
     T: StdinTransport + ActivationTransport,
+    C: RunnerProcessControl,
 {
     mailbox.close();
     let failure = match driver.take_projection_recovery_before(deadline) {

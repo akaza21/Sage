@@ -40,96 +40,22 @@ impl Lane<'_> {
         };
         // The tree's own cap covers the deadlines a slow launch moves on.
         spec.absolute_cleanup_deadline = Some(cleanup_deadline + super::LAUNCH_ALLOWANCE);
-        let gate_prepared = match self.codex_gate.prepare_live() {
-            Ok(gate) => gate,
-            Err(error) => {
-                let _ = self.runtime.abandon_start(&prepared.owner);
-                return Err(map_gate_error(error));
-            }
-        };
-        let process_lease = TreeCapacityPool::global()
-            .try_acquire(spec.limits.descendants)
-            .map_err(|_| {
-                let _ = self.runtime.abandon_start(&prepared.owner);
-                CodexSessionError::Capacity
-            })?;
-        let session_lease = match self.sessions.activate_session(command).await {
-            Ok(lease) => lease,
-            Err(mut failure) => {
-                if let Some(recovery) = failure.recovery.take() {
-                    match recovery.retry().await {
-                        Ok(lease) => lease,
-                        Err(mut retry) => {
-                            let _ = self.runtime.mark_recovery(&prepared.owner);
-                            if let Some(recovery) = retry.recovery.take() {
-                                self.retain_codex_recovery(PendingCodexRecovery::Activation {
-                                    recovery,
-                                });
-                            }
-                            return Err(CodexSessionError::Recovery);
-                        }
-                    }
-                } else {
-                    let _ = self.runtime.abandon_start(&prepared.owner);
-                    return Err(CodexSessionError::Session(failure.error));
-                }
-            }
-        };
-        let launch_started = Instant::now();
-        let tree = match PlatformSupervisor::launch(&spec, process_lease) {
-            Ok(tree) => tree,
-            Err(failure) => {
-                tracing::warn!(
-                    launch_error = ?failure.error(),
-                    runtime_epoch = prepared.owner.runtime_epoch.get(),
-                    "Codex live session process launch failed"
-                );
-                return self
-                    .abort_failed_launch(
-                        &abort,
-                        session_lease,
-                        failure,
-                        ActivationAbortCategory::LaunchFailure,
-                    )
-                    .await;
-            }
-        };
-        let (operation_deadline, cleanup_deadline) = super::after_launch(
-            (operation_deadline, cleanup_deadline),
-            launch_started.elapsed(),
-        );
-        let (mut stdin, stdout, control) = tree.into_parts();
-        let active = match self.codex_gate.begin(&gate_prepared) {
-            Ok(active) => active,
-            Err(_) => {
-                return self
-                    .abort_pre_runner(
-                        &abort,
-                        session_lease,
-                        &mut stdin,
-                        &control,
-                        cleanup_deadline,
-                        ActivationAbortCategory::AssemblyFailure,
-                        super::super::CodexLaunchSetupError::ActiveOperation,
-                        None,
-                    )
-                    .await;
-            }
-        };
-        if active.register_control(control.clone()).is_err() {
-            return self
-                .abort_pre_runner(
-                    &abort,
-                    session_lease,
-                    &mut stdin,
-                    &control,
-                    cleanup_deadline,
-                    ActivationAbortCategory::AssemblyFailure,
-                    super::super::CodexLaunchSetupError::ControlRegistration,
-                    Some(active),
-                )
-                .await;
-        }
+        let shared::AcquiredCodexPipes {
+            session_lease,
+            mut stdin,
+            stdout,
+            control,
+            active,
+            operation_deadline,
+            cleanup_deadline,
+        } = self
+            .acquire_codex_pipes(
+                &abort,
+                command,
+                &spec,
+                (operation_deadline, cleanup_deadline),
+            )
+            .await?;
         let mailbox = match DriverMailbox::new() {
             Ok(mailbox) => Arc::new(mailbox),
             Err(_) => {
@@ -150,6 +76,9 @@ impl Lane<'_> {
         prepared
             .runtime
             .attach_commands(abort.owner.clone(), Arc::clone(&self.runtime.commands));
+        prepared
+            .runtime
+            .attach_mcp(abort.owner.clone(), Arc::clone(&self.runtime.mcp));
         prepared
             .runtime
             .attach_config(abort.owner.clone(), Arc::clone(&self.runtime.config));
@@ -358,7 +287,7 @@ impl Lane<'_> {
             return Err(CodexSessionError::Recovery);
         }
         #[cfg(any(debug_assertions, feature = "diagnostics"))]
-        {
+        if let Some(tree_control) = runner.control() {
             // A diagnostics failure never affects the admitted live runtime.
             // The observation is captured after publish from its retained root
             // handle, so a batch launcher correctly reports node.exe.
@@ -372,7 +301,7 @@ impl Lane<'_> {
                     version: &prepared.harness_version,
                     binding_digest: &abort.binding_digest,
                 },
-                &runner.control(),
+                &tree_control,
             );
         }
         #[cfg(windows)]

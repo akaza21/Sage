@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::{AdapterError, CodexAdapter};
-use crate::acp::bindings::{characterisation::Characterisation, codex::request::OutgoingRequest};
+use crate::acp::bindings::codex::request::OutgoingRequest;
 use crate::acp::goal::{GoalSnapshot, GoalState, GoalStatus, valid_objective};
 
 impl CodexAdapter {

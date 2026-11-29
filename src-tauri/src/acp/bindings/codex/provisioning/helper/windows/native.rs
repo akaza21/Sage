@@ -22,6 +22,7 @@ use crate::acp::bindings::codex::physical::open_exact_state_root;
 
 mod listing;
 
+#[cfg(test)]
 use listing::bounded_directory_entries;
 pub(super) use listing::{bounded_names, remove_exact_directory_tree};
 
