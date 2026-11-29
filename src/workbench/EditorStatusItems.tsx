@@ -2,7 +2,6 @@ import { useEditorCaretStore } from "../app/editorCaretStore";
 import { useEditorSettingsStore } from "../app/editorSettingsStore";
 import { useWorkbenchStore } from "../app/store";
 import { caretStatusLabel } from "../features/files/editorCaret";
-import { editorLanguageStatusLabel } from "../features/files/editorLanguage";
 
 /** Editor-only subscriptions live with their visible status items. */
 export function EditorStatusItems() {
@@ -12,21 +11,34 @@ export function EditorStatusItems() {
   const caretLabel = caretStatusLabel(
     useEditorCaretStore((state) => state.caret),
   );
-  const languageLabel = editorLanguageStatusLabel(
-    useWorkbenchStore((state) => {
-      const tab = state.tabs.find((item) => item.id === state.activeTabId);
-      return tab?.kind === "file"
-        ? (tab.resource?.relativePath ?? tab.title)
-        : null;
-    }),
-  );
+  const lineEnding = useWorkbenchStore((state) => {
+    const tab = state.tabs.find((item) => item.id === state.activeTabId);
+    return tab?.kind === "file" && state.activeEditor?.phase === "ready"
+      ? state.activeEditor.document.lineEnding
+      : null;
+  });
   return (
     <>
-      {caretLabel ? <span title="Caret position">{caretLabel}</span> : null}
+      {caretLabel ? (
+        <button
+          className="status-bar__button"
+          type="button"
+          title="Caret position"
+          aria-label={`Go to Line (${caretLabel})`}
+          onClick={() =>
+            window.dispatchEvent(new CustomEvent("sage:open-go-to-line"))
+          }
+        >
+          {caretLabel}
+        </button>
+      ) : null}
       <span title="Indentation">Spaces: {tabSize}</span>
-      {languageLabel ? (
-        <span title="Editor language">{languageLabel}</span>
+      {lineEnding !== null ? <span title="Encoding">UTF-8</span> : null}
+      {lineEnding && lineEnding !== "none" ? (
+        <span title="End of line sequence">{lineEnding.toUpperCase()}</span>
       ) : null}
     </>
   );
 }
+
+export default EditorStatusItems;

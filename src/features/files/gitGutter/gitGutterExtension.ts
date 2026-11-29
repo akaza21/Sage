@@ -143,6 +143,7 @@ function peekDecorations(editor: EditorState): DecorationSet {
     stagedText(state.base, hunk),
     !editor.readOnly,
     actions,
+    hunk.kind,
   );
   if (hunk.kind === "deleted" && !hunk.atEnd) {
     builder.add(

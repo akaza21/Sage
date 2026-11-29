@@ -77,6 +77,17 @@ pub(crate) fn parse_status(
         if record.starts_with("# ") || record.starts_with("! ") {
             continue;
         }
+        // Git outputs a trailing-slash `? dir/` entry when an untracked
+        // directory is an embedded/nested repository (`--untracked-files=all`
+        // stops at its `.git` boundary). Skip it here so root status does not
+        // send a trailing-slash directory path into file-identity validation;
+        // nested repositories are discovered and inspected independently.
+        if record
+            .strip_prefix("? ")
+            .is_some_and(|path| path.ends_with('/'))
+        {
+            continue;
+        }
         if changes.len() == MAX_CHANGES {
             truncated = true;
             overflowed = true;
@@ -580,5 +591,22 @@ mod tests {
         assert_eq!(diff.hunks[0].lines[0].old_line, Some(1));
         assert_eq!(diff.hunks[0].lines[1].new_line, Some(1));
         assert_eq!(diff.hunks[0].lines[2].new_line, Some(2));
+    }
+
+    #[test]
+    fn status_skips_untracked_directory_entries_from_nested_repos() {
+        let mut max_input = b"# branch.head main\0".to_vec();
+        for index in 0..MAX_CHANGES {
+            max_input.extend_from_slice(format!("? file-{index}.txt\0").as_bytes());
+        }
+        max_input.extend_from_slice(b"? sub-api/\0");
+        let parsed_max = parse_status("root-test", &max_input, false).unwrap();
+        assert_eq!(parsed_max.changes.len(), MAX_CHANGES);
+        assert!(!parsed_max.overflowed);
+
+        let input = b"# branch.head main\0? sub-api/\0? root.txt\0";
+        let parsed = parse_status("root-test", input, false).unwrap();
+        assert_eq!(parsed.changes.len(), 1);
+        assert_eq!(parsed.changes[0].resource.relative_path, "root.txt");
     }
 }

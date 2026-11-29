@@ -23,6 +23,8 @@ import {
 } from "../app/openAgentArtifact";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { useQuickOpenStore } from "../features/quickOpen/quickOpenState";
+import { resetEditorHistory } from "../app/editorHistory";
+import { useTerminalDockStore } from "../app/terminalDockStore";
 import { clearChatSearchFolderRequest } from "../features/chatSearch/chatSearchScope";
 import { LeftSidebar } from "./LeftSidebar";
 import { TitleBar } from "./TitleBar";
@@ -47,6 +49,8 @@ it("keeps brand artwork and the wordmark out of the title bar", () => {
 afterEach(() => {
   cleanup();
   resetAgentChatHistory();
+  resetEditorHistory();
+  useTerminalDockStore.setState({ visible: false, ready: false, error: null });
   clearChatSearchFolderRequest();
   clearAcpProjectionRegistry();
   vi.restoreAllMocks();
@@ -129,7 +133,7 @@ describe("TitleBar center chrome", () => {
     ).toBeEnabled();
   });
 
-  it("shows Back and Forward in Agent, Quick Open's Search files in Editor, and no chat title (Codex)", () => {
+  it("shows Back and Forward in Agent, VS Code Command Center and navigation in Editor, and no chat title (Codex)", async () => {
     seedChats();
     const { rerender } = render(
       <TitleBar mode="agent" onModeChange={vi.fn()} />,
@@ -141,8 +145,17 @@ describe("TitleBar center chrome", () => {
     expect(screen.queryByRole("button", { name: "Search files" })).toBeNull();
 
     rerender(<TitleBar mode="editor" onModeChange={vi.fn()} />);
-    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Search files" }));
+    expect(await screen.findByRole("button", { name: "Back" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Forward" })).toBeDisabled();
+    const searchFiles = screen.getByRole("button", { name: "Search files" });
+    expect(searchFiles).toHaveTextContent("Workspace");
+    expect(
+      screen.getByRole("button", { name: "Toggle Left Sidebar" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Toggle Bottom Panel" }),
+    ).toBeInTheDocument();
+    fireEvent.click(searchFiles);
     expect(useQuickOpenStore.getState().open).toBe(true);
     useQuickOpenStore.setState({ open: false });
     expect(
@@ -482,5 +495,42 @@ describe("TitleBar Editor mode routing and Agent return-to-chat", () => {
     expect(useWorkbenchStore.getState().sidebarView).toBe("explorer");
     expect(useWorkbenchStore.getState().selectedResource).toEqual(folder);
     pane.remove();
+  });
+
+  it("uses Local Scratch label in Command Center and toggles sidebar and bottom panel in Editor", async () => {
+    useWorkbenchStore.setState({
+      phase: "ready",
+      project: {
+        id: "scratch-1",
+        isInternal: true,
+        name: "9c8b4340-0000-4000-8000-000000000001",
+        roots: [],
+      },
+      sidebarOpen: true,
+    });
+    useTerminalDockStore.setState({ ready: true, visible: false, error: null });
+
+    render(<TitleBar mode="editor" onModeChange={vi.fn()} />);
+
+    expect(
+      await screen.findByRole("button", { name: "Search files" }),
+    ).toHaveTextContent("Local Scratch");
+
+    const toggleSidebarButton = await screen.findByRole("button", {
+      name: "Toggle Left Sidebar",
+    });
+    expect(toggleSidebarButton).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(toggleSidebarButton);
+    expect(useWorkbenchStore.getState().sidebarOpen).toBe(false);
+
+    const togglePanelButton = await screen.findByRole("button", {
+      name: "Toggle Bottom Panel",
+    });
+    await waitFor(() => expect(togglePanelButton).toBeEnabled());
+    fireEvent.click(togglePanelButton);
+    expect(useTerminalDockStore.getState().visible).toBe(true);
+
+    fireEvent.keyDown(window, { key: "j", ctrlKey: true });
+    expect(useTerminalDockStore.getState().visible).toBe(false);
   });
 });

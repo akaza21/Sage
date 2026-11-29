@@ -1,4 +1,5 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
+import type { HunkKind } from "./gitGutterState";
 
 /** Staged lines drawn in the peek; the rest are counted, as VS Code caps its peek height. */
 export const MAX_PEEK_LINES = 200;
@@ -57,6 +58,7 @@ export class GitGutterPeek extends WidgetType {
     private readonly staged: string | null,
     private readonly canRevert: boolean,
     private readonly actions: PeekActions,
+    private readonly kind: HunkKind = "modified",
   ) {
     super();
   }
@@ -67,13 +69,14 @@ export class GitGutterPeek extends WidgetType {
       other.total === this.total &&
       other.more === this.more &&
       other.staged === this.staged &&
-      other.canRevert === this.canRevert
+      other.canRevert === this.canRevert &&
+      other.kind === this.kind
     );
   }
 
   override toDOM(view: EditorView) {
     const root = document.createElement("div");
-    root.className = "git-gutter-peek";
+    root.className = `git-gutter-peek git-gutter-peek--${this.kind}`;
     root.setAttribute("role", "region");
     const title = `Change ${this.index + 1} of ${this.total.toLocaleString()}${this.more ? "+" : ""}`;
     root.setAttribute("aria-label", title);
