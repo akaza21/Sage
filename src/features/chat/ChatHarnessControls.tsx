@@ -182,7 +182,9 @@ export function ChatHarnessControls({
       (modelsLoading
         ? "Loading…"
         : (inheriting?.model ??
-          (drafting ? currentModel?.name || currentModelId : null) ??
+          (drafting || !sessionOwnsSelection
+            ? currentModel?.name || currentModelId
+            : null) ??
           "Model")),
   );
   // While the next send starts a session (`draftChatId` is set only then),

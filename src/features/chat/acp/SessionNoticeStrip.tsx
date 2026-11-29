@@ -15,7 +15,10 @@ export {
   PromptActions,
 } from "../MessageActionsTrigger";
 export { ComposerChromeGate } from "./ComposerChromeGate";
-export { UsageLimitBanner } from "./SessionNoticeStripUsageBanner";
+export {
+  McpStatusChip,
+  UsageLimitBanner,
+} from "./SessionNoticeStripUsageBanner";
 
 /** `active` is the strip after the turns, for what is live in the session:
  * its background tasks and the latest turn's Undo. */

@@ -219,20 +219,41 @@ impl AcpService {
     }
 
     pub(crate) fn refresh_live_quotas(&self) {
-        let owners: Vec<_> = self
+        let targets: Vec<_> = self
             .lanes()
             .filter_map(|lane| {
                 let owner = lane.scheduler.active()?.tree;
-                let supported = lane
-                    .runtime
-                    .usage
-                    .cell(&owner)
-                    .is_some_and(|cell| cell.supported());
-                supported.then_some(owner)
+                let cell = lane.runtime.usage.cell(&owner)?;
+                cell.supported().then(|| {
+                    let before = cell.state();
+                    (owner, cell, before)
+                })
             })
             .collect();
-        for owner in owners {
-            let _ = self.read_usage(owner);
+        if targets.is_empty() {
+            return;
+        }
+        for (owner, _, _) in &targets {
+            let _ = self.read_usage(owner.clone());
+        }
+        // `read_usage` dispatches the harness RPC asynchronously; wait briefly
+        // (bounded to 1.5s) for replies so the quota observer persists fresh
+        // multi-window snapshots (including model-scoped limits) before query.
+        let any_empty = targets
+            .iter()
+            .any(|(_, _, before)| !matches!(before, UsageState::Usage { .. }));
+        let wait_ms = if any_empty { 1_500 } else { 400 };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
+        while std::time::Instant::now() < deadline {
+            let all_ready = targets.iter().all(|(_, cell, before)| {
+                let current = cell.state();
+                matches!(current, UsageState::Usage { .. })
+                    && (!matches!(before, UsageState::Usage { .. }) || current != *before)
+            });
+            if all_ready {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
 

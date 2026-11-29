@@ -389,15 +389,16 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
                   optionsTriggerId={optionsTriggerId}
                 />
               ) : null}
+              {!hidden && chatAuth?.page?.sessionNotices && (
+                <NoticePart part="McpStatusChip" page={chatAuth.page} />
+              )}
               <ComposerTurnControl
                 activeTurn={activeTurn}
                 hasContent={hasContent}
                 disabledReason={disabledReason}
                 disabledReasonId={disabledReasonId}
                 dictation={dictation}
-                onCancelTurn={
-                  actionDisabled && !onStop ? null : (onStop ?? onCancelTurn)
-                }
+                onCancelTurn={actionDisabled && !onStop ? null : (onStop ?? onCancelTurn)}
                 sendDisabled={dispatchBlocked}
               />
             </div>

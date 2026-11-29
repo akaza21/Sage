@@ -107,6 +107,7 @@ export function ProviderUsageRings({
   useEffect(() => {
     let alive = true;
     read(false, () => alive);
+    read(true, () => alive);
     return () => {
       alive = false;
     };
@@ -239,7 +240,7 @@ function railPopover(
     <MenuPopover
       open
       placement="above-start"
-      initialFocus="first"
+      focusStrategy="none"
       id={props.id ?? "rail-pop"}
       triggerRef={props.triggerRef}
       ariaLabel={props.ariaLabel}

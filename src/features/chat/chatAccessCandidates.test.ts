@@ -82,3 +82,35 @@ it("runs a chat in its own mode and every other chat at the default", () => {
   expect(chatAccessEffective(undefined, candidates, undefined)).toBe("ask");
   expect(chatAccessEffective("plan", candidates, "auto")).toBe("plan");
 });
+
+it("offers Full access on live Codex sessions even when session.modes is absent", () => {
+  const codex: SessionAccessModeCapability[] = [
+    {
+      id: "readOnly",
+      label: "Read-only",
+      description: "Read workspace files only.",
+      fallback: true,
+    },
+    {
+      id: "workspaceWrite",
+      label: "Workspace edits",
+      description: "Edits inside workspace.",
+    },
+    {
+      id: "ask",
+      label: "Ask each time",
+      description: "Review approvals.",
+    },
+    {
+      id: "fullAccess",
+      label: "Full access",
+      description: "Unrestricted edits and commands.",
+    },
+  ];
+  expect(ids(chatAccessCandidates(codex, null))).toEqual([
+    "readOnly",
+    "workspaceWrite",
+    "ask",
+    "fullAccess",
+  ]);
+});

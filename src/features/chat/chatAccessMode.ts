@@ -5,12 +5,20 @@ import {
   type SessionAccessModeCapability,
 } from "../../domain/sessionAccessMode";
 
-// `advertised` is null until the session reports its modes.
+// `advertised` is null until a session reports ACP `session.modes`; bindings
+// without `sessionModeId` (such as Codex's sandbox policy) enforce modes
+// natively on every live session and do not emit `session.modes`.
 export function chatAccessCandidates(
   capabilities: readonly SessionAccessModeCapability[] | undefined,
   advertised: readonly string[] | null,
 ) {
-  return sessionAccessModeCandidates(capabilities, advertised !== null).filter(
+  const usesSessionModes =
+    capabilities?.some((capability) => capability.sessionModeId !== undefined) ??
+    false;
+  return sessionAccessModeCandidates(
+    capabilities,
+    usesSessionModes ? advertised !== null : true,
+  ).filter(
     (capability) =>
       capability.sessionModeId === undefined ||
       advertised === null ||

@@ -50,49 +50,28 @@
   outline: var(--focus-ring);
 }
 
-.mcp-status-row {
+.mcp-status-chip {
   display: inline-flex;
   align-items: center;
-  justify-self: start;
-  width: fit-content;
-  gap: 2px;
-  margin: 0 0 var(--space-1);
-}
-
-.mcp-status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: 2px var(--space-2);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-pill);
-  color: var(--color-text-secondary);
-  background: var(--color-warning-muted);
-  font-size: var(--font-size-xs);
-  cursor: pointer;
-}
-
-.mcp-status-dismiss {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
+  gap: 5px;
+  height: var(--control-height-compact);
+  padding: 0 var(--space-2);
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   color: var(--color-text-muted);
   background: transparent;
   font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   cursor: pointer;
 }
 
-.mcp-status-dismiss:hover {
+.mcp-status-chip:hover {
   color: var(--color-text-primary);
   background: var(--color-fill-hover);
 }
 
-.mcp-status-pill::before {
+.mcp-status-chip::before {
   content: "";
   width: 6px;
   height: 6px;
@@ -100,6 +79,6 @@
   background: var(--color-warning);
 }
 
-.mcp-status-pill[data-level="error"]::before {
+.mcp-status-chip[data-level="error"]::before {
   background: var(--color-danger);
 }

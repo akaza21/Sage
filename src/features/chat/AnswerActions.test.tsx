@@ -350,6 +350,56 @@ it("offers Retry and Branch only on the latest answer, following its session's r
   expect(within(row(2)).queryByRole("button", { name: "More actions" })).toBeNull();
 });
 
+it("shows inline Undo last turn between Copy and Retry when sessionSurface arrives on the latest turn", async () => {
+  const undoId = "turn-6f9619ff-8b86-d011-b42d-00cf4fc964ff" as AcpChatPage["turns"][number]["id"];
+  const base = page("completed");
+  const initial: AcpChatPage = {
+    ...base,
+    turns: [{ ...base.turns[0], id: undoId }],
+  };
+  const { rerender } = render(
+    <AcpChatPresentation
+      page={initial}
+      projectRoots={[]}
+      hasEarlier={false}
+      loadingEarlier={false}
+      historyError={null}
+      retentionIncomplete={false}
+      onRetry={vi.fn()}
+    />,
+  );
+  const withUndo: AcpChatPage = {
+    ...initial,
+    sessionSurface: {
+      activities: [],
+      undoTurn: undoId,
+    },
+  };
+  rerender(
+    <AcpChatPresentation
+      page={withUndo}
+      projectRoots={[]}
+      hasEarlier={false}
+      loadingEarlier={false}
+      historyError={null}
+      retentionIncomplete={false}
+      onRetry={vi.fn()}
+    />,
+  );
+  const row = screen.getByRole("group", { name: "Message actions" });
+  const undoBtn = await within(row).findByRole("button", {
+    name: "Undo last turn",
+  });
+  const buttons = within(row)
+    .getAllByRole("button")
+    .map((btn) => btn.getAttribute("aria-label"));
+  expect(buttons).toEqual(["Copy", "Undo last turn", "Retry"]);
+  fireEvent.click(undoBtn);
+  expect(
+    await screen.findByRole("button", { name: "Confirm undo" }),
+  ).toBeVisible();
+});
+
 it("gives the latest answer the same timed row", () => {
   presentation(page("completed"));
   const row = screen.getByRole("group", { name: "Message actions" });

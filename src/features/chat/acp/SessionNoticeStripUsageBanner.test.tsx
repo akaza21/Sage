@@ -12,7 +12,10 @@ import type { AcpChatPage } from "../../../domain/acpProjection";
 import { safeSessionNotices } from "../../../services/acpSessionNotices";
 import { ChatComposerRegion } from "../ChatComposerRegion";
 import { SessionNoticeStrip } from "./SessionNoticeStrip";
-import { UsageLimitBanner } from "./SessionNoticeStripUsageBanner";
+import {
+  McpStatusChip,
+  UsageLimitBanner,
+} from "./SessionNoticeStripUsageBanner";
 import { composerProblem } from "../ComposerStatusNotices";
 import { settleLazyModules } from "../../../test/settleLazyModules";
 
@@ -139,41 +142,43 @@ it("hides a limit whose window has already reset", () => {
   expect(screen.queryByRole("list", { name: "Usage limits" })).toBeNull();
 });
 
-it("suppresses usage banners below 80% unless reached and opens MCP pill popover", async () => {
+it("suppresses usage banners below 80% unless reached and opens MCP toolbar chip popover", async () => {
+  const page = pageWith([
+    {
+      identity: "usage-limit:seven_day",
+      level: "warning",
+      text: "55% used",
+      usageLimit: {
+        provider: "Claude",
+        usedPercent: 55,
+        windowMinutes: 10_080,
+        resetsAt: inAnHour(),
+      },
+    },
+    {
+      identity: "mcp-init:linear-auth",
+      level: "warning",
+      diagnostic: true,
+      text: "The MCP server linear needs sign-in before its tools can be used.",
+      source: "claude code",
+    },
+    {
+      identity: "mcp-init:broken",
+      level: "warning",
+      diagnostic: true,
+      text: "The MCP server broken failed to connect; its tools are unavailable.",
+      source: "claude code",
+    },
+  ]);
   render(
-    <UsageLimitBanner
-      page={pageWith([
-        {
-          identity: "usage-limit:seven_day",
-          level: "warning",
-          text: "55% used",
-          usageLimit: {
-            provider: "Claude",
-            usedPercent: 55,
-            windowMinutes: 10_080,
-            resetsAt: inAnHour(),
-          },
-        },
-        {
-          identity: "mcp-init:linear-auth",
-          level: "warning",
-          diagnostic: true,
-          text: "The MCP server linear needs sign-in before its tools can be used.",
-          source: "claude code",
-        },
-        {
-          identity: "mcp-init:broken",
-          level: "warning",
-          diagnostic: true,
-          text: "The MCP server broken failed to connect; its tools are unavailable.",
-          source: "claude code",
-        },
-      ])}
-    />,
+    <>
+      <UsageLimitBanner page={page} />
+      <McpStatusChip page={page} />
+    </>,
   );
   expect(screen.queryByRole("list", { name: "Usage limits" })).toBeNull();
   const pill = screen.getByRole("button", { name: /MCP server issues \(1\)/ });
-  expect(pill).toHaveTextContent("MCP · 1");
+  expect(pill).toHaveTextContent("MCP 1");
   fireEvent.click(pill);
   await settleLazyModules();
   expect(

@@ -17,22 +17,12 @@ const okS = (v: unknown) =>
 const isPassiveMcpNeedsAuth = (text: string) =>
   /needs sign-in before its tools can be used/i.test(text);
 
-/** Usage-limit warnings (>=80% or reached) + compact MCP status pill above composer. */
+/** Usage-limit warnings (>=80% or reached) above the composer. */
 export function UsageLimitBanner({ page }: { page: AcpChatPage }) {
   const session = `${page.chatId}\0${page.currentSessionId}`;
   const [now] = useState(Date.now);
-  const [mcpBtn, setMcpBtn] = useState<HTMLButtonElement | null>(null);
   const [hidden, setHidden] = useState<string[]>([]);
-  const [dismissedMcp, setDismissedMcp] = useState<string | null>(null);
   const all = page.sessionNotices ?? [];
-  const mcp =
-    dismissedMcp === session
-      ? []
-      : all.filter(
-          (n) =>
-            (n.identity?.startsWith("mcp-") || n.source === "codex mcp") &&
-            (n.level === "error" || !isPassiveMcpNeedsAuth(n.text)),
-        );
   const today = new Date(now).toDateString();
   const rows = all.flatMap((n) => {
     const key = `${session}\0${n.identity}\0${n.level}`;
@@ -89,50 +79,47 @@ export function UsageLimitBanner({ page }: { page: AcpChatPage }) {
       </li>
     );
   });
-  if (!rows.length && !mcp.length) return null;
+  if (!rows.length) return null;
+  return (
+    <ul className="usage-limit-banners" aria-label="Usage limits">
+      {rows}
+    </ul>
+  );
+}
+
+/** Quiet toolbar chip for MCP connection failures; lives in the bottom composer bar. */
+export function McpStatusChip({ page }: { page: AcpChatPage }) {
+  const [mcpBtn, setMcpBtn] = useState<HTMLButtonElement | null>(null);
+  const all = page.sessionNotices ?? [];
+  const mcp = all.filter(
+    (n) =>
+      (n.identity?.startsWith("mcp-") || n.source === "codex mcp") &&
+      (n.level === "error" || !isPassiveMcpNeedsAuth(n.text)),
+  );
+  if (!mcp.length) return null;
+  const label = `MCP server issues (${mcp.length})`;
   return (
     <>
-      {rows.length > 0 && (
-        <ul className="usage-limit-banners" aria-label="Usage limits">
-          {rows}
-        </ul>
-      )}
-      {mcp.length > 0 && (
-        <div className="mcp-status-row">
-          <button
-            type="button"
-            className="mcp-status-pill"
-            data-level={
-              mcp.some((n) => n.level === "error") ? "error" : undefined
-            }
-            aria-haspopup="dialog"
-            aria-expanded={!!mcpBtn}
-            aria-label={`MCP server issues (${mcp.length})`}
-            onClick={(e) => setMcpBtn(mcpBtn ? null : e.currentTarget)}
-          >
-            MCP · {mcp.length}
-          </button>
-          <button
-            type="button"
-            className="mcp-status-dismiss"
-            aria-label="Dismiss MCP issues for this session"
-            onClick={() => {
-              setMcpBtn(null);
-              setDismissedMcp(session);
-            }}
-          >
-            ×
-          </button>
-          {mcpBtn && (
-            <CommandPanelPart
-              part="McpStatusPopover"
-              boundChatId={page.chatId}
-              notices={mcp}
-              triggerRef={{ current: mcpBtn }}
-              onClose={() => setMcpBtn(null)}
-            />
-          )}
-        </div>
+      <button
+        type="button"
+        className="mcp-status-chip"
+        data-level={mcp.some((n) => n.level === "error") ? "error" : undefined}
+        aria-haspopup="dialog"
+        aria-expanded={!!mcpBtn}
+        aria-label={label}
+        data-tooltip={`${mcp.length} MCP ${mcp.length === 1 ? "server" : "servers"} failed to connect`}
+        onClick={(e) => setMcpBtn(mcpBtn ? null : e.currentTarget)}
+      >
+        MCP {mcp.length}
+      </button>
+      {mcpBtn && (
+        <CommandPanelPart
+          part="McpStatusPopover"
+          boundChatId={page.chatId}
+          notices={mcp}
+          triggerRef={{ current: mcpBtn }}
+          onClose={() => setMcpBtn(null)}
+        />
       )}
     </>
   );

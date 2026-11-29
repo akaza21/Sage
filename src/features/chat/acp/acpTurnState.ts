@@ -177,6 +177,8 @@ export function turnPropsUnchanged(
     left.workspaceChanges === right.workspaceChanges &&
     left.workspaceIncomplete === right.workspaceIncomplete &&
     left.latest === right.latest &&
+    (!(left.latest || right.latest) ||
+      left.page.sessionSurface === right.page.sessionSurface) &&
     turnBindingId(left.page, left.turn) ===
       turnBindingId(right.page, right.turn) &&
     left.fileSummaryInDock === right.fileSummaryInDock &&

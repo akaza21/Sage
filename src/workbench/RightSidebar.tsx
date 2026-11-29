@@ -123,7 +123,7 @@ export function RightSidebar({ compact }: { compact: boolean }) {
           data-tooltip={label}
           onClick={() => selectView(id)}
         >
-          <Icon size={24} strokeWidth={1.5} aria-hidden="true" />
+          <Icon size={18} aria-hidden="true" />
           {id === "sourceControl" && changesBadge ? (
             <span className="activity-rail__badge" aria-hidden="true">
               {changesBadge}
@@ -138,7 +138,7 @@ export function RightSidebar({ compact }: { compact: boolean }) {
         data-tooltip="Editor settings"
         onClick={() => void openSettings()}
       >
-        <Settings size={24} strokeWidth={1.5} aria-hidden="true" />
+        <Settings size={18} aria-hidden="true" />
       </button>
     </nav>
   );
