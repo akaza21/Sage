@@ -1,10 +1,38 @@
-use super::super::runtime_translate::permissions::{DenialState, PermissionReply};
+use super::super::{
+    AdmittedClaudeSdkBinding,
+    runtime_translate::{
+        TurnIds,
+        permissions::{DenialState, PermissionReply},
+    },
+};
 use super::{
-    ClaudeSdkRuntime, DeliveryUnknown, InflightOutcome, MAX_OPEN_DELIVERIES, Sent,
-    oversize::NoResources,
+    ActiveSdkSession, ClaudeSdkRuntime, DeliveryUnknown, InflightOutcome, MAX_OPEN_DELIVERIES,
+    Sent, oversize::NoResources,
 };
 use crate::acp::bindings::adapter::{AdapterRuntimeError, EgressResolution, EgressToken};
-use sage_acp_protocol::lifecycle::ToolState;
+use sage_acp_protocol::{
+    contract::{RuntimeEpoch, SageAgentSessionId},
+    lifecycle::ToolState,
+};
+
+pub(super) fn turn_ids_of<'a>(
+    binding: &AdmittedClaudeSdkBinding,
+    epoch: RuntimeEpoch,
+    session_id: &'a SageAgentSessionId,
+    active: Option<&'a ActiveSdkSession>,
+) -> Result<TurnIds<'a>, AdapterRuntimeError> {
+    let active = active.ok_or(AdapterRuntimeError::Frame)?;
+    Ok(TurnIds {
+        binding_digest: binding.binding_digest(),
+        runtime_epoch: epoch,
+        session_id,
+        external_session_id: &active.external_id,
+        turn: active
+            .turn
+            .as_ref()
+            .map(|turn| (&turn.external_turn_id, &turn.client_message_id)),
+    })
+}
 
 impl ClaudeSdkRuntime {
     pub(super) fn push_inflight(
@@ -79,7 +107,7 @@ impl ClaudeSdkRuntime {
                 .filter(|record| record.state == DenialState::Pending)
                 .map(|record| record.tool_id.clone())
                 .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
-            let identity = super::turn_ids_of(
+            let identity = turn_ids_of(
                 &self.binding,
                 self.epoch,
                 &self.session_id,
@@ -125,7 +153,7 @@ impl ClaudeSdkRuntime {
             .map(|record| (record.state, record.tool_id.clone()))
             .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
         if state == DenialState::Pending {
-            let identity = super::turn_ids_of(
+            let identity = turn_ids_of(
                 &self.binding,
                 self.epoch,
                 &self.session_id,

@@ -167,25 +167,6 @@ impl ClaudeSdkRuntime {
     }
 }
 
-pub(super) fn turn_ids_of<'a>(
-    binding: &AdmittedClaudeSdkBinding,
-    epoch: RuntimeEpoch,
-    session_id: &'a SageAgentSessionId,
-    active: Option<&'a ActiveSdkSession>,
-) -> Result<TurnIds<'a>, AdapterRuntimeError> {
-    let active = active.ok_or(AdapterRuntimeError::Frame)?;
-    Ok(TurnIds {
-        binding_digest: binding.binding_digest(),
-        runtime_epoch: epoch,
-        session_id,
-        external_session_id: &active.external_id,
-        turn: active
-            .turn
-            .as_ref()
-            .map(|turn| (&turn.external_turn_id, &turn.client_message_id)),
-    })
-}
-
 /// Deliveries the pump settles before more egress; beyond this, undelivered
 /// frames are not undone (the pump fails the session on such writes anyway).
 const MAX_OPEN_DELIVERIES: usize = 64;

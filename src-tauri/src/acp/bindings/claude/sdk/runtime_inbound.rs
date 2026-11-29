@@ -141,7 +141,7 @@ impl ClaudeSdkRuntime {
         }
         if !inbound.children.is_empty() {
             let mut out = Vec::new();
-            let ids = super::turn_ids_of(
+            let ids = super::delivery::turn_ids_of(
                 &self.binding,
                 self.epoch,
                 &self.session_id,
@@ -274,7 +274,7 @@ impl ClaudeSdkRuntime {
                 }
                 let mut out = Vec::new();
                 let refusal = {
-                    let ids = super::turn_ids_of(
+                    let ids = super::delivery::turn_ids_of(
                         &self.binding,
                         self.epoch,
                         &self.session_id,
@@ -301,7 +301,7 @@ impl ClaudeSdkRuntime {
             }
             turn_event => {
                 let mut out = Vec::new();
-                let ids = super::turn_ids_of(
+                let ids = super::delivery::turn_ids_of(
                     &self.binding,
                     self.epoch,
                     &self.session_id,
