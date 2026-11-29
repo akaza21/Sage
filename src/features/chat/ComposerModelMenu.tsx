@@ -55,54 +55,58 @@ export default function ComposerModelMenu({
   children?: ReactNode;
 }) {
   const choices = useComposerModelChoices(source);
-  if (unified) {
-    return (
-      <ComposerModelMenuUnified
-        triggerRef={triggerRef}
-        panelId={panelId}
-        choices={source}
-        selectedId={selectedId}
-        contextWindow={contextWindow}
-        disabled={disabled}
-        effortDisabled={effortDisabled}
-        pending={pending}
-        effortOption={effortOption}
-        draftEffort={draftEffort}
-        unified={unified}
-        onDismiss={onDismiss}
-        onSelect={onSelect}
-        onSetOption={onSetOption}
-      />
-    );
-  }
   return (
     <MenuPopover
       open
       onDismiss={onDismiss}
       triggerRef={triggerRef}
-      focusKey={choices
-        .slice(0, MAX_VISIBLE_MODELS)
-        .map((model) => model.id)
-        .join("\0")}
-      id={panelId + "-popover"}
+      focusKey={
+        unified
+          ? "unified"
+          : choices
+              .slice(0, MAX_VISIBLE_MODELS)
+              .map((model) => model.id)
+              .join("\0")
+      }
+      id={`${panelId}-popover`}
       role="dialog"
-      className="composer__popover composer__model-menu composer-model-picker"
-      ariaLabel="Select model"
+      className={`composer__popover composer__model-menu composer-model-picker${unified ? " composer-unified-picker" : ""}`}
+      ariaLabel={unified ? "Harness and model" : "Select model"}
     >
-      {/* Without listed models the popover holds only the thinking level. */}
-      {choices.length > 0 ? (
-        <ChatModelPicker
-          listboxId={panelId}
-          models={choices}
+      {unified ? (
+        <ComposerModelMenuUnified
+          panelId={panelId}
+          choices={choices}
           selectedId={selectedId}
+          contextWindow={contextWindow}
           disabled={disabled}
+          effortDisabled={effortDisabled}
+          pending={pending}
+          effortOption={effortOption}
+          draftEffort={draftEffort}
+          unified={unified}
+          onDismiss={onDismiss}
           onSelect={onSelect}
+          onSetOption={onSetOption}
         />
-      ) : null}
-      {contextWindow ? (
-        <span className="composer__capacity">{contextWindow} context</span>
-      ) : null}
-      {children}
+      ) : (
+        <>
+          {/* Without listed models the popover holds only the thinking level. */}
+          {choices.length > 0 ? (
+            <ChatModelPicker
+              listboxId={panelId}
+              models={choices}
+              selectedId={selectedId}
+              disabled={disabled}
+              onSelect={onSelect}
+            />
+          ) : null}
+          {contextWindow ? (
+            <span className="composer__capacity">{contextWindow} context</span>
+          ) : null}
+          {children}
+        </>
+      )}
     </MenuPopover>
   );
 }

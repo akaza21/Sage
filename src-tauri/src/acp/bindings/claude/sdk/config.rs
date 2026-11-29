@@ -12,9 +12,9 @@ use sage_acp_protocol::{
     },
 };
 
-/// Permission modes Claude Code switches between with `set_permission_mode`
-/// without extra launch flags.
-const MODES: [(&str, &str, &str); 4] = [
+/// Permission modes Claude Code switches between with `set_permission_mode`.
+/// `bypassPermissions` is only entered on an explicit user grant after launch.
+const MODES: [(&str, &str, &str); 5] = [
     ("default", "Manual", "Always ask before making changes"),
     (
         "acceptEdits",
@@ -23,6 +23,11 @@ const MODES: [(&str, &str, &str); 4] = [
     ),
     ("plan", "Plan", "Create a plan before making changes"),
     ("auto", "Auto", "Claude handles permission decisions"),
+    (
+        "bypassPermissions",
+        "Bypass permissions",
+        "Runs all tools and commands without asking. No filesystem sandbox.",
+    ),
 ];
 
 pub(super) const MODE_ID: &str = "mode";
@@ -41,31 +46,49 @@ pub(super) struct SessionSettings {
 }
 
 impl SessionSettings {
-    /// A starting mode outside the picker is refused rather than shown as another.
+    /// A starting mode outside the picker (or `bypassPermissions` at startup)
+    /// is refused rather than shown as another.
     pub(super) fn from_initialize(reply: &Value, launch_model: Option<&str>) -> Option<Self> {
         let mut models = reply
             .get("models")
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let model = launch_model.unwrap_or(DEFAULT);
+        models.retain(|entry| {
+            let value = entry.get("value").and_then(Value::as_str);
+            let name = entry.get("displayName").and_then(Value::as_str);
+            value != Some(DEFAULT)
+                && !name.is_some_and(|n| n.eq_ignore_ascii_case("Default (recommended)"))
+        });
+        let first_concrete = models
+            .iter()
+            .find_map(|entry| entry.get("value").and_then(Value::as_str))
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+        let model = launch_model
+            .map(str::to_owned)
+            .or(first_concrete)
+            .unwrap_or_else(|| DEFAULT.to_owned());
         // A session launched with an alias Claude Code does not list still
         // runs that model, so the picker keeps it as the current choice.
         if !models
             .iter()
-            .any(|entry| entry.get("value").and_then(Value::as_str) == Some(model))
+            .any(|entry| entry.get("value").and_then(Value::as_str) == Some(model.as_str()))
         {
-            models.push(json!({"value": model, "displayName": capitalized(model)}));
+            models.push(json!({"value": &model, "displayName": capitalized(&model)}));
         }
         let mode = reply
             .get("current_permission_mode")
             .and_then(Value::as_str)
             .unwrap_or(DEFAULT);
-        MODES.iter().any(|(id, ..)| *id == mode).then(|| Self {
+        let startup_allowed =
+            mode != "bypassPermissions" && MODES.iter().any(|(id, ..)| *id == mode);
+        let effort = DEFAULT.to_owned();
+        startup_allowed.then(move || Self {
             models,
             mode: mode.to_owned(),
-            model: model.to_owned(),
-            effort: DEFAULT.to_owned(),
+            model,
+            effort,
         })
     }
 
@@ -264,7 +287,8 @@ mod tests {
             &json!({
                 "current_permission_mode": "default",
                 "models": [
-                    {"value":"default","displayName":"Default (recommended)","description":"Sonnet","supportsEffort":true,"supportedEffortLevels":["low","high"]},
+                    {"value":"default","displayName":"Default (recommended)","description":"Opus"},
+                    {"value":"sonnet","displayName":"Sonnet","description":"Sonnet","supportsEffort":true,"supportedEffortLevels":["low","high"]},
                     {"value":"haiku","displayName":"Haiku","description":"Fast"}
                 ]
             }),
@@ -319,7 +343,8 @@ mod tests {
         for mode in crate::acp::bindings::claude::CLAUDE_SDK_ACCESS_MODES {
             assert!(offered(mode.session_mode), "{}", mode.session_mode);
         }
-        assert!(!offered("bypassPermissions"));
+        assert!(offered("bypassPermissions"));
+        assert!(!offered("dontAsk"));
     }
 
     #[test]
@@ -343,10 +368,8 @@ mod tests {
             .iter()
             .map(|o| (o.value.as_str(), o.name.as_str()))
             .collect();
-        assert_eq!(
-            values,
-            [("default", "Default (recommended)"), ("sonnet", "Sonnet")]
-        );
+        assert_eq!(values, [("sonnet", "Sonnet")]);
+        assert!(!settings.has_model("default"));
         assert!(settings.has_model("sonnet"));
     }
 

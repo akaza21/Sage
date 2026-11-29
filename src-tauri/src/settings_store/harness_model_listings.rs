@@ -45,9 +45,18 @@ impl SettingsStore {
             )
             .optional()
             .db()?;
-        Ok(stored
+        let mut models: Vec<ModelOption> = stored
             .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default())
+            .unwrap_or_default();
+        // Strip legacy synthetic "Default (recommended)" cache entries.
+        models.retain(|model| {
+            !(model.id == "default" && model.name.eq_ignore_ascii_case("Default (recommended)"))
+        });
+        let needs_default = !models.iter().any(|model| model.is_default == Some(true));
+        if needs_default && let Some(first) = models.first_mut() {
+            first.is_default = Some(true);
+        }
+        Ok(models)
     }
 
     /// Keeps a live, non-empty listing; one too large to keep is skipped.

@@ -36,7 +36,8 @@ async function go(cmd: string, req?: Record<string, unknown>) {
 }
 
 export const acpProviderUsageDesktop = {
-  read: (): Promise<ProviderUsageSummary> => go("get_acp_provider_usage"),
+  read: (refresh = false): Promise<ProviderUsageSummary> =>
+    go("get_acp_provider_usage", refresh ? { refresh: true } : undefined),
   setBudget: (req: {
     providerId: string;
     dailyUsdCap: number | null;

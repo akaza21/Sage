@@ -32,8 +32,9 @@ const SUPPORTED_MINIMUM: &str = "2.1.300";
 const BINDING_DIGEST_DOMAIN: &[u8] = b"sage:claude-code-sdk:v1:";
 
 /// The mode is forced to `default` so a settings file cannot start Claude Code in a mode the
-/// picker does not show (bypass would skip every approval).
-pub(super) const SDK_ARGS: [&str; 12] = [
+/// picker does not show, while `--allow-dangerously-skip-permissions` lets Sage switch to
+/// `bypassPermissions` only after explicit confirmation on that chat.
+pub(super) const SDK_ARGS: [&str; 13] = [
     "--output-format",
     "stream-json",
     "--input-format",
@@ -44,6 +45,7 @@ pub(super) const SDK_ARGS: [&str; 12] = [
     "stdio",
     "--permission-mode",
     "default",
+    "--allow-dangerously-skip-permissions",
     "--setting-sources",
     "user,project,local",
 ];

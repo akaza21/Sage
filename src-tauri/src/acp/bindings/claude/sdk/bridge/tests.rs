@@ -35,7 +35,7 @@ pub(super) fn initialized() -> SdkBridge {
     let reply = json!({
         "commands": [{"name":"compact","description":"Compact the chat","argumentHint":"[focus]"}],
         "current_permission_mode": "default",
-        "models": [{"value":"default","displayName":"Default","supportsEffort":true,"supportedEffortLevels":["low","high"]}],
+        "models": [{"value":"sonnet","displayName":"Sonnet","supportsEffort":true,"supportedEffortLevels":["low","high"]}],
     });
     let init = bridge.inbound(&success(&sdk, reply)).unwrap();
     let [BridgeEvent::Initialized { settings, commands }] = &init.events[..] else {
@@ -576,10 +576,15 @@ fn dunce_or_plain(path: &std::path::Path) -> String {
 }
 
 #[test]
-fn bypass_permissions_mode_is_not_offered_in_sdk() {
+fn bypass_permissions_mode_is_offered_for_runtime_switch_in_sdk() {
     let mut bridge = initialized();
+    let frame = bridge
+        .outbound(BridgeCommand::SetMode("bypassPermissions"))
+        .expect("bypassPermissions accepted on runtime SetMode");
+    assert_eq!(frame["request"]["subtype"], "set_permission_mode");
+    assert_eq!(frame["request"]["mode"], "bypassPermissions");
     assert_eq!(
-        bridge.outbound(BridgeCommand::SetMode("bypassPermissions")),
+        bridge.outbound(BridgeCommand::SetMode("dontAsk")),
         Err(BridgeError::Unsupported)
     );
 }
@@ -602,7 +607,7 @@ fn a_mode_claude_code_switches_to_itself_reaches_the_picker_once() {
     );
     assert!(
         bridge
-            .inbound(&status("bypassPermissions"))
+            .inbound(&status("dontAsk"))
             .unwrap()
             .events
             .is_empty()

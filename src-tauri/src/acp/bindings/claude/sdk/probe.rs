@@ -273,7 +273,9 @@ fn answer(line: &str) -> Option<(&'static str, Option<Value>)> {
     Some((id, reply))
 }
 
-/// Claude Code's own `default` entry is the default, or else its first model.
+/// Maps Claude Code's concrete model entries cleanly, stripping synthetic
+/// `"default"` / `"Default (recommended)"` alias rows and marking the first
+/// concrete model as the default.
 pub(crate) fn model_options(reply: &Value) -> Vec<ModelOption> {
     let entries = reply["models"]
         .as_array()
@@ -284,9 +286,16 @@ pub(crate) fn model_options(reply: &Value) -> Vec<ModelOption> {
         .take(LIMITS.wire.models_or_config_entries as usize)
         .filter_map(|entry| {
             let id = entry["value"].as_str().filter(|id| !id.is_empty())?;
+            let display_name = entry["displayName"].as_str();
+            if id == "default"
+                || display_name
+                    .is_some_and(|name| name.eq_ignore_ascii_case("Default (recommended)"))
+            {
+                return None;
+            }
             Some(ModelOption {
                 id: id.into(),
-                name: entry["displayName"].as_str().unwrap_or(id).into(),
+                name: display_name.unwrap_or(id).into(),
                 description: entry["description"]
                     .as_str()
                     .filter(|text| !text.is_empty())
@@ -297,15 +306,11 @@ pub(crate) fn model_options(reply: &Value) -> Vec<ModelOption> {
             })
         })
         .collect();
-    let default = models
-        .iter()
-        .position(|model| model.id == "default")
-        .unwrap_or(0);
     models
         .into_iter()
         .enumerate()
         .map(|(index, model)| ModelOption {
-            is_default: Some(index == default),
+            is_default: Some(index == 0),
             ..model
         })
         .collect()
@@ -399,10 +404,10 @@ mod tests {
     }
 
     #[test]
-    fn listed_models_keep_their_order_and_claude_codes_default_is_the_default() {
+    fn listed_models_strip_synthetic_default_and_pick_first_concrete_default() {
         let reply = json!({"models": [
+            {"value": "default", "displayName": "Default (recommended)", "description": "Opus"},
             {"value": "opus", "displayName": "Opus", "description": "Most capable"},
-            {"value": "default", "displayName": "Default (recommended)", "description": ""},
             {"value": "", "displayName": "Nameless"},
             {"displayName": "No value"},
             {"value": "haiku"},
@@ -422,8 +427,7 @@ mod tests {
         assert_eq!(
             rows,
             [
-                ("opus", "Opus", Some("Most capable"), Some(false)),
-                ("default", "Default (recommended)", None, Some(true)),
+                ("opus", "Opus", Some("Most capable"), Some(true)),
                 ("haiku", "haiku", None, Some(false)),
             ]
         );
@@ -435,7 +439,7 @@ mod tests {
     #[test]
     fn a_model_lists_its_thinking_levels_only_when_it_supports_effort() {
         let models = model_options(&json!({"models": [
-            {"value": "default", "supportsEffort": true,
+            {"value": "sonnet", "supportsEffort": true,
              "supportedEffortLevels": ["low", "", 3, "high"]},
             {"value": "haiku", "supportsEffort": false, "supportedEffortLevels": ["low"]},
             {"value": "opus", "supportsEffort": true, "supportedEffortLevels": []},
@@ -452,7 +456,7 @@ mod tests {
         let _state = lock(&PROBE_STATE);
         let binding = AdmittedClaudeSdkBinding::for_test_with_digest([9; 32]);
         let models = model_options(&json!({"models": [
-            {"value": "default", "supportsEffort": true, "supportedEffortLevels": ["low", "high"]},
+            {"value": "sonnet", "supportsEffort": true, "supportedEffortLevels": ["low", "high"]},
             {"value": "haiku"},
         ]}));
         *lock(&PROBED) = Some((
@@ -464,7 +468,7 @@ mod tests {
         assert_eq!(launched(Some("haiku")).unwrap().id, "haiku");
         assert!(launched(Some("opus")).is_none());
         let default = launched(None).unwrap();
-        assert_eq!(default.id, "default");
+        assert_eq!(default.id, "sonnet");
         let haiku = launched(Some("haiku")).unwrap();
         let offered = |model, effort| {
             launch_effort_option(model, effort).map(|option| serde_json::to_value(option).unwrap())

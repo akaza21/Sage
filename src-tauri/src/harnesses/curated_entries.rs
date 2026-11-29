@@ -2,9 +2,9 @@
 //! discovery, the published-release check and each binding report.
 
 use super::{
-    HarnessCatalog, SIMULATOR_ID, SIMULATOR_IN_CATALOG,
+    HarnessCatalog, SIMULATOR_ID,
     catalog_definition::{self, CuratedProtocol, definition, safe_display_version},
-    simulator_admission, version_details,
+    simulator_admission, simulator_in_catalog, version_details,
 };
 use crate::{acp::bindings::registry::ModelProvider, harness_discovery::known_harness_spec};
 use sage_domain::harness::HarnessDefinition;
@@ -22,7 +22,7 @@ impl HarnessCatalog {
     }
 
     pub fn definitions(&self) -> Vec<HarnessDefinition> {
-        self.definitions_for(SIMULATOR_IN_CATALOG)
+        self.definitions_for(simulator_in_catalog())
     }
 
     pub(super) fn definitions_for(&self, simulator_in_catalog: bool) -> Vec<HarnessDefinition> {
@@ -477,12 +477,18 @@ mod tests {
 
     #[test]
     fn the_diagnostics_feature_never_admits_the_simulator_into_a_release_catalog() {
+        assert!(
+            !HarnessCatalog::default()
+                .definitions_for(false)
+                .iter()
+                .any(|definition| definition.id == SIMULATOR_ID)
+        );
         assert_eq!(
             HarnessCatalog::default()
                 .definitions()
                 .iter()
                 .any(|definition| definition.id == SIMULATOR_ID),
-            cfg!(debug_assertions)
+            super::simulator_in_catalog()
         );
     }
 }

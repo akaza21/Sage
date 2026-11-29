@@ -3,7 +3,7 @@
 
 use super::{
     HarnessCatalog, SIMULATOR_DEEP_MODEL_ID, SIMULATOR_DEFAULT_MODEL_ID, SIMULATOR_ID,
-    SIMULATOR_IN_CATALOG,
+    simulator_in_catalog,
 };
 use sage_core::error::{AppError, AppResult};
 use sage_domain::harness::{HarnessDefinition, HarnessTransport, ModelOption};
@@ -13,11 +13,11 @@ impl HarnessCatalog {
     /// them; this may start a bounded probe of the installed build, so call
     /// it off the main thread.
     pub fn models(&self, harness_id: &str) -> AppResult<Vec<ModelOption>> {
-        self.models_for(harness_id, SIMULATOR_IN_CATALOG, true)
+        self.models_for(harness_id, simulator_in_catalog(), true)
     }
 
     pub fn known_models(&self, harness_id: &str) -> AppResult<Vec<ModelOption>> {
-        self.models_for(harness_id, SIMULATOR_IN_CATALOG, false)
+        self.models_for(harness_id, simulator_in_catalog(), false)
     }
 
     /// The harness's name when its build should list models and its latest
@@ -125,7 +125,7 @@ mod tests {
             codex::{CodexBindingRegistration, CodexHostPresence},
             registry::BindingRegistry,
         },
-        harnesses::{HarnessCatalog, SIMULATOR_ID, SIMULATOR_IN_CATALOG},
+        harnesses::{HarnessCatalog, SIMULATOR_ID, simulator_in_catalog},
     };
     use sage_core::error::AppError;
     use sage_domain::harness::{HarnessInstallState, ModelOption};
@@ -290,7 +290,7 @@ mod tests {
     fn configured_catalog_matches_the_current_build_policy() {
         let definitions = HarnessCatalog::default().definitions();
         let default_id = HarnessCatalog::preferred_available_harness_id(&definitions);
-        if SIMULATOR_IN_CATALOG {
+        if simulator_in_catalog() {
             let simulator = by_id(&definitions, SIMULATOR_ID);
             assert_eq!(
                 simulator.install_state,

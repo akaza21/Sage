@@ -383,6 +383,255 @@
   gap: var(--space-3);
 }
 
+.rail-usage-button {
+  position: relative;
+}
+
+.rail-usage-ring {
+  width: 22px;
+  height: 22px;
+  transform: rotate(-90deg);
+}
+
+.rail-usage-ring__track {
+  fill: none;
+  stroke: var(--color-text-muted);
+  opacity: 0.45;
+  stroke-width: 2.5;
+}
+
+.ur-ok .rail-usage-ring__track,
+.ur-warn .rail-usage-ring__track,
+.ur-bad .rail-usage-ring__track {
+  stroke: var(--color-hairline);
+  opacity: 1;
+}
+
+.rail-usage-ring__arc {
+  stroke-width: 2.5;
+  stroke-dasharray: 53.4;
+}
+
+.rail-usage-dot {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-circle);
+  background: var(--color-success);
+}
+
+.rail-popover.rail-usage-popover {
+  min-width: 280px;
+  padding: var(--space-2);
+}
+
+.rail-popover.rail-host-popover {
+  min-width: 220px;
+  padding: var(--space-2);
+}
+
+.rail-host-popover__card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1);
+}
+
+.rail-host-popover__icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-primary);
+  background: var(--color-fill-hover);
+}
+
+.rail-host-popover__meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.rail-host-popover__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.rail-host-popover__sub {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+}
+
+.ur-ring {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.ur-ring svg {
+  transform: rotate(-90deg);
+}
+
+.ur-trk {
+  fill: none;
+  stroke: var(--color-hairline);
+  stroke-width: 4;
+}
+
+.ur-fill {
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.25s ease;
+}
+
+.ur-ok .ur-fill {
+  stroke: var(--color-success);
+}
+
+.ur-warn .ur-fill {
+  stroke: var(--color-warning);
+}
+
+.ur-bad .ur-fill {
+  stroke: var(--color-danger);
+}
+
+.ur-idle .ur-trk {
+  stroke: var(--color-text-muted);
+  opacity: 0.35;
+}
+
+.ur-val {
+  position: absolute;
+  font-size: var(--font-size-2xs);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.ur-sec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.ur-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.ur-tog {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--color-hairline);
+}
+
+.ur-tog > button {
+  padding: 2px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--color-text-secondary);
+  background: transparent;
+  font-size: var(--font-size-2xs);
+  cursor: pointer;
+}
+
+.ur-tog > button[aria-pressed="true"] {
+  color: var(--color-text-primary);
+  background: var(--color-fill-active);
+}
+
+.ur-ref {
+  padding: 2px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--color-text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+.ur-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.ur-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-fill-hover);
+}
+
+.ur-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+
+.ur-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.ur-ttl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+}
+
+.ur-bdg {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-secondary);
+  background: var(--color-hairline);
+  font-size: var(--font-size-2xs);
+}
+
+.ur-sub {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+}
+
+.ur-act {
+  flex: none;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-xs);
+  color: var(--color-text-primary);
+  background: transparent;
+  font-size: var(--font-size-2xs);
+  cursor: pointer;
+}
+
+.ur-act:hover {
+  background: var(--color-surface-hover);
+}
+
 .agent-rail-identity strong,
 .agent-rail-identity span {
   overflow: hidden;

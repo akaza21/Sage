@@ -191,7 +191,7 @@ fn model_changes_refresh_effort_placement_without_command_readvertisement() {
             "commands":[{"name":"effort","description":"Adjust effort","builtin":true}],
             "current_permission_mode":"default",
             "models":[
-                {"value":"default","displayName":"Default","supportsEffort":true,"supportedEffortLevels":["low","high"]},
+                {"value":"sonnet","displayName":"Sonnet","supportsEffort":true,"supportedEffortLevels":["low","high"]},
                 {"value":"haiku","displayName":"Haiku","supportsEffort":false}
             ]
         }),
@@ -205,7 +205,7 @@ fn model_changes_refresh_effort_placement_without_command_readvertisement() {
     );
     reply(&mut runtime, &session, json!({"applied":{}}));
     let mut revision = runtime.available_commands().snapshot().revision;
-    for (model, control) in [("haiku", None), ("default", Some("effortPicker"))] {
+    for (model, control) in [("haiku", None), ("sonnet", Some("effortPicker"))] {
         let egress = runtime
             .configure(&ConfigIntent {
                 owner: RuntimeOwner {

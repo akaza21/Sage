@@ -44,6 +44,7 @@ impl RuntimeFactory for PiNativeRuntimeFactory {
             binding: self.binding,
             root: Some(self.root),
             artifact_tools,
+            launch_model: None,
         })))
     }
 }
@@ -52,11 +53,15 @@ struct InstalledPi {
     binding: Arc<AdmittedPiBinding>,
     root: Option<crate::project_registry::ProjectRootAuthority>,
     artifact_tools: bool,
+    launch_model: Option<String>,
 }
 
 impl PiLaunch for InstalledPi {
     fn harness_version(&self) -> Option<&str> {
         Some(self.binding.harness_version())
+    }
+    fn bind_launch_model(&mut self, model: Option<&str>) {
+        self.launch_model = model.map(str::to_owned);
     }
     fn revalidate_title(&self) -> Result<(), AdapterRuntimeError> {
         self.binding
@@ -68,7 +73,11 @@ impl PiLaunch for InstalledPi {
             .root
             .take()
             .ok_or(AdapterRuntimeError::LaunchUnavailable)?;
-        self.binding
-            .launch_spec(epoch.get(), root, self.artifact_tools)
+        self.binding.launch_spec_for_model(
+            epoch.get(),
+            root,
+            self.artifact_tools,
+            self.launch_model.as_deref(),
+        )
     }
 }

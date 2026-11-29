@@ -121,6 +121,9 @@ impl AdmittedPiBinding {
     pub(crate) fn artifact_digest(&self) -> &str {
         &self.launch.entrypoint_sha256
     }
+    pub(super) fn probe_launch(&self) -> (&PathBuf, &PathBuf) {
+        (&self.launch.node_path, &self.launch.entrypoint_path)
+    }
     pub(crate) fn harness_version(&self) -> &str {
         &self.launch.package_version
     }
@@ -141,11 +144,12 @@ impl AdmittedPiBinding {
         }
     }
 
-    pub(crate) fn launch_spec(
+    pub(crate) fn launch_spec_for_model(
         &self,
         epoch: u64,
         root: crate::project_registry::ProjectRootAuthority,
         artifact_tools: bool,
+        launch_model: Option<&str>,
     ) -> Result<LaunchSpec, AdapterRuntimeError> {
         self.revalidate()
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
@@ -170,6 +174,9 @@ impl AdmittedPiBinding {
             super::bridge::install::installed(self.harness_version())
                 .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
         ));
+        if let Some(model) = launch_model {
+            append_model_args(&mut fixed_args, model);
+        }
         Ok(LaunchSpec {
             binding_id: identity,
             runtime_epoch: epoch,
@@ -205,8 +212,29 @@ impl AdmittedPiBinding {
     }
 }
 
+fn append_model_args(args: &mut Vec<OsString>, model: &str) {
+    if model.is_empty() || model.starts_with('-') || model.contains('\0') {
+        return;
+    }
+    if let Some((provider, id)) = model.split_once(':')
+        && !provider.is_empty()
+        && !id.is_empty()
+        && !provider.starts_with('-')
+        && !id.starts_with('-')
+    {
+        args.extend([
+            OsString::from("--provider"),
+            OsString::from(provider),
+            OsString::from("--model"),
+            OsString::from(id),
+        ]);
+        return;
+    }
+    args.extend([OsString::from("--model"), OsString::from(model)]);
+}
+
 /// Only the variables Pi needs to find its own `~/.pi` profile and Node.
-fn launch_environment() -> Vec<(OsString, OsString)> {
+pub(super) fn launch_environment() -> Vec<(OsString, OsString)> {
     let keys: &[&str] = if cfg!(windows) {
         &[
             "USERPROFILE",
@@ -300,6 +328,18 @@ impl PiBindingRegistration {
         match &*self.lock_state() {
             RegistrationState::Admitted(binding) => Some(Arc::clone(binding)),
             RegistrationState::Pending | RegistrationState::Unavailable(_) => None,
+        }
+    }
+
+    pub(crate) fn launch_models(
+        &self,
+        probe: bool,
+    ) -> Option<Vec<sage_domain::harness::ModelOption>> {
+        let binding = self.admitted()?;
+        if probe {
+            super::probe::models(&binding)
+        } else {
+            super::probe::known_models(&binding)
         }
     }
 

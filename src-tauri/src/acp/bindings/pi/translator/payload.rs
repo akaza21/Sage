@@ -8,7 +8,9 @@ use crate::acp::bindings::pi::{
     protocol::{AdapterError, ModelSummary, StateSnapshot},
 };
 
-pub(super) fn parse_models(value: &Value) -> Result<Vec<ModelSummary>, AdapterError> {
+pub(in crate::acp::bindings::pi) fn parse_models(
+    value: &Value,
+) -> Result<Vec<ModelSummary>, AdapterError> {
     let models = value.get("models").unwrap_or(value);
     let models = models.as_array().ok_or(AdapterError::Malformed)?;
     if models.len() > MODEL_ENTRIES {
@@ -55,7 +57,9 @@ pub(super) fn parse_thinking_levels(value: &Value) -> Result<Vec<String>, Adapte
     Ok(output)
 }
 
-pub(super) fn parse_state(value: &Value) -> Result<StateSnapshot, AdapterError> {
+pub(in crate::acp::bindings::pi) fn parse_state(
+    value: &Value,
+) -> Result<StateSnapshot, AdapterError> {
     let model = value
         .get("model")
         .filter(|model| model.is_object())

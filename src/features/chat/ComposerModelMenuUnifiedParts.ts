@@ -12,8 +12,12 @@ import {
   selectedConfigChoice,
 } from "../../domain/acpSessionConfigControls";
 import type { HarnessDefinition } from "../../domain/harness";
-import { capitalizeLabel } from "../../domain/text";
 import type { DraftEffort } from "./DraftEffortControl";
+
+const isVisibleHarness = (h: HarnessDefinition) =>
+  h.source !== "development" ||
+  import.meta.env.MODE === "test" ||
+  import.meta.env.MODE === "ui-fixture";
 
 export interface EffortChoice {
   value: string;
@@ -24,34 +28,35 @@ export function visibleTabHarnesses(
   harnesses: readonly HarnessDefinition[],
   selectedHarness: HarnessDefinition | null,
 ): HarnessDefinition[] {
-  const available = harnesses.filter((h) => h.installState === "available");
-  if (!selectedHarness || available.some((h) => h.id === selectedHarness.id)) {
-    return available;
-  }
-  return [selectedHarness, ...available];
+  const ok = harnesses
+    .filter((h) => h.installState === "available" && isVisibleHarness(h))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return !selectedHarness ||
+    !isVisibleHarness(selectedHarness) ||
+    ok.some((h) => h.id === selectedHarness.id)
+    ? ok
+    : [selectedHarness, ...ok];
 }
 
 export function unavailableSummary(
   harnesses: readonly HarnessDefinition[],
 ): string {
-  const unavailable = harnesses.filter(
-    (h) => h.installState === "unavailable",
-  ).length;
-  const notInstalled = harnesses.filter(
-    (h) => h.installState === "notInstalled",
-  ).length;
-  const installing = harnesses.filter(
-    (h) => h.installState === "installing",
-  ).length;
-  const parts: string[] = [];
-  if (unavailable > 0) {
-    parts.push(
-      `${unavailable} ${unavailable === 1 ? "harness" : "harnesses"} unavailable`,
-    );
+  let u = 0,
+    n = 0,
+    i = 0;
+  for (const h of harnesses) {
+    if (!isVisibleHarness(h)) continue;
+    if (h.installState === "unavailable") u += 1;
+    else if (h.installState === "notInstalled") n += 1;
+    else if (h.installState === "installing") i += 1;
   }
-  if (notInstalled > 0) parts.push(`${notInstalled} not installed`);
-  if (installing > 0) parts.push(`${installing} installing`);
-  return parts.join(" · ");
+  return [
+    u && `${u} harness${u === 1 ? "" : "es"} unavailable`,
+    n && `${n} not installed`,
+    i && `${i} installing`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function moveHorizontalFocus(
@@ -59,28 +64,26 @@ export function moveHorizontalFocus(
   selector: string,
   verticalKeys = false,
 ): HTMLElement | null {
-  const prevKeys = verticalKeys ? ["ArrowLeft", "ArrowUp"] : ["ArrowLeft"];
-  const nextKeys = verticalKeys ? ["ArrowRight", "ArrowDown"] : ["ArrowRight"];
-  const isPrev = prevKeys.includes(event.key);
-  const isNext = nextKeys.includes(event.key);
-  if (!isPrev && !isNext && event.key !== "Home" && event.key !== "End")
-    return null;
-  const items = Array.from(
-    event.currentTarget.querySelectorAll<HTMLElement>(selector),
-  );
-  if (items.length === 0) return null;
-  const index = items.indexOf(
+  const { key } = event;
+  const isPrev = key === "ArrowLeft" || (verticalKeys && key === "ArrowUp");
+  const isNext = key === "ArrowRight" || (verticalKeys && key === "ArrowDown");
+  if (!isPrev && !isNext && key !== "Home" && key !== "End") return null;
+  const items = [
+    ...event.currentTarget.querySelectorAll<HTMLElement>(selector),
+  ];
+  const n = items.length;
+  if (!n) return null;
+  const i = items.indexOf(
     event.currentTarget.ownerDocument.activeElement as HTMLElement,
   );
-  const targetIndex =
-    event.key === "Home"
-      ? 0
-      : event.key === "End"
-        ? items.length - 1
-        : isNext
-          ? (index + 1 + items.length) % items.length
-          : (index - 1 + items.length) % items.length;
-  const next = items[targetIndex] ?? null;
+  const next =
+    items[
+      key === "Home"
+        ? 0
+        : key === "End"
+          ? n - 1
+          : (i + (isNext ? 1 : -1) + n) % n
+    ] ?? null;
   if (next) {
     event.preventDefault();
     next.focus();
@@ -105,46 +108,43 @@ export function resolveEffortControls({
   currentValue: string | null;
   onPick: (value: string) => void;
 } {
-  const selectEffort = selectedConfigChoice(effortOption)
-    ? (effortOption as Extract<AcpConfigOption, { type: "select" }>)
-    : null;
-  if (selectEffort) {
+  if (selectedConfigChoice(effortOption)) {
+    const opt = effortOption as Extract<AcpConfigOption, { type: "select" }>;
     return {
-      choices: flattenChoices(selectEffort),
-      currentValue: selectEffort.currentValue,
-      onPick: (value) => {
-        if (!disabled && value !== selectEffort.currentValue) {
-          void onSetOption?.(selectEffort.id, { value });
-        }
-      },
+      choices: flattenChoices(opt),
+      currentValue: opt.currentValue,
+      onPick: (v) =>
+        !disabled &&
+        v !== opt.currentValue &&
+        void onSetOption?.(opt.id, { value: v }),
     };
   }
-  if (draftEffort) {
-    const { chatId, bindingId, modelId } = draftEffort;
-    const held = draftEffort.onChange
-      ? draftEffort.value
-      : chatId &&
-          storedDraft?.chatId === chatId &&
-          storedDraft.bindingId === bindingId &&
-          storedDraft.modelId === modelId
-        ? storedDraft.effort
-        : undefined;
-    const current = held || DEFAULT_EFFORT_DRAFT;
-    const listed = [DEFAULT_EFFORT_DRAFT, ...draftEffort.levels];
-    const values = listed.includes(current) ? listed : [...listed, current];
-    return {
-      choices: values.map((value) => ({ value, name: capitalizeLabel(value) })),
-      currentValue: current,
-      onPick: (value) => {
-        if (disabled || value === current) return;
-        if (draftEffort.onChange) draftEffort.onChange(value);
-        else if (chatId) {
-          useChatEffortDraft.setState({
-            draft: { chatId, bindingId, modelId, effort: value },
-          });
-        }
-      },
-    };
-  }
-  return { choices: [], currentValue: null, onPick: () => {} };
+  if (!draftEffort)
+    return { choices: [], currentValue: null, onPick: () => {} };
+  const { chatId, bindingId, modelId } = draftEffort;
+  const held = draftEffort.onChange
+    ? draftEffort.value
+    : chatId &&
+        storedDraft?.chatId === chatId &&
+        storedDraft.bindingId === bindingId &&
+        storedDraft.modelId === modelId
+      ? storedDraft.effort
+      : undefined;
+  const current = held || DEFAULT_EFFORT_DRAFT;
+  const listed = [DEFAULT_EFFORT_DRAFT, ...draftEffort.levels];
+  return {
+    choices: (listed.includes(current) ? listed : [...listed, current]).map(
+      (value) => ({ value, name: value }),
+    ),
+    currentValue: current,
+    onPick: (value) => {
+      if (disabled || value === current) return;
+      if (draftEffort.onChange) draftEffort.onChange(value);
+      else if (chatId) {
+        useChatEffortDraft.setState({
+          draft: { chatId, bindingId, modelId, effort: value },
+        });
+      }
+    },
+  };
 }

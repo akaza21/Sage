@@ -195,6 +195,7 @@ export const HarnessMenuPart = lazyParts<
 export const ComposerOptionsPart = lazyParts<
   Pick<
     typeof ComposerOptionsChunk,
+    | "AgentRailTelemetry"
     | "ComposerOptionsMenu"
     | "ListedHarnessModels"
     | "ComposerNoticeSurface"
@@ -243,5 +244,8 @@ export const AttachmentsPart = lazyParts<
   Pick<typeof AttachmentsChunk, "ComposerAttachments">
 >(() => import("./ComposerAttachments"));
 export const CommandPanelPart = lazyParts<
-  Pick<typeof CommandPanelChunk, "McpStatusPopover" | "ProviderUsageRings">
+  Pick<
+    typeof CommandPanelChunk,
+    "McpStatusPopover" | "ProviderUsagePopover" | "LocalHostPopover"
+  >
 >(() => import("./ComposerCommandPanel"));

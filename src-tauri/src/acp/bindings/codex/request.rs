@@ -324,15 +324,17 @@ impl OutgoingRequest {
     ) -> Result<Self, RequestError> {
         let policy = turn_policy(surface, access_mode)?;
         validate_turn_policy(surface, access_mode, policy)?;
+        let mut sandbox_policy = serde_json::Map::new();
+        sandbox_policy.insert("type".into(), json!(policy.sandbox));
+        if let Some(network_access) = policy.network_access {
+            sandbox_policy.insert("networkAccess".into(), json!(network_access));
+        }
         let mut params = json!({
             "threadId": thread_id.as_str(),
             "clientUserMessageId": client_message_id.as_str(),
             "input": prompt_input(prompt)?,
             "approvalPolicy": policy.approval,
-            "sandboxPolicy": {
-                "type": policy.sandbox,
-                "networkAccess": policy.network_access
-            }
+            "sandboxPolicy": Value::Object(sandbox_policy)
         });
         if let Some(model) = settings.model {
             params["model"] = json!(model.as_str());
