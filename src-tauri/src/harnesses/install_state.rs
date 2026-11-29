@@ -1,4 +1,4 @@
-use super::{HarnessCatalog, SIMULATOR_ID, SIMULATOR_IN_CATALOG, simulator_admission};
+use super::{HarnessCatalog, SIMULATOR_ID, simulator_admission, simulator_in_catalog};
 use crate::harness_discovery::known_harness_spec;
 use sage_domain::harness::HarnessInstallState;
 
@@ -35,7 +35,7 @@ impl HarnessCatalog {
 
     /// `None` when the catalog does not list the harness.
     pub(crate) fn install_state_of(&self, harness_id: &str) -> Option<HarnessInstallState> {
-        self.install_state_for(harness_id, SIMULATOR_IN_CATALOG)
+        self.install_state_for(harness_id, simulator_in_catalog())
     }
 
     pub(super) fn install_state_for(

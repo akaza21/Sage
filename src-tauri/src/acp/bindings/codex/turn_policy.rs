@@ -43,23 +43,28 @@ impl TurnPolicySurface {
 pub(super) struct TurnRequestPolicy {
     pub(super) approval: &'static str,
     pub(super) sandbox: &'static str,
-    pub(super) network_access: bool,
+    pub(super) network_access: Option<bool>,
 }
 
 const READ_ONLY: TurnRequestPolicy = TurnRequestPolicy {
     approval: "never",
     sandbox: "readOnly",
-    network_access: false,
+    network_access: Some(false),
 };
 const ASK: TurnRequestPolicy = TurnRequestPolicy {
     approval: "on-request",
     sandbox: "readOnly",
-    network_access: false,
+    network_access: Some(false),
 };
 const WORKSPACE_WRITE: TurnRequestPolicy = TurnRequestPolicy {
     approval: "never",
     sandbox: "workspaceWrite",
-    network_access: false,
+    network_access: Some(false),
+};
+const FULL_ACCESS: TurnRequestPolicy = TurnRequestPolicy {
+    approval: "never",
+    sandbox: "dangerFullAccess",
+    network_access: None,
 };
 
 pub(super) fn turn_policy(
@@ -70,6 +75,7 @@ pub(super) fn turn_policy(
         (_, SessionAccessMode::ReadOnly) => READ_ONLY,
         (TurnPolicySurface::Supported, SessionAccessMode::Ask) => ASK,
         (TurnPolicySurface::Supported, SessionAccessMode::WorkspaceWrite) => WORKSPACE_WRITE,
+        (TurnPolicySurface::Supported, SessionAccessMode::FullAccess) => FULL_ACCESS,
         _ => return Err(RequestError::UnsupportedAccessMode),
     };
     Ok(policy)
@@ -142,14 +148,21 @@ mod tests {
             )
             .unwrap();
             let wire: Value = serde_json::from_slice(&request.bytes).unwrap();
-            let sandbox = if capability.id == SessionAccessMode::WorkspaceWrite {
-                "workspaceWrite"
-            } else {
-                "readOnly"
+            let sandbox = match capability.id {
+                SessionAccessMode::WorkspaceWrite => "workspaceWrite",
+                SessionAccessMode::FullAccess => "dangerFullAccess",
+                _ => "readOnly",
             };
             assert_eq!(wire["params"]["approvalPolicy"], "never");
             assert_eq!(wire["params"]["sandboxPolicy"]["type"], sandbox);
-            assert_eq!(wire["params"]["sandboxPolicy"]["networkAccess"], false);
+            if capability.id == SessionAccessMode::FullAccess {
+                assert_eq!(
+                    wire["params"]["sandboxPolicy"],
+                    serde_json::json!({"type":"dangerFullAccess"})
+                );
+            } else {
+                assert_eq!(wire["params"]["sandboxPolicy"]["networkAccess"], false);
+            }
             if capability.id == SessionAccessMode::WorkspaceWrite {
                 assert_eq!(
                     wire["params"]["sandboxPolicy"],
@@ -191,7 +204,7 @@ mod tests {
                 TurnRequestPolicy {
                     approval: "on-request",
                     sandbox: "workspaceWrite",
-                    network_access: false,
+                    network_access: Some(false),
                 },
             ),
             Err(RequestError::UnsupportedAccessMode)

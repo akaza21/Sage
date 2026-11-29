@@ -7,8 +7,12 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ChatModelPicker } from "./ChatModelPicker";
+import { resetStarredModelsForTest } from "./starredModelsStore";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetStarredModelsForTest();
+});
 
 it("shows human names without changing the selected harness ID", () => {
   const onSelect = vi.fn();
@@ -110,10 +114,12 @@ it("visibly distinguishes colliding human names across groups by exact harness I
   expect(unique).not.toHaveTextContent("gpt-5.4-mini");
 });
 
-it("uses default metadata for recommendations and caps visible models", () => {
-  render(
+it("caps visible models without inserting a synthetic Recommended group and supports starring", () => {
+  const onSelect = vi.fn();
+  const { rerender } = render(
     <ChatModelPicker
       listboxId="models"
+      bindingId="claude-code-sdk"
       models={Array.from({ length: 205 }, (_, index) => ({
         id: "model-" + index,
         name: "Model " + index,
@@ -121,39 +127,39 @@ it("uses default metadata for recommendations and caps visible models", () => {
       }))}
       selectedId="model-0"
       disabled={false}
-      onSelect={vi.fn()}
+      onSelect={onSelect}
     />,
   );
-  expect(
-    within(screen.getByRole("group", { name: "Recommended" })).getAllByRole(
-      "option",
-    ),
-  ).toHaveLength(1);
+  expect(screen.queryByRole("group", { name: "Recommended" })).toBeNull();
+  expect(screen.queryByText("Recommended by the harness")).toBeNull();
   expect(screen.getAllByRole("option")).toHaveLength(200);
   expect(screen.getByRole("status")).toHaveTextContent(
     "Showing first 200 models",
   );
-});
 
-it("shows the harness recommendation as secondary text and keeps its wire ID", () => {
-  const onSelect = vi.fn();
-  render(
+  fireEvent.click(screen.getByRole("button", { name: "Star Model 3" }));
+  expect(onSelect).not.toHaveBeenCalled();
+
+  const starredGroup = screen.getByRole("group", { name: "Starred" });
+  expect(
+    within(starredGroup).getByRole("option", { name: "Model 3" }),
+  ).toBeVisible();
+
+  rerender(
     <ChatModelPicker
       listboxId="models"
+      bindingId="claude-code-sdk"
       models={[
-        { id: "default", name: "Default (recommended)" },
-        { id: "sonnet", name: "Sonnet 5" },
+        { id: "opus", name: "Opus 5" },
+        { id: "model-3", name: "Model 3" },
       ]}
-      selectedId="sonnet"
+      selectedId="opus"
       disabled={false}
       onSelect={onSelect}
     />,
   );
-  const recommended = screen.getByRole("option", { name: "Default" });
-  expect(
-    within(recommended).getByText("Recommended by the harness"),
-  ).toBeVisible();
-  expect(screen.queryByText("Other models")).not.toBeInTheDocument();
-  fireEvent.click(recommended);
-  expect(onSelect).toHaveBeenCalledExactlyOnceWith("default");
+  const starButton = screen.getByRole("button", { name: "Unstar Model 3" });
+  expect(starButton).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(starButton);
+  expect(screen.queryByRole("group", { name: "Starred" })).toBeNull();
 });

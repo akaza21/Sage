@@ -33,12 +33,20 @@ impl PiRuntime {
         models: Vec<ModelSummary>,
     ) -> Result<(Option<AdapterEvent>, Option<AdapterEgress>), AdapterRuntimeError> {
         let event = identity::model_event(models.clone(), self.current_model.as_deref())?;
-        if let AdapterEvent::Models { models, .. } = &event {
-            self.model_count = models
+        if let AdapterEvent::Models {
+            models: ref listed, ..
+        } = event
+        {
+            self.model_count = listed
                 .len()
                 .try_into()
                 .map_err(|_| AdapterRuntimeError::BatchCount)?;
         }
+        crate::acp::bindings::pi::probe::remember_live_models(
+            self.binding_digest,
+            &models,
+            self.current_model.as_deref(),
+        );
         self.available_models = models;
         // A configuration read is done once its models arrive, and continues
         // to the thinking levels.

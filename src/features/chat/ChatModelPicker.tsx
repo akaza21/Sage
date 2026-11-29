@@ -1,7 +1,13 @@
-import { Fragment, useId, useMemo } from "react";
+import { Fragment, useMemo } from "react";
+import { lucideIcon } from "../../ui/leanIconCore";
 import { PickerOption } from "../../ui/PickerOption";
 import type { SearchablePickerOption } from "../../ui/SearchablePicker";
 import { composerModelName } from "./composerModelName";
+import { toggleModelStarred, useStarredModelIds } from "./starredModelsStore";
+
+const Star = lucideIcon("star", [
+  "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z",
+]);
 
 export interface ComposerModelChoice {
   id: string;
@@ -13,6 +19,7 @@ export const MAX_VISIBLE_MODELS = 200;
 
 export function ChatModelPicker({
   listboxId,
+  bindingId,
   models,
   selectedId,
   disabled,
@@ -20,94 +27,103 @@ export function ChatModelPicker({
   showTitle = true,
 }: {
   listboxId: string;
+  bindingId?: string | null;
   models: readonly ComposerModelChoice[];
   selectedId: string | null;
   disabled: boolean;
   onSelect: (modelId: string) => void;
   showTitle?: boolean;
 }) {
-  const id = useId();
-  // Build option data once per catalog: a fresh candidate object on every
-  // render would re-render each memoised option on any focus change.
+  const starKey = bindingId ?? "default";
+  const starredIds = useStarredModelIds(starKey);
+  const visible = models.slice(0, MAX_VISIBLE_MODELS);
+
   const groups = useMemo(() => {
-    const visible = models.slice(0, MAX_VISIBLE_MODELS);
-    const defaults = visible.map((model) =>
-      /^default \(recommended\)$/i.test(model.name),
-    );
-    const names = visible.map((model, index) =>
-      defaults[index] ? "Default" : composerModelName(model.name),
-    );
-    const recommended = visible.some(
-      (model, index) => model.isDefault || defaults[index],
-    );
-    const grouped = new Map<string, SearchablePickerOption[]>();
-    visible.forEach((model, index) => {
-      const isDefault = model.isDefault || defaults[index];
-      const group =
-        model.group ??
-        (recommended ? (isDefault ? "Recommended" : "Other models") : "");
-      const label = names[index]!;
-      const duplicate = names.indexOf(label) < names.lastIndexOf(label);
-      const options = grouped.get(group) ?? [];
-      options.push({
-        id: model.id,
-        label,
-        subtitle: duplicate
-          ? model.id
-          : isDefault
-            ? "Recommended by the harness"
-            : undefined,
-        accessibleLabel: duplicate ? `${label} (${model.id})` : label,
-      });
-      grouped.set(group, options);
+    const counts: Record<string, number> = {};
+    const items = models.slice(0, MAX_VISIBLE_MODELS).map((m) => {
+      const label = composerModelName(m.name);
+      counts[label] = (counts[label] ?? 0) + 1;
+      return [m, label] as const;
     });
-    return grouped;
-  }, [models]);
+    const map = new Map<string, SearchablePickerOption[]>();
+    const starred: SearchablePickerOption[] = [];
+    for (const [m, label] of items) {
+      const dup = counts[label]! > 1;
+      const opt: SearchablePickerOption = {
+        id: m.id,
+        label,
+        subtitle: dup ? m.id : undefined,
+        accessibleLabel: dup ? `${label} (${m.id})` : undefined,
+      };
+      if (starredIds.includes(m.id)) {
+        starred.push(opt);
+        continue;
+      }
+      const key = m.group ?? "";
+      (map.get(key) ?? map.set(key, []).get(key)!).push(opt);
+    }
+    return starred.length ? new Map([["Starred", starred], ...map]) : map;
+  }, [models, starredIds]);
+
   // The list is one tab stop, on the selected model, so Tab from it moves on
   // to the thinking level below.
-  const visible = models.slice(0, MAX_VISIBLE_MODELS);
-  const tabStop = visible.some((model) => model.id === selectedId)
+  const tabStop = visible.some((m) => m.id === selectedId)
     ? selectedId
     : visible[0]?.id;
   return (
     <>
       {showTitle ? (
-        <p id={`${id}-title`} className="composer-model-picker__title">
+        <p id={`${listboxId}-t`} className="composer-model-picker__title">
           Select model
         </p>
       ) : null}
       <div
-        id={listboxId}
         className="composer-model-picker__list"
         role="listbox"
-        aria-labelledby={showTitle ? `${id}-title` : undefined}
+        id={listboxId}
+        aria-labelledby={showTitle ? `${listboxId}-t` : undefined}
         aria-label={showTitle ? undefined : "Select model"}
       >
         {Array.from(groups, ([group, choices]) => {
-          const options = choices.map((candidate) => (
-            <PickerOption
-              key={candidate.id}
-              id={`${id}-${encodeURIComponent(candidate.id)}`}
-              candidate={candidate}
-              active={false}
-              selected={candidate.id === selectedId}
-              tabIndex={candidate.id === tabStop ? 0 : -1}
-              showSelectedCheck
-              disabled={disabled}
-              onSelect={onSelect}
-            />
-          ));
+          const options = choices.map((c) => {
+            const starred = starredIds.includes(c.id);
+            return (
+              <div key={c.id} className="composer-model-picker__row">
+                <PickerOption
+                  id={`${listboxId}-${encodeURIComponent(c.id)}`}
+                  candidate={c}
+                  active={false}
+                  selected={c.id === selectedId}
+                  tabIndex={c.id === tabStop ? 0 : -1}
+                  showSelectedCheck
+                  disabled={disabled}
+                  onSelect={onSelect}
+                />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  className="composer-model-picker__star"
+                  aria-label={`${starred ? "Unstar" : "Star"} ${c.label}`}
+                  aria-pressed={starred}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleModelStarred(starKey, c.id);
+                  }}
+                >
+                  <Star size={13} aria-hidden="true" />
+                </button>
+              </div>
+            );
+          });
           return group ? (
             <div key={group} role="group" aria-label={group}>
-              {group !== "Recommended" && group !== "Other models" ? (
-                <p className="menu-group-label" aria-hidden="true">
-                  {group}
-                </p>
-              ) : null}
+              <p className="menu-group-label" aria-hidden="true">
+                {group}
+              </p>
               {options}
             </div>
           ) : (
-            <Fragment key={group}>{options}</Fragment>
+            <Fragment key="">{options}</Fragment>
           );
         })}
       </div>

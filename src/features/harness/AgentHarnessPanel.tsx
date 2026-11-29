@@ -8,7 +8,6 @@ import {
   openHarnessSettings,
   useHarnessSignIn,
 } from "../chat/ComposerHarnessMenuExtras";
-import { CommandPanelPart } from "../chat/lazyParts";
 import { harnessRowStatus } from "../chat/harnessAvailability";
 import { harnessSignInStatus, type HarnessSignInState } from "./harnessSignIn";
 // Styles live in harness-picker.css loaded with ComposerHarnessPicker in agent-workbench.
@@ -70,7 +69,6 @@ export function AgentHarnessPanel() {
         )}
       </div>
       <NotInstalledHarnesses harnesses={harnesses} />
-      <CommandPanelPart part="ProviderUsageRings" />
       <HarnessRefreshButton />
       <button
         type="button"

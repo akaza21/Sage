@@ -86,7 +86,7 @@ pub(crate) fn admitted_modes(
     characterised: bool,
     pi_bridge: Result<(), Unavailable>,
 ) -> Vec<AccessModeCapability> {
-    use SessionAccessMode::{Ask, ReadOnly, WorkspaceWrite};
+    use SessionAccessMode::{Ask, FullAccess, ReadOnly, WorkspaceWrite};
     let native = native_access_modes(binding);
     if !native.is_empty() {
         // A harness that offers Auto starts new chats in it; any other starts in its first mode.
@@ -122,6 +122,11 @@ pub(crate) fn admitted_modes(
                 Ask,
                 "Ask each time",
                 "Review native approval requests; read-only sandbox with no network.",
+            ),
+            (
+                FullAccess,
+                "Full access",
+                "Unrestricted edits, commands, and network access without asking.",
             ),
         ],
         "codex-app-server" => &[(
@@ -285,7 +290,7 @@ pub(crate) fn lists_mode(
     binding: &str,
     mode: SessionAccessMode,
 ) -> bool {
-    use SessionAccessMode::{Ask, ReadOnly, WorkspaceWrite};
+    use SessionAccessMode::{Ask, FullAccess, ReadOnly, WorkspaceWrite};
     let Ok(record) = registry.route(binding) else {
         return false;
     };
@@ -296,7 +301,7 @@ pub(crate) fn lists_mode(
     }
     match policy {
         "codex-app-server" => {
-            matches!(mode, ReadOnly | WorkspaceWrite)
+            matches!(mode, ReadOnly | WorkspaceWrite | FullAccess)
                 || (mode == Ask && CODEX_ASK_NATIVE_APPROVAL_PROVEN)
         }
         "opencode-acp" => matches!(mode, ReadOnly | Ask | WorkspaceWrite),
@@ -354,14 +359,17 @@ mod tests {
                 .map(|mode| mode.id)
                 .collect::<Vec<_>>()
         };
-        use SessionAccessMode::{ReadOnly, WorkspaceWrite};
-        assert_eq!(ids(PINNED_CODEX_VERSION), [ReadOnly, WorkspaceWrite]);
+        use SessionAccessMode::{FullAccess, ReadOnly, WorkspaceWrite};
+        assert_eq!(
+            ids(PINNED_CODEX_VERSION),
+            [ReadOnly, WorkspaceWrite, FullAccess]
+        );
         assert_eq!(
             ids(&format!("{major}.{minor}.{}", patch + 1)),
-            [ReadOnly, WorkspaceWrite]
+            [ReadOnly, WorkspaceWrite, FullAccess]
         );
         assert_eq!(ids(&format!("{major}.{}.0", minor - 1)), [ReadOnly]);
-        assert_eq!(ids("0.170.0"), [ReadOnly, WorkspaceWrite]);
+        assert_eq!(ids("0.170.0"), [ReadOnly, WorkspaceWrite, FullAccess]);
         assert_eq!(ids("0.170.1"), [ReadOnly]);
     }
 
@@ -403,7 +411,16 @@ mod tests {
         );
         assert_eq!(
             effective_mode("claude-code-sdk", "2.1.320", Some(FullAccess), true),
-            None
+            Some(FullAccess)
+        );
+        assert_eq!(
+            effective_mode(
+                "codex-app-server",
+                PINNED_CODEX_VERSION,
+                Some(FullAccess),
+                false
+            ),
+            Some(ReadOnly)
         );
         assert_eq!(
             effective_mode("claude-code-sdk", "2.1.320", Some(Ask), true),
@@ -429,12 +446,12 @@ mod tests {
             (
                 "codex-app-server",
                 PINNED_CODEX_VERSION,
-                vec!["readOnly", "workspaceWrite"],
+                vec!["readOnly", "workspaceWrite", "fullAccess"],
             ),
             (
                 "claude-code-sdk",
                 "2.1.320",
-                vec!["ask", "acceptEdits", "plan", "auto"],
+                vec!["ask", "acceptEdits", "plan", "auto", "fullAccess"],
             ),
             (
                 "opencode-acp",
@@ -492,6 +509,7 @@ mod tests {
                 (json!("acceptEdits"), json!("acceptEdits")),
                 (json!("plan"), json!("plan")),
                 (json!("auto"), json!("auto")),
+                (json!("fullAccess"), json!("bypassPermissions")),
             ]
         );
         for (mode, native) in [
@@ -499,13 +517,22 @@ mod tests {
             (AcceptEdits, Some("acceptEdits")),
             (Plan, Some("plan")),
             (Auto, Some("auto")),
-            (FullAccess, None),
+            (FullAccess, Some("bypassPermissions")),
             (ReadOnly, None),
             (WorkspaceWrite, None),
         ] {
             assert_eq!(session_mode("claude-code-sdk", mode), native, "{mode:?}");
         }
-        for binding in ["codex-app-server", "opencode-acp", "pi-rpc"] {
+        assert_eq!(
+            effective_mode(
+                "codex-app-server",
+                PINNED_CODEX_VERSION,
+                Some(FullAccess),
+                true
+            ),
+            Some(FullAccess)
+        );
+        for binding in ["opencode-acp", "pi-rpc"] {
             assert_eq!(session_mode(binding, FullAccess), None);
             assert!(
                 access_modes(binding, PINNED_CODEX_VERSION, true)
@@ -522,7 +549,16 @@ mod tests {
         }
         assert_eq!(
             effective_mode("claude-code-sdk", "2.1.320", Some(FullAccess), true),
-            None
+            Some(FullAccess)
+        );
+        assert_eq!(
+            effective_mode(
+                "codex-app-server",
+                PINNED_CODEX_VERSION,
+                Some(FullAccess),
+                false
+            ),
+            Some(ReadOnly)
         );
         assert_eq!(
             effective_mode("claude-code-sdk", "2.1.320", None, true),
@@ -552,6 +588,7 @@ mod tests {
                 (json!("acceptEdits"), json!("acceptEdits")),
                 (json!("plan"), json!("plan")),
                 (json!("auto"), json!("auto")),
+                (json!("fullAccess"), json!("bypassPermissions")),
             ]
         );
         assert!(!Auto.needs_confirmation() && Auto.is_default_eligible());
@@ -560,12 +597,15 @@ mod tests {
         assert!(lists_mode(&registry, "claude-code-sdk", Plan));
         assert!(lists_mode(&registry, "claude-code-sdk", Ask));
         assert!(lists_mode(&registry, "claude-code-sdk", Auto));
-        assert!(!lists_mode(&registry, "claude-code-sdk", FullAccess));
+        assert!(lists_mode(&registry, "claude-code-sdk", FullAccess));
         assert!(!lists_mode(&registry, "claude-code-sdk", ReadOnly));
-        assert_eq!(session_mode("claude-code-sdk", FullAccess), None);
+        assert_eq!(
+            session_mode("claude-code-sdk", FullAccess),
+            Some("bypassPermissions")
+        );
         assert_eq!(
             effective_mode("claude-code-sdk", "2.1.320", Some(FullAccess), true),
-            None
+            Some(FullAccess)
         );
     }
 
@@ -575,8 +615,8 @@ mod tests {
             AcceptEdits, Ask, Auto, FullAccess, Plan, ReadOnly, WorkspaceWrite,
         };
         let claude = |chat, default| turn_mode("claude-code-sdk", "2.1.320", true, chat, default);
-        assert_eq!(claude(Some(FullAccess), None), Some(Auto));
-        assert_eq!(claude(Some(FullAccess), Some(Plan)), Some(Plan));
+        assert_eq!(claude(Some(FullAccess), None), Some(FullAccess));
+        assert_eq!(claude(Some(FullAccess), Some(Plan)), Some(FullAccess));
         assert_eq!(claude(Some(Auto), Some(AcceptEdits)), Some(Auto));
         assert_eq!(claude(Some(Plan), Some(AcceptEdits)), Some(Plan));
         assert_eq!(claude(None, None), Some(Auto));
@@ -591,7 +631,7 @@ mod tests {
                 Some(FullAccess),
                 Some(WorkspaceWrite)
             ),
-            Some(WorkspaceWrite)
+            Some(FullAccess)
         );
         assert_eq!(
             turn_mode("opencode-acp", "1", true, Some(FullAccess), None),

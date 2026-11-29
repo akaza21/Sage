@@ -24,6 +24,7 @@ mod harness_model_listings;
 mod harness_update_check;
 mod new_chat_defaults;
 mod side_chat;
+mod starred_models;
 mod terminal_dock;
 mod workbench_layout;
 pub use access::SessionAccessModes;
@@ -151,6 +152,7 @@ impl SettingsStore {
             new_chat_defaults::migrate(&migration)?;
             custom_acp_agents::migrate(&migration).db()?;
             draft_commands::migrate(&migration)?;
+            starred_models::migrate(&migration)?;
             migration.commit().db()?;
         }
         Ok(Self(Arc::new(Mutex::new(connection))))

@@ -6,6 +6,7 @@
 use crate::acp::{
     bindings::{adapter::AdapterRuntimeError, runtime::LaunchableRuntime},
     process::LaunchSpec,
+    runtime::ActivationMode,
 };
 use sage_acp_protocol::contract::RuntimeEpoch;
 
@@ -15,6 +16,7 @@ pub(crate) trait PiLaunch: Send {
     fn harness_version(&self) -> Option<&str> {
         None
     }
+    fn bind_launch_model(&mut self, _model: Option<&str>) {}
     /// A launch is used at most once.
     fn launch_spec(&mut self, epoch: RuntimeEpoch) -> Result<LaunchSpec, AdapterRuntimeError>;
     fn revalidate_title(&self) -> Result<(), AdapterRuntimeError> {
@@ -30,6 +32,16 @@ impl PiRuntime {
 }
 
 impl LaunchableRuntime for PiRuntime {
+    fn bind_activation(&mut self, mode: &ActivationMode) {
+        let model = match mode {
+            ActivationMode::New { model, .. } => model.as_ref().map(|id| id.as_str()),
+            _ => None,
+        };
+        if let Some(launch) = self.launch.as_mut() {
+            launch.bind_launch_model(model);
+        }
+    }
+
     fn launch_spec(&mut self) -> Result<LaunchSpec, AdapterRuntimeError> {
         let epoch = self.runtime_epoch;
         let spec = self

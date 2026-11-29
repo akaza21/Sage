@@ -42,16 +42,25 @@ pub(crate) struct AcpProviderBudgetRequest {
     pub(super) weekly_usd_cap: Option<f64>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AcpProviderUsageRequest {
+    pub(super) refresh: Option<bool>,
+}
+
 #[tauri::command]
 pub(crate) async fn get_acp_provider_usage(
     app: tauri::AppHandle,
+    request: Option<AcpProviderUsageRequest>,
 ) -> Result<ProviderUsageSummaryDto, AcpIpcError> {
+    let refresh = request.and_then(|req| req.refresh).unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
-        app.state::<AppState>()
-            .acp
-            .provider_usage()
-            .map_err(|_| internal_error())
+        let acp = &app.state::<AppState>().acp;
+        if refresh {
+            acp.refresh_live_quotas();
+        }
+        acp.provider_usage().map_err(|_| internal_error())
     })
     .await
     .map_err(|_| internal_error())?

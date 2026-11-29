@@ -74,7 +74,14 @@ export function AgentHarnessSettings({
     .slice(0, 32)
     // A Chat bound to a harness this build lacks keeps its name for that
     // Chat; it is not a harness on this computer, so Settings omits it.
-    .filter((harness) => harness.unavailableReason !== "bindingMissing")
+    .filter(
+      (harness) =>
+        harness.unavailableReason !== "bindingMissing" &&
+        (harness.source !== "development" ||
+          import.meta.env.MODE === "test" ||
+          import.meta.env.MODE === "ui-fixture"),
+    )
+    .sort((a, b) => a.name.localeCompare(b.name))
     .map((harness) => {
       const availability = harnessAvailability(harness);
       const label =

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type RefObject } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useChatEffortDraft } from "../../app/chatEffortDraft";
 import { useWorkbenchStore } from "../../app/store";
 import type {
@@ -7,7 +7,6 @@ import type {
 } from "../../domain/acpSessionConfig";
 import { errorMessage } from "../../domain/errors";
 import { capitalizeLabel } from "../../domain/text";
-import { MenuPopover } from "../../ui/MenuPopover";
 import { PickerLogo } from "../../ui/PickerLogo";
 import { RefreshCw, Search } from "../../ui/leanIcons";
 import { refreshHarnessDiscovery } from "../harness/refreshHarnessDiscovery";
@@ -16,7 +15,6 @@ import { ChatModelPicker, type ComposerModelChoice } from "./ChatModelPicker";
 import type { DraftEffort } from "./DraftEffortControl";
 import type { HarnessNoticeDismissal } from "./harnessNoticePresentation";
 import { LazyHarnessNotice } from "./lazyParts";
-import { useComposerModelChoices } from "./useComposerModelChoices";
 import type { UnifiedHarnessPickerProps } from "./ComposerModelControls";
 import {
   moveHorizontalFocus,
@@ -30,9 +28,8 @@ import {
  * models, adjust model-supported thinking effort inline, or manage harnesses.
  */
 export default function ComposerModelMenuUnified({
-  triggerRef,
   panelId,
-  choices: source,
+  choices,
   selectedId,
   contextWindow,
   disabled,
@@ -45,11 +42,8 @@ export default function ComposerModelMenuUnified({
   onSelect,
   onSetOption,
 }: {
-  triggerRef: RefObject<HTMLButtonElement | null>;
   panelId: string;
-  choices:
-    | readonly ComposerModelChoice[]
-    | Extract<AcpConfigOption, { type: "select" }>;
+  choices: readonly ComposerModelChoice[];
   selectedId: string | null;
   contextWindow?: string | null;
   disabled: boolean;
@@ -74,13 +68,12 @@ export default function ComposerModelMenuUnified({
       ? state.harnessDiscoveryPhase
       : (unified.discoveryPhase ?? "ready"),
   );
-  const choices = useComposerModelChoices(source);
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const filteredChoices = useMemo(
     () =>
       normalizedQuery
-        ? choices.filter((model) =>
-            `${model.name} ${model.id} ${"group" in model && model.group ? model.group : ""}`
+        ? choices.filter((m) =>
+            `${m.name} ${m.id} ${m.group ?? ""}`
               .toLocaleLowerCase()
               .includes(normalizedQuery),
           )
@@ -98,31 +91,18 @@ export default function ComposerModelMenuUnified({
     onSetOption,
   });
 
-  const handleRefresh = async () => {
+  const handleRefresh = () => {
     setRefreshing(true);
     setRefreshError(null);
-    try {
-      await refreshHarnessDiscovery();
-    } catch (cause) {
-      setRefreshError(errorMessage(cause));
-    } finally {
-      setRefreshing(false);
-    }
+    void refreshHarnessDiscovery()
+      .catch((cause) => setRefreshError(errorMessage(cause)))
+      .finally(() => setRefreshing(false));
   };
 
-  const tabStopId = unified.selectedHarnessId ?? tabs[0]?.id ?? null;
+  const tabStopId = unified.selectedHarnessId ?? tabs[0]?.id;
 
   return (
-    <MenuPopover
-      open
-      onDismiss={onDismiss}
-      triggerRef={triggerRef}
-      focusKey="unified"
-      id={panelId + "-popover"}
-      role="dialog"
-      className="composer__popover composer__model-menu composer-model-picker composer-unified-picker"
-      ariaLabel="Harness and model"
-    >
+    <>
       <div className="composer-unified__harnesses">
         <span
           className="composer-unified__section-label"
@@ -144,7 +124,6 @@ export default function ComposerModelMenuUnified({
               const disabledTab =
                 unified.harnessSwitchDisabled ||
                 (harness.installState !== "available" && !selected);
-              const icon = harness.brand ?? "generic";
               return (
                 <button
                   key={harness.id}
@@ -155,16 +134,13 @@ export default function ComposerModelMenuUnified({
                   disabled={disabledTab}
                   className="composer-unified__tab"
                   onClick={() => {
-                    if (
-                      harness.id !== unified.selectedHarnessId &&
-                      !disabledTab
-                    ) {
+                    if (!selected) {
                       setQuery("");
                       unified.onSelectHarness(harness.id);
                     }
                   }}
                 >
-                  <PickerLogo icon={icon} />
+                  <PickerLogo icon={harness.brand ?? "generic"} />
                   <span className="composer-unified__tab-label">
                     {harness.name}
                   </span>
@@ -231,17 +207,26 @@ export default function ComposerModelMenuUnified({
       </div>
 
       <div ref={listWrapRef} className="composer-unified__models">
-        {unified.modelsLoading && choices.length === 0 ? (
-          <p className="menu-empty" role="status">
-            Loading models…
-          </p>
-        ) : choices.length === 0 ? (
-          <p className="menu-empty">No models available for this harness</p>
-        ) : filteredChoices.length === 0 ? (
+        {!choices.length ? (
+          unified.modelsLoading ? (
+            <p className="menu-empty" role="status">
+              Loading models…
+            </p>
+          ) : (
+            <p className="menu-empty">
+              {unified.selectedHarnessId === "pi"
+                ? "Start a Pi chat to load its available models"
+                : "No models available for this harness"}
+            </p>
+          )
+        ) : !filteredChoices.length ? (
           <p className="menu-empty">No matching models</p>
         ) : (
           <ChatModelPicker
             listboxId={panelId}
+            bindingId={
+              unified.selectedHarness?.bindingId ?? unified.selectedHarnessId
+            }
             models={filteredChoices}
             selectedId={selectedId}
             disabled={disabled}
@@ -331,6 +316,6 @@ export default function ComposerModelMenuUnified({
           </p>
         ) : null}
       </div>
-    </MenuPopover>
+    </>
   );
 }

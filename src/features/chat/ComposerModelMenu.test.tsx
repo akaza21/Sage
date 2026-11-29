@@ -367,4 +367,86 @@ describe("Unified Harness + Model + Effort picker", () => {
       "Applies after this turn",
     );
   });
+
+  it("sorts visible harness tabs alphabetically and persists starred models without selecting", async () => {
+    const piHarness: HarnessDefinition = {
+      ...codex,
+      id: "pi",
+      name: "Pi",
+      bindingId: "pi-rpc",
+      brand: "pi",
+    };
+    const openCodeHarness: HarnessDefinition = {
+      ...codex,
+      id: "opencode",
+      name: "OpenCode",
+      bindingId: "opencode-acp",
+      brand: "opencode",
+    };
+    const { visibleTabHarnesses } =
+      await import("./ComposerModelMenuUnifiedParts");
+    const tabs = visibleTabHarnesses(
+      [piHarness, codex, openCodeHarness, claude],
+      null,
+    );
+    expect(tabs.map((h) => h.name)).toEqual([
+      "Claude Code",
+      "Codex",
+      "OpenCode",
+      "Pi",
+    ]);
+
+    const onSelectModel = vi.fn().mockResolvedValue(undefined);
+    useWorkbenchStore.setState({
+      project: { id: "project-a", name: "Alpha", roots: [] },
+      harnesses: [piHarness, codex, openCodeHarness, claude],
+      selectedHarnessId: "claude",
+      models: modelsByHarness.claude,
+      harnessDiscoveryPhase: "ready",
+    });
+
+    render(
+      <ChatHarnessControls
+        availableBinding
+        canPrompt
+        modelLabelScope="project-a/chat-a"
+        selectedHarnessId="claude"
+        selectedModelId="claude-opus-4-6"
+        projectName={null}
+        turnBusy={false}
+        modelChangeDuringTurn={false}
+        sessionConfig={null}
+        modePending={false}
+        modeError={null}
+        focused={false}
+        onSetSessionMode={async () => {}}
+        onSetSessionConfigOption={async () => {}}
+        onSelectHarness={async () => {}}
+        onSelectModel={onSelectModel}
+        onModeRemoved={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Harness and model",
+    });
+    expect(
+      within(dialog)
+        .getAllByRole("tab")
+        .map((tab) => tab.textContent?.trim()),
+    ).toEqual(["Claude Code", "Codex", "OpenCode", "Pi"]);
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Star Claude Haiku 4.5" }),
+    );
+    expect(onSelectModel).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("dialog", { name: "Harness and model" }),
+    ).toBeVisible();
+    const starredGroup = within(dialog).getByRole("group", { name: "Starred" });
+    expect(
+      within(starredGroup).getByRole("option", { name: "Claude Haiku 4.5" }),
+    ).toBeVisible();
+  });
 });

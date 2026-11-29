@@ -81,20 +81,43 @@ fn current_unix_ms() -> i64 {
         .unwrap_or(0)
 }
 
+fn windows_from_snapshot(snapshot: &UsageSnapshot) -> Vec<QuotaWindowInput> {
+    // SQLite stores one primary row per `(harness_id, window_minutes)`. When a
+    // harness emits both an overall window (unlabeled) and model-scoped weekly
+    // buckets sharing `10080`, prefer the primary unlabeled window.
+    let mut deduped: Vec<(QuotaWindowInput, bool)> = Vec::new();
+    for win in &snapshot.windows {
+        let Some(minutes) = win.window_minutes else {
+            continue;
+        };
+        let window_minutes = i64::from(minutes);
+        let input = QuotaWindowInput {
+            window_minutes,
+            used_percent: f64::from(win.used_percent),
+            resets_at_ms: win.resets_at.map(|secs| secs.saturating_mul(1_000)),
+        };
+        let is_primary = win.label.is_none();
+        if let Some(index) = deduped
+            .iter()
+            .position(|(existing, _)| existing.window_minutes == window_minutes)
+        {
+            if is_primary && !deduped[index].1 {
+                deduped[index] = (input, true);
+            }
+            continue;
+        }
+        deduped.push((input, is_primary));
+    }
+    deduped.into_iter().map(|(input, _)| input).collect()
+}
+
 pub(crate) fn quota_observer(database: Database, harness_id: String) -> UsageObserver {
     Arc::new(move |snapshot: &UsageSnapshot| {
+        let windows = windows_from_snapshot(snapshot);
+        if windows.is_empty() && !snapshot.limit_reached && snapshot.plan.is_none() {
+            return;
+        }
         let now_ms = current_unix_ms();
-        let windows = snapshot
-            .windows
-            .iter()
-            .filter_map(|win| {
-                Some(QuotaWindowInput {
-                    window_minutes: i64::from(win.window_minutes?),
-                    used_percent: f64::from(win.used_percent),
-                    resets_at_ms: win.resets_at.map(|secs| secs.saturating_mul(1_000)),
-                })
-            })
-            .collect();
         let record = HarnessQuotaRecord {
             harness_id: harness_id.clone(),
             plan: snapshot.plan.clone(),
@@ -189,6 +212,24 @@ impl AcpService {
         cell.state()
     }
 
+    pub(crate) fn refresh_live_quotas(&self) {
+        let owners: Vec<_> = self
+            .lanes()
+            .filter_map(|lane| {
+                let owner = lane.scheduler.active()?.tree;
+                let supported = lane
+                    .runtime
+                    .usage
+                    .cell(&owner)
+                    .is_some_and(|cell| cell.supported());
+                supported.then_some(owner)
+            })
+            .collect();
+        for owner in owners {
+            let _ = self.read_usage(owner);
+        }
+    }
+
     pub(crate) fn provider_usage(&self) -> AppResult<ProviderUsageSummaryDto> {
         let now_ms = current_unix_ms();
         match self.database.pinned_reader() {
@@ -253,5 +294,56 @@ impl AcpService {
             runtime_epoch: session.runtime_epoch?,
         };
         self.lane_for(&owner)?.runtime.usage.cell(&owner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_from_snapshot_deduplicates_matching_window_durations_preferring_primary() {
+        let mut snapshot = UsageSnapshot::default();
+        snapshot.push(Some("Sonnet"), 72, Some(10_080), Some(1_800_000_000));
+        snapshot.push(None, 35, Some(10_080), Some(1_800_000_000));
+        snapshot.push(None, 18, Some(300), Some(1_799_000_000));
+
+        let windows = windows_from_snapshot(&snapshot);
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[0].window_minutes, 10_080);
+        assert_eq!(windows[0].used_percent, 35.0);
+        assert_eq!(windows[1].window_minutes, 300);
+        assert_eq!(windows[1].used_percent, 18.0);
+    }
+
+    #[test]
+    fn quota_observer_persists_claude_and_codex_windows_even_when_weekly_buckets_repeat() {
+        let store = sage_db::provider_usage::ProviderUsageStore::open_in_memory().unwrap();
+        let mut snapshot = UsageSnapshot::default();
+        snapshot.set_plan("max");
+        snapshot.push(None, 14, Some(300), Some(1_799_000_000));
+        snapshot.push(None, 28, Some(10_080), Some(1_800_000_000));
+        snapshot.push(Some("Sonnet"), 61, Some(10_080), Some(1_800_000_000));
+        let record = HarnessQuotaRecord {
+            harness_id: "claude-code".to_owned(),
+            plan: snapshot.plan.clone(),
+            limit_reached: snapshot.limit_reached,
+            updated_at_ms: 1_700_000_000_000,
+            windows: windows_from_snapshot(&snapshot),
+        };
+        store.record_harness_quota(&record).unwrap();
+
+        let summary = store.query_summary(1_700_000_000_000).unwrap();
+        let claude = summary
+            .quotas
+            .iter()
+            .find(|q| q.harness_id == "claude-code")
+            .expect("claude quota persisted");
+        assert_eq!(claude.plan.as_deref(), Some("Max"));
+        assert_eq!(claude.windows.len(), 2);
+        assert_eq!(claude.windows[0].window_minutes, 300);
+        assert_eq!(claude.windows[0].used_percent, 14.0);
+        assert_eq!(claude.windows[1].window_minutes, 10_080);
+        assert_eq!(claude.windows[1].used_percent, 28.0);
     }
 }

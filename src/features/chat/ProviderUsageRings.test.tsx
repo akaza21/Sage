@@ -1,0 +1,201 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { afterEach, expect, it } from "vitest";
+import { useWorkbenchStore } from "../../app/store";
+import type { HarnessDefinition } from "../../domain/harness";
+import { useAgentSettingsState } from "../settings/agentSettingsState";
+import { resetHarnessSignInForTest } from "../harness/harnessSignIn";
+import { AgentIconRail } from "../../workbench/AgentIconRail";
+import { ProviderUsageRings } from "./ProviderUsageRings";
+import { settleLazyModules } from "../../test/settleLazyModules";
+
+const initialState = useWorkbenchStore.getState();
+
+afterEach(() => {
+  clearMocks();
+  cleanup();
+  resetHarnessSignInForTest();
+  useAgentSettingsState.getState().close();
+  useWorkbenchStore.setState(initialState, true);
+});
+
+const harness = (
+  id: string,
+  name: string,
+  installState: HarnessDefinition["installState"] = "available",
+) =>
+  ({
+    id,
+    name,
+    description: "",
+    source: "builtIn",
+    accountModelDiscovery: false,
+    transport: "acp",
+    installState,
+    bindingId: installState === "available" ? `${id}-binding` : null,
+    signIn:
+      id === "codex"
+        ? {
+            command: "codex login",
+            hint: "Sign in to Codex.",
+            action: "codex",
+          }
+        : undefined,
+  }) as HarnessDefinition;
+
+it("shows only Claude Code and Codex quotas with 5h/Weekly toggle and no API spend cards", async () => {
+  const future = Date.now() + 2 * 60 * 60_000;
+  const calls: Array<{ command: string; refresh?: boolean }> = [];
+  mockIPC((command, args) => {
+    if (command === "get_acp_provider_usage") {
+      calls.push({
+        command,
+        refresh: (args as { request?: { refresh?: boolean } } | undefined)
+          ?.request?.refresh,
+      });
+      return {
+        quotas: [
+          {
+            harnessId: "claude-code",
+            plan: "Max",
+            limitReached: false,
+            updatedAtMs: Date.now(),
+            windows: [
+              {
+                windowMinutes: 300,
+                usedPercent: 32,
+                resetsAtMs: future,
+                updatedAtMs: Date.now(),
+              },
+              {
+                windowMinutes: 10_080,
+                usedPercent: 74,
+                resetsAtMs: future + 86_400_000,
+                updatedAtMs: Date.now(),
+              },
+            ],
+          },
+        ],
+        providers: [
+          {
+            providerId: "anthropic",
+            label: "Anthropic",
+            harnesses: ["pi"],
+            day: {
+              inputTokens: 1_200,
+              outputTokens: 300,
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+              totalTokens: 1_500,
+              costUsd: 1.25,
+              turnCount: 2,
+            },
+            week: {
+              inputTokens: 8_000,
+              outputTokens: 2_000,
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+              totalTokens: 10_000,
+              costUsd: 6.5,
+              turnCount: 9,
+            },
+            dailyUsdCap: null,
+            weeklyUsdCap: null,
+            lastRecordedAtMs: Date.now(),
+          },
+        ],
+        updatedAtMs: Date.now(),
+      };
+    }
+    if (command === "read_codex_account") {
+      return { signedIn: true, accountKind: "chatgpt", plan: "pro" };
+    }
+    return undefined;
+  });
+
+  useWorkbenchStore.setState({
+    harnesses: [
+      harness("claude-code", "Claude Code"),
+      harness("codex", "Codex"),
+    ],
+  });
+  render(<ProviderUsageRings />);
+
+  expect(await screen.findByText("32%")).toBeVisible();
+  expect(screen.getByText(/68% left/)).toBeVisible();
+  expect(
+    screen.getByText("Signed in · Usage appears after a prompt"),
+  ).toBeVisible();
+  expect(screen.queryByText("Set cap")).toBeNull();
+  expect(screen.queryByText("Anthropic")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Weekly" }));
+  expect(await screen.findByText("74%")).toBeVisible();
+  expect(screen.getByText(/26% left/)).toBeVisible();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "Refresh provider usage" }),
+  );
+  await waitFor(() =>
+    expect(calls.some((entry) => entry.refresh === true)).toBe(true),
+  );
+});
+
+it("renders footer quota ring and active local host button on the left rail", async () => {
+  mockIPC((command) => {
+    if (command === "get_local_host_info") {
+      return { hostName: "SAGE-WORKSTATION" };
+    }
+    if (command === "get_acp_provider_usage") {
+      return {
+        quotas: [
+          {
+            harnessId: "codex",
+            plan: "Plus",
+            limitReached: false,
+            updatedAtMs: Date.now(),
+            windows: [
+              {
+                windowMinutes: 300,
+                usedPercent: 64,
+                resetsAtMs: null,
+                updatedAtMs: Date.now(),
+              },
+            ],
+          },
+        ],
+        providers: [],
+        updatedAtMs: Date.now(),
+      };
+    }
+    return undefined;
+  });
+
+  useWorkbenchStore.setState({
+    harnesses: [harness("codex", "Codex")],
+  });
+  render(<AgentIconRail />);
+
+  expect(screen.queryByRole("button", { name: "Harnesses" })).toBeNull();
+  const hostButton = await screen.findByRole("button", {
+    name: "SAGE-WORKSTATION · Running locally",
+  });
+  const usageButton = await screen.findByRole("button", {
+    name: "Provider usage & sign-in · 64% used",
+  });
+  expect(hostButton).toBeEnabled();
+  expect(usageButton).toBeEnabled();
+
+  fireEvent.click(hostButton);
+  await settleLazyModules();
+  expect(
+    await screen.findByText("Local · Sessions run on this machine"),
+  ).toBeVisible();
+  expect(screen.getByText("SAGE-WORKSTATION")).toBeVisible();
+});

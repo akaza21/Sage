@@ -7,7 +7,9 @@ pub(crate) mod browser_preferences;
 pub(crate) mod chat_read_marks;
 pub(crate) mod custom_acp_agents;
 pub(crate) mod harness_update_check;
+pub(crate) mod local_host;
 pub(crate) mod new_chat_defaults;
+pub(crate) mod starred_models;
 
 use crate::workbench_persistence::store::WorkbenchStore;
 use crate::{

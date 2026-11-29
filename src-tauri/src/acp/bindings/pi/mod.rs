@@ -15,6 +15,7 @@ mod manifest;
 pub(crate) use manifest::known_commands;
 pub(crate) mod native_admission;
 pub(crate) mod native_runtime;
+mod probe;
 mod protocol;
 mod runtime;
 mod title_launch;

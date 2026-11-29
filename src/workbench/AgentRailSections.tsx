@@ -8,7 +8,7 @@ import {
 
 import { useState, type ReactNode } from "react";
 
-import { HarnessMenuPart, lazyParts } from "../features/chat/lazyParts";
+import { lazyParts } from "../features/chat/lazyParts";
 import { useWorkbenchStore } from "../app/store";
 import type { AgentRailChatItem, AgentRailProjectGroup } from "./agentChatRail";
 import {
@@ -270,13 +270,6 @@ export function AgentRailSections({
         <FlatChatList items={pinned} currentProjectId={currentProjectId} />
       </AgentRailSection>
     ) : null;
-
-  if (view === "harnesses")
-    return (
-      <AgentRailSection id="harnesses" label="Harnesses" collapsible={false}>
-        <HarnessMenuPart part="AgentHarnessPanel" />
-      </AgentRailSection>
-    );
 
   if (view === "recent") {
     const byRecency = [...pinned, ...all].sort((left, right) =>

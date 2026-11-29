@@ -148,7 +148,7 @@ pub async fn send_simulated_prompt(
     if harness_id != SIMULATOR_ID {
         return Err("install and initialize this harness before sending a prompt".into());
     }
-    if !crate::harnesses::SIMULATOR_IN_CATALOG {
+    if !crate::harnesses::simulator_in_catalog() {
         return Err("the development simulator is not part of this build".into());
     }
     let advertised_models = state

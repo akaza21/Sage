@@ -31,7 +31,15 @@ use sage_domain::harness::HarnessInstallState;
 pub const SIMULATOR_ID: &str = "sage-simulator";
 pub const SIMULATOR_DEFAULT_MODEL_ID: &str = "sim-fast";
 pub const SIMULATOR_DEEP_MODEL_ID: &str = "sim-deep";
-pub const SIMULATOR_IN_CATALOG: bool = cfg!(debug_assertions);
+
+/// Exposes test harnesses (`sage-simulator`) only in Rust unit tests or when
+/// `SAGE_SHOW_TEST_HARNESSES=1` is explicitly configured; never in normal dev
+/// or release runs.
+pub fn simulator_in_catalog() -> bool {
+    cfg!(test)
+        || std::env::var_os("SAGE_SHOW_TEST_HARNESSES").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+}
 
 fn simulator_admission(in_catalog: bool) -> Option<HarnessInstallState> {
     in_catalog.then_some(HarnessInstallState::Available)

@@ -51,6 +51,7 @@ const reviewedSpawnModules = new Map([
     "src-tauri/src/acp/bindings/codex/discovery/probe.rs",
     "Bounded Codex model probe",
   ],
+  ["src-tauri/src/acp/bindings/pi/probe.rs", "Bounded Pi model probe"],
   [
     "src-tauri/src/acp/bindings/pi/title_launch.rs",
     "Admitted Pi title launch with the main session's configuration",

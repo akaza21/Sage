@@ -28,10 +28,18 @@ const AUTO: NativeAccessMode = NativeAccessMode {
     description: "Claude runs the actions it judges safe and asks about the rest. No filesystem sandbox.",
     session_mode: "auto",
 };
+const FULL_ACCESS: NativeAccessMode = NativeAccessMode {
+    id: SessionAccessMode::FullAccess,
+    label: "Bypass permissions",
+    description: "Runs all tools and commands without asking. No filesystem sandbox.",
+    session_mode: "bypassPermissions",
+};
 
-/// Its `bypassPermissions` mode needs a launch flag Sage does not pass, so Full access is not
-/// offered there.
-pub(crate) const CLAUDE_SDK_ACCESS_MODES: &[NativeAccessMode] = &[ASK, ACCEPT_EDITS, PLAN, AUTO];
+/// Claude Code SDK launches with `--allow-dangerously-skip-permissions` while forcing
+/// `--permission-mode default`, so `bypassPermissions` is only entered after explicit
+/// user confirmation on a chat.
+pub(crate) const CLAUDE_SDK_ACCESS_MODES: &[NativeAccessMode] =
+    &[ASK, ACCEPT_EDITS, PLAN, AUTO, FULL_ACCESS];
 
 /// Claude's permission modes from least to most permissive.
 const PERMISSIVENESS: [&str; 5] = [

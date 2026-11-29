@@ -5,7 +5,7 @@ mod events;
 mod fingerprint;
 mod initialization;
 mod lifecycle;
-mod payload;
+pub(in crate::acp::bindings::pi) mod payload;
 mod pending;
 mod responses;
 
