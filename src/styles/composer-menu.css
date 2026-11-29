@@ -6,21 +6,46 @@
 }
 
 .composer-menu__header {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: var(--z-raised);
   flex: none;
+  padding: 4px 0 2px;
   background: var(--color-surface);
-  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.composer-menu__header::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: -14px;
+  left: 0;
+  height: 14px;
+  background: linear-gradient(
+    to bottom,
+    var(--color-surface) 0%,
+    transparent 100%
+  );
+  pointer-events: none;
 }
 
 .composer-menu__list {
   min-height: 0;
   flex: 1 1 auto;
+  padding: 6px 0 8px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  scroll-padding-top: 14px;
+  scroll-padding-bottom: 10px;
   scrollbar-color: transparent transparent;
   scrollbar-width: thin;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 12px,
+    #000 calc(100% - 10px),
+    transparent 100%
+  );
 }
 
 .composer-menu__list:hover {
