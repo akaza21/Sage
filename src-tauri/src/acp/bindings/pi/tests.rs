@@ -285,7 +285,13 @@ fn pi_compaction_start_and_end_correlate_one_notice_lifecycle() {
         translator
             .ingest(br#"{"type":"compaction_end","reason":"threshold","result":{"summary":"Earlier context","firstKeptEntryId":"entry-1","tokensBefore":1000},"aborted":false,"willRetry":false}"#)
             .unwrap(),
-        vec![AdapterOutput::CompactionCompleted]
+        vec![AdapterOutput::CompactionCompleted(
+            crate::acp::bindings::pi::protocol::CompactionSummary {
+                reason: Some("threshold".to_owned()),
+                tokens_before: Some(1000),
+                estimated_tokens_after: None,
+            }
+        )]
     );
     assert_eq!(
         translator
@@ -397,6 +403,7 @@ fn denial_latch_survives_abort_enqueue_and_response_failures() {
             .ingest(&failed_response(&abort.command_id, "abort", Value::Null))
             .unwrap(),
         vec![AdapterOutput::Error {
+            command_id: abort.command_id.clone(),
             code: "command_failed",
             message: None,
         }]
@@ -518,6 +525,7 @@ fn correlated_failures_are_bounded_and_never_expose_provider_payloads() {
         AdapterOutput::Error {
             code: "command_failed",
             message: Some(shown),
+            ..
         },
         AdapterOutput::FailureDetail {
             message: Some(detail),

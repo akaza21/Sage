@@ -119,7 +119,7 @@ impl PiTranslator {
                 } else if failed {
                     AdapterOutput::CompactionFailed
                 } else {
-                    AdapterOutput::CompactionCompleted
+                    AdapterOutput::CompactionCompleted(turn::compaction_summary(value))
                 });
                 // Pi's reason, such as nothing to compact yet, when the user asked.
                 if failed && !aborted && turn.lifecycle.is_command() {
@@ -251,7 +251,12 @@ impl PiTranslator {
         }
         let path = value
             .get("args")
-            .filter(|_| matches!(name.as_str(), "read" | "write" | "edit"))
+            .filter(|_| {
+                matches!(
+                    name.as_str(),
+                    "read" | "write" | "edit" | "grep" | "find" | "ls"
+                )
+            })
             .and_then(|args| args.get("path"))
             .and_then(Value::as_str)
             // Resource hints are disposable presentation metadata. An extension

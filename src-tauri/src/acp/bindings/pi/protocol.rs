@@ -203,6 +203,13 @@ pub enum ToolOutcome {
     Cancelled,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CompactionSummary {
+    pub reason: Option<String>,
+    pub tokens_before: Option<u64>,
+    pub estimated_tokens_after: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AdapterOutput {
     Message(sage_acp_protocol::intent::NormalizedPayload),
@@ -263,7 +270,7 @@ pub enum AdapterOutput {
         outcome: TerminalOutcome,
     },
     CompactionStarted,
-    CompactionCompleted,
+    CompactionCompleted(CompactionSummary),
     CompactionInterrupted,
     CompactionFailed,
     ToolStarted {
@@ -322,6 +329,7 @@ pub enum AdapterOutput {
         tool: String,
     },
     Error {
+        command_id: String,
         code: &'static str,
         /// Pi's own reason, sanitized and bounded, when it gave one.
         message: Option<String>,

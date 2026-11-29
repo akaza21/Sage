@@ -1,5 +1,7 @@
 use super::super::{ActiveTurn, PiTranslator, TurnPhase};
-use crate::acp::bindings::pi::{AdapterError, AdapterOutput, TerminalOutcome};
+use crate::acp::bindings::pi::{
+    AdapterError, AdapterOutput, TerminalOutcome, protocol::CompactionSummary,
+};
 use sage_acp_protocol::intent::session_event::SessionActivityState;
 use serde_json::Value;
 
@@ -319,5 +321,19 @@ impl ActiveTurn {
             });
         }
         closed
+    }
+}
+
+pub(super) fn compaction_summary(value: &Value) -> CompactionSummary {
+    let result = value.get("result");
+    CompactionSummary {
+        reason: super::display_text(value.get("reason"), 64),
+        tokens_before: result
+            .and_then(|result| result.get("tokensBefore"))
+            .and_then(Value::as_u64),
+        estimated_tokens_after: result
+            .and_then(|result| result.get("estimatedTokensAfter"))
+            .or_else(|| value.get("estimatedTokensAfter"))
+            .and_then(Value::as_u64),
     }
 }

@@ -340,8 +340,17 @@ impl PiRuntime {
         let allowed = *decision == PermissionDecision::AllowOnce;
         pending.approved = allowed;
         let tool_id = pending.prepared.tool_id().to_owned();
-        if let Some(bridge) = self.bridge.as_mut().filter(|_| !allowed) {
-            bridge.declined.insert(tool_id);
+        if !allowed {
+            if let Some(bridge) = self.bridge.as_mut() {
+                bridge.declined.insert(tool_id);
+            }
+            if let Some(deny) = self
+                .deny
+                .as_mut()
+                .filter(|deny| deny.request_id.as_str() == request_id.as_str())
+            {
+                deny.releases = true;
+            }
         }
         self.translator.take_pending_ui();
         // The bridge extension hands any answer but "approved" or "written"

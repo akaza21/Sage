@@ -317,6 +317,13 @@ pub(super) fn unsupported_payload(
     }
 }
 
+/// Parses Pi's MCP tool name format `mcp__<server>__<tool>` into `(server, tool)`.
+pub(super) fn parse_mcp_tool(name: &str) -> Option<(&str, &str)> {
+    let rest = name.strip_prefix("mcp__")?;
+    let (server, tool) = rest.split_once("__")?;
+    (!server.is_empty() && !tool.is_empty()).then_some((server, tool))
+}
+
 pub(super) fn model_key(model: &ModelSummary) -> Result<String, AdapterRuntimeError> {
     let key = if model.provider.is_empty() {
         model.id.clone()
