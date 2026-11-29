@@ -204,7 +204,10 @@ mod tests {
                 .all(|entry| !entry.id.starts_with("unavailable-binding:"))
         );
         registry.claude_sdk_admission().apply_discovery(None);
-        assert_eq!(catalog.harness_id_for_binding(sdk), None);
+        assert_eq!(
+            catalog.harness_id_for_binding(sdk).as_deref(),
+            Some("claude-code")
+        );
         assert_eq!(catalog.harness_id_for_binding(legacy), None);
         // After discovery settles unavailable, durable Claude chats still bind
         // to `claude-code` instead of inventing an unavailable custom card.

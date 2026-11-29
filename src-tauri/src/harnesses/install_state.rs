@@ -291,7 +291,7 @@ mod tests {
         let entry = by_id(&catalog.definitions(), "claude-code");
         std::fs::remove_dir_all(&root).ok();
 
-        assert_eq!(entry.install_state, "updateRequired");
+        assert_eq!(entry.install_state, "unavailable");
         assert_eq!(
             entry.unavailable_reason,
             Some(sage_domain::harness::HarnessUnavailableReason::VersionTooOld)
