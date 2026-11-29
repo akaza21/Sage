@@ -107,52 +107,8 @@ impl ClaudeRuntime {
         AdapterBatch::new(published, Vec::new())
     }
 
-    /// The next permission request asks these questions instead of an
-    /// approval; it must offer `answer` as its allow-once option, which the
-    /// answers are sent back on.
-    pub(crate) fn offer_user_input(
-        &mut self,
-        request: sage_acp_protocol::intent::user_input::UserInputRequest,
-    ) {
-        self.next_user_input = Some(Box::new(request));
-    }
-
-    pub(crate) fn withdraw_permission(
-        &mut self,
-        wire: &Value,
-    ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let (request_id, _, _) = permission_identity(Some(wire))?;
-        let turn_open = self
-            .active
-            .as_ref()
-            .is_some_and(|active| active.turn.is_some());
-        let Some(record) = self
-            .denials
-            .get_mut(request_id.as_str())
-            .filter(|record| turn_open && record.state == DenialState::Pending)
-        else {
-            return AdapterBatch::new(vec![SharedEvent::Absorbed], Vec::new());
-        };
-        let active = self.active.as_mut().ok_or(AdapterRuntimeError::Frame)?;
-        let event = active
-            .translator
-            .permission_cancel_committed(&record.translator_id)
-            .map_err(map_translation)?;
-        record.reply = PermissionReply::Cancelled;
-        record.state = DenialState::Written;
-        if matches!(event, AdapterEvent::Item { .. }) {
-            self.deferred.push(event);
-        }
-        let mut published = self.drained_deferred()?;
-        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
-        published.push(SharedEvent::PermissionResolved {
-            turn_id: self.turn_identity(active)?,
-            external_request_id: request_id,
-            state: sage_acp_protocol::lifecycle::ServerRequestState::Cancelled,
-        });
-        AdapterBatch::new(published, Vec::new())
-    }
-
+    /// Denies the next queued permission when a refusal arrives first.
+    /// Denying at the runtime ensures the user cannot grant an ask that was already refused.
     fn drained_deferred(&mut self) -> Result<Vec<SharedEvent>, AdapterRuntimeError> {
         let deferred = std::mem::take(&mut self.deferred);
         let mut published = Vec::with_capacity(deferred.len().saturating_add(2));

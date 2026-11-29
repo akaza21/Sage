@@ -17,42 +17,11 @@ use super::{AdapterError, ModelSummary, Operation, Outbound, PiTranslator};
 mod construct;
 mod ingress;
 mod launch;
+mod request_types;
 mod support;
 
 pub(crate) use launch::PiLaunch;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum RequestKind {
-    InitializeFirst,
-    InitializeSecond,
-    Models,
-    SetModel,
-    RefreshState,
-    ThinkingLevels,
-    Commands,
-    SetThinkingLevel,
-    SetAutoCompaction,
-    NewSession,
-    ResumeSession,
-    Prompt,
-    Steer,
-    ClearQueue,
-    Cancel,
-    /// A native RPC, written straight to Pi whether idle or mid-Turn.
-    Native,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DeliveryPhase {
-    Reserved,
-    Queued,
-}
-
-struct RequestReservation {
-    command_id: String,
-    kind: RequestKind,
-    phase: DeliveryPhase,
-}
+use request_types::{DeliveryPhase, RequestKind, RequestReservation};
 
 pub(super) struct TurnIntent {
     external_id: ExternalId,

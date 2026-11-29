@@ -221,6 +221,7 @@ impl SdkTranslator {
                     id: identity.turn_id()?,
                     reason: TurnTerminalReason::Other,
                     message: msg,
+                    remediation: None,
                 });
                 out.push(AdapterEvent::Turn {
                     id: identity.turn_id()?,
@@ -253,6 +254,7 @@ impl SdkTranslator {
                     id: identity.turn_id()?,
                     reason: TurnTerminalReason::Other,
                     message: msg,
+                    remediation: None,
                 });
                 out.push(AdapterEvent::Turn {
                     id: identity.turn_id()?,

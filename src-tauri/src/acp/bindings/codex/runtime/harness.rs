@@ -282,41 +282,13 @@ impl HarnessAdapter for CodexRuntime {
                 Ok(egress)
             }
             AdapterCommand::NewSession { native_root, model } => {
-                self.reset_session_model(model.clone());
-                self.begin_new_thread();
-                let config = self
-                    .mcp
-                    .codex_config()
-                    .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-                self.request(|adapter, id| {
-                    let root = adapter.project_root(native_root)?;
-                    let request = adapter.start(id, &root, model.as_ref())?;
-                    match config {
-                        Some(config) => request.with_config(config).map_err(Into::into),
-                        None => Ok(request),
-                    }
-                })
+                self.start_session_command(native_root, model)
             }
             AdapterCommand::ResumeSession {
                 external_session_id,
                 native_root,
                 model,
-            } => {
-                self.reset_session_model(model.clone());
-                let config = self
-                    .mcp
-                    .codex_config()
-                    .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-                self.request(|adapter, id| {
-                    let root = adapter.project_root(native_root)?;
-                    let request =
-                        adapter.resume(id, &external_session_id, &root, model.as_ref())?;
-                    match config {
-                        Some(config) => request.with_config(config).map_err(Into::into),
-                        None => Ok(request),
-                    }
-                })
-            }
+            } => self.resume_session_command(external_session_id, native_root, model),
             AdapterCommand::LoadSession {
                 external_session_id,
             } => {
@@ -442,4 +414,5 @@ mod command_method;
 mod native_turn;
 mod permission_egress;
 mod request_egress;
+mod session_commands;
 use command_method::command_method;

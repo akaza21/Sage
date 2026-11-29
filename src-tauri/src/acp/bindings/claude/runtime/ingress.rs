@@ -303,17 +303,6 @@ impl ClaudeRuntime {
         Ok(batch.finish())
     }
 
-    pub(crate) fn session_event(
-        &self,
-        event: sage_acp_protocol::intent::session_event::SessionScopedEvent,
-    ) -> Option<SharedEvent> {
-        let active = self.active.as_ref()?;
-        Some(SharedEvent::Session {
-            id: self.session_identity(active.external_id.clone()),
-            event,
-        })
-    }
-
     pub(super) fn session_identity(
         &self,
         external_id: ExternalId,

@@ -9,7 +9,7 @@ use super::{
     BridgeChildEvent, BridgeEvent, ChildOutcome, Inbound, MAX_TRACKED_TOOLS, SdkBridge,
     notices::prose,
 };
-use crate::acp::bindings::claude::runtime::OPEN_CHILDREN;
+use crate::acp::bindings::claude::OPEN_CHILDREN;
 use crate::acp::bindings::claude::sdk::tools::result_text;
 
 #[derive(Debug, Default)]

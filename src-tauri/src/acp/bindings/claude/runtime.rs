@@ -32,7 +32,6 @@ use super::{
 };
 
 mod browse_host;
-mod children;
 mod commands;
 mod egress;
 mod harness_turn;
@@ -41,7 +40,6 @@ mod mode_guard;
 mod session_config;
 mod slash_commands;
 mod support;
-pub(crate) use children::{ChildEvent, ChildOutcome, Children, OPEN_CHILDREN};
 use support::*;
 
 const MAX_PENDING_REQUESTS: usize = 16;

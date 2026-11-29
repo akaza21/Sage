@@ -56,6 +56,36 @@ impl super::CodexRuntime {
             }
         }
     }
+
+    pub(super) fn duplicate_server_request_batch(
+        bytes: Vec<u8>,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        let request_id = denial_request_id(&bytes)?;
+        let frame = OutboundFrame::new(bytes).map_err(|_| AdapterRuntimeError::Frame)?;
+        AdapterBatch::new(
+            vec![AdapterEvent::IgnoredDuplicate],
+            vec![AdapterEgress::new(
+                frame,
+                EgressToken::mandatory_deny(request_id, true),
+            )],
+        )
+        .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)
+    }
+
+    pub(super) fn initialized_event(
+        &mut self,
+        capabilities: sage_acp_protocol::intent::CapabilitySnapshotV1,
+    ) -> Result<(AdapterEvent, Option<AdapterEgress>), AdapterRuntimeError> {
+        let frame = OutboundFrame::new(self.inner.initialized().map_err(map_adapter)?)
+            .map_err(|_| AdapterRuntimeError::Frame)?;
+        Ok((
+            AdapterEvent::Initialized { capabilities },
+            Some(AdapterEgress::new(
+                frame,
+                EgressToken::protocol_notification(),
+            )),
+        ))
+    }
 }
 
 use super::super::{

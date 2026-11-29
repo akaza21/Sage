@@ -185,6 +185,7 @@ impl StandardAcpTranslator {
 
     /// Releases concurrency capacity after the runtime wrote an allow reply.
     /// The runtime owns bounded reply replay; the tool still settles on ingress.
+    #[cfg(test)]
     pub(crate) fn permission_allow_written(
         &mut self,
         request_id: &str,

@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::tests::{initialized, prompt};
 use super::*;
-use crate::acp::bindings::claude::runtime::OPEN_CHILDREN;
+use crate::acp::bindings::claude::OPEN_CHILDREN;
 use sage_acp_protocol::permissions::PermissionDecision;
 
 fn spawn(bridge: &mut SdkBridge, id: &str) -> Vec<BridgeChildEvent> {

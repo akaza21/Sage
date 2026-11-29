@@ -28,6 +28,7 @@ mod coordinator_journal;
 mod ingress;
 mod intent;
 mod mode;
+mod models;
 mod parts;
 mod phase;
 mod startup_step;
