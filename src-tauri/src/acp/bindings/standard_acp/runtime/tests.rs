@@ -64,10 +64,14 @@ impl ResourceMapper for Mapper {
 fn frame(value: Value) -> Frame {
     let mut bytes = serde_json::to_vec(&value).expect("json");
     bytes.push(b'\n');
-    IncrementalFrameDecoder::new()
-        .push_chunk(&bytes)
-        .expect("frame")
-        .expect("complete frame")
+    let mut decoder = IncrementalFrameDecoder::new();
+    let mut decoded = None;
+    for chunk in bytes.chunks(8_192) {
+        let next = decoder.push_chunk(chunk).expect("frame");
+        assert!(decoded.is_none());
+        decoded = next.or(decoded);
+    }
+    decoded.expect("complete frame")
 }
 
 fn wire(egress: &AdapterEgress) -> Value {
@@ -573,4 +577,73 @@ fn a_failed_authenticate_is_a_sign_in_notice_without_a_second_attempt() {
     assert!(matches!(failed, Err(AdapterRuntimeError::SignInRequired)));
     let notice = fixture.registration.sign_in_notice().expect("notice");
     assert!(!notice.contains("Sage signs in for you"), "{notice}");
+}
+
+#[test]
+fn dense_acp_tool_update_recovers_while_dense_permission_request_fails_closed() {
+    use crate::acp::transport::StructuralError;
+
+    let mut fixture = custom_runtime("dense-tool");
+    initialize(&mut fixture, json!({}), json!([]));
+    let req = open_session(&mut fixture);
+    ready(&mut fixture, req["id"].as_u64().unwrap());
+    let _turn = start_turn(&mut fixture);
+
+    let start_tool = frame(json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": SESSION,
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "tool-1",
+                "title": "Read file",
+                "kind": "read",
+                "status": "in_progress"
+            }
+        }
+    }));
+    fixture
+        .runtime
+        .ingest(&start_tool, &Mapper)
+        .expect("start tool");
+
+    let dense_tool = frame(json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": SESSION,
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "tool-1",
+                "title": "Read file",
+                "kind": "read",
+                "status": "completed",
+                "rawOutput": { "tree": vec![json!({"path": "f.rs"}); 700] }
+            }
+        }
+    }));
+    assert_eq!(
+        fixture.runtime.validate_ingress(&dense_tool),
+        Err(StructuralError::ArrayTooLarge)
+    );
+    let recovered = fixture
+        .runtime
+        .recover_structural_frame(&dense_tool, StructuralError::ArrayTooLarge, &Mapper)
+        .expect("dense ACP tool update recovers cleanly");
+    assert!(matches!(recovered.events(), [AdapterEvent::Item { .. }]));
+
+    let dense_perm = frame(json!({
+        "jsonrpc": "2.0",
+        "id": 99,
+        "method": "session/request_permission",
+        "params": { "sessionId": SESSION, "options": vec![json!({"optionId":"allow","kind":"allow_once"}); 700] }
+    }));
+    assert!(
+        fixture
+            .runtime
+            .recover_structural_frame(&dense_perm, StructuralError::ArrayTooLarge, &Mapper)
+            .is_err(),
+        "dense permission request must fail closed"
+    );
 }

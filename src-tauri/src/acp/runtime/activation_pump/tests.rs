@@ -524,7 +524,7 @@ fn malformed_and_unknown_activation_frames_fail_closed() {
         malformed.flush_one(&mut transport).unwrap();
         assert!(matches!(
             malformed.push_stdout_chunk(b"[]\n", 1).await,
-            Err(ActivationPumpError::Frame)
+            Err(ActivationPumpError::Frame(_))
         ));
         assert!(malformed.teardown_required());
 

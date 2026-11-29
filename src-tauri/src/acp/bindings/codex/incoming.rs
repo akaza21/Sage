@@ -36,6 +36,7 @@ use requests::server_request;
 
 mod error_info;
 pub(crate) use error_info::FailureReason;
+mod dense;
 mod notifications;
 use notifications::notification;
 
@@ -263,6 +264,24 @@ pub(crate) enum IngressError {
     TurnAccessRefused,
 }
 
+pub(in crate::acp::bindings::codex) fn ingress_error_note(error: IngressError) -> &'static str {
+    match error {
+        IngressError::FrameBytes => "incoming frame exceeded maximum byte limit",
+        IngressError::Malformed => "incoming frame failed Codex schema or shape validation",
+        IngressError::Uncorrelated => "incoming JSON-RPC response had no matching pending request",
+        IngressError::TerminalConflict => "incoming turn terminal conflicted with recorded state",
+        IngressError::CollectionLimit => "incoming collection exceeded normalized limit",
+        IngressError::Identity => "incoming frame arrived for a foreign or expired identity",
+        IngressError::Content => "incoming normalized content failed safety or size contract",
+        IngressError::CapabilityUnavailable => {
+            "initialize reply omitted required protocol capability"
+        }
+        IngressError::UnsupportedServerRequest => "harness sent an unsupported server request",
+        IngressError::PermissionTeardownRequired => "permission decline state required teardown",
+        IngressError::TurnAccessRefused => "harness started a turn under mismatched access mode",
+    }
+}
+
 pub(crate) fn ingest<M: ResourceMapper>(
     adapter: &mut CodexAdapter,
     bytes: &[u8],
@@ -285,6 +304,27 @@ pub(crate) fn ingest_with_declarations<M: ResourceMapper>(
     ingest_inner(adapter, bytes, mapper, declarations)
 }
 
+pub(crate) fn ingest_dense_value<M: ResourceMapper>(
+    adapter: &mut CodexAdapter,
+    mut value: Value,
+    bytes_len: usize,
+    mapper: &M,
+    declarations: &sage_acp_protocol::declared_test::DeclaredTestCommands,
+) -> Result<IngressDisposition, IngressError> {
+    if bytes_len > LIMITS.wire.frame_bytes as usize {
+        return Err(IngressError::FrameBytes);
+    }
+    match dense::compact_dense_notification(&mut value, adapter) {
+        Some(Ok(dense::DenseOutcome::IgnoreUnprojected)) => Ok(IngressDisposition::IgnoredLate),
+        Some(Ok(dense::DenseOutcome::Ingest)) => {
+            validate_shape(&value)?;
+            ingest_parsed_value(adapter, value, mapper, declarations)
+        }
+        Some(Err(error)) => Err(error),
+        None => Err(IngressError::Malformed),
+    }
+}
+
 fn ingest_inner<M: ResourceMapper>(
     adapter: &mut CodexAdapter,
     bytes: &[u8],
@@ -294,10 +334,30 @@ fn ingest_inner<M: ResourceMapper>(
     if bytes.len() > LIMITS.wire.frame_bytes as usize {
         return Err(IngressError::FrameBytes);
     }
-    let value: Value = serde_json::from_slice(bytes).map_err(|_| IngressError::Malformed)?;
-    validate_shape(&value).or_else(|_| {
+    let mut value: Value = serde_json::from_slice(bytes).map_err(|_| IngressError::Malformed)?;
+    if let Err(err) = validate_shape(&value).or_else(|_| {
         support::validate_shape_with_catalog(&value, adapter.command_catalog_path(bytes))
-    })?;
+    }) {
+        match dense::compact_dense_notification(&mut value, adapter) {
+            Some(Ok(dense::DenseOutcome::IgnoreUnprojected)) => {
+                return Ok(IngressDisposition::IgnoredLate);
+            }
+            Some(Ok(dense::DenseOutcome::Ingest)) => {
+                validate_shape(&value)?;
+            }
+            Some(Err(compaction_err)) => return Err(compaction_err),
+            None => return Err(err),
+        }
+    }
+    ingest_parsed_value(adapter, value, mapper, declarations)
+}
+
+fn ingest_parsed_value<M: ResourceMapper>(
+    adapter: &mut CodexAdapter,
+    value: Value,
+    mapper: &M,
+    declarations: &sage_acp_protocol::declared_test::DeclaredTestCommands,
+) -> Result<IngressDisposition, IngressError> {
     if adapter.provisional_expired() {
         return Err(IngressError::Identity);
     }

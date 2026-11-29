@@ -379,6 +379,14 @@ impl HarnessAdapter for ClaudeSdkRuntime {
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         self.ingest_oversize(frame)
     }
+    fn recover_structural_frame(
+        &mut self,
+        frame: &Frame,
+        error: crate::acp::transport::StructuralError,
+        resources: &dyn ResourceMapper,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        self.ingest_oversize_with_resources(frame, error, resources)
+    }
 
     fn commit_mandatory_egress(&mut self, token: &EgressToken) -> Result<(), AdapterRuntimeError> {
         self.session.commit_mandatory_egress(token)

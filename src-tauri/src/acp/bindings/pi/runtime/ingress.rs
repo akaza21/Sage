@@ -20,13 +20,6 @@ impl PiRuntime {
                 .then_some(id)
             },
         );
-        let thinking_reply = matches!(&record, Ok(crate::acp::bindings::pi::decode::Record::Response(response))
-            if Some(&response.id) == self.thinking_request_command.as_ref() && response.command == "get_available_thinking_levels");
-        if matches!(&record, Ok(crate::acp::bindings::pi::decode::Record::Response(response))
-            if !response.success && response.command == "get_commands" && self.translator.sole_optional_discovery_request_id("get_commands") == Some(response.id.as_str()))
-        {
-            self.commands_pending = false;
-        }
         if let Ok(crate::acp::bindings::pi::decode::Record::Event { kind, value }) = &record
             && kind == "extension_ui_request"
             && value.get("method").and_then(serde_json::Value::as_str) == Some("setStatus")
@@ -45,6 +38,47 @@ impl PiRuntime {
                 .is_some_and(|title| title.starts_with("sage.pi."))
         {
             return self.ingest_bridge(value, frame);
+        }
+        let request_digest =
+            request_payload_digest(frame).map_err(|_| AdapterRuntimeError::Frame)?;
+        self.ingest_decoded_record(record, request_digest, resources)
+    }
+
+    pub(super) fn ingest_dense_value(
+        &mut self,
+        value: serde_json::Value,
+        resources: &dyn ResourceMapper,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        if self.poisoned {
+            return Err(AdapterRuntimeError::Operation);
+        }
+        let request_digest = crate::acp::transport::request_value_digest(&value);
+        let record = crate::acp::bindings::pi::decode::decode_value_with_optional_request(
+            value,
+            |command| {
+                let id = self
+                    .translator
+                    .sole_optional_discovery_request_id(command)?;
+                (command != "get_available_thinking_levels"
+                    || self.thinking_request_command.as_deref() == Some(id))
+                .then_some(id)
+            },
+        );
+        self.ingest_decoded_record(record, request_digest, resources)
+    }
+
+    fn ingest_decoded_record(
+        &mut self,
+        record: Result<crate::acp::bindings::pi::decode::Record, AdapterError>,
+        request_digest: [u8; 32],
+        resources: &dyn ResourceMapper,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        let thinking_reply = matches!(&record, Ok(crate::acp::bindings::pi::decode::Record::Response(response))
+            if Some(&response.id) == self.thinking_request_command.as_ref() && response.command == "get_available_thinking_levels");
+        if matches!(&record, Ok(crate::acp::bindings::pi::decode::Record::Response(response))
+            if !response.success && response.command == "get_commands" && self.translator.sole_optional_discovery_request_id("get_commands") == Some(response.id.as_str()))
+        {
+            self.commands_pending = false;
         }
         let outputs = match record.and_then(|record| self.ingest_record(record)) {
             Ok(outputs) => outputs,
@@ -133,8 +167,6 @@ impl PiRuntime {
         } else {
             None
         };
-        let request_digest =
-            request_payload_digest(frame).map_err(|_| AdapterRuntimeError::Frame)?;
         self.translate_outputs(outputs, staged, request_digest, resources)
     }
 }

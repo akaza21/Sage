@@ -1716,7 +1716,7 @@ fn consumed_failures_and_protocol_violations_latch_teardown() {
         let (mut pump, _) = build_pump(Vec::new());
         assert!(matches!(
             pump.push_stdout_chunk(b"{]\n", 1).await,
-            Err(AdapterPumpError::Frame)
+            Err(AdapterPumpError::Frame(_))
         ));
         assert!(matches!(
             pump.queue_command(AdapterCommand::Initialize),
@@ -1726,7 +1726,7 @@ fn consumed_failures_and_protocol_violations_latch_teardown() {
         let (mut pump, _) = build_pump(Vec::new());
         assert!(matches!(
             pump.push_stdout_chunk(b"{\0}\n", 1).await,
-            Err(AdapterPumpError::Frame)
+            Err(AdapterPumpError::Frame(_))
         ));
         assert!(matches!(
             pump.push_stdout_chunk(b"{}\n", 2).await,
@@ -1737,7 +1737,7 @@ fn consumed_failures_and_protocol_violations_latch_teardown() {
         shared.0.lock().unwrap().ingest_error = Some(AdapterRuntimeError::Frame);
         assert!(matches!(
             pump.push_stdout_chunk(b"{}\n", 1).await,
-            Err(AdapterPumpError::Frame)
+            Err(AdapterPumpError::Frame(_))
         ));
         assert!(matches!(
             pump.queue_command(AdapterCommand::Initialize),
@@ -1752,7 +1752,7 @@ fn readers_preserve_exact_teardown_error_after_latch() {
         let (mut pump, _) = build_pump(Vec::new());
         assert!(matches!(
             pump.push_stdout_chunk(b"{]\n", 1).await,
-            Err(AdapterPumpError::Frame)
+            Err(AdapterPumpError::Frame(_))
         ));
         assert!(matches!(
             pump.push_stdout_chunk(b"{}\n", 2).await,
@@ -2131,7 +2131,7 @@ fn stdout_preamble_is_skipped_only_before_the_first_frame_and_stays_fatal_after_
         assert!(matches!(
             pump.push_stdout_chunk(b"Loaded cached credentials.\n", 12)
                 .await,
-            Err(AdapterPumpError::Frame)
+            Err(AdapterPumpError::Frame(_))
         ));
     });
 }
@@ -2150,7 +2150,7 @@ fn stdout_preamble_stops_being_tolerated_past_its_line_bound() {
         assert!(matches!(
             pump.push_stdout_chunk(b"Loaded cached credentials.\n", 100)
                 .await,
-            Err(AdapterPumpError::Frame)
+            Err(AdapterPumpError::Frame(_))
         ));
     });
 }
@@ -2166,7 +2166,7 @@ fn malformed_json_is_never_mistaken_for_stdout_preamble() {
             let (mut pump, _shared) = build_pump(Vec::new());
             assert!(matches!(
                 pump.push_stdout_chunk(malformed, 10).await,
-                Err(AdapterPumpError::Frame)
+                Err(AdapterPumpError::Frame(_))
             ));
         }
     });
@@ -2184,7 +2184,7 @@ fn stdout_preamble_stops_being_tolerated_past_its_byte_bound() {
         ));
         assert!(matches!(
             pump.push_stdout_chunk(line.as_bytes(), 11).await,
-            Err(AdapterPumpError::Frame)
+            Err(AdapterPumpError::Frame(_))
         ));
     });
 }

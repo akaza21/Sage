@@ -61,35 +61,61 @@ where
         } else {
             self.idle_decoder.push_chunk(chunk)
         }
-        .map_err(|_| AdapterPumpError::Frame)?;
+        .map_err(|error| {
+            let method = self
+                .idle_decoder
+                .take_rejected_method()
+                .or_else(|| crate::acp::transport::extract_wire_tag(chunk));
+            AdapterPumpError::Frame(crate::acp::transport::FrameFailure::from_transport(
+                error, method,
+            ))
+        })?;
         let mut nonfatal_refusal = None;
         loop {
             if let Some(id) = self.idle_decoder.take_oversize_id() {
-                self.parts
-                    .accept_oversized_response(id)
-                    .map_err(|_| AdapterPumpError::Frame)?;
+                self.parts.accept_oversized_response(id).map_err(|_| {
+                    AdapterPumpError::Frame(crate::acp::transport::FrameFailure::kind_only(
+                        crate::acp::transport::FrameFailureKind::OversizedAnswer,
+                    ))
+                })?;
                 if !self.parts.child_read_pending() {
                     self.idle_decoder.disable_recoverable_oversize();
                 }
             }
             if let Some(frame) = frame {
-                if self.parts.validate_ingress(&frame).is_err() {
-                    let batch = self.parts.discard_invalid_response(&frame).map_err(|_| {
-                        log_idle_frame_rejection(&frame, "invalid-structure");
-                        AdapterPumpError::Frame
-                    })?;
+                if let Err(structural_error) = self.parts.validate_ingress(&frame) {
+                    let batch = self
+                        .parts
+                        .recover_structural_frame(&frame, structural_error)
+                        .map_err(|_| {
+                            log_idle_frame_rejection(&frame, "invalid-structure");
+                            AdapterPumpError::Frame(
+                                crate::acp::transport::FrameFailure::from_structure(
+                                    structural_error,
+                                    &frame,
+                                    self.parts.frame_rejection_note(),
+                                ),
+                            )
+                        })?;
                     self.parts.accept_idle_batch(batch, &mut self.transport)?;
                 } else if crate::acp::runtime::activation_pump::is_available_commands_update(
                     &frame,
                     self.parts.session().external_session_id.as_str(),
                 ) {
-                    self.parts
-                        .receive_command_update(&frame)
-                        .map_err(|_| AdapterPumpError::Frame)?;
+                    self.parts.receive_command_update(&frame).map_err(|_| {
+                        AdapterPumpError::Frame(
+                            crate::acp::transport::FrameFailure::from_command_update(
+                                &frame,
+                                self.parts.frame_rejection_note(),
+                            ),
+                        )
+                    })?;
                 } else {
                     match self.parts.ingest_idle_frame(&frame) {
                         Ok(batch) => {
-                            if let Err(error) = self.parts.accept_idle_batch(batch, &mut self.transport) {
+                            if let Err(error) =
+                                self.parts.accept_idle_batch(batch, &mut self.transport)
+                            {
                                 log_idle_frame_rejection(&frame, "non-ignorable-event");
                                 return Err(error);
                             }
@@ -106,7 +132,12 @@ where
                         }
                         Err(_) => {
                             log_idle_frame_rejection(&frame, "adapter-rejected");
-                            return Err(AdapterPumpError::Frame);
+                            return Err(AdapterPumpError::Frame(
+                                crate::acp::transport::FrameFailure::from_adapter(
+                                    &frame,
+                                    self.parts.frame_rejection_note(),
+                                ),
+                            ));
                         }
                     }
                 }
@@ -116,10 +147,12 @@ where
                     Err(AdapterPumpError::Refused(nonfatal_refusal))
                 });
             }
-            frame = self
-                .idle_decoder
-                .drain_pending()
-                .map_err(|_| AdapterPumpError::Frame)?;
+            frame = self.idle_decoder.drain_pending().map_err(|error| {
+                let method = self.idle_decoder.take_rejected_method();
+                AdapterPumpError::Frame(crate::acp::transport::FrameFailure::from_transport(
+                    error, method,
+                ))
+            })?;
         }
     }
 }

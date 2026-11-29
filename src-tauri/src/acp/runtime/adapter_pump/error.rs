@@ -41,8 +41,8 @@ pub(crate) enum AdapterPumpError {
     BootstrapRequired,
     #[error("projection delivery failed; authoritative recovery is required")]
     RecoveryRequired,
-    #[error("adapter frame is malformed")]
-    Frame,
+    #[error("{0}")]
+    Frame(#[from] crate::acp::transport::FrameFailure),
     #[error(transparent)]
     Refused(#[from] NonfatalRefusal),
     #[error(transparent)]

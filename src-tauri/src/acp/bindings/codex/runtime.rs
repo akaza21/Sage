@@ -66,6 +66,7 @@ pub(crate) struct CodexRuntime {
     title: Option<title_request::TitleRequest>,
     title_settings: Option<serde_json::Value>,
     refusal_detail: Option<crate::acp::bindings::adapter::RefusalDetail>,
+    last_rejection_note: Option<&'static str>,
 }
 
 impl CodexRuntime {

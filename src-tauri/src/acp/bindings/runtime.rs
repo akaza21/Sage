@@ -141,11 +141,24 @@ impl HarnessAdapter for NativeRuntime {
     fn frames_repeat_terminal(&self, frames: &[Frame], resources: &dyn ResourceMapper) -> bool {
         self.0.frames_repeat_terminal(frames, resources)
     }
+    fn frame_rejection_note(&self) -> Option<&'static str> {
+        self.0.frame_rejection_note()
+    }
     fn discard_invalid_response(
         &mut self,
         frame: &Frame,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         let batch = self.0.discard_invalid_response(frame)?;
+        self.publish_config()?;
+        Ok(batch)
+    }
+    fn recover_structural_frame(
+        &mut self,
+        frame: &Frame,
+        error: crate::acp::transport::StructuralError,
+        resources: &dyn ResourceMapper,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        let batch = self.0.recover_structural_frame(frame, error, resources)?;
         self.publish_config()?;
         Ok(batch)
     }

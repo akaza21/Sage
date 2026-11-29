@@ -356,6 +356,26 @@ impl HarnessAdapter for PiRuntime {
         self.ingest_frame(frame, resources)
     }
 
+    fn recover_structural_frame(
+        &mut self,
+        frame: &Frame,
+        error: crate::acp::transport::StructuralError,
+        resources: &dyn ResourceMapper,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        if let Ok(batch) = self.discard_invalid_response(frame) {
+            return Ok(batch);
+        }
+        match super::dense::try_compact_dense_event(frame, error) {
+            Some(super::dense::DensePiFrame::Compacted(value)) => {
+                self.ingest_dense_value(value, resources)
+            }
+            Some(super::dense::DensePiFrame::IgnoreNonCritical) => {
+                AdapterBatch::new(vec![AdapterEvent::IgnoredLate], Vec::new())
+            }
+            None => Err(AdapterRuntimeError::Frame),
+        }
+    }
+
     fn unfinished_replies(&mut self) -> Result<Vec<AdapterEvent>, AdapterRuntimeError> {
         self.whole_unfinished_replies()
     }

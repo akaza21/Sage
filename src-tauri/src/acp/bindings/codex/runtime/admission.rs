@@ -110,6 +110,7 @@ impl CodexRuntime {
             next_model_cursor: None,
             model_pages_seen: 0,
             session_config: None,
+            last_rejection_note: None,
         }
     }
 
@@ -170,6 +171,7 @@ impl CodexRuntime {
             next_model_cursor: None,
             model_pages_seen: 0,
             session_config: None,
+            last_rejection_note: None,
         };
         runtime.launch_authority = RuntimeLaunchAuthority::admitted(binding, project_root)?;
         Ok(runtime)

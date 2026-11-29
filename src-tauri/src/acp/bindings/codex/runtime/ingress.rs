@@ -1,10 +1,44 @@
-use super::super::state::{McpListAnswer, unbounded_mcp_list};
+use super::super::state::{AdapterError, McpListAnswer, unbounded_mcp_list};
 use super::*;
 use crate::acp::bindings::adapter::{RefusalDetail, ResourceMapper};
 use crate::acp::transport::{Frame, request_payload_digest};
 use sage_acp_protocol::intent::ExternalId;
 
 impl CodexRuntime {
+    pub(super) fn recover_dense_frame(
+        &mut self,
+        frame: &Frame,
+        error: crate::acp::transport::StructuralError,
+        resources: &dyn ResourceMapper,
+    ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        self.last_rejection_note = None;
+        if !error.is_density_overflow() {
+            self.last_rejection_note =
+                Some("incoming frame violated non-recoverable JSON structure constraint");
+            return Err(AdapterRuntimeError::Frame);
+        }
+        if let Ok(batch) = self.discard_invalid_answer(frame) {
+            return Ok(batch);
+        }
+        let value: serde_json::Value = serde_json::from_slice(frame.as_bytes()).map_err(|_| {
+            self.last_rejection_note = Some("incoming frame is not valid JSON");
+            AdapterRuntimeError::Frame
+        })?;
+        let request_digest = crate::acp::transport::request_value_digest(&value);
+        let disposition = super::super::incoming::ingest_dense_value(
+            &mut self.inner,
+            value,
+            frame.len(),
+            &MapperBridge(resources),
+            &self.declared_test_commands,
+        )
+        .map_err(|err| {
+            self.last_rejection_note = Some(super::super::incoming::ingress_error_note(err));
+            map_adapter(AdapterError::Ingress(err))
+        })?;
+        self.translate(disposition, request_digest)
+    }
+
     /// A response past the structural bounds every frame is held to. Only
     /// an auxiliary title, MCP list, model page or fork answer may be one;
     /// any other fails the session.
@@ -12,6 +46,7 @@ impl CodexRuntime {
         &mut self,
         frame: &Frame,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        self.last_rejection_note = None;
         let id = crate::acp::bindings::adapter::response_id_for_discard(frame)
             .ok_or(AdapterRuntimeError::Frame)?;
         if self.reject_title_response(id) {
@@ -32,6 +67,7 @@ impl CodexRuntime {
         frame: &Frame,
         resources: &dyn ResourceMapper,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        self.last_rejection_note = None;
         if self.poisoned {
             return Err(AdapterRuntimeError::Operation);
         }
@@ -150,7 +186,14 @@ impl CodexRuntime {
             frame,
             resources,
             &self.declared_test_commands,
-        )?;
+        )
+        .map_err(|err| {
+            if let AdapterError::Ingress(ingress_err) = &err {
+                self.last_rejection_note =
+                    Some(super::super::incoming::ingress_error_note(*ingress_err));
+            }
+            map_adapter(err)
+        })?;
         // A sign-in lost mid-turn is the shared refusal: the pump fails the
         // Turn as not signed in and the session stays open for a new sign-in.
         if let IngressDisposition::Events(events) = &disposition
@@ -231,10 +274,8 @@ fn ingest_disposition(
     frame: &Frame,
     resources: &dyn ResourceMapper,
     declarations: &DeclaredTestCommands,
-) -> Result<IngressDisposition, AdapterRuntimeError> {
-    inner
-        .ingest_with_declarations(frame.as_bytes(), &MapperBridge(resources), declarations)
-        .map_err(map_adapter)
+) -> Result<IngressDisposition, AdapterError> {
+    inner.ingest_with_declarations(frame.as_bytes(), &MapperBridge(resources), declarations)
 }
 
 impl CodexRuntime {

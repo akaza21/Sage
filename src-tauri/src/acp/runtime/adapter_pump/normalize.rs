@@ -330,9 +330,12 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         )))
     }
 
-    pub(super) fn latch_frame<T>(&mut self) -> Result<T, AdapterPumpError> {
+    pub(super) fn latch_frame<T>(
+        &mut self,
+        failure: crate::acp::transport::FrameFailure,
+    ) -> Result<T, AdapterPumpError> {
         self.pending.clear();
         self.teardown = true;
-        Err(AdapterPumpError::Frame)
+        Err(AdapterPumpError::Frame(failure))
     }
 }

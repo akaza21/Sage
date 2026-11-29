@@ -349,7 +349,7 @@ where
             return ActivationDriverError::ProjectionRecoveryRequired;
         }
         self.latch(match error {
-            ActivationPumpError::Frame | ActivationPumpError::Intent => {
+            ActivationPumpError::Frame(_) | ActivationPumpError::Intent => {
                 TeardownCause::ProtocolFailure
             }
             ActivationPumpError::RefusedVersion(observed) => {

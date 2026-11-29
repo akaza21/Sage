@@ -280,11 +280,16 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
     ) -> Result<(), crate::acp::transport::StructuralError> {
         self.adapter.validate_ingress(frame)
     }
-    pub(crate) fn discard_invalid_response(
+    pub(crate) fn recover_structural_frame(
         &mut self,
         frame: &Frame,
+        error: crate::acp::transport::StructuralError,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
-        self.adapter.discard_invalid_response(frame)
+        self.adapter
+            .recover_structural_frame(frame, error, &self.resources)
+    }
+    pub(crate) fn frame_rejection_note(&self) -> Option<&'static str> {
+        self.adapter.frame_rejection_note()
     }
     pub(crate) fn ingest_idle_frame(
         &mut self,
@@ -301,6 +306,7 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
         use crate::acp::{
             bindings::adapter::{AdapterEvent, EgressResolution},
             runtime::AdapterPumpError,
+            transport::{FrameFailure, FrameFailureKind},
         };
         let (events, egress) = batch.into_parts();
         let mut catalog = None;
@@ -336,7 +342,11 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
                 AdapterEvent::IgnoredLate
                 | AdapterEvent::IgnoredDuplicate
                 | AdapterEvent::Absorbed => {}
-                _ => return Err(AdapterPumpError::Frame),
+                _ => {
+                    return Err(AdapterPumpError::Frame(FrameFailure::kind_only(
+                        FrameFailureKind::AdapterRejected,
+                    )));
+                }
             }
         }
         if catalog.is_none() && egress.iter().all(|value| value.token().idle_writable()) {
@@ -352,7 +362,9 @@ impl<A: HarnessAdapter, J, R: ResourceMapper> IdleActivationParts<A, J, R> {
                 .any(|value| value.token().is_control() || value.token().request_id().is_none())
             || (!egress.is_empty() && catalog.as_ref().is_none_or(|(_, cursor)| cursor.is_none()))
         {
-            return Err(AdapterPumpError::Frame);
+            return Err(AdapterPumpError::Frame(FrameFailure::kind_only(
+                FrameFailureKind::IdleEgress,
+            )));
         }
         if let Some((models, next_cursor)) = catalog {
             let count = self

@@ -1426,3 +1426,56 @@ fn split_chunk_secrets_and_paths_are_redacted_after_snapshot_join() {
     assert!(rendered.contains(r"C:\\Users\\private "));
     assert!(!rendered.contains("sk-"));
 }
+
+#[test]
+fn dense_pi_tool_execution_recovers_while_dense_ui_request_fails_closed() {
+    use crate::acp::transport::StructuralError;
+
+    let mut runtime = fixture_runtime(41);
+    ready(&mut runtime);
+    running(&mut runtime);
+
+    let start = frame(json!({
+        "type": "tool_execution_start",
+        "toolCallId": "pi-tool-1",
+        "toolName": "read",
+        "args": { "path": r"C:\repo\src\lib.rs" }
+    }));
+    runtime.ingest(&start, &Mapper).expect("tool start");
+
+    let dense_end = frame(json!({
+        "type": "tool_execution_end",
+        "toolCallId": "pi-tool-1",
+        "toolName": "read",
+        "isError": false,
+        "result": { "content": (0..700).map(|i| json!({"type": "text", "text": format!("line {i}")})).collect::<Vec<_>>() }
+    }));
+    assert_eq!(
+        runtime.validate_ingress(&dense_end),
+        Err(StructuralError::ArrayTooLarge)
+    );
+    let recovered = runtime
+        .recover_structural_frame(&dense_end, StructuralError::ArrayTooLarge, &Mapper)
+        .expect("dense Pi tool_execution_end recovers cleanly");
+    assert!(
+        recovered
+            .events()
+            .iter()
+            .any(|event| matches!(event, AdapterEvent::Item { .. })),
+        "tool end should still project: {:?}",
+        recovered.events()
+    );
+
+    let dense_ui = frame(json!({
+        "type": "extension_ui_request",
+        "id": "ui-1",
+        "method": "select",
+        "options": vec!["a"; 700]
+    }));
+    assert!(
+        runtime
+            .recover_structural_frame(&dense_ui, StructuralError::ArrayTooLarge, &Mapper)
+            .is_err(),
+        "dense extension_ui_request must fail closed"
+    );
+}
