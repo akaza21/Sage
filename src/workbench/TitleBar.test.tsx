@@ -106,7 +106,7 @@ describe("TitleBar center chrome", () => {
     expect(onModeChange).toHaveBeenCalledWith("agent");
   });
 
-  it("anchors the mode chooser at the toolbar's end in Agent and its start in Editor", () => {
+  it("keeps the mode chooser anchored at the toolbar's end in both Agent and Editor", () => {
     seedChats();
     const { rerender } = render(
       <TitleBar mode="agent" onModeChange={vi.fn()} />,
@@ -117,7 +117,7 @@ describe("TitleBar center chrome", () => {
     for (const mode of ["agent", "editor", "agent"] as const) {
       rerender(<TitleBar mode={mode} onModeChange={vi.fn()} />);
       const modes = screen.getByRole("radiogroup", { name: "Window mode" });
-      expect(slot(mode === "agent" ? "end" : "start")).toContainElement(modes);
+      expect(slot("end")).toContainElement(modes);
       expect(screen.queryByText("Sage")).toBeNull();
     }
 

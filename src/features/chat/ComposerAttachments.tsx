@@ -11,6 +11,7 @@ import {
 import { BrowserElementChipsSlot } from "../browser/BrowserElementChipsSlot";
 import ComposerAttachmentsLightbox from "./ComposerAttachmentsLightbox";
 
+// eslint-disable-next-line react-refresh/only-export-components -- pure label helper exported for unit tests without adding a module
 export function attachmentLabel(context: AttachedContext): string {
   if (context.kind === "transcriptQuote")
     return `Annotation ${context.ordinal}`;

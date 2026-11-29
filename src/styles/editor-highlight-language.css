@@ -9,11 +9,6 @@
     box-shadow: inset 0 1px 0 var(--color-accent);
   }
 
-  .workbench--editor .title-bar__mode--active {
-    background: var(--editor-active-fill);
-    box-shadow: inset 0 0 0 1px var(--editor-active-edge);
-  }
-
   /* Pressed controls remain distinct without reading as keyboard focus. */
   .workbench--editor .file-header__preview[aria-pressed="true"],
   .workbench--editor .editor-find__button[aria-pressed="true"],

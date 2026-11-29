@@ -309,8 +309,12 @@ it.each([
     const result = acpProjectionStoreFor(chatId).getState().page!;
     if (expected === "cancelled") {
       expect(result.turns[0].state).toBe(expected);
-      fireEvent.click(screen.getByRole("button", { name: "Harness" }));
-      const picker = await screen.findByRole("dialog", { name: "Harness" });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Harness and model" }),
+      );
+      const picker = await screen.findByRole("dialog", {
+        name: "Harness and model",
+      });
       expect(await within(picker).findByRole("alert")).toHaveTextContent(
         "Draft harness can't start yet.",
       );
@@ -327,15 +331,18 @@ it.each([
   },
 );
 const composer = () => screen.getByRole("combobox", { name: "Message agent" });
-// The thinking effort is a submenu of the Model popover; the popover closes
-// with Escape afterwards.
+// Thinking effort pills live inline inside the unified Harness and model
+// popover; the popover closes with Escape afterwards.
 async function chooseEffort(level: string) {
-  fireEvent.click(screen.getByRole("button", { name: "Model" }));
-  const dialog = await screen.findByRole("dialog", { name: "Select model" });
-  const row = await screen.findByRole("button", { name: /Thinking effort/ });
-  fireEvent.click(row);
+  fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Harness and model",
+  });
+  const row = await within(dialog).findByRole("radiogroup", {
+    name: "Thinking effort",
+  });
   fireEvent.click(
-    await screen.findByRole("menuitemradio", { name: new RegExp(`^${level}`) }),
+    within(row).getByRole("radio", { name: new RegExp(`^${level}`) }),
   );
   return { dialog, row };
 }
@@ -441,8 +448,8 @@ it("keeps a native refusal visible when the frontend catalog is still available"
   expect(
     screen.getAllByText("The project root is no longer available."),
   ).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Harness" }));
-  await screen.findByRole("dialog", { name: "Harness" });
+  fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
+  await screen.findByRole("dialog", { name: "Harness and model" });
   expect(
     screen.getAllByText("The project root is no longer available."),
   ).toHaveLength(1);
@@ -463,7 +470,7 @@ it("explains an unavailable draft in the picker and opens harness settings", asy
   await useWorkbenchStore.getState().openNewChatDraft();
   mount();
   await settleLazyModules();
-  fireEvent.click(screen.getByRole("button", { name: "Harness" }));
+  fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
   const notice = await screen.findByRole("alert");
   expect(screen.getAllByRole("alert")).toHaveLength(1);
   expect(notice).toHaveTextContent("Choose a harness.");
@@ -523,8 +530,10 @@ it.each([
     });
     mount();
     await settleLazyModules();
-    fireEvent.click(screen.getByRole("button", { name: "Harness" }));
-    const picker = await screen.findByRole("dialog", { name: "Harness" });
+    fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
+    const picker = await screen.findByRole("dialog", {
+      name: "Harness and model",
+    });
     expect(await within(picker).findByRole("alert")).toHaveTextContent(
       "Draft harness can't start yet.",
     );
@@ -726,8 +735,8 @@ it("labels a session-less existing chat with its default and starts with the mod
   useWorkbenchStore.setState({ models: [...models].reverse() });
   mount();
   await settleLazyModules();
-  const model = screen.getByRole("button", { name: "Model" });
-  expect(model).toHaveTextContent(/^Model ADefault$/);
+  const model = screen.getByRole("button", { name: "Harness and model" });
+  expect(model).toHaveTextContent(/^Model A·Default$/);
   expect(model).toBeEnabled();
   fireEvent.click(model);
   fireEvent.click(await screen.findByRole("option", { name: /Model B/ }));
@@ -761,18 +770,18 @@ it("replaces a pre-session label with the harness's confirmed model even when it
   });
   mount();
   await settleLazyModules();
-  expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent(
-    /^Model ADefault$/,
-  );
+  expect(
+    screen.getByRole("button", { name: "Harness and model" }),
+  ).toHaveTextContent(/^Model A·Default$/);
   fireEvent.change(composer(), {
     target: { value: "Confirm the effective model" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   await waitFor(() => expect(prompts).toHaveLength(1));
   expect(starts).toMatchObject([{ chatId, modelId: "model-a" }]);
-  expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent(
-    /^Model B$/,
-  );
+  expect(
+    screen.getByRole("button", { name: "Harness and model" }),
+  ).toHaveTextContent(/^Model B$/);
 });
 
 it("starts an existing session-less chat with its inherited model before falling back to the catalog default", async () => {
@@ -783,9 +792,9 @@ it("starts an existing session-less chat with its inherited model before falling
   );
   mount();
   await settleLazyModules();
-  expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent(
-    /^Model B$/,
-  );
+  expect(
+    screen.getByRole("button", { name: "Harness and model" }),
+  ).toHaveTextContent(/^Model B$/);
   fireEvent.change(composer(), {
     target: { value: "Keep the inherited model" },
   });
@@ -805,13 +814,19 @@ it.each(["checking", "idle"] as const)(
     });
     mount();
     await settleLazyModules();
-    const model = screen.getByRole("button", { name: "Model" });
+    const model = screen.getByRole("button", { name: "Harness and model" });
     expect(model).toHaveTextContent("Loading");
-    expect(model).toBeDisabled();
+    fireEvent.click(model);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Harness and model",
+    });
+    expect(within(dialog).getByText("Loading models…")).toBeVisible();
+    expect(within(dialog).queryByRole("option")).toBeNull();
+    fireEvent.keyDown(dialog, { key: "Escape" });
     act(() =>
       useWorkbenchStore.setState({ models, harnessDiscoveryPhase: "ready" }),
     );
-    expect(model).toHaveTextContent(/^Model ADefault$/);
+    expect(model).toHaveTextContent(/^Model A·Default$/);
     expect(model).toBeEnabled();
   },
 );
@@ -836,9 +851,8 @@ it("shares a pinned chat's rediscovered default, effort and access after a catal
     .mockReturnValue(nextCatalog);
   mount();
   await settleLazyModules();
-  const model = screen.getByRole("button", { name: "Model" });
+  const model = screen.getByRole("button", { name: "Harness and model" });
   expect(model).toHaveTextContent("Loading");
-  expect(model).toBeDisabled();
   act(() => resetHarnessModelCache());
   await settleLazyModules();
   await act(async () =>
@@ -847,7 +861,7 @@ it("shares a pinned chat's rediscovered default, effort and access after a catal
   expect(model).toHaveTextContent("Loading");
   await act(async () => publish([...models].reverse()));
   await settleLazyModules();
-  await waitFor(() => expect(model).toHaveTextContent(/^Model ADefault$/));
+  await waitFor(() => expect(model).toHaveTextContent(/^Model A·Default$/));
   expect(model).toBeEnabled();
   fireEvent.keyDown((await chooseEffort("High")).dialog, { key: "Escape" });
   fireEvent.click(screen.getByRole("button", { name: "Access options" }));
@@ -881,15 +895,22 @@ it("drops the inherited model when switching a session-less chat to a harness wi
   vi.mocked(desktop.listHarnessModels).mockResolvedValue([]);
   mount();
   await settleLazyModules();
-  expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent(
-    /^Model B$/,
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Harness" }));
-  fireEvent.click(await screen.findByRole("option", { name: /Other harness/ }));
+  expect(
+    screen.getByRole("button", { name: "Harness and model" }),
+  ).toHaveTextContent(/^Model B$/);
+  fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Harness and model",
+  });
+  fireEvent.click(within(dialog).getByRole("tab", { name: "Other harness" }));
   await settleLazyModules();
-  const model = screen.getByRole("button", { name: "Model" });
-  expect(model).toHaveTextContent(/^Model$/);
-  expect(model).toBeDisabled();
+  const model = screen.getByRole("button", { name: "Harness and model" });
+  expect(model).toHaveTextContent(/^Other harness$/);
+  expect(model).not.toHaveAttribute("data-selected-id");
+  expect(
+    within(dialog).getByText("No models available for this harness"),
+  ).toBeVisible();
+  fireEvent.keyDown(dialog, { key: "Escape" });
   fireEvent.change(composer(), {
     target: { value: "Use the new harness default" },
   });
@@ -907,10 +928,9 @@ it("creates one durable chat and sends once through its real scoped page, includ
   fireEvent.change(composer(), {
     target: { value: "Build a focused workbench" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Harness" }));
-  fireEvent.click(await screen.findByRole("option", { name: /Other harness/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Other harness" }));
   await settleLazyModules();
-  fireEvent.click(screen.getByRole("button", { name: "Model" }));
   fireEvent.click(await screen.findByRole("option", { name: /Model B/ }));
   fireEvent.submit(screen.getByRole("form"));
   fireEvent.submit(screen.getByRole("form"));
@@ -964,11 +984,13 @@ it("notCreated keeps the draft and allows a retry that creates exactly one chat"
   mount();
   await settleLazyModules();
   fireEvent.change(composer(), { target: { value: "Keep this request" } });
-  fireEvent.click(screen.getByRole("button", { name: "Model" }));
+  fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
   fireEvent.click(await screen.findByRole("option", { name: /Model B/ }));
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   expect(composer()).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Model" })).toBeDisabled();
+  expect(
+    screen.getByRole("button", { name: "Harness and model" }),
+  ).toBeDisabled();
   await waitFor(() =>
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Could not create the chat",
@@ -977,10 +999,9 @@ it("notCreated keeps the draft and allows a retry that creates exactly one chat"
   expect(composer()).toHaveValue("Keep this request");
   expect(composer()).toBeEnabled();
   expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
-  expect(screen.getByRole("button", { name: "Model" })).toHaveAttribute(
-    "data-selected-id",
-    "model-b",
-  );
+  expect(
+    screen.getByRole("button", { name: "Harness and model" }),
+  ).toHaveAttribute("data-selected-id", "model-b");
   expect((await ports.project.getBootstrapSnapshot()).tabs).toEqual(
     before.tabs,
   );
@@ -1026,7 +1047,9 @@ it("sends with Pi's default when discovery returns its empty pre-session catalog
   mount(true);
   await settleLazyModules();
   fireEvent.change(composer(), { target: { value: "Use Pi's default" } });
-  expect(screen.getByRole("button", { name: "Model" })).toBeDisabled();
+  const trigger = screen.getByRole("button", { name: "Harness and model" });
+  expect(trigger).toHaveTextContent(/^Pi$/);
+  expect(trigger).not.toHaveAttribute("data-selected-id");
   expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   await waitFor(() => expect(prompts).toHaveLength(1));
@@ -1255,11 +1278,12 @@ it("explains non-account model discovery failure and retries without losing the 
   mount();
   await settleLazyModules();
   fireEvent.change(composer(), { target: { value: "Keep this model draft" } });
-  fireEvent.click(screen.getByRole("button", { name: "Harness" }));
-  fireEvent.click(await screen.findByRole("option", { name: /Other harness/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
+  const picker = await screen.findByRole("dialog", {
+    name: "Harness and model",
+  });
+  fireEvent.click(within(picker).getByRole("tab", { name: "Other harness" }));
   await settleLazyModules();
-  fireEvent.click(screen.getByRole("button", { name: "Harness" }));
-  const picker = await screen.findByRole("dialog", { name: "Harness" });
   expect(await within(picker).findByRole("alert")).toHaveTextContent(
     "Model service unavailable",
   );
@@ -1519,8 +1543,10 @@ it("lets an unconfirmed draft be edited and reloads its creation with the edited
       })),
     }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Harness" }));
-  const picker = await screen.findByRole("dialog", { name: "Harness" });
+  fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
+  const picker = await screen.findByRole("dialog", {
+    name: "Harness and model",
+  });
   expect(await within(picker).findByRole("alert")).toHaveTextContent(
     "Draft harness can't start yet.",
   );
@@ -1609,13 +1635,17 @@ it("keeps draft picker choices separate from the previous chat and its defaults"
   expect(useSessionAccessModeStore.getState().modes).toEqual({});
   // The model list shares the still-open popover with the level.
   fireEvent.click(await screen.findByRole("option", { name: /Model B/ }));
-  expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent(
-    /^Model B$/,
-  );
+  expect(
+    screen.getByRole("button", { name: "Harness and model" }),
+  ).toHaveTextContent(/^Model B$/);
   expect(useWorkbenchStore.getState().newChatDraft?.effort).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Harness" }));
-  fireEvent.click(await screen.findByRole("option", { name: /Other harness/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
+  const picker = await screen.findByRole("dialog", {
+    name: "Harness and model",
+  });
+  fireEvent.click(within(picker).getByRole("tab", { name: "Other harness" }));
   await settleLazyModules();
+  fireEvent.keyDown(picker, { key: "Escape" });
   expect(useWorkbenchStore.getState().newChatDraft).toMatchObject({
     harnessId: otherHarness.id,
     access: null,
@@ -1631,10 +1661,9 @@ it("keeps draft picker choices separate from the previous chat and its defaults"
   expect(screen.queryByRole("listbox")).toBeNull();
   await act(async () => state.activateTab(priorId));
   await settleLazyModules();
-  expect(screen.getByRole("button", { name: "Model" })).toHaveAttribute(
-    "data-selected-id",
-    "model-a",
-  );
+  expect(
+    screen.getByRole("button", { name: "Harness and model" }),
+  ).toHaveAttribute("data-selected-id", "model-a");
 });
 
 it("keeps a confirmed chat recoverable after session-start failure and retries in that chat", async () => {
@@ -2257,7 +2286,10 @@ it("keeps effort selectable in the model popover when the narrow toolbar exhaust
   mount();
   await settleLazyModules();
   const { row } = await chooseEffort("High");
-  expect(row).toHaveTextContent("Thinking effortHigh");
+  expect(within(row).getByRole("radio", { name: "High" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
   expect(useWorkbenchStore.getState().newChatDraft?.effort).toBe("high");
 });
 
@@ -2320,10 +2352,8 @@ it.each(["sign-in", "discovery retry"] as const)(
     fireEvent.change(composer(), {
       target: { value: "Keep this account draft" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Harness" }));
-    fireEvent.click(
-      await screen.findByRole("option", { name: /Other harness/ }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Other harness" }));
     await settleLazyModules();
     fireEvent.click(screen.getByRole("button", { name: "Access options" }));
     fireEvent.click(
@@ -2344,8 +2374,12 @@ it.each(["sign-in", "discovery retry"] as const)(
       );
       expect(composer()).toHaveValue("Keep this account draft");
     } else {
-      fireEvent.click(screen.getByRole("button", { name: "Harness" }));
-      const picker = await screen.findByRole("dialog", { name: "Harness" });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Harness and model" }),
+      );
+      const picker = await screen.findByRole("dialog", {
+        name: "Harness and model",
+      });
       expect(await within(picker).findByRole("alert")).toHaveTextContent(
         "Account discovery unavailable",
       );
@@ -2359,13 +2393,12 @@ it.each(["sign-in", "discovery retry"] as const)(
       ).toBeEnabled(),
     );
     expect(composer()).toHaveValue("Keep this account draft");
-    expect(screen.getByRole("button", { name: "Harness" })).toHaveTextContent(
-      "Other harness",
+    const trigger = screen.getByRole("button", { name: "Harness and model" });
+    expect(trigger).toHaveAttribute(
+      "data-selected-harness-id",
+      otherHarness.id,
     );
-    expect(screen.getByRole("button", { name: "Model" })).toHaveAttribute(
-      "data-selected-id",
-      "model-a",
-    );
+    expect(trigger).toHaveAttribute("data-selected-id", "model-a");
     expect(
       screen.getByRole("button", { name: "Access options" }),
     ).toHaveTextContent("Ask each time");
@@ -2561,12 +2594,12 @@ it("changes the visible chat's project while a right-pane File is active", async
 it("switches the new-chat draft's harness from its pill", async () => {
   mount();
   await settleLazyModules();
-  const pill = () => screen.getByRole("button", { name: "Harness" });
-  expect(pill()).toHaveTextContent("Draft harness");
+  const pill = () => screen.getByRole("button", { name: "Harness and model" });
+  expect(pill()).toHaveAttribute("data-selected-harness-id", harness.id);
   fireEvent.click(pill());
-  fireEvent.click(await screen.findByRole("option", { name: /Other harness/ }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Other harness" }));
   await settleLazyModules();
-  expect(pill()).toHaveTextContent("Other harness");
+  expect(pill()).toHaveAttribute("data-selected-harness-id", otherHarness.id);
   expect(useWorkbenchStore.getState().newChatDraft?.harnessId).toBe(
     otherHarness.id,
   );
@@ -2580,12 +2613,14 @@ it("switches a just-created chat to another harness from its pill after the firs
   await waitFor(() => expect(prompts).toHaveLength(1));
   await settleLazyModules();
   const chatId = (await ports.project.getBootstrapSnapshot()).activeTabId!;
-  const pill = () => screen.getByRole("button", { name: "Harness" });
+  const pill = () => screen.getByRole("button", { name: "Harness and model" });
   expect(pill()).toHaveTextContent("Draft harness");
+  expect(pill()).toHaveAttribute("data-selected-harness-id", harness.id);
   fireEvent.click(pill());
-  fireEvent.click(await screen.findByRole("option", { name: /Other harness/ }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Other harness" }));
   await settleLazyModules();
   await waitFor(() => expect(pill()).toHaveTextContent("Other harness"));
+  expect(pill()).toHaveAttribute("data-selected-harness-id", otherHarness.id);
   expect(useWorkbenchStore.getState().chatUiById[chatId]?.harnessId).toBe(
     otherHarness.id,
   );
@@ -2600,12 +2635,14 @@ it("switches a just-created project-less chat to another harness from its pill",
   await waitFor(() => expect(prompts).toHaveLength(1));
   await settleLazyModules();
   const chatId = prompts[0]!.chatId;
-  const pill = () => screen.getByRole("button", { name: "Harness" });
+  const pill = () => screen.getByRole("button", { name: "Harness and model" });
   expect(pill()).toHaveTextContent("Draft harness");
+  expect(pill()).toHaveAttribute("data-selected-harness-id", harness.id);
   fireEvent.click(pill());
-  fireEvent.click(await screen.findByRole("option", { name: /Other harness/ }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Other harness" }));
   await settleLazyModules();
   await waitFor(() => expect(pill()).toHaveTextContent("Other harness"));
+  expect(pill()).toHaveAttribute("data-selected-harness-id", otherHarness.id);
   expect(useWorkbenchStore.getState().chatUiById[chatId]?.harnessId).toBe(
     otherHarness.id,
   );
@@ -2632,11 +2669,11 @@ it("says plainly why the draft's harness cannot run, offers the ways out, and cl
     screen.getByRole("button", { name: "Add a project folder" }),
   ).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "Switch harness" }));
-  fireEvent.click(await screen.findByRole("option", { name: /Other harness/ }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Other harness" }));
   await settleLazyModules();
   await waitFor(() => expect(screen.queryByText(reason)).toBeNull());
   expect(screen.queryByRole("button", { name: "Switch harness" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Harness" })).toHaveTextContent(
-    "Other harness",
-  );
+  expect(
+    screen.getByRole("button", { name: "Harness and model" }),
+  ).toHaveAttribute("data-selected-harness-id", otherHarness.id);
 });

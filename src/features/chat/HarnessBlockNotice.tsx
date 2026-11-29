@@ -11,7 +11,9 @@ const ACTIONS: Record<
     "Switch harness",
     (surface) =>
       surface
-        ?.querySelector<HTMLButtonElement>('button[aria-label="Harness"]')
+        ?.querySelector<HTMLButtonElement>(
+          'button[aria-label="Harness and model"], button[aria-label="Harness"]',
+        )
         ?.click(),
   ],
   addFolder: [

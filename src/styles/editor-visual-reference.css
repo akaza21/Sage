@@ -21,7 +21,7 @@
    a 48 px activity bar of 48 px items, a 22 px status bar, and flat panes
    split by hairlines with the editor group on the darker card. */
 .workbench.workbench--editor {
-  --chrome-row-height: 35px;
+  --chrome-row-height: 40px;
   --tab-height: 35px;
   --status-bar-height: 22px;
   --status-bar-fill: var(--color-window);

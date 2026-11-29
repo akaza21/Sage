@@ -42,6 +42,13 @@ const matcherLoaded = import("../../domain/pathGlobMatcher").then(
     console.warn("Explorer could not load the files.exclude matcher", error),
 );
 
+const UUID_FOLDER_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function displayRootName(name: string): string {
+  return UUID_FOLDER_RE.test(name.trim()) ? "Local Scratch" : name;
+}
+
 const RootTree = memo(function RootTree({
   root,
   tree,
@@ -114,13 +121,13 @@ const RootTree = memo(function RootTree({
         aria-current={rootSelected ? "page" : undefined}
         aria-label={
           rootGitDecoration
-            ? `${root.name}, ${rootGitDecoration.label}`
+            ? `${displayRootName(root.name)}, ${rootGitDecoration.label}`
             : undefined
         }
         title={
           rootGitDecoration
-            ? `${root.name}, ${rootGitDecoration.label}`
-            : root.name
+            ? `${displayRootName(root.name)}, ${rootGitDecoration.label}`
+            : displayRootName(root.name)
         }
         onClick={() => selectRoot(root.id)}
         onContextMenu={(event) => {
@@ -137,7 +144,7 @@ const RootTree = memo(function RootTree({
         }}
       >
         <FileKindIcon path={root.name} entryKind="directory" />
-        <span>{root.name}</span>
+        <span>{displayRootName(root.name)}</span>
         <span className={`root-state root-state--${root.availability}`}>
           {root.availability === "available" ? "" : root.availability}
         </span>

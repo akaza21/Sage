@@ -176,7 +176,9 @@ describe("composer image input", () => {
   });
   it("unmounts hidden toolbar controls while preserving the draft", () => {
     const { container, rerenderComposer } = renderComposer();
-    expect(screen.getByRole("button", { name: "Harness" })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Harness and model" }),
+    ).toBeVisible();
     rerenderComposer({
       hidden: true,
       usage: {
@@ -189,7 +191,9 @@ describe("composer image input", () => {
     expect(container.querySelector(".composer__context")).toBeNull();
     expect(container.querySelector(".composer__controls")).toBeNull();
     rerenderComposer({ hidden: false });
-    expect(screen.getByRole("button", { name: "Harness" })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Harness and model" }),
+    ).toBeVisible();
     expect(screen.getByRole("combobox", { name: "Message agent" })).toHaveValue(
       "A prompt",
     );

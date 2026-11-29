@@ -451,14 +451,18 @@ it.each(["mode", "config"])(
 
 it("keeps Add and Harness mutually exclusive and restores plus focus on Escape", async () => {
   const { trigger } = await renderActions();
-  const harness = screen.getByRole("button", { name: "Harness" });
+  const harness = screen.getByRole("button", { name: "Harness and model" });
   fireEvent.click(harness);
   expect(
     screen.queryByRole("menu", { name: "Composer options menu" }),
   ).toBeNull();
-  expect(screen.getAllByRole("listbox")).toHaveLength(1);
+  expect(
+    await screen.findByRole("dialog", { name: "Harness and model" }),
+  ).toBeInTheDocument();
   fireEvent.click(trigger);
-  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(
+    screen.queryByRole("dialog", { name: "Harness and model" }),
+  ).toBeNull();
   const menu = screen.getByRole("menu", { name: "Composer options menu" });
   fireEvent.keyDown(menu, { key: "Escape" });
   expect(screen.queryByRole("menu")).toBeNull();

@@ -185,7 +185,7 @@ async function openComposerOptions() {
 }
 
 function openComposerModel() {
-  fireEvent.click(screen.getByRole("button", { name: "Model" }));
+  fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
 }
 
 function itemBase(id: string) {
@@ -561,7 +561,7 @@ describe("ChatSurface ACP resource integration", () => {
     expect(
       screen.getByLabelText("Harness status: Unavailable"),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Harness" }));
+    fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Unavailable harness can't start yet.",
     );
@@ -2386,8 +2386,16 @@ describe("ChatSurface ACP resource integration", () => {
     expect(
       screen.getByRole("combobox", { name: "Message agent" }),
     ).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Model" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Harness" })).toBeEnabled();
+    const trigger = screen.getByRole("button", { name: "Harness and model" });
+    expect(trigger).toBeEnabled();
+    expect(trigger).toHaveTextContent(/^Claude Code$/);
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Harness and model",
+    });
+    expect(
+      within(dialog).getByText("No models available for this harness"),
+    ).toBeVisible();
   });
 
   it("treats an available selected harness without a session as startable", () => {
@@ -2539,9 +2547,9 @@ describe("ChatSurface ACP resource integration", () => {
     });
 
     render(<ChatSurface />);
-    expect(screen.getByRole("button", { name: "Harness" })).toHaveTextContent(
-      "Codex",
-    );
+    expect(
+      screen.getByRole("button", { name: "Harness and model" }),
+    ).toHaveTextContent("Codex");
   });
 
   it("removes a withdrawn session mode picker and returns focus to the composer", async () => {
@@ -3134,7 +3142,9 @@ describe("ChatSurface ACP resource integration", () => {
     );
     await openComposerOptions();
 
-    expect(screen.getByRole("button", { name: "Harness" })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Harness and model" }),
+    ).toBeVisible();
   });
 
   it("follows an advancing ACP streaming projection to its latest content", () => {
@@ -3300,27 +3310,22 @@ describe("ChatSurface ACP resource integration", () => {
     expect(screen.getByText("Test simulator")).toBeInTheDocument();
     expect(screen.queryByText("Live")).toBeNull();
     expect(screen.queryByRole("button", { name: "Attach context" })).toBeNull();
-    const harness = screen.getByRole("button", { name: "Harness" });
+    const harness = screen.getByRole("button", { name: "Harness and model" });
     expect(
       screen.queryByRole("button", { name: "Permission mode" }),
     ).toBeNull();
     fireEvent.click(harness);
-    const options = screen.getAllByRole("option");
-    expect(options).toHaveLength(1);
-    expect(options[0]).toHaveTextContent(/^Simulator$/);
-    expect(options[0]).toHaveAccessibleName("Simulator — test only");
-    expect(options[0].querySelector("small")).toBeNull();
-    const missing = await screen.findByRole("group", { name: "Not installed" });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Harness and model",
+    });
+    const tabs = within(dialog).getAllByRole("tab");
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0]).toHaveTextContent(/^Simulator$/);
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(within(dialog).getByText("4 not installed")).toBeVisible();
     expect(
-      within(missing)
-        .getAllByRole("button")
-        .map((button) => button.getAttribute("aria-label")),
-    ).toEqual([
-      "Install Codex",
-      "Install Pi",
-      "Install Claude Code",
-      "Install Oh My Pi",
-    ]);
+      within(dialog).getByRole("button", { name: "Manage harnesses" }),
+    ).toBeEnabled();
   });
 
   it("shows present-but-not-admitted Codex as unavailable without hiding the simulator", async () => {
@@ -3365,22 +3370,20 @@ describe("ChatSurface ACP resource integration", () => {
     render(<ChatSurface />);
     await openComposerOptions();
 
-    const harness = screen.getByRole("button", { name: "Harness" });
+    const harness = screen.getByRole("button", { name: "Harness and model" });
     fireEvent.click(harness);
-    const options = screen.getAllByRole("option");
-    expect(options).toHaveLength(2);
-    expect(options[0]).toHaveTextContent(/^Simulator$/);
-    expect(options[0]).toHaveAccessibleName("Simulator — test only");
-    expect(options[1]).toHaveAccessibleName(
-      "Codex — unavailable. Codex can't start yet.",
-    );
-    expect(options[1]).toBeDisabled();
-    const missing = await screen.findByRole("group", { name: "Not installed" });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Harness and model",
+    });
+    const tabs = within(dialog).getAllByRole("tab");
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0]).toHaveTextContent(/^Simulator$/);
     expect(
-      within(missing)
-        .getAllByRole("button")
-        .map((button) => button.getAttribute("aria-label")),
-    ).toEqual(["Install Pi"]);
+      within(dialog).getByText("1 harness unavailable · 1 not installed"),
+    ).toBeVisible();
+    expect(
+      within(dialog).getByRole("button", { name: "Manage harnesses" }),
+    ).toBeEnabled();
   });
 
   it("keeps the available development fallback visible when the selected harness is absent", async () => {
@@ -3415,18 +3418,18 @@ describe("ChatSurface ACP resource integration", () => {
     await openComposerOptions();
 
     expect(screen.getByText("No harness")).toBeInTheDocument();
-    const harness = screen.getByRole("button", { name: "Harness" });
+    const harness = screen.getByRole("button", { name: "Harness and model" });
     fireEvent.click(harness);
-    const options = screen.getAllByRole("option");
-    expect(options).toHaveLength(1);
-    expect(options[0]).toHaveTextContent(/^Simulator$/);
-    expect(options[0]).toHaveAccessibleName("Simulator — test only");
-    const missing = await screen.findByRole("group", { name: "Not installed" });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Harness and model",
+    });
+    const tabs = within(dialog).getAllByRole("tab");
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0]).toHaveTextContent(/^Simulator$/);
+    expect(within(dialog).getByText("1 not installed")).toBeVisible();
     expect(
-      within(missing)
-        .getAllByRole("button")
-        .map((button) => button.getAttribute("aria-label")),
-    ).toEqual(["Install Pi"]);
+      within(dialog).getByRole("button", { name: "Manage harnesses" }),
+    ).toBeEnabled();
   });
 
   it("marks the development simulator as test-only without policy claims", async () => {
@@ -4445,31 +4448,26 @@ describe("ChatSurface ACP resource integration", () => {
 
     render(<ChatSurface />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Harness" }));
-    expect(
-      screen.getByRole("option", {
-        name: "Unavailable harness — unavailable. Unavailable harness can't start yet.",
-      }),
-    ).toBeDisabled();
-    fireEvent.click(screen.getByRole("option", { name: "Codex — available" }));
-    expect(selectHarness).toHaveBeenCalledExactlyOnceWith("codex");
-    act(() =>
-      useWorkbenchStore.setState({
-        selectedHarnessId: "codex",
-        selectedModelId: null,
-      }),
-    );
-    await settleLazyModules();
     expect(
       screen.queryByText(/Checking the Codex account and available models/),
     ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Harness" }));
+    const trigger = screen.getByRole("button", { name: "Harness and model" });
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Harness and model",
+    });
+    expect(within(dialog).getByRole("tab", { name: "Codex" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(within(dialog).getByText("1 harness unavailable")).toBeVisible();
     await settleLazyModules();
     expect(
-      screen.getByText(/Checking the Codex account and available models/),
+      within(dialog).getByText(
+        /Checking the Codex account and available models/,
+      ),
     ).toBeVisible();
-    openComposerModel();
-    expect(screen.getByLabelText("Model")).toBeDisabled();
+    expect(within(dialog).queryByRole("option")).toBeNull();
     expect(
       screen.queryByText("Wait for the active turn to finish."),
     ).toBeNull();
@@ -4489,11 +4487,8 @@ describe("ChatSurface ACP resource integration", () => {
         selectedModelId: "fresh-model-1",
       });
     });
-    const model = screen.getByRole("button", { name: "Model" });
-    await waitFor(() => expect(model).toBeEnabled());
-    fireEvent.click(model);
     await settleLazyModules();
-    const list = screen.getByRole("listbox", { name: "Select model" });
+    const list = await screen.findByRole("listbox", { name: "Select model" });
     expect(screen.queryByText(/old model/i)).toBeNull();
     // Name only the options the test uses: a role query by name computes the
     // name of all 128 through jsdom's style cascade, seconds under load.
@@ -4502,6 +4497,7 @@ describe("ChatSurface ACP resource integration", () => {
     const [first, second] = options;
     expect(first).toHaveAccessibleName("Fresh advertised model 1");
     expect(first).toHaveAttribute("aria-selected", "true");
+    first!.focus();
     expect(first).toHaveFocus();
     fireEvent.keyDown(first!, { key: "ArrowDown" });
     expect(second).toHaveAccessibleName("Fresh advertised model 2");
@@ -4510,7 +4506,7 @@ describe("ChatSurface ACP resource integration", () => {
     expect(selectModel).toHaveBeenCalledExactlyOnceWith("fresh-model-2");
   });
 
-  it("annotates an uncharacterised harness without disabling it", () => {
+  it("annotates an uncharacterised harness without disabling it", async () => {
     const selectHarness = vi.fn();
     hooks.page = { ...hooks.page!, turns: [] } as AcpChatPage;
     useWorkbenchStore.setState({
@@ -4546,20 +4542,35 @@ describe("ChatSurface ACP resource integration", () => {
 
     render(<ChatSurface />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Harness" }));
-    const option = screen.getByRole("option", {
-      name: "Claude Code — available — untested version",
+    expect(
+      screen.getByLabelText("Harness status available"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Harness and model",
     });
-    expect(option).toBeEnabled();
-    fireEvent.click(option);
-    expect(selectHarness).toHaveBeenCalledExactlyOnceWith("claude-code");
+    const tab = within(dialog).getByRole("tab", { name: "Claude Code" });
+    expect(tab).toBeEnabled();
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    expect(await within(dialog).findByText(/hasn't been tested/)).toBeVisible();
   });
 
-  it("keeps a present harness selectable while its version is checking", () => {
+  it("keeps a present harness selectable while its version is checking", async () => {
     const selectHarness = vi.fn();
     hooks.page = { ...hooks.page!, turns: [] } as AcpChatPage;
     useWorkbenchStore.setState({
       harnesses: [
+        {
+          id: "codex",
+          name: "Codex",
+          description: "ACP",
+          installState: "available",
+          source: "builtIn",
+          accountModelDiscovery: false,
+          transport: "acp",
+          bindingId: "codex-app-server",
+          accessModes: nativeReadOnly,
+        },
         {
           id: "claude-code",
           name: "Claude Code",
@@ -4580,7 +4591,7 @@ describe("ChatSurface ACP resource integration", () => {
           versionChecking: true,
         },
       ],
-      selectedHarnessId: "claude-code",
+      selectedHarnessId: "codex",
       harnessDiscoveryPhase: "idle",
       models: [],
       selectedModelId: null,
@@ -4589,12 +4600,13 @@ describe("ChatSurface ACP resource integration", () => {
 
     render(<ChatSurface />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Harness" }));
-    const option = screen.getByRole("option", {
-      name: "Claude Code — version checking…",
+    fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Harness and model",
     });
-    expect(option).toBeEnabled();
-    fireEvent.click(option);
+    const tab = within(dialog).getByRole("tab", { name: "Claude Code" });
+    expect(tab).toBeEnabled();
+    fireEvent.click(tab);
     expect(selectHarness).toHaveBeenCalledExactlyOnceWith("claude-code");
   });
 
@@ -5143,16 +5155,24 @@ describe("ChatSurface per-chat composer", () => {
     });
     if (!left || !right) throw new Error("Missing mounted Chats");
 
-    fireEvent.click(within(right).getByRole("button", { name: "Harness" }));
-    fireEvent.click(screen.getByRole("option", { name: /Claude/ }));
+    fireEvent.click(
+      within(right).getByRole("button", { name: "Harness and model" }),
+    );
+    fireEvent.click(await screen.findByRole("tab", { name: "Claude" }));
     await waitFor(() =>
       expect(
-        within(right).getByRole("button", { name: "Harness" }),
-      ).toHaveTextContent("Claude"),
+        within(right).getByRole("button", { name: "Harness and model" }),
+      ).toHaveAttribute("data-selected-harness-id", "claude"),
     );
     expect(
-      within(left).getByRole("button", { name: "Harness" }),
-    ).toHaveTextContent("Codex");
+      within(right).getByRole("button", { name: "Harness and model" }),
+    ).toHaveTextContent(/Claude/);
+    expect(
+      within(left).getByRole("button", { name: "Harness and model" }),
+    ).toHaveAttribute("data-selected-harness-id", "codex");
+    expect(
+      within(left).getByRole("button", { name: "Harness and model" }),
+    ).toHaveTextContent(/Codex/);
 
     fireEvent.change(
       within(left).getByRole("combobox", { name: "Message agent" }),

@@ -223,9 +223,7 @@ export function TitleBar({
               <Search size={16} aria-hidden="true" />
             </button>
           </>
-        ) : (
-          modes
-        )}
+        ) : null}
       </div>
       {isAgent ? (
         // Keyed so Editor never reuses this node for its own center slot.
@@ -251,15 +249,18 @@ export function TitleBar({
             {modes}
           </>
         ) : (
-          <button
-            className="pill-button"
-            type="button"
-            data-tooltip=""
-            aria-label="Open settings"
-            onClick={() => void openSettings()}
-          >
-            <Settings size={14} aria-hidden="true" />
-          </button>
+          <>
+            {modes}
+            <button
+              className="pill-button"
+              type="button"
+              data-tooltip=""
+              aria-label="Open settings"
+              onClick={() => void openSettings()}
+            >
+              <Settings size={14} aria-hidden="true" />
+            </button>
+          </>
         )}
       </div>
       {/* Kept mounted in Editor so the sleeping Agent body keeps its props. */}

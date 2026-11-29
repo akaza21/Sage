@@ -84,29 +84,8 @@
   background: var(--color-fill-soft);
 }
 
-/* Agent / Editor: a pill segmented control. */
-.title-bar--agent .title-bar__modes {
-  height: 28px;
-  gap: 0;
-  margin: 0 var(--space-1);
-  padding: 2px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--color-hairline);
-}
-
-.title-bar--agent .title-bar__mode {
-  min-height: 24px;
-  padding: 0 10px;
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-xs);
-  font-weight: 400;
-}
-
-.title-bar--agent .title-bar__mode--active {
-  background: var(--title-bar-seg-active);
-  box-shadow: none;
-}
+/* Agent / Editor pill segmented control lives in workbench-window-mode.css
+   so Agent and Editor share identical geometry and fill. */
 
 /* The chat card: card colour, 12 px radius, a half-pixel light edge in place
    of a border, 8 px from the window edge. Beside an open right pane the two

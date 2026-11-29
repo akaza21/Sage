@@ -140,10 +140,10 @@ describe("inherited composer model (Codex s2/f0244, s2/f0066)", () => {
   it("labels a new fork's composer with the parent's model and effort", () => {
     inheritComposerModel("side-1", parentConfig());
     renderControls();
-    const model = screen.getByLabelText("Model", { exact: true });
+    const model = screen.getByRole("button", { name: "Harness and model" });
     expect(model).toHaveTextContent("Synthetic replay");
     expect(model).toHaveTextContent("Medium");
-    expect(model).not.toHaveTextContent(/^Model$/);
+    expect(model).not.toHaveTextContent(/^Fixture$/);
     expect(model).toHaveAttribute("data-readonly-label", "true");
   });
 
@@ -161,12 +161,14 @@ describe("inherited composer model (Codex s2/f0244, s2/f0066)", () => {
         modePending: state === "pending",
         turnBusy: state === "locked",
       });
-      const model = screen.getByLabelText("Model", { exact: true });
-      // A pending change leaves the advertised level reachable on the chip;
-      // its slider waits inside the popover. Transitions and turns lock it.
+      const model = screen.getByRole("button", { name: "Harness and model" });
+      // A pending change leaves the unified trigger reachable; its model/effort
+      // controls wait inside the popover. Transitions and turns lock it.
       if (state === "pending") expect(model).toBeEnabled();
       else expect(model).toBeDisabled();
-      expect(model.getAttribute("title")).toMatch(/^Synthetic replay/);
+      expect(model.getAttribute("title")).toMatch(
+        /^Fixture\. Synthetic replay/,
+      );
       if (state === "locked")
         expect(model).toHaveAttribute("data-readonly-label", "true");
       else expect(model).not.toHaveAttribute("data-readonly-label", "true");
@@ -184,9 +186,9 @@ describe("inherited composer model (Codex s2/f0244, s2/f0066)", () => {
         confirmedModel: { id: "fixture-model", name: "Synthetic replay" },
       },
     });
-    const model = screen.getByLabelText("Model", { exact: true });
+    const model = screen.getByRole("button", { name: "Harness and model" });
     expect(model).toBeEnabled();
-    expect(model.getAttribute("title")).toMatch(/^Synthetic replay/);
+    expect(model.getAttribute("title")).toMatch(/^Fixture\. Synthetic replay/);
     expect(model).not.toHaveAttribute("data-readonly-label", "true");
   });
 
@@ -198,8 +200,9 @@ describe("inherited composer model (Codex s2/f0244, s2/f0066)", () => {
         projectTransitioning: state === "transition",
       });
       renderControls({ modePending: state === "pending" });
-      const model = screen.getByLabelText("Model", { exact: true });
-      expect(model).toBeDisabled();
+      const model = screen.getByRole("button", { name: "Harness and model" });
+      if (state === "pending") expect(model).toBeEnabled();
+      else expect(model).toBeDisabled();
       expect(model).toHaveTextContent("Synthetic replay");
       expect(model).not.toHaveAttribute("data-readonly-label", "true");
     },
@@ -211,7 +214,7 @@ describe("inherited composer model (Codex s2/f0244, s2/f0066)", () => {
       models: [{ id: "fixture-model", name: "Catalog alias" }],
     });
     renderControls({ inheritScope: "fork-catalog" });
-    const model = screen.getByLabelText("Model", { exact: true });
+    const model = screen.getByRole("button", { name: "Harness and model" });
     expect(model).toHaveTextContent("Synthetic replay");
     expect(model).toHaveTextContent("Medium");
     expect(model).not.toHaveTextContent("Catalog alias");
@@ -222,7 +225,7 @@ describe("inherited composer model (Codex s2/f0244, s2/f0066)", () => {
       startsOnModelId: "fixture-model",
     });
     renderControls();
-    const model = screen.getByLabelText("Model", { exact: true });
+    const model = screen.getByRole("button", { name: "Harness and model" });
     expect(model).toHaveTextContent("Synthetic replay");
     expect(model).not.toHaveTextContent("Medium");
     expect(model).toHaveAttribute("data-readonly-label", "true");
@@ -242,7 +245,7 @@ describe("inherited composer model (Codex s2/f0244, s2/f0066)", () => {
         confirmedEffort: "high",
       },
     });
-    const model = screen.getByLabelText("Model", { exact: true });
+    const model = screen.getByRole("button", { name: "Harness and model" });
     expect(model).toHaveTextContent("Synthetic replay");
     expect(model).toHaveTextContent("High");
     expect(model).not.toHaveTextContent("Medium");
@@ -267,7 +270,7 @@ describe("inherited composer model (Codex s2/f0244, s2/f0066)", () => {
       sessionModelId: "fixture-model",
       sessionConfig: parentConfig("Own model", "high"),
     });
-    const model = screen.getByLabelText("Model", { exact: true });
+    const model = screen.getByRole("button", { name: "Harness and model" });
     expect(model).toHaveTextContent("Own model");
     expect(model).not.toHaveTextContent("Synthetic replay");
   });
@@ -277,15 +280,15 @@ describe("inherited composer model (Codex s2/f0244, s2/f0066)", () => {
       startsOnModelId: "fixture-model",
     });
     renderControls({ selectedModelId: "other-model" });
-    expect(screen.getByLabelText("Model", { exact: true })).toHaveTextContent(
-      /^Model$/,
-    );
+    const model = screen.getByRole("button", { name: "Harness and model" });
+    expect(model).toHaveTextContent(/^Fixture$/);
+    expect(model).not.toHaveTextContent("Synthetic replay");
   });
 
   it("shows the plain placeholder when nothing was inherited", () => {
     renderControls({ inheritScope: "side-unknown" });
-    expect(screen.getByLabelText("Model", { exact: true })).toHaveTextContent(
-      /^Model$/,
-    );
+    expect(
+      screen.getByRole("button", { name: "Harness and model" }),
+    ).toHaveTextContent(/^Fixture$/);
   });
 });
