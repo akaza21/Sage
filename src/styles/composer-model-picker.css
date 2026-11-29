@@ -63,6 +63,20 @@
   max-width: 240px;
 }
 
+.composer__model-group .composer__unified-trigger {
+  max-width: 280px;
+}
+
+.composer__pill-sep {
+  flex: 0 0 auto;
+  color: var(--composer-muted-text);
+}
+
+.composer [data-fit~="effort"] .composer__pill-sep,
+.composer [data-fit~="model"] .composer__pill-sep {
+  display: none;
+}
+
 /* The model popover's "Thinking effort" row and its submenu of levels. */
 .composer-effort {
   padding: var(--space-1) 0 0;
@@ -196,8 +210,245 @@
     background: Highlight;
     box-shadow: none;
   }
+
+  .composer-unified__tab[aria-selected="true"],
+  .composer-unified__effort-pill[aria-checked="true"] {
+    border-color: CanvasText;
+    color: HighlightText;
+    background: Highlight;
+  }
 }
 
 .composer__model-menu .composer__capacity {
   padding: 0 var(--space-2) var(--space-1);
+}
+
+.composer-unified-picker.composer__model-menu.menu-popover {
+  width: min(352px, calc(100vw - 24px));
+  max-width: min(352px, calc(100vw - 24px));
+  max-height: min(460px, calc(100vh - 16px));
+  padding: 0;
+  overflow: hidden;
+}
+
+.composer-unified__harnesses {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-surface);
+}
+
+.composer-unified__section-label,
+.composer-unified__effort-label {
+  color: var(--composer-muted-text);
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.composer-unified__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.composer-unified__tab {
+  display: inline-flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-menu-item);
+  color: var(--color-text-secondary);
+  background: transparent;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+
+.composer-unified__tab:hover:not(:disabled) {
+  color: var(--color-text-primary);
+  background: var(--color-fill-hover);
+}
+
+.composer-unified__tab[aria-selected="true"] {
+  border-color: var(--color-border-strong);
+  color: var(--color-text-primary);
+  background: var(--color-fill-soft);
+}
+
+.composer-unified__tab:disabled {
+  color: var(--color-text-disabled);
+  cursor: not-allowed;
+}
+
+.composer-unified__tab:focus-visible,
+.composer-unified__effort-pill:focus-visible,
+.composer-unified__footer-action:focus-visible,
+.composer-unified__footer-link:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.composer-unified__tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-unified__notices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.composer-unified__search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.composer-unified__search-icon {
+  flex: 0 0 auto;
+  color: var(--composer-muted-text);
+}
+
+.composer-unified__search-input {
+  width: 100%;
+  min-width: 0;
+  padding: 5px var(--space-2);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-primary);
+  background: var(--color-canvas);
+  font-size: var(--font-size-xs);
+  line-height: 16px;
+}
+
+.composer-unified__search-input::placeholder {
+  color: var(--color-text-placeholder);
+}
+
+.composer-unified__search-input:focus-visible {
+  border-color: var(--color-accent);
+  outline: var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.composer-unified__models {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  padding: var(--space-1);
+}
+
+.composer-unified__effort {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-top: 1px solid var(--color-border-subtle);
+  background: var(--color-surface);
+}
+
+.composer-unified__effort-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.composer-unified__effort-pill {
+  padding: 3px var(--space-2);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  background: transparent;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+
+.composer-unified__effort-pill:hover:not(:disabled) {
+  color: var(--color-text-primary);
+  background: var(--color-fill-hover);
+}
+
+.composer-unified__effort-pill[aria-checked="true"] {
+  border-color: var(--color-accent);
+  color: var(--color-text-primary);
+  background: var(--color-fill-soft);
+}
+
+.composer-unified__effort-pill:disabled {
+  color: var(--color-text-disabled);
+  cursor: not-allowed;
+}
+
+.composer-unified__footer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--space-2);
+  border-top: 1px solid var(--color-border-subtle);
+  font-size: var(--font-size-2xs);
+}
+
+.composer-unified__footer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.composer-unified__summary {
+  color: var(--composer-muted-text);
+}
+
+.composer-unified__footer-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.composer-unified__footer-action,
+.composer-unified__footer-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--color-accent-text);
+  background: transparent;
+  font-size: var(--font-size-2xs);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+
+.composer-unified__footer-action:hover:not(:disabled),
+.composer-unified__footer-link:hover {
+  text-decoration: underline;
+}
+
+.composer-unified__footer-action:disabled {
+  color: var(--color-text-disabled);
+  cursor: not-allowed;
+}
+
+.composer-unified__footer-error {
+  margin: 0;
+  color: var(--color-danger-surface-text);
 }

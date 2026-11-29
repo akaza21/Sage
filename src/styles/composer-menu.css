@@ -1,5 +1,33 @@
-.composer-menu__search,
-.composer-menu__command > input {
+.composer-menu__container {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.composer-menu__header {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-raised);
+  flex: none;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.composer-menu__list {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: transparent transparent;
+  scrollbar-width: thin;
+}
+
+.composer-menu__list:hover {
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+.composer-menu__search {
   box-sizing: border-box;
   width: calc(100% - 16px);
   min-width: 0;
@@ -13,6 +41,12 @@
   font-size: var(--font-size-xs);
 }
 
-.composer-menu__command > input {
-  margin-top: 0;
+.composer-menu__hint {
+  margin-left: var(--space-1);
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  background: var(--color-hairline);
+  color: var(--color-text-muted);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-2xs);
 }

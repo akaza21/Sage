@@ -1,10 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   draftHarness,
   effectiveDraftChoice,
   UNCONFIRMED_CHAT_ERROR,
 } from "../../app/newChatDraftNavigation";
-import { draftOwnedChatId } from "../../app/newChatDraftSlice";
+import { draftOwnedChatId, type DraftImage } from "../../app/newChatDraftSlice";
 import { useWorkbenchStore } from "../../app/store";
 import { AgentNavigationPart } from "../../workbench/agentNavigationLazy";
 import { ChatHome } from "./ChatHome";
@@ -19,6 +19,44 @@ const unchangedSession = () => Promise.resolve();
 // Images taken just before Send join the draft before it is sent: Send waits
 // for every drop still in flight, and with none acts at once.
 let intake: Promise<unknown> | undefined;
+
+function useDraftImagePreviews(images: readonly DraftImage[] | undefined) {
+  const urlsRef = useRef<Map<string, string>>(new Map());
+  const [previews, setPreviews] = useState<Readonly<Record<string, string>>>(
+    {},
+  );
+  useEffect(() => {
+    const urls = urlsRef.current;
+    const active = new Map(
+      (images ?? []).map((image) => [image.artifactId, image.file]),
+    );
+    let changed = false;
+    for (const [id, url] of urls) {
+      if (!active.has(id)) {
+        if (typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url);
+        urls.delete(id);
+        changed = true;
+      }
+    }
+    for (const [id, file] of active) {
+      if (!urls.has(id) && typeof URL.createObjectURL === "function") {
+        urls.set(id, URL.createObjectURL(file));
+        changed = true;
+      }
+    }
+    if (changed) setPreviews(Object.fromEntries(urls));
+  }, [images]);
+  useEffect(() => {
+    const urls = urlsRef.current;
+    return () => {
+      if (typeof URL.revokeObjectURL === "function") {
+        for (const url of urls.values()) URL.revokeObjectURL(url);
+      }
+      urls.clear();
+    };
+  }, []);
+  return previews;
+}
 
 export function NewChatDraftSurface({
   navigationCollapsed = false,
@@ -59,6 +97,7 @@ export function NewChatDraftSurface({
   } = useWorkbenchStore.getState();
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const surfaceRef = useRef<HTMLElement>(null);
+  const imagePreviews = useDraftImagePreviews(draft?.images);
   const submitting = draft?.submission.status === "submitting";
   const ownsChat = useWorkbenchStore((state) => !!draftOwnedChatId(state));
   const unconfirmed =
@@ -206,6 +245,7 @@ export function NewChatDraftSurface({
           disabledReasonId="new-chat-disabled"
           text={draft.text}
           attachedContext={draft.images ?? []}
+          imagePreviews={imagePreviews}
           // Images go to a chat's native session, so only with a binding.
           imageInputAvailable={!!harness?.bindingId}
           onAddImages={

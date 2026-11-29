@@ -1,12 +1,15 @@
+import { useState } from "react";
 import { X } from "../../ui/leanIcons";
 
 import {
   attachedContextKey,
   type AttachedContext,
+  type ImageAttachedContext,
   isBrowserElement,
   parseDiffLineCommentContext,
 } from "../../domain/attachedContext";
 import { BrowserElementChipsSlot } from "../browser/BrowserElementChipsSlot";
+import ComposerAttachmentsLightbox from "./ComposerAttachmentsLightbox";
 
 export function attachmentLabel(context: AttachedContext): string {
   if (context.kind === "transcriptQuote")
@@ -35,55 +38,97 @@ export function ComposerAttachments({
   onRemove: (context: AttachedContext) => void;
   imagePreviews?: Readonly<Record<string, string>>;
 }) {
+  const [previewId, setPreviewId] = useState<string | null>(null);
   if (contexts.length === 0) return null;
   const elements = contexts.filter(isBrowserElement);
   const others = contexts.filter((context) => !isBrowserElement(context));
+  const preview = previewId
+    ? others.find(
+        (context): context is ImageAttachedContext =>
+          context.kind === "image" && context.artifactId === previewId,
+      )
+    : undefined;
+  const previewSrc = preview ? imagePreviews[preview.artifactId] : undefined;
+
   return (
-    <ul className="composer__attachments" aria-label="Attached context">
-      {elements.length ? (
-        <BrowserElementChipsSlot
-          {...{ contexts: elements, disabled, onRemove }}
+    <>
+      <ul className="composer__attachments" aria-label="Attached context">
+        {elements.length ? (
+          <BrowserElementChipsSlot
+            {...{ contexts: elements, disabled, onRemove }}
+          />
+        ) : null}
+        {others.map((context) => {
+          const label = attachmentLabel(context);
+          const isImage = context.kind === "image";
+          const src = isImage ? imagePreviews[context.artifactId] : undefined;
+          return (
+            <li
+              className={`composer__attachment${isImage ? " composer__attachment--image" : ""}`}
+              key={attachedContextKey(context)}
+            >
+              {isImage ? (
+                <button
+                  type="button"
+                  className="composer__image-trigger"
+                  aria-label={`Preview ${context.label}`}
+                  title={
+                    context.width > 0 && context.height > 0
+                      ? `${context.label} (${context.width} × ${context.height})`
+                      : context.label
+                  }
+                  disabled={!src}
+                  onClick={() => src && setPreviewId(context.artifactId)}
+                >
+                  {src ? (
+                    <img className="composer__image-preview" src={src} alt="" />
+                  ) : (
+                    <span className="composer__image-fallback">
+                      {context.label}
+                    </span>
+                  )}
+                  <span className="composer__image-caption">
+                    {context.label}
+                  </span>
+                </button>
+              ) : (
+                <span
+                  title={
+                    context.kind === "browserPage"
+                      ? context.url
+                      : context.kind === "transcriptQuote"
+                        ? context.comment
+                        : context.note
+                  }
+                >
+                  {label}
+                </span>
+              )}
+              <button
+                className="composer__attachment-remove"
+                type="button"
+                aria-label={`Remove ${label} context`}
+                disabled={disabled}
+                onClick={() => onRemove(context)}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {preview && previewSrc ? (
+        <ComposerAttachmentsLightbox
+          image={preview}
+          src={previewSrc}
+          disabled={disabled}
+          onClose={() => setPreviewId(null)}
+          onRemove={() => {
+            setPreviewId(null);
+            onRemove(preview);
+          }}
         />
       ) : null}
-      {others.map((context) => {
-        const label = attachmentLabel(context);
-        return (
-          <li
-            className="composer__attachment"
-            key={attachedContextKey(context)}
-          >
-            {context.kind === "image" && imagePreviews[context.artifactId] ? (
-              <img
-                className="composer__image-preview"
-                src={imagePreviews[context.artifactId]}
-                alt=""
-              />
-            ) : null}
-            <span
-              title={
-                context.kind === "browserPage"
-                  ? context.url
-                  : context.kind === "image"
-                    ? `${context.width} × ${context.height}`
-                    : context.kind === "transcriptQuote"
-                      ? context.comment
-                      : context.note
-              }
-            >
-              {label}
-            </span>
-            <button
-              className="composer__attachment-remove"
-              type="button"
-              aria-label={`Remove ${label} context`}
-              disabled={disabled}
-              onClick={() => onRemove(context)}
-            >
-              <X size={12} aria-hidden="true" />
-            </button>
-          </li>
-        );
-      })}
-    </ul>
+    </>
   );
 }

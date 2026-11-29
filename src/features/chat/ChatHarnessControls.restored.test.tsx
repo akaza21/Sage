@@ -222,7 +222,7 @@ it("shows a cold chat's stored model and effort as restored, and a pick goes to 
       onModeRemoved={() => {}}
     />,
   );
-  const model = screen.getByLabelText("Model", { exact: true });
+  const model = screen.getByLabelText("Harness and model", { exact: true });
   expect(model).toHaveTextContent("Synthetic replay deep");
   expect(model).toHaveAttribute("data-restored", "true");
   expect(model).toBeEnabled();
@@ -232,7 +232,7 @@ it("shows a cold chat's stored model and effort as restored, and a pick goes to 
   );
   expect(model).toHaveAttribute(
     "aria-description",
-    `Synthetic replay deep High. ${RESTORED_NOTE}`,
+    `Restored fixture. Synthetic replay deep · High. ${RESTORED_NOTE}`,
   );
   fireEvent.click(model);
   fireEvent.click(
@@ -330,7 +330,7 @@ it("shows the notice about a saved model the session no longer offers", () => {
   expect(screen.getByRole("status")).toHaveTextContent(notice);
   expect(
     screen
-      .getByLabelText("Model", { exact: true })
+      .getByLabelText("Harness and model", { exact: true })
       .getAttribute("aria-description"),
   ).toContain(notice);
 });

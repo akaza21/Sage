@@ -1,6 +1,13 @@
 import { ComposerMenuLoading } from "./ComposerMenuLoading";
 import type * as CommandRuntime from "./ComposerCommandRuntime";
-import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useStore } from "zustand";
 import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
 import { AgentToolsContext } from "../../workbench/AgentToolsProvider";
@@ -221,6 +228,7 @@ export function ComposerSectionRows({
   );
   return (
     <div
+      className="composer-menu__container"
       onKeyDown={(event) => {
         if (event.target instanceof HTMLInputElement) return;
         if (
@@ -245,61 +253,65 @@ export function ComposerSectionRows({
         }
       }}
     >
-      <input
-        ref={searchRef}
-        className="composer-menu__search"
-        type="search"
-        aria-label="Search composer options"
-        placeholder="Search options and commands"
-        maxLength={256}
-        value={query}
-        onChange={(event) => setQuery(event.target.value.slice(0, 256))}
-        onKeyDown={(event) => {
-          if (
-            event.key !== "Escape" &&
-            event.key !== "Tab" &&
-            event.key !== "ArrowDown" &&
-            event.key !== "ArrowUp"
-          )
-            event.stopPropagation();
-        }}
-      />
-      <ComposerMenuSections
-        sections={sections}
-        disabled={props.disabled}
-        onPick={(command, input) => props.onPickCommand?.(command, input)}
-      />
-      {query && !sections.length ? (
-        <Notice
-          identity="composer-options-empty"
-          severity="info"
-          progress
-          message="No matching options or commands."
+      <div className="composer-menu__header">
+        <input
+          ref={searchRef}
+          className="composer-menu__search"
+          type="search"
+          aria-label="Search composer options"
+          placeholder="Search options and commands"
+          maxLength={256}
+          value={query}
+          onChange={(event) => setQuery(event.target.value.slice(0, 256))}
+          onKeyDown={(event) => {
+            if (
+              event.key !== "Escape" &&
+              event.key !== "Tab" &&
+              event.key !== "ArrowDown" &&
+              event.key !== "ArrowUp"
+            )
+              event.stopPropagation();
+          }}
         />
-      ) : null}
-      {load?.kind === "loading" ? (
-        <Notice
-          identity="composer-commands-loading"
-          severity="info"
-          progress
-          message="Loading commands..."
+      </div>
+      <div className="composer-menu__list">
+        <ComposerMenuSections
+          sections={sections}
+          disabled={props.disabled}
+          onPick={(command, input) => props.onPickCommand?.(command, input)}
         />
-      ) : null}
-      {load?.kind === "error" ? (
-        <Notice
-          identity="composer-commands-unavailable"
-          severity="warning"
-          announce={false}
-          message={`Commands are unavailable. ${load.message}`}
-        />
-      ) : null}
-      {load?.kind === "ready" && !!load.list.omitted ? (
-        <Notice
-          identity="composer-commands-truncated"
-          severity="info"
-          message={`Catalog truncated: ${load.list.omitted} commands not shown`}
-        />
-      ) : null}
+        {query && !sections.length ? (
+          <Notice
+            identity="composer-options-empty"
+            severity="info"
+            progress
+            message="No matching options or commands."
+          />
+        ) : null}
+        {load?.kind === "loading" ? (
+          <Notice
+            identity="composer-commands-loading"
+            severity="info"
+            progress
+            message="Loading commands..."
+          />
+        ) : null}
+        {load?.kind === "error" ? (
+          <Notice
+            identity="composer-commands-unavailable"
+            severity="warning"
+            announce={false}
+            message={`Commands are unavailable. ${load.message}`}
+          />
+        ) : null}
+        {load?.kind === "ready" && !!load.list.omitted ? (
+          <Notice
+            identity="composer-commands-truncated"
+            severity="info"
+            message={`Catalog truncated: ${load.list.omitted} commands not shown`}
+          />
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -307,17 +319,33 @@ export function ComposerSectionRows({
 /** The draft lists its harness's last reported commands (see
  * draftCommands.ts); a pick only inserts `/name ` into the draft's text. */
 function DraftOptionsBrowser(props: ComposerOptionsProps) {
+  const insertRef = useRef<typeof CommandRuntime.insertSlashCommand | null>(
+    null,
+  );
+  useEffect(() => {
+    let active = true;
+    void import("./ComposerCommandRuntime").then((runtime) => {
+      if (active) insertRef.current = runtime.insertSlashCommand;
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
   const browser = (rows: AvailableAcpCommand[]) => (
     <ComposerOptionsBrowser
       {...props}
       load={null}
       draftBuiltins={rows}
       // Through the field's editing commands, so Undo restores the text.
-      insertCommand={(field, { name }) =>
+      insertCommand={(field, { name }) => {
+        if (insertRef.current) {
+          insertRef.current(field, name);
+          return;
+        }
         void import("./ComposerCommandRuntime").then((runtime) =>
           runtime.insertSlashCommand(field, name),
-        )
-      }
+        );
+      }}
     />
   );
   return (

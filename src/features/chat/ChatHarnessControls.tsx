@@ -11,13 +11,13 @@ import {
 import { ComposerContext } from "./ComposerContext";
 
 import { useWorkbenchStore } from "../../app/store";
+import "../../styles/harness-picker.css";
 import {
   sessionConfigControls,
   sessionModeActions,
 } from "../../domain/acpSessionConfigControls";
 import { capitalizeLabel } from "../../domain/text";
 import { ComposerAccessControl } from "./ComposerAccessControl";
-import { ComposerHarnessPicker } from "./ComposerHarnessPicker";
 import { composerOptionLabel } from "./composerChrome";
 import { useComposerToolbarFit } from "./useComposerToolbarFit";
 import { formatContextWindow } from "./composerModelContext";
@@ -29,10 +29,7 @@ import { composerModelName } from "./composerModelName";
 import { useInheritedComposerModel } from "./inheritedComposerModelState";
 import { ProjectScopeChip } from "./LazyProjectScopeChip";
 import { usePlanAccess } from "./usePlanAccess";
-import {
-  harnessPickerCandidates,
-  useComposerPopovers,
-} from "./useChatHarnessSelection";
+import { useComposerPopovers } from "./useChatHarnessSelection";
 import { useComposerModelSelection } from "./useComposerModelChoices";
 import { useConfirmedModelLabel } from "./useConfirmedModelLabel";
 import { useMidTurnModelPick } from "./useMidTurnModelPick";
@@ -85,7 +82,6 @@ export function ChatHarnessControls({
     optionsTrigger: optionsTriggerRef,
     toggle,
     dismiss,
-    setHarnessOpen,
   } = useComposerPopovers(
     projectTransitioning,
     turnBusy,
@@ -216,13 +212,23 @@ export function ChatHarnessControls({
     dismiss();
     modelTrigger.current?.focus();
   };
-  const harnessCandidates = harnessPickerCandidates(
-    harnesses,
-    selectedHarnessId,
-    confirmedModelLabel
-      ? `${confirmedModelLabel}${effortLabel ? ` ${effortLabel}` : ""}`
-      : undefined,
+  const activeDiscoveryPhase = useWorkbenchStore((state) =>
+    selectedHarnessId === state.selectedHarnessId
+      ? state.harnessDiscoveryPhase
+      : (discoveryPhase ?? "ready"),
   );
+  const harnessAttention =
+    !selectedHarness ||
+    (selectedHarness.transport === "acp" &&
+      (selectedHarness.installState !== "available" ||
+        !selectedHarness.bindingId ||
+        (selectedHarness.characterisation ?? "characterised") !==
+          "characterised" ||
+        !!selectedHarness.update ||
+        activeDiscoveryPhase === "error" ||
+        (selectedHarness.accountModelDiscovery &&
+          activeDiscoveryPhase !== "idle" &&
+          activeDiscoveryPhase !== "ready")));
   const modeOptions = sessionModeActions(selectedSessionConfig);
   const otherOptions = sessionConfigControls(selectedSessionConfig, "other");
   const { controls, contextVisible } = useComposerToolbarFit(
@@ -284,16 +290,6 @@ export function ChatHarnessControls({
           <Plus size={16} aria-hidden="true" />
         </IconButton>
         <div className="composer__selector">
-          <ComposerHarnessPicker
-            canContinueInNewChat={!(draftPickers || availableBinding)}
-            discoveryPhase={discoveryPhase}
-            open={active === "harness"}
-            onOpenChange={setHarnessOpen}
-            candidates={harnessCandidates}
-            disabled={projectTransitioning || turnBusy}
-            onSelect={onSelectHarness}
-            selectedId={selectedHarnessId}
-          />
           <ComposerModelControls
             triggerRef={modelTrigger}
             panelId={modelId}
@@ -321,6 +317,17 @@ export function ChatHarnessControls({
               (!!inheriting ||
                 (modelLocked && (hasSessionModel || models.length > 0)))
             }
+            unified={{
+              harnesses,
+              selectedHarnessId,
+              selectedHarness: selectedHarness ?? null,
+              discoveryPhase,
+              attention: harnessAttention,
+              canContinueInNewChat: !(draftPickers || availableBinding),
+              harnessSwitchDisabled: projectTransitioning || turnBusy,
+              modelsLoading,
+              onSelectHarness,
+            }}
             onSelectModel={chooseModel}
             onSetOption={setConfigOption}
           />

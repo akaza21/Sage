@@ -38,6 +38,7 @@ export function addDraftImages(draftId: object, files: readonly File[]) {
 }
 
 async function sizeDraftImages(draftId: object, added: readonly DraftImage[]) {
+  if (typeof createImageBitmap !== "function") return;
   for (const image of added) {
     const bitmap = await createImageBitmap(image.file).catch(() => null);
     const current = draftOf();

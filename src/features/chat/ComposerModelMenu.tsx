@@ -1,4 +1,7 @@
-import type { AcpConfigOption } from "../../domain/acpSessionConfig";
+import type {
+  AcpConfigOption,
+  AcpConfigValue,
+} from "../../domain/acpSessionConfig";
 import { useComposerModelChoices } from "./useComposerModelChoices";
 import type { ReactNode, RefObject } from "react";
 import { MenuPopover } from "../../ui/MenuPopover";
@@ -8,6 +11,9 @@ import {
   MAX_VISIBLE_MODELS,
   type ComposerModelChoice,
 } from "./ChatModelPicker";
+import type { DraftEffort } from "./DraftEffortControl";
+import type { UnifiedHarnessPickerProps } from "./ComposerModelControls";
+import ComposerModelMenuUnified from "./ComposerModelMenuUnified";
 
 /**
  * The model popover is a dialog: the model list keeps one tab stop on its
@@ -20,8 +26,14 @@ export default function ComposerModelMenu({
   selectedId,
   contextWindow,
   disabled,
+  effortDisabled,
+  pending,
+  effortOption,
+  draftEffort,
+  unified,
   onDismiss,
   onSelect,
+  onSetOption,
   children,
 }: {
   triggerRef: RefObject<HTMLButtonElement | null>;
@@ -32,11 +44,37 @@ export default function ComposerModelMenu({
   selectedId: string | null;
   contextWindow?: string | null;
   disabled: boolean;
+  effortDisabled?: boolean;
+  pending?: boolean;
+  effortOption?: AcpConfigOption;
+  draftEffort?: DraftEffort;
+  unified?: UnifiedHarnessPickerProps;
   onDismiss: () => void;
   onSelect: (modelId: string) => void;
+  onSetOption?: (configId: string, value: AcpConfigValue) => Promise<unknown>;
   children?: ReactNode;
 }) {
   const choices = useComposerModelChoices(source);
+  if (unified) {
+    return (
+      <ComposerModelMenuUnified
+        triggerRef={triggerRef}
+        panelId={panelId}
+        choices={source}
+        selectedId={selectedId}
+        contextWindow={contextWindow}
+        disabled={disabled}
+        effortDisabled={effortDisabled}
+        pending={pending}
+        effortOption={effortOption}
+        draftEffort={draftEffort}
+        unified={unified}
+        onDismiss={onDismiss}
+        onSelect={onSelect}
+        onSetOption={onSetOption}
+      />
+    );
+  }
   return (
     <MenuPopover
       open

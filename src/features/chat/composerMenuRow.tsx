@@ -2,6 +2,7 @@ import type { ComponentProps, ReactNode } from "react";
 
 export interface ComposerMenuRowContent {
   text: string;
+  hint?: string | null;
   description?: string;
   icon?: ReactNode;
   trailing?: ReactNode;
@@ -10,7 +11,7 @@ export interface ComposerMenuRowContent {
 /** Shared label, description and trailing columns; callers own the action. */
 export function composerMenuRow(
   props: ComponentProps<"button"> & { "data-restored"?: boolean },
-  { text, description, icon, trailing }: ComposerMenuRowContent,
+  { text, hint, description, icon, trailing }: ComposerMenuRowContent,
 ) {
   return (
     <button
@@ -22,7 +23,10 @@ export function composerMenuRow(
       {...props}
     >
       {icon}
-      <span>{text}</span>
+      <span>
+        {text}
+        {hint ? <span className="composer-menu__hint"> {hint}</span> : null}
+      </span>
       {description ? (
         <span className="menu-description" title={description}>
           {description}

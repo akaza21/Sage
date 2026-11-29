@@ -92,4 +92,95 @@ describe("ComposerAttachments", () => {
     fireEvent.click(within(reordered[0]).getByRole("button"));
     expect(onRemove).toHaveBeenCalledExactlyOnceWith(second);
   });
+
+  it("renders a 56x56 thumbnail card for images and opens a modal lightbox with dimensions and remove", () => {
+    const img = {
+      kind: "image" as const,
+      artifactId: "img-1",
+      mediaType: "image/png" as const,
+      width: 1280,
+      height: 720,
+      byteLength: 4200,
+      sha256: "b".repeat(64),
+      label: "mockup.png",
+    };
+    const onRemove = vi.fn();
+    render(
+      <ComposerAttachments
+        contexts={[img]}
+        imagePreviews={{ "img-1": "blob:mockup-preview" }}
+        disabled={false}
+        onRemove={onRemove}
+      />,
+    );
+
+    const card = screen.getByRole("listitem");
+    expect(card).toHaveClass("composer__attachment--image");
+    const previewTrigger = screen.getByRole("button", {
+      name: "Preview mockup.png",
+    });
+    expect(previewTrigger.querySelector("img")).toHaveAttribute(
+      "src",
+      "blob:mockup-preview",
+    );
+    expect(within(previewTrigger).getByText("mockup.png")).toBeVisible();
+
+    fireEvent.click(previewTrigger);
+    const dialog = screen.getByRole("dialog", { name: "mockup.png" });
+    expect(dialog.querySelector("img")).toHaveAttribute(
+      "src",
+      "blob:mockup-preview",
+    );
+    expect(within(dialog).getByText("1280 × 720")).toBeVisible();
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(previewTrigger);
+    const reopened = screen.getByRole("dialog", { name: "mockup.png" });
+    fireEvent.click(within(reopened).getByRole("button", { name: "Remove" }));
+    expect(onRemove).toHaveBeenCalledExactlyOnceWith(img);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("closes the image lightbox when clicking the backdrop or Close button", () => {
+    const img = {
+      kind: "image" as const,
+      artifactId: "img-2",
+      mediaType: "image/jpeg" as const,
+      width: 0,
+      height: 0,
+      byteLength: 2048,
+      sha256: "c".repeat(64),
+      label: "photo.jpg",
+    };
+    render(
+      <ComposerAttachments
+        contexts={[img]}
+        imagePreviews={{ "img-2": "blob:photo" }}
+        disabled={false}
+        onRemove={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview photo.jpg" }));
+    const dialog = screen.getByRole("dialog", { name: "photo.jpg" });
+    const fullImg = dialog.querySelector("img")!;
+    Object.defineProperty(fullImg, "naturalWidth", { value: 800 });
+    Object.defineProperty(fullImg, "naturalHeight", { value: 600 });
+    fireEvent.load(fullImg);
+    expect(within(dialog).getByText("800 × 600")).toBeVisible();
+
+    fireEvent.pointerDown(dialog);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview photo.jpg" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog", { name: "photo.jpg" })).getByRole(
+        "button",
+        { name: "Close" },
+      ),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 });

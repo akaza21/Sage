@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment } from "react";
 import type { AvailableAcpCommand } from "../../services/acpCommandsDesktop";
 import type { ComposerMenuSection } from "./composerMenuSections";
 import { composerMenuRow } from "./composerMenuRow";
@@ -30,15 +30,20 @@ export function ComposerMenuSections({
           ) : null}
           {group.rows.map((row) => (
             <Fragment key={`${row.kind}:${row.id}`}>
-              {row.kind === "native" ? (
-                row.content
-              ) : (
-                <CommandRow
-                  command={row.command}
-                  disabled={disabled}
-                  onPick={onPick}
-                />
-              )}
+              {row.kind === "native"
+                ? row.content
+                : composerMenuRow(
+                    {
+                      disabled,
+                      "aria-label": `/${row.command.name}`,
+                      onClick: () => onPick(row.command, ""),
+                    },
+                    {
+                      text: `/${row.command.name}`,
+                      hint: row.command.inputHint,
+                      description: row.command.description ?? undefined,
+                    },
+                  )}
             </Fragment>
           ))}
         </div>
@@ -48,64 +53,4 @@ export function ComposerMenuSections({
       ) : null}
     </div>
   ));
-}
-
-function CommandRow({
-  command,
-  disabled,
-  onPick,
-}: {
-  command: AvailableAcpCommand;
-  disabled: boolean;
-  onPick: (command: AvailableAcpCommand, input: string) => void;
-}) {
-  const [input, setInput] = useState("");
-  return (
-    <div
-      className="composer-menu__command"
-      onKeyDown={(event) => {
-        if (
-          event.key === "Tab" &&
-          !event.shiftKey &&
-          command.inputHint &&
-          event.target instanceof HTMLButtonElement
-        ) {
-          event.preventDefault();
-          event.stopPropagation();
-          event.currentTarget.querySelector("input")?.focus();
-        }
-      }}
-    >
-      {composerMenuRow(
-        {
-          disabled,
-          "aria-label": `/${command.name}`,
-          onClick: () => onPick(command, input),
-        },
-        {
-          text: `/${command.name}`,
-          description: command.description ?? undefined,
-        },
-      )}
-      {command.inputHint ? (
-        <input
-          type="text"
-          aria-label={`Arguments for /${command.name}`}
-          placeholder={command.inputHint}
-          maxLength={4096}
-          value={input}
-          disabled={disabled}
-          onChange={(event) => setInput(event.target.value.slice(0, 4096))}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" || event.key === "Tab") return;
-            event.stopPropagation();
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              onPick(command, input);
-            }
-          }}
-        />
-      ) : null}
-    </div>
-  );
 }

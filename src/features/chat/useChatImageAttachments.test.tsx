@@ -242,3 +242,55 @@ it("stops showing a released thumbnail even if the restored image's thumbnail ca
 
   expect(view.result.current.imagePreviews).toEqual({});
 });
+
+it("creates an instant local object URL on upload without IPC thumbnail read and revokes it on removal", async () => {
+  const urls = stubObjectUrls();
+  seedChat();
+  const file = new File([new Uint8Array([137, 80, 78, 71])], "sample.png", {
+    type: "image/png",
+  });
+  transfer.upload.mockImplementation(async () => {
+    attachInStore();
+    return [image];
+  });
+  transfer.remove.mockResolvedValue(undefined);
+  const view = renderHook(
+    ({ contexts }) => useChatImageAttachments("chat-a", contexts),
+    { initialProps: { contexts: [] as ImageAttachedContext[] } },
+  );
+
+  await act(async () => view.result.current.addImages([file]));
+  view.rerender({ contexts: [image] });
+
+  await waitFor(() =>
+    expect(view.result.current.imagePreviews).toEqual({
+      [image.artifactId]: "blob:thumbnail-1",
+    }),
+  );
+  expect(urls.create).toHaveBeenCalledExactlyOnceWith(file);
+  expect(transfer.read).not.toHaveBeenCalled();
+
+  act(() => view.result.current.removeAttachedContext(image));
+  view.rerender({ contexts: [] });
+  await waitFor(() => expect(view.result.current.imagePreviews).toEqual({}));
+  expect(urls.revoke).toHaveBeenCalledWith("blob:thumbnail-1");
+});
+
+it("revokes instant local object URLs when upload fails", async () => {
+  const urls = stubObjectUrls();
+  seedChat();
+  const file = new File([new Uint8Array([1, 2, 3])], "broken.png", {
+    type: "image/png",
+  });
+  transfer.upload.mockRejectedValue(new Error("upload rejected"));
+  const view = renderHook(
+    ({ contexts }) => useChatImageAttachments("chat-a", contexts),
+    { initialProps: { contexts: [] as ImageAttachedContext[] } },
+  );
+
+  await act(async () => view.result.current.addImages([file]));
+
+  expect(urls.create).toHaveBeenCalledExactlyOnceWith(file);
+  expect(urls.revoke).toHaveBeenCalledWith("blob:thumbnail-1");
+  expect(view.result.current.imagePreviews).toEqual({});
+});

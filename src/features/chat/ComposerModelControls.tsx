@@ -9,6 +9,9 @@ import {
   type RefObject,
 } from "react";
 import { ChevronDown, Sparkles } from "../../ui/leanIcons";
+import { PickerLogo } from "../../ui/PickerLogo";
+import type { HarnessDiscoveryPhase } from "../../app/harnessSlice";
+import type { HarnessDefinition } from "../../domain/harness";
 import {
   type AcpConfigOption,
   type AcpConfigValue,
@@ -24,6 +27,18 @@ import type { DraftEffort } from "./DraftEffortControl";
 
 const ModelMenu = lazy(() => import("./ComposerModelMenu"));
 const DraftEffortControl = lazy(() => import("./DraftEffortControl"));
+
+export interface UnifiedHarnessPickerProps {
+  harnesses: readonly HarnessDefinition[];
+  selectedHarnessId: string | null;
+  selectedHarness: HarnessDefinition | null;
+  discoveryPhase?: HarnessDiscoveryPhase;
+  attention: boolean;
+  canContinueInNewChat?: boolean;
+  harnessSwitchDisabled: boolean;
+  modelsLoading?: boolean;
+  onSelectHarness: (harnessId: string) => void;
+}
 
 /**
  * One trigger shows the model and its thinking level. Its popover lists the
@@ -48,6 +63,7 @@ export function ComposerModelControls({
   effortDisabled = disabled,
   pending,
   readOnlyLabel,
+  unified,
   onSelectModel,
   onSetOption,
 }: {
@@ -71,6 +87,7 @@ export function ComposerModelControls({
   effortDisabled?: boolean;
   pending: boolean;
   readOnlyLabel?: boolean;
+  unified?: UnifiedHarnessPickerProps;
   onSelectModel: (modelId: string) => void;
   onSetOption: (configId: string, value: AcpConfigValue) => Promise<unknown>;
 }) {
@@ -96,7 +113,9 @@ export function ComposerModelControls({
   // A change in flight keeps the popover open; only its controls wait.
   // Models still loading leave the level reachable; only the list waits.
   const levelReachable = !!(selectEffort || draftLevels) && !effortDisabled;
-  const openable = listed || levelReachable;
+  const openable = unified
+    ? !unified.harnessSwitchDisabled || listed || levelReachable
+    : listed || levelReachable;
   // The level the chip shows, as its label reports it, so the chip's
   // description names the same level for assistive technology.
   const [shownLevel, setShownLevel] = useState<string | null>(null);
@@ -122,8 +141,28 @@ export function ComposerModelControls({
       </Suspense>
     ) : null;
   const levelText = selectEffort || draftLevels ? shownLevel : effortLabel;
-  const modelDescription =
-    modelLabel === "Model"
+  const harnessName = unified?.selectedHarness?.name;
+  const triggerLabel = unified
+    ? modelLabel === "Model"
+      ? (harnessName ?? "Select harness")
+      : modelLabel === "Default" || modelLabel === "Loading…"
+        ? harnessName
+          ? `${harnessName} · ${modelLabel}`
+          : modelLabel
+        : modelLabel
+    : modelLabel;
+  const modelDescription = unified
+    ? [
+        harnessName,
+        modelLabel !== "Model"
+          ? `${modelLabel}${levelText ? ` · ${levelText}` : ""}`
+          : levelText,
+        restored,
+        notice,
+      ]
+        .filter(Boolean)
+        .join(". ") || undefined
+    : modelLabel === "Model"
       ? undefined
       : [`${modelLabel}${levelText ? ` ${levelText}` : ""}`, restored, notice]
           .filter(Boolean)
@@ -136,11 +175,16 @@ export function ComposerModelControls({
       <div className="composer__model-group">
         <button
           ref={triggerRef}
-          className="composer__control-trigger composer__picker-trigger composer__model-trigger"
+          className={
+            unified
+              ? "composer__control-trigger composer__picker-trigger composer__model-trigger composer__unified-trigger"
+              : "composer__control-trigger composer__picker-trigger composer__model-trigger"
+          }
           type="button"
-          aria-label="Model"
+          aria-label={unified ? "Harness and model" : "Model"}
           aria-description={modelDescription}
           data-selected-id={selectedId ?? undefined}
+          data-selected-harness-id={unified?.selectedHarnessId ?? undefined}
           title={modelDescription}
           data-readonly-label={(readOnlyLabel && !pending) || undefined}
           data-restored={restored ? true : undefined}
@@ -150,20 +194,46 @@ export function ComposerModelControls({
           aria-expanded={open && openable}
           // Never disabled while open, so Escape and Tab can return focus here
           // while a change is in flight.
-          disabled={!open && (!openable || (pending && !levelReachable))}
+          disabled={
+            !open && (!openable || (pending && !levelReachable && !unified))
+          }
           onPointerDown={(event) => event.currentTarget.blur()}
           onClick={onToggle}
         >
-          <Sparkles
-            className="composer__model-icon"
-            size={16}
-            aria-hidden="true"
-          />
-          <span className="composer__model-label">{modelLabel}</span>
+          {unified ? (
+            <PickerLogo icon={unified.selectedHarness?.brand ?? "generic"} />
+          ) : (
+            <Sparkles
+              className="composer__model-icon"
+              size={16}
+              aria-hidden="true"
+            />
+          )}
+          <span className="composer__model-label">{triggerLabel}</span>
           {selectEffort || draftLevels ? (
-            effort("label")
+            <>
+              {unified && shownLevel ? (
+                <span className="composer__pill-sep" aria-hidden="true">
+                  ·
+                </span>
+              ) : null}
+              {effort("label")}
+            </>
           ) : effortLabel ? (
-            <span className="composer__model-effort">{effortLabel}</span>
+            <>
+              {unified ? (
+                <span className="composer__pill-sep" aria-hidden="true">
+                  ·
+                </span>
+              ) : null}
+              <span className="composer__model-effort">{effortLabel}</span>
+            </>
+          ) : null}
+          {unified?.attention ? (
+            <span
+              className="composer__harness-attention"
+              aria-label="Harness status available"
+            />
           ) : null}
           <ChevronDown size={12} aria-hidden="true" />
         </button>
@@ -189,10 +259,16 @@ export function ComposerModelControls({
             selectedId={selectedId}
             contextWindow={contextWindow}
             disabled={disabled || pending}
+            effortDisabled={effortDisabled}
+            pending={pending}
+            effortOption={unified ? effortOption : undefined}
+            draftEffort={unified ? draftEffort : undefined}
+            unified={unified}
             onDismiss={onDismiss}
             onSelect={selectModel}
+            onSetOption={unified ? onSetOption : undefined}
           >
-            {effort("panel")}
+            {unified ? undefined : effort("panel")}
           </ModelMenu>
         </Suspense>
       ) : null}

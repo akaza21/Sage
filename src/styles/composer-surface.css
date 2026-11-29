@@ -314,19 +314,13 @@
 }
 
 /* The composer popover's height, so the native rows fit without a scroll;
-   a longer command catalog scrolls under a bar shown only on hover. */
+   a longer command catalog scrolls under the pinned search header. */
 .composer__options {
   display: flex;
   flex-direction: column;
-  overflow: auto;
+  overflow: hidden;
   width: min(280px, calc(100vw - 16px));
   max-height: min(420px, 65vh);
-  scrollbar-color: transparent transparent;
-  scrollbar-width: thin;
-}
-
-.composer__options:hover {
-  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 .composer__disabled-reason {

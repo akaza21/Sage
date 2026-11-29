@@ -203,9 +203,9 @@
       },
       {
         "entry": "src/features/chat/ComposerModelMenu.tsx",
-        "maxGzipBytes": 980,
+        "maxGzipBytes": 3300,
         "maxCssGzipBytes": 243,
-        "reason": "Bounded human-labelled model groups with exact IDs for name collisions and wrapping identity subtitles; and the thinking-level section slot; JS and CSS load on the first Model request."
+        "reason": "Unified Harness+Model+Effort popover (harness tabs, model filter, derived model groups, inline effort pills, harness actions); loads on first picker open. Measured 3068 B, plus ~7%."
       },
       {
         "entry": "src/features/chat/ComposerEffortMenu.tsx",
@@ -330,8 +330,8 @@
       },
       {
         "entry": "src/features/chat/ComposerAttachments.tsx",
-        "maxGzipBytes": 711,
-        "reason": "Composer attachment chips (page, image, comment and element) with their remove buttons; loads with the first context attached to a draft. Measured 664 B, plus 7%."
+        "maxGzipBytes": 1350,
+        "reason": "Composer attachment chips, 56x56 image thumbnail cards and modal lightbox preview; loads with the first attached context. Measured 1247 B, plus ~8%."
       },
       {
         "entry": "src/features/chat/ChatLegacyTranscript.tsx",

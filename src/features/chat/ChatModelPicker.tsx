@@ -17,12 +17,14 @@ export function ChatModelPicker({
   selectedId,
   disabled,
   onSelect,
+  showTitle = true,
 }: {
   listboxId: string;
   models: readonly ComposerModelChoice[];
   selectedId: string | null;
   disabled: boolean;
   onSelect: (modelId: string) => void;
+  showTitle?: boolean;
 }) {
   const id = useId();
   // Build option data once per catalog: a fresh candidate object on every
@@ -69,14 +71,17 @@ export function ChatModelPicker({
     : visible[0]?.id;
   return (
     <>
-      <p id={`${id}-title`} className="composer-model-picker__title">
-        Select model
-      </p>
+      {showTitle ? (
+        <p id={`${id}-title`} className="composer-model-picker__title">
+          Select model
+        </p>
+      ) : null}
       <div
         id={listboxId}
         className="composer-model-picker__list"
         role="listbox"
-        aria-labelledby={`${id}-title`}
+        aria-labelledby={showTitle ? `${id}-title` : undefined}
+        aria-label={showTitle ? undefined : "Select model"}
       >
         {Array.from(groups, ([group, choices]) => {
           const options = choices.map((candidate) => (
