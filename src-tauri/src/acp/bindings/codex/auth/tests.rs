@@ -156,6 +156,42 @@ fn cancel_and_logout_responses_are_exact() {
     );
 }
 
+#[test]
+fn notifications_tolerate_emitted_at_ms_and_additive_fields() {
+    let protocol = protocol();
+    assert_eq!(
+        protocol.accept_notification(&frame(json!({
+            "method": "account/login/completed",
+            "emittedAtMs": 1_790_000_000_000_u64,
+            "params": {
+                "loginId": LOGIN_ID,
+                "success": true,
+                "error": null,
+                "onboardingEntrypoint": null,
+                "futureField": "ignored"
+            }
+        }))),
+        Ok(CodexAuthNotification::LoginCompleted {
+            login_id: Some(NativeLoginId::parse(LOGIN_ID).unwrap()),
+            success: true,
+        })
+    );
+    assert_eq!(
+        protocol.accept_notification(&frame(json!({
+            "method": "account/updated",
+            "emittedAtMs": 1_790_000_000_001_u64,
+            "params": {
+                "authMode": "chatgpt",
+                "planType": "pro",
+                "orgId": "org-future"
+            }
+        }))),
+        Ok(CodexAuthNotification::AccountUpdated {
+            mode: Some(CodexAuthMode::Chatgpt),
+        })
+    );
+}
+
 fn request_value(request: CodexAuthRequest) -> Value {
     request_payload(request.payload())
 }

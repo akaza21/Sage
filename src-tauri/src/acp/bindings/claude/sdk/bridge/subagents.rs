@@ -183,6 +183,8 @@ impl SdkBridge {
                     failed: !delegated,
                     text: None,
                     exit_code: None,
+                    original_file: None,
+                    images: Vec::new(),
                 })
             })
             .collect()

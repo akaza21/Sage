@@ -44,15 +44,23 @@ impl Tasks {
     /// is a task's last report, so it forgets the task; one for a task never
     /// seen (or long forgotten) is ignored.
     fn background(&mut self, id: &str, sdk: &Value) -> Option<Task> {
+        let bool_field = |key: &str| {
+            sdk.get(key)
+                .or_else(|| sdk["patch"].get(key))
+                .and_then(Value::as_bool)
+        };
+        // Claude Code marks internal housekeeping tasks with `ambient: true` or
+        // `skip_transcript: true`; never surface them in the user's Background
+        // Tasks panel.
+        if bool_field("ambient") == Some(true) || bool_field("skip_transcript") == Some(true) {
+            return None;
+        }
         let text = |key: &str| {
             sdk.get(key)
                 .or_else(|| sdk["patch"].get(key))
                 .and_then(Value::as_str)
         };
-        let flag = sdk
-            .get("is_backgrounded")
-            .or_else(|| sdk["patch"].get("is_backgrounded"))
-            .and_then(Value::as_bool);
+        let flag = bool_field("is_backgrounded");
         let id = clip(id, ID_BYTES);
         let last = sdk.get("subtype").and_then(Value::as_str) == Some("task_notification");
         let index = match self.seen.iter().position(|task| task.id == id) {

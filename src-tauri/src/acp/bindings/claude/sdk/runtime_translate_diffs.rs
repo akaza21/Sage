@@ -83,14 +83,19 @@ impl DiffStore {
             let key: ExternalId =
                 RequiredText::new("externalItemId", format!("{tool_id}:diff:{index}"))
                     .map_err(|_| AdapterRuntimeError::Frame)?;
-            let old_text = diff.old_text.as_deref().unwrap_or("");
-            let op = if diff.old_text.is_none() {
-                FileChangeOperation::Created
-            } else {
-                FileChangeOperation::Updated
-            };
-            let counts = line_change_counts(old_text, &diff.new_text);
             let mapped = resources.map_existing(&diff.path);
+            let existing_before = diff.old_text.is_none().then(|| {
+                mapped
+                    .as_ref()
+                    .ok()
+                    .and_then(|r| resources.read_diff_context(r))
+            });
+            let (old_text, op) = match (&diff.old_text, existing_before.flatten()) {
+                (Some(old), _) => (old.clone(), FileChangeOperation::Updated),
+                (None, Some(existing)) => (existing, FileChangeOperation::Updated),
+                (None, None) => (String::new(), FileChangeOperation::Created),
+            };
+            let counts = line_change_counts(&old_text, &diff.new_text);
             let resource = match &mapped {
                 Ok(r) => SafeResourceLocation::Resource {
                     resource: r.clone(),
@@ -119,7 +124,7 @@ impl DiffStore {
                 tool_id: tool_id.to_owned(),
                 external_key: key,
                 path: diff.path.clone(),
-                old_text: old_text.to_owned(),
+                old_text,
                 new_text: diff.new_text.clone(),
                 operation: op,
                 additions: counts.map(|(a, _)| a),
@@ -136,15 +141,43 @@ impl DiffStore {
         &mut self,
         tool_id: &str,
         succeeded: bool,
+        original_file: Option<&str>,
         resources: &dyn ResourceMapper,
         make_id: &impl Fn(&ExternalId) -> Result<AdapterIdentity, AdapterRuntimeError>,
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
+        let matching_count = self
+            .diffs
+            .iter()
+            .filter(|diff| diff.tool_id == tool_id && !diff.settled)
+            .count();
         for diff in &mut self.diffs {
             if diff.tool_id != tool_id || diff.settled {
                 continue;
             }
             diff.settled = true;
+            if succeeded
+                && matching_count == 1
+                && let Some(orig) = original_file
+                && orig.len() <= DIFF_SIDE_BYTES_MAX
+            {
+                if diff.operation == FileChangeOperation::Created {
+                    diff.old_text = orig.to_owned();
+                    diff.operation = FileChangeOperation::Updated;
+                } else if !diff.old_text.is_empty()
+                    && orig.len() > diff.old_text.len()
+                    && orig.matches(&diff.old_text).count() == 1
+                {
+                    let updated = orig.replacen(&diff.old_text, &diff.new_text, 1);
+                    if updated.len() <= DIFF_SIDE_BYTES_MAX {
+                        diff.old_text = orig.to_owned();
+                        diff.new_text = updated;
+                    }
+                }
+                let counts = line_change_counts(&diff.old_text, &diff.new_text);
+                diff.additions = counts.map(|(a, _)| a);
+                diff.deletions = counts.map(|(_, d)| d);
+            }
             if succeeded
                 && diff.mapped.is_none()
                 && let Ok(fresh) = resources.map_existing(&diff.path)
@@ -225,7 +258,7 @@ impl DiffStore {
         let mut seen = BTreeMap::new();
         for tool_id in tool_ids {
             if seen.insert(tool_id.clone(), ()).is_none() {
-                self.settle_tool_diffs(&tool_id, succeeded, resources, make_id, out)?;
+                self.settle_tool_diffs(&tool_id, succeeded, None, resources, make_id, out)?;
             }
         }
         self.clear();

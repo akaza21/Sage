@@ -65,6 +65,7 @@ pub(super) fn request(
             bytes,
             payload,
             form: None,
+            requested_permissions: None,
         },
     )
 }

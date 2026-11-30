@@ -93,15 +93,36 @@ impl ToolSpec {
                 ToolCategory::Execute,
                 titled("Stop task", text("task_id").or_else(|| text("shell_id"))),
             ),
-            "Grep" => (ToolCategory::Search, titled("Search", text("pattern"))),
-            "Glob" => (ToolCategory::Search, titled("Find", text("pattern"))),
+            "Grep" => {
+                if let Some(path) = text("path")
+                    && paths.is_empty()
+                {
+                    paths.push(path.to_owned());
+                }
+                (ToolCategory::Search, titled("Search", text("pattern")))
+            }
+            "Glob" => {
+                if let Some(path) = text("path")
+                    && paths.is_empty()
+                {
+                    paths.push(path.to_owned());
+                }
+                (ToolCategory::Search, titled("Find", text("pattern")))
+            }
             "ToolSearch" => (ToolCategory::Search, titled("Tool search", text("query"))),
             "WebFetch" => (ToolCategory::Fetch, titled("Fetch", text("url"))),
-            "WebSearch" => {
+            "WebSearch" | "web_search" => {
                 let query = text("query");
                 web_search_query = query.filter(|q| !q.trim().is_empty()).map(str::to_owned);
                 (ToolCategory::WebSearch, titled("Search the web for", query))
             }
+            "web_fetch" => (ToolCategory::Fetch, titled("Fetch", text("url"))),
+            "code_execution" | "bash_code_execution" => {
+                let raw_cmd = text("command").or_else(|| text("code"));
+                command = raw_cmd.map(str::to_owned);
+                (ToolCategory::Execute, titled("Run code", raw_cmd))
+            }
+            "text_editor_code_execution" => (ToolCategory::Edit, titled("Edit", text("path"))),
             "Task" | "Agent" => (
                 ToolCategory::Subagent,
                 text("description").unwrap_or("Subagent").to_owned(),
@@ -158,6 +179,33 @@ impl ToolSpec {
             ),
             "ScheduleWakeup" => (ToolCategory::Think, "Schedule wakeup".to_owned()),
             "AskUserQuestion" => (ToolCategory::Think, "Ask user".to_owned()),
+            "ListMcpResources" => (
+                ToolCategory::Mcp,
+                titled("List MCP resources", text("server")),
+            ),
+            "ReadMcpResource" | "ReadMcpResourceDir" => (
+                ToolCategory::Mcp,
+                titled("Read MCP resource", text("uri").or_else(|| text("server"))),
+            ),
+            "RefreshMcpTools" => (ToolCategory::Mcp, "Refresh MCP tools".to_owned()),
+            "Artifact" => (
+                ToolCategory::Edit,
+                titled("Artifact", text("title").or_else(|| text("id"))),
+            ),
+            "ReportFindings" => (
+                ToolCategory::Think,
+                titled("Report findings", text("title")),
+            ),
+            "ProposeSkills" => (ToolCategory::Extension, "Propose skills".to_owned()),
+            "RemoteTrigger" => (
+                ToolCategory::Execute,
+                titled("Remote trigger", text("name").or_else(|| text("id"))),
+            ),
+            "ReadNotifications" => (ToolCategory::Read, "Read notifications".to_owned()),
+            "PushNotification" => (
+                ToolCategory::Extension,
+                titled("Push notification", text("title")),
+            ),
             _ if name.starts_with("mcp__") => {
                 let label = mcp_title(name);
                 generic_label = label == name;
@@ -226,6 +274,46 @@ pub(super) fn result_text(content: Option<&Value>) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// Extracts admitted base64 image blocks returned inside a Claude `tool_result`
+/// (for example `Read` on a PNG or browser/MCP screenshot results), capped to
+/// 4 images per tool call.
+pub(super) fn result_images(
+    content: Option<&Value>,
+) -> Vec<sage_acp_protocol::intent::NormalizedPayload> {
+    use sage_acp_protocol::intent::ImageMediaType;
+    let Some(Value::Array(blocks)) = content else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for block in blocks {
+        if out.len() >= 4 {
+            break;
+        }
+        if block.get("type").and_then(Value::as_str) != Some("image") {
+            continue;
+        }
+        let Some(source) = block.get("source").and_then(Value::as_object) else {
+            continue;
+        };
+        if source.get("type").and_then(Value::as_str) != Some("base64") {
+            continue;
+        }
+        let media_type = match source.get("media_type").and_then(Value::as_str) {
+            Some("image/png") => ImageMediaType::Png,
+            Some("image/jpeg") => ImageMediaType::Jpeg,
+            Some("image/webp") => ImageMediaType::Webp,
+            _ => continue,
+        };
+        let Some(data) = source.get("data").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Ok(payload) = sage_images::admit::admit_image_parts(media_type, data) {
+            out.push(payload);
+        }
+    }
+    out
 }
 
 /// A failed command's exit status. Claude Code's Bash output carries no exit

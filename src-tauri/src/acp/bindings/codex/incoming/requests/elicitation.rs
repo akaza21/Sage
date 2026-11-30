@@ -88,6 +88,7 @@ pub(super) fn request(
             bytes: reply(id, "result", refused(true))?,
             payload,
             form: Some(Box::new(request)),
+            requested_permissions: None,
         },
     )
 }

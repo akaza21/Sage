@@ -49,16 +49,10 @@ pub(super) fn server_request(
     };
     let bytes = reply(id, "result", result)?;
     let offered = offered_approval_kinds(method, params);
-    let operation = match method {
-        "item/commandExecution/requestApproval" => {
-            SafeText::new("permissionSummary", "Run a command").expect("fixed summary")
-        }
-        "item/fileChange/requestApproval" => {
-            SafeText::new("permissionSummary", "Change files").expect("fixed summary")
-        }
-        _ => SafeText::new("permissionSummary", "Request additional permissions")
-            .expect("fixed summary"),
-    };
+    let requested_permissions = (method == "item/permissions/requestApproval")
+        .then(|| params.get("permissions").cloned())
+        .flatten();
+    let operation = approval_summary(method, params);
     let always = super::super::state::always::choices(method, params);
     let offered = with_always(offered, !always.is_empty());
     let payload = NormalizedPayload::PermissionRequest {
@@ -85,6 +79,7 @@ pub(super) fn server_request(
             bytes,
             payload,
             form: None,
+            requested_permissions,
         },
     )
 }
@@ -101,6 +96,9 @@ struct PendingServerRequest<'a> {
     payload: NormalizedPayload,
     /// The form an elicitation asked, kept to type the accepted content.
     form: Option<Box<UserInputRequest>>,
+    /// Requested permissions profile from `item/permissions/requestApproval`,
+    /// granted back to Codex when the user approves.
+    requested_permissions: Option<Value>,
 }
 
 fn project_server_request(
@@ -116,6 +114,7 @@ fn project_server_request(
         bytes,
         payload,
         form,
+        requested_permissions,
     } = request;
     let request_id = request_id_text(object.get("id").ok_or(IngressError::Malformed)?)?;
     let external_request = match adapter
@@ -128,6 +127,7 @@ fn project_server_request(
             item_id: item,
             response: &bytes,
             form,
+            requested_permissions,
         })
         .map_err(permission)?
     {
@@ -222,6 +222,52 @@ fn with_always(
         offered.insert(at, AllowAlways);
     }
     offered
+}
+
+fn approval_summary(method: &str, params: &Map<String, Value>) -> SafeText<65536> {
+    let fallback = match method {
+        "item/commandExecution/requestApproval" => "Run a command",
+        "item/fileChange/requestApproval" => "Change files",
+        _ => "Request additional permissions",
+    };
+    // Command and file approval receipts intentionally never copy untrusted
+    // command/path text into the summary (the tool row owns that). For
+    // granular permission profiles, only static capability category labels
+    // are summarized.
+    let enriched: Option<String> = if method == "item/permissions/requestApproval" {
+        let mut parts = Vec::new();
+        let perms = params.get("permissions");
+        if perms
+            .and_then(|p| p.pointer("/network/enabled"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            parts.push("network access");
+        }
+        if perms
+            .and_then(|p| p.pointer("/fileSystem/write"))
+            .and_then(Value::as_array)
+            .is_some_and(|w| !w.is_empty())
+        {
+            parts.push("filesystem write");
+        }
+        if perms
+            .and_then(|p| p.pointer("/fileSystem/read"))
+            .and_then(Value::as_array)
+            .is_some_and(|r| !r.is_empty())
+        {
+            parts.push("filesystem read");
+        }
+        (!parts.is_empty()).then(|| format!("Grant {}", parts.join(" & ")))
+    } else {
+        None
+    };
+    if let Some(raw) = enriched
+        && let Ok(safe) = SafeText::new("permissionSummary", raw)
+    {
+        return safe;
+    }
+    SafeText::new("permissionSummary", fallback).expect("fixed summary")
 }
 
 fn approval_reason(params: &Map<String, Value>) -> Option<SafeText<2048>> {

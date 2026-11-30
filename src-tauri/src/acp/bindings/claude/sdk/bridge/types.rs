@@ -177,6 +177,8 @@ pub(in crate::acp::bindings::claude::sdk) enum BridgeEvent {
         failed: bool,
         text: Option<String>,
         exit_code: Option<i32>,
+        original_file: Option<String>,
+        images: Vec<sage_acp_protocol::intent::NormalizedPayload>,
     },
     PermissionAsk(Box<PermissionAsk>),
     PermissionWithdrawn(String),

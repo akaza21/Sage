@@ -150,21 +150,21 @@ impl UsageCell {
             let mut guard = self.lock();
             match &mut *guard {
                 UsageState::Usage { snapshot } => {
-                    snapshot.limit_reached = limit_reached;
+                    if window.label.is_none() {
+                        snapshot.limit_reached = limit_reached;
+                    } else {
+                        snapshot.limit_reached |= limit_reached;
+                    }
                     let existing = snapshot.windows.iter_mut().find(|item| {
-                        (window.window_minutes.is_some()
-                            && item.window_minutes == window.window_minutes)
-                            || (window.window_minutes.is_none()
-                                && item.window_minutes.is_none()
-                                && item.label == window.label)
+                        item.window_minutes == window.window_minutes
+                            && (item.label == window.label
+                                || (window.label.is_none()
+                                    && matches!(item.label.as_deref(), Some("5h" | "7d"))))
                     });
                     if let Some(target) = existing {
                         target.used_percent = window.used_percent;
                         if window.resets_at.is_some() {
                             target.resets_at = window.resets_at;
-                        }
-                        if target.label.is_none() {
-                            target.label = window.label;
                         }
                     } else if snapshot.windows.len() < MAX_USAGE_WINDOWS {
                         snapshot.windows.push(window);
@@ -366,5 +366,44 @@ mod tests {
         assert_eq!(last.windows[1].label.as_deref(), Some("5h"));
         assert_eq!(last.windows[1].used_percent, 25);
         assert_eq!(last.windows[1].resets_at, Some(1_799_000_000));
+    }
+
+    #[test]
+    fn model_scoped_weekly_window_does_not_overwrite_plan_wide_weekly_window() {
+        let cell = UsageCell::default();
+        let mut initial = UsageSnapshot::default();
+        initial.set_plan("max");
+        initial.push(None, 51, Some(10_080), Some(1_800_000_000));
+        cell.replace(initial);
+
+        cell.upsert_window(
+            false,
+            UsageWindow {
+                label: Some("Opus".into()),
+                used_percent: 12,
+                window_minutes: Some(10_080),
+                resets_at: Some(1_800_000_000),
+            },
+        );
+        cell.upsert_window(
+            false,
+            UsageWindow {
+                label: Some("Sonnet".into()),
+                used_percent: 34,
+                window_minutes: Some(10_080),
+                resets_at: Some(1_800_000_000),
+            },
+        );
+
+        let UsageState::Usage { snapshot } = cell.state() else {
+            panic!("usage snapshot");
+        };
+        assert_eq!(snapshot.windows.len(), 3);
+        assert_eq!(snapshot.windows[0].label, None);
+        assert_eq!(snapshot.windows[0].used_percent, 51);
+        assert_eq!(snapshot.windows[1].label.as_deref(), Some("Opus"));
+        assert_eq!(snapshot.windows[1].used_percent, 12);
+        assert_eq!(snapshot.windows[2].label.as_deref(), Some("Sonnet"));
+        assert_eq!(snapshot.windows[2].used_percent, 34);
     }
 }

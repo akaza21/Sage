@@ -7,8 +7,8 @@ use super::{
     CodexAdapter, IncomingEvent, IngressDisposition, IngressError, ResourceMapper, normalize_item,
     record_unprojected,
     support::{
-        error_payload, expect_thread_and_turn, identity, parse_usage, request_id_text,
-        started_turn_id, text,
+        error_payload, expect_thread_and_turn, identity, parse_turn_spend, parse_usage,
+        request_id_text, started_turn_id, text,
     },
 };
 
@@ -135,13 +135,10 @@ pub(super) fn notification<M: ResourceMapper>(
             }
         }
         "thread/goal/cleared" => {
-            // Codex emits this one-field informational notification while a
-            // resumed thread is rehydrated. It changes Codex-local goal state,
-            // which Sage neither owns nor projects, but must not abort the
+            // Codex emits this informational notification while a resumed
+            // thread is rehydrated. It changes Codex-local goal state, which
+            // Sage neither owns nor projects, but must not abort the
             // ReadyHandoff before the next turn can start.
-            if params.len() != 1 {
-                return Err(IngressError::Malformed);
-            }
             adapter
                 .expect_thread(text(params, "threadId", 512)?)
                 .map_err(identity)?;
@@ -281,11 +278,15 @@ pub(super) fn notification<M: ResourceMapper>(
                 }
                 return Err(IngressError::Identity);
             }
-            Ok(IncomingEvent::Usage {
-                turn_id: adapter.scoped_turn(turn).map_err(identity)?,
+            let turn_id = adapter.scoped_turn(turn).map_err(identity)?;
+            let mut events = vec![IncomingEvent::Usage {
+                turn_id: turn_id.clone(),
                 payload: parse_usage(params)?,
+            }];
+            if let Some(spend) = parse_turn_spend(adapter, turn, params) {
+                events.push(IncomingEvent::TurnSpend { turn_id, spend });
             }
-            .into())
+            Ok(IngressDisposition::Events(events))
         }
         "error" => {
             let turn = expect_thread_and_turn(adapter, params)?;

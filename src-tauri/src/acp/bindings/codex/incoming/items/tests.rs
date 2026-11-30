@@ -448,5 +448,106 @@ fn user_message_echo_is_ignored_after_sage_persists_the_prompt() {
     );
 }
 
+#[test]
+fn multi_file_change_normalizes_every_file_and_supports_move_path_renames() {
+    struct PathMapper;
+    impl ResourceMapper for PathMapper {
+        fn map_existing(
+            &self,
+            path: &str,
+        ) -> Result<
+            sage_acp_protocol::intent::SafeResourceRef,
+            sage_acp_protocol::intent::UnavailableResourceReason,
+        > {
+            let name = path.rsplit('\\').next().unwrap_or(path);
+            Ok(sage_acp_protocol::intent::SafeResourceRef::new(
+                sage_acp_protocol::contract::SageRootId::parse("root-1").unwrap(),
+                name,
+            )
+            .unwrap())
+        }
+    }
+
+    let multi = item(json!({
+        "type": "fileChange",
+        "id": "fc-multi",
+        "status": "completed",
+        "changes": [
+            {
+                "path": "C:\\fixture\\a.rs",
+                "kind": { "type": "add" },
+                "diff": "pub fn a() {}\n"
+            },
+            {
+                "path": "C:\\fixture\\old.rs",
+                "kind": { "type": "update", "move_path": "C:\\fixture\\renamed.rs" },
+                "diff": "@@ -1 +1 @@\n-old\n+new\n"
+            }
+        ]
+    }));
+    let entries = normalize_file_changes(&multi, &PathMapper, false).expect("multi file");
+    assert_eq!(entries.len(), 2);
+    assert!(entries[0].edit_tool.is_some());
+    assert!(entries[1].edit_tool.is_some());
+    assert!(matches!(
+        &entries[0].diff.0,
+        NormalizedPayload::FileChangeDiff { operation, summary, .. }
+            if *operation == sage_acp_protocol::intent::FileChangeOperation::Created
+                && summary.as_str() == "Created a.rs"
+    ));
+    assert!(matches!(
+        &entries[1].diff.0,
+        NormalizedPayload::FileChangeDiff { operation, summary, .. }
+            if *operation == sage_acp_protocol::intent::FileChangeOperation::Updated
+                && summary.as_str() == "Edited renamed.rs"
+    ));
+}
+
+#[test]
+fn image_generation_v2_saved_path_and_failure_render_without_legacy_result_field() {
+    let generated = item(json!({
+        "type": "imageGeneration",
+        "id": "img-v2",
+        "status": "completed",
+        "revisedPrompt": "A sunset over mountains",
+        "savedPath": "C:\\fixture\\sunset.png"
+    }));
+    let (payload, state, _) = normalize_item(&generated, ItemLifecycle::Completed, &MappedResource)
+        .expect("v2 image")
+        .expect("item");
+    assert_eq!(state, Some(ToolState::Completed));
+    assert!(matches!(
+        payload,
+        NormalizedPayload::ToolCall {
+            category: ToolCategory::ImageView,
+            ref label,
+            ref input_summary,
+            ref locations,
+            ..
+        } if label.as_str() == "Generated an image"
+            && input_summary.as_ref().map(|s| s.as_str()) == Some("A sunset over mountains")
+            && locations.as_slice().len() == 1
+    ));
+
+    let failed = item(json!({
+        "type": "imageGeneration",
+        "id": "img-v2-fail",
+        "status": "failed",
+        "failure": { "message": "Content policy blocked" }
+    }));
+    let (payload, state, _) = normalize_item(&failed, ItemLifecycle::Completed, &UnusedMapper)
+        .expect("failed v2 image")
+        .expect("item");
+    assert_eq!(state, Some(ToolState::Failed));
+    assert!(matches!(
+        payload,
+        NormalizedPayload::ToolCall {
+            category: ToolCategory::ImageView,
+            ref output_summary,
+            ..
+        } if output_summary.as_ref().map(|s| s.as_str()) == Some("Content policy blocked")
+    ));
+}
+
 mod integration_tests;
 mod tool_tests;

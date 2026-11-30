@@ -54,11 +54,17 @@ export function liveAgent(status: AgentStatus | undefined) {
 
 const AGENT_STATUS: Record<string, AgentStatus> = {
   pendingInit: "starting",
+  pending: "working",
+  inProgress: "working",
+  waitingForApproval: "working",
   running: "working",
   completed: "done",
   shutdown: "stopped",
   interrupted: "stopped",
+  cancelled: "stopped",
+  declined: "stopped",
   errored: "failed",
+  failed: "failed",
   notFound: "failed",
   unknown: "unknown",
 };
@@ -101,8 +107,7 @@ export function projectRecentAgents(
   const agents = new Map<string, RecentAgent>();
   const latestInvocation = new Map<string, string>();
   const current = new Set<string>();
-  const activeSessionId =
-    page.currentSessionId ?? page.turns.at(-1)?.sessionId;
+  const activeSessionId = page.currentSessionId ?? page.turns.at(-1)?.sessionId;
   for (const turn of recentResourceTurns(page)) {
     if (activeSessionId && turn.sessionId !== activeSessionId) continue;
     for (const item of turn.items) {
@@ -197,13 +202,7 @@ export function projectRecentAgents(
         item.kind === "toolCall" &&
         item.payload.presentation.kind === "subagent"
       ) {
-        const status = ["pending", "inProgress", "waitingForApproval"].includes(
-          item.toolState,
-        )
-          ? "working"
-          : item.toolState === "completed"
-            ? "done"
-            : null;
+        const status = agentStatus(item.toolState);
         if (status)
           agents.set(item.id, {
             id: item.id,

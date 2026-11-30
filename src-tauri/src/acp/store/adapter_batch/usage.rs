@@ -154,11 +154,17 @@ pub(crate) fn collect_provider_turn_spends(
         .ok()
         .flatten();
     let runtime_epoch = i64::try_from(owner.runtime_epoch.get()).unwrap_or(0);
+    let has_authoritative_spend = command
+        .events()
+        .iter()
+        .any(|event| matches!(event, AdapterInboundEvent::TurnSpend(_)));
     let mut out = Vec::new();
     for event in command.events() {
         match event {
             AdapterInboundEvent::UsageSnapshot(snapshot) => {
-                if snapshot.input_tokens == 0 && snapshot.output_tokens == 0 {
+                if has_authoritative_spend
+                    || (snapshot.input_tokens == 0 && snapshot.output_tokens == 0)
+                {
                     continue;
                 }
                 let Some((harness_id, model_id)) = session_meta.clone() else {

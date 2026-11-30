@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { report } from "./upgrade.mjs";
+import { classifyChanges, report } from "./upgrade.mjs";
 
 const contract = (version, init) => ({
   harness: "codex",
@@ -71,4 +71,35 @@ test("a field that turns open is a protocol change", () => {
       ],
     },
   );
+});
+
+test("classifyChanges separates breaking, guided inbound additions, and safe additive changes", () => {
+  const before = {
+    harness: "codex",
+    version: "0.167.1",
+    in: {
+      "notify:turn/started": ["Started"],
+      "notify:legacy/removed": ["Empty"],
+    },
+    out: {},
+    types: { Started: { turn: [], dropped: [] }, Empty: {} },
+  };
+  const after = {
+    harness: "codex",
+    version: "0.172.0",
+    in: {
+      "notify:turn/started": ["Started"],
+      "notify:item/newThing": ["Empty"],
+    },
+    out: {},
+    types: { Started: { turn: [], extra: [] }, Empty: {} },
+  };
+  assert.deepEqual(classifyChanges(before, after), {
+    breaking: [
+      "in removed notify:legacy/removed",
+      "in notify:turn/started: - dropped",
+    ],
+    guided: ["in added notify:item/newThing"],
+    additive: ["in notify:turn/started: + extra"],
+  });
 });

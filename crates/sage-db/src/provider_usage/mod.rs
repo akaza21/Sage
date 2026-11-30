@@ -229,8 +229,32 @@ impl ProviderUsageStore {
                  ELSE provider_turn_spend.provider_id
                END,
                model_id = COALESCE(excluded.model_id, provider_turn_spend.model_id),
-               input_tokens = MAX(provider_turn_spend.input_tokens, excluded.input_tokens),
-               output_tokens = MAX(provider_turn_spend.output_tokens, excluded.output_tokens),
+               input_tokens = CASE
+                 WHEN (excluded.cache_read_tokens > 0 OR excluded.cache_write_tokens > 0 OR excluded.cost_usd > 0.0)
+                      AND provider_turn_spend.cache_read_tokens = 0
+                      AND provider_turn_spend.cache_write_tokens = 0
+                      AND provider_turn_spend.cost_usd <= 0.0
+                   THEN excluded.input_tokens
+                 WHEN (provider_turn_spend.cache_read_tokens > 0 OR provider_turn_spend.cache_write_tokens > 0 OR provider_turn_spend.cost_usd > 0.0)
+                      AND excluded.cache_read_tokens = 0
+                      AND excluded.cache_write_tokens = 0
+                      AND excluded.cost_usd <= 0.0
+                   THEN provider_turn_spend.input_tokens
+                 ELSE MAX(provider_turn_spend.input_tokens, excluded.input_tokens)
+               END,
+               output_tokens = CASE
+                 WHEN (excluded.cache_read_tokens > 0 OR excluded.cache_write_tokens > 0 OR excluded.cost_usd > 0.0)
+                      AND provider_turn_spend.cache_read_tokens = 0
+                      AND provider_turn_spend.cache_write_tokens = 0
+                      AND provider_turn_spend.cost_usd <= 0.0
+                   THEN excluded.output_tokens
+                 WHEN (provider_turn_spend.cache_read_tokens > 0 OR provider_turn_spend.cache_write_tokens > 0 OR provider_turn_spend.cost_usd > 0.0)
+                      AND excluded.cache_read_tokens = 0
+                      AND excluded.cache_write_tokens = 0
+                      AND excluded.cost_usd <= 0.0
+                   THEN provider_turn_spend.output_tokens
+                 ELSE MAX(provider_turn_spend.output_tokens, excluded.output_tokens)
+               END,
                cache_read_tokens = MAX(provider_turn_spend.cache_read_tokens, excluded.cache_read_tokens),
                cache_write_tokens = MAX(provider_turn_spend.cache_write_tokens, excluded.cache_write_tokens),
                cost_usd = CASE

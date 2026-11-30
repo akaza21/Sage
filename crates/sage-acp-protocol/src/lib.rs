@@ -28,3 +28,4 @@ pub mod scheduler;
 pub mod session_config;
 pub mod session_control;
 pub mod usage;
+pub mod wire;

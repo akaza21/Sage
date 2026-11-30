@@ -90,7 +90,6 @@ pub(super) struct SdkTranslator {
     text_bytes: usize,
     open_items: BTreeMap<String, (ExternalId, NormalizedPayload)>,
     thought_block: usize,
-    next_plan: u64,
     pub(super) context_window: Option<u64>,
     diffs: diffs::DiffStore,
     children: subagents::ChildTranslator,
@@ -115,7 +114,6 @@ impl SdkTranslator {
         self.text_bytes = 0;
         self.open_items.clear();
         self.thought_block = 0;
-        self.next_plan = 0;
         self.diffs.clear();
     }
 
@@ -262,7 +260,7 @@ impl SdkTranslator {
         Ok(())
     }
 
-    fn close_thought(
+    pub(super) fn close_thought(
         &mut self,
         identity: &TurnIds<'_>,
         out: &mut Vec<AdapterEvent>,
@@ -287,9 +285,11 @@ impl SdkTranslator {
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
         self.ensure_running(identity, out)?;
-        self.next_plan += 1;
-        let raw = format!("plan:{}", self.next_plan);
-        let key = turn_scoped_key(&raw, self.turn_scope.as_deref())?;
+        self.close_thought(identity, out)?;
+        // One stable plan item id per turn (per docs/harness-render-contract.md)
+        // so repeated `TodoWrite` updates replace the checklist in place instead
+        // of stacking duplicate cards or leaving >4 plans cancelled.
+        let key = turn_scoped_key("plan", self.turn_scope.as_deref())?;
         if !self.open_items.contains_key(key.as_str())
             && self.tracked_item_count() >= LIMITS.wire.items_per_turn as usize
         {
@@ -390,3 +390,7 @@ impl SdkTranslator {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "runtime_translate_tests.rs"]
+mod parity_tests;

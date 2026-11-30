@@ -96,26 +96,22 @@ export function ToolItemDetails({
   switch (presentation.kind) {
     case "execute":
     case "read":
-    case "imageView":
     case "edit":
     case "delete":
     case "move":
-      return (
-        <ResourceLocations
-          locations={presentation.resources}
-          target="file"
-          onOpenResource={onOpenResource}
-        />
-      );
+    case "imageView":
     case "search":
       return (
         <>
-          <p>{presentation.querySummary}</p>
+          {presentation.kind === "search" && <p>{presentation.querySummary}</p>}
           <ResourceLocations
             locations={presentation.resources}
             target="file"
             onOpenResource={onOpenResource}
           />
+          {item.toolState === "failed" &&
+            (presentation.kind === "search" ||
+              presentation.kind === "imageView") && <ToolResult item={item} />}
         </>
       );
     case "webSearch":

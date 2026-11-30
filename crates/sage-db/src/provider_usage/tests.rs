@@ -230,3 +230,76 @@ fn backfills_recent_turns_from_sage_db_connection() {
     assert_eq!(summary.providers[0].provider_id, "openrouter");
     assert_eq!(summary.providers[0].day.total_tokens, 3_500);
 }
+
+#[test]
+fn authoritative_turn_spend_replaces_context_snapshot_without_double_counting_cache() {
+    let store = ProviderUsageStore::open_in_memory().expect("open memory");
+    let now_ms = 10 * DAY_MS;
+
+    // Earlier context-window UsageSnapshot includes cached tokens inside `input_tokens`.
+    store
+        .record_turn_spend(&TurnSpendInput {
+            session_id: "sess-cache".into(),
+            runtime_epoch: 1,
+            turn_id: "turn-cache".into(),
+            harness_id: "claude-code-sdk".into(),
+            provider_hint: Some("anthropic".into()),
+            model_id: Some("claude-sonnet-4-5".into()),
+            input_tokens: 100_000, // 10k uncached + 80k cache_read + 10k cache_write
+            output_tokens: 500,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            cost_usd: 0.0,
+            recorded_at_ms: now_ms - 2_000,
+        })
+        .expect("context snapshot");
+
+    // Authoritative TurnSpend separates uncached input from cache_read/cache_write.
+    store
+        .record_turn_spend(&TurnSpendInput {
+            session_id: "sess-cache".into(),
+            runtime_epoch: 1,
+            turn_id: "turn-cache".into(),
+            harness_id: "claude-code-sdk".into(),
+            provider_hint: Some("anthropic".into()),
+            model_id: Some("claude-sonnet-4-5".into()),
+            input_tokens: 10_000,
+            output_tokens: 500,
+            cache_read_tokens: 80_000,
+            cache_write_tokens: 10_000,
+            cost_usd: 0.12,
+            recorded_at_ms: now_ms - 1_000,
+        })
+        .expect("authoritative spend");
+
+    // A late context-window UsageSnapshot must not clobber the authoritative breakdown.
+    store
+        .record_turn_spend(&TurnSpendInput {
+            session_id: "sess-cache".into(),
+            runtime_epoch: 1,
+            turn_id: "turn-cache".into(),
+            harness_id: "claude-code-sdk".into(),
+            provider_hint: None,
+            model_id: Some("claude-sonnet-4-5".into()),
+            input_tokens: 100_000,
+            output_tokens: 500,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            cost_usd: 0.0,
+            recorded_at_ms: now_ms,
+        })
+        .expect("late snapshot");
+
+    let summary = store.query_summary(now_ms).expect("summary");
+    let anthropic = summary
+        .providers
+        .iter()
+        .find(|p| p.provider_id == "anthropic")
+        .expect("anthropic");
+    assert_eq!(anthropic.day.input_tokens, 10_000);
+    assert_eq!(anthropic.day.output_tokens, 500);
+    assert_eq!(anthropic.day.cache_read_tokens, 80_000);
+    assert_eq!(anthropic.day.cache_write_tokens, 10_000);
+    assert_eq!(anthropic.day.total_tokens, 100_500);
+    assert!((anthropic.day.cost_usd - 0.12).abs() < 1e-6);
+}

@@ -66,7 +66,8 @@ pub(super) fn presentation(
         ToolCategory::Search => ToolPresentation::Search {
             query_summary: SafeText::new("query", label.as_str()).map_err(contract)?,
             label,
-            resources: BoundedVec::new("resources", vec![]).map_err(contract)?,
+            resources: BoundedVec::new("resources", locations.as_slice().to_vec())
+                .map_err(contract)?,
             match_count: None,
             truncated: false,
         },
@@ -109,7 +110,12 @@ pub(super) fn presentation(
             activity_id: None,
             task_lifecycle: execution.task_lifecycle,
         },
-        ToolCategory::Extension | ToolCategory::Other => ToolPresentation::Other {
+        ToolCategory::Extension => ToolPresentation::Other {
+            label,
+            raw_kind: Some(SafeText::new("rawKind", "extension").map_err(contract)?),
+            summary: None,
+        },
+        ToolCategory::Other => ToolPresentation::Other {
             label,
             raw_kind: None,
             summary: None,

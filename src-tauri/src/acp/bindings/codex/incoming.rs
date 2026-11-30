@@ -184,6 +184,10 @@ pub(crate) enum IncomingEvent {
         turn_id: ScopedExternalId,
         payload: NormalizedPayload,
     },
+    TurnSpend {
+        turn_id: ScopedExternalId,
+        spend: sage_acp_protocol::usage::TurnSpendReport,
+    },
     Session {
         id: ScopedExternalId,
         event: sage_acp_protocol::intent::session_event::SessionScopedEvent,

@@ -27,9 +27,7 @@ impl PiTranslator {
     ) -> Result<Vec<AdapterOutput>, AdapterError> {
         match kind {
             "thinking_level_changed" => return Ok(vec![AdapterOutput::ConfigurationChanged]),
-            "queue_update" | "entry_appended" => {
-                return Ok(vec![AdapterOutput::LateIgnored]);
-            }
+            "queue_update" | "entry_appended" => return Ok(vec![AdapterOutput::LateIgnored]),
             "session_info_changed" => {
                 return Ok(vec![
                     display_text(value.get("name"), SESSION_TITLE_BYTES)
@@ -68,7 +66,9 @@ impl PiTranslator {
         {
             return Ok(vec![AdapterOutput::LateIgnored]);
         }
-        if matches!(kind, "turn_start" | "turn_end") || kind.starts_with("summarization_retry_") {
+        if matches!(kind, "turn_start" | "turn_end" | "bash_execution_update")
+            || kind.starts_with("summarization_retry_")
+        {
             return Ok(vec![AdapterOutput::Absorbed]);
         }
         match kind {

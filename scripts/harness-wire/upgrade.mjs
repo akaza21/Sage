@@ -19,6 +19,23 @@ import { CONTRACTS, contracts, diffContracts, generate } from "./contract.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
+export function classifyChanges(before, after) {
+  const [, ...changes] = diffContracts(before, after);
+  const breaking = [];
+  const guided = [];
+  const additive = [];
+  for (const line of changes) {
+    if (/^(?:in|out) removed /.test(line) || /: - /.test(line)) {
+      breaking.push(line);
+    } else if (/^in added /.test(line)) {
+      guided.push(line);
+    } else {
+      additive.push(line);
+    }
+  }
+  return { breaking, guided, additive };
+}
+
 // What a regenerated contract means against the checked one: its report
 // lines, and whether the protocol changed. A newer release that changed
 // nothing is not a change; the same release regenerating differently (a
@@ -46,7 +63,7 @@ export function report(before, after) {
   };
 }
 
-async function upgrade(target) {
+async function upgrade(target, classify = false) {
   const [harness, asked] = target.split("@");
   const provider = await import(
     pathToFileURL(path.join(HERE, `${harness}.contract.mjs`)).href
@@ -58,14 +75,29 @@ async function upgrade(target) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "sage-upgrade-"));
   try {
     const { contract } = await generate(harness, version, root);
-    return report(before, contract);
+    const result = report(before, contract);
+    if (!classify || !result.changed) return result;
+    const { breaking, guided, additive } = classifyChanges(before, contract);
+    const lines = [result.lines[0]];
+    if (breaking.length)
+      lines.push("  [BREAKING]", ...breaking.map((l) => `    ${l}`));
+    if (guided.length)
+      lines.push(
+        "  [NEW INBOUND - run `npm run harness:codegen` and classify]",
+        ...guided.map((l) => `    ${l}`),
+      );
+    if (additive.length)
+      lines.push("  [ADDITIVE]", ...additive.map((l) => `    ${l}`));
+    return { changed: true, lines };
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
 
 async function main() {
-  const named = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const classify = args.includes("--classify");
+  const named = args.filter((arg) => arg !== "--classify");
   const targets = named.length
     ? named
     : fs
@@ -77,7 +109,7 @@ async function main() {
   // One harness failing still reports the others, and fails the run.
   for (const target of targets) {
     try {
-      const result = await upgrade(target);
+      const result = await upgrade(target, classify);
       for (const line of result.lines) console.log(line);
       changed ||= result.changed;
     } catch (error) {

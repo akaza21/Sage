@@ -155,7 +155,8 @@ impl PiTranslator {
             .and_then(Value::as_str)
         {
             Some(
-                "text_start" | "text_end" | "toolcall_start" | "toolcall_delta" | "toolcall_end",
+                "start" | "done" | "error" | "text_start" | "text_end" | "toolcall_start"
+                | "toolcall_delta" | "toolcall_end",
             ) => {
                 return Ok(vec![AdapterOutput::Absorbed]);
             }

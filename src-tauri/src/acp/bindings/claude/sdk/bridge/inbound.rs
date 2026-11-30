@@ -9,9 +9,10 @@ use super::{
 };
 use crate::acp::bindings::claude::sdk::{
     config::{self, SessionSettings},
-    tools::{ToolSpec, command_exit_code, plan_entries, result_text},
+    tools::{ToolSpec, command_exit_code, plan_entries, result_images, result_text},
 };
 use sage_acp_protocol::intent::ToolCategory;
+use sage_core::limits::DIFF_SIDE_BYTES_MAX;
 
 const UNKNOWN_MODE: &str = "Claude Code started in a permission mode Sage does not offer.";
 
@@ -267,10 +268,54 @@ impl SdkBridge {
                         });
                     }
                 }
-                Some("tool_use") => self.tool_use(block, inbound),
+                Some("tool_use" | "server_tool_use" | "mcp_tool_use") => {
+                    self.tool_use(block, inbound)
+                }
+                Some(
+                    "web_search_tool_result"
+                    | "web_fetch_tool_result"
+                    | "mcp_tool_result"
+                    | "code_execution_tool_result"
+                    | "bash_code_execution_tool_result"
+                    | "text_editor_code_execution_tool_result",
+                ) => self.server_tool_result(block, inbound),
                 _ => {}
             }
         }
+    }
+
+    fn server_tool_result(&mut self, block: &Value, inbound: &mut Inbound) {
+        let Some(id) = block.get("tool_use_id").and_then(Value::as_str) else {
+            return;
+        };
+        let Some(name) = self.tools.remove(id) else {
+            return;
+        };
+        let content = block.get("content");
+        let failed = block.get("is_error").and_then(Value::as_bool) == Some(true)
+            || content
+                .and_then(|c| c.get("type"))
+                .and_then(Value::as_str)
+                .is_some_and(|t| t.ends_with("_error"));
+        let text = result_text(content).or_else(|| {
+            content
+                .and_then(|c| c.get("stdout").or_else(|| c.get("error_code")))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+        let images = result_images(content);
+        inbound.events.push(BridgeEvent::ToolFinish {
+            id: id.to_owned(),
+            name,
+            failed,
+            text,
+            exit_code: content
+                .and_then(|c| c.get("return_code"))
+                .and_then(Value::as_i64)
+                .and_then(|code| i32::try_from(code).ok()),
+            original_file: None,
+            images,
+        });
     }
 
     fn tool_use(&mut self, block: &Value, inbound: &mut Inbound) {
@@ -337,6 +382,15 @@ impl SdkBridge {
             }
             let category = ToolSpec::from_call(&name, &Value::Null).category;
             let raw_text = result_text(block.get("content"));
+            let images = result_images(block.get("content"));
+            let original_file = (!failed && category == ToolCategory::Edit)
+                .then(|| {
+                    sdk.pointer("/tool_use_result/originalFile")
+                        .and_then(Value::as_str)
+                        .filter(|text| text.len() <= DIFF_SIDE_BYTES_MAX)
+                        .map(str::to_owned)
+                })
+                .flatten();
             let exit_code = raw_text
                 .as_deref()
                 .filter(|_| failed && category == ToolCategory::Execute)
@@ -348,6 +402,8 @@ impl SdkBridge {
                 failed,
                 text,
                 exit_code,
+                original_file,
+                images,
             });
         }
     }

@@ -82,6 +82,13 @@ impl SdkBridge {
                 self.subagent_task(sdk, inbound);
                 self.task(sdk, inbound);
             }
+            Some("background_tasks_changed") => {
+                if let Some(tasks) = sdk.get("tasks").and_then(Value::as_array) {
+                    for entry in tasks.iter().take(64) {
+                        self.task(entry, inbound);
+                    }
+                }
+            }
             Some("notification") => {
                 let high = matches!(field("priority"), Some("high" | "immediate"));
                 let level = if high {

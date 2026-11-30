@@ -7,10 +7,33 @@ use sage_core::limits::LIMITS;
 
 pub(in crate::acp::bindings::codex) const USER_INPUT_METHOD: &str = "item/tool/requestUserInput";
 
-use super::{
-    AdapterError, CodexAdapter, ExternalKind, PermissionRegistration, PermissionRequestEntry,
-    PermissionRequestParams,
-};
+use super::{AdapterError, CodexAdapter, ExternalKind, PermissionRegistration, always};
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct PermissionRequestEntry {
+    pub(super) id: String,
+    pub(super) fingerprint: u64,
+    pub(super) method: String,
+    pub(super) always: Vec<always::CodexAlways>,
+    pub(super) turn_id: String,
+    pub(super) item_id: String,
+    pub(super) response: Vec<u8>,
+    pub(super) state: ServerRequestState,
+    pub(super) form: Option<Box<sage_acp_protocol::intent::user_input::UserInputRequest>>,
+    pub(super) requested_permissions: Option<serde_json::Value>,
+}
+
+pub(crate) struct PermissionRequestParams<'a> {
+    pub(crate) request_id: &'a str,
+    pub(crate) fingerprint: u64,
+    pub(crate) method: &'a str,
+    pub(crate) always: Vec<always::CodexAlways>,
+    pub(crate) turn_id: &'a str,
+    pub(crate) item_id: &'a str,
+    pub(crate) response: &'a [u8],
+    pub(crate) form: Option<Box<sage_acp_protocol::intent::user_input::UserInputRequest>>,
+    pub(crate) requested_permissions: Option<serde_json::Value>,
+}
 
 impl CodexAdapter {
     pub(crate) fn register_permission_request(
@@ -26,6 +49,7 @@ impl CodexAdapter {
             item_id,
             response,
             form,
+            requested_permissions,
         } = params;
         self.expect_turn(turn_id)?;
         if let Some(existing) = self
@@ -93,6 +117,7 @@ impl CodexAdapter {
             response: response.to_vec(),
             state: ServerRequestState::Received,
             form,
+            requested_permissions,
         });
         Ok(PermissionRegistration::New(external))
     }
@@ -203,7 +228,11 @@ impl CodexAdapter {
                         None => user_input_result(answers),
                     },
                     _ if entry.method == "item/permissions/requestApproval" => {
-                        serde_json::json!({"permissions": {}})
+                        let granted = entry
+                            .requested_permissions
+                            .clone()
+                            .unwrap_or_else(|| serde_json::json!({}));
+                        serde_json::json!({"permissions": granted})
                     }
                     _ => serde_json::json!({"decision": always.unwrap_or_else(|| "accept".into())}),
                 };

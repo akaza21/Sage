@@ -18,16 +18,15 @@ impl PiTranslator {
     }
 
     pub(super) fn agent_end(&mut self, value: &Value) -> Result<Vec<AdapterOutput>, AdapterError> {
-        let message = value
+        let assistant_messages: Vec<&Value> = value
             .get("messages")
             .and_then(Value::as_array)
-            .and_then(|messages| {
-                messages.iter().rev().find(|message| {
-                    message.get("role").and_then(Value::as_str) == Some("assistant")
-                })
-            });
+            .into_iter()
+            .flatten()
+            .filter(|message| message.get("role").and_then(Value::as_str) == Some("assistant"))
+            .collect();
         self.settle_injected();
-        self.end_run(message)
+        self.end_run(&assistant_messages)
     }
 
     pub(crate) fn note_dropped_frame(&mut self) {
@@ -77,16 +76,18 @@ impl PiTranslator {
             return Ok(Vec::new());
         }
         let reply = turn.last_reply.take();
-        self.end_run(reply.as_deref())
+        let messages: Vec<&Value> = reply.as_deref().into_iter().collect();
+        self.end_run(&messages)
     }
 
-    fn end_run(&mut self, message: Option<&Value>) -> Result<Vec<AdapterOutput>, AdapterError> {
+    fn end_run(&mut self, messages: &[&Value]) -> Result<Vec<AdapterOutput>, AdapterError> {
         let turn = self.session_turn()?;
         turn.dropped_frame = false;
         if !turn.lifecycle.end_model()? {
             return Ok(vec![AdapterOutput::DuplicateIgnored]);
         }
-        turn.settlement_outcome = match message
+        let last_message = messages.last().copied();
+        turn.settlement_outcome = match last_message
             .and_then(|message| message.get("stopReason"))
             .and_then(Value::as_str)
         {
@@ -95,13 +96,14 @@ impl PiTranslator {
             _ => TerminalOutcome::Completed,
         };
         turn.settlement_message = if turn.settlement_outcome == TerminalOutcome::Failed {
-            failure_detail(message.and_then(|message| message.get("errorMessage")))
+            failure_detail(last_message.and_then(|message| message.get("errorMessage")))
                 .or_else(|| turn.settlement_message.take())
         } else {
             None
         };
         let mut outputs = Vec::new();
-        if let Some(usage) = message.and_then(|message| message.get("usage")) {
+        // The last assistant message reflects the current context-window fill.
+        if let Some(usage) = last_message.and_then(|message| message.get("usage")) {
             let tokens = |key| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
             let input_raw = tokens("input");
             let output_tokens = tokens("output");
@@ -114,30 +116,57 @@ impl PiTranslator {
                     .saturating_add(cache_write_tokens),
                 output_tokens,
             });
-            let cost_usd = usage.pointer("/cost/total").and_then(Value::as_f64);
-            let model_id = message
-                .and_then(|msg| msg.get("model"))
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            let provider_id = message
-                .and_then(|msg| msg.get("provider"))
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            if cost_usd.is_some() || model_id.is_some() || provider_id.is_some() {
-                outputs.push(AdapterOutput::Spend(
-                    sage_acp_protocol::usage::TurnSpendReport {
-                        input_tokens: input_raw,
-                        output_tokens,
-                        cache_read_tokens,
-                        cache_write_tokens,
-                        cost_micros: None,
-                        model_id,
-                        provider_id,
-                    }
-                    .with_cost_usd(cost_usd)
-                    .sanitized(),
-                ));
+        }
+        // Spend must aggregate every assistant round-trip in the turn so
+        // multi-step tool turns never lose steps 1..N-1 tokens or cost.
+        let mut total_input = 0_u64;
+        let mut total_output = 0_u64;
+        let mut total_cache_read = 0_u64;
+        let mut total_cache_write = 0_u64;
+        let mut total_cost = 0.0_f64;
+        let mut has_cost = false;
+        let mut has_usage = false;
+        let mut model_id: Option<String> = None;
+        let mut provider_id: Option<String> = None;
+        for message in messages {
+            if let Some(model) = message.get("model").and_then(Value::as_str) {
+                model_id = Some(model.to_owned());
             }
+            if let Some(provider) = message.get("provider").and_then(Value::as_str) {
+                provider_id = Some(provider.to_owned());
+            }
+            let Some(usage) = message.get("usage") else {
+                continue;
+            };
+            has_usage = true;
+            let tokens = |key| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+            total_input = total_input.saturating_add(tokens("input"));
+            total_output = total_output.saturating_add(tokens("output"));
+            total_cache_read = total_cache_read.saturating_add(tokens("cacheRead"));
+            total_cache_write = total_cache_write.saturating_add(tokens("cacheWrite"));
+            if let Some(cost) = usage
+                .pointer("/cost/total")
+                .and_then(Value::as_f64)
+                .filter(|c| c.is_finite() && *c >= 0.0)
+            {
+                has_cost = true;
+                total_cost += cost;
+            }
+        }
+        if has_usage && (has_cost || model_id.is_some() || provider_id.is_some()) {
+            outputs.push(AdapterOutput::Spend(
+                sage_acp_protocol::usage::TurnSpendReport {
+                    input_tokens: total_input,
+                    output_tokens: total_output,
+                    cache_read_tokens: total_cache_read,
+                    cache_write_tokens: total_cache_write,
+                    cost_micros: None,
+                    model_id,
+                    provider_id,
+                }
+                .with_cost_usd(has_cost.then_some(total_cost))
+                .sanitized(),
+            ));
         }
         Ok(outputs)
     }

@@ -88,6 +88,90 @@ pub(super) fn parse_usage(params: &Map<String, Value>) -> Result<NormalizedPaylo
     })
 }
 
+/// Computes an accurate per-turn `TurnSpendReport` from Codex's
+/// `thread/tokenUsage/updated` payload when `tokenUsage.total` or cached token
+/// breakdowns are present. Uses cumulative `tokenUsage.total` deltas so
+/// multi-step turns sum every LLM step and separate `cachedInputTokens` from
+/// uncached `input_tokens` without double-counting.
+pub(super) fn parse_turn_spend(
+    adapter: &mut CodexAdapter,
+    turn_id: &str,
+    params: &Map<String, Value>,
+) -> Option<sage_acp_protocol::usage::TurnSpendReport> {
+    let usage = params.get("tokenUsage")?.as_object()?;
+    let (delta_input, delta_cached, delta_output) =
+        if let Some(total) = usage.get("total").and_then(Value::as_object) {
+            let tot_in = total
+                .get("inputTokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let tot_cached = total
+                .get("cachedInputTokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let tot_out = total
+                .get("outputTokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let prev = adapter.usage_high_water;
+            let delta = if tot_in >= prev.0 && tot_cached >= prev.1 && tot_out >= prev.2 {
+                (tot_in - prev.0, tot_cached - prev.1, tot_out - prev.2)
+            } else {
+                (tot_in, tot_cached, tot_out)
+            };
+            adapter.usage_high_water = (tot_in, tot_cached, tot_out);
+            delta
+        } else {
+            let last = usage.get("last")?.as_object()?;
+            let cached = last.get("cachedInputTokens").and_then(Value::as_u64);
+            let reasoning = last.get("reasoningOutputTokens").and_then(Value::as_u64);
+            if cached.is_none() && reasoning.is_none() {
+                return None;
+            }
+            (
+                last.get("inputTokens").and_then(Value::as_u64).unwrap_or(0),
+                cached.unwrap_or(0),
+                last.get("outputTokens")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            )
+        };
+    // OpenAI Responses API `input_tokens` includes `cached_input_tokens`.
+    let uncached_input = delta_input.saturating_sub(delta_cached);
+    let (acc_in, acc_out, acc_cached) = match &mut adapter.turn_spend_accum {
+        Some((tid, acc_in, acc_out, acc_cached)) if tid == turn_id => {
+            *acc_in = acc_in.saturating_add(uncached_input);
+            *acc_out = acc_out.saturating_add(delta_output);
+            *acc_cached = acc_cached.saturating_add(delta_cached);
+            (*acc_in, *acc_out, *acc_cached)
+        }
+        slot => {
+            *slot = Some((
+                turn_id.to_owned(),
+                uncached_input,
+                delta_output,
+                delta_cached,
+            ));
+            (uncached_input, delta_output, delta_cached)
+        }
+    };
+    if acc_in == 0 && acc_out == 0 && acc_cached == 0 {
+        return None;
+    }
+    Some(
+        sage_acp_protocol::usage::TurnSpendReport {
+            input_tokens: acc_in,
+            output_tokens: acc_out,
+            cache_read_tokens: acc_cached,
+            cache_write_tokens: 0,
+            cost_micros: None,
+            model_id: None,
+            provider_id: Some("openai".to_owned()),
+        }
+        .sanitized(),
+    )
+}
+
 pub(in crate::acp::bindings::codex) fn validate_shape(value: &Value) -> Result<(), IngressError> {
     validate_shape_with_catalog(value, crate::acp::transport::CommandWirePath::Other)
 }

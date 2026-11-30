@@ -83,15 +83,23 @@ pub(super) fn context_window(sdk: &Value) -> Option<u64> {
         .max()
 }
 
-pub(super) fn turn_spend(sdk: &Value) -> Option<TurnSpendReport> {
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(super) struct SpendHighWater {
+    cumulative_cost_usd: f64,
+    cumulative_model_tokens: (u64, u64, u64, u64),
+    has_seen_result: bool,
+}
+
+pub(super) fn turn_spend(sdk: &Value, high_water: &mut SpendHighWater) -> Option<TurnSpendReport> {
     let usage = &sdk["usage"];
-    let mut input_tokens = count(usage, "input_tokens");
-    let mut output_tokens = count(usage, "output_tokens");
-    let mut cache_read_tokens = count(usage, "cache_read_input_tokens");
-    let mut cache_write_tokens = count(usage, "cache_creation_input_tokens");
+    let usage_in = count(usage, "input_tokens");
+    let usage_out = count(usage, "output_tokens");
+    let usage_cr = count(usage, "cache_read_input_tokens");
+    let usage_cw = count(usage, "cache_creation_input_tokens");
     let mut summed_cost = 0.0_f64;
     let mut has_model_cost = false;
     let mut primary_model: Option<(String, u64, f64)> = None;
+    let mut model_totals: Option<(u64, u64, u64, u64)> = None;
 
     if let Some(models) = sdk.get("modelUsage").and_then(Value::as_object) {
         let mut model_in = 0_u64;
@@ -131,29 +139,62 @@ pub(super) fn turn_spend(sdk: &Value) -> Option<TurnSpendReport> {
                 primary_model = Some((model_id.clone(), entry_tokens, entry_cost));
             }
         }
-        if input_tokens == 0
-            && output_tokens == 0
-            && cache_read_tokens == 0
-            && cache_write_tokens == 0
-        {
-            input_tokens = model_in;
-            output_tokens = model_out;
-            cache_read_tokens = model_cr;
-            cache_write_tokens = model_cw;
+        if model_in > 0 || model_out > 0 || model_cr > 0 || model_cw > 0 {
+            model_totals = Some((model_in, model_out, model_cr, model_cw));
         }
     }
 
-    let total_cost = sdk
+    // Claude Code's `SDKResultSuccess.total_cost_usd` and `modelUsage` are
+    // cumulative across turns in streaming-input sessions. Compute the
+    // per-turn delta from the session's previous high-water mark so summing
+    // per-turn rows in `provider_turn_spend` never inflates spend O(N^2).
+    let (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) = match model_totals {
+        Some((m_in, m_out, m_cr, m_cw)) => {
+            let prev = high_water.cumulative_model_tokens;
+            let monotonic = high_water.has_seen_result
+                && m_in >= prev.0
+                && m_out >= prev.1
+                && m_cr >= prev.2
+                && m_cw >= prev.3;
+            let delta = if monotonic {
+                (m_in - prev.0, m_out - prev.1, m_cr - prev.2, m_cw - prev.3)
+            } else {
+                (m_in, m_out, m_cr, m_cw)
+            };
+            high_water.cumulative_model_tokens = (m_in, m_out, m_cr, m_cw);
+            if delta.0 == 0 && delta.1 == 0 && delta.2 == 0 && delta.3 == 0 {
+                (usage_in, usage_out, usage_cr, usage_cw)
+            } else {
+                delta
+            }
+        }
+        None => (usage_in, usage_out, usage_cr, usage_cw),
+    };
+
+    let raw_cost = sdk
         .get("total_cost_usd")
         .and_then(Value::as_f64)
         .filter(|cost| cost.is_finite() && *cost >= 0.0)
         .or_else(|| has_model_cost.then_some(summed_cost));
+    let turn_cost = raw_cost.map(|cumulative| {
+        let delta = if high_water.has_seen_result && cumulative >= high_water.cumulative_cost_usd {
+            (cumulative - high_water.cumulative_cost_usd).max(0.0)
+        } else {
+            cumulative
+        };
+        high_water.cumulative_cost_usd = cumulative;
+        delta
+    });
+    if raw_cost.is_some() || model_totals.is_some() {
+        high_water.has_seen_result = true;
+    }
+
     let any_tokens = input_tokens
         .saturating_add(output_tokens)
         .saturating_add(cache_read_tokens)
         .saturating_add(cache_write_tokens)
         > 0;
-    if !any_tokens && !total_cost.is_some_and(|cost| cost > 0.0) {
+    if !any_tokens && !turn_cost.is_some_and(|cost| cost > 0.0) {
         return None;
     }
     Some(
@@ -166,7 +207,7 @@ pub(super) fn turn_spend(sdk: &Value) -> Option<TurnSpendReport> {
             model_id: primary_model.map(|(model, _, _)| model),
             provider_id: Some("anthropic".to_owned()),
         }
-        .with_cost_usd(total_cost)
+        .with_cost_usd(turn_cost)
         .sanitized(),
     )
 }

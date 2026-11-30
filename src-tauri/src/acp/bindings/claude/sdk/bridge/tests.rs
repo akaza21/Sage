@@ -1705,3 +1705,120 @@ fn startup_diagnostics_low_limits_and_provider_errors_follow_zero_spam_rules() {
                 && spend.cost_micros == Some(15_000)
     )));
 }
+
+#[test]
+fn cumulative_claude_result_cost_and_model_usage_emit_per_turn_deltas() {
+    let mut bridge = initialized();
+    prompt(&mut bridge, 3);
+    let first = bridge
+        .inbound(&json!({
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "total_cost_usd": 0.10,
+            "usage": {"input_tokens": 100, "output_tokens": 50, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0},
+            "modelUsage": {
+                "claude-sonnet-4-5": {
+                    "inputTokens": 100,
+                    "outputTokens": 50,
+                    "cacheReadInputTokens": 200,
+                    "cacheCreationInputTokens": 0,
+                    "costUSD": 0.10
+                }
+            }
+        }))
+        .unwrap();
+    let spend_1 = first
+        .events
+        .iter()
+        .find_map(|ev| match ev {
+            BridgeEvent::TurnSpend(spend) => Some(spend),
+            _ => None,
+        })
+        .expect("turn 1 spend");
+    assert_eq!(spend_1.cost_micros, Some(100_000));
+    assert_eq!(spend_1.input_tokens, 100);
+    assert_eq!(spend_1.cache_read_tokens, 200);
+
+    // Second turn carries cumulative totals (0.25 USD, 260 input, 500 cache_read).
+    prompt(&mut bridge, 4);
+    let second = bridge
+        .inbound(&json!({
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "total_cost_usd": 0.25,
+            "usage": {"input_tokens": 120, "output_tokens": 70, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0},
+            "modelUsage": {
+                "claude-sonnet-4-5": {
+                    "inputTokens": 260,
+                    "outputTokens": 120,
+                    "cacheReadInputTokens": 500,
+                    "cacheCreationInputTokens": 0,
+                    "costUSD": 0.25
+                }
+            }
+        }))
+        .unwrap();
+    let spend_2 = second
+        .events
+        .iter()
+        .find_map(|ev| match ev {
+            BridgeEvent::TurnSpend(spend) => Some(spend),
+            _ => None,
+        })
+        .expect("turn 2 spend");
+    // Delta is 0.15 USD (not cumulative 0.25 USD!), and includes subagent delta (160 in, 300 cache_read).
+    assert_eq!(spend_2.cost_micros, Some(150_000));
+    assert_eq!(spend_2.input_tokens, 160);
+    assert_eq!(spend_2.output_tokens, 70);
+    assert_eq!(spend_2.cache_read_tokens, 300);
+}
+
+#[test]
+fn server_tool_use_and_ambient_housekeeping_tasks_are_handled_accurately() {
+    let mut bridge = initialized();
+    prompt(&mut bridge, 3);
+    let server_tools = bridge
+        .inbound(&json!({
+            "type": "assistant",
+            "message": {
+                "id": "msg_srv_1",
+                "content": [
+                    { "type": "server_tool_use", "id": "srvu_1", "name": "web_search", "input": { "query": "rust serde" } },
+                    { "type": "web_search_tool_result", "tool_use_id": "srvu_1", "content": [{ "type": "text", "text": "Found docs" }] }
+                ]
+            }
+        }))
+        .unwrap();
+    assert!(server_tools.events.iter().any(|ev| matches!(
+        ev,
+        BridgeEvent::ToolStart { id, name, .. } if id == "srvu_1" && name == "web_search"
+    )));
+    assert!(server_tools.events.iter().any(|ev| matches!(
+        ev,
+        BridgeEvent::ToolFinish { id, failed: false, text: Some(t), .. } if id == "srvu_1" && t == "Found docs"
+    )));
+
+    // Ambient and skip_transcript housekeeping tasks must never leak into session activities.
+    let ambient = bridge
+        .inbound(&json!({
+            "type": "system",
+            "subtype": "task_started",
+            "task_id": "amb_1",
+            "description": "Internal index refresh",
+            "ambient": true
+        }))
+        .unwrap();
+    assert!(ambient.session.is_empty());
+    let skipped = bridge
+        .inbound(&json!({
+            "type": "system",
+            "subtype": "task_started",
+            "task_id": "skip_1",
+            "description": "Hidden task",
+            "skip_transcript": true
+        }))
+        .unwrap();
+    assert!(skipped.session.is_empty());
+}

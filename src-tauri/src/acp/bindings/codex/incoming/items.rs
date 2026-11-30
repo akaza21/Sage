@@ -27,7 +27,7 @@ mod presentation;
 mod runtime_rows;
 
 pub(super) use file_change::{
-    edit_tool as file_change_edit_tool, normalize as normalize_file_change,
+    normalize as normalize_file_change, normalize_all as normalize_file_changes,
 };
 mod tool_kinds;
 
@@ -103,7 +103,7 @@ pub(super) fn normalize_item<M: ResourceMapper>(
         "collabAgentToolCall" | "subAgentActivity" => presentation::collaboration(item).map(Some),
         "fileChange" if !lifecycle.is_terminal() => Ok(None),
         "fileChange" => normalize_file_change(item, mapper, false).map(|(item, _)| Some(item)),
-        "imageGeneration" => image_generation(item, lifecycle),
+        "imageGeneration" => image_generation(item, mapper, lifecycle),
         "imageView" => image_view(item, mapper, lifecycle).map(Some),
         "enteredReviewMode" => runtime_rows::entered_review(item, lifecycle).map(Some),
         "exitedReviewMode" => runtime_rows::exited_review(item),
@@ -294,21 +294,79 @@ fn mapped_location<M: ResourceMapper>(
     }
 }
 
-fn image_generation(
+fn image_generation<M: ResourceMapper>(
     item: &Map<String, Value>,
+    mapper: &M,
     lifecycle: ItemLifecycle,
 ) -> Result<Option<ItemNormalization>, IngressError> {
-    match item.get("result") {
-        None | Some(Value::Null) if !lifecycle.is_terminal() => Ok(None),
-        None | Some(Value::Null) => {
-            rejected_image("imageGeneration", ImageAdmitError::MissingBytes)
-        }
-        Some(Value::String(url)) => match admit_image_data_url(url) {
-            Ok(payload) => Ok(Some((payload, None, Some(ItemLifecycle::Completed)))),
-            Err(reason) => rejected_image("imageGeneration", reason),
-        },
-        Some(_) => rejected_image("imageGeneration", ImageAdmitError::InvalidBase64),
+    if let Some(result) = item.get("result") {
+        return match result {
+            Value::Null if !lifecycle.is_terminal() => Ok(None),
+            Value::Null => rejected_image("imageGeneration", ImageAdmitError::MissingBytes),
+            Value::String(url) => match admit_image_data_url(url) {
+                Ok(payload) => Ok(Some((payload, None, Some(ItemLifecycle::Completed)))),
+                Err(reason) => rejected_image("imageGeneration", reason),
+            },
+            _ => rejected_image("imageGeneration", ImageAdmitError::InvalidBase64),
+        };
     }
+    // Codex 0.167+ emits `savedPath` (or structured `failure`) on
+    // `ThreadItem::imageGeneration` instead of an inline base64 `result`.
+    let has_saved_path = item
+        .get("savedPath")
+        .and_then(Value::as_str)
+        .is_some_and(|path| !path.is_empty());
+    let has_failure = item.get("failure").is_some_and(|v| !v.is_null());
+    if !has_saved_path && !has_failure {
+        return if !lifecycle.is_terminal() {
+            Ok(None)
+        } else {
+            rejected_image("imageGeneration", ImageAdmitError::MissingBytes)
+        };
+    }
+    let tool_state = lenient_tool_state(item, lifecycle);
+    let locations = item
+        .get("savedPath")
+        .and_then(Value::as_str)
+        .filter(|path| is_well_formed_read_path(path))
+        .map(|absolute| mapped_location(absolute, mapper))
+        .map(|location| BoundedVec::new("imageGenLocations", vec![location]))
+        .transpose()
+        .map_err(content)?
+        .unwrap_or_default();
+    let input_summary = item
+        .get("revisedPrompt")
+        .and_then(Value::as_str)
+        .map(sanitize)
+        .as_deref()
+        .and_then(bounded_summary);
+    let output_summary = item
+        .get("failure")
+        .and_then(|failure| {
+            failure
+                .as_str()
+                .or_else(|| failure.get("message").and_then(Value::as_str))
+        })
+        .map(sanitize)
+        .as_deref()
+        .and_then(bounded_summary);
+    tool_with_summary_status(ToolPresentationInput {
+        category: ToolCategory::ImageView,
+        label: if tool_state == ToolState::Failed {
+            "Image generation failed"
+        } else if lifecycle.is_terminal() {
+            "Generated an image"
+        } else {
+            "Generating an image"
+        },
+        tool_state,
+        input_summary,
+        output_summary,
+        locations,
+        command_activity: CommandActivity::Ordinary,
+        execution: ToolExecution::default(),
+    })
+    .map(Some)
 }
 
 fn rejected_image(

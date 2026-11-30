@@ -18,6 +18,10 @@ use super::{
 
 mod patch;
 
+/// Hard cap on the number of per-file entries projected from one Codex
+/// `fileChange` item so an adversarial patch cannot fan out unboundedly.
+const MAX_FILES_PER_CHANGE: usize = 64;
+
 pub(in crate::acp::bindings::codex::incoming) struct FilePair {
     pub old_text: String,
     pub new_text: String,
@@ -26,30 +30,45 @@ pub(in crate::acp::bindings::codex::incoming) struct FilePair {
 type FileChangeNormalization = (ItemNormalization, Option<FilePair>);
 type DescribedChange<'a> = (&'a Map<String, Value>, FileChangeFacts);
 
-/// The Edit tool row for an applied change, as every harness shows a file
-/// edit; `None` when the change was declined or failed (nothing was edited)
-/// or spans several resources.
-pub(in crate::acp::bindings::codex::incoming) fn edit_tool<M: ResourceMapper>(
+pub(in crate::acp::bindings::codex::incoming) struct NormalizedFileEntry {
+    pub edit_tool: Option<ItemNormalization>,
+    pub diff: ItemNormalization,
+    pub pair: Option<FilePair>,
+}
+
+/// Normalizes every changed file in a Codex `fileChange` item (1..=64 files),
+/// emitting each file's Edit tool row (when completed), per-file diff payload,
+/// and admitted before/after `FilePair` (when `retain_pair` is true).
+pub(in crate::acp::bindings::codex::incoming) fn normalize_all<M: ResourceMapper>(
     item: &Map<String, Value>,
     mapper: &M,
-) -> Result<Option<ItemNormalization>, IngressError> {
-    if lenient_tool_state(item, ItemLifecycle::Completed) != ToolState::Completed {
-        return Ok(None);
+    retain_pair: bool,
+) -> Result<Vec<NormalizedFileEntry>, IngressError> {
+    let changes = item
+        .get("changes")
+        .and_then(Value::as_array)
+        .ok_or(IngressError::Malformed)?;
+    if changes.is_empty() {
+        return Err(IngressError::Malformed);
     }
-    let Some((_, facts)) = describe(item, mapper)? else {
-        return Ok(None);
-    };
-    tool_with_summary_status(ToolPresentationInput {
-        category: ToolCategory::Edit,
-        label: facts.summary.as_str(),
-        tool_state: ToolState::Completed,
-        input_summary: None,
-        output_summary: None,
-        locations: BoundedVec::new("editLocations", vec![facts.resource]).map_err(content)?,
-        command_activity: CommandActivity::Ordinary,
-        execution: ToolExecution::default(),
-    })
-    .map(Some)
+    let completed = lenient_tool_state(item, ItemLifecycle::Completed) == ToolState::Completed;
+    let mut entries = Vec::with_capacity(changes.len().min(MAX_FILES_PER_CHANGE));
+    for raw in changes.iter().take(MAX_FILES_PER_CHANGE) {
+        let change = raw.as_object().ok_or(IngressError::Malformed)?;
+        let (_, facts) = describe_one(change, mapper)?;
+        let edit_tool = if completed {
+            Some(build_edit_tool(&facts)?)
+        } else {
+            None
+        };
+        let (diff, pair) = normalize_one(item, change, facts, mapper, retain_pair)?;
+        entries.push(NormalizedFileEntry {
+            edit_tool,
+            diff,
+            pair,
+        });
+    }
+    Ok(entries)
 }
 
 pub(in crate::acp::bindings::codex::incoming) fn normalize<M: ResourceMapper>(
@@ -57,7 +76,11 @@ pub(in crate::acp::bindings::codex::incoming) fn normalize<M: ResourceMapper>(
     mapper: &M,
     retain_pair: bool,
 ) -> Result<FileChangeNormalization, IngressError> {
-    let Some((change, mut facts)) = describe(item, mapper)? else {
+    let changes = item
+        .get("changes")
+        .and_then(Value::as_array)
+        .ok_or(IngressError::Malformed)?;
+    if changes.len() != 1 {
         return Ok((
             (
                 unsupported("fileChange", "File change spans multiple resources")?,
@@ -66,7 +89,33 @@ pub(in crate::acp::bindings::codex::incoming) fn normalize<M: ResourceMapper>(
             ),
             None,
         ));
-    };
+    }
+    let mut entries = normalize_all(item, mapper, retain_pair)?;
+    let first = entries.remove(0);
+    Ok((first.diff, first.pair))
+}
+
+fn build_edit_tool(facts: &FileChangeFacts) -> Result<ItemNormalization, IngressError> {
+    tool_with_summary_status(ToolPresentationInput {
+        category: ToolCategory::Edit,
+        label: facts.summary.as_str(),
+        tool_state: ToolState::Completed,
+        input_summary: None,
+        output_summary: None,
+        locations: BoundedVec::new("editLocations", vec![facts.resource.clone()])
+            .map_err(content)?,
+        command_activity: CommandActivity::Ordinary,
+        execution: ToolExecution::default(),
+    })
+}
+
+fn normalize_one<M: ResourceMapper>(
+    item: &Map<String, Value>,
+    change: &Map<String, Value>,
+    mut facts: FileChangeFacts,
+    mapper: &M,
+    retain_pair: bool,
+) -> Result<FileChangeNormalization, IngressError> {
     let decoded = change
         .get("diff")
         .and_then(Value::as_str)
@@ -128,33 +177,36 @@ fn refused_lifecycle(item: &Map<String, Value>) -> Option<ItemLifecycle> {
     }
 }
 
-/// `None` when the item spans several resources.
-fn describe<'a, M: ResourceMapper>(
-    item: &'a Map<String, Value>,
+fn describe_one<'a, M: ResourceMapper>(
+    change: &'a Map<String, Value>,
     mapper: &M,
-) -> Result<Option<DescribedChange<'a>>, IngressError> {
-    let changes = item
-        .get("changes")
-        .and_then(Value::as_array)
-        .ok_or(IngressError::Malformed)?;
-    if changes.len() != 1 {
-        return Ok(None);
-    }
-    let change = changes[0].as_object().ok_or(IngressError::Malformed)?;
-    let absolute = text(
-        change,
-        "path",
-        LIMITS.wire.absolute_path_bytes_native_only as usize,
-    )?;
-    let operation = match change
-        .get("kind")
-        .and_then(Value::as_object)
+) -> Result<DescribedChange<'a>, IngressError> {
+    let kind_obj = change.get("kind").and_then(Value::as_object);
+    let operation = match kind_obj
         .and_then(|kind| kind.get("type"))
         .and_then(Value::as_str)
     {
         Some("add") => sage_acp_protocol::intent::FileChangeOperation::Created,
         Some("delete") => sage_acp_protocol::intent::FileChangeOperation::Deleted,
         _ => sage_acp_protocol::intent::FileChangeOperation::Updated,
+    };
+    // On renames (`kind: { type: "update", move_path: "/new/path" }`), prefer
+    // `move_path` as the active resource path so the diff opens the renamed file.
+    let target_path = kind_obj
+        .and_then(|kind| kind.get("move_path"))
+        .and_then(Value::as_str)
+        .filter(|path| {
+            !path.is_empty()
+                && path.len() <= LIMITS.wire.absolute_path_bytes_native_only as usize
+                && !path.contains('\0')
+        });
+    let absolute = match target_path {
+        Some(moved) => moved,
+        None => text(
+            change,
+            "path",
+            LIMITS.wire.absolute_path_bytes_native_only as usize,
+        )?,
     };
     let resource = match mapper.map_existing(absolute) {
         Ok(resource) => sage_acp_protocol::intent::SafeResourceLocation::Resource { resource },
@@ -194,7 +246,7 @@ fn describe<'a, M: ResourceMapper>(
         _ => "file",
     };
     let summary = SafeText::new("fileSummary", format!("{verb} {display}")).map_err(content)?;
-    Ok(Some((
+    Ok((
         change,
         FileChangeFacts {
             resource,
@@ -203,5 +255,5 @@ fn describe<'a, M: ResourceMapper>(
             deletions: None,
             operation,
         },
-    )))
+    ))
 }

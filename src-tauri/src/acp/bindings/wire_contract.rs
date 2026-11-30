@@ -238,6 +238,10 @@ pub(crate) fn assert_conforms(harness: &str, scenario: &str, transcript: &[(bool
 }
 
 #[cfg(test)]
+#[path = "wire_contract_inbound.rs"]
+mod wire_contract_inbound;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

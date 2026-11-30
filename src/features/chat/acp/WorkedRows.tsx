@@ -1,6 +1,5 @@
 import type { AcpItem } from "../../../domain/acp";
-import { Check, ChevronRight, XCircle } from "../../../ui/leanIcons";
-import { formatDuration } from "../transcriptSummary";
+import { Check, XCircle } from "../../../ui/leanIcons";
 import { toolStateLabels } from "./statusSemantics";
 
 type PlanItem = Extract<AcpItem, { kind: "plan" }>;
@@ -78,45 +77,5 @@ export function PlanChip({ item }: { item: PlanItem }) {
       <Check size={14} aria-hidden="true" />
       {`${done}/${total} steps`}
     </span>
-  );
-}
-
-/** Latest plan of a settled Turn; it leaves the activity list for the chip. */
-export function settledPlan(
-  items: readonly AcpItem[],
-  terminal: boolean,
-): PlanItem | undefined {
-  if (!terminal) return undefined;
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index]!;
-    if (item.kind === "plan" && item.payload.entries.length > 0) return item;
-  }
-  return undefined;
-}
-
-/** "Thought for Ns", opening to the harness's reasoning summary. */
-export function ThoughtRow({
-  item,
-}: {
-  item: Extract<AcpItem, { kind: "thoughtSummary" }>;
-}) {
-  return (
-    <details
-      className="acp-activity acp-tool-rollup acp-thought-row"
-      data-activity-kind="thought"
-    >
-      <summary>
-        <span className="acp-tool-rollup__label">
-          {formatDuration("Thought", item.createdAt, item.terminalAt) ??
-            "Thought"}
-        </span>
-        <ChevronRight
-          className="acp-tool-rollup__chevron"
-          aria-hidden="true"
-          size={14}
-        />
-      </summary>
-      <p className="acp-thought-summary">{item.payload.summary}</p>
-    </details>
   );
 }

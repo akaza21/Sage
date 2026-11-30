@@ -3793,6 +3793,118 @@ fn permissions_approval_allow_once_uses_the_permissions_response_shape() {
 }
 
 #[test]
+fn codex_permissions_approval_grants_requested_profile_and_emits_turn_spend_deltas() {
+    let mut runtime = fixture_runtime();
+    ready(&mut runtime);
+    running_turn(&mut runtime);
+
+    let requested = json!({
+        "network": { "enabled": true },
+        "fileSystem": { "write": ["C:\\fixture"] }
+    });
+    let batch = runtime
+        .ingest(
+            &frame(json!({
+                "id": "approval-requested-profile",
+                "method": "item/permissions/requestApproval",
+                "params": {
+                    "threadId": "thread-1",
+                    "turnId": "turn-1",
+                    "itemId": "tool-perm-profile",
+                    "permissions": requested
+                }
+            })),
+            &Mapper,
+        )
+        .expect("permission");
+    assert!(matches!(
+        &batch.events()[0],
+        AdapterEvent::PermissionRequest {
+            payload: NormalizedPayload::PermissionRequest { summary, .. },
+            ..
+        } if summary.as_str().contains("network") && summary.as_str().contains("filesystem write")
+    ));
+    let allow = runtime
+        .command(AdapterCommand::ResolvePermission {
+            request_id: sage_acp_protocol::contract::SageServerRequestId::parse(
+                "string:approval-requested-profile",
+            )
+            .unwrap(),
+            decision: PermissionDecision::AllowOnce,
+        })
+        .expect("allow requested permissions");
+    assert_eq!(
+        serde_json::from_slice::<Value>(allow.frame().payload()).expect("allow json")["result"],
+        json!({"permissions": requested})
+    );
+
+    // Multi-step tokenUsage updates with `total` emit accurate delta TurnSpend without cache double-counting.
+    let step1 = runtime
+        .ingest(
+            &frame(json!({
+                "method": "thread/tokenUsage/updated",
+                "params": {
+                    "threadId": "thread-1",
+                    "turnId": "turn-1",
+                    "tokenUsage": {
+                        "last": { "inputTokens": 1000, "cachedInputTokens": 600, "outputTokens": 100 },
+                        "total": { "inputTokens": 1000, "cachedInputTokens": 600, "outputTokens": 100 },
+                        "modelContextWindow": 200000
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .expect("step1 usage");
+    let spend1 = step1
+        .events()
+        .iter()
+        .find_map(|ev| match ev {
+            AdapterEvent::TurnSpend {
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                ..
+            } => Some((*input_tokens, *output_tokens, *cache_read_tokens)),
+            _ => None,
+        })
+        .expect("step1 spend");
+    assert_eq!(spend1, (400, 100, 600));
+
+    let step2 = runtime
+        .ingest(
+            &frame(json!({
+                "method": "thread/tokenUsage/updated",
+                "params": {
+                    "threadId": "thread-1",
+                    "turnId": "turn-1",
+                    "tokenUsage": {
+                        "last": { "inputTokens": 1200, "cachedInputTokens": 900, "outputTokens": 150 },
+                        "total": { "inputTokens": 2200, "cachedInputTokens": 1500, "outputTokens": 250 },
+                        "modelContextWindow": 200000
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .expect("step2 usage");
+    let spend2 = step2
+        .events()
+        .iter()
+        .find_map(|ev| match ev {
+            AdapterEvent::TurnSpend {
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                ..
+            } => Some((*input_tokens, *output_tokens, *cache_read_tokens)),
+            _ => None,
+        })
+        .expect("step2 spend");
+    assert_eq!(spend2, (700, 250, 1500));
+}
+
+#[test]
 fn malformed_unknown_capacity_plus_one_and_egress_rollback_are_deterministic() {
     let mut runtime = fixture_runtime();
     assert!(matches!(

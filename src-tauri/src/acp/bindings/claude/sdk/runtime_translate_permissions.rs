@@ -263,6 +263,7 @@ impl SdkTranslator {
         self.diffs.settle_tool_diffs(
             tool_id,
             false,
+            None,
             resources,
             &|k| identity.item_id(k),
             &mut events,

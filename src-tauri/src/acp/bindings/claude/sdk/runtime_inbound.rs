@@ -341,6 +341,8 @@ impl ClaudeSdkRuntime {
                         failed,
                         text,
                         exit_code,
+                        original_file,
+                        images,
                     } => {
                         self.translator.translate_tool_finish(
                             ToolFinishData {
@@ -348,6 +350,8 @@ impl ClaudeSdkRuntime {
                                 failed,
                                 text,
                                 exit_code,
+                                original_file,
+                                images,
                             },
                             &ids,
                             resources,

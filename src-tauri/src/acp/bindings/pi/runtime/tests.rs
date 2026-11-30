@@ -1479,3 +1479,93 @@ fn dense_pi_tool_execution_recovers_while_dense_ui_request_fails_closed() {
         "dense extension_ui_request must fail closed"
     );
 }
+
+#[test]
+fn pi_absorbs_bash_execution_update_and_sums_all_assistant_messages_in_agent_end() {
+    let mut runtime = fixture_runtime(42);
+    ready(&mut runtime);
+    running(&mut runtime);
+
+    // Pi 1.5.0 emits `bash_execution_update`; must be absorbed cleanly without Unsupported rows.
+    let bash_update = runtime
+        .ingest(
+            &frame(json!({
+                "type": "bash_execution_update",
+                "output": "running..."
+            })),
+            &Mapper,
+        )
+        .expect("bash_execution_update absorbed");
+    assert!(
+        !bash_update.events().iter().any(|ev| matches!(
+            ev,
+            AdapterEvent::Item {
+                payload: NormalizedPayload::Unsupported { .. },
+                ..
+            }
+        )),
+        "bash_execution_update must not emit Unsupported rows: {:?}",
+        bash_update.events()
+    );
+
+    // Multi-step turn with 2 assistant messages: TurnSpend must aggregate both steps.
+    let ended = runtime
+        .ingest(
+            &frame(json!({
+                "type": "agent_end",
+                "messages": [
+                    {
+                        "role": "assistant",
+                        "model": "claude-sonnet-4-5",
+                        "provider": "anthropic",
+                        "stopReason": "toolUse",
+                        "usage": {
+                            "input": 100,
+                            "output": 40,
+                            "cacheRead": 500,
+                            "cacheWrite": 50,
+                            "cost": { "total": 0.02 }
+                        }
+                    },
+                    {
+                        "role": "assistant",
+                        "model": "claude-sonnet-4-5",
+                        "provider": "anthropic",
+                        "stopReason": "stop",
+                        "usage": {
+                            "input": 200,
+                            "output": 60,
+                            "cacheRead": 700,
+                            "cacheWrite": 25,
+                            "cost": { "total": 0.03 }
+                        }
+                    }
+                ]
+            })),
+            &Mapper,
+        )
+        .expect("agent_end");
+
+    let spend = ended
+        .events()
+        .iter()
+        .find_map(|ev| match ev {
+            AdapterEvent::TurnSpend {
+                input_tokens,
+                output_tokens,
+                cache_read_tokens,
+                cache_write_tokens,
+                cost_micros,
+                ..
+            } => Some((
+                *input_tokens,
+                *output_tokens,
+                *cache_read_tokens,
+                *cache_write_tokens,
+                *cost_micros,
+            )),
+            _ => None,
+        })
+        .expect("TurnSpend emitted");
+    assert_eq!(spend, (300, 100, 1_200, 75, Some(50_000)));
+}

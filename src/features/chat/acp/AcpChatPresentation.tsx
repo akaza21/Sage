@@ -33,7 +33,7 @@ import {
   terminalTurnStates,
   turnReasonErrorItem,
 } from "./statusSemantics";
-import { PlanChip, settledPlan } from "./WorkedRows";
+import { PlanChip } from "./WorkedRows";
 import { type OpenResourceTarget } from "./ToolItem";
 import { ToolRunningIndicator } from "./ToolRunningIndicator";
 import { ItemView } from "./TurnActivityItem";
@@ -115,20 +115,31 @@ export const Turn = memo(function Turn({
     turn.sessionActivities?.some((a) => a.kind === "compaction"),
   );
   const newestItems = [...chronologicalItems].reverse();
-  const finalAnswer = terminal
+  const failureItem =
+    turn.state === "failed" ? turnReasonErrorItem(turn) : undefined;
+  const plan = terminal
     ? newestItems.find(
-        (item): item is Extract<AcpItem, { kind: "text" }> =>
-          item.kind === "text" && item.payload.role === "assistant",
+        (i): i is Extract<AcpItem, { kind: "plan" }> =>
+          i.kind === "plan" && i.payload.entries.length > 0,
       )
     : undefined;
+  const tailItem = terminal
+    ? newestItems.find(
+        (i) =>
+          i.kind !== "plan" &&
+          i.kind !== "thoughtSummary" &&
+          i.kind !== "error",
+      )
+    : undefined;
+  const finalAnswer =
+    tailItem?.kind === "text" && tailItem.payload.role === "assistant"
+      ? tailItem
+      : undefined;
   const liveThought = newestItems.find(
     (item) =>
       item.kind === "thoughtSummary" &&
       !terminalItemLifecycles.has(item.lifecycle),
   );
-  const failureItem =
-    turn.state === "failed" ? turnReasonErrorItem(turn) : undefined;
-  const plan = settledPlan(chronologicalItems, terminal);
   // Settled reasoning stays as a "Thought for" row; only the latest live
   // one shimmers. A settled plan folds into the chip beside Worked for.
   const workingItems = chronologicalItems.filter(

@@ -23,6 +23,8 @@ mod native_read;
 pub(crate) use mcp_tools::RUNNING_MCP_TOOLS_MAX;
 mod permission_resolution;
 mod permissions;
+use permissions::PermissionRequestEntry;
+pub(crate) use permissions::PermissionRequestParams;
 pub(in crate::acp::bindings::codex) use permissions::USER_INPUT_METHOD;
 mod provisional;
 mod rate_limits;
@@ -50,7 +52,7 @@ pub(in crate::acp::bindings::codex) use turns::SubagentLabels;
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId},
     intent::{CapabilitySnapshotV1, ExternalId, session_event::SessionScopedEvent},
-    lifecycle::{ItemLifecycle, ServerRequestState, TurnState},
+    lifecycle::{ItemLifecycle, TurnState},
 };
 use sage_core::limits::LIMITS;
 
@@ -102,30 +104,6 @@ struct TurnTombstone {
 struct NegotiatedMethods {
     snapshot: CapabilitySnapshotV1,
     models: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct PermissionRequestEntry {
-    id: String,
-    fingerprint: u64,
-    method: String,
-    always: Vec<always::CodexAlways>,
-    turn_id: String,
-    item_id: String,
-    response: Vec<u8>,
-    state: ServerRequestState,
-    form: Option<Box<sage_acp_protocol::intent::user_input::UserInputRequest>>,
-}
-
-pub(crate) struct PermissionRequestParams<'a> {
-    pub(crate) request_id: &'a str,
-    pub(crate) fingerprint: u64,
-    pub(crate) method: &'a str,
-    pub(crate) always: Vec<always::CodexAlways>,
-    pub(crate) turn_id: &'a str,
-    pub(crate) item_id: &'a str,
-    pub(crate) response: &'a [u8],
-    pub(crate) form: Option<Box<sage_acp_protocol::intent::user_input::UserInputRequest>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,6 +206,11 @@ pub(crate) struct CodexAdapter {
     /// The Codex Turn an Undo in flight removes, then the one it removed.
     revert_target: Option<String>,
     reverted_turn: Option<String>,
+    /// Cumulative Codex `tokenUsage.total` high-water `(input, cached_input, output)`
+    /// for computing accurate per-turn deltas without double-counting across steps.
+    pub(in crate::acp::bindings::codex) usage_high_water: (u64, u64, u64),
+    /// Accumulated `(turn_id, uncached_input, output, cached_input)` for the current turn.
+    pub(in crate::acp::bindings::codex) turn_spend_accum: Option<(String, u64, u64, u64)>,
 }
 
 impl CodexAdapter {

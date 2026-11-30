@@ -144,7 +144,7 @@ impl SdkBridge {
         {
             self.report_context(used, inbound);
         }
-        if let Some(spend) = super::usage::turn_spend(&sdk) {
+        if let Some(spend) = super::usage::turn_spend(&sdk, &mut self.spend_high_water) {
             inbound.events.push(BridgeEvent::TurnSpend(spend));
         }
         let outcome = turn_outcome(&sdk, self.interrupted, self.auth_error.take());

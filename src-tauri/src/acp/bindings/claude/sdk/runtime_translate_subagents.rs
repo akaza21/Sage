@@ -62,6 +62,7 @@ impl SdkTranslator {
                 prompt,
                 model,
             } => {
+                self.close_thought(identity, out)?;
                 let row = ChildRow {
                     label,
                     prompt,

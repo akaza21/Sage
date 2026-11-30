@@ -178,6 +178,7 @@ pub(super) struct SdkBridge {
     held: Option<Value>,
     context_tokens: Option<u64>,
     context_size: Option<u64>,
+    spend_high_water: usage::SpendHighWater,
 }
 
 impl SdkBridge {
@@ -223,6 +224,7 @@ impl SdkBridge {
             held: None,
             context_tokens: None,
             context_size: None,
+            spend_high_water: usage::SpendHighWater::default(),
         }
     }
 
@@ -352,6 +354,8 @@ impl SdkBridge {
                         failed: false,
                         text: None,
                         exit_code: None,
+                        original_file: None,
+                        images: Vec::new(),
                     });
                 }
             }

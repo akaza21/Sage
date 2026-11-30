@@ -339,6 +339,19 @@ impl CodexRuntime {
                 },
                 None,
             ),
+            IncomingEvent::TurnSpend { turn_id, spend } => (
+                AdapterEvent::TurnSpend {
+                    turn_id: identity(turn_id),
+                    input_tokens: spend.input_tokens,
+                    output_tokens: spend.output_tokens,
+                    cache_read_tokens: spend.cache_read_tokens,
+                    cache_write_tokens: spend.cache_write_tokens,
+                    cost_micros: spend.cost_micros,
+                    model_id: spend.model_id,
+                    provider_id: spend.provider_id,
+                },
+                None,
+            ),
             IncomingEvent::Session { id, event } => (
                 AdapterEvent::Session {
                     id: identity(id),

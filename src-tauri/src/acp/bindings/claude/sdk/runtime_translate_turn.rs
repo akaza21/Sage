@@ -29,6 +29,8 @@ pub(in crate::acp::bindings::claude::sdk) struct ToolFinishData {
     pub(in crate::acp::bindings::claude::sdk) failed: bool,
     pub(in crate::acp::bindings::claude::sdk) text: Option<String>,
     pub(in crate::acp::bindings::claude::sdk) exit_code: Option<i32>,
+    pub(in crate::acp::bindings::claude::sdk) original_file: Option<String>,
+    pub(in crate::acp::bindings::claude::sdk) images: Vec<NormalizedPayload>,
 }
 
 impl SdkTranslator {
@@ -42,6 +44,7 @@ impl SdkTranslator {
         out: &mut Vec<AdapterEvent>,
     ) -> Result<(), AdapterRuntimeError> {
         self.ensure_running(identity, out)?;
+        self.close_thought(identity, out)?;
         self.flush_open_streams_before_tool(identity, out)?;
         if self.tools.contains_key(&id) {
             return Ok(());
@@ -121,6 +124,8 @@ impl SdkTranslator {
             failed,
             text,
             exit_code,
+            original_file,
+            images,
         } = finish;
         self.ensure_running(identity, out)?;
         let Some(tool) = self.tools.get_mut(&id) else {
@@ -150,8 +155,23 @@ impl SdkTranslator {
             tool.output_summary = None;
         }
         self.push_tool_event(&id, ItemLifecycle::Completed, identity, out)?;
-        self.diffs
-            .settle_tool_diffs(&id, !failed, resources, &|k| identity.item_id(k), out)?;
+        self.diffs.settle_tool_diffs(
+            &id,
+            !failed,
+            original_file.as_deref(),
+            resources,
+            &|k| identity.item_id(k),
+            out,
+        )?;
+        for (index, payload) in images.into_iter().enumerate() {
+            let key = turn_scoped_key(&format!("{id}:img:{index}"), self.turn_scope.as_deref())?;
+            out.push(AdapterEvent::Item {
+                id: identity.item_id(&key)?,
+                lifecycle: ItemLifecycle::Completed,
+                tool_state: None,
+                payload,
+            });
+        }
         Ok(())
     }
 
