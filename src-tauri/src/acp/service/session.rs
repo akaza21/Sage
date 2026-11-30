@@ -184,16 +184,6 @@ impl AcpService {
             identity.binding_digest_hex,
             identity.harness_version,
         )?;
-        if session.binding_id != registered_binding_id
-            || session.binding_digest != identity.binding_digest_hex
-        {
-            rebind_claude_sdk_session(
-                &self.database,
-                &owner,
-                identity.binding_digest_hex,
-                identity.harness_version,
-            )?;
-        }
         let model = session
             .model_id
             .clone()
@@ -347,38 +337,6 @@ fn activation_mode(
             _ => return Err(CodexSessionError::Intent),
         },
     )
-}
-
-/// Moves a cold Claude Code session (including legacy `claude-agent-acp`
-/// rows) to the admitted Claude Code SDK CLI; validation admits no other
-/// binding whose digest differs.
-fn rebind_claude_sdk_session(
-    database: &sage_db::database::Database,
-    owner: &RuntimeOwner,
-    binding_digest: &str,
-    harness_version: &str,
-) -> Result<(), CodexSessionError> {
-    let updated = database
-        .connection()
-        .execute(
-            "UPDATE agent_sessions SET binding_id=?6,binding_digest=?4,harness_version=?5
-             WHERE project_id=?1 AND chat_id=?2 AND id=?3
-               AND binding_id IN (?6, ?7)
-               AND state IN ('created','ready') AND residency='cold'",
-            params![
-                owner.project_id.as_str(),
-                owner.chat_id.as_str(),
-                owner.session_id.as_str(),
-                binding_digest,
-                harness_version,
-                crate::acp::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID,
-                crate::acp::bindings::claude::LEGACY_CLAUDE_BINDING_ID,
-            ],
-        )
-        .map_err(|_| CodexSessionError::Intent)?;
-    (updated == 1)
-        .then_some(())
-        .ok_or(CodexSessionError::Intent)
 }
 
 fn validate_session_identity(

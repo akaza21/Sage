@@ -226,6 +226,7 @@ fn legacy_claude_acp_sqlite_session_rebinds_cleanly_to_claude_sdk() {
             &project_root,
         )
         .unwrap();
+        let expected_digest = admitted.identity().binding_digest;
         let (_, prepared) = service
             .prepare_session_activation(
                 admitted,
@@ -246,15 +247,10 @@ fn legacy_claude_acp_sqlite_session_rebinds_cleanly_to_claude_sdk() {
             prepared.intent.mode,
             ActivationMode::Resume { .. }
         ));
-        let stored_binding: String = database
-            .connection()
-            .query_row(
-                "SELECT binding_id FROM agent_sessions WHERE id=?1",
-                [legacy_session_id.as_str()],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(stored_binding, "claude-code-sdk");
+        // The historical SQLite identity row stays immutable under
+        // `deny_agent_session_identity_mutation` while activation runs on
+        // `claude-code-sdk`.
+        assert_eq!(prepared.intent.binding_digest, expected_digest);
         service.shutdown_blocking().unwrap();
         fs::remove_dir_all(fixture_root).unwrap();
     });
@@ -316,6 +312,11 @@ fn admitted_codex_session_start_persists_the_exact_curated_identity() {
             .admitted()
             .unwrap()
             .binding_digest_hex()
+            .to_owned();
+        let expected_version = registration
+            .admitted()
+            .unwrap()
+            .harness_version()
             .to_owned();
         let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
         let root = std::env::current_dir().unwrap().canonicalize().unwrap();
@@ -387,10 +388,7 @@ fn admitted_codex_session_start_persists_the_exact_curated_identity() {
             .unwrap();
         assert_eq!(identity.0, "codex-app-server");
         assert_eq!(identity.1, expected_digest);
-        assert_eq!(
-            identity.2.as_deref(),
-            Some(sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION)
-        );
+        assert_eq!(identity.2.as_deref(), Some(expected_version.as_str()));
         service.shutdown_blocking().unwrap();
     });
 }
