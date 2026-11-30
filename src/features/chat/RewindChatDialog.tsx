@@ -41,7 +41,7 @@ export function RewindChatDialog({
             ...(withFiles ? { files: true } : {}),
           },
           // A file rewind always reports what it restored.
-          "Conversation rewound; files unchanged",
+          "Conversation undone; files unchanged",
         ))
       ) {
         if (withFiles) setAsked((count) => count + 1);
@@ -75,7 +75,7 @@ export function RewindChatDialog({
         if (!pending.current) onClose();
       }}
     >
-      <h2 id={title}>Rewind conversation from here</h2>
+      <h2 id={title}>Undo to this point</h2>
       <p>Remove this message and later replies from the conversation.</p>
       <FileRewindPreview found={found} />
       {found !== undefined && !files ? <p>Files stay as they are.</p> : null}
@@ -86,7 +86,7 @@ export function RewindChatDialog({
           disabled={busy}
           onClick={() => void rewind(true)}
         >
-          Rewind files and conversation
+          Undo files and conversation
         </button>
       ) : null}
       <button
@@ -96,7 +96,7 @@ export function RewindChatDialog({
         disabled={busy}
         onClick={() => void rewind(false)}
       >
-        {files?.fileCount ? "Rewind conversation only" : "Confirm rewind"}
+        {files?.fileCount ? "Undo conversation only" : "Undo to this point"}
       </button>
       {status.kind === "failed" ? (
         <p role="status">

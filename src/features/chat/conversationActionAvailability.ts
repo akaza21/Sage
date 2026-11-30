@@ -43,13 +43,13 @@ export function conversationActions(
   );
 }
 
-/** One fold per page: the ids of loaded turns that offer rewind or fork. */
+/** One fold per page: loaded turns that offer rewind or fork. */
 export function pageConversationActions(page: AcpChatPage) {
   const state = conversationState(page);
-  const offered = new Set<string>();
+  const offered = new Map<string, { rewind: boolean; fork: boolean }>();
   for (const turn of page.turns) {
     const actions = loadedTurnActions(page, turn, state, true);
-    if (actions.rewind || actions.fork) offered.add(turn.id);
+    if (actions.rewind || actions.fork) offered.set(turn.id, actions);
   }
   return offered;
 }
@@ -62,20 +62,21 @@ function loadedTurnActions(
 ) {
   const { offer, boundary, hot, sessionId, busy, latest, undoTurn } = state;
   const latestOnly = offer?.targets === "latestTurn";
-  const available =
+  const baseAvailable =
     offer &&
     (latestOnly ? undoTurn === turn.id : turn.conversationTarget === true) &&
     turn.ordinal > boundary &&
     loaded &&
     sessionId === turn.sessionId &&
-    hot &&
     turn.terminalAt != null &&
     !busy &&
     (!latestOnly || turn.id === latest);
+  const rewindAvailable = baseAvailable && (hot || Boolean(offer.onResume && !latestOnly));
   return {
-    rewind: !!(available && offer.effects.conversation),
+    rewind: !!(rewindAvailable && offer.effects.conversation),
     fork: !!(
-      available &&
+      baseAvailable &&
+      hot &&
       !latestOnly &&
       !offer.forkLatest &&
       offer.forkAt &&

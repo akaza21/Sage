@@ -12,8 +12,8 @@ export type SessionControlStatus =
   | { kind: "done"; message: string }
   | { kind: "failed"; message: string };
 
-/** `control` addressed to the chat's running session, or `null` when none runs. */
-export function sessionRequest<Control>(
+/** `control` addressed to the chat's session (running, or cold `onResume` conversation rewind). */
+export function sessionRequest<Control extends { kind: string; files?: boolean }>(
   chatId: string | null | undefined,
   control: Control,
 ) {
@@ -21,12 +21,26 @@ export function sessionRequest<Control>(
   const session = context?.page.sessions.find(
     (item) => item.id === context.page.currentSessionId,
   );
-  return context && session?.runtimeEpoch
+  if (!context || !session) return null;
+  if (session.runtimeEpoch) {
+    return {
+      ...context.scope,
+      projectGeneration: context.commandProjectGeneration,
+      sessionId: session.id,
+      runtimeEpoch: session.runtimeEpoch,
+      control,
+    };
+  }
+  const coldRewind =
+    control.kind === "rewindConversation" &&
+    !control.files &&
+    session.capabilities?.rewind?.onResume === true &&
+    session.capabilities.rewind.targets !== "latestTurn";
+  return coldRewind
     ? {
         ...context.scope,
         projectGeneration: context.commandProjectGeneration,
         sessionId: session.id,
-        runtimeEpoch: session.runtimeEpoch,
         control,
       }
     : null;

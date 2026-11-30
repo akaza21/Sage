@@ -161,39 +161,36 @@ test("T11a: an earlier prompt rewinds after confirmation and one retry restores 
   });
   const actions = page.locator(".acp-prompt-actions");
   await expect(actions).toHaveCount(2);
+  await expect(
+    actions.first().getByRole("button", { name: "Undo to this point", exact: true }),
+  ).toBeVisible();
   await actions
     .first()
     .getByRole("button", { name: "Message actions", exact: true })
     .click();
   const menu = page.getByRole("menu", { name: "Prompt actions" });
   await expect(
-    menu.getByRole("menuitem", { name: "Rewind here", exact: true }),
-  ).toBeVisible();
-  await expect(
     menu.getByRole("menuitem", { name: "Fork from here", exact: true }),
   ).toBeVisible();
   await waitForAnimations(menu);
   await expect(workbench).toHaveScreenshot("rewind-prompt-actions.png");
-  await menu
-    .getByRole("menuitem", { name: "Rewind here", exact: true })
-    .click();
   await page.keyboard.press("Escape");
-  const trigger = actions
+  const undoBtn = actions
     .first()
-    .getByRole("button", { name: "Message actions", exact: true });
-  await expect(trigger).toBeFocused();
-  await trigger.click();
-  await menu
-    .getByRole("menuitem", { name: "Rewind here", exact: true })
-    .click();
+    .getByRole("button", { name: "Undo to this point", exact: true });
+  await undoBtn.click();
+  await page.keyboard.press("Escape");
+  await expect(undoBtn).toBeFocused();
+  await undoBtn.click();
   await page
-    .getByRole("button", { name: "Confirm rewind", exact: true })
+    .getByRole("button", { name: "Undo to this point", exact: true })
+    .last()
     .click();
   await expect(
     page.getByText("Harness declined rewind.", { exact: false }),
   ).toHaveCount(1);
   await page
-    .getByRole("dialog", { name: "Rewind conversation from here" })
+    .getByRole("dialog", { name: "Undo to this point" })
     .getByRole("button", { name: "Retry", exact: true })
     .click();
   await expect(actions).toHaveCount(0);
@@ -215,14 +212,10 @@ async function openFileRewind(
   const actions = page.locator(".acp-prompt-actions");
   await actions
     .first()
-    .getByRole("button", { name: "Message actions", exact: true })
-    .click();
-  await page
-    .getByRole("menu", { name: "Prompt actions" })
-    .getByRole("menuitem", { name: "Rewind here", exact: true })
+    .getByRole("button", { name: "Undo to this point", exact: true })
     .click();
   const dialog = page.getByRole("dialog", {
-    name: "Rewind conversation from here",
+    name: "Undo to this point",
   });
   const sent = () =>
     page.evaluate(
@@ -257,11 +250,11 @@ test("T11b: a preview lists the files, then files and conversation rewind", asyn
     dialog.getByText("Rewind does not undo shell commands", { exact: false }),
   ).toBeVisible();
   await expect(
-    dialog.getByRole("button", { name: "Rewind conversation only" }),
+    dialog.getByRole("button", { name: "Undo conversation only" }),
   ).toBeFocused();
   await expect(workbench).toHaveScreenshot("rewind-files-preview.png");
   await dialog
-    .getByRole("button", { name: "Rewind files and conversation" })
+    .getByRole("button", { name: "Undo files and conversation" })
     .click();
   await expect(actions).toHaveCount(0);
   rewound(await sent(), { files: true });
@@ -279,10 +272,10 @@ test("T11b: files changed since the agent wrote them refuse a file rewind", asyn
   );
   await expect(dialog.getByRole("listitem")).toHaveText(["src/app.ts"]);
   await expect(
-    dialog.getByRole("button", { name: "Rewind files and conversation" }),
+    dialog.getByRole("button", { name: "Undo files and conversation" }),
   ).toHaveCount(0);
   await dialog
-    .getByRole("button", { name: "Rewind conversation only", exact: true })
+    .getByRole("button", { name: "Undo conversation only", exact: true })
     .click();
   await expect(actions).toHaveCount(0);
   rewound(await sent(), {});
@@ -513,11 +506,9 @@ test("T22b: latest-turn actions appear only at the offered undo prompt", async (
     .last()
     .locator(".acp-turn__items > :has(.acp-message--user)");
   await prompt.hover();
-  await prompt
-    .getByRole("button", { name: "Message actions", exact: true })
-    .click();
-  const menu = page.getByRole("menu", { name: "Prompt actions" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["Rewind here"]);
+  await expect(
+    prompt.getByRole("button", { name: "Undo to this point", exact: true }),
+  ).toBeVisible();
 });
 
 test("T11c: a latest-only fork offer rewinds an earlier prompt and forks from the latest answer", async ({
@@ -545,18 +536,13 @@ test("T11c: a latest-only fork offer rewinds an earlier prompt and forks from th
     .locator(".acp-turn__items > :has(.acp-message--user)");
   await earlier.hover();
   await earlier
-    .getByRole("button", { name: "Message actions", exact: true })
-    .click();
-  const menu = page.getByRole("menu", { name: "Prompt actions" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["Rewind here"]);
-  await menu
-    .getByRole("menuitem", { name: "Rewind here", exact: true })
+    .getByRole("button", { name: "Undo to this point", exact: true })
     .click();
   const dialog = page.getByRole("dialog", {
-    name: "Rewind conversation from here",
+    name: "Undo to this point",
   });
   await dialog
-    .getByRole("button", { name: "Confirm rewind", exact: true })
+    .getByRole("button", { name: "Undo to this point", exact: true })
     .click();
   await dialog.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(turns).toHaveCount(0);
@@ -586,12 +572,15 @@ test.describe("T22b: no-hover devices", () => {
     await page.mouse.move(0, 0);
     const actions = page.locator(".acp-prompt-actions").first();
     await expect(actions).toHaveCSS("opacity", "1");
+    await expect(
+      actions.getByRole("button", { name: "Undo to this point", exact: true }),
+    ).toBeVisible();
     await actions
       .getByRole("button", { name: "Message actions", exact: true })
       .tap();
     await expect(
       page.getByRole("menu", { name: "Prompt actions" }).getByRole("menuitem"),
-    ).toHaveText(["Rewind here", "Fork from here"]);
+    ).toHaveText(["Fork from here"]);
   });
 });
 
@@ -606,14 +595,14 @@ test("T11a: a fork-only offer has no in-place rewind and explains the shared fol
   });
   const actions = page.locator(".acp-prompt-actions");
   await expect(actions).toHaveCount(2);
+  await expect(
+    actions.first().getByRole("button", { name: "Undo to this point", exact: true }),
+  ).toHaveCount(0);
   await actions
     .first()
     .getByRole("button", { name: "Message actions", exact: true })
     .click();
   const menu = page.getByRole("menu", { name: "Prompt actions" });
-  await expect(
-    menu.getByRole("menuitem", { name: "Rewind here", exact: true }),
-  ).toHaveCount(0);
   await menu
     .getByRole("menuitem", { name: "Fork from here", exact: true })
     .click();
@@ -646,7 +635,7 @@ test("T11a: message actions load only after their menu opens", async ({
     .getByRole("button", { name: "Message actions", exact: true })
     .click();
   await expect(
-    page.getByRole("menuitem", { name: "Rewind here", exact: true }),
+    page.getByRole("menuitem", { name: "Fork from here", exact: true }),
   ).toBeVisible();
   expect(requested.has("/src/features/chat/UserMessageActions.tsx")).toBe(true);
   await page.keyboard.press("Escape");

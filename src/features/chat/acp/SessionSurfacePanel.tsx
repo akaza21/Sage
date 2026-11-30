@@ -1,19 +1,11 @@
-import { useId, useRef, useState } from "react";
+import { useState } from "react";
 import { useStore } from "zustand";
 import { acpProjectionStoreFor } from "../../../app/acpProjectionRegistry";
 import { openBackgroundTaskView } from "../../../workbench/agentPaneViewOpen";
 import { decodeSessionSurface } from "../../../services/acpSessionSurface";
-import { lucideIcon } from "../../../ui/leanIconCore";
-import { MenuPopover } from "../../../ui/MenuPopover";
-import { AnswerActionButton } from "../AnswerActions";
 import { FileRewindPreview, useFileRewindPreview } from "../FileRewindPreview";
 import "./session-surface.css";
 import { useSessionControl } from "./useSessionControl";
-
-const Undo2 = lucideIcon("undo-2", [
-  "M9 14 4 9l5-5",
-  "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11",
-]);
 
 const STATE_LABEL = {
   running: "Running",
@@ -129,98 +121,6 @@ export function BackgroundProcesses({
         })}
       </ul>
       <SessionStatus status={status} />
-    </>
-  );
-}
-
-/** Compact inline "Undo last turn" icon button placed between Copy and Retry. */
-export function InlineUndoTurnAction({
-  surface,
-  chatId,
-}: {
-  surface: unknown;
-  chatId: string;
-}) {
-  const { status, run } = useSessionControl(chatId || undefined);
-  const [confirming, setConfirming] = useState(false);
-  const [asked, setAsked] = useState(0);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuId = useId();
-  const decoded = decodeSessionSurface(surface);
-  const undoTurn = decoded?.undoTurn;
-  const keepsFiles = decoded?.undoKeepsFiles === true;
-  const previews = decoded?.undoPreviewsFiles;
-  const found = useFileRewindPreview(
-    chatId,
-    confirming && previews ? undoTurn : null,
-    asked,
-  );
-  const held =
-    confirming &&
-    previews &&
-    !(typeof found === "object" && (!!found?.caveat || !found?.fileCount));
-  if (!undoTurn) return null;
-  const undo = (keepFiles?: true) => {
-    setConfirming(false);
-    void run(
-      { kind: "undoTurn", turnId: undoTurn, ...(keepFiles && { keepFiles }) },
-      keepsFiles || keepFiles
-        ? "Last turn removed; files unchanged"
-        : "Changes undone",
-    );
-  };
-  return (
-    <>
-      <AnswerActionButton
-        ref={triggerRef}
-        label="Undo last turn"
-        disabled={status.kind === "pending"}
-        aria-haspopup="dialog"
-        aria-expanded={confirming}
-        aria-controls={confirming ? menuId : undefined}
-        onClick={() => {
-          setAsked((count) => count + 1);
-          setConfirming((open) => !open);
-        }}
-      >
-        <Undo2 size={14} aria-hidden="true" />
-      </AnswerActionButton>
-      {confirming ? (
-        <MenuPopover
-          id={menuId}
-          open
-          role="dialog"
-          ariaLabel="Undo last turn"
-          placement="above-start"
-          triggerRef={triggerRef}
-          onDismiss={() => setConfirming(false)}
-          className="answer-more-menu"
-        >
-          <div className="acp-session-surface__preview">
-            <FileRewindPreview found={found} />
-            <button
-              type="button"
-              className="acp-session-surface__undo"
-              disabled={status.kind === "pending"}
-              aria-disabled={held || undefined}
-              onClick={() => {
-                if (!held) undo();
-              }}
-            >
-              Confirm undo
-            </button>
-            {held && found !== undefined ? (
-              <button
-                type="button"
-                className="acp-session-surface__undo"
-                onClick={() => undo(true)}
-              >
-                Undo conversation only; files stay
-              </button>
-            ) : null}
-          </div>
-        </MenuPopover>
-      ) : null}
     </>
   );
 }

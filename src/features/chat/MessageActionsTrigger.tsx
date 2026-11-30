@@ -1,4 +1,5 @@
 import { useContext, useId, useState, type ComponentProps } from "react";
+import { lucideIcon } from "../../ui/leanIconCore";
 import { Ellipsis } from "../../ui/leanIcons";
 import { isSideChatId } from "../../workbench/sideChatState";
 import { AnswerActionButton, AnswerActions } from "./AnswerActions";
@@ -8,7 +9,13 @@ import type { AnswerMoreActions } from "./ForkChat";
 import type * as ConversationChunk from "./ConversationActions";
 import type { AcpChatPage, AcpItem, TurnProjection } from "../../domain/acp";
 import { pageConversationActions } from "./conversationActionAvailability";
+import { ConversationRequestContext } from "./forkChatRequest";
 import { PromptPageContext } from "./acp/TurnPrompts";
+
+const Undo2 = lucideIcon("undo-2", [
+  "M9 14 4 9l5-5",
+  "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11",
+]);
 
 const ConversationPart = lazyParts<typeof ConversationChunk>(
   () => import("./ConversationActions"),
@@ -43,8 +50,7 @@ const offeredTurns = (page: AcpChatPage) => {
   return offered;
 };
 
-/** Time and copy on hover beneath the prompt; the menu trigger shows only
- * when it would offer rewind or fork. */
+/** Time, copy, inline Undo, and optional fork menu beneath the user prompt. */
 export function PromptActions({
   item,
   turn,
@@ -53,17 +59,32 @@ export function PromptActions({
   turn: TurnProjection;
 }) {
   const page = useContext(PromptPageContext);
-  return page && item.kind === "text" && item.payload.role === "user" ? (
-    <AnswerActions text={item.payload.text} createdAt={item.createdAt} prompt>
-      {offeredTurns(page).has(turn.id) ? (
-        <MessageActionsTrigger
-          page={page}
-          turn={turn}
-          text={item.payload.text}
-        />
+  const requestFork = useContext(ConversationRequestContext);
+  if (!page || item.kind !== "text" || item.payload.role !== "user") return null;
+  const actions = offeredTurns(page).get(turn.id);
+  const text = item.payload.text;
+  return (
+    <AnswerActions text={text} createdAt={item.createdAt} prompt>
+      {actions?.rewind && requestFork ? (
+        <AnswerActionButton
+          label="Undo to this point"
+          onClick={() =>
+            requestFork({
+              kind: "rewind",
+              chatId: page.chatId,
+              turnId: turn.id,
+              text,
+            })
+          }
+        >
+          <Undo2 size={14} aria-hidden="true" />
+        </AnswerActionButton>
+      ) : null}
+      {actions?.fork ? (
+        <MessageActionsTrigger page={page} turn={turn} />
       ) : null}
     </AnswerActions>
-  ) : null;
+  );
 }
 
 function canForkAnswer(page: AcpChatPage, forkable?: boolean) {
@@ -88,30 +109,20 @@ export function MessageActionsTrigger(
   const close = () => setTrigger(null);
   const ref = { current: trigger };
   const showMore = Boolean(props.turn || canForkAnswer(props.page, props.forkable));
-  const showUndo = Boolean(!props.turn && props.forkable && props.page.sessionSurface);
-  if (!showMore && !showUndo) return null;
+  if (!showMore) return null;
   return (
     <>
-      {showMore ? (
-        <AnswerActionButton
-          label={props.turn ? "Message actions" : "More actions"}
-          aria-haspopup="menu"
-          aria-expanded={!!trigger}
-          aria-controls={trigger ? menuId : undefined}
-          data-fork-trigger={props.forkable || undefined}
-          onClick={(e) => setTrigger(trigger ? null : e.currentTarget)}
-        >
-          <Ellipsis size={14} aria-hidden="true" />
-        </AnswerActionButton>
-      ) : null}
-      {showUndo ? (
-        <ConversationView
-          view="InlineUndoTurnAction"
-          surface={props.page.sessionSurface}
-          chatId={props.page.chatId}
-        />
-      ) : null}
-      {trigger && showMore && (
+      <AnswerActionButton
+        label={props.turn ? "Message actions" : "More actions"}
+        aria-haspopup="menu"
+        aria-expanded={!!trigger}
+        aria-controls={trigger ? menuId : undefined}
+        data-fork-trigger={props.forkable || undefined}
+        onClick={(e) => setTrigger(trigger ? null : e.currentTarget)}
+      >
+        <Ellipsis size={14} aria-hidden="true" />
+      </AnswerActionButton>
+      {trigger && (
         <ConversationPart
           part="AnswerMoreActions"
           {...props}

@@ -94,7 +94,6 @@ export function AnswerMoreActions({
   onCopy,
   forkable,
   turn: prompt,
-  text,
   trigger,
   menuId,
   onDismiss,
@@ -103,7 +102,6 @@ export function AnswerMoreActions({
   onCopy?: () => void;
   forkable?: boolean;
   turn?: TurnProjection;
-  text?: string;
   trigger: RefObject<HTMLButtonElement | null>;
   menuId: string;
   onDismiss: () => void;
@@ -146,7 +144,6 @@ export function AnswerMoreActions({
         <UserMessageActions
           page={page}
           turn={prompt}
-          text={text ?? ""}
           onDismiss={() => {
             trigger.current?.focus();
             onDismiss();

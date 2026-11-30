@@ -60,6 +60,12 @@ const cases: {
     expected: [false, false],
   },
   { name: "cold session", offer: all, cold: true, expected: [false, false] },
+  {
+    name: "cold onResume session",
+    offer: { ...all, onResume: true, targets: "anyUserMessage" },
+    cold: true,
+    expected: [true, false],
+  },
   { name: "busy session", offer: all, busy: true, expected: [false, false] },
   {
     name: "compacted prefix",

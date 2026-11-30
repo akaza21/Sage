@@ -350,54 +350,65 @@ it("offers Retry and Branch only on the latest answer, following its session's r
   expect(within(row(2)).queryByRole("button", { name: "More actions" })).toBeNull();
 });
 
-it("shows inline Undo last turn between Copy and Retry when sessionSurface arrives on the latest turn", async () => {
+it("shows inline Undo to this point next to Copy on rewindable user prompts (AGY layout)", async () => {
   const undoId = "turn-6f9619ff-8b86-d011-b42d-00cf4fc964ff" as AcpChatPage["turns"][number]["id"];
-  const base = page("completed");
-  const initial: AcpChatPage = {
-    ...base,
-    turns: [{ ...base.turns[0], id: undoId }],
+  const base = forkable(page("completed"));
+  base.sessions[0].capabilities.rewind = {
+    effects: { conversation: true, files: true },
+    targets: "anyUserMessage",
+    forkAt: false,
+    onResume: true,
   };
-  const { rerender } = render(
-    <AcpChatPresentation
-      page={initial}
-      projectRoots={[]}
-      hasEarlier={false}
-      loadingEarlier={false}
-      historyError={null}
-      retentionIncomplete={false}
-      onRetry={vi.fn()}
-    />,
-  );
-  const withUndo: AcpChatPage = {
-    ...initial,
-    sessionSurface: {
-      activities: [],
-      undoTurn: undoId,
-    },
+  const promptTurn: TurnProjection = {
+    ...base.turns[0],
+    id: undoId,
+    terminalAt: 5001,
+    conversationTarget: true,
+    items: [
+      {
+        ...textItem(),
+        id: "prompt-1" as never,
+        ordinal: 0,
+        lifecycle: "completed",
+        payload: { role: "user", text: "Revert from here" },
+      },
+      { ...textItem(), ordinal: 1, lifecycle: "completed" },
+    ],
   };
-  rerender(
-    <AcpChatPresentation
-      page={withUndo}
-      projectRoots={[]}
-      hasEarlier={false}
-      loadingEarlier={false}
-      historyError={null}
-      retentionIncomplete={false}
-      onRetry={vi.fn()}
-    />,
+  const requested = vi.fn();
+  render(
+    <ConversationRequestContext.Provider value={requested}>
+      <AcpChatPresentation
+        page={{ ...base, turns: [promptTurn] }}
+        projectRoots={[]}
+        hasEarlier={false}
+        loadingEarlier={false}
+        historyError={null}
+        retentionIncomplete={false}
+        onRetry={vi.fn()}
+      />
+    </ConversationRequestContext.Provider>,
   );
-  const row = screen.getByRole("group", { name: "Message actions" });
-  const undoBtn = await within(row).findByRole("button", {
-    name: "Undo last turn",
+  const promptRow = screen.getByRole("group", { name: "Prompt actions" });
+  const undoBtn = await within(promptRow).findByRole("button", {
+    name: "Undo to this point",
   });
-  const buttons = within(row)
+  expect(undoBtn).toHaveAttribute("data-tooltip", "Undo to this point");
+  const promptButtons = within(promptRow)
     .getAllByRole("button")
     .map((btn) => btn.getAttribute("aria-label"));
-  expect(buttons).toEqual(["Copy", "Undo last turn", "Retry"]);
+  expect(promptButtons).toEqual(["Copy prompt", "Undo to this point"]);
   fireEvent.click(undoBtn);
+  expect(requested).toHaveBeenCalledWith({
+    kind: "rewind",
+    chatId: base.chatId,
+    turnId: undoId,
+    text: "Revert from here",
+  });
+  const answerRow = screen.getByRole("group", { name: "Message actions" });
   expect(
-    await screen.findByRole("button", { name: "Confirm undo" }),
-  ).toBeVisible();
+    within(answerRow).queryByRole("button", { name: "Undo last turn" }),
+  ).toBeNull();
 });
 
 it("gives the latest answer the same timed row", () => {

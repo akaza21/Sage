@@ -65,7 +65,7 @@ export interface SessionControlRequest {
   projectGeneration: string;
   chatId: string;
   sessionId: string;
-  runtimeEpoch: string;
+  runtimeEpoch?: string;
   control: SessionControlIntent;
 }
 

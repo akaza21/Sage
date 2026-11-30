@@ -2,6 +2,7 @@ use super::{file_rewind, *};
 use crate::acp::{ipc::ProjectionChangedV1, store::UndoneThread, turn_undo::stage_turn_undo};
 use sage_acp_protocol::{contract::SageTurnId, scheduler::RuntimeOwner};
 
+mod cold;
 mod route;
 use route::Rewind;
 

@@ -184,3 +184,96 @@ fn runtime_checkpoint_undo_cannot_undo_consecutively() {
     checkpoint.0.turn("turn-3", 2);
     assert_eq!(offer(&checkpoint, "turn-3"), (Some("turn-3".into()), true));
 }
+
+#[test]
+fn cold_on_resume_session_allows_chained_multi_turn_rewinds() {
+    let (fixture, service) = running(CLAUDE_SDK_BINDING_ID);
+    let session = SageAgentSessionId::parse("session-a").unwrap();
+    let t1 = SageTurnId::parse("turn-00000000-0000-4000-8000-000000000001").unwrap();
+    let t2 = SageTurnId::parse("turn-00000000-0000-4000-8000-000000000002").unwrap();
+    let t3 = SageTurnId::parse("turn-00000000-0000-4000-8000-000000000003").unwrap();
+    let runtime_epoch = RuntimeEpoch::new(fixture.epoch() as u64).unwrap();
+    for (ordinal, id) in [(0, &t1), (1, &t2), (2, &t3)] {
+        fixture.turn(id.as_str(), ordinal);
+        let mut conn = fixture.database.write_connection().unwrap();
+        let tx = conn.transaction().unwrap();
+        crate::acp::store::rewind::record_native_turn(
+            &tx,
+            &crate::acp::store::AdapterStoreOwner {
+                project_id: fixture.project.clone(),
+                chat_id: fixture.chat.clone(),
+                session_id: session.clone(),
+                runtime_epoch,
+                turn_id: id.clone(),
+                binding_digest: "a".repeat(64),
+                external_session_id: sage_acp_protocol::intent::ExternalId::new(
+                    "externalSessionId",
+                    "thread-a",
+                )
+                .unwrap(),
+            },
+            &sage_acp_protocol::intent::ExternalId::new("nativeTurnId", id.as_str()).unwrap(),
+            10 + ordinal,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+    // Simulate a parked/cold session (e.g. after app restart or prior undo).
+    fixture
+        .database
+        .connection()
+        .execute_batch(
+            "UPDATE session_runtime_epochs SET state='exited',terminal_at=50 WHERE state='running';
+             UPDATE agent_sessions SET residency='cold' WHERE id='session-a';",
+        )
+        .unwrap();
+
+    // First cold undo: undo to turn 2 (removes turns 2 and 3, leaves turn 1).
+    service
+        .rewind_conversation_cold_with(
+            &fixture.project,
+            &fixture.chat,
+            &session,
+            t2.clone(),
+            |_, _, _| Ok::<_, &str>(Some("reply-before-turn-2".to_owned())),
+        )
+        .unwrap();
+    assert_eq!(fixture.page_turns(), vec![t1.as_str().to_owned()]);
+    assert_eq!(
+        fixture.pending(),
+        Some((t2.as_str().into(), crate::acp::store::UndoneThread::Cut))
+    );
+
+    // Chained second cold undo: undo back to turn 1 (clears thread -> Restart).
+    service
+        .rewind_conversation_cold_with(
+            &fixture.project,
+            &fixture.chat,
+            &session,
+            t1.clone(),
+            |_, _, _| Ok::<_, &str>(None),
+        )
+        .unwrap();
+    assert!(fixture.page_turns().is_empty());
+    assert_eq!(
+        fixture.pending(),
+        Some((t1.as_str().into(), crate::acp::store::UndoneThread::Restart))
+    );
+}
+
+#[test]
+fn cold_rewind_is_refused_for_non_on_resume_sessions() {
+    let (fixture, service) = running("checkpoint-fixture");
+    let session = SageAgentSessionId::parse("session-a").unwrap();
+    let t1 = SageTurnId::parse("turn-00000000-0000-4000-8000-000000000001").unwrap();
+    fixture.turn(t1.as_str(), 0);
+    let err = service
+        .rewind_conversation_cold_with(&fixture.project, &fixture.chat, &session, t1, |_, _, _| {
+            Ok::<_, &str>(None)
+        })
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        crate::acp::errors::SessionControlError::Unavailable
+    ));
+}

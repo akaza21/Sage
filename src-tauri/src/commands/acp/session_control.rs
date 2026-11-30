@@ -26,7 +26,8 @@ pub(crate) struct SessionControlRequest {
     project_generation: ProjectGeneration,
     chat_id: SageChatId,
     session_id: SageAgentSessionId,
-    runtime_epoch: RuntimeEpoch,
+    #[serde(default)]
+    runtime_epoch: Option<RuntimeEpoch>,
     control: ControlIntent,
 }
 
@@ -102,14 +103,37 @@ pub(crate) async fn control_acp_session(
     if snapshot.session_id.as_ref() != Some(&request.session_id) {
         return Err(intent_error(IntentError::ForeignSession));
     }
-    if snapshot.runtime_epoch != Some(request.runtime_epoch) {
-        return Err(intent_error(IntentError::StaleRuntimeEpoch));
-    }
+    let runtime_epoch = match (snapshot.runtime_epoch, request.runtime_epoch) {
+        (Some(live), Some(req)) if live == req => live,
+        (None, None) => {
+            if let ControlIntent::RewindConversation {
+                before,
+                files: false,
+            } = request.control
+            {
+                let summary = state
+                    .acp
+                    .rewind_conversation_cold(
+                        &request.project_id,
+                        &request.chat_id,
+                        &request.session_id,
+                        before,
+                    )
+                    .map_err(control_error)?;
+                return Ok(SessionControlResponse {
+                    summary: summary.map(|s| s.as_str().to_owned()),
+                    preview: None,
+                });
+            }
+            return Err(intent_error(IntentError::StaleRuntimeEpoch));
+        }
+        _ => return Err(intent_error(IntentError::StaleRuntimeEpoch)),
+    };
     let owner = RuntimeOwner {
         project_id: request.project_id.clone(),
         chat_id: request.chat_id.clone(),
         session_id: request.session_id.clone(),
-        runtime_epoch: request.runtime_epoch,
+        runtime_epoch,
     };
     let control = match request.control {
         ControlIntent::PreviewRewind { before } => {
@@ -226,5 +250,16 @@ mod tests {
             }))
             .is_err()
         );
+        let cold_rewind: SessionControlRequest = serde_json::from_value(json!({
+            "projectId":"project-one", "projectGeneration":"1", "chatId":"chat-one",
+            "sessionId":"session-one",
+            "control":{"kind":"rewindConversation","before":"turn-6f9619ff-8b86-d011-b42d-00cf4fc964ff"}
+        }))
+        .unwrap();
+        assert!(cold_rewind.runtime_epoch.is_none());
+        assert!(matches!(
+            cold_rewind.control,
+            ControlIntent::RewindConversation { files: false, .. }
+        ));
     }
 }
