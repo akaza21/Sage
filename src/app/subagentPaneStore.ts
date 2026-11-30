@@ -55,12 +55,18 @@ export function subagentLabelForTarget(
 ): string {
   const fallback = cleanTabLabel(target.label) || "Subagent";
   if (!page) return fallback;
-  const item = page.turns
-    .flatMap((turn) => turn.items)
-    .find(
-      (candidate): candidate is Extract<AcpItem, { kind: "collaboration" }> =>
-        candidate.id === target.itemId && candidate.kind === "collaboration",
-    );
+  let item: Extract<AcpItem, { kind: "collaboration" }> | undefined;
+  outer: for (const turn of page.turns) {
+    for (const candidate of turn.items) {
+      if (
+        candidate.id === target.itemId &&
+        candidate.kind === "collaboration"
+      ) {
+        item = candidate;
+        break outer;
+      }
+    }
+  }
   if (!item) return fallback;
   const keys =
     item.payload.agentKeys ??
@@ -299,9 +305,13 @@ export const useSubagentPaneStore = create<SubagentPaneStore>((set) => ({
       if (!sameSubagentTarget(state.open, target)) {
         return { tabs: nextTabs };
       }
-      const remainingOwnerTab = [...nextTabs]
-        .reverse()
-        .find((entry) => sameAgentArtifactOwner(entry.owner, target.owner));
+      let remainingOwnerTab: SubagentPaneTab | undefined;
+      for (let i = nextTabs.length - 1; i >= 0; i -= 1) {
+        if (sameAgentArtifactOwner(nextTabs[i].owner, target.owner)) {
+          remainingOwnerTab = nextTabs[i];
+          break;
+        }
+      }
       return {
         tabs: nextTabs,
         open: remainingOwnerTab ? toTarget(remainingOwnerTab) : null,

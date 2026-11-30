@@ -1,7 +1,8 @@
-import type {
-  HarnessActivityProjection,
-  TurnProjection,
-  TurnSessionActivity,
+import {
+  TURN_STATES,
+  type HarnessActivityProjection,
+  type TurnProjection,
+  type TurnSessionActivity,
 } from "../domain/acp";
 import { SESSION_ACTIVITIES_MAX } from "../domain/acpProjection";
 import type { BrowserOperationProjection } from "../domain/browserOperation";
@@ -9,7 +10,7 @@ import {
   isOneOf,
   isRecord,
   safeCounter,
-  safeIdentifier,
+  safeIds,
   safeInt,
   safeList,
   safeNullableIdentifier,
@@ -17,6 +18,7 @@ import {
   safeOrdinal,
   safeText,
   safeTimestamp,
+  safeTurnTimes,
 } from "./acpDesktopGuards";
 import { safeItem } from "./acpDesktopResponseItems";
 import { validateAttachedContexts } from "../domain/attachedContext";
@@ -55,12 +57,14 @@ function safeBrowserOperation(
   value: unknown,
 ): BrowserOperationProjection | null {
   if (!isRecord(value)) return null;
-  const projectId = safeIdentifier(value.projectId);
-  const chatId = safeIdentifier(value.chatId);
-  const sessionId = safeIdentifier(value.sessionId);
-  const turnId = safeIdentifier(value.turnId);
+  const ids = safeIds(value, [
+    "projectId",
+    "chatId",
+    "sessionId",
+    "turnId",
+    "operationId",
+  ] as const);
   const tabId = safeText(value.tabId, 128);
-  const operationId = safeIdentifier(value.operationId);
   const origin = safeText(value.origin, 512);
   const summary = safeText(value.summary, 512);
   const resultSummary =
@@ -82,12 +86,8 @@ function safeBrowserOperation(
     "cdp",
   ] as const);
   if (
-    !projectId ||
-    !chatId ||
-    !sessionId ||
-    !turnId ||
+    !ids ||
     !tabId ||
-    !operationId ||
     !origin ||
     !summary ||
     resultSummary === null ||
@@ -104,12 +104,8 @@ function safeBrowserOperation(
   )
     return null;
   return {
-    projectId,
-    chatId,
-    sessionId,
-    turnId,
+    ...ids,
     tabId,
-    operationId,
     operation: knownOperation ? operationKind : "unsupported",
     phase: knownOperation ? value.phase : "failed",
     origin,
@@ -154,10 +150,8 @@ function safeUsage(value: unknown): TurnProjection["usage"] | undefined | null {
 
 export function safeActivity(value: unknown): HarnessActivityProjection | null {
   if (!isRecord(value) || !isRecord(value.provenance)) return null;
-  const id = safeIdentifier(value.id);
-  const turnId = safeIdentifier(value.turnId);
+  const ids = safeIds(value, ["id", "turnId", "parentItemId"] as const);
   const parentActivityId = safeNullableIdentifier(value.parentActivityId);
-  const parentItemId = safeIdentifier(value.parentItemId);
   const revision = safeCounter(value.revision, true);
   const externalKind = safeText(value.provenance.externalKind, 128);
   const extensionSchemaId = safeNullableIdentifier(
@@ -166,10 +160,8 @@ export function safeActivity(value: unknown): HarnessActivityProjection | null {
   const safeLabel = safeNullableText(value.provenance.safeLabel, 512);
   const depth = safeInt(value.depth, 0, 255);
   if (
-    !id ||
-    !turnId ||
+    !ids ||
     parentActivityId === undefined ||
-    !parentItemId ||
     !isOneOf(value.role, ["root", "fork", "child", "unknown"] as const) ||
     !isOneOf(value.lifecycle, [
       "observed",
@@ -194,11 +186,12 @@ export function safeActivity(value: unknown): HarnessActivityProjection | null {
   )
     return null;
   return {
-    id: id as HarnessActivityProjection["id"],
-    turnId: turnId as HarnessActivityProjection["turnId"],
+    ...(ids as Pick<
+      HarnessActivityProjection,
+      "id" | "turnId" | "parentItemId"
+    >),
     parentActivityId:
       parentActivityId as HarnessActivityProjection["parentActivityId"],
-    parentItemId: parentItemId as HarnessActivityProjection["parentItemId"],
     role: value.role,
     lifecycle: value.lifecycle,
     depth,
@@ -250,7 +243,7 @@ export function safeTurn(value: unknown): TurnProjection | null {
   const items = safeList(value.items, 512, safeItem);
   const activities = safeList(value.activities, 128, safeActivity);
   if (!items || !activities) return null;
-  const id = safeIdentifier(value.id);
+  const ids = safeIds(value, ["id", "sessionId"] as const);
   const rawContext = value.attachedContext ?? [];
   if (!Array.isArray(rawContext)) return null;
   let attachedContext: TurnProjection["attachedContext"];
@@ -267,40 +260,21 @@ export function safeTurn(value: unknown): TurnProjection | null {
   // Presentation only: a mark this build cannot show leaves plain text.
   const command =
     value.command === undefined ? null : decodeTurnCommand(value.command);
-  const sessionId = safeIdentifier(value.sessionId);
   const runtimeEpoch = safeCounter(value.runtimeEpoch, false);
   const revision = safeCounter(value.revision, true);
   const ordinal = safeOrdinal(value.ordinal);
-  const createdAt = safeTimestamp(value.createdAt);
-  const updatedAt = safeTimestamp(value.updatedAt);
-  const terminalAt =
-    value.terminalAt === null ? null : safeTimestamp(value.terminalAt);
+  const times = safeTurnTimes(value);
   if (
-    !id ||
-    !sessionId ||
+    !ids ||
     !runtimeEpoch ||
     ordinal === null ||
-    !isOneOf(value.state, [
-      "queued",
-      "sending",
-      "running",
-      "waitingModel",
-      "waitingTool",
-      "waitingApproval",
-      "waitingUser",
-      "cancelling",
-      "completed",
-      "interrupted",
-      "cancelled",
-      "failed",
-      "deliveryUnknown",
-    ] as const) ||
+    !isOneOf(value.state, TURN_STATES) ||
     !revision ||
-    createdAt === null ||
-    updatedAt === null ||
-    (terminalAt === null && value.terminalAt !== null)
+    !times
   )
     return null;
+  const { id, sessionId } = ids;
+  const { createdAt, updatedAt, terminalAt } = times;
   const usage = safeUsage(value.usage);
   if (usage === null) return null;
   const terminalReason = safeTerminalReason(value.terminalReason);

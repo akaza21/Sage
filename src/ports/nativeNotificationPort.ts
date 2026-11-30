@@ -1,3 +1,4 @@
+import { listenNative } from "./desktopRuntime";
 import { invokeNative } from "./nativeInvoke";
 
 export type NotificationPreference = "off" | "backgroundTurns";
@@ -27,8 +28,5 @@ export const nativeNotificationPort: NotificationPort = {
   reportVisibility: (update) =>
     invokeNative("report_notification_visibility", { update }),
   takeChat: () => invokeNative("take_notification_chat"),
-  async listenOpen(wake) {
-    const { listen } = await import("@tauri-apps/api/event");
-    return listen("sage-notification-open-chat", wake);
-  },
+  listenOpen: (wake) => listenNative("sage-notification-open-chat", wake),
 };

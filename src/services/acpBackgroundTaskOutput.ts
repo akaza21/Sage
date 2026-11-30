@@ -18,23 +18,20 @@ export interface BackgroundOutputChunk {
   size: number;
 }
 
-const offset = (value: unknown) =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-    ? value
-    : null;
-
 export function decodeBackgroundOutput(
   value: unknown,
 ): BackgroundOutputChunk | null {
   if (!isRecord(value) || typeof value.text !== "string") return null;
-  const [start, next, dropped, size] = [
-    offset(value.start),
-    offset(value.next),
-    offset(value.dropped),
-    offset(value.size),
-  ];
-  if (start === null || next === null || dropped === null || size === null)
+  const nums = [value.start, value.next, value.dropped, value.size];
+  if (
+    !nums.every(
+      (n): n is number =>
+        typeof n === "number" && Number.isSafeInteger(n) && n >= 0,
+    )
+  ) {
     return null;
+  }
+  const [start, next, dropped, size] = nums;
   // A replacement character can stand for up to three cut bytes.
   if (next < start || next > size || value.text.length > READ_BYTES * 3)
     return null;

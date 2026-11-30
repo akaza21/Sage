@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { agentRailHoverAge } from "./agentRailHoverAge";
 import type { AgentRailTrailingState } from "./agentRailStatusView";
-import { ProjectChatRailGlyph } from "./ProjectChatActionMenu";
+import { ProjectChatRailGlyph } from "./ProjectChatRailGlyph";
 
 // One shared minute clock for row ages; it runs only while a row is shown.
 let minuteNow = Date.now();

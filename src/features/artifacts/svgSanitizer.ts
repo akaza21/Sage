@@ -1,111 +1,18 @@
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-const ALLOWED_TAGS = new Set([
-  "svg",
-  "g",
-  "path",
-  "rect",
-  "circle",
-  "ellipse",
-  "line",
-  "polyline",
-  "polygon",
-  "text",
-  "tspan",
-  "defs",
-  "marker",
-  "clippath",
-  "mask",
-  "pattern",
-  "lineargradient",
-  "radialgradient",
-  "stop",
-  "title",
-  "desc",
-  "style",
-  "switch",
-]);
+const words = (raw: string) => new Set(raw.split(" "));
 
-const ALLOWED_ATTRS = new Set([
-  "id",
-  "class",
-  "role",
-  "aria-label",
-  "aria-labelledby",
-  "aria-describedby",
-  "aria-hidden",
-  "viewbox",
-  "width",
-  "height",
-  "preserveaspectratio",
-  "transform",
-  "d",
-  "x",
-  "y",
-  "x1",
-  "y1",
-  "x2",
-  "y2",
-  "cx",
-  "cy",
-  "r",
-  "rx",
-  "ry",
-  "dx",
-  "dy",
-  "points",
-  "fill",
-  "fill-opacity",
-  "fill-rule",
-  "stroke",
-  "stroke-width",
-  "stroke-dasharray",
-  "stroke-dashoffset",
-  "stroke-linecap",
-  "stroke-linejoin",
-  "stroke-miterlimit",
-  "stroke-opacity",
-  "opacity",
-  "text-anchor",
-  "dominant-baseline",
-  "alignment-baseline",
-  "font-family",
-  "font-size",
-  "font-weight",
-  "font-style",
-  "letter-spacing",
-  "marker-start",
-  "marker-mid",
-  "marker-end",
-  "markerwidth",
-  "markerheight",
-  "markerunits",
-  "refx",
-  "refy",
-  "orient",
-  "clip-path",
-  "mask",
-  "offset",
-  "stop-color",
-  "stop-opacity",
-  "gradientunits",
-  "gradienttransform",
-  "patternunits",
-  "patterntransform",
-  "spreadmethod",
-  "xmlns",
-  "style",
-]);
+const ALLOWED_TAGS = words(
+  "svg g path rect circle ellipse line polyline polygon text tspan defs marker clippath mask pattern lineargradient radialgradient stop title desc style switch",
+);
 
-const URL_REFERENCE_ATTRS = new Set([
-  "fill",
-  "stroke",
-  "clip-path",
-  "mask",
-  "marker-start",
-  "marker-mid",
-  "marker-end",
-]);
+const ALLOWED_ATTRS = words(
+  "id class role aria-label aria-labelledby aria-describedby aria-hidden viewbox width height preserveaspectratio transform d x y x1 y1 x2 y2 cx cy r rx ry dx dy points fill fill-opacity fill-rule stroke stroke-width stroke-dasharray stroke-dashoffset stroke-linecap stroke-linejoin stroke-miterlimit stroke-opacity opacity text-anchor dominant-baseline alignment-baseline font-family font-size font-weight font-style letter-spacing marker-start marker-mid marker-end markerwidth markerheight markerunits refx refy orient clip-path mask offset stop-color stop-opacity gradientunits gradienttransform patternunits patterntransform spreadmethod xmlns style",
+);
+
+const URL_REFERENCE_ATTRS = words(
+  "fill stroke clip-path mask marker-start marker-mid marker-end",
+);
 
 const UNSAFE_CSS_RE =
   /@import|javascript:|vbscript:|expression\s*\(|-moz-binding|behavior\s*:|url\s*\(\s*['"]?\s*(?!#)/iu;
@@ -183,16 +90,11 @@ function extractDimensions(svg: SVGSVGElement): {
       height: Math.ceil(viewBox[3]),
     };
   }
-  const attrWidth = Number.parseFloat(svg.getAttribute("width") ?? "");
-  const attrHeight = Number.parseFloat(svg.getAttribute("height") ?? "");
-  return {
-    width:
-      Number.isFinite(attrWidth) && attrWidth > 0 ? Math.ceil(attrWidth) : 480,
-    height:
-      Number.isFinite(attrHeight) && attrHeight > 0
-        ? Math.ceil(attrHeight)
-        : 280,
+  const dim = (attr: "width" | "height", fallback: number) => {
+    const value = Number.parseFloat(svg.getAttribute(attr) ?? "");
+    return Number.isFinite(value) && value > 0 ? Math.ceil(value) : fallback;
   };
+  return { width: dim("width", 480), height: dim("height", 280) };
 }
 
 export interface SanitizedSvg {

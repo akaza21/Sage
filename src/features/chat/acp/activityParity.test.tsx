@@ -135,7 +135,9 @@ it.each(["failed", "cancelled", "declined"] as const)(
           : "Declined",
     );
     expect(
-      disclosure.querySelectorAll(".acp-tool-rollup__items details.acp-tool-rollup"),
+      disclosure.querySelectorAll(
+        ".acp-tool-rollup__items details.acp-tool-rollup",
+      ),
     ).toHaveLength(0);
   },
 );
@@ -255,9 +257,8 @@ it.each(["execute", "read"] as const)(
       ).toBeNull();
     } else {
       expect(screen.queryByText("Shell")).toBeNull();
-      const outputToggle = disclosure.querySelector<HTMLDetailsElement>(
-        ".acp-cmd > details",
-      )!;
+      const outputToggle =
+        disclosure.querySelector<HTMLDetailsElement>(".acp-cmd > details")!;
       expect(outputToggle.open).toBe(false);
       outputToggle.open = true;
       fireEvent(outputToggle, new Event("toggle"));
@@ -359,7 +360,8 @@ it("expanding Worked lists three collapsed per-command Ran rows", () => {
   expect(steps).toHaveLength(3);
   expect(screen.queryByText("Shell")).toBeNull();
   expect(screen.getAllByLabelText("Command line")).toHaveLength(3);
-  const outputs = root.querySelectorAll<HTMLDetailsElement>(".acp-cmd > details");
+  const outputs =
+    root.querySelectorAll<HTMLDetailsElement>(".acp-cmd > details");
   expect(outputs).toHaveLength(3);
   for (const output of outputs) expect(output.open).toBe(false);
   outputs[1].open = true;

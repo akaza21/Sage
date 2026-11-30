@@ -147,7 +147,6 @@ function trimToByteLimit(page: AcpChatPage): {
   let turns = capTurnAndItemCounts(page.turns);
   let candidate = { ...page, turns };
   let retainedBytes = pageByteLength(candidate);
-
   while (retainedBytes > MAX_RETAINED_BYTES && turns.length > 1) {
     const excessRatio = (retainedBytes - MAX_RETAINED_BYTES) / retainedBytes;
     const remove = Math.max(1, Math.floor(turns.length * excessRatio));

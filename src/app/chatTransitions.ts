@@ -46,6 +46,7 @@ export function matchesLayout(
 export function matchesExactLayout(
   snapshot: BootstrapSnapshot,
   layout: ProjectLayoutRequest,
+  rename?: readonly [chatId: string, title: string],
 ) {
   if (
     !matchesLayout(snapshot, layout) ||
@@ -62,11 +63,12 @@ export function matchesExactLayout(
     );
     return (
       projected?.kind === tab.kind &&
-      projected.title === tab.title &&
+      projected.title ===
+        (rename && tab.id === rename[0] ? rename[1] : tab.title) &&
       projected.position === tab.position &&
       projected.pinned === tab.pinned &&
       projected.dirty === tab.dirty &&
-      projected.status === tab.status &&
+      (projected.status ?? null) === (tab.status ?? null) &&
       projected.resource?.rootId === tab.resource?.rootId &&
       projected.resource?.relativePath === tab.resource?.relativePath
     );
@@ -79,30 +81,7 @@ export function matchesRenameProjection(
   chatId: string,
   title: string,
 ) {
-  if (
-    !matchesLayout(snapshot, current) ||
-    snapshot.selectedRootId !== current.selectedRootId ||
-    snapshot.selectedResource?.rootId !== current.selectedResource?.rootId ||
-    snapshot.selectedResource?.relativePath !==
-      current.selectedResource?.relativePath
-  ) {
-    return false;
-  }
-  return current.tabs.every((tab) => {
-    const projected = snapshot.tabs.find(
-      (candidate) => candidate.id === tab.id,
-    );
-    return (
-      projected?.kind === tab.kind &&
-      projected.title === (tab.id === chatId ? title : tab.title) &&
-      projected.position === tab.position &&
-      projected.pinned === tab.pinned &&
-      projected.dirty === tab.dirty &&
-      (projected.status ?? null) === (tab.status ?? null) &&
-      projected.resource?.rootId === tab.resource?.rootId &&
-      projected.resource?.relativePath === tab.resource?.relativePath
-    );
-  });
+  return matchesExactLayout(snapshot, current, [chatId, title]);
 }
 
 export function createChatTransitionContext(
@@ -115,32 +94,30 @@ export function createChatTransitionContext(
     generation: number,
   ) => {
     snapshot = await reconcileLiveBrowserTabs(snapshot);
-    if (get().projectGeneration !== generation) return;
+    const s = get();
+    if (s.projectGeneration !== generation) return;
     const projectId = snapshot.project?.id ?? null;
     set({
       ...snapshotProjection(snapshot),
-      ...projectNewChatDraft(
-        get(),
-        snapshot.project?.id ?? null,
-        snapshot.activeTabId,
-      ),
-      ...projectChatOwnership(get(), snapshot, true),
+      ...projectNewChatDraft(s, projectId, snapshot.activeTabId),
+      ...projectChatOwnership(s, snapshot, true),
       projectGeneration: generation,
       repositoryRequestGeneration: nextProjectGeneration(
-        get().repositoryRequestGeneration,
+        s.repositoryRequestGeneration,
       ),
       harnessRequestGeneration: nextProjectGeneration(
-        get().harnessRequestGeneration,
+        s.harnessRequestGeneration,
       ),
       projectTransitioning: true,
     });
+    const cur = get();
     const projectionLoads =
       snapshot.project?.roots
         .filter((root) => root.availability === "available")
-        .map((root) => get().loadDirectory(childResource(root.id))) ?? [];
+        .map((root) => cur.loadDirectory(childResource(root.id))) ?? [];
     const modelDiscovery =
       projectId && snapshot.selectedHarnessId
-        ? get().loadHarnessModelsForProjection(
+        ? cur.loadHarnessModelsForProjection(
             snapshot.selectedHarnessId,
             snapshot.selectedModelId,
             generation,
@@ -269,7 +246,43 @@ export function createChatTransitionContext(
     }
   };
 
-  return { applyProjection, loadAuthoritativeProjection, runChatTransition };
+  return {
+    applyProjection,
+    loadAuthoritativeProjection,
+    runChatTransition,
+    commitIdentityChat: (
+      failedMessage: string,
+      invoke: () => Promise<ProjectTransitionResult>,
+      failureMessage?: string,
+    ) =>
+      commitIdentityChatResult({
+        set,
+        get,
+        applyProjection,
+        loadAuthoritativeProjection,
+        failedMessage,
+        failureMessage,
+        invoke,
+      }),
+  };
+}
+
+export async function flushBeforeChatMutation(
+  set: StoreApi<WorkbenchState>["setState"],
+  get: StoreApi<WorkbenchState>["getState"],
+  label: string,
+): Promise<boolean> {
+  set({ projectTransitioning: true, error: null });
+  try {
+    await get().flushActiveEditor();
+    return true;
+  } catch (error) {
+    set({
+      projectTransitioning: false,
+      error: `${label} blocked by editor snapshot failure: ${errorMessage(error)}`,
+    });
+    return false;
+  }
 }
 
 export async function commitIdentityChatResult(input: {

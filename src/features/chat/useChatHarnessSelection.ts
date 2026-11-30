@@ -10,47 +10,11 @@ import {
 } from "../../app/harnessModelCache";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage } from "../../domain/acp";
-import type { HarnessDefinition } from "../../domain/harness";
-import type { SearchablePickerOption } from "../../ui/SearchablePicker";
 import { useAcpChatProjection } from "./acp";
-import { harnessRowStatus } from "./harnessAvailability";
 import {
   useInheritedComposerModel,
   useInheritedStore,
 } from "./inheritedComposerModelState";
-
-export function harnessPickerCandidates(
-  harnesses: readonly HarnessDefinition[],
-  selectedId?: string | null,
-  selectedSubtitle?: string,
-): SearchablePickerOption[] {
-  return (
-    harnesses
-      // Not-installed harnesses list after the options, each with Install.
-      .filter(
-        (harness) =>
-          harness.installState !== "notInstalled" || harness.id === selectedId,
-      )
-      .map<SearchablePickerOption>((harness) => {
-        const { status, disabledReason } = harnessRowStatus(
-          harness,
-          harness.id === selectedId,
-        );
-        return {
-          id: harness.id,
-          icon: harness.brand ?? "generic",
-          label: harness.name,
-          subtitle: harness.id === selectedId ? selectedSubtitle : undefined,
-          accessibleLabel: `${harness.name} — ${status}${disabledReason ? `. ${disabledReason}` : ""}`,
-          disabledReason,
-        };
-      })
-      .sort(
-        (left, right) =>
-          Number(!!left.disabledReason) - Number(!!right.disabledReason),
-      )
-  );
-}
 
 /**
  * The composer's one open popover. `disabled` closes them all; `busy` (a

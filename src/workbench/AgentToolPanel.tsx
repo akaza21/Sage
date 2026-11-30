@@ -38,19 +38,27 @@ import {
   type AgentToolResource,
 } from "./agentToolResources";
 
+function staleLaunchOwner(
+  state: ReturnType<typeof useWorkbenchStore.getState>,
+  chatId: string,
+  projectId: string,
+  generation: number,
+) {
+  return (
+    state.project?.id !== projectId ||
+    state.projectGeneration !== generation ||
+    state.projectTransitioning ||
+    pinnedAgentChatOwner() !== chatId
+  );
+}
+
 export async function launchSideChat(
   chatId: string,
   projectId: string,
   generation: number,
 ) {
   const state = useWorkbenchStore.getState();
-  if (
-    state.project?.id !== projectId ||
-    state.projectGeneration !== generation ||
-    state.projectTransitioning ||
-    pinnedAgentChatOwner() !== chatId
-  )
-    return;
+  if (staleLaunchOwner(state, chatId, projectId, generation)) return;
   const existing = useSideChatState
     .getState()
     .sides.find(
@@ -65,12 +73,13 @@ export async function launchSideChat(
   }
   const { readTranscriptQuote, openSideChat } =
     await import("../features/chat/TranscriptInteractions");
-  const current = useWorkbenchStore.getState();
   if (
-    current.project?.id !== projectId ||
-    current.projectGeneration !== generation ||
-    current.projectTransitioning ||
-    pinnedAgentChatOwner() !== chatId
+    staleLaunchOwner(
+      useWorkbenchStore.getState(),
+      chatId,
+      projectId,
+      generation,
+    )
   )
     return;
   const content = Array.from(
@@ -257,14 +266,9 @@ export function AgentToolPanel({
         .catch(() => undefined);
     };
   }, [browserId]);
-  const page = useStore(
-    acpProjectionStoreFor(request.chatId),
-    (value) => value.page,
-  );
-  const scope = useStore(
-    acpProjectionStoreFor(request.chatId),
-    (value) => value.scope,
-  );
+  const projectionStore = acpProjectionStoreFor(request.chatId);
+  const page = useStore(projectionStore, (value) => value.page);
+  const scope = useStore(projectionStore, (value) => value.scope);
   const admissions = useAgentArtifactAdmissionStore(
     (value) => value.admissions,
   );
@@ -284,8 +288,9 @@ export function AgentToolPanel({
     tabs,
     admissions,
   );
+  const q = query.toLocaleLowerCase();
   const rows = resources.filter((entry) =>
-    entry.label.toLocaleLowerCase().includes(query.toLocaleLowerCase()),
+    entry.label.toLocaleLowerCase().includes(q),
   );
   useLayoutEffect(() => {
     input.current?.focus();
@@ -345,27 +350,28 @@ export function AgentToolPanel({
           role="group"
           aria-label="Chat files"
         >
-          {rows.map((entry) => (
-            <button
-              type="button"
-              className="menu-item"
-              key={resourceKey(entry.resource)}
-              disabled={!entry.intent && !entry.tabId}
-              title={
-                !entry.intent && !entry.tabId
-                  ? "No saved resource is available"
-                  : entry.label
-              }
-              onClick={() => void select(entry)}
-            >
-              <span>
-                {multiRoot
-                  ? `${project?.roots.find((root) => root.id === entry.resource.rootId)?.name ?? entry.resource.rootId} / `
-                  : ""}
-                {entry.label}
-              </span>
-            </button>
-          ))}
+          {rows.map((entry) => {
+            const disabled = !entry.intent && !entry.tabId;
+            return (
+              <button
+                type="button"
+                className="menu-item"
+                key={resourceKey(entry.resource)}
+                disabled={disabled}
+                title={
+                  disabled ? "No saved resource is available" : entry.label
+                }
+                onClick={() => void select(entry)}
+              >
+                <span>
+                  {multiRoot
+                    ? `${project?.roots.find((root) => root.id === entry.resource.rootId)?.name ?? entry.resource.rootId} / `
+                    : ""}
+                  {entry.label}
+                </span>
+              </button>
+            );
+          })}
           {rows.length === 0 ? (
             <p>
               {resources.length === 0

@@ -185,6 +185,14 @@ impl TerminalSessionPort {
         Ok(session.process.shell_path().to_owned())
     }
 
+    fn output_sink(&self, handle: TerminalHandle) -> Result<TerminalOutputSink, TerminalError> {
+        let sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
+        let session = sessions
+            .get(&handle.id)
+            .ok_or(TerminalError::UnknownSession)?;
+        Ok(session.output.clone())
+    }
+
     fn admits(&self, scope: &TerminalScope) -> Result<bool, TerminalError> {
         let sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
         let (project, chat) = sessions.values().fold((0, 0), |(project, chat), session| {
@@ -375,7 +383,7 @@ impl TerminalSessionPort {
             return Err(TerminalError::InvalidScope);
         }
         session.process.terminate()?;
-        session.output.wake();
+        session.output.stop();
         sessions.remove(&handle.id);
         Ok(())
     }
@@ -417,7 +425,7 @@ impl TerminalSessionPort {
         for id in ids {
             if let Some(session) = sessions.get_mut(&id) {
                 if session.process.terminate().is_ok() {
-                    session.output.wake();
+                    session.output.stop();
                     sessions.remove(&id);
                 } else {
                     failed = true;

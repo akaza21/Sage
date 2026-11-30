@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import type { HarnessDefinition } from "../domain/workbench";
-import { invokeNative, isTauriRuntime } from "../ports/nativeInvoke";
+import { isTauriRuntime, listenNative } from "../ports/desktopRuntime";
+import { invokeNative } from "../ports/nativeInvoke";
 import { desktop } from "../services/desktop";
 import { useWorkbenchStore } from "./store";
 import { traceCloseStage } from "./workbenchClose";
@@ -20,15 +21,43 @@ const loadProjectCreation = () =>
   }));
 
 const markStartup = (name: string) => {
-  if (performance.getEntriesByName(name).length === 0) {
-    performance.mark(name);
+  const full = `sage-startup:${name}`;
+  if (performance.getEntriesByName(full).length === 0) {
+    performance.mark(full);
   }
+};
+
+const reportedMilestones = new Set<string>();
+const reportLaunchMilestone = (
+  milestone: "first_paint" | "first_interactive",
+) => {
+  if (!isTauriRuntime() || reportedMilestones.has(milestone)) return;
+  reportedMilestones.add(milestone);
+  requestAnimationFrame(() => {
+    void invokeNative("mark_frontend_launch_milestone", { milestone }).catch(
+      () => {},
+    );
+  });
 };
 
 const markHarnessPresence = (harnesses: HarnessDefinition[]) => {
   if (harnesses.some((harness) => harness.installState === "available"))
-    markStartup("sage-startup:harness-presence");
+    markStartup("harness-presence");
 };
+
+function listenEffect(subscribe: () => Promise<() => void>) {
+  if (!isTauriRuntime()) return;
+  let disposed = false;
+  let unlisten: (() => void) | undefined;
+  void subscribe().then((removeListener) => {
+    if (disposed) removeListener();
+    else unlisten = removeListener;
+  });
+  return () => {
+    disposed = true;
+    unlisten?.();
+  };
+}
 
 export function App() {
   const creating = useProjectCreationState((state) => state.open);
@@ -38,59 +67,56 @@ export function App() {
   const initialize = useWorkbenchStore((state) => state.initialize);
 
   useEffect(() => {
-    markStartup("sage-startup:bootstrap-dispatch");
+    markStartup("bootstrap-dispatch");
+    reportLaunchMilestone("first_paint");
     void initialize().then(() => {
-      markStartup("sage-startup:bootstrap-resolved");
+      markStartup("bootstrap-resolved");
       return useWorkbenchStore.getState().refreshRepository();
     });
   }, [initialize]);
 
   useEffect(() => {
-    if (phase === "ready") markStartup("sage-startup:first-ready-render");
+    if (phase === "ready") {
+      markStartup("first-ready-render");
+      reportLaunchMilestone("first_interactive");
+    }
   }, [phase]);
 
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    markStartup("sage-startup:harness-subscription-start");
-    void import("@tauri-apps/api/event").then(async ({ listen }) => {
-      const removeListener = await listen<HarnessDefinition[]>(
-        "harness-discovery-changed-v1",
-        (event) => {
-          markHarnessPresence(event.payload);
-          void useWorkbenchStore
-            .getState()
-            .applyHarnessDiscovery(event.payload);
-        },
-      );
-      markStartup("sage-startup:harness-subscription-ready");
-      const harnesses = await desktop.listHarnesses();
-      markHarnessPresence(harnesses);
-      await useWorkbenchStore.getState().applyHarnessDiscovery(harnesses);
-      if (disposed) removeListener();
-      else unlisten = removeListener;
-    });
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
+  useEffect(
+    () =>
+      listenEffect(async () => {
+        markStartup("harness-subscription-start");
+        const removeListener = await listenNative<HarnessDefinition[]>(
+          "harness-discovery-changed-v1",
+          (event) => {
+            markHarnessPresence(event.payload);
+            void useWorkbenchStore
+              .getState()
+              .applyHarnessDiscovery(event.payload);
+          },
+        );
+        markStartup("harness-subscription-ready");
+        const harnesses = await desktop.listHarnesses();
+        markHarnessPresence(harnesses);
+        await useWorkbenchStore.getState().applyHarnessDiscovery(harnesses);
+        return removeListener;
+      }),
+    [],
+  );
 
   useEffect(() => {
-    if (!isTauriRuntime()) return;
-    let disposed = false;
+    const label = isTauriRuntime()
+      ? (
+          window as unknown as {
+            __TAURI_INTERNALS__: {
+              metadata: { currentWindow: { label: string } };
+            };
+          }
+        ).__TAURI_INTERNALS__.metadata.currentWindow.label
+      : "";
     let closing = false;
-    let unlisten: (() => void) | undefined;
-    void import("@tauri-apps/api/event").then(async ({ listen }) => {
-      const label = (
-        window as unknown as {
-          __TAURI_INTERNALS__: {
-            metadata: { currentWindow: { label: string } };
-          };
-        }
-      ).__TAURI_INTERNALS__.metadata.currentWindow.label;
-      const removeListener = await listen(
+    return listenEffect(() =>
+      listenNative(
         "tauri://close-requested",
         async () => {
           if (closing) {
@@ -112,17 +138,8 @@ export function App() {
           }
         },
         { target: { kind: "Window", label } },
-      );
-      if (disposed) {
-        removeListener();
-      } else {
-        unlisten = removeListener;
-      }
-    });
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
+      ),
+    );
   }, []);
 
   let content;

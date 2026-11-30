@@ -34,13 +34,15 @@ export function SessionStrip({
   const latest = page.turns.at(-1);
   const latestHasAnswer = Boolean(
     latest &&
-      ["completed", "failed", "cancelled", "interrupted"].includes(latest.state) &&
-      latest.items.some(
-        (item) =>
-          item.kind === "text" &&
-          item.payload.role === "assistant" &&
-          !!item.payload.text.trim(),
-      ),
+    ["completed", "failed", "cancelled", "interrupted"].includes(
+      latest.state,
+    ) &&
+    latest.items.some(
+      (item) =>
+        item.kind === "text" &&
+        item.payload.role === "assistant" &&
+        !!item.payload.text.trim(),
+    ),
   );
   return active ? (
     <ConversationView

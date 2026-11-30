@@ -1,5 +1,4 @@
 import { truncateUtf8, utf8Bytes } from "../../domain/text";
-import { markdownTextLocations } from "./markdownTextLocations";
 import { adaptMarkdownTokens } from "./markdownTokens";
 import type { MarkdownBlock } from "./markdownBlockTypes";
 
@@ -249,15 +248,4 @@ function fileLinkCandidate(destination: string): boolean {
     !/^(?!artifact:)[a-z][a-z0-9+.-]*:/iu.test(path) ||
     /^[a-z]:[\\/]/iu.test(path)
   );
-}
-
-export function latestMarkdownLine(source: string): string {
-  for (const rawLine of source.split("\n").reverse()) {
-    const line = rawLine.trim().replace(/^\d+[.)]\s+/u, "");
-    if (!line) continue;
-    const block = renderMarkdownPreview(line).blocks[0];
-    const text = block ? markdownTextLocations(block).next().value?.text : "";
-    if (text) return text;
-  }
-  return "";
 }

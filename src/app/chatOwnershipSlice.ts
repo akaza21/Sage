@@ -93,300 +93,266 @@ export const createChatOwnershipSlice: StateCreator<
   [],
   [],
   ChatOwnershipSlice
-> = (set, get) => ({
-  chatOwnershipEpoch: 0,
-  chatUiById: {},
-  chatError: null,
-  captureChatOwnership: (requestedChatId, draft) => {
-    const state = get();
-    const chatId = requestedChatId ?? activeChatId(state);
-    if (
-      !chatId ||
-      !state.project ||
-      !ownsChat(state, {
+> = (set, get) => {
+  const contextActions = createAttachedContextActions({
+    get,
+    set,
+    ownsChat,
+    activeChatId,
+  });
+  const updateChatUi = (
+    state: WorkbenchState,
+    chatId: string,
+    next: ChatOwnershipEntry,
+    activeExtra?: Partial<WorkbenchState>,
+  ) =>
+    set({
+      chatUiById: { ...state.chatUiById, [chatId]: next },
+      ...(activeExtra && activeChatId(state) === chatId ? activeExtra : {}),
+    });
+  return {
+    chatOwnershipEpoch: 0,
+    chatUiById: {},
+    chatError: null,
+    captureChatOwnership: (requestedChatId, draft) => {
+      const state = get();
+      const chatId = requestedChatId ?? activeChatId(state);
+      if (
+        !chatId ||
+        !state.project ||
+        !ownsChat(state, {
+          projectId: state.project.id,
+          ownershipEpoch: state.chatOwnershipEpoch,
+          chatId,
+          projectGeneration: state.projectGeneration,
+          transitionEpoch: state.nativeTransitionEpoch,
+          draft,
+        })
+      ) {
+        return null;
+      }
+      return {
         projectId: state.project.id,
         ownershipEpoch: state.chatOwnershipEpoch,
         chatId,
         projectGeneration: state.projectGeneration,
         transitionEpoch: state.nativeTransitionEpoch,
-        draft,
-      })
-    ) {
-      return null;
-    }
-    return {
-      projectId: state.project.id,
-      ownershipEpoch: state.chatOwnershipEpoch,
-      chatId,
-      projectGeneration: state.projectGeneration,
-      transitionEpoch: state.nativeTransitionEpoch,
-      ...(draft ? { draft } : {}),
-    };
-  },
-  setChatHarnessSelection: (intent, selection) => {
-    const state = get();
-    if (!ownsChat(state, intent)) return false;
-    const entry = state.chatUiById[intent.chatId] ?? emptyEntry();
-    set({
-      chatUiById: {
-        ...state.chatUiById,
-        [intent.chatId]: { ...entry, ...selection },
-      },
-    });
-    return true;
-  },
-  setChatComposer: (intent, text) => {
-    const state = get();
-    if (!ownsChat(state, intent)) return false;
-    let composerText: string;
-    try {
-      composerText = validateChatComposerText(text);
-    } catch (error) {
-      const message = boundedChatError(errorMessage(error));
-      const entry = state.chatUiById[intent.chatId] ?? emptyEntry();
-      const active = activeChatId(state) === intent.chatId;
-      set({
-        chatUiById: {
-          ...state.chatUiById,
-          [intent.chatId]: { ...entry, error: message },
-        },
-        ...(active ? { chatError: message } : {}),
-      });
-      return false;
-    }
-    const entry = state.chatUiById[intent.chatId] ?? emptyEntry();
-    const updated = { ...entry, composerText };
-    const active = activeChatId(state) === intent.chatId;
-    set({
-      chatUiById: { ...state.chatUiById, [intent.chatId]: updated },
-      ...(active ? { composerText } : {}),
-    });
-    return true;
-  },
-  attachChatContext: (intent, context) =>
-    createAttachedContextActions({
-      get,
-      set,
-      ownsChat,
-      activeChatId,
-    }).attachChatContext(intent, context),
-  detachChatContext: (intent, contextKey) =>
-    createAttachedContextActions({
-      get,
-      set,
-      ownsChat,
-      activeChatId,
-    }).detachChatContext(intent, contextKey),
-  clearChatComposer: (intent, prompt, context) =>
-    createAttachedContextActions({
-      get,
-      set,
-      ownsChat,
-      activeChatId,
-    }).clearAttachedComposer(intent, prompt, context),
-  restoreChatComposer: (intent, prompt, context) => {
-    try {
-      return createAttachedContextActions({
-        get,
-        set,
-        ownsChat,
-        activeChatId,
-      }).restoreAttachedComposer(
-        intent,
-        validateChatComposerText(prompt),
-        context,
-      );
-    } catch {
-      return false;
-    }
-  },
-  setChatActionState: (intent, actionState) => {
-    const state = get();
-    if (!ownsChat(state, intent)) return false;
-    const entry = state.chatUiById[intent.chatId] ?? emptyEntry();
-    const updated = {
-      ...entry,
-      sending: actionState.sending,
-      error:
-        actionState.error === null ? null : boundedChatError(actionState.error),
-      ...(actionState.errorKind === undefined
-        ? {}
-        : {
-            errorKind: actionState.errorKind,
-            errorUnavailableReason: actionState.errorUnavailableReason ?? null,
-            errorBindingId: actionState.errorBindingId ?? null,
-            errorReceivedAt: actionState.errorReceivedAt ?? null,
-          }),
-      modeError:
-        actionState.modeError === undefined
-          ? entry.modeError
-          : actionState.modeError === null
-            ? null
-            : boundedChatError(actionState.modeError),
-      modeErrorOwner:
-        actionState.modeErrorOwner === undefined
-          ? entry.modeErrorOwner
-          : actionState.modeErrorOwner,
-      modeChanging: actionState.modeChanging ?? entry.modeChanging ?? false,
-    };
-    const active = activeChatId(state) === intent.chatId;
-    set({
-      chatUiById: { ...state.chatUiById, [intent.chatId]: updated },
-      ...(active ? { sending: updated.sending, chatError: updated.error } : {}),
-    });
-    return true;
-  },
-  setComposerText: (text) => {
-    try {
-      const composerText = validateChatComposerText(text);
+        ...(draft ? { draft } : {}),
+      };
+    },
+    setChatHarnessSelection: (intent, selection) => {
       const state = get();
-      const active = state.tabs.find(
-        (tab) => tab.id === state.activeTabId && tab.kind === "chat",
-      );
-      if (!active) return;
-      set({
-        composerText,
-        chatUiById: {
-          ...state.chatUiById,
-          [active.id]: {
-            ...(state.chatUiById[active.id] ?? emptyEntry()),
+      if (!ownsChat(state, intent)) return false;
+      updateChatUi(state, intent.chatId, {
+        ...(state.chatUiById[intent.chatId] ?? emptyEntry()),
+        ...selection,
+      });
+      return true;
+    },
+    setChatComposer: (intent, text) => {
+      const state = get();
+      if (!ownsChat(state, intent)) return false;
+      const entry = state.chatUiById[intent.chatId] ?? emptyEntry();
+      try {
+        const composerText = validateChatComposerText(text);
+        updateChatUi(
+          state,
+          intent.chatId,
+          { ...entry, composerText },
+          {
             composerText,
           },
-        },
-      });
-    } catch (error) {
-      const state = get();
-      const active = state.tabs.find(
-        (tab) => tab.id === state.activeTabId && tab.kind === "chat",
-      );
-      if (!active) return;
-      const message = boundedChatError(errorMessage(error));
-      set({
-        chatError: message,
-        chatUiById: {
-          ...state.chatUiById,
-          [active.id]: {
-            ...(state.chatUiById[active.id] ?? emptyEntry()),
-            composerText: state.composerText,
-            error: message,
+        );
+        return true;
+      } catch (error) {
+        const message = boundedChatError(errorMessage(error));
+        updateChatUi(
+          state,
+          intent.chatId,
+          { ...entry, error: message },
+          {
+            chatError: message,
           },
-        },
-      });
-    }
-  },
-  sendPrompt: async () => {
-    const state = get();
-    const chatId = activeChatId(state);
-    const text = state.composerText.trim();
-    const chatSelection = chatId ? state.chatUiById[chatId] : null;
-    const selectedHarnessId = chatId
-      ? (chatSelection?.harnessId ?? state.selectedHarnessId)
-      : null;
-    const selectedModelId = chatId
-      ? chatSelection?.harnessId
-        ? (chatSelection.modelId ?? null)
-        : state.selectedModelId
-      : null;
-    if (
-      !text ||
-      !chatId ||
-      !state.project ||
-      !selectedHarnessId ||
-      state.sending ||
-      state.projectTransitioning
-    ) {
-      return;
-    }
-    const currentEntry = {
-      ...(state.chatUiById[chatId] ?? emptyEntry()),
-      composerText: state.composerText,
-      sending: state.sending,
-      error: state.chatError,
-    };
-    const requestGeneration = nextProjectGeneration(
-      currentEntry.requestGeneration,
-    );
-    const owner: ChatOwnershipIntent = {
-      projectId: state.project.id,
-      ownershipEpoch: state.chatOwnershipEpoch,
-      chatId,
-      projectGeneration: state.projectGeneration,
-      transitionEpoch: state.nativeTransitionEpoch,
-    };
-    const pendingEntry: ChatOwnershipEntry = {
-      ...currentEntry,
-      composerText: "",
-      sending: true,
-      error: null,
-      requestGeneration,
-    };
-    set({
-      chatUiById: { ...state.chatUiById, [chatId]: pendingEntry },
-      composerText: "",
-      sending: true,
-      chatError: null,
-      sendRequestGeneration: requestGeneration,
-    });
-    try {
-      const result = await getWorkbenchPorts().agent.sendPrompt({
-        chatId,
-        harnessId: selectedHarnessId,
-        modelId: selectedModelId,
-        text,
-      });
-      const current = get();
-      const owned = current.chatUiById[chatId];
-      if (
-        !ownsChat(current, owner) ||
-        owned?.requestGeneration !== requestGeneration
-      ) {
-        return;
+        );
+        return false;
       }
-      const completed = { ...owned, sending: false };
-      const active = activeChatId(current) === chatId;
-      set({
-        chatUiById: { ...current.chatUiById, [chatId]: completed },
-        ...(active
-          ? {
-              sessionId: result.sessionId,
-              messages: result.messages,
-              composerText: completed.composerText,
-              sending: false,
-              chatError: completed.error,
-            }
-          : activeChatId(current) === null
-            ? { sending: false, chatError: null }
-            : {}),
-      });
-    } catch (error) {
-      const current = get();
-      const owned = current.chatUiById[chatId];
-      if (
-        !ownsChat(current, owner) ||
-        owned?.requestGeneration !== requestGeneration
-      ) {
-        return;
+    },
+    attachChatContext: contextActions.attachChatContext,
+    detachChatContext: contextActions.detachChatContext,
+    clearChatComposer: contextActions.clearAttachedComposer,
+    restoreChatComposer: (intent, prompt, context) => {
+      try {
+        return contextActions.restoreAttachedComposer(
+          intent,
+          validateChatComposerText(prompt),
+          context,
+        );
+      } catch {
+        return false;
       }
-      const failed = {
-        ...owned,
-        composerText: owned.composerText || text,
-        sending: false,
-        error: boundedChatError(errorMessage(error)),
+    },
+    setChatActionState: (intent, actionState) => {
+      const state = get();
+      if (!ownsChat(state, intent)) return false;
+      const entry = state.chatUiById[intent.chatId] ?? emptyEntry();
+      const updated = {
+        ...entry,
+        sending: actionState.sending,
+        error:
+          actionState.error === null
+            ? null
+            : boundedChatError(actionState.error),
+        ...(actionState.errorKind === undefined
+          ? {}
+          : {
+              errorKind: actionState.errorKind,
+              errorUnavailableReason:
+                actionState.errorUnavailableReason ?? null,
+              errorBindingId: actionState.errorBindingId ?? null,
+              errorReceivedAt: actionState.errorReceivedAt ?? null,
+            }),
+        modeError:
+          actionState.modeError === undefined
+            ? entry.modeError
+            : actionState.modeError === null
+              ? null
+              : boundedChatError(actionState.modeError),
+        modeErrorOwner:
+          actionState.modeErrorOwner === undefined
+            ? entry.modeErrorOwner
+            : actionState.modeErrorOwner,
+        modeChanging: actionState.modeChanging ?? entry.modeChanging ?? false,
       };
-      const active = activeChatId(current) === chatId;
-      set({
-        chatUiById: { ...current.chatUiById, [chatId]: failed },
-        ...(active
-          ? {
-              composerText: failed.composerText,
-              sending: false,
-              chatError: failed.error,
-            }
-          : activeChatId(current) === null
-            ? { sending: false, chatError: null }
-            : {}),
+      updateChatUi(state, intent.chatId, updated, {
+        sending: updated.sending,
+        chatError: updated.error,
       });
-    }
-  },
-});
+      return true;
+    },
+    setComposerText: (text) => {
+      const state = get();
+      const chatId = activeChatId(state);
+      if (!chatId) return;
+      const prev = state.chatUiById[chatId] ?? emptyEntry();
+      try {
+        const composerText = validateChatComposerText(text);
+        updateChatUi(
+          state,
+          chatId,
+          { ...prev, composerText },
+          { composerText },
+        );
+      } catch (error) {
+        const message = boundedChatError(errorMessage(error));
+        updateChatUi(
+          state,
+          chatId,
+          { ...prev, composerText: state.composerText, error: message },
+          { chatError: message },
+        );
+      }
+    },
+    sendPrompt: async () => {
+      const state = get();
+      const chatId = activeChatId(state);
+      const text = state.composerText.trim();
+      const chatSelection = chatId ? state.chatUiById[chatId] : null;
+      const selectedHarnessId = chatId
+        ? (chatSelection?.harnessId ?? state.selectedHarnessId)
+        : null;
+      const selectedModelId = chatId
+        ? chatSelection?.harnessId
+          ? (chatSelection.modelId ?? null)
+          : state.selectedModelId
+        : null;
+      if (
+        !text ||
+        !chatId ||
+        !state.project ||
+        !selectedHarnessId ||
+        state.sending ||
+        state.projectTransitioning
+      ) {
+        return;
+      }
+      const currentEntry = {
+        ...(state.chatUiById[chatId] ?? emptyEntry()),
+        composerText: state.composerText,
+        sending: state.sending,
+        error: state.chatError,
+      };
+      const requestGeneration = nextProjectGeneration(
+        currentEntry.requestGeneration,
+      );
+      const owner: ChatOwnershipIntent = {
+        projectId: state.project.id,
+        ownershipEpoch: state.chatOwnershipEpoch,
+        chatId,
+        projectGeneration: state.projectGeneration,
+        transitionEpoch: state.nativeTransitionEpoch,
+      };
+      const pendingEntry: ChatOwnershipEntry = {
+        ...currentEntry,
+        composerText: "",
+        sending: true,
+        error: null,
+        requestGeneration,
+      };
+      set({
+        chatUiById: { ...state.chatUiById, [chatId]: pendingEntry },
+        composerText: "",
+        sending: true,
+        chatError: null,
+        sendRequestGeneration: requestGeneration,
+      });
+      const finishPrompt = (
+        update: (owned: ChatOwnershipEntry) => ChatOwnershipEntry,
+        activeExtra?: Partial<WorkbenchState>,
+      ) => {
+        const current = get();
+        const owned = current.chatUiById[chatId];
+        if (
+          !ownsChat(current, owner) ||
+          owned?.requestGeneration !== requestGeneration
+        ) {
+          return;
+        }
+        const next = update(owned);
+        const active = activeChatId(current) === chatId;
+        set({
+          chatUiById: { ...current.chatUiById, [chatId]: next },
+          ...(active
+            ? {
+                ...activeExtra,
+                composerText: next.composerText,
+                sending: false,
+                chatError: next.error,
+              }
+            : activeChatId(current) === null
+              ? { sending: false, chatError: null }
+              : {}),
+        });
+      };
+      try {
+        const result = await getWorkbenchPorts().agent.sendPrompt({
+          chatId,
+          harnessId: selectedHarnessId,
+          modelId: selectedModelId,
+          text,
+        });
+        finishPrompt((owned) => ({ ...owned, sending: false }), {
+          sessionId: result.sessionId,
+          messages: result.messages,
+        });
+      } catch (error) {
+        finishPrompt((owned) => ({
+          ...owned,
+          composerText: owned.composerText || text,
+          sending: false,
+          error: boundedChatError(errorMessage(error)),
+        }));
+      }
+    },
+  };
+};
 import { errorMessage } from "../domain/errors";

@@ -14,8 +14,8 @@ use crate::{
 use sage_domain::{
     chat::WorkbenchTab,
     editor::{
-        BufferSnapshotAck, BufferSnapshotRequest, EditorDocument, EditorSaveResult, FileDiff,
-        TextFile,
+        BufferSnapshotAck, BufferSnapshotRequest, DiffWindow, EditorDocument, EditorSaveResult,
+        FileDiff, TextFile,
     },
     project::{BootstrapSnapshot, DirectoryListing},
     repository::ProjectRepositoryStatus,
@@ -240,6 +240,24 @@ pub async fn get_file_diff(
         None => sage_git::diff::file_diff(&workspace, &resource).await,
     }
     .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn get_file_diff_window(
+    state: State<'_, AppState>,
+    resource: ResourceRef,
+    scope: Option<sage_git::diff::GitDiffScope>,
+    start_line: usize,
+    max_lines: Option<usize>,
+) -> Result<DiffWindow, String> {
+    let workspace = state
+        .database
+        .resolve_active_resource(&resource)
+        .map_err(|error| error.to_string())?;
+    let limit = max_lines.unwrap_or(sage_git::diff::DEFAULT_DIFF_WINDOW_LINES);
+    sage_git::diff::scoped_file_diff_window(&workspace, &resource, scope, start_line, limit)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

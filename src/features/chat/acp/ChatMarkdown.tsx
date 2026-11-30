@@ -259,91 +259,77 @@ export function ChatMarkdown({
       });
     })();
   };
+  const chatId = fileReferenceOwner?.chatId;
   const renderLink = (index: number) => {
     const rawLink = document.fileLinks[index];
-    if (
-      rawLink?.destination.startsWith("artifact:") &&
-      fileReferenceOwner?.chatId
-    ) {
-      const target = findMatchingChatArtifact(
-        chatArtifacts,
-        rawLink.destination,
-      );
-      if (target) {
-        return (
-          <button
-            type="button"
-            className="acp-resource-action"
-            aria-label={`Open artifact ${target.title}`}
-            onClick={() =>
-              openChatArtifactView(fileReferenceOwner.chatId, target)
-            }
-          >
-            {rawLink.label}
-          </button>
-        );
-      }
-    }
-    const link = fileLinks[index];
-    if (!link) return rawLink.label;
-    return (
+    const linkAction = (label: string, onClick: () => void) => (
       <button
         type="button"
         className="acp-resource-action"
-        aria-label={`Open ${link.resource.relativePath}`}
-        onClick={() => openFileRef(link.resource, link.lineNumber)}
+        aria-label={label}
+        onClick={onClick}
       >
         {rawLink.label}
       </button>
     );
+    if (rawLink?.destination.startsWith("artifact:") && chatId) {
+      const target = findMatchingChatArtifact(
+        chatArtifacts,
+        rawLink.destination,
+      );
+      if (target)
+        return linkAction(`Open artifact ${target.title}`, () =>
+          openChatArtifactView(chatId, target),
+        );
+    }
+    const link = fileLinks[index];
+    return link
+      ? linkAction(`Open ${link.resource.relativePath}`, () =>
+          openFileRef(link.resource, link.lineNumber),
+        )
+      : rawLink.label;
   };
   const renderInlineCode =
     inlineRefs?.size || chatArtifacts.length > 0
       ? (raw: string) => {
+          const inlineChip = (
+            kind: "artifact" | "file" | "folder",
+            label: string,
+            onClick: () => void,
+          ) => {
+            const Icon = kind === "folder" ? Folder : FileText;
+            return (
+              <button
+                type="button"
+                className={`acp-inline-ref acp-inline-ref--${kind}`}
+                aria-label={label}
+                onClick={onClick}
+              >
+                <Icon size={12} aria-hidden="true" />
+                <code>{raw}</code>
+              </button>
+            );
+          };
           const ref = inlineRefs?.get(raw);
-          if (!ref && fileReferenceOwner?.chatId) {
+          if (!ref && chatId) {
             const artifactMatch = findMatchingChatArtifact(chatArtifacts, raw);
-            if (artifactMatch) {
-              return (
-                <button
-                  type="button"
-                  className="acp-inline-ref acp-inline-ref--artifact"
-                  aria-label={`Open artifact ${artifactMatch.title}`}
-                  onClick={() =>
-                    openChatArtifactView(
-                      fileReferenceOwner.chatId,
-                      artifactMatch,
-                    )
-                  }
-                >
-                  <FileText size={12} aria-hidden="true" />
-                  <code>{raw}</code>
-                </button>
+            if (artifactMatch)
+              return inlineChip(
+                "artifact",
+                `Open artifact ${artifactMatch.title}`,
+                () => openChatArtifactView(chatId, artifactMatch),
               );
-            }
           }
           if (!ref) return null;
           const isFolder = ref.kind === "folder";
-          const Icon = isFolder ? Folder : FileText;
-          return (
-            <button
-              type="button"
-              className={`acp-inline-ref acp-inline-ref--${ref.kind}`}
-              aria-label={
-                isFolder
-                  ? `Open folder ${ref.resource.relativePath}`
-                  : `Open ${ref.resource.relativePath}`
-              }
-              onClick={() =>
-                isFolder
-                  ? fileReferenceOwner &&
-                    openAgentFolderInEditor(fileReferenceOwner, ref.resource)
-                  : openFileRef(ref.resource, ref.lineNumber)
-              }
-            >
-              <Icon size={12} aria-hidden="true" />
-              <code>{raw}</code>
-            </button>
+          return inlineChip(
+            ref.kind,
+            `Open ${isFolder ? "folder " : ""}${ref.resource.relativePath}`,
+            () =>
+              isFolder
+                ? fileReferenceOwner &&
+                  openAgentFolderInEditor(fileReferenceOwner, ref.resource)
+                : openFileRef(ref.resource, ref.lineNumber),
           );
         }
       : undefined;
@@ -360,22 +346,19 @@ export function ChatMarkdown({
         streamRuns={streamRuns}
         renderLink={renderLink}
         renderInlineCode={renderInlineCode}
-        renderCode={(block) =>
-          block.language.toLowerCase() === "mermaid" &&
-          !(streaming && !block.fenceClosed) ? (
+        renderCode={(block) => {
+          const isMermaid = block.language.toLowerCase() === "mermaid";
+          const streamingMermaid = isMermaid && streaming && !block.fenceClosed;
+          return isMermaid && !streamingMermaid ? (
             <MermaidFigureBoundary source={block.text} card />
           ) : (
             <ChatCodeBlock
               language={block.language}
               source={block.text}
-              streaming={
-                streaming &&
-                !block.fenceClosed &&
-                block.language.toLowerCase() === "mermaid"
-              }
+              streaming={streamingMermaid}
             />
-          )
-        }
+          );
+        }}
       />
       {document.sourceLimitExceeded || document.truncated ? (
         <p>Chat preview truncated</p>

@@ -205,6 +205,8 @@ export function ProjectChatNavigation({
           attention,
         });
         const PinIcon = tab.pinned ? PinOff : Pin;
+        const pinAction = tab.pinned ? "Unpin" : "Pin";
+        const store = useWorkbenchStore.getState();
         const archiveDisabled =
           projectTransitioning ||
           (!allowArchiveLast && (projectChatCount ?? chatTabs.length) <= 1);
@@ -213,17 +215,14 @@ export function ProjectChatNavigation({
             ? rowError
             : null;
         const archive = () => {
-          void useWorkbenchStore
-            .getState()
-            .archiveChat(tab.id, projectId, "row")
-            .then((committed) => {
-              if (committed)
-                setAgentRailArchiveUndo({
-                  projectId,
-                  chatId: tab.id,
-                  title: displayTitle,
-                });
-            });
+          void store.archiveChat(tab.id, projectId, "row").then((committed) => {
+            if (committed)
+              setAgentRailArchiveUndo({
+                projectId,
+                chatId: tab.id,
+                title: displayTitle,
+              });
+          });
         };
         const approvalLabel = sessionRailPill(
           awaitingApprovalIds.has(tab.id),
@@ -290,14 +289,10 @@ export function ProjectChatNavigation({
                 <div className="project-chat__quick-actions">
                   <button
                     type="button"
-                    aria-label={`${tab.pinned ? "Unpin" : "Pin"} ${displayTitle}`}
-                    data-tooltip={tab.pinned ? "Unpin chat" : "Pin chat"}
+                    aria-label={`${pinAction} ${displayTitle}`}
+                    data-tooltip={`${pinAction} chat`}
                     disabled={projectTransitioning}
-                    onClick={() =>
-                      void useWorkbenchStore
-                        .getState()
-                        .pinChat(tab.id, projectId)
-                    }
+                    onClick={() => void store.pinChat(tab.id, projectId)}
                   >
                     <PinIcon size={14} aria-hidden="true" />
                   </button>

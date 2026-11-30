@@ -7,7 +7,7 @@ mod close_wait;
 use close_wait::{uncertain_close, wait_for_native_close};
 mod close_tab;
 pub(super) use close_tab::close_browser_tab;
-mod builder;
+pub(super) mod builder;
 pub(super) use builder::register_tab_hooks;
 #[cfg(windows)]
 pub(super) use builder::{TabEnvironment, open_popup_tab};
@@ -260,10 +260,19 @@ pub(super) async fn open_browser_tab_tracked(
         .transpose()
         .map_err(str::to_owned)?;
     let window = app.get_window("main").ok_or("main window unavailable")?;
+    super::residency::ensure_monitor_started(&app, state);
     let (label, _opening) = open_with(&state.tabs, &state.clearing_data, url.is_some(), |label| {
         builder::create_tab_webview(&app, &window, &state.profile_dir, label, None)
     })?;
     created(&label);
+    if let Ok(mut tabs) = state.tabs.lock()
+        && let Some(tab) = tabs.entries.get_mut(&label)
+    {
+        tab.agent = agent;
+        tab.residency = super::residency::ResidencyTier::Hidden {
+            since: std::time::Instant::now(),
+        };
+    }
     hide_or_close(
         &state.tabs,
         &label,

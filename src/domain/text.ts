@@ -21,3 +21,14 @@ export function truncateUtf8(value: string, maximumBytes: number): string {
   while (end > 0 && (bytes[end] & 0xc0) === 0x80) end -= 1;
   return decoder.decode(bytes.slice(0, end));
 }
+
+const BASE64_PATTERN = /^[A-Za-z\d+/]*={0,2}$/;
+
+/** True when `value` is valid padded standard base64 text. */
+export function isBase64(value: string): boolean {
+  return !(value.length & 3) && BASE64_PATTERN.test(value);
+}
+
+export function decodeBase64(encoded: string): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+}

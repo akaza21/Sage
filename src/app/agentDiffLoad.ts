@@ -26,21 +26,26 @@ export async function runLoadAgentDiff(
   value: AgentDiffRef,
 ): Promise<void> {
   const ref = parseAgentDiffRef(value);
-  if (!ref || !sameResource(resource, ref) || !snapshotTabIsPresent(get(), ref))
+  const initial = get();
+  if (
+    !ref ||
+    !sameResource(resource, ref) ||
+    !snapshotTabIsPresent(initial, ref)
+  )
     return;
   const admittedRef = ref;
   const tabIds = new Set(
-    get()
-      .tabs.filter(
+    initial.tabs
+      .filter(
         (tab) => tab.diffRef && agentDiffKey(tab.diffRef) === agentDiffKey(ref),
       )
       .map((tab) => tab.id),
   );
   const key = agentDiffKey(ref);
-  const revision = snapshotProjectionRevision(get(), ref);
-  const generation = get().projectGeneration;
-  const transitionEpoch = get().nativeTransitionEpoch;
-  const existing = get().diffs[key];
+  const revision = snapshotProjectionRevision(initial, ref);
+  const generation = initial.projectGeneration;
+  const transitionEpoch = initial.nativeTransitionEpoch;
+  const existing = initial.diffs[key];
   if (revision === null) {
     set((state) => ({
       diffs: boundedResourceStateUpdate(
@@ -73,14 +78,15 @@ export async function runLoadAgentDiff(
     };
   });
   function canPublish() {
+    const s = get();
     return (
-      get().projectGeneration === generation &&
-      !get().projectTransitioning &&
-      get().project?.id === admittedRef.projectId &&
-      snapshotTabIsPresent(get(), admittedRef) &&
-      get().tabs.some((tab) => tabIds.has(tab.id)) &&
-      matchesRequestIntent(get(), requestKey, token) &&
-      get().diffs[key] === loading
+      s.projectGeneration === generation &&
+      !s.projectTransitioning &&
+      s.project?.id === admittedRef.projectId &&
+      snapshotTabIsPresent(s, admittedRef) &&
+      s.tabs.some((tab) => tabIds.has(tab.id)) &&
+      matchesRequestIntent(s, requestKey, token) &&
+      s.diffs[key] === loading
     );
   }
   try {

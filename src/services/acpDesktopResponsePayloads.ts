@@ -206,172 +206,121 @@ export function safeToolPresentation(value: unknown): ToolPresentation | null {
   if (!isRecord(value)) return null;
   const label = safeText(value.label, 512);
   if (label === null) return null;
-  switch (value.kind) {
+  const { kind } = value;
+  const toolRes = (k: keyof typeof value = "resources") =>
+    safeToolResources(value[k], MAX_TOOL_RESOURCES);
+  const optSummary = () => safeOptionalText(value.summary, 16_384);
+  const ok = <T extends Record<string, unknown>>(
+    fields: T,
+    valid = true,
+  ): ToolPresentation | null =>
+    valid && Object.values(fields).every((v) => v !== undefined)
+      ? ({ kind, label, ...fields } as ToolPresentation)
+      : null;
+  switch (kind) {
     case "webSearch":
-      return { kind: "webSearch", label };
+      return { kind, label };
     case "read":
     case "edit":
     case "delete":
-    case "imageView": {
-      const resources = safeToolResources(value.resources, MAX_TOOL_RESOURCES);
-      return resources === undefined
-        ? null
-        : { kind: value.kind, label, resources };
-    }
-    case "move": {
-      const resources = safeToolResources(value.resources, MAX_TOOL_RESOURCES);
-      const originalResources = safeToolResources(
-        value.originalResources,
-        MAX_TOOL_RESOURCES,
-      );
-      return resources === undefined || originalResources === undefined
-        ? null
-        : { kind: "move", label, resources, originalResources };
-    }
+    case "imageView":
+      return ok({ resources: toolRes() });
+    case "move":
+      return ok({
+        resources: toolRes(),
+        originalResources: toolRes("originalResources"),
+      });
     case "search": {
       const querySummary = safeText(value.querySummary, 16_384);
-      const resources = safeToolResources(
-        value.resources,
-        MAX_SEARCH_RESOURCES,
+      return ok(
+        {
+          querySummary,
+          resources: safeToolResources(value.resources, MAX_SEARCH_RESOURCES),
+          matchCount: safeNullableInteger(value.matchCount, 0, 4_294_967_295),
+          truncated: safeFlag(value.truncated),
+        },
+        querySummary !== null,
       );
-      const matchCount = safeNullableInteger(
-        value.matchCount,
-        0,
-        4_294_967_295,
-      );
-      const truncated = safeFlag(value.truncated);
-      return querySummary === null ||
-        resources === undefined ||
-        matchCount === undefined ||
-        truncated === undefined
-        ? null
-        : {
-            kind: "search",
-            label,
-            querySummary,
-            resources,
-            matchCount,
-            truncated,
-          };
     }
     case "execute": {
-      const summary = safeOptionalText(value.summary, 16_384);
-      const cwd = safeOptionalResourceLocation(value.cwd);
-      const exitCode = safeNullableInteger(
-        value.exitCode,
-        -2_147_483_648,
-        2_147_483_647,
-      );
-      const outputTail = safeOptionalText(value.outputTail, 16_384);
-      const outputTruncated = safeFlag(value.outputTruncated);
-      const resources = safeToolResources(value.resources, MAX_TOOL_RESOURCES);
-      const activity =
-        value.activity === undefined
-          ? "ordinary"
-          : isOneOf(value.activity, ["ordinary", "declaredTest"] as const)
-            ? value.activity
-            : undefined;
-      return summary === undefined ||
-        cwd === undefined ||
-        exitCode === undefined ||
-        outputTail === undefined ||
-        outputTruncated === undefined ||
-        resources === undefined ||
-        activity === undefined
-        ? null
-        : {
-            kind: "execute",
-            label,
-            summary,
-            cwd,
-            exitCode,
-            outputTail,
-            outputTruncated,
-            resources,
-            activity,
-          };
+      const act = value.activity;
+      return ok({
+        summary: optSummary(),
+        cwd: safeOptionalResourceLocation(value.cwd),
+        exitCode: safeNullableInteger(
+          value.exitCode,
+          -2_147_483_648,
+          2_147_483_647,
+        ),
+        outputTail: safeOptionalText(value.outputTail, 16_384),
+        outputTruncated: safeFlag(value.outputTruncated),
+        resources: toolRes(),
+        activity:
+          act === undefined
+            ? "ordinary"
+            : isOneOf(act, ["ordinary", "declaredTest"] as const)
+              ? act
+              : undefined,
+      });
     }
-    case "fetch": {
-      const url = safeOptionalText(value.url, 4_096);
-      const summary = safeOptionalText(value.summary, 16_384);
-      return url === undefined || summary === undefined
-        ? null
-        : { kind: "fetch", label, url, summary };
-    }
-    case "think": {
-      const summary = safeOptionalText(value.summary, 16_384);
-      return summary === undefined ? null : { kind: "think", label, summary };
-    }
-    case "switchMode": {
-      const modeId = safeOptionalText(value.modeId, 512);
-      const modeLabel = safeOptionalText(value.modeLabel, 512);
-      return modeId === undefined || modeLabel === undefined
-        ? null
-        : { kind: "switchMode", label, modeId, modeLabel };
-    }
+    case "fetch":
+      return ok({
+        url: safeOptionalText(value.url, 4_096),
+        summary: optSummary(),
+      });
+    case "think":
+      return ok({ summary: optSummary() });
+    case "switchMode":
+      return ok({
+        modeId: safeOptionalText(value.modeId, 512),
+        modeLabel: safeOptionalText(value.modeLabel, 512),
+      });
     case "mcp": {
       const serverLabel = safeText(value.serverLabel, 512);
       const toolLabel = safeText(value.toolLabel, 512);
-      const argumentsSummary = safeOptionalText(value.argumentsSummary, 16_384);
-      const resultSummary = safeOptionalText(value.resultSummary, 16_384);
       const progress =
         value.progress === undefined
           ? null
           : typeof value.progress === "string" && value.progress !== ""
             ? (safeText(value.progress, TOOL_PROGRESS_BYTES) ?? undefined)
             : undefined;
-      return serverLabel === null ||
-        toolLabel === null ||
-        argumentsSummary === undefined ||
-        resultSummary === undefined ||
-        progress === undefined
-        ? null
-        : {
-            kind: "mcp",
-            label,
-            serverLabel,
-            toolLabel,
-            argumentsSummary,
-            resultSummary,
-            ...(progress === null ? {} : { progress }),
-          };
+      return ok(
+        {
+          serverLabel,
+          toolLabel,
+          argumentsSummary: safeOptionalText(value.argumentsSummary, 16_384),
+          resultSummary: safeOptionalText(value.resultSummary, 16_384),
+          ...(progress === null ? {} : { progress }),
+        },
+        serverLabel !== null && toolLabel !== null && progress !== undefined,
+      );
     }
     case "subagent": {
       const activityId = safeNullableIdentifier(value.activityId);
-      return activityId === undefined ||
-        (value.taskLifecycle !== undefined &&
-          typeof value.taskLifecycle !== "boolean")
-        ? null
-        : {
-            kind: "subagent",
-            label,
-            ...(value.taskLifecycle === undefined
-              ? {}
-              : { taskLifecycle: value.taskLifecycle }),
-            activityId: activityId as Extract<
-              ToolPresentation,
-              { kind: "subagent" }
-            >["activityId"],
-          };
+      const tl = value.taskLifecycle;
+      return ok(
+        {
+          ...(tl === undefined ? {} : { taskLifecycle: tl }),
+          activityId,
+        },
+        tl === undefined || typeof tl === "boolean",
+      );
     }
-    case "other": {
-      const rawKind = safeOptionalText(value.rawKind, 128);
-      const summary = safeOptionalText(value.summary, 16_384);
-      return rawKind === undefined || summary === undefined
-        ? null
-        : { kind: "other", label, rawKind, summary };
-    }
+    case "other":
+      return ok({
+        rawKind: safeOptionalText(value.rawKind, 128),
+        summary: optSummary(),
+      });
     default: {
       const rawKind =
         typeof value.kind === "string"
           ? (safeText(value.kind, 128) ?? null)
           : safeOptionalText(value.rawKind, 128);
-      const summary = safeOptionalText(value.summary, 16_384);
       return {
         kind: "other",
         label,
-        rawKind: rawKind === undefined ? null : rawKind,
-        summary: summary === undefined ? null : summary,
+        rawKind: rawKind ?? null,
+        summary: optSummary() ?? null,
       };
     }
   }

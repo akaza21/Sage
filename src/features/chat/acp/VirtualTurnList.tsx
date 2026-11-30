@@ -11,319 +11,336 @@ import {
 
 import type { TurnProjection } from "../../../domain/acp";
 import type { TurnListHost, VirtualTurnTarget } from "../chatScroll";
+import type { VirtualTurnBlock } from "./turnPresentationBlocks";
+import {
+  bsearch,
+  computeBlockLayout,
+  type BlockLayout,
+} from "./virtualTurnLayout";
 
 const ESTIMATED_ROW_HEIGHT = 264;
-const ROW_GAP = 24;
+const listTop = (l: HTMLElement, sp: HTMLElement) =>
+  l.getBoundingClientRect().top - sp.getBoundingClientRect().top + sp.scrollTop;
+const atEnd = (sp: HTMLElement) =>
+  sp.scrollHeight - sp.scrollTop - sp.clientHeight <= 1;
 
-function visibleAnchor(list: HTMLElement, scrollport: HTMLElement) {
-  const top = scrollport.getBoundingClientRect().top;
-  const row = [...list.querySelectorAll<HTMLElement>(".acp-turn")].find(
-    (element) => {
-      const bounds = element.getBoundingClientRect();
-      return (
-        bounds.bottom > top + 16 && bounds.top < top + scrollport.clientHeight
-      );
-    },
+type SavedAnchor = readonly [key: string, turnId: string, inset: number];
+
+function anchorAt(
+  blocks: readonly VirtualTurnBlock[],
+  blockOffsets: readonly number[],
+  relTop: number,
+): SavedAnchor | null {
+  if (!blocks.length) return null;
+  const target = Math.max(0, relTop + 16);
+  const i = bsearch(
+    Math.max(0, blocks.length - 1),
+    (m) => blockOffsets[m + 1]! - (blocks[m]![3] ? 24 : 12) <= target,
   );
-  return row?.dataset.turnId
-    ? { id: row.dataset.turnId, inset: row.getBoundingClientRect().top - top }
-    : null;
-}
-
-function firstOffsetAtOrAfter(offsets: readonly number[], target: number) {
-  let low = 0;
-  let high = offsets.length - 1;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if (offsets[middle]! < target) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
-
-function MeasuredTurnRow({
-  turn,
-  index,
-  count,
-  onMeasure,
-  children,
-}: {
-  turn: TurnProjection;
-  index: number;
-  count: number;
-  onMeasure: (id: string, height: number) => void;
-  children: ReactNode;
-}) {
-  const rowRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const row = rowRef.current;
-    if (!row) return;
-    const measure = () =>
-      onMeasure(turn.id, row.getBoundingClientRect().height);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(row);
-    return () => observer.disconnect();
-  }, [onMeasure, turn.id]);
-  return (
-    <div
-      ref={rowRef}
-      className="acp-virtual-turn-row"
-      role="listitem"
-      aria-posinset={index + 1}
-      aria-setsize={count}
-    >
-      {children}
-    </div>
-  );
+  const b = blocks[i];
+  return b ? [b[0], b[1].id, blockOffsets[i]! - relTop] : null;
 }
 
 export function VirtualTurnList({
   turns,
+  blocks: suppliedBlocks,
   renderTurn,
   navigationRef,
 }: {
   turns: readonly TurnProjection[];
-  renderTurn: (turn: TurnProjection, index: number) => ReactNode;
+  blocks?: readonly VirtualTurnBlock[];
+  renderTurn?: (turn: TurnProjection, index: number) => ReactNode;
   navigationRef?: RefObject<TurnListHost | null>;
 }) {
+  const blocks = useMemo<readonly VirtualTurnBlock[]>(
+    () =>
+      suppliedBlocks ??
+      turns.map((turn, turnIndex) => [
+        turn.id,
+        turn,
+        turnIndex,
+        true,
+        ESTIMATED_ROW_HEIGHT,
+        () => renderTurn?.(turn, turnIndex) ?? null,
+      ]),
+    [renderTurn, suppliedBlocks, turns],
+  );
+
   const listRef = useRef<HTMLDivElement>(null);
-  const [measured, setMeasured] = useState(() => new Map<string, number>());
-  const latestHeights = useRef(new Map<string, number>());
-  const previousFirst = useRef<string | undefined>(undefined);
-  const anchor = useRef<{ id: string; inset: number } | null>(null);
-  const pinnedAnchor = useRef<{
-    id: string;
-    inset: number;
-    scrollTop: number;
-  } | null>(null);
-  const pinnedEnd = useRef(false);
+  const [heights, setHeights] = useState<ReadonlyMap<string, number>>(
+    () => new Map(),
+  );
+  const [viewport, setViewport] = useState<readonly [number, number]>([
+    Infinity,
+    700,
+  ]);
   const navigationAnchor = useRef<VirtualTurnTarget | null>(null);
-  const [viewport, setViewport] = useState({ top: Infinity, height: 700 });
-  const latestViewport = useRef(viewport);
-  const offsets = useMemo(() => {
-    const values = [0];
-    for (const turn of turns)
-      values.push(
-        values.at(-1)! +
-          (measured.get(turn.id) ?? ESTIMATED_ROW_HEIGHT) +
-          ROW_GAP,
-      );
-    return values;
-  }, [measured, turns]);
-  const totalHeight = offsets.at(-1) ?? 0;
-  const top = Number.isFinite(viewport.top)
-    ? Math.max(0, viewport.top)
-    : Math.max(0, totalHeight - viewport.height);
-  const overscan = viewport.height;
+  // Short internal keys avoid repeating long property names in the bundle.
+  const stRef = useRef({
+    h: new Map<string, number>(),
+    k: new WeakMap<Element, string>(),
+    n: new Map<string, HTMLDivElement>(),
+    o: null as ResizeObserver | null,
+    pf: undefined as string | undefined,
+    a: null as SavedAnchor | null,
+    p: null as readonly [SavedAnchor, number] | null,
+    e: false,
+    lt: null as number | null,
+    vp: [Infinity, 700] as readonly [number, number],
+    ly: null as unknown as BlockLayout,
+    b: blocks as readonly VirtualTurnBlock[],
+  });
+
+  const layout = useMemo(
+    () => computeBlockLayout(blocks, heights, turns.length),
+    [blocks, heights, turns.length],
+  );
+  const [blockOffsets, turnOffsets, blockIndexByKey, firstBlockByTurnId] =
+    layout;
+  const totalHeight = blockOffsets[blocks.length]!;
+
+  const syncHeights = () => setHeights(new Map(stRef.current.h));
+
+  useLayoutEffect(() => {
+    const st = stRef.current;
+    st.ly = layout;
+    st.b = blocks;
+    let pruned = false;
+    for (const k of st.h.keys()) {
+      if (!blockIndexByKey.has(k)) {
+        st.h.delete(k);
+        pruned = true;
+      }
+    }
+    if (pruned) syncHeights();
+  }, [blockIndexByKey, blocks, layout]);
+
+  const [top0, vh] = viewport;
+  const top = Number.isFinite(top0)
+    ? Math.max(0, top0)
+    : Math.max(0, totalHeight - vh);
   const start = Math.max(
     0,
-    firstOffsetAtOrAfter(offsets, Math.max(0, top - overscan)) - 1,
+    bsearch(blockOffsets.length - 1, (m) => blockOffsets[m]! < top - vh) - 1,
   );
   const end = Math.min(
-    turns.length,
-    firstOffsetAtOrAfter(offsets, top + viewport.height + overscan) + 1,
+    blocks.length,
+    bsearch(blockOffsets.length - 1, (m) => blockOffsets[m]! < top + 2 * vh) +
+      1,
   );
 
-  useLayoutEffect(() => {
-    const ids = new Set<string>(turns.map((turn) => turn.id));
-    for (const id of latestHeights.current.keys())
-      if (!ids.has(id)) latestHeights.current.delete(id);
-  }, [turns]);
-
+  const port = () => listRef.current?.closest<HTMLElement>(".message-list");
   const readViewport = useCallback((event?: Event) => {
+    const st = stRef.current;
     const list = listRef.current;
-    const scrollport = list?.closest<HTMLElement>(".message-list");
+    const scrollport = port();
     if (!list || !scrollport) return;
-    // Scroll events from our own corrections arrive asynchronously, sometimes
-    // after another row has reflowed. They must not replace the saved anchor
-    // with that shifted layout. Keep it until the viewport actually moves away.
-    const pin = pinnedAnchor.current;
+    const nextTop = scrollport.scrollTop - listTop(list, scrollport);
     if (
       !navigationAnchor.current &&
-      (event || pin) &&
-      scrollport.scrollTop !== pin?.scrollTop
+      (event || st.p || st.lt !== null) &&
+      scrollport.scrollTop !== (st.p?.[1] ?? st.lt)
     ) {
-      pinnedAnchor.current = null;
-      pinnedEnd.current =
-        scrollport.scrollHeight -
-          scrollport.scrollTop -
-          scrollport.clientHeight <=
-        1;
-      anchor.current = visibleAnchor(list, scrollport);
+      st.p = null;
+      st.e = atEnd(scrollport);
+      st.a = anchorAt(st.b, st.ly[0], nextTop);
     }
-    const listTop =
-      list.getBoundingClientRect().top -
-      scrollport.getBoundingClientRect().top +
-      scrollport.scrollTop;
-    const top = scrollport.scrollTop - listTop;
+    st.lt = scrollport.scrollTop;
     const height = scrollport.clientHeight;
-    if (
-      latestViewport.current.top !== top ||
-      latestViewport.current.height !== height
-    ) {
-      latestViewport.current = { top, height };
-      setViewport(latestViewport.current);
+    if (st.vp[0] !== nextTop || st.vp[1] !== height) {
+      st.vp = [nextTop, height];
+      setViewport(st.vp);
     }
   }, []);
-
-  const refreshNavigation = useCallback(() => {
-    readViewport();
-    setViewport((current) => ({ ...current }));
-  }, [readViewport]);
-  const clearPins = useCallback(() => {
-    pinnedAnchor.current = null;
-    pinnedEnd.current = false;
-  }, []);
-  useImperativeHandle(
-    navigationRef,
-    () => ({
-      turns,
-      offsets,
-      list: listRef,
-      target: navigationAnchor,
-      refresh: refreshNavigation,
-      clearPins,
-    }),
-    [turns, offsets, refreshNavigation, clearPins],
-  );
 
   useLayoutEffect(() => {
-    const scrollport = listRef.current?.closest<HTMLElement>(".message-list");
-    if (!scrollport) return;
-    readViewport();
-    scrollport.addEventListener("scroll", readViewport, { passive: true });
+    const st = stRef.current;
+    const scrollport = port();
     const observer =
       typeof ResizeObserver === "undefined"
         ? null
-        : new ResizeObserver(() => readViewport());
-    observer?.observe(scrollport);
+        : new ResizeObserver((entries) => {
+            const [offs, , idxMap] = st.ly;
+            let changed = false;
+            let resizedPrior = false;
+            let viewportResized = false;
+            const consider = (key: string, height: number) => {
+              const idx = idxMap.get(key);
+              if (idx === undefined || height <= 0 || !Number.isFinite(height))
+                return;
+              const prior = st.h.get(key);
+              const base = prior ?? st.b[idx]?.[4] ?? ESTIMATED_ROW_HEIGHT;
+              if (Math.abs(base - height) >= 1) {
+                st.h.set(key, height);
+                changed = true;
+                if (prior !== undefined) resizedPrior = true;
+              }
+            };
+            if (!entries.length) {
+              viewportResized = true;
+              for (const [k, n] of st.n)
+                consider(k, n.getBoundingClientRect().height);
+            } else {
+              for (const entry of entries) {
+                if (entry.target === scrollport) {
+                  viewportResized = true;
+                  continue;
+                }
+                const k = st.k.get(entry.target);
+                if (k) {
+                  consider(
+                    k,
+                    entry.borderBoxSize?.[0]?.blockSize ||
+                      entry.contentRect?.height ||
+                      entry.target.getBoundingClientRect().height,
+                  );
+                }
+              }
+            }
+            if (viewportResized) readViewport();
+            if (!changed) return;
+            const list = listRef.current;
+            if (list && scrollport) {
+              if (!navigationAnchor.current && atEnd(scrollport)) st.e = true;
+              if (resizedPrior && !navigationAnchor.current && !st.e && !st.p) {
+                const saved =
+                  st.a ??
+                  anchorAt(
+                    st.b,
+                    offs,
+                    scrollport.scrollTop - listTop(list, scrollport),
+                  );
+                if (saved) st.p = [saved, scrollport.scrollTop];
+              }
+            }
+            syncHeights();
+          });
+    st.o = observer;
+    if (observer) {
+      if (scrollport) observer.observe(scrollport);
+      for (const node of st.n.values()) observer.observe(node);
+    }
+    if (scrollport) {
+      readViewport();
+      scrollport.addEventListener("scroll", readViewport, { passive: true });
+    }
     return () => {
-      scrollport.removeEventListener("scroll", readViewport);
       observer?.disconnect();
+      st.o = null;
+      scrollport?.removeEventListener("scroll", readViewport);
     };
   }, [readViewport]);
 
   useLayoutEffect(() => {
-    const first = turns[0]?.id;
-    const previous = previousFirst.current;
-    previousFirst.current = first;
-    const scrollport = listRef.current?.closest<HTMLElement>(".message-list");
-    if (
-      first &&
-      previous &&
-      first !== previous &&
-      !navigationAnchor.current &&
-      anchor.current &&
-      scrollport
-    )
-      pinnedAnchor.current ??= {
-        ...anchor.current,
-        scrollTop: scrollport.scrollTop,
-      };
-  }, [turns]);
+    const list = listRef.current;
+    if (!list) return;
+    const st = stRef.current;
+    const kids = list.children;
+    for (const [k, prev] of st.n) {
+      const idx = blockIndexByKey.get(k);
+      const cur =
+        idx !== undefined && idx >= start && idx < end
+          ? kids[idx - start + 1]
+          : undefined;
+      if (cur !== prev) {
+        st.o?.unobserve?.(prev);
+        st.k.delete(prev);
+        st.n.delete(k);
+      }
+    }
+    for (let i = 1; i < kids.length - 1; i += 1) {
+      const key = blocks[start + i - 1]?.[0];
+      const node = kids[i] as HTMLDivElement;
+      if (key && st.n.get(key) !== node) {
+        st.n.set(key, node);
+        st.k.set(node, key);
+        st.o?.observe(node);
+      }
+    }
+  }, [blockIndexByKey, blocks, start, end]);
+
+  useImperativeHandle(
+    navigationRef,
+    () => ({
+      turns,
+      offsets: turnOffsets,
+      list: listRef,
+      target: navigationAnchor,
+      refresh: () => {
+        readViewport();
+        setViewport((c) => [c[0], c[1]]);
+      },
+      clearPins: () => {
+        stRef.current.p = null;
+        stRef.current.e = false;
+      },
+    }),
+    [turns, turnOffsets, readViewport],
+  );
 
   useLayoutEffect(() => {
-    const saved = pinnedAnchor.current;
+    const st = stRef.current;
+    const first = turns[0]?.id;
+    const prev = st.pf;
+    st.pf = first;
     const list = listRef.current;
-    const scrollport = list?.closest<HTMLElement>(".message-list");
+    const scrollport = port();
     if (!list || !scrollport) return;
-    if (pinnedEnd.current) {
+    if (first && prev && first !== prev && !navigationAnchor.current && st.a) {
+      st.p ??= [st.a, scrollport.scrollTop];
+    }
+    if (st.e) {
       scrollport.scrollTop = scrollport.scrollHeight - scrollport.clientHeight;
       readViewport();
+    } else if (navigationAnchor.current) {
+      navigationAnchor.current.align(
+        list,
+        scrollport,
+        turns,
+        turnOffsets,
+        readViewport,
+      );
       return;
-    }
-    const navigation = navigationAnchor.current;
-    if (navigation)
-      return navigation.align(list, scrollport, turns, offsets, readViewport);
-    // Reader scrolling changes scrollTop before its native event is delivered.
-    // A measurement commit in that interval must yield to the new viewport.
-    if (saved && scrollport.scrollTop !== saved.scrollTop) {
-      readViewport();
-      return;
-    }
-    if (!saved) return;
-    const row = [...list.querySelectorAll<HTMLElement>(".acp-turn")].find(
-      (element) => element.dataset.turnId === saved.id,
-    );
-    if (row) {
-      const difference =
-        row.getBoundingClientRect().top -
-        scrollport.getBoundingClientRect().top -
-        saved.inset;
-      if (Math.abs(difference) >= 1) {
-        scrollport.scrollTop += difference;
-        saved.scrollTop = scrollport.scrollTop;
-        readViewport();
-      }
     } else {
-      const index = turns.findIndex((turn) => turn.id === saved.id);
-      if (index < 0) {
-        pinnedAnchor.current = null;
-        return;
-      }
-      const listTop =
-        list.getBoundingClientRect().top -
-        scrollport.getBoundingClientRect().top +
-        scrollport.scrollTop;
-      scrollport.scrollTop = listTop + offsets[index]! - saved.inset;
-      saved.scrollTop = scrollport.scrollTop;
-      readViewport();
-    }
-  }, [end, measured, offsets, readViewport, start, turns, viewport]);
-
-  useLayoutEffect(() => {
-    const list = listRef.current;
-    const scrollport = list?.closest<HTMLElement>(".message-list");
-    if (!list || !scrollport || pinnedAnchor.current) return;
-    anchor.current = visibleAnchor(list, scrollport);
-  }, [end, measured, start, turns, viewport.top]);
-
-  const onMeasure = useCallback(
-    (id: string, height: number) => {
-      if (height <= 0 || !Number.isFinite(height)) return;
-      const index = turns.findIndex((turn) => turn.id === id);
-      if (index < 0) return;
-      const prior =
-        latestHeights.current.get(id) ??
-        measured.get(id) ??
-        ESTIMATED_ROW_HEIGHT;
-      if (Math.abs(prior - height) < 1) return;
-      const list = listRef.current;
-      const scrollport = list?.closest<HTMLElement>(".message-list");
-      if (list && scrollport) {
-        if (
-          !navigationAnchor.current &&
-          scrollport.scrollHeight -
-            scrollport.scrollTop -
-            scrollport.clientHeight <=
-            1
-        )
-          pinnedEnd.current = true;
-        if (
-          !navigationAnchor.current &&
-          !pinnedEnd.current &&
-          !pinnedAnchor.current
-        ) {
-          const saved = anchor.current ?? visibleAnchor(list, scrollport);
-          if (saved)
-            pinnedAnchor.current = {
-              ...saved,
-              scrollTop: scrollport.scrollTop,
-            };
+      const saved = st.p;
+      if (scrollport.scrollTop !== (saved ? saved[1] : st.lt)) {
+        readViewport();
+      } else if (saved) {
+        const [aKey, aTurnId, aInset] = saved[0];
+        const idx =
+          blockIndexByKey.get(aKey) ?? firstBlockByTurnId.get(aTurnId);
+        if (idx === undefined) {
+          st.p = null;
+        } else {
+          const nextTop =
+            listTop(list, scrollport) + blockOffsets[idx]! - aInset;
+          if (Math.abs(nextTop - scrollport.scrollTop) >= 1) {
+            scrollport.scrollTop = nextTop;
+            st.p = [saved[0], scrollport.scrollTop];
+            readViewport();
+          }
         }
       }
-      latestHeights.current.set(id, height);
-      setMeasured((current) => {
-        const ids = new Set<string>(turns.map((turn) => turn.id));
-        const next = new Map([...current].filter(([rowId]) => ids.has(rowId)));
-        next.set(id, height);
-        return next;
-      });
-    },
-    [measured, turns],
-  );
+    }
+    if (!st.p) {
+      st.a = anchorAt(
+        blocks,
+        blockOffsets,
+        scrollport.scrollTop - listTop(list, scrollport),
+      );
+    }
+  }, [
+    blockIndexByKey,
+    blockOffsets,
+    blocks,
+    end,
+    firstBlockByTurnId,
+    readViewport,
+    start,
+    turnOffsets,
+    turns,
+    viewport,
+  ]);
 
   return (
     <div
@@ -332,21 +349,25 @@ export function VirtualTurnList({
       role="list"
       aria-label="Chat turns"
     >
-      <div aria-hidden="true" style={{ height: offsets[start] }} />
-      {turns.slice(start, end).map((turn, offset) => (
-        <MeasuredTurnRow
-          key={turn.id}
-          turn={turn}
-          index={start + offset}
-          count={turns.length}
-          onMeasure={onMeasure}
+      <div aria-hidden="true" style={{ height: blockOffsets[start] }} />
+      {blocks.slice(start, end).map(([key, , , isTurnEnd, , render], off) => (
+        <div
+          key={key}
+          className={
+            isTurnEnd
+              ? "acp-virtual-turn-row"
+              : "acp-virtual-turn-row acp-virtual-turn-row--part"
+          }
+          role="listitem"
+          aria-posinset={start + off + 1}
+          aria-setsize={blocks.length}
         >
-          {renderTurn(turn, start + offset)}
-        </MeasuredTurnRow>
+          {render()}
+        </div>
       ))}
       <div
         aria-hidden="true"
-        style={{ height: Math.max(0, totalHeight - offsets[end]!) }}
+        style={{ height: Math.max(0, totalHeight - blockOffsets[end]!) }}
       />
     </div>
   );

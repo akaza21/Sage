@@ -1,7 +1,11 @@
 import type {
   PreviewFailure,
   PreviewPhase,
+  PreviewProjectionOwner,
 } from "../../domain/previewProjection";
+
+const PREVIEW_EXITED = "Preview exited before it became ready.";
+const PREVIEW_FAILED = "Preview failed safely.";
 
 const FAILURE_DETAIL: Record<PreviewFailure, string> = {
   scriptMissing: "No runnable Preview script was found.",
@@ -9,9 +13,9 @@ const FAILURE_DETAIL: Record<PreviewFailure, string> = {
   originUnsupported: "Preview supports http:// loopback origins only.",
   startupTimeout: "Preview did not start before its deadline.",
   healthTimeout: "Preview did not become healthy before its deadline.",
-  exitedEarly: "Preview exited before it became ready.",
+  exitedEarly: PREVIEW_EXITED,
   conflict: "Another Preview operation is already active.",
-  internal: "Preview failed safely.",
+  internal: PREVIEW_FAILED,
 };
 
 const PHASE_PRESENTATION: Record<
@@ -27,7 +31,7 @@ const PHASE_PRESENTATION: Record<
     label: "Discovering targets",
   },
   exited: {
-    detail: "Preview exited before it became ready.",
+    detail: PREVIEW_EXITED,
     label: "Preview exited",
   },
   healthChecking: {
@@ -35,7 +39,7 @@ const PHASE_PRESENTATION: Record<
     label: "Checking health",
   },
   healthFailed: {
-    detail: "Preview failed safely.",
+    detail: PREVIEW_FAILED,
     label: "Preview failed",
   },
   idle: {
@@ -64,6 +68,23 @@ export function previewFailureMessage(
   failure: PreviewFailure | null | undefined,
 ): string | null {
   return failure ? FAILURE_DETAIL[failure] : null;
+}
+
+export function previewDiscoveryRequest(owner: PreviewProjectionOwner) {
+  return {
+    projectId: owner.projectId,
+    projectGeneration: owner.projectGeneration,
+    expectedTransitionEpoch: owner.transitionEpoch,
+    chatId: owner.chatId,
+    sessionId: owner.sessionId,
+    runtimeEpoch: owner.runtimeEpoch,
+  };
+}
+
+export function previewRequestErrorMessage(error: unknown): string {
+  return error instanceof Error
+    ? error.message
+    : "Preview request failed safely.";
 }
 
 export function previewPhaseDetail(phase: PreviewPhase): string {

@@ -47,6 +47,7 @@ impl BrowserState {
             annotate: annotate::Annotate::default(),
             clearing_data: AtomicBool::new(false),
             browsing_history,
+            residency_monitor: AtomicBool::new(false),
             device_updates: Mutex::new(()),
         })
     }

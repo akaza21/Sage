@@ -1,21 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { openSubagentTab } from "../app/openSubagentTab";
-import type { AcpChatPage, AcpItem } from "../domain/acpProjection";
+import type { AcpChatPage } from "../domain/acpProjection";
 import { Check, Circle, CircleX, LoaderCircle } from "../ui/leanIcons";
 import { focusPopoverDialog } from "../ui/menuPopoverDialogFocus";
 import { liveAgent, type RecentAgent } from "./agentArtifactTabPresentation";
 
 export type SubagentTime = { startedAt: number; updatedAt: number };
-
-export function childActivityLabel(item: AcpItem): string {
-  if (item.kind === "toolCall") return item.payload.presentation.label;
-  if (item.kind === "collaboration") return item.payload.label;
-  if (item.kind === "thoughtSummary") return "Thought summary";
-  if (item.kind === "plan") return "Plan";
-  if (item.kind === "error") return item.payload.code;
-  return item.kind === "text" ? "Message" : "Activity";
-}
 
 const statusText = {
   starting: "Starting",

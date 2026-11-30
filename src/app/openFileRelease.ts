@@ -10,6 +10,7 @@ import type { ResourceRef, WorkbenchTab } from "../domain/workbench";
 import { useAgentArtifactAdmissionStore } from "./agentArtifactAdmissionStore";
 import { useAgentArtifactFollowStore } from "./agentArtifactFollowStore";
 import { resourceTabUpdate } from "./resourceTabs";
+import { hasBlockingResourceMutation } from "./projectProjection";
 import type { WorkbenchState } from "./store";
 import { orderedTabs } from "./tabState";
 import {
@@ -42,14 +43,7 @@ function moveCannotStart(state: WorkbenchState, source: ResourceRef) {
   const parent = state.directoryListings[resourceKey(parentResource(source))];
   return (
     root?.availability !== "available" ||
-    state.projectTransitioning ||
-    state.fileCreateInFlight ||
-    state.folderCreateInFlight ||
-    state.fileRenameInFlight ||
-    state.resourceTrashInFlight ||
-    state.repositoryRefreshing ||
-    state.repositoryMutation !== null ||
-    state.repositoryCommit !== null ||
+    hasBlockingResourceMutation(state) ||
     !sameResource(state.selectedResource, source) ||
     parent?.phase !== "ready" ||
     parent.value.truncated

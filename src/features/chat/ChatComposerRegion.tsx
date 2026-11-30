@@ -288,9 +288,7 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
                   disabled={composerDisabled}
                   {...(sessionFeatures
                     ? paste.field
-                    : {
-                        onChange: (event) => onTextChange(event.target.value),
-                      })}
+                    : { onChange: (e) => onTextChange(e.target.value) })}
                   onFocus={() => setSlashArmed(true)}
                   onBlur={dictation.cancel}
                   onKeyDown={(event) => {
@@ -398,7 +396,9 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
                 disabledReason={disabledReason}
                 disabledReasonId={disabledReasonId}
                 dictation={dictation}
-                onCancelTurn={actionDisabled && !onStop ? null : (onStop ?? onCancelTurn)}
+                onCancelTurn={
+                  actionDisabled && !onStop ? null : (onStop ?? onCancelTurn)
+                }
                 sendDisabled={dispatchBlocked}
               />
             </div>

@@ -1,3 +1,4 @@
+import { listenNative } from "./desktopRuntime";
 import { invokeNative } from "./nativeInvoke";
 
 /**
@@ -48,11 +49,10 @@ export function admitDownloadFolder(input: unknown): BrowserDownloadFolder {
   };
 }
 
-export async function listenBrowserDownloadFolder(
+export function listenBrowserDownloadFolder(
   onChange: (folder: BrowserDownloadFolder) => void,
 ): Promise<() => void> {
-  const { listen } = await import("@tauri-apps/api/event");
-  return listen<unknown>("browser:download-folder", (event) =>
+  return listenNative<unknown>("browser:download-folder", (event) =>
     onChange(admitDownloadFolder(event.payload)),
   );
 }

@@ -95,6 +95,13 @@ function createController(currentHost: () => TurnListHost | null) {
     if (typeof port.scrollTo === "function") port.scrollTo({ top, behavior });
     else port.scrollTop = top;
   };
+  const topDelta = (element: Element, port: Element) =>
+    element.getBoundingClientRect().top - port.getBoundingClientRect().top;
+  const scrollAnchorTop = (
+    element: Element,
+    scrollport: HTMLElement,
+    inset: number,
+  ) => scrollport.scrollTop + topDelta(element, scrollport) - inset;
   const pin = (
     id: string,
     inset: number,
@@ -116,10 +123,7 @@ function createController(currentHost: () => TurnListHost | null) {
           const anchor = prompt
             ? (row.querySelector(".acp-message--user") ?? row)
             : row;
-          const difference =
-            anchor.getBoundingClientRect().top -
-            scrollport.getBoundingClientRect().top -
-            inset;
+          const difference = topDelta(anchor, scrollport) - inset;
           if (Math.abs(difference) >= 1) {
             scroll(
               scrollport,
@@ -132,11 +136,8 @@ function createController(currentHost: () => TurnListHost | null) {
         } else {
           const index = turns.findIndex((turn) => turn.id === id);
           if (index < 0) return;
-          const listTop =
-            list.getBoundingClientRect().top -
-            scrollport.getBoundingClientRect().top +
-            scrollport.scrollTop;
-          scrollport.scrollTop = listTop + offsets[index]! - inset;
+          scrollport.scrollTop =
+            scrollAnchorTop(list, scrollport, inset) + offsets[index]!;
           readViewport();
         }
       },
@@ -156,22 +157,11 @@ function createController(currentHost: () => TurnListHost | null) {
       const row = turnElement(scrollport, id);
       const prompt = row?.querySelector(".acp-message--user") ?? row;
       if (prompt)
-        scroll(
-          scrollport,
-          scrollport.scrollTop +
-            prompt.getBoundingClientRect().top -
-            scrollport.getBoundingClientRect().top -
-            12,
-          behavior,
-        );
+        scroll(scrollport, scrollAnchorTop(prompt, scrollport, 12), behavior);
       else
         scrollport.scrollTop = Math.max(
           0,
-          list.getBoundingClientRect().top -
-            scrollport.getBoundingClientRect().top +
-            scrollport.scrollTop +
-            offsets[index]! -
-            12,
+          scrollAnchorTop(list, scrollport, 12) + offsets[index]!,
         );
       host.refresh();
     },
@@ -186,8 +176,7 @@ function createController(currentHost: () => TurnListHost | null) {
       const list = listRef.current;
       const port = list?.closest<HTMLElement>(".message-list");
       if (!list || !port) return [];
-      const top =
-        port.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      const top = topDelta(port, list);
       return turns
         .filter(
           (_, index) =>

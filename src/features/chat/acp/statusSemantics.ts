@@ -1,27 +1,17 @@
-import type {
-  AcpChatPage,
-  AcpItem,
-  ItemLifecycle,
-  ToolState,
-  TurnProjection,
-  TurnState,
-  TurnTerminalReason,
+import {
+  TERMINAL_ITEM_LIFECYCLES,
+  TERMINAL_TURN_STATES,
+  type AcpChatPage,
+  type AcpItem,
+  type ToolState,
+  type TurnProjection,
+  type TurnState,
+  type TurnTerminalReason,
 } from "../../../domain/acp";
 
-export const terminalItemLifecycles: ReadonlySet<ItemLifecycle> = new Set([
-  "completed",
-  "failed",
-  "cancelled",
-  "unsupported",
-]);
+export const terminalItemLifecycles = TERMINAL_ITEM_LIFECYCLES;
 
-export const terminalTurnStates: ReadonlySet<TurnState> = new Set([
-  "completed",
-  "interrupted",
-  "cancelled",
-  "failed",
-  "deliveryUnknown",
-]);
+export const terminalTurnStates = TERMINAL_TURN_STATES;
 
 /** The newest unfinished turn, else the newest; only `sessionId`'s if given. */
 export function currentOrLatestTurn(
@@ -155,34 +145,30 @@ export function awaitingPermission(item: AcpItem): item is PermissionItem {
   );
 }
 
+const PERMISSION_STATE_LABELS: Record<string, string> = {
+  resolvedDeclined: "Declined",
+  resolvedAllowed: "Allowed",
+  cancelled: "Cancelled",
+  allowPending: "Allowing",
+  allowCommitted: "Allowing",
+  declineCommitted: "Declined",
+  asked: "Asking again",
+  responseQueued: "Responding",
+  declinePending: "Declining",
+};
+
 export function getPermissionStatus(item: PermissionItem) {
   const failedClosed =
     item.lifecycle === "failed" && item.toolState === "failed";
-  const declined = item.payload.state === "resolvedDeclined";
-  const allowed = item.payload.state === "resolvedAllowed";
-  const cancelled = item.payload.state === "cancelled";
-  const allowing =
-    item.payload.state === "allowPending" ||
-    item.payload.state === "allowCommitted";
-  const asking = item.payload.state === "asked";
+  const payloadState = item.payload.state;
   const visual = failedClosed
     ? "Failed closed"
-    : cancelled
-      ? "Cancelled"
-      : allowed
-        ? "Allowed"
-        : allowing
-          ? "Allowing"
-          : declined || item.payload.state === "declineCommitted"
-            ? "Declined"
-            : asking
-              ? "Asking again"
-              : item.payload.state === "responseQueued"
-                ? "Responding"
-                : item.payload.state === "declinePending"
-                  ? "Declining"
-                  : "Waiting for approval";
-  const terminal = failedClosed || declined || allowed || cancelled;
+    : (PERMISSION_STATE_LABELS[payloadState] ?? "Waiting for approval");
+  const terminal =
+    failedClosed ||
+    payloadState === "resolvedDeclined" ||
+    payloadState === "resolvedAllowed" ||
+    payloadState === "cancelled";
   return {
     visual,
     accessible: terminal ? `Permission ${visual.toLowerCase()}` : visual,

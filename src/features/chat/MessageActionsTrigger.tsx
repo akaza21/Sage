@@ -67,7 +67,8 @@ export function PromptActions({
 }
 
 function canForkAnswer(page: AcpChatPage, forkable?: boolean) {
-  const turn = forkable && !isSideChatId(page.chatId) ? page.turns.at(-1) : undefined;
+  const turn =
+    forkable && !isSideChatId(page.chatId) ? page.turns.at(-1) : undefined;
   const s =
     turn?.state === "completed" && turn.sessionId === page.currentSessionId
       ? page.sessions.find((x) => x.id === turn.sessionId)
@@ -87,8 +88,12 @@ export function MessageActionsTrigger(
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const close = () => setTrigger(null);
   const ref = { current: trigger };
-  const showMore = Boolean(props.turn || canForkAnswer(props.page, props.forkable));
-  const showUndo = Boolean(!props.turn && props.forkable && props.page.sessionSurface);
+  const showMore = Boolean(
+    props.turn || canForkAnswer(props.page, props.forkable),
+  );
+  const showUndo = Boolean(
+    !props.turn && props.forkable && props.page.sessionSurface,
+  );
   if (!showMore && !showUndo) return null;
   return (
     <>

@@ -186,3 +186,35 @@ async fn deleted_worktree_files_keep_their_staged_and_unstaged_content() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn large_diffs_exceeding_1200_lines_are_returned_and_windowed_cleanly() {
+    let (repo, workspace) = fixture();
+    let initial: String = (1..=3000).map(|i| format!("line {i}\n")).collect();
+    fs::write(repo.0.join("big.rs"), &initial).unwrap();
+    git(&repo.0, &["add", "big.rs"]);
+    git(&repo.0, &["commit", "-q", "-m", "fixture"]);
+
+    let updated: String = (1..=3000).map(|i| format!("changed {i}\n")).collect();
+    fs::write(repo.0.join("big.rs"), &updated).unwrap();
+    let resource = workspace.resource("big.rs").unwrap();
+
+    let full = super::file_diff(&workspace, &resource).await.unwrap();
+    assert!(!full.truncated);
+    let total: usize = full.hunks.iter().map(|h| h.lines.len()).sum();
+    assert_eq!(total, 6000);
+
+    let w1 = super::scoped_file_diff_window(&workspace, &resource, None, 0, 2000)
+        .await
+        .unwrap();
+    assert_eq!(w1.total_lines, 6000);
+    assert_eq!(w1.next_line, Some(2000));
+    assert_eq!(w1.diff.hunks[0].lines.len(), 2000);
+
+    let w2 = super::scoped_file_diff_window(&workspace, &resource, None, 4000, 2500)
+        .await
+        .unwrap();
+    assert_eq!(w2.start_line, 4000);
+    assert_eq!(w2.next_line, None);
+    assert_eq!(w2.diff.hunks[0].lines.len(), 2000);
+}

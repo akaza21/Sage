@@ -1,4 +1,3 @@
-import type { listen } from "@tauri-apps/api/event";
 import type { AcpGoalChangedV1 } from "../domain/acpGoal";
 import { isRecord, safeCounter, safeIdentifier } from "./acpDesktopGuards";
 
@@ -17,9 +16,12 @@ export function decodeAcpGoalNotice(value: unknown): AcpGoalChangedV1 | null {
 
 export function subscribeGoalChanges(
   onChange: (event: AcpGoalChangedV1) => void,
-  listenEvent: typeof listen,
+  listenEvent: (
+    event: string,
+    handler: (ev: { payload: unknown }) => void,
+  ) => Promise<() => void>,
 ) {
-  return listenEvent<unknown>("acp-goal-changed-v1", (event) => {
+  return listenEvent("acp-goal-changed-v1", (event) => {
     const notice = decodeAcpGoalNotice(event.payload);
     if (notice) onChange(notice);
   });

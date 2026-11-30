@@ -86,6 +86,35 @@ export function safeList<T>(
   return out;
 }
 
+export function safeIds<const Keys extends readonly string[]>(
+  value: Record<string, unknown>,
+  keys: Keys,
+): Record<Keys[number], string> | null {
+  const out = {} as Record<Keys[number], string>;
+  for (const key of keys) {
+    const id = safeIdentifier(value[key]);
+    if (!id) return null;
+    out[key as Keys[number]] = id;
+  }
+  return out;
+}
+
+export function safeTurnTimes(value: Record<string, unknown>): {
+  createdAt: number;
+  updatedAt: number;
+  terminalAt: number | null;
+} | null {
+  const createdAt = safeTimestamp(value.createdAt);
+  const updatedAt = safeTimestamp(value.updatedAt);
+  const terminalAt =
+    value.terminalAt === null ? null : safeTimestamp(value.terminalAt);
+  return createdAt === null ||
+    updatedAt === null ||
+    (terminalAt === null && value.terminalAt !== null)
+    ? null
+    : { createdAt, updatedAt, terminalAt };
+}
+
 export function safeOptionalList<T>(
   value: unknown,
   max: number,

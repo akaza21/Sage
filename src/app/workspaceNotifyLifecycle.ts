@@ -12,6 +12,7 @@ import {
   type WorkspaceNotifyHooks,
   type WorkspaceNotifyNotice,
 } from "../features/files/workspaceNotifyCompose";
+import { listenNative } from "../ports/desktopRuntime";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import type { WorkbenchState } from "./store";
@@ -223,8 +224,7 @@ export function createWorkspaceNotifyHooks(
       if (!isTauriRuntime()) {
         return () => undefined;
       }
-      const { listen } = await import("@tauri-apps/api/event");
-      return listen(WORKSPACE_NOTIFY_EVENT, (event) => {
+      return listenNative<unknown>(WORKSPACE_NOTIFY_EVENT, (event) => {
         for (const notice of workspaceNotifyBatchNotices(event.payload)) {
           emit(notice);
         }

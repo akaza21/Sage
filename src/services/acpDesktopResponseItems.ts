@@ -1,15 +1,21 @@
-import type { AcpItem, AcpItemIdentity, ToolPresentation } from "../domain/acp";
+import {
+  ITEM_LIFECYCLES,
+  type AcpItem,
+  type AcpItemIdentity,
+  type ToolPresentation,
+} from "../domain/acp";
 import {
   isOneOf,
   isRecord,
   safeCounter,
   safeIdentifier,
+  safeIds,
   safeList,
   safeNullableIdentifier,
   safeNullableText,
   safeOrdinal,
   safeText,
-  safeTimestamp,
+  safeTurnTimes,
 } from "./acpDesktopGuards";
 import { safeCollaborationItem } from "./acpDesktopCollaboration";
 import { admittedImageDataUrl } from "./acpDesktopResponseImage";
@@ -35,58 +41,41 @@ const TOOL_STATES = [
 function safeItemIdentity(
   value: Record<string, unknown>,
 ): AcpItemIdentity | null {
-  const id = safeIdentifier(value.id);
-  const projectId = safeIdentifier(value.projectId);
-  const chatId = safeIdentifier(value.chatId);
-  const sessionId = safeIdentifier(value.sessionId);
-  const turnId = safeIdentifier(value.turnId);
+  const ids = safeIds(value, [
+    "id",
+    "projectId",
+    "chatId",
+    "sessionId",
+    "turnId",
+  ] as const);
   const activityId = safeNullableIdentifier(value.activityId);
   const runtimeEpoch = safeCounter(value.runtimeEpoch, false);
   const revision = safeCounter(value.revision, true);
   const ordinal = safeOrdinal(value.ordinal);
-  const createdAt = safeTimestamp(value.createdAt);
-  const updatedAt = safeTimestamp(value.updatedAt);
-  const terminalAt =
-    value.terminalAt === null ? null : safeTimestamp(value.terminalAt);
+  const times = safeTurnTimes(value);
   if (
-    !id ||
-    !projectId ||
-    !chatId ||
-    !sessionId ||
-    !turnId ||
+    !ids ||
     !runtimeEpoch ||
     !revision ||
     activityId === undefined ||
     ordinal === null ||
     !isOneOf(value.origin, ["primary", "harnessActivity"] as const) ||
-    !isOneOf(value.lifecycle, [
-      "started",
-      "streaming",
-      "completed",
-      "failed",
-      "cancelled",
-      "unsupported",
-    ] as const) ||
-    createdAt === null ||
-    updatedAt === null ||
-    (terminalAt === null && value.terminalAt !== null)
+    !isOneOf(value.lifecycle, ITEM_LIFECYCLES) ||
+    !times
   )
     return null;
   return {
-    id: id as AcpItemIdentity["id"],
-    projectId: projectId as AcpItemIdentity["projectId"],
-    chatId: chatId as AcpItemIdentity["chatId"],
-    sessionId: sessionId as AcpItemIdentity["sessionId"],
-    turnId: turnId as AcpItemIdentity["turnId"],
+    ...(ids as Pick<
+      AcpItemIdentity,
+      "id" | "projectId" | "chatId" | "sessionId" | "turnId"
+    >),
     runtimeEpoch: runtimeEpoch as AcpItemIdentity["runtimeEpoch"],
     ordinal,
     origin: value.origin,
     activityId: activityId as AcpItemIdentity["activityId"],
     lifecycle: value.lifecycle,
     revision: revision as AcpItemIdentity["revision"],
-    createdAt,
-    updatedAt,
-    terminalAt,
+    ...times,
   };
 }
 
@@ -95,52 +84,39 @@ export function safeItem(value: unknown): AcpItem | null {
   const identity = safeItemIdentity(value);
   if (!identity) return null;
   const { payload, kind, toolState } = value;
+  if (
+    kind !== "toolCall" &&
+    kind !== "permissionRequest" &&
+    toolState !== null
+  ) {
+    return null;
+  }
+  const out = <K extends AcpItem["kind"]>(
+    k: K,
+    p: Extract<AcpItem, { kind: K }>["payload"],
+  ) => ({ ...identity, kind: k, toolState, payload: p }) as AcpItem;
   switch (kind) {
     case "text":
     case "userPrompt": {
       const text = safeText(payload.text, 262_144);
-      if (toolState !== null || text === null) return null;
+      if (text === null) return null;
       const { role } = payload;
       if (kind === "userPrompt")
-        return Object.keys(payload).length === 1
-          ? {
-              ...identity,
-              kind,
-              toolState,
-              payload: { text },
-            }
-          : null;
+        return Object.keys(payload).length === 1 ? out(kind, { text }) : null;
       return isOneOf(role, ["user", "assistant", "system"] as const)
-        ? {
-            ...identity,
-            kind,
-            toolState,
-            payload: { role, text },
-          }
+        ? out(kind, { role, text })
         : null;
     }
     case "thoughtSummary": {
       const summary = safeText(payload.summary, 262_144);
-      return toolState === null && summary !== null
-        ? {
-            ...identity,
-            kind,
-            toolState,
-            payload: { summary },
-          }
-        : null;
+      return summary !== null ? out(kind, { summary }) : null;
     }
     case "compactionNotice":
-      return toolState === null && Object.keys(payload).length === 0
-        ? { ...identity, kind, toolState, payload: {} }
-        : null;
+      return Object.keys(payload).length === 0 ? out(kind, {}) : null;
     // An extension message's payload is decoded by its lazy view.
     case "extensionMessage":
-      return toolState === null
-        ? { ...identity, kind, toolState, payload }
-        : null;
+      return out(kind, payload);
     case "plan": {
-      if (toolState !== null) return null;
       const entries = safeList(payload.entries, MAX_PLAN_ENTRIES, (entry) => {
         if (!isRecord(entry)) return null;
         const label = safeText(entry.label, 512);
@@ -155,9 +131,7 @@ export function safeItem(value: unknown): AcpItem | null {
           ? { label, state: entry.state }
           : null;
       });
-      return entries
-        ? { ...identity, kind, toolState, payload: { entries } }
-        : null;
+      return entries ? out(kind, { entries }) : null;
     }
     case "toolCall": {
       const presentation = safeToolPresentation(payload.presentation);
@@ -171,40 +145,22 @@ export function safeItem(value: unknown): AcpItem | null {
         inputSummary === undefined ||
         outputSummary === undefined
         ? null
-        : {
-            ...identity,
-            kind,
-            toolState,
-            payload: { presentation, inputSummary, outputSummary },
-          };
+        : out(kind, { presentation, inputSummary, outputSummary });
     }
     case "fileChangeDiff": {
-      if (toolState !== null || typeof payload.truncated !== "boolean")
-        return null;
+      if (typeof payload.truncated !== "boolean") return null;
       const changes = safeList(
         payload.changes,
         MAX_FILE_CHANGES,
         safeFileChange,
       );
       return changes
-        ? {
-            ...identity,
-            kind,
-            toolState,
-            payload: { changes, truncated: payload.truncated },
-          }
+        ? out(kind, { changes, truncated: payload.truncated })
         : null;
     }
     case "image": {
       const image = admittedImageDataUrl(payload.mediaType, payload.dataUrl);
-      return toolState === null && image
-        ? {
-            ...identity,
-            kind,
-            toolState,
-            payload: image,
-          }
-        : null;
+      return image ? out(kind, image) : null;
     }
     case "permissionRequest": {
       const requestId = safeIdentifier(payload.requestId);
@@ -255,75 +211,56 @@ export function safeItem(value: unknown): AcpItem | null {
           "cancelled",
         ] as const)
         ? null
-        : {
-            ...identity,
-            kind,
-            toolState,
-            payload: {
-              requestId: requestId as Extract<
-                AcpItem,
-                { kind: "permissionRequest" }
-              >["payload"]["requestId"],
-              state: payload.state,
-              label,
-              summary,
-              source,
-              offeredOptionKinds,
-              ...(alwaysAllowScopes ? { alwaysAllowScopes } : {}),
-              ...(answers ? { answers } : {}),
-              ...(payload.acceptsDenyReason === true
-                ? { acceptsDenyReason: true }
-                : {}),
-              category:
-                typeof payload.category === "string"
-                  ? (payload.category as ToolPresentation["kind"] | "extension")
-                  : undefined,
-              reason: safeNullableText(payload.reason ?? null, 2048) ?? null,
-              ...(userInput ? { userInput } : {}),
-            },
-          };
+        : out(kind, {
+            requestId: requestId as Extract<
+              AcpItem,
+              { kind: "permissionRequest" }
+            >["payload"]["requestId"],
+            state: payload.state,
+            label,
+            summary,
+            source,
+            offeredOptionKinds,
+            ...(alwaysAllowScopes ? { alwaysAllowScopes } : {}),
+            ...(answers ? { answers } : {}),
+            ...(payload.acceptsDenyReason === true
+              ? { acceptsDenyReason: true }
+              : {}),
+            category:
+              typeof payload.category === "string"
+                ? (payload.category as ToolPresentation["kind"] | "extension")
+                : undefined,
+            reason: safeNullableText(payload.reason ?? null, 2048) ?? null,
+            ...(userInput ? { userInput } : {}),
+          });
     }
     case "error": {
       const code = safeText(payload.code, 128);
       const message = safeText(payload.message, 8192);
-      return toolState === null &&
-        code !== null &&
+      return code !== null &&
         message !== null &&
         typeof payload.recoverable === "boolean"
-        ? {
-            ...identity,
-            kind,
-            toolState,
-            payload: {
-              code,
-              message,
-              recoverable: payload.recoverable,
-              ...(payload.kind === "attempt" || payload.kind === "notice"
-                ? { kind: payload.kind }
-                : {}),
-            },
-          }
+        ? out(kind, {
+            code,
+            message,
+            recoverable: payload.recoverable,
+            ...(payload.kind === "attempt" || payload.kind === "notice"
+              ? { kind: payload.kind }
+              : {}),
+          })
         : null;
     }
     case "unsupported": {
       const category = safeText(payload.category, 128);
       const summary = safeText(payload.summary, 16_384);
-      return toolState === null &&
-        category !== null &&
+      return category !== null &&
         summary !== null &&
         typeof payload.truncated === "boolean"
-        ? {
-            ...identity,
-            kind,
-            toolState,
-            payload: { category, summary, truncated: payload.truncated },
-          }
+        ? out(kind, { category, summary, truncated: payload.truncated })
         : null;
     }
     case "collaboration":
-      return toolState === null
-        ? safeCollaborationItem(identity, payload)
-        : null;
+      return safeCollaborationItem(identity, payload);
     default:
       return null;
   }

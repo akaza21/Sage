@@ -2,6 +2,7 @@ import type { AcpItem } from "../domain/acp";
 import { truncateUtf8, utf8ByteLength } from "../domain/text";
 import { isRecord, safeIdentifier } from "./acpDesktopGuards";
 import { safeItem } from "./acpDesktopResponseItems";
+import { listenNative } from "../ports/desktopRuntime";
 import { invokeNative, isTauriRuntime } from "../ports/nativeInvoke";
 
 /**
@@ -15,16 +16,18 @@ export async function subscribeChildProjectionChanges(
   onEpoch: (epoch: number) => void,
 ): Promise<() => void> {
   if (!isTauriRuntime()) return () => undefined;
-  const { listen } = await import("@tauri-apps/api/event");
-  return listen<unknown>("acp-child-projection-changed-v1", ({ payload }) => {
-    if (
-      isRecord(payload) &&
-      payload.projectId === projectId &&
-      payload.chatId === chatId &&
-      Number.isSafeInteger(payload.childProjectionEpoch)
-    )
-      onEpoch(payload.childProjectionEpoch as number);
-  });
+  return listenNative<unknown>(
+    "acp-child-projection-changed-v1",
+    ({ payload }) => {
+      if (
+        isRecord(payload) &&
+        payload.projectId === projectId &&
+        payload.chatId === chatId &&
+        Number.isSafeInteger(payload.childProjectionEpoch)
+      )
+        onEpoch(payload.childProjectionEpoch as number);
+    },
+  );
 }
 
 export interface ChildTranscriptRequest {
@@ -65,131 +68,104 @@ function itemForView(
   const source = value.payload;
   if (!isRecord(source.payload)) return null;
   const payload = source.payload;
-  const base = {
-    id: value.id,
-    projectId: request.projectId,
-    chatId: request.chatId,
-    sessionId: request.sessionId,
-    turnId,
-    runtimeEpoch: request.runtimeEpoch,
-    ordinal: index,
-    origin: "primary",
-    activityId: null,
-    lifecycle: value.lifecycle,
-    revision: "0",
-    createdAt: 0,
-    updatedAt: 0,
-    terminalAt: null,
-  };
+  const makeItem = (
+    kind: string,
+    payload: unknown,
+    toolState: unknown = null,
+  ) =>
+    safeItem({
+      id: value.id,
+      projectId: request.projectId,
+      chatId: request.chatId,
+      sessionId: request.sessionId,
+      turnId,
+      runtimeEpoch: request.runtimeEpoch,
+      ordinal: index,
+      origin: "primary",
+      activityId: null,
+      lifecycle: value.lifecycle,
+      revision: "0",
+      createdAt: 0,
+      updatedAt: 0,
+      terminalAt: null,
+      kind,
+      toolState,
+      payload,
+    });
   switch (source.kind) {
     case "text":
-      return safeItem({
-        ...base,
-        kind: "text",
-        toolState: null,
-        payload: { role: value.role ?? "system", text: payload.text },
+      return makeItem("text", {
+        role: value.role ?? "system",
+        text: payload.text,
       });
     case "thoughtSummary":
-      return safeItem({
-        ...base,
-        kind: "thoughtSummary",
-        toolState: null,
-        payload: { summary: payload.summary },
-      });
+      return makeItem("thoughtSummary", { summary: payload.summary });
     case "compactionNotice":
-      return safeItem({
-        ...base,
-        kind: "compactionNotice",
-        toolState: null,
-        payload,
-      });
+      return makeItem("compactionNotice", payload);
     case "plan":
       return typeof payload.summary === "string"
-        ? safeItem({
-            ...base,
-            kind: "plan",
-            toolState: null,
-            payload: {
-              entries: [
-                {
-                  label: truncateUtf8(payload.summary, 512),
-                  state:
-                    value.lifecycle === "started" ||
-                    value.lifecycle === "streaming"
-                      ? "inProgress"
-                      : "completed",
-                },
-              ],
-            },
+        ? makeItem("plan", {
+            entries: [
+              {
+                label: truncateUtf8(payload.summary, 512),
+                state:
+                  value.lifecycle === "started" ||
+                  value.lifecycle === "streaming"
+                    ? "inProgress"
+                    : "completed",
+              },
+            ],
           })
         : null;
-    case "toolCall": {
-      const presentation = childToolPresentation(payload);
-      return safeItem({
-        ...base,
-        kind: "toolCall",
-        toolState: value.tool_state,
-        payload: {
-          presentation,
+    case "toolCall":
+      return makeItem(
+        "toolCall",
+        {
+          presentation: childToolPresentation(payload),
           inputSummary: payload.inputSummary,
           outputSummary: payload.outputSummary,
         },
-      });
-    }
+        value.tool_state,
+      );
     case "fileChangeDiff": {
       const available = payload.pairAvailable === true;
       const truncated = payload.truncated === true;
-      return safeItem({
-        ...base,
-        kind: "fileChangeDiff",
-        toolState: null,
-        payload: {
-          changes: [
-            {
-              resource: payload.resource,
-              originalResource: null,
-              operation: payload.operation ?? "updated",
-              summary: payload.summary,
-              additions: payload.additions ?? null,
-              deletions: payload.deletions ?? null,
-              pairState: available
-                ? "available"
-                : truncated
-                  ? "summaryTruncated"
-                  : "unavailable",
-              snapshotRevision: available
-                ? String(payload.snapshotRevision)
-                : "0",
-              oldBytes: available ? payload.oldBytes : null,
-              newBytes: available ? payload.newBytes : null,
-              contentDigest: available ? payload.contentDigest : null,
-            },
-          ],
-          truncated,
-        },
+      return makeItem("fileChangeDiff", {
+        changes: [
+          {
+            resource: payload.resource,
+            originalResource: null,
+            operation: payload.operation ?? "updated",
+            summary: payload.summary,
+            additions: payload.additions ?? null,
+            deletions: payload.deletions ?? null,
+            pairState: available
+              ? "available"
+              : truncated
+                ? "summaryTruncated"
+                : "unavailable",
+            snapshotRevision: available
+              ? String(payload.snapshotRevision)
+              : "0",
+            oldBytes: available ? payload.oldBytes : null,
+            newBytes: available ? payload.newBytes : null,
+            contentDigest: available ? payload.contentDigest : null,
+          },
+        ],
+        truncated,
       });
     }
     case "unsupported":
-      return safeItem({
-        ...base,
-        kind: "unsupported",
-        toolState: null,
-        payload: {
-          category: payload.externalKind,
-          summary: payload.summary,
-          truncated: false,
-        },
+      return makeItem("unsupported", {
+        category: payload.externalKind,
+        summary: payload.summary,
+        truncated: false,
       });
     default:
-      return safeItem({
-        ...base,
-        kind: "unsupported",
-        toolState: null,
-        payload: {
-          category: "childActivity",
-          summary: "Child activity is not displayed in this view.",
-          truncated: false,
-        },
+      return makeItem("unsupported", {
+        category: "childActivity",
+        summary: "Child activity is not displayed in this view.",
+        truncated: false,
       });
   }
 }
@@ -281,6 +257,10 @@ export function turnsForView(
   return turns;
 }
 
+function badTranscript(): never {
+  throw new Error("Invalid child transcript response");
+}
+
 export async function getAcpChildTranscript(
   request: ChildTranscriptRequest,
 ): Promise<ChildTranscript> {
@@ -300,10 +280,10 @@ export async function getAcpChildTranscript(
               : "unavailable",
     };
   }
-  if (!isRecord(value)) throw new Error("Invalid child transcript response");
+  if (!isRecord(value)) badTranscript();
   if (value.kind === "tooLarge") return { kind: "tooLarge" };
   if (value.kind !== "current" && value.kind !== "fromEarlierSession")
-    throw new Error("Invalid child transcript response");
+    badTranscript();
   const snapshot = value.snapshot;
   if (
     !isRecord(snapshot) ||
@@ -311,9 +291,9 @@ export async function getAcpChildTranscript(
     !safeIdentifier(snapshot.parentThreadId) ||
     typeof snapshot.retentionLimited !== "boolean"
   )
-    throw new Error("Invalid child transcript response");
+    badTranscript();
   const turns = turnsForView(snapshot.turns, request);
-  if (!turns) throw new Error("Invalid child transcript response");
+  if (!turns) badTranscript();
   const spawn = isRecord(value.spawnModel) ? value.spawnModel : {};
   const model = printable(spawn.model, 256);
   const reasoningEffort = printable(spawn.reasoningEffort, 32);

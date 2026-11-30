@@ -1,4 +1,5 @@
 import { useWorkbenchStore } from "../../app/store";
+import { decodeBase64 } from "../../domain/text";
 import {
   attachedContextKey,
   MAX_PROMPT_IMAGES,
@@ -27,11 +28,7 @@ export async function attachPickedImages(
     intake(
       draftImages.map(
         ({ mediaType, label, dataBase64 }) =>
-          new File(
-            [Uint8Array.from(atob(dataBase64), (char) => char.charCodeAt(0))],
-            label,
-            { type: mediaType },
-          ),
+          new File([decodeBase64(dataBase64)], label, { type: mediaType }),
       ),
     );
   if (!images.length) return draftImages.length;

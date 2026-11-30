@@ -10,7 +10,7 @@ pub(in crate::browser) type TabEnvironment = std::convert::Infallible;
 /// On Windows popups are decided by Sage's own `NewWindowRequested` handler
 /// (`popups::native`), so no `on_new_window` is set and wry only marks each
 /// request handled (wry-0.55.1/src/webview2/mod.rs:781-783).
-pub(super) fn create_tab_webview(
+pub(in crate::browser) fn create_tab_webview(
     app: &AppHandle,
     window: &tauri::Window,
     profile_dir: &std::path::Path,

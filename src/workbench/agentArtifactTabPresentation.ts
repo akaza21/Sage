@@ -52,14 +52,19 @@ export function liveAgent(status: AgentStatus | undefined) {
   return status === "starting" || status === "working";
 }
 
+const AGENT_STATUS_MAP: Record<string, AgentStatus> = {
+  pendingInit: "starting",
+  running: "working",
+  completed: "done",
+  shutdown: "stopped",
+  interrupted: "stopped",
+  errored: "failed",
+  notFound: "failed",
+  unknown: "unknown",
+};
+
 function agentStatus(state: string | undefined): AgentStatus | null {
-  if (state === "pendingInit") return "starting";
-  if (state === "running") return "working";
-  if (state === "completed") return "done";
-  if (state === "shutdown" || state === "interrupted") return "stopped";
-  if (state === "errored" || state === "notFound") return "failed";
-  if (state === "unknown") return state;
-  return null;
+  return state ? (AGENT_STATUS_MAP[state] ?? null) : null;
 }
 
 /** The newest turns, holding at most a bounded number of items, oldest first. */

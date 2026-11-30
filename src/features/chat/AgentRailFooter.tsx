@@ -53,20 +53,20 @@ export function AgentRailTelemetry({
       void import("@tauri-apps/api/event").then(({ listen }) =>
         listen("provider-usage-changed-v1", (e) =>
           dispatchEvent(new CustomEvent("sage:usage", { detail: e.payload })),
-        ).then(
-          (u) => {
-            if (alive) off = u;
-            else void Promise.resolve().then(u).catch(noop);
-          },
-          noop,
-        ),
+        ).then((u) => {
+          if (alive) off = u;
+          else void Promise.resolve().then(u).catch(noop);
+        }, noop),
       );
     }
     return () => {
       alive = false;
       const stop = off;
       off = undefined;
-      if (stop) void Promise.resolve().then(stop).catch(() => undefined);
+      if (stop)
+        void Promise.resolve()
+          .then(stop)
+          .catch(() => undefined);
       removeEventListener("sage:usage", onUsage);
     };
   }, [onHost, onQuotas]);

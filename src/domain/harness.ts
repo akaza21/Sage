@@ -119,15 +119,6 @@ export type HarnessDefinition = HarnessDefinitionBase &
       }
   );
 
-export function harnessHasSignInCheck(
-  harness: HarnessDefinition | undefined,
-): boolean {
-  return (
-    harness?.installState === "available" &&
-    Boolean(harness.accountModelDiscovery || harness.signIn?.statusCheck)
-  );
-}
-
 /** Discovery is still checking this harness, so it may yet be available. */
 export const harnessSettling = (harness: HarnessDefinition) =>
   harness.installState === "detecting" ||

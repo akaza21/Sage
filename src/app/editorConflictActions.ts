@@ -27,6 +27,10 @@ export const CHANGED_ON_DISK = "It changed on disk since it was opened.";
 export const DELETED_ON_DISK =
   "It was deleted on disk. Keep your version to create it again, or close it.";
 
+function conflictText(kind?: string) {
+  return kind === "deleted" ? DELETED_ON_DISK : CHANGED_ON_DISK;
+}
+
 /**
  * An action that waited for this module to load, or in the queue, must never
  * land on a File the user has switched to since.
@@ -41,8 +45,14 @@ function whileActive(resource: ResourceRef) {
     matchesActiveTabIntent(get(), generation, projectId, "file", resource);
 }
 
-export async function keepActiveEditorBuffer(
+async function runActiveConflictAction(
   resource: ResourceRef,
+  action: "keep" | "reload",
+  work: (
+    controller: ReturnType<typeof getFileEditorController>,
+    bridge: ReturnType<typeof storeEditorBridge>,
+    canCommit: (other: ResourceRef) => boolean,
+  ) => Promise<boolean>,
 ): Promise<boolean> {
   const controller = getFileEditorController();
   const bridge = storeEditorBridge(set, get);
@@ -53,7 +63,36 @@ export async function keepActiveEditorBuffer(
   const canCommit = (other: ResourceRef) =>
     sameResource(other, resource) && isActive();
   try {
-    return await enqueueEditorOperation(async () => {
+    return await enqueueEditorOperation(() =>
+      work(controller, bridge, canCommit),
+    );
+  } catch (error) {
+    if (projectId && matchesProjectIntent(get(), generation, projectId)) {
+      set({ error: actionFailed(bridge, error, action) });
+    }
+    return false;
+  }
+}
+
+function commitReadyEditor(
+  controller: ReturnType<typeof getFileEditorController>,
+  bridge: ReturnType<typeof storeEditorBridge>,
+  document: Parameters<ReturnType<typeof getFileEditorController>["ready"]>[0],
+) {
+  bridge.setActiveEditor(controller.ready(document), {
+    dirty: document.dirty,
+    tabStatus: null,
+  });
+  return true;
+}
+
+export function keepActiveEditorBuffer(
+  resource: ResourceRef,
+): Promise<boolean> {
+  return runActiveConflictAction(
+    resource,
+    "keep",
+    async (controller, bridge, canCommit) => {
       const active = get().activeEditor;
       if (
         active?.phase !== "ready" ||
@@ -100,33 +139,16 @@ export async function keepActiveEditorBuffer(
         );
         return false;
       }
-      bridge.setActiveEditor(controller.ready(result.document), {
-        dirty: result.document.dirty,
-        tabStatus: null,
-      });
-      return true;
-    });
-  } catch (error) {
-    if (projectId && matchesProjectIntent(get(), generation, projectId)) {
-      set({ error: actionFailed(bridge, error, "keep") });
-    }
-    return false;
-  }
+      return commitReadyEditor(controller, bridge, result.document);
+    },
+  );
 }
 
-export async function reloadActiveEditor(
-  resource: ResourceRef,
-): Promise<boolean> {
-  const controller = getFileEditorController();
-  const bridge = storeEditorBridge(set, get);
-  const generation = get().projectGeneration;
-  const projectId = get().project?.id;
-  const isActive = whileActive(resource);
-  if (!isActive()) return false;
-  const canCommit = (other: ResourceRef) =>
-    sameResource(other, resource) && isActive();
-  try {
-    return await enqueueEditorOperation(async () => {
+export function reloadActiveEditor(resource: ResourceRef): Promise<boolean> {
+  return runActiveConflictAction(
+    resource,
+    "reload",
+    async (controller, bridge, canCommit) => {
       const document = await controller.discard(bridge, canCommit, true);
       const current = get().activeEditor;
       if (
@@ -150,18 +172,9 @@ export async function reloadActiveEditor(
         );
         return false;
       }
-      bridge.setActiveEditor(controller.ready(document), {
-        dirty: document.dirty,
-        tabStatus: null,
-      });
-      return true;
-    });
-  } catch (error) {
-    if (projectId && matchesProjectIntent(get(), generation, projectId)) {
-      set({ error: actionFailed(bridge, error, "reload") });
-    }
-    return false;
-  }
+      return commitReadyEditor(controller, bridge, document);
+    },
+  );
 }
 
 export async function closeEditorWithoutSaving(tabId: string) {
@@ -193,9 +206,7 @@ async function saveBackgroundFile(resource: ResourceRef) {
     }),
   }));
   if (result.outcome === "conflict") {
-    throw new Error(
-      conflict?.kind === "deleted" ? DELETED_ON_DISK : CHANGED_ON_DISK,
-    );
+    throw new Error(conflictText(conflict?.kind));
   }
 }
 
@@ -203,8 +214,7 @@ function activeSaveFailure() {
   const editor = get().activeEditor;
   if (editor?.phase !== "ready") return "It could not be saved.";
   const conflict = editor.document.conflict;
-  if (conflict?.kind === "deleted") return DELETED_ON_DISK;
-  if (conflict) return CHANGED_ON_DISK;
+  if (conflict) return conflictText(conflict.kind);
   return editor.message ?? "It could not be saved.";
 }
 

@@ -5,10 +5,10 @@ import "@xterm/xterm/css/xterm.css";
 import {
   readUserTerminal,
   resizeUserTerminal,
+  subscribeUserTerminalOutput,
   TERMINAL_INPUT_BYTES,
   TERMINAL_MAX_COLUMNS,
   TERMINAL_MAX_ROWS,
-  terminalErrorCode,
   terminalErrorLabel,
   writeUserTerminal,
   type UserTerminalPage,
@@ -17,18 +17,6 @@ import {
 } from "../services/userTerminalDesktop";
 import { utf8ByteLength } from "../domain/text";
 import { withStyleNonce } from "../ports/styleNonce";
-
-/** How long input refused as busy keeps being offered before it is dropped. */
-const INPUT_RETRY_MS = 10_000;
-const INPUT_RETRY_FIRST_DELAY_MS = 50;
-const INPUT_RETRY_MAX_DELAY_MS = 500;
-const READ_RETRY_DELAY_MS = 100;
-const SCROLLBACK_LINES = 1_000;
-/** The only system setting that redefines the theme tokens. */
-const FORCED_COLORS_QUERY = "(forced-colors: active)";
-// xterm requires two columns for wide characters and at least one row.
-const MIN_COLUMNS = 2;
-const MIN_ROWS = 1;
 
 type Dimensions = readonly [columns: number, rows: number];
 
@@ -67,225 +55,192 @@ export default function TerminalDock({
     let showing = false;
     let sessionEnded = ended;
     let pendingInput = "";
-    let pendingInputBytes = 0;
     let inputSending = false;
     let resizeActive = false;
     let latestResize: Dimensions | null = null;
     let observedPixelRatio = devicePixelRatio;
-    let resumeRead: (() => void) | null = null;
     let fitRequired = true;
+    let unlistenPush: (() => void) | null = null;
+    let sync: (() => void) | undefined;
+    let cursor = "0";
+    let q: Promise<unknown> = Promise.resolve();
+    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    const enqueue = (fn: () => unknown) => {
+      q = q.then(() => !stopped && showing && fn());
+    };
     const terminal = new Terminal({
-      scrollback: SCROLLBACK_LINES,
+      scrollback: 1_000,
       fontSize: 12,
       lineHeight: 1.3,
     });
-    const applyTheme = () => {
-      const tokens = getComputedStyle(document.documentElement);
-      const token = (name: string) =>
-        tokens.getPropertyValue(name).trim() || undefined;
-      const text = token("--color-text-primary");
-      const font = token("--font-family-mono");
-      if (font) terminal.options.fontFamily = font;
-      terminal.options.theme = {
-        background: token("--color-canvas"),
-        foreground: text,
-        cursor: text,
-        selectionBackground: token("--color-selection"),
-      };
-    };
-    // xterm has no nonce option; its renderer and viewport create their
-    // <style> elements inside open().
+    const opts = terminal.options;
     withStyleNonce(element.ownerDocument, () => terminal.open(element));
 
-    async function pollOutput(): Promise<void> {
-      let cursor = "0";
-      // One bounded page may settle while hidden; render it before reading again.
-      let page: UserTerminalPage | undefined;
-      try {
-        while (!stopped) {
-          // A pending native read owns an exclusive lease and cannot be
-          // replaced on hide.
-          if (!showing) {
-            await new Promise<void>((resolve) => {
-              resumeRead = resolve;
-            });
-            continue;
-          }
-          if (!page) {
-            try {
-              page = await readUserTerminal(scope, session, cursor);
-            } catch (error) {
-              if (terminalErrorCode(error) === "busy") {
-                await new Promise((resolve) =>
-                  setTimeout(resolve, READ_RETRY_DELAY_MS),
-                );
-                continue;
-              }
-              throw error;
-            }
-          }
-          if (stopped || !showing) continue;
-          const output = page;
-          page = undefined;
-          if (output.truncated)
-            terminal.write("\r\n[Earlier terminal output was truncated]\r\n");
-          await new Promise<void>((resolve) =>
-            terminal.write(output.bytes, resolve),
+    const fail = (error: unknown, isEnd?: boolean) => {
+      if (!stopped) reportStatus(terminalErrorLabel(error), isEnd);
+    };
+    const writePage = (p: UserTerminalPage) => {
+      if (p.truncated)
+        terminal.write("\r\n[Earlier terminal output was truncated]\r\n");
+      cursor = p.nextCursor;
+      if (p.bytes.length) terminal.write(p.bytes);
+    };
+    const pump = async (): Promise<void> => {
+      while (!stopped && showing) {
+        try {
+          const p = await readUserTerminal(
+            scope,
+            session,
+            cursor,
+            !unlistenPush,
           );
-          cursor = output.nextCursor;
+          if (
+            stopped ||
+            !showing ||
+            (unlistenPush && !p.bytes.length && !p.truncated)
+          )
+            return;
+          writePage(p);
+        } catch (e) {
+          if ((e as { code?: unknown } | null)?.code !== "busy") return fail(e);
+          await sleep(100);
         }
-      } catch (error) {
-        if (!stopped) reportStatus(terminalErrorLabel(error));
       }
-    }
+    };
+    const ready = () => (sync = () => enqueue(pump))();
+    void subscribeUserTerminalOutput(session, (c) =>
+      enqueue(
+        () =>
+          +c.nextCursor > +cursor &&
+          (c.cursor === cursor ? writePage(c) : pump()),
+      ),
+    ).then(
+      (stop) => (stopped ? stop() : ((unlistenPush = stop), ready())),
+      ready,
+    );
 
-    async function drainResizes(): Promise<void> {
+    const drainResizes = async (): Promise<void> => {
       resizeActive = true;
-      try {
-        while (latestResize && !stopped) {
-          const next = latestResize;
-          latestResize = null;
-          try {
-            await resizeUserTerminal(scope, session, ...next);
-          } catch (error) {
-            if (!latestResize && !stopped)
-              reportStatus(terminalErrorLabel(error));
-          }
+      while (latestResize && !stopped) {
+        const next = latestResize;
+        latestResize = null;
+        try {
+          await resizeUserTerminal(scope, session, ...next);
+        } catch (error) {
+          if (!latestResize) fail(error);
         }
-      } finally {
-        resizeActive = false;
       }
-    }
+      resizeActive = false;
+    };
 
-    async function drainInput(): Promise<void> {
+    const drainInput = async (): Promise<void> => {
       inputSending = true;
-      try {
-        while (pendingInput && !stopped && !sessionEnded) {
-          const chunk = pendingInput;
-          pendingInput = "";
-          pendingInputBytes = 0;
+      while (pendingInput && !stopped && !sessionEnded) {
+        const chunk = pendingInput;
+        pendingInput = "";
+        const deadline = Date.now() + 10_000;
+        // Keep offering busy input up to 10s with 50..500ms exponential backoff.
+        for (let d = 50; !stopped; d = Math.min(d * 2, 500)) {
           try {
-            const started = Date.now();
-            for (
-              let delay = INPUT_RETRY_FIRST_DELAY_MS;
-              !stopped;
-              delay = Math.min(delay * 2, INPUT_RETRY_MAX_DELAY_MS)
-            ) {
-              try {
-                await writeUserTerminal(scope, session, chunk);
-                break;
-              } catch (error) {
-                if (
-                  terminalErrorCode(error) !== "busy" ||
-                  stopped ||
-                  Date.now() - started >= INPUT_RETRY_MS
-                )
-                  throw error;
-              }
-              await new Promise((resolve) => setTimeout(resolve, delay));
-            }
-          } catch (error) {
-            pendingInput = "";
-            pendingInputBytes = 0;
-            sessionEnded = terminalErrorCode(error) === "ended";
-            if (!stopped) reportStatus(terminalErrorLabel(error), sessionEnded);
+            await writeUserTerminal(scope, session, chunk);
             break;
+          } catch (error) {
+            const code = (error as { code?: unknown } | null)?.code;
+            if (code !== "busy" || stopped || Date.now() >= deadline) {
+              pendingInput = "";
+              sessionEnded = code === "ended";
+              fail(error, sessionEnded);
+              break;
+            }
+            await sleep(d);
           }
         }
-      } finally {
-        inputSending = false;
       }
-    }
+      inputSending = false;
+    };
 
     // The terminal owns its event emitters and disposes their listeners with it.
     terminal.onData((data) => {
       if (stopped || sessionEnded || !showing || !data) return;
-      const byteLength = utf8ByteLength(data);
-      if (pendingInputBytes + byteLength > TERMINAL_INPUT_BYTES) {
+      const nextInput = pendingInput + data;
+      if (utf8ByteLength(nextInput) > TERMINAL_INPUT_BYTES) {
         reportStatus(
           "Input was not sent: terminal input buffer limit reached.",
         );
         return;
       }
-      pendingInput += data;
-      pendingInputBytes += byteLength;
+      pendingInput = nextInput;
       if (!inputSending) void drainInput();
     });
     const refreshDimensions = () => {
-      if (stopped || !showing || !element.clientWidth || !element.clientHeight)
-        return;
-      if (devicePixelRatio !== observedPixelRatio) {
-        observedPixelRatio = devicePixelRatio;
+      const { clientWidth: w, clientHeight: h } = element;
+      if (stopped || !showing || !w || !h) return;
+      const dpr = devicePixelRatio;
+      if (dpr !== observedPixelRatio) {
+        observedPixelRatio = dpr;
         terminal.refresh(0, terminal.rows - 1);
       }
-      const cell = (terminal as MeasuredTerminal)._core._renderService
-        .dimensions.device.cell;
-      if (cell.width <= 0 || cell.height <= 0) return;
+      const { width: cw, height: ch } = (terminal as MeasuredTerminal)._core
+        ._renderService.dimensions.device.cell;
+      if (cw <= 0 || ch <= 0) return;
       const scrollbarWidth =
         element.querySelector(".scrollbar.vertical")?.getBoundingClientRect()
           .width ?? 0;
+      const fit = (px: number, step: number, min: number, max: number) =>
+        Math.max(min, Math.min(max, Math.floor((px * dpr) / step)));
       const next: Dimensions = [
-        Math.max(
-          MIN_COLUMNS,
-          Math.min(
-            TERMINAL_MAX_COLUMNS,
-            Math.floor(
-              ((element.clientWidth - scrollbarWidth) * devicePixelRatio) /
-                cell.width,
-            ),
-          ),
-        ),
-        Math.max(
-          MIN_ROWS,
-          Math.min(
-            TERMINAL_MAX_ROWS,
-            Math.floor((element.clientHeight * devicePixelRatio) / cell.height),
-          ),
-        ),
+        fit(w - scrollbarWidth, cw, 2, TERMINAL_MAX_COLUMNS),
+        fit(h, ch, 1, TERMINAL_MAX_ROWS),
       ];
       if (
-        !fitRequired &&
-        terminal.cols === next[0] &&
-        terminal.rows === next[1]
-      )
-        return;
-      terminal.resize(...next);
-      fitRequired = false;
-      latestResize = next;
-      if (!resizeActive) void drainResizes();
+        fitRequired ||
+        terminal.cols !== next[0] ||
+        terminal.rows !== next[1]
+      ) {
+        terminal.resize(...next);
+        fitRequired = false;
+        latestResize = next;
+        if (!resizeActive) void drainResizes();
+      }
     };
-    const palette = window.matchMedia?.(FORCED_COLORS_QUERY);
+    const palette = window.matchMedia?.("(forced-colors: active)");
     const followTheme = () => {
-      if (!showing) return;
-      applyTheme();
+      const s = getComputedStyle(document.documentElement);
+      const t = (k: string) => s.getPropertyValue(`--${k}`).trim() || undefined;
+      const fg = t("color-text-primary");
+      const font = t("font-family-mono");
+      if (font) opts.fontFamily = font;
+      opts.theme = {
+        background: t("color-canvas"),
+        foreground: fg,
+        cursor: fg,
+        selectionBackground: t("color-selection"),
+      };
       refreshDimensions();
     };
     const observer = new ResizeObserver(refreshDimensions);
-    displayRef.current = (show) => {
+    const setShow = (show: boolean) => {
       showing = show;
-      terminal.options.cursorBlink = show;
+      opts.cursorBlink = show;
+      const ev = show ? "addEventListener" : "removeEventListener";
+      palette?.[ev]("change", followTheme);
+      window[ev]("resize", refreshDimensions);
       if (!show) {
         observer.disconnect();
-        palette?.removeEventListener("change", followTheme);
-        window.removeEventListener("resize", refreshDimensions);
         latestResize = null;
         return;
       }
       observer.observe(element);
-      palette?.addEventListener("change", followTheme);
-      window.addEventListener("resize", refreshDimensions);
       fitRequired = true;
-      resumeRead?.();
-      resumeRead = null;
+      sync?.();
       followTheme();
       terminal.focus();
     };
-    void pollOutput();
+    displayRef.current = setShow;
     return () => {
       stopped = true;
-      resumeRead?.();
-      displayRef.current?.(false);
-      displayRef.current = null;
+      unlistenPush?.();
+      setShow(false);
       terminal.dispose();
     };
   }, [ended, scope, session]);

@@ -47,6 +47,7 @@ impl<T> BrowserTabs<T> {
             }
             tab.loading = false;
         }
+        tab.cover_snapshot = None;
         tab.revision = tab.revision.wrapping_add(1);
         tab.document_revision = tab.document_revision.wrapping_add(1);
         true

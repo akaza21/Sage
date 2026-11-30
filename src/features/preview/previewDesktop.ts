@@ -99,6 +99,10 @@ function validIdentity(value: Record<string, unknown>, numericMatch: boolean) {
   );
 }
 
+const failInvalid: (message: string) => never = (message) => {
+  throw new PreviewDesktopError({ kind: "invalidRequest", message });
+};
+
 function assertTarget(value: unknown): asserts value is PreviewTargetRef {
   if (
     !isRecord(value) ||
@@ -107,7 +111,7 @@ function assertTarget(value: unknown): asserts value is PreviewTargetRef {
     !safeIdentifier(value.rootId) ||
     (value.scriptName !== "dev" && value.scriptName !== "start")
   ) {
-    throw new PreviewDesktopError(invalid("Preview target is invalid."));
+    failInvalid("Preview target is invalid.");
   }
 }
 
@@ -140,14 +144,8 @@ function assertRequest(
     !hasExactKeys(value, REQUEST_KEYS) ||
     !validIdentity(value, true)
   ) {
-    throw new PreviewDesktopError(
-      invalid("Preview request identity is invalid."),
-    );
+    failInvalid("Preview request identity is invalid.");
   }
-}
-
-function invalid(message: string): PreviewFailure {
-  return { kind: "invalidRequest", message };
 }
 
 function safeFailure(value: unknown): PreviewFailure {
@@ -195,34 +193,22 @@ export async function discoverPreviewTargets(
   request: PreviewDiscoveryRequest,
 ): Promise<PreviewDiscoveryResponse> {
   assertRequest(request);
-  const exactRequest: PreviewDiscoveryRequest = {
-    projectId: request.projectId,
-    projectGeneration: request.projectGeneration,
-    expectedTransitionEpoch: request.expectedTransitionEpoch,
-    chatId: request.chatId,
-    sessionId: request.sessionId,
-    runtimeEpoch: request.runtimeEpoch,
-  };
   const response = await invokePreview<unknown>(
     "discover_preview_targets",
-    exactRequest,
+    request,
   );
   if (!isRecord(response) || !Array.isArray(response.targets)) {
-    throw new PreviewDesktopError(
-      invalid("Preview discovery returned an invalid response."),
-    );
+    failInvalid("Preview discovery returned an invalid response.");
   }
   response.targets.forEach(assertTarget);
   if (
-    response.projectId !== exactRequest.projectId ||
-    response.transitionEpoch !== exactRequest.expectedTransitionEpoch ||
+    response.projectId !== request.projectId ||
+    response.transitionEpoch !== request.expectedTransitionEpoch ||
     response.targets.length > MAX_PREVIEW_TARGETS ||
     typeof response.truncated !== "boolean" ||
-    !response.targets.every((target) => sameRequest(target, exactRequest))
+    !response.targets.every((target) => sameRequest(target, request))
   ) {
-    throw new PreviewDesktopError(
-      invalid("Preview discovery returned an invalid response."),
-    );
+    failInvalid("Preview discovery returned an invalid response.");
   }
   return response as PreviewDiscoveryResponse;
 }
@@ -239,22 +225,19 @@ async function invokeTarget<T extends { ref: PreviewTargetRef }>(
 ): Promise<T> {
   assertTarget(ref);
   const response = await invokePreview<unknown>(command, ref);
-  if (!isRecord(response) || response.ref === undefined) {
-    throw new PreviewDesktopError(invalid(invalidMessage));
-  }
+  if (!isRecord(response) || response.ref === undefined)
+    failInvalid(invalidMessage);
   const extraError = check?.(response);
-  if (extraError) throw new PreviewDesktopError(invalid(extraError));
+  if (extraError) failInvalid(extraError);
   assertTarget(response.ref);
-  if (!sameTarget(response.ref, ref)) {
-    throw new PreviewDesktopError(invalid(invalidMessage));
-  }
+  if (!sameTarget(response.ref, ref)) failInvalid(invalidMessage);
   return response as T;
 }
 
-export async function getPreviewHealth(
+export const getPreviewHealth = (
   ref: PreviewTargetRef,
-): Promise<PreviewHealthResponse> {
-  return invokeTarget<PreviewHealthResponse>(
+): Promise<PreviewHealthResponse> =>
+  invokeTarget(
     "get_preview_health",
     ref,
     "Preview health returned an invalid response.",
@@ -264,12 +247,11 @@ export async function getPreviewHealth(
         ? null
         : "Preview health returned an invalid response.",
   );
-}
 
-export async function startPreviewTarget(
+export const startPreviewTarget = (
   ref: PreviewTargetRef,
-): Promise<PreviewStartResponse> {
-  return invokeTarget<PreviewStartResponse>(
+): Promise<PreviewStartResponse> =>
+  invokeTarget(
     "start_preview_target",
     ref,
     "Preview start returned an invalid response.",
@@ -278,14 +260,12 @@ export async function startPreviewTarget(
         ? null
         : "Preview start returned an invalid origin.",
   );
-}
 
-export async function stopPreviewTarget(
+export const stopPreviewTarget = (
   ref: PreviewTargetRef,
-): Promise<PreviewStopResponse> {
-  return invokeTarget<PreviewStopResponse>(
+): Promise<PreviewStopResponse> =>
+  invokeTarget(
     "stop_preview_target",
     ref,
     "Preview stop returned an invalid response.",
   );
-}

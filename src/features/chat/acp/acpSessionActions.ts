@@ -79,6 +79,8 @@ function sessionRequest<SessionId, Epoch>(
   };
 }
 
+export const IDLE_ATTACHMENT_PROMPT = "Please respond to the attached context.";
+
 export function createAcpSessionActions(
   dependencies: SessionActionDependencies,
 ) {
@@ -95,10 +97,8 @@ export function createAcpSessionActions(
     } catch {
       return "rejected";
     }
-    // An attachment-only (queued) steer carries the idle-send prompt.
     const normalizedPrompt =
-      prompt.trim() ||
-      (boundedContext.length ? "Please respond to the attached context." : "");
+      prompt.trim() || (boundedContext.length ? IDLE_ATTACHMENT_PROMPT : "");
     const active = currentNonterminalTurn(captured.page);
     const session = currentSession(captured.page);
     if (
@@ -294,12 +294,12 @@ export function createAcpSessionActions(
     if (captured && !config && restored)
       return queue(captured, restored.sageAgentSessionId, mutation);
     if (!captured || !config) return "rejected";
-    if (
+    const invalidMode = (cfg: typeof config) =>
       modeId !== null &&
-      (config.removed ||
-        !config.modes ||
-        !config.modes.availableModes.some((mode) => mode.id === modeId))
-    ) {
+      (cfg.removed ||
+        !cfg.modes ||
+        !cfg.modes.availableModes.some((mode) => mode.id === modeId));
+    if (invalidMode(config)) {
       return "rejected";
     }
     return runScoped(captured, "mode", async (context) => {
@@ -308,12 +308,7 @@ export function createAcpSessionActions(
       if (
         !session?.runtimeEpoch ||
         !current ||
-        (modeId !== null &&
-          (current.removed ||
-            !current.modes ||
-            !current.modes.availableModes.some(
-              (mode) => mode.id === modeId,
-            ))) ||
+        invalidMode(current) ||
         current.sageAgentSessionId !== config.sageAgentSessionId ||
         current.runtimeEpoch !== config.runtimeEpoch ||
         current.configRevision !== config.configRevision ||

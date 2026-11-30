@@ -2,14 +2,9 @@ use std::collections::HashMap;
 
 use sage_core::error::{AppError, AppResult};
 
-use sage_domain::{
-    editor::{DiffHunk, DiffLine, FileDiff},
-    repository::FileChange,
-    resource::ResourceRef,
-};
+use sage_domain::{repository::FileChange, resource::ResourceRef};
 
 const MAX_CHANGES: usize = 300;
-pub(crate) const MAX_DIFF_LINES: usize = 1_200;
 
 pub(crate) struct ParsedStatus {
     pub(crate) branch: Option<String>,
@@ -279,121 +274,6 @@ fn add_optional(left: Option<u64>, right: Option<u64>) -> Option<u64> {
     left.zip(right).map(|(left, right)| left + right)
 }
 
-pub(crate) fn parse_unified_diff(
-    resource: &ResourceRef,
-    raw: &str,
-    output_truncated: bool,
-) -> AppResult<FileDiff> {
-    let mut hunks = Vec::new();
-    let mut current: Option<DiffHunk> = None;
-    let mut old_line = 0;
-    let mut new_line = 0;
-    let mut line_count = 0;
-    let mut truncated = output_truncated;
-    let binary = raw.lines().any(|line| line.starts_with("Binary files "));
-
-    for line in raw.lines() {
-        if let Some(header) = line.strip_prefix("@@ ") {
-            if let Some(hunk) = current.take() {
-                hunks.push(hunk);
-            }
-            let (old_start, new_start) = parse_hunk_starts(header)?;
-            old_line = old_start;
-            new_line = new_start;
-            current = Some(DiffHunk {
-                header: format!("@@ {header}"),
-                lines: Vec::new(),
-            });
-            continue;
-        }
-        let Some(hunk) = &mut current else {
-            continue;
-        };
-        if line_count == MAX_DIFF_LINES {
-            truncated = true;
-            break;
-        }
-
-        let (kind, old_number, new_number, text) = if let Some(text) = line.strip_prefix('+') {
-            let number = new_line;
-            new_line += 1;
-            ("added", None, Some(number), text)
-        } else if let Some(text) = line.strip_prefix('-') {
-            let number = old_line;
-            old_line += 1;
-            ("removed", Some(number), None, text)
-        } else if let Some(text) = line.strip_prefix(' ') {
-            let old_number = old_line;
-            let new_number = new_line;
-            old_line += 1;
-            new_line += 1;
-            ("context", Some(old_number), Some(new_number), text)
-        } else {
-            ("meta", None, None, line)
-        };
-        hunk.lines.push(DiffLine {
-            kind: kind.into(),
-            old_line: old_number,
-            new_line: new_number,
-            text: text.into(),
-        });
-        line_count += 1;
-    }
-    if let Some(hunk) = current {
-        hunks.push(hunk);
-    }
-
-    Ok(FileDiff {
-        resource: resource.clone(),
-        hunks,
-        binary,
-        truncated,
-    })
-}
-
-fn parse_hunk_starts(header: &str) -> AppResult<(u32, u32)> {
-    let mut parts = header.split_whitespace();
-    let old = parts
-        .next()
-        .and_then(|value| value.strip_prefix('-'))
-        .and_then(|value| value.split(',').next())
-        .and_then(|value| value.parse().ok());
-    let new = parts
-        .next()
-        .and_then(|value| value.strip_prefix('+'))
-        .and_then(|value| value.split(',').next())
-        .and_then(|value| value.parse().ok());
-    old.zip(new)
-        .ok_or_else(|| AppError::Git("diff hunk header is malformed".into()))
-}
-
-pub(crate) fn added_file_diff(
-    resource: ResourceRef,
-    content: &str,
-    content_truncated: bool,
-) -> FileDiff {
-    let lines = content
-        .lines()
-        .take(MAX_DIFF_LINES)
-        .enumerate()
-        .map(|(index, text)| DiffLine {
-            kind: "added".into(),
-            old_line: None,
-            new_line: Some(index as u32 + 1),
-            text: text.into(),
-        })
-        .collect();
-    FileDiff {
-        resource,
-        hunks: vec![DiffHunk {
-            header: format!("@@ -0,0 +1,{} @@", content.lines().count()),
-            lines,
-        }],
-        binary: false,
-        truncated: content_truncated,
-    }
-}
-
 fn resource(root_id: &str, relative_path: &str) -> ResourceRef {
     ResourceRef {
         root_id: root_id.into(),
@@ -572,25 +452,6 @@ mod tests {
         assert!(changes.is_empty());
         assert!(!truncated);
         assert!(!overflowed);
-    }
-
-    #[test]
-    fn parses_unified_diff_into_numbered_lines() {
-        let raw = concat!(
-            "diff --git a/src/main.rs b/src/main.rs\n",
-            "--- a/src/main.rs\n",
-            "+++ b/src/main.rs\n",
-            "@@ -1,2 +1,2 @@\n",
-            "-fn old() {}\n",
-            "+fn new() {}\n",
-            " context\n",
-        );
-        let diff = parse_unified_diff(&resource("root-test", "src/main.rs"), raw, false).unwrap();
-
-        assert_eq!(diff.hunks.len(), 1);
-        assert_eq!(diff.hunks[0].lines[0].old_line, Some(1));
-        assert_eq!(diff.hunks[0].lines[1].new_line, Some(1));
-        assert_eq!(diff.hunks[0].lines[2].new_line, Some(2));
     }
 
     #[test]

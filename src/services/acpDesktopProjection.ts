@@ -1,9 +1,10 @@
 import { invokeNative } from "../ports/nativeInvoke";
-import type {
-  AcpChatStatus,
-  GetAcpChatPageRequest,
-  TurnState,
-  AcpProjectionChangedEvent,
+import {
+  TURN_STATES,
+  type AcpChatStatus,
+  type GetAcpChatPageRequest,
+  type TurnState,
+  type AcpProjectionChangedEvent,
 } from "../domain/acp";
 import {
   isOneOf,
@@ -50,24 +51,7 @@ export function safeChatStatus(value: unknown): AcpChatStatus | null {
   let latestTurn: AcpChatStatus["latestTurn"] = null;
   if (value.latestTurn !== null) {
     const turn = value.latestTurn;
-    if (
-      !isRecord(turn) ||
-      !isOneOf<TurnState>(turn.state, [
-        "queued",
-        "sending",
-        "running",
-        "waitingModel",
-        "waitingTool",
-        "waitingApproval",
-        "waitingUser",
-        "cancelling",
-        "completed",
-        "interrupted",
-        "cancelled",
-        "failed",
-        "deliveryUnknown",
-      ])
-    )
+    if (!isRecord(turn) || !isOneOf<TurnState>(turn.state, TURN_STATES))
       return null;
     const updatedAt = safeTimestamp(turn.updatedAt);
     const createdAt = safeTimestamp(turn.createdAt);

@@ -10,10 +10,13 @@ import {
   nextProjectGeneration,
   validateTransitionIntent,
 } from "./projectIntent";
-import { runEnsureLocalProject } from "./ensureLocalProject";
-import { runSwitchProject } from "./switchProject";
+import { localProjectTransitionSpec } from "./ensureLocalProject";
+import { switchProjectTransitionSpec } from "./switchProject";
 import { errorMessage } from "../domain/errors";
-import { currentProjectLayout as layout } from "./projectProjection";
+import {
+  currentProjectLayout as layout,
+  hasFileMoveOrTransition,
+} from "./projectProjection";
 import { loadProjectProjection } from "./projectProjectionLoader";
 import type { WorkbenchState } from "./store";
 import { closeLiveWorkbench } from "./workbenchClose";
@@ -42,11 +45,7 @@ export const createProjectSlice: StateCreator<
   ProjectSlice
 > = (set, get) => {
   const beginProjectTransition = () => {
-    if (
-      get().projectTransitioning ||
-      get().fileRenameInFlight ||
-      get().resourceTrashInFlight
-    ) {
+    if (hasFileMoveOrTransition(get())) {
       return false;
     }
     set({ projectTransitioning: true, error: null });
@@ -88,12 +87,14 @@ export const createProjectSlice: StateCreator<
     });
   };
 
-  const loadCommittedProjection = async (
+  const loadRecoveryProjection = async <T extends string>(
     generation: number,
-    validate: (snapshot: BootstrapSnapshot) => boolean,
+    classify: (snapshot: BootstrapSnapshot) => T | null,
     preserveChatOwnership: boolean,
-  ) => {
-    let lastError: unknown = new Error("authoritative projection unavailable");
+    fallbackError: string,
+    mismatchError: string,
+  ): Promise<T> => {
+    let lastError: unknown = new Error(fallbackError);
     for (
       let attempt = 0;
       attempt < MAX_COMMITTED_BOOTSTRAP_ATTEMPTS;
@@ -102,9 +103,8 @@ export const createProjectSlice: StateCreator<
       try {
         const snapshot =
           await getWorkbenchPorts().project.getBootstrapSnapshot();
-        if (!validate(snapshot)) {
-          throw new Error("native project change returned an invalid project");
-        }
+        const outcome = classify(snapshot);
+        if (!outcome) throw new Error(mismatchError);
         await loadProjectProjection(
           set,
           get,
@@ -112,7 +112,7 @@ export const createProjectSlice: StateCreator<
           generation,
           preserveChatOwnership,
         );
-        return;
+        return outcome;
       } catch (error) {
         lastError = error;
       }
@@ -145,52 +145,81 @@ export const createProjectSlice: StateCreator<
         generation,
         preserveChatOwnership,
       );
-      if (result.recoveryError) {
-        throw new Error(result.recoveryError);
-      }
-      return;
+    } else {
+      await loadRecoveryProjection(
+        generation,
+        (snapshot) => (validate(snapshot) ? ("committed" as const) : null),
+        preserveChatOwnership,
+        "authoritative projection unavailable",
+        "native project change returned an invalid project",
+      );
     }
-    await loadCommittedProjection(generation, validate, preserveChatOwnership);
     if (result.recoveryError) {
       throw new Error(result.recoveryError);
     }
   };
 
-  const recoverUnknownTransition = async (
-    generation: number,
-    classify: (snapshot: BootstrapSnapshot) => "committed" | "unchanged" | null,
-    preserveChatOwnership: boolean,
-  ) => {
-    let lastError: unknown = new Error(
-      "authoritative transition state unavailable",
-    );
-    for (
-      let attempt = 0;
-      attempt < MAX_COMMITTED_BOOTSTRAP_ATTEMPTS;
-      attempt += 1
-    ) {
-      try {
-        const snapshot =
-          await getWorkbenchPorts().project.getBootstrapSnapshot();
-        const outcome = classify(snapshot);
-        if (!outcome) {
-          throw new Error(
+  const runNativeTransition = async (spec: {
+    preInvalidate?: boolean;
+    prepare?: () => Promise<void>;
+    invoke: (
+      expectedTransitionEpoch: number,
+    ) => Promise<ProjectTransitionResult>;
+    validateCommitted: (snapshot: BootstrapSnapshot) => boolean;
+    classifyUnknown: (
+      snapshot: BootstrapSnapshot,
+    ) => "committed" | "unchanged" | null;
+    preserveChatOwnership: boolean;
+  }): Promise<boolean> => {
+    if (!beginProjectTransition()) return false;
+    const expectedTransitionEpoch = get().nativeTransitionEpoch;
+    let committed = false;
+    let mutationInvoked = false;
+    try {
+      await (spec.prepare ? spec.prepare() : persistCurrentLayout());
+      const generation = spec.preInvalidate ? invalidateProjectIntents() : null;
+      set({ phase: "booting" });
+      mutationInvoked = true;
+      const result = await spec.invoke(expectedTransitionEpoch);
+      validateTransitionIntent(result, expectedTransitionEpoch);
+      if (result.committed || spec.preInvalidate) {
+        committed = result.committed;
+        await applyCommittedProjection(
+          result,
+          generation ?? invalidateProjectIntents(),
+          spec.validateCommitted,
+          spec.preserveChatOwnership,
+        );
+      } else if (result.recoveryError) {
+        failProjectTransition(new Error(result.recoveryError));
+      } else {
+        set({ phase: "ready", projectTransitioning: false });
+      }
+    } catch (error) {
+      if (committed) {
+        blockCommittedTransition(error);
+      } else if (mutationInvoked) {
+        const generation = spec.preInvalidate
+          ? get().projectGeneration
+          : invalidateProjectIntents();
+        try {
+          const outcome = await loadRecoveryProjection(
+            generation,
+            spec.classifyUnknown,
+            spec.preserveChatOwnership,
+            "authoritative transition state unavailable",
             "authoritative projection does not match either transition state",
           );
+          if (outcome === "unchanged") set({ error: errorMessage(error) });
+          committed = outcome === "committed";
+        } catch (recoveryError) {
+          blockCommittedTransition(recoveryError);
         }
-        await loadProjectProjection(
-          set,
-          get,
-          snapshot,
-          generation,
-          preserveChatOwnership,
-        );
-        return outcome;
-      } catch (error) {
-        lastError = error;
+      } else {
+        failProjectTransition(error);
       }
     }
-    throw lastError;
+    return committed;
   };
 
   return {
@@ -240,170 +269,79 @@ export const createProjectSlice: StateCreator<
       await closeLiveWorkbench(get);
     },
 
-    createProject: async (request) => {
-      if (!beginProjectTransition()) return false;
+    createProject: (request) => {
       const previousProjectId = get().project?.id ?? null;
-      const expectedTransitionEpoch = get().nativeTransitionEpoch;
-      let committed = false;
-      let mutationInvoked = false;
-      try {
-        await persistCurrentLayout();
-        set({ phase: "booting" });
-        mutationInvoked = true;
-        const result = await getWorkbenchPorts().project.createProject(
-          request,
-          previousProjectId,
-          expectedTransitionEpoch,
-        );
-        validateTransitionIntent(result, expectedTransitionEpoch);
-        if (result.committed) {
-          committed = true;
-          const generation = invalidateProjectIntents();
-          await applyCommittedProjection(
-            result,
-            generation,
-            (snapshot) =>
-              snapshot.project !== null &&
-              snapshot.project.id !== previousProjectId,
-            false,
-          );
-        } else {
-          if (result.recoveryError) {
-            failProjectTransition(new Error(result.recoveryError));
-          } else {
-            set({ phase: "ready", projectTransitioning: false });
-          }
-        }
-      } catch (error) {
-        if (committed) {
-          blockCommittedTransition(error);
-        } else if (mutationInvoked) {
-          const generation = invalidateProjectIntents();
-          try {
-            const outcome = await recoverUnknownTransition(
-              generation,
-              (snapshot) =>
-                snapshot.project?.id === previousProjectId
-                  ? "unchanged"
-                  : snapshot.project
-                    ? "committed"
-                    : previousProjectId === null
-                      ? "unchanged"
-                      : null,
-              false,
-            );
-            if (outcome === "unchanged") set({ error: errorMessage(error) });
-            committed = outcome === "committed";
-          } catch (recoveryError) {
-            blockCommittedTransition(recoveryError);
-          }
-        } else {
-          failProjectTransition(error);
-        }
-      }
-      return committed;
+      return runNativeTransition({
+        invoke: (epoch) =>
+          getWorkbenchPorts().project.createProject(
+            request,
+            previousProjectId,
+            epoch,
+          ),
+        validateCommitted: (snapshot) =>
+          snapshot.project !== null &&
+          snapshot.project.id !== previousProjectId,
+        classifyUnknown: (snapshot) =>
+          snapshot.project?.id === previousProjectId
+            ? "unchanged"
+            : snapshot.project || previousProjectId === null
+              ? snapshot.project
+                ? "committed"
+                : "unchanged"
+              : null,
+        preserveChatOwnership: false,
+      });
     },
 
-    ensureLocalProject: () =>
-      runEnsureLocalProject({
-        projectId: get().project?.id ?? null,
-        nativeTransitionEpoch: get().nativeTransitionEpoch,
-        begin: beginProjectTransition,
-        persistLayout: persistCurrentLayout,
-        setBooting: () => set({ phase: "booting" }),
-        invalidate: invalidateProjectIntents,
-        applyCommitted: applyCommittedProjection,
-        recoverUnknown: recoverUnknownTransition,
-        fail: failProjectTransition,
-        blockCommitted: blockCommittedTransition,
-        idle: () => set({ phase: "ready", projectTransitioning: false }),
-        setUnchangedError: (error) => set({ error: errorMessage(error) }),
-      }),
+    ensureLocalProject: async () => {
+      await runNativeTransition(
+        localProjectTransitionSpec(get().project?.id ?? null),
+      );
+    },
 
     addProjectRoot: async () => {
       const project = get().project;
-      if (!project || !beginProjectTransition()) {
-        return;
-      }
+      if (!project) return;
       const previousRootCount = project.roots.length;
-      const expectedTransitionEpoch = get().nativeTransitionEpoch;
-      let committed = false;
-      let mutationInvoked = false;
-      try {
-        await persistCurrentLayout();
-        set({ phase: "booting" });
-        mutationInvoked = true;
-        const result =
-          await getWorkbenchPorts().project.addProjectRootFromPicker(
+      await runNativeTransition({
+        invoke: (epoch) =>
+          getWorkbenchPorts().project.addProjectRootFromPicker(
             project.id,
-            expectedTransitionEpoch,
-          );
-        validateTransitionIntent(result, expectedTransitionEpoch);
-        if (result.committed) {
-          committed = true;
-          const generation = invalidateProjectIntents();
-          await applyCommittedProjection(
-            result,
-            generation,
-            (snapshot) =>
-              snapshot.project?.id === project.id &&
-              snapshot.project.roots.length > previousRootCount,
-            true,
-          );
-        } else {
-          if (result.recoveryError) {
-            failProjectTransition(new Error(result.recoveryError));
-          } else {
-            set({ phase: "ready", projectTransitioning: false });
-          }
-        }
-      } catch (error) {
-        if (committed) {
-          blockCommittedTransition(error);
-        } else if (mutationInvoked) {
-          const generation = invalidateProjectIntents();
-          try {
-            const outcome = await recoverUnknownTransition(
-              generation,
-              (snapshot) =>
-                snapshot.project?.id !== project.id
-                  ? null
-                  : snapshot.project.roots.length > previousRootCount
-                    ? "committed"
-                    : snapshot.project.roots.length === previousRootCount
-                      ? "unchanged"
-                      : null,
-              true,
-            );
-            if (outcome === "unchanged") set({ error: errorMessage(error) });
-          } catch (recoveryError) {
-            blockCommittedTransition(recoveryError);
-          }
-        } else {
-          failProjectTransition(error);
-        }
-      }
+            epoch,
+          ),
+        validateCommitted: (snapshot) =>
+          snapshot.project?.id === project.id &&
+          snapshot.project.roots.length > previousRootCount,
+        classifyUnknown: (snapshot) =>
+          snapshot.project?.id !== project.id
+            ? null
+            : snapshot.project.roots.length > previousRootCount
+              ? "committed"
+              : snapshot.project.roots.length === previousRootCount
+                ? "unchanged"
+                : null,
+        preserveChatOwnership: true,
+      });
     },
 
-    switchProject: (projectId) => {
+    switchProject: async (projectId) => {
       const state = get();
+      const current = layout(state);
       const activeChatId =
         state.tabs.find(
           (tab) => tab.id === state.activeTabId && tab.kind === "chat",
         )?.id ?? null;
-      if (selectProjectSwitchBlocked(state) || hasActiveAcpTurn(activeChatId))
-        return Promise.resolve();
-      return runSwitchProject(projectId, {
-        get,
-        begin: beginProjectTransition,
-        invalidate: invalidateProjectIntents,
-        setBooting: () => set({ phase: "booting" }),
-        applyCommitted: applyCommittedProjection,
-        recoverUnknown: recoverUnknownTransition,
-        fail: failProjectTransition,
-        blockCommitted: blockCommittedTransition,
-        setUnchangedError: (error) => set({ error: errorMessage(error) }),
-      });
+      if (
+        !current ||
+        current.projectId === projectId ||
+        selectProjectSwitchBlocked(state) ||
+        hasActiveAcpTurn(activeChatId)
+      ) {
+        return;
+      }
+      await runNativeTransition(
+        switchProjectTransitionSpec(projectId, current.projectId, get),
+      );
     },
   };
 };

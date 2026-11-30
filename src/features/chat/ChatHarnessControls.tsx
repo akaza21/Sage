@@ -191,16 +191,15 @@ export function ChatHarnessControls({
   );
   // While the next send starts a session (`draftChatId` is set only then),
   // the levels the harness lists for the selected model can be chosen.
-  const draft = {
-    chatId: draftChatId,
-    bindingId: selectedHarness?.bindingId,
-    modelId: currentModelId,
-    levels: effortOption ? undefined : currentModel?.effortLevels,
-  };
+  const draftBinding = selectedHarness?.bindingId;
+  const draftLevels = effortOption ? undefined : currentModel?.effortLevels;
   const draftEffort =
-    drafting && draft.bindingId && draft.modelId && draft.levels?.length
+    drafting && draftBinding && currentModelId && draftLevels?.length
       ? ({
-          ...draft,
+          chatId: draftChatId,
+          bindingId: draftBinding,
+          modelId: currentModelId,
+          levels: draftLevels,
           value: draftPickers?.effort,
           onChange: draftPickers?.onEffortChange,
         } as DraftEffort)

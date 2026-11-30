@@ -4,6 +4,7 @@ import type {
   SetAcpSessionConfigOptionRequest,
   QueueAcpSessionConfigChoiceRequest,
 } from "../domain/acp";
+import { listenNative } from "../ports/desktopRuntime";
 import {
   decodeSessionConfigNotice,
   type AcpSessionConfigChangedV1,
@@ -36,8 +37,7 @@ export function sessionConfigDesktop(
       onChange: (event: AcpSessionConfigChangedV1) => void,
     ): Promise<() => void> {
       if (!isTauriRuntime()) return () => undefined;
-      const { listen } = await import("@tauri-apps/api/event");
-      return listen<unknown>("acp-session-config-changed-v1", (event) => {
+      return listenNative<unknown>("acp-session-config-changed-v1", (event) => {
         const notice = decodeSessionConfigNotice(event.payload);
         if (notice) onChange(notice);
       });

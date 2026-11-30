@@ -84,17 +84,18 @@ export async function adoptPopup(
       await popup.abandon();
       return false;
     }
+    const ensureProject = () => {
+      if (!matchesProjectIntent(get(), generation, projectId)) {
+        throw new Error("Project changed");
+      }
+    };
     await get().flushActiveEditor();
-    if (!matchesProjectIntent(get(), generation, projectId)) {
-      throw new Error("Project changed");
-    }
+    ensureProject();
     const openerControl = await browserAgentControl(
       intent.openerTabId,
       "agentControl",
     );
-    if (!matchesProjectIntent(get(), generation, projectId)) {
-      throw new Error("Project changed");
-    }
+    ensureProject();
     const opened = await browserOpenPopup(intent.id, intent.openerTabId);
     popup.opened = opened;
     if (
@@ -103,9 +104,7 @@ export async function adoptPopup(
       !opened.url
     )
       throw new Error("Popup response invalid");
-    if (!matchesProjectIntent(get(), generation, projectId)) {
-      throw new Error("Project changed");
-    }
+    ensureProject();
     popup.inserted = !get().tabs.some((tab) => tab.id === opened.tabId);
     if (popup.inserted) {
       const openerIndex = get().tabs.findIndex(

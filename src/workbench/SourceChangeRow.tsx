@@ -8,8 +8,11 @@ import {
   type ResourceRef,
 } from "../domain/workbench";
 import { sourceChangeStatusChip } from "../features/git/conflictPresentation";
-import { FileText, Minus, Plus, RotateCcw } from "../ui/leanIcons";
+import { FileText, Plus, RotateCcw } from "../ui/leanIcons";
+import { lucideIcon } from "../ui/leanIconCore";
 import { FileKindIcon } from "../features/files/FileKindIcon";
+
+export const Minus = /* @__PURE__ */ lucideIcon("minus", ["M5 12h14"]);
 
 interface SourceChangeRowProps {
   change: FileChange;

@@ -85,6 +85,9 @@ export function pasteAttachmentRefusal({
   return null;
 }
 
+const NO_PASTE = "Nothing was pasted.";
+const OVER_LIMIT_TAIL = `${ATTACHMENT_LIMIT} attachment limit. ${NO_PASTE} Save it to a file in the project and ask the agent to read it.`;
+
 export function heldInputMessage(
   held: Exclude<HeldInput, { kind: "paste" | "pick" }>,
   refusal: string | null,
@@ -93,7 +96,7 @@ export function heldInputMessage(
     case "edit":
       return typedOverflowMessage(held.bytes, refusal);
     case "overLimit":
-      return `Pasted text is at least ${formatSize(held.bytes)}, over the ${ATTACHMENT_LIMIT} attachment limit. Nothing was pasted. Save it to a file in the project and ask the agent to read it.`;
+      return `Pasted text is at least ${formatSize(held.bytes)}, over the ${OVER_LIMIT_TAIL}`;
     case "pending":
       return "Another long paste was still being attached. Nothing was pasted; paste again once it appears.";
   }
@@ -127,22 +130,20 @@ export function pasteDecision({
   const bytes = utf8Length(pasted);
   if (fitsComposer(before, pasted, after)) return { kind: "inline" };
   const size = formatSize(bytes);
-  if (refusal)
-    return { kind: "refuse", message: `${refusal} Nothing was pasted.` };
+  const refuse = (message: string): PasteDecision => ({
+    kind: "refuse",
+    message,
+  });
+  if (refusal) return refuse(`${refusal} ${NO_PASTE}`);
   if (bytes > PROMPT_ATTACHMENT_TOTAL_BYTES)
-    return {
-      kind: "refuse",
-      message: `Pasted text is ${size}, over the ${ATTACHMENT_LIMIT} attachment limit. Nothing was pasted. Save it to a file in the project and ask the agent to read it.`,
-    };
+    return refuse(`Pasted text is ${size}, over the ${OVER_LIMIT_TAIL}`);
   if (staged.count >= PROMPT_ATTACHMENT_COUNT)
-    return {
-      kind: "refuse",
-      message: `A message carries at most ${PROMPT_ATTACHMENT_COUNT} attachments. Nothing was pasted. Remove an attachment first.`,
-    };
+    return refuse(
+      `A message carries at most ${PROMPT_ATTACHMENT_COUNT} attachments. ${NO_PASTE} Remove an attachment first.`,
+    );
   if (staged.bytes + bytes > PROMPT_ATTACHMENT_TOTAL_BYTES)
-    return {
-      kind: "refuse",
-      message: `Pasted text is ${size}, but only ${formatSize(PROMPT_ATTACHMENT_TOTAL_BYTES - staged.bytes)} of the ${ATTACHMENT_LIMIT} attachment limit is left. Nothing was pasted. Remove an attachment first.`,
-    };
+    return refuse(
+      `Pasted text is ${size}, but only ${formatSize(PROMPT_ATTACHMENT_TOTAL_BYTES - staged.bytes)} of the ${ATTACHMENT_LIMIT} attachment limit is left. ${NO_PASTE} Remove an attachment first.`,
+    );
   return { kind: "attach", bytes };
 }

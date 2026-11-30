@@ -11,8 +11,8 @@ import {
   partitionSourceChanges,
 } from "../features/git/conflictPresentation";
 import { useWorkbenchStore } from "../app/store";
-import { SourceChangeRow } from "./SourceChangeRow";
-import { ChevronRight, Minus, Plus } from "../ui/leanIcons";
+import { Minus, SourceChangeRow } from "./SourceChangeRow";
+import { ChevronRight, Plus } from "../ui/leanIcons";
 
 export function SourceChangeGroups({
   changes,

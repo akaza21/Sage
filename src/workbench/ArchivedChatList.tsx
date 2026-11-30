@@ -72,28 +72,26 @@ export default function ArchivedChatList({
           </button>
         </div>
       ) : null}
-      {deleting === "all" ? (
+      {deleting ? (
         <ConfirmDialog
-          title="Delete all archived chats?"
-          description="These chats and their history will be permanently deleted from Sage. This can't be undone."
-          confirmLabel="Delete all"
+          title={
+            deleting === "all"
+              ? "Delete all archived chats?"
+              : `Delete ${chatDisplayTitle(deleting.title)}?`
+          }
+          description={`${deleting === "all" ? "These chats" : "This chat"} and their history will be permanently deleted from Sage. This can't be undone.`}
+          confirmLabel={deleting === "all" ? "Delete all" : "Delete chat"}
           onCancel={() => setDeleting(null)}
           onConfirm={() => {
+            const target = deleting;
             setDeleting(null);
-            void import("../app/chatArchiveActions").then((actions) =>
-              actions.cleanUpProjectData("delete_archived_chats", projectId),
-            );
-          }}
-        />
-      ) : deleting ? (
-        <ConfirmDialog
-          title={`Delete ${chatDisplayTitle(deleting.title)}?`}
-          description="This chat and its history will be permanently deleted from Sage. This can't be undone."
-          confirmLabel="Delete chat"
-          onCancel={() => setDeleting(null)}
-          onConfirm={() => {
-            setDeleting(null);
-            void deleteChat(deleting.id, projectId);
+            if (target === "all") {
+              void import("../app/chatArchiveActions").then((actions) =>
+                actions.cleanUpProjectData("delete_archived_chats", projectId),
+              );
+              return;
+            }
+            void deleteChat(target.id, projectId);
           }}
         />
       ) : null}

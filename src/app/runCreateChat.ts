@@ -9,6 +9,7 @@ import {
   commitIdentityChatResult,
   type ProjectionOutcome,
 } from "./chatTransitions";
+import { UNCONFIRMED_CHAT_ERROR } from "./newChatDraftNavigation";
 import {
   nextProjectGeneration,
   validateTransitionIntent,
@@ -23,6 +24,7 @@ export type CreateChatResult =
   | { status: "unconfirmed"; reconcile?: () => Promise<CreateChatResult> };
 
 const CREATE_CHAT_FAILED = "Could not create the chat. Try again.";
+const NO_PROJECT_ERROR = "Open a project before starting a new chat.";
 
 function failCreate(
   set: StoreApi<WorkbenchState>["setState"],
@@ -75,7 +77,7 @@ export async function runCreateChat(
   }
   const current = currentProjectLayout(get());
   if (!current && projectId !== null) {
-    return failCreate(set, "Open a project before starting a new chat.");
+    return failCreate(set, NO_PROJECT_ERROR);
   }
   if (foreign && current && !chatId) {
     const confirmed = await commitIdentityChatResult({
@@ -183,16 +185,14 @@ async function createOnActiveProject(input: {
       set({
         projectTransitioning: false,
         repositoryRefreshing: false,
-        error:
-          "Chat creation is unconfirmed. Reload chats before trying again.",
+        error: UNCONFIRMED_CHAT_ERROR,
       });
     }
     return { status: "unconfirmed", reconcile };
   };
   try {
     const latest = currentProjectLayout(get());
-    if (!latest && input.targetProjectId)
-      throw new Error("Open a project before starting a new chat.");
+    if (!latest && input.targetProjectId) throw new Error(NO_PROJECT_ERROR);
     mutationInvoked = true;
     const result = await chat.createChat(
       latest,
@@ -206,22 +206,17 @@ async function createOnActiveProject(input: {
     const generation = nextProjectGeneration(get().projectGeneration);
     set({ projectGeneration: generation, repositoryRefreshing: false });
     if (result.snapshot) {
-      if (result.snapshot.transitionEpoch !== result.transitionEpoch) {
-        throw new Error(
-          "native Chat creation returned inconsistent intent metadata",
-        );
-      }
-      if (classify(result.snapshot) !== "committed") {
-        throw new Error("native Chat creation returned an invalid projection");
+      if (
+        result.snapshot.transitionEpoch !== result.transitionEpoch ||
+        classify(result.snapshot) !== "committed"
+      ) {
+        throw new Error();
       }
       await applyProjection(result.snapshot, generation);
-    } else {
-      if (
-        (await loadAuthoritativeProjection(generation, classify)) !==
-        "committed"
-      ) {
-        throw new Error("Chat creation has not been confirmed");
-      }
+    } else if (
+      (await loadAuthoritativeProjection(generation, classify)) !== "committed"
+    ) {
+      throw new Error();
     }
     return await confirm();
   } catch {

@@ -7,21 +7,22 @@ import {
   browserPageContext,
 } from "../../ports/nativeBrowserPort";
 
+const STALE_CONTEXT = "Browser page or focused chat changed; try again.";
+
 export async function attachBrowserPageContext(
   tabId: string,
   focusedChatId: string | null,
   intent: ChatOwnershipIntent,
 ) {
+  const tabChanged = () => useWorkbenchStore.getState().activeTabId !== tabId;
   const before = await browserStatus(tabId);
-  if (useWorkbenchStore.getState().activeTabId !== tabId)
-    throw new Error("Browser page or focused chat changed; try again.");
+  if (tabChanged()) throw new Error(STALE_CONTEXT);
   if (before.loading || before.error || !before.url)
     throw new Error("Browser page unavailable; try again.");
   const captured = parseBrowserPageContext(
     await browserPageContext(tabId, before.revision),
   );
-  if (useWorkbenchStore.getState().activeTabId !== tabId)
-    throw new Error("Browser page or focused chat changed; try again.");
+  if (tabChanged()) throw new Error(STALE_CONTEXT);
   const current = await browserStatus(tabId);
   if (
     !captured ||
@@ -30,10 +31,10 @@ export async function attachBrowserPageContext(
     current.error ||
     current.url !== before.url ||
     current.revision !== before.revision ||
-    useWorkbenchStore.getState().activeTabId !== tabId ||
+    tabChanged() ||
     pinnedAgentChatOwner() !== focusedChatId
   )
-    throw new Error("Browser page or focused chat changed; try again.");
+    throw new Error(STALE_CONTEXT);
   if (!useWorkbenchStore.getState().attachChatContext(intent, captured)) {
     throw new Error("Could not attach the page to the focused chat.");
   }

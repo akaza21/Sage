@@ -31,35 +31,30 @@ type ExplorerSelectionState = Pick<
   "directoryListings" | "selectedResource" | "tabs"
 > & { activeEditor: { resource: ResourceRef } | null };
 
+const SELECT_CLOSED = "Select a visible closed file or empty folder.";
+const INCOMPLETE_LISTING =
+  "Explorer cannot act on a selection from an incomplete listing.";
+
 export function explorerSelectionAction(
   state: ExplorerSelectionState,
   releaseOpenFiles = false,
 ): ExplorerSelectionAction {
   const source = state.selectedResource;
   if (!source || source.relativePath.length === 0) {
-    return {
-      kind: "unavailable",
-      reason: "Select a visible closed file or empty folder.",
-    };
+    return { kind: "unavailable", reason: SELECT_CLOSED };
   }
 
   const parentListing =
     state.directoryListings[resourceKey(parentResource(source))];
   if (parentListing?.phase !== "ready" || parentListing.value.truncated) {
-    return {
-      kind: "unavailable",
-      reason: "Explorer cannot act on a selection from an incomplete listing.",
-    };
+    return { kind: "unavailable", reason: INCOMPLETE_LISTING };
   }
 
   const entry = parentListing.value.entries.find((candidate) =>
     sameResource(candidate.resource, source),
   );
   if (!entry || (entry.kind !== "file" && entry.kind !== "directory")) {
-    return {
-      kind: "unavailable",
-      reason: "Select a visible closed file or empty folder.",
-    };
+    return { kind: "unavailable", reason: SELECT_CLOSED };
   }
 
   if (entry.kind === "file" && releaseOpenFiles) {
@@ -84,10 +79,7 @@ export function explorerSelectionAction(
 
   const folderListing = state.directoryListings[resourceKey(source)];
   if (folderListing?.phase !== "ready" || folderListing.value.truncated) {
-    return {
-      kind: "unavailable",
-      reason: "Explorer cannot act on a selection from an incomplete listing.",
-    };
+    return { kind: "unavailable", reason: INCOMPLETE_LISTING };
   }
   if (folderListing.value.entries.length > 0) {
     return {
@@ -118,17 +110,36 @@ export interface ExplorerActionDialogController {
   ) => Promise<boolean | null>;
 }
 
+export interface ExplorerActionScope {
+  projectId: string;
+  projectGeneration: number;
+  transitionEpoch: number;
+}
+
+export function isExplorerScopeCurrent(
+  state: Pick<
+    WorkbenchState,
+    | "projectTransitioning"
+    | "project"
+    | "projectGeneration"
+    | "nativeTransitionEpoch"
+  >,
+  scope: ExplorerActionScope,
+): boolean {
+  return (
+    !state.projectTransitioning &&
+    state.project?.id === scope.projectId &&
+    state.projectGeneration === scope.projectGeneration &&
+    state.nativeTransitionEpoch === scope.transitionEpoch
+  );
+}
+
 function targetIsCurrent(
   state: WorkbenchState,
   target: CapturedExplorerActionTarget,
   releaseOpenFiles: boolean,
 ) {
-  if (
-    state.projectTransitioning ||
-    state.project?.id !== target.projectId ||
-    state.projectGeneration !== target.projectGeneration ||
-    state.nativeTransitionEpoch !== target.transitionEpoch
-  ) {
+  if (!isExplorerScopeCurrent(state, target)) {
     return false;
   }
   const action = explorerSelectionAction(state, releaseOpenFiles);

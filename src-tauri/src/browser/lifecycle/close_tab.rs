@@ -5,14 +5,29 @@ pub(crate) async fn close_browser_tab(
     state: &BrowserState,
     tab_id: String,
 ) -> Result<(), String> {
-    let webview = state
-        .tabs
-        .lock()
-        .map_err(|error| error.to_string())?
-        .entries
-        .get(&tab_id)
-        .map(|tab| tab.handle.clone())
-        .ok_or("browser tab unavailable")?;
+    let webview = {
+        let mut tabs = state.tabs.lock().map_err(|error| error.to_string())?;
+        if let Some(handle) = tabs.entries.get(&tab_id).map(|tab| tab.handle.clone()) {
+            Some(handle)
+        } else if tabs.hibernated.remove(&tab_id).is_some() {
+            tabs.hibernating.remove(&tab_id);
+            None
+        } else {
+            return Err("browser tab unavailable".into());
+        }
+    };
+    let Some(webview) = webview else {
+        if let Ok(mut popups) = state.popups.lock() {
+            popups.forget_child(&tab_id);
+        }
+        finish_browser_tab_close(&state.downloads, &state.permissions, &tab_id, |id| {
+            app.state::<crate::state::AppState>()
+                .acp
+                .revoke_browser_tab(id);
+        });
+        let _ = app.emit_to("main", "browser:tab-closed", &tab_id);
+        return Ok(());
+    };
     crate::browser::annotate::leave(app, &tab_id, crate::browser::annotate::Exit::Closed);
     let children = state
         .popups

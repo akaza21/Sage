@@ -10,7 +10,12 @@ pub(crate) async fn browser_live_tabs(
     state: State<'_, BrowserState>,
 ) -> Result<Vec<String>, String> {
     let tabs = state.tabs.lock().map_err(|error| error.to_string())?;
-    Ok(tabs.entries.keys().cloned().collect())
+    Ok(tabs
+        .entries
+        .keys()
+        .chain(tabs.hibernated.keys())
+        .cloned()
+        .collect())
 }
 
 #[tauri::command]

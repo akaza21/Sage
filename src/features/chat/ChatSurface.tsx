@@ -217,6 +217,7 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
     acpPage?.sessions.find(
       (session) => session.id === acpPage.currentSessionId,
     ) ?? acpPage?.sessions.at(-1);
+  const sideChat = isSideChatId(acpPage?.chatId ?? chatId);
   return (
     <section
       ref={surfaceRef}
@@ -357,8 +358,8 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         missingBindingNotice={useNativeAcp && !availableBinding}
         disabledReason={disabledReason}
         onRetryLoad={acpLoadFailure.error ? acpLoadFailure.retry : null}
-        project={isSideChatId(acpPage?.chatId ?? chatId) ? null : project}
-        newChat={newChat && !isSideChatId(acpPage?.chatId ?? chatId)}
+        project={sideChat ? null : project}
+        newChat={newChat && !sideChat}
         usage={usage}
         usageRequest={usageRequest}
         goal={(useNativeAcp && acpPage?.goal) || { kind: "unsupported" }}

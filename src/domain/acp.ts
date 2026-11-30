@@ -106,20 +106,31 @@ export type AgentSessionState =
 
 export type SessionResidency = "hot" | "cold";
 
-export type TurnState =
-  | "queued"
-  | "sending"
-  | "running"
-  | "waitingModel"
-  | "waitingTool"
-  | "waitingApproval"
-  | "waitingUser"
-  | "cancelling"
-  | "completed"
-  | "interrupted"
-  | "cancelled"
-  | "failed"
-  | "deliveryUnknown";
+export const TURN_STATES = [
+  "queued",
+  "sending",
+  "running",
+  "waitingModel",
+  "waitingTool",
+  "waitingApproval",
+  "waitingUser",
+  "cancelling",
+  "completed",
+  "interrupted",
+  "cancelled",
+  "failed",
+  "deliveryUnknown",
+] as const;
+
+export type TurnState = (typeof TURN_STATES)[number];
+
+export const TERMINAL_TURN_STATES: ReadonlySet<TurnState> = new Set([
+  "completed",
+  "interrupted",
+  "cancelled",
+  "failed",
+  "deliveryUnknown",
+]);
 
 export type TurnTerminalReason =
   | "authRequired"
@@ -130,13 +141,23 @@ export type TurnTerminalReason =
   | "timeout"
   | "other";
 
-export type ItemLifecycle =
-  | "started"
-  | "streaming"
-  | "completed"
-  | "failed"
-  | "cancelled"
-  | "unsupported";
+export const ITEM_LIFECYCLES = [
+  "started",
+  "streaming",
+  "completed",
+  "failed",
+  "cancelled",
+  "unsupported",
+] as const;
+
+export type ItemLifecycle = (typeof ITEM_LIFECYCLES)[number];
+
+export const TERMINAL_ITEM_LIFECYCLES: ReadonlySet<ItemLifecycle> = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "unsupported",
+]);
 
 export type ToolState =
   | "pending"

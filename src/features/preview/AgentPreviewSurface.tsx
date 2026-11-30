@@ -20,8 +20,10 @@ import {
   type PreviewTargetRef,
 } from "./previewDesktop";
 import {
+  previewDiscoveryRequest,
   previewOrigin,
   previewOwnerKey,
+  previewRequestErrorMessage,
   samePreviewOwner,
 } from "./previewPresentation";
 import { usePreviewProjection } from "./previewProjectionStore";
@@ -75,25 +77,14 @@ export function AgentPreviewSurface({
       return;
     discoveredFor.current = key;
     const captured = owner;
-    void discoverPreviewTargets({
-      projectId: captured.projectId,
-      projectGeneration: captured.projectGeneration,
-      expectedTransitionEpoch: captured.transitionEpoch,
-      chatId: captured.chatId,
-      sessionId: captured.sessionId,
-      runtimeEpoch: captured.runtimeEpoch,
-    })
+    void discoverPreviewTargets(previewDiscoveryRequest(captured))
       .then((response) => {
         if (samePreviewOwner(captured, ownerRef.current))
           setTargets(response.targets);
       })
       .catch((reason: unknown) => {
         if (samePreviewOwner(captured, ownerRef.current))
-          setError(
-            reason instanceof Error
-              ? reason.message
-              : "Preview request failed safely.",
-          );
+          setError(previewRequestErrorMessage(reason));
       });
   }, [desktopAvailable, key, listenerReady, owner, visible]);
 
@@ -154,11 +145,7 @@ export function AgentPreviewSurface({
       void startPreviewTarget(target).catch(
         (reason: unknown) =>
           samePreviewOwner(owner, ownerRef.current) &&
-          setError(
-            reason instanceof Error
-              ? reason.message
-              : "Preview request failed safely.",
-          ),
+          setError(previewRequestErrorMessage(reason)),
       );
     },
     [owner],

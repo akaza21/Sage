@@ -1,3 +1,4 @@
+import { isRecord } from "../../domain/guards";
 import type { BrowserPermissionKind } from "../../ports/nativeBrowserPort";
 import type {
   BrowserSiteSetting,
@@ -20,8 +21,7 @@ export const SITE_PERMISSION_LABELS: Readonly<
 
 function isKind(value: unknown): value is BrowserPermissionKind {
   return (
-    typeof value === "string" &&
-    Object.prototype.hasOwnProperty.call(SITE_PERMISSION_LABELS, value)
+    typeof value === "string" && Object.hasOwn(SITE_PERMISSION_LABELS, value)
   );
 }
 
@@ -36,38 +36,32 @@ function isOrigin(value: unknown): value is string {
 }
 
 function admitOne(input: unknown): BrowserSiteSetting | null {
-  if (typeof input !== "object" || input === null) return null;
-  const { origin, kind, decision } = input as Record<string, unknown>;
-  if (
-    !isOrigin(origin) ||
-    !isKind(kind) ||
-    (decision !== "allow" && decision !== "deny")
-  ) {
-    return null;
-  }
-  return { origin, kind, decision };
+  if (!isRecord(input)) return null;
+  const { origin, kind, decision } = input;
+  return isOrigin(origin) &&
+    isKind(kind) &&
+    (decision === "allow" || decision === "deny")
+    ? { origin, kind, decision }
+    : null;
 }
 
 export function admitBrowserSiteSettings(input: unknown): BrowserSiteSetting[] {
-  if (!Array.isArray(input)) return [];
-  const rows: BrowserSiteSetting[] = [];
-  for (const item of input.slice(0, MAX_SITE_SETTINGS)) {
-    const row = admitOne(item);
-    if (row) rows.push(row);
-  }
-  return rows;
+  return Array.isArray(input)
+    ? input
+        .slice(0, MAX_SITE_SETTINGS)
+        .map(admitOne)
+        .filter((row): row is BrowserSiteSetting => row !== null)
+    : [];
 }
 
 export function admitSiteOrigins(input: unknown): string[] {
-  if (!Array.isArray(input)) return [];
-  return input.slice(0, MAX_SITE_SETTINGS).filter(isOrigin);
+  return Array.isArray(input)
+    ? input.slice(0, MAX_SITE_SETTINGS).filter(isOrigin)
+    : [];
 }
 
 export function admitSiteSettingsView(input: unknown): BrowserSiteSettingsView {
-  const source =
-    typeof input === "object" && input !== null
-      ? (input as Record<string, unknown>)
-      : {};
+  const source = isRecord(input) ? input : {};
   return {
     settings: admitBrowserSiteSettings(source.settings),
     staleSites: admitSiteOrigins(source.staleSites),

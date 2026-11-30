@@ -30,28 +30,27 @@ function readEnvelope(): FocusEnvelope | null {
     if (!value || typeof value !== "object" || Array.isArray(value))
       return null;
     const record = value as Record<string, unknown>;
-    const expected = [
+    const strings = [
       "activityId",
       "chatId",
       "projectId",
       "projectionRevision",
       "sageId",
-      "schemaVersion",
     ];
-    if (Object.keys(record).sort().join("\0") !== expected.join("\0"))
-      return null;
     if (
+      Object.keys(record).sort().join("\0") !==
+        `${strings.join("\0")}\0schemaVersion` ||
       record.schemaVersion !== 1 ||
-      typeof record.projectId !== "string" ||
-      typeof record.chatId !== "string" ||
-      typeof record.sageId !== "string" ||
-      typeof record.activityId !== "string" ||
       typeof record.projectionRevision !== "string" ||
       !/^[1-9][0-9]{0,19}$/.test(record.projectionRevision) ||
-      [record.projectId, record.chatId, record.sageId, record.activityId].some(
-        (field) =>
-          field.length === 0 || utf8ByteLength(field) > maximumIdentityBytes,
-      )
+      strings.some((k) => {
+        const v = record[k];
+        return (
+          typeof v !== "string" ||
+          !v ||
+          utf8ByteLength(v) > maximumIdentityBytes
+        );
+      })
     ) {
       return null;
     }
@@ -105,9 +104,9 @@ function matchingElement(
 ) {
   const selector =
     attribute === "sageId" ? "[data-sage-id]" : "[data-sage-activity-id]";
-  return [...root.querySelectorAll<HTMLElement>(selector)].find(
-    (element) => element.dataset[attribute] === value,
-  );
+  for (const element of root.querySelectorAll<HTMLElement>(selector)) {
+    if (element.dataset[attribute] === value) return element;
+  }
 }
 
 export function rendererRecreationPagehideListenerCount(): number {
@@ -152,28 +151,21 @@ export function useRendererRecreationFocus(
 
   useEffect(() => {
     if (consumedRef.current || !page || !surfaceRef.current) return;
-    if (!pending) {
+    const fail = () => {
       lastFocusOutcome = "no-restoration-when-no-valid-envelope";
       consumedRef.current = true;
-      return;
-    }
+    };
     if (
+      !pending ||
       pending.projectId !== page.projectId ||
       pending.chatId !== page.chatId
-    ) {
-      lastFocusOutcome = "no-restoration-when-no-valid-envelope";
-      consumedRef.current = true;
-      return;
-    }
+    )
+      return fail();
     const revision = compareDecimalRevision(
       page.projectionRevision,
       pending.projectionRevision,
     );
-    if (revision === null) {
-      lastFocusOutcome = "no-restoration-when-no-valid-envelope";
-      consumedRef.current = true;
-      return;
-    }
+    if (revision === null) return fail();
     if (revision < 0) return;
     consumedRef.current = true;
 

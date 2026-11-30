@@ -12,6 +12,10 @@ import { sameResource } from "../../domain/resourceIdentity";
 import type { ResourceRef } from "../../domain/workbench";
 import { ModalDialog } from "../../ui/ModalDialog";
 import { Notice } from "../../ui/Notice";
+import {
+  isExplorerScopeCurrent,
+  type ExplorerActionScope,
+} from "./explorerActionDialogController";
 import { validateNewFilePath } from "./newFileContract";
 
 function NewEntryControl({
@@ -41,11 +45,7 @@ function NewEntryControl({
   const [open, setOpen] = useState(false);
   const [basename, setBasename] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
-  const [scope, setScope] = useState<{
-    projectId: string;
-    projectGeneration: number;
-    transitionEpoch: number;
-  } | null>(null);
+  const [scope, setScope] = useState<ExplorerActionScope | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const label = kind === "file" ? "File" : "Folder";
   const titleId = `new-${kind}-title`;
@@ -69,12 +69,7 @@ function NewEntryControl({
   useEffect(() => {
     if (!open || !scope) return;
     return useWorkbenchStore.subscribe((state) => {
-      if (
-        state.projectTransitioning ||
-        state.project?.id !== scope.projectId ||
-        state.projectGeneration !== scope.projectGeneration ||
-        state.nativeTransitionEpoch !== scope.transitionEpoch
-      ) {
+      if (!isExplorerScopeCurrent(state, scope)) {
         close(false, true);
       }
     });

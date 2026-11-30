@@ -23,6 +23,7 @@ pub mod commit;
 mod config_refusal_tests;
 pub mod conflict;
 pub mod diff;
+mod diff_parse;
 pub mod discovery;
 pub mod git_base;
 mod history;

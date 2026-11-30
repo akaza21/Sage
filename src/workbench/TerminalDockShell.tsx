@@ -12,7 +12,7 @@ import "./terminal-dock.css";
 function selectedScope(
   pinnedChatId: string | null,
   preferredChatId?: string,
-): UserTerminalScope | null {
+): readonly [UserTerminalScope, number] | null {
   const state = useWorkbenchStore.getState();
   if (!state.project || state.projectTransitioning) return null;
   const chatId =
@@ -20,11 +20,14 @@ function selectedScope(
       state.tabs.some((tab) => tab.kind === "chat" && tab.id === id),
     ) ?? firstChatTabId(state.tabs);
   if (!chatId) return null;
-  return {
-    projectId: state.project.id,
-    projectGeneration: String(state.nativeTransitionEpoch),
-    chatId,
-  };
+  return [
+    {
+      projectId: state.project.id,
+      projectGeneration: String(state.nativeTransitionEpoch),
+      chatId,
+    },
+    state.projectGeneration,
+  ];
 }
 
 type WorkbenchDockProps = {
@@ -47,30 +50,27 @@ export default function TerminalDockForWorkbench({
   const onClose = useCallback(() => setOpen(false), [setOpen]);
   // The dock takes its chat's scope when shown (below), and again after a
   // project or chat change released it.
-  const [[scope, uiProjectGeneration], setOwner] = useState<
-    readonly [UserTerminalScope | null, number]
-  >([null, 0]);
-  if (visible && !scope) {
+  const [owner, setOwner] = useState<
+    readonly [UserTerminalScope, number] | null
+  >(null);
+  if (visible && !owner) {
     const next = selectedScope(pinnedChatId);
-    if (next) setOwner([next, useWorkbenchStore.getState().projectGeneration]);
+    if (next) setOwner(next);
   }
   useEffect(() => {
-    if (!scope) return;
+    if (!owner) return;
     return useWorkbenchStore.subscribe(() => {
-      const current = selectedScope(pinnedChatId, scope.chatId);
-      if (
-        !forScope(current, scope) ||
-        useWorkbenchStore.getState().projectGeneration !== uiProjectGeneration
-      ) {
-        setOwner([null, uiProjectGeneration]);
+      const next = selectedScope(pinnedChatId, owner[0].chatId);
+      if (!next || !forScope(next[0], owner[0]) || next[1] !== owner[1]) {
+        setOwner(null);
         onClose();
       }
     });
-  }, [scope, onClose, pinnedChatId, uiProjectGeneration]);
+  }, [owner, onClose, pinnedChatId]);
   return portal(
-    scope ? (
+    owner ? (
       <TerminalDockPanel
-        scope={scope}
+        scope={owner[0]}
         onClose={onClose}
         inert={inert}
         visible={visible}

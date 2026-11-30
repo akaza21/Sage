@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { listenNative } from "../../ports/desktopRuntime";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { isEditableTextTarget } from "../../ui/editableTextTarget";
 import {
@@ -110,14 +111,11 @@ export function useBrowserShortcuts(
     if (!isTauriRuntime()) return;
     let active = true;
     let unlisten: (() => void) | undefined;
-    void import("@tauri-apps/api/event")
-      .then(({ listen }) =>
-        listen<BrowserShortcutIntent>("browser:shortcut", (event) => {
-          if (active && event.payload.tabId === tabId) {
-            latest.current.onAction(event.payload.action);
-          }
-        }),
-      )
+    void listenNative<BrowserShortcutIntent>("browser:shortcut", (event) => {
+      if (active && event.payload.tabId === tabId) {
+        latest.current.onAction(event.payload.action);
+      }
+    })
       .then((dispose) => {
         if (active) unlisten = dispose;
         else dispose();

@@ -2,6 +2,7 @@ import type { ResourceRef } from "../domain/workbench";
 import { sameResource } from "../domain/resourceIdentity";
 import { useEditorCaretStore } from "./editorCaretStore";
 import type { FileNavigationTarget } from "./fileNavigationSlice";
+import { hasCreateMoveOrTransition } from "./projectProjection";
 import { useWorkbenchStore } from "./store";
 
 export interface EditorPlace {
@@ -182,12 +183,7 @@ async function travel(backwards: boolean) {
   const after = useWorkbenchStore.getState();
   const editor = after.activeEditor;
   const active = after.tabs.find((tab) => tab.id === after.activeTabId);
-  const busy =
-    after.projectTransitioning ||
-    after.fileRenameInFlight ||
-    after.resourceTrashInFlight ||
-    after.fileCreateInFlight ||
-    after.folderCreateInFlight;
+  const busy = hasCreateMoveOrTransition(after);
   // The target is set even for a File that failed to load.
   if (
     editor?.phase === "error" &&

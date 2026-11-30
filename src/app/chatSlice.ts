@@ -7,10 +7,6 @@ import type {
   ProjectLayoutRequest,
 } from "../domain/workbench";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
-import {
-  nextProjectGeneration,
-  validateTransitionIntent,
-} from "./projectIntent";
 import { currentProjectLayout } from "./projectProjection";
 import type { WorkbenchState } from "./store";
 import type { CreateChatResult } from "./runCreateChat";
@@ -19,6 +15,7 @@ import {
   commitIdentityChatResult,
   createChatTransitionContext,
   errorMessage,
+  flushBeforeChatMutation,
   matchesLayout,
   matchesRenameProjection,
   type ProjectionOutcome,
@@ -52,6 +49,9 @@ export interface ChatSlice {
     projectId?: string,
   ) => Promise<boolean>;
 }
+
+const validId = (id: unknown): id is string =>
+  typeof id === "string" && id.length > 0 && id.length <= 512;
 
 export const createChatSlice: StateCreator<
   WorkbenchState,
@@ -149,16 +149,8 @@ export const createChatSlice: StateCreator<
         set({ error: errorMessage(error) });
         return false;
       }
-      set({ projectTransitioning: true, error: null });
-      try {
-        await get().flushActiveEditor();
-      } catch (error) {
-        set({
-          projectTransitioning: false,
-          error: `Chat rename blocked by editor snapshot failure: ${errorMessage(error)}`,
-        });
+      if (!(await flushBeforeChatMutation(set, get, "Chat rename")))
         return false;
-      }
       const current = currentProjectLayout(get());
       const target = current?.tabs.find(
         (tab) => tab.id === chatId && tab.kind === "chat",
@@ -224,12 +216,8 @@ export const createChatSlice: StateCreator<
 
     openRailChat: async (projectId, chatId) => {
       if (
-        typeof projectId !== "string" ||
-        projectId.length === 0 ||
-        projectId.length > 512 ||
-        typeof chatId !== "string" ||
-        chatId.length === 0 ||
-        chatId.length > 512 ||
+        !validId(projectId) ||
+        !validId(chatId) ||
         get().projectTransitioning
       ) {
         return;
@@ -248,12 +236,8 @@ export const createChatSlice: StateCreator<
     pinChat: async (chatId, projectId) => {
       const sourceProjectId = projectId ?? get().project?.id;
       if (
-        typeof chatId !== "string" ||
-        chatId.length === 0 ||
-        chatId.length > 512 ||
-        typeof sourceProjectId !== "string" ||
-        sourceProjectId.length === 0 ||
-        sourceProjectId.length > 512 ||
+        !validId(chatId) ||
+        !validId(sourceProjectId) ||
         get().projectTransitioning
       ) {
         return;
@@ -281,12 +265,8 @@ export const createChatSlice: StateCreator<
         !current ||
         !source ||
         get().projectTransitioning ||
-        typeof chatId !== "string" ||
-        chatId.length === 0 ||
-        chatId.length > 512 ||
-        typeof targetProjectId !== "string" ||
-        targetProjectId.length === 0 ||
-        targetProjectId.length > 512 ||
+        !validId(chatId) ||
+        !validId(targetProjectId) ||
         targetProjectId === source
       ) {
         return;
@@ -298,35 +278,28 @@ export const createChatSlice: StateCreator<
         return;
       }
       set({ projectTransitioning: true, error: null });
-      const expectedTransitionEpoch = get().nativeTransitionEpoch;
       try {
         await get().flushActiveEditor();
         const latest = currentProjectLayout(get());
         if (!latest) throw new Error("active Project disappeared before move");
-        const result = await chat.moveChat(
-          {
-            projectId: source,
-            chatId,
-            targetProjectId,
-            currentLayout: latest,
-          },
-          expectedTransitionEpoch,
-        );
-        validateTransitionIntent(result, expectedTransitionEpoch);
-        if (!result.committed) {
-          set({
-            projectTransitioning: false,
-            error: result.recoveryError ?? "native Chat move did not commit",
-          });
-          return;
-        }
-        const generation = nextProjectGeneration(get().projectGeneration);
-        set({ projectGeneration: generation, repositoryRefreshing: false });
-        if (result.snapshot) {
-          await applyProjection(result.snapshot, generation);
-        } else {
-          await loadAuthoritativeProjection(generation, () => "committed");
-        }
+        const expectedTransitionEpoch = get().nativeTransitionEpoch;
+        await commitIdentityChatResult({
+          set,
+          get,
+          applyProjection,
+          loadAuthoritativeProjection,
+          failedMessage: "native Chat move did not commit",
+          invoke: () =>
+            chat.moveChat(
+              {
+                projectId: source,
+                chatId,
+                targetProjectId,
+                currentLayout: latest,
+              },
+              expectedTransitionEpoch,
+            ),
+        });
       } catch (error) {
         set({
           projectTransitioning: false,

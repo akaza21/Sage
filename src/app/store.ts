@@ -43,6 +43,7 @@ import {
   type ChatOwnershipSlice,
 } from "./chatOwnershipSlice";
 import { matchesProjectIntent, nextProjectGeneration } from "./projectIntent";
+import { hasFileMoveOrTransition } from "./projectProjection";
 import { createProjectSlice, type ProjectSlice } from "./projectSlice";
 import { createResourceSlice, type ResourceSlice } from "./resourceSlice";
 import {
@@ -220,71 +221,65 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get, store) => {
     },
 
     activateTab: async (tabId, submission) => {
-      const generation = get().projectGeneration;
-      const projectId = get().project?.id;
-      if (
-        !projectId ||
-        get().projectTransitioning ||
-        get().fileRenameInFlight ||
-        get().resourceTrashInFlight
-      )
-        return;
-      const tab = get().tabs.find((candidate) => candidate.id === tabId);
-      if (!tab) {
-        return;
-      }
-      if (get().pendingFirstSend !== submission)
-        set({ pendingFirstSend: null });
+      const s0 = get();
+      const generation = s0.projectGeneration;
+      const projectId = s0.project?.id;
+      if (!projectId || hasFileMoveOrTransition(s0)) return;
+      const tab = s0.tabs.find((candidate) => candidate.id === tabId);
+      if (!tab) return;
+      if (s0.pendingFirstSend !== submission) set({ pendingFirstSend: null });
       if (
         tab.kind === "chat" &&
-        get().agentCenter === "draft" &&
-        tab.id === get().activeTabId
+        s0.agentCenter === "draft" &&
+        tab.id === s0.activeTabId
       ) {
         set({ agentCenter: "chat", pendingFirstSend: null });
         return;
       }
-      if (tab.id !== get().activeTabId) {
+      if (tab.id !== s0.activeTabId) {
         try {
-          await get().flushActiveEditor();
+          await s0.flushActiveEditor();
         } catch (error) {
           if (matchesProjectIntent(get(), generation, projectId)) {
             set({ error: errorMessage(error) });
           }
           return;
         }
+        const s1 = get();
         if (
-          get().projectTransitioning ||
-          !matchesProjectIntent(get(), generation, projectId) ||
-          !get().tabs.some((candidate) => candidate.id === tab.id)
+          s1.projectTransitioning ||
+          !matchesProjectIntent(s1, generation, projectId) ||
+          !s1.tabs.some((candidate) => candidate.id === tab.id)
         ) {
           return;
         }
         if (tab.kind === "chat") {
-          await get().activateChat(tab.id, undefined, submission);
+          await s1.activateChat(tab.id, undefined, submission);
           return;
         }
         set({
           activeTabId: tab.id,
-          selectedRootId: tab.resource?.rootId ?? get().selectedRootId,
-          selectedResource: tab.resource ?? get().selectedResource,
+          selectedRootId: tab.resource?.rootId ?? s1.selectedRootId,
+          selectedResource: tab.resource ?? s1.selectedResource,
           activeEditor: null,
           error: null,
         });
       }
+      const s2 = get();
       if (tab.kind === "file" && tab.resource) {
-        await get().loadEditor(tab.resource);
-        void get().revealFile(tab.resource);
+        await s2.loadEditor(tab.resource);
+        void s2.revealFile(tab.resource);
       } else if (tab.kind === "diff" && tab.resource) {
         const key = diffCacheKey(tab.repository, tab.resource, tab.diffRef);
-        if (get().diffs[key]?.phase === "loading") {
+        if (s2.diffs[key]?.phase === "loading") {
           set((state) => {
             const diffs = { ...state.diffs };
             delete diffs[key];
             return { diffs };
           });
         }
-        void get().loadDiff(tab.resource, tab.repository, tab.diffRef);
-        void get().revealFile(tab.resource);
+        void s2.loadDiff(tab.resource, tab.repository, tab.diffRef);
+        void s2.revealFile(tab.resource);
       }
     },
 
@@ -314,31 +309,31 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get, store) => {
     },
 
     refreshRepository: async () => {
+      const s = get();
       if (
-        get().projectTransitioning ||
-        get().fileRenameInFlight ||
-        get().resourceTrashInFlight ||
-        get().repositoryCommit !== null ||
-        get().repositoryMutation !== null ||
-        (get().repositoryRefreshing && get().repositoryRefreshSuperseded)
+        hasFileMoveOrTransition(s) ||
+        s.repositoryCommit !== null ||
+        s.repositoryMutation !== null ||
+        (s.repositoryRefreshing && s.repositoryRefreshSuperseded)
       )
         return;
-      const generation = get().projectGeneration;
-      const projectId = get().project?.id;
+      const generation = s.projectGeneration;
+      const projectId = s.project?.id;
       if (!projectId) return;
       const requestGeneration = nextProjectGeneration(
-        get().repositoryRequestGeneration,
+        s.repositoryRequestGeneration,
       );
       set({
         repositoryRefreshing: true,
-        repositoryRefreshSuperseded: get().repositoryRefreshing,
+        repositoryRefreshSuperseded: s.repositoryRefreshing,
         repositoryRequestGeneration: requestGeneration,
       });
       try {
         const repositories = await desktop.getRepositoryStatus();
+        const cur = get();
         if (
-          matchesProjectIntent(get(), generation, projectId) &&
-          get().repositoryRequestGeneration === requestGeneration
+          matchesProjectIntent(cur, generation, projectId) &&
+          cur.repositoryRequestGeneration === requestGeneration
         ) {
           set((state) => ({
             repositories: shareRepositoryStatus(
@@ -354,9 +349,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get, store) => {
           }));
         }
       } catch (error) {
+        const cur = get();
         if (
-          matchesProjectIntent(get(), generation, projectId) &&
-          get().repositoryRequestGeneration === requestGeneration
+          matchesProjectIntent(cur, generation, projectId) &&
+          cur.repositoryRequestGeneration === requestGeneration
         ) {
           set({
             repositoryRefreshing: false,

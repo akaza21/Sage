@@ -86,12 +86,13 @@ export async function highlightCodeSource(
   source: string,
   language: EditorLanguage,
   current = () => true,
+  maxTokens = MAX_CODE_HIGHLIGHT_TOKENS,
 ): Promise<CodeSpan[] | null> {
-  if (
-    !current() ||
-    language === "plain" ||
-    source.length > MAX_MARKDOWN_PREVIEW_BLOCK_CHARS
-  )
+  const maxChars =
+    maxTokens > MAX_CODE_HIGHLIGHT_TOKENS
+      ? 65_536
+      : MAX_MARKDOWN_PREVIEW_BLOCK_CHARS;
+  if (!current() || language === "plain" || source.length > maxChars)
     return null;
   const extensions = await loadEditorLanguage(language);
   if (!current()) return null;
@@ -104,8 +105,7 @@ export async function highlightCodeSource(
     parser.parse(source),
     documentSyntaxHighlightStyle,
     (from, to, className) => {
-      if (spans.length < MAX_CODE_HIGHLIGHT_TOKENS)
-        spans.push({ from, to, className });
+      if (spans.length < maxTokens) spans.push({ from, to, className });
     },
   );
   if (documentSyntaxHighlightStyle.module)

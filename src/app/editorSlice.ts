@@ -72,6 +72,36 @@ export const createEditorSlice: StateCreator<
     }
   };
 
+  const activeFileMatches = (
+    generation: number,
+    projectId: string,
+    resource: ResourceRef,
+  ) => {
+    const s = get();
+    return (
+      !s.projectTransitioning &&
+      matchesProjectIntent(s, generation, projectId) &&
+      matchesActiveTabIntent(s, generation, projectId, "file", resource)
+    );
+  };
+  const runEditorTransition = async <T>(
+    action: "save" | "discard",
+    fallback: T,
+    work: (generation: number, projectId: string) => Promise<T>,
+  ): Promise<T> => {
+    const s = get();
+    const generation = s.projectGeneration;
+    const projectId = s.project?.id;
+    if (!projectId || s.projectTransitioning) return fallback;
+    try {
+      return await work(generation, projectId);
+    } catch (error) {
+      if (matchesProjectIntent(get(), generation, projectId))
+        await reportFailure(error, action);
+      return fallback;
+    }
+  };
+
   return {
     activeEditor: null,
     pendingCloseTabId: null,
@@ -80,15 +110,22 @@ export const createEditorSlice: StateCreator<
     discardAndCloseTab: () => closePending(true),
 
     loadEditor: async (resource) => {
-      const generation = get().projectGeneration;
-      const projectId = get().project?.id;
+      const initial = get();
+      const generation = initial.projectGeneration;
+      const projectId = initial.project?.id;
       if (
         !projectId ||
-        !matchesActiveTabIntent(get(), generation, projectId, "file", resource)
+        !matchesActiveTabIntent(
+          initial,
+          generation,
+          projectId,
+          "file",
+          resource,
+        )
       ) {
         return;
       }
-      const active = get().activeEditor;
+      const active = initial.activeEditor;
       if (
         sameResource(active?.resource, resource) &&
         (active?.phase === "loading" || active?.phase === "ready")
@@ -110,32 +147,18 @@ export const createEditorSlice: StateCreator<
           requestIntentSequence: request.sequence,
         };
       });
+      const stillLoading = (candidate: ResourceRef) =>
+        matchesActiveTabIntent(
+          get(),
+          generation,
+          projectId,
+          "file",
+          candidate,
+        ) && matchesRequestIntent(get(), requestKey, requestGeneration);
       try {
-        await editorController.load(
-          resource,
-          editorState,
-          (candidate) =>
-            matchesActiveTabIntent(
-              get(),
-              generation,
-              projectId,
-              "file",
-              candidate,
-            ) && matchesRequestIntent(get(), requestKey, requestGeneration),
-        );
+        await editorController.load(resource, editorState, stillLoading);
       } catch (error) {
-        if (
-          !matchesActiveTabIntent(
-            get(),
-            generation,
-            projectId,
-            "file",
-            resource,
-          ) ||
-          !matchesRequestIntent(get(), requestKey, requestGeneration)
-        ) {
-          return;
-        }
+        if (!stillLoading(resource)) return;
         editorController.failLoad(resource, error, editorState);
       }
     },
@@ -157,41 +180,24 @@ export const createEditorSlice: StateCreator<
     flushActiveEditor: () =>
       enqueueEditorOperation(() => editorController.flush(editorState)),
 
-    saveActiveEditor: async () => {
-      const generation = get().projectGeneration;
-      const projectId = get().project?.id;
-      if (!projectId || get().projectTransitioning) return false;
-      try {
+    saveActiveEditor: () =>
+      runEditorTransition("save", false, async (generation, projectId) => {
         const savedResource = await enqueueEditorOperation(async () => {
+          const s = get();
           if (
-            get().projectTransitioning ||
-            !matchesProjectIntent(get(), generation, projectId)
+            s.projectTransitioning ||
+            !matchesProjectIntent(s, generation, projectId)
           ) {
             return null;
           }
-          const result = await editorController.save(
-            editorState,
-            (resource) =>
-              !get().projectTransitioning &&
-              matchesProjectIntent(get(), generation, projectId) &&
-              matchesActiveTabIntent(
-                get(),
-                generation,
-                projectId,
-                "file",
-                resource,
-              ),
+          const result = await editorController.save(editorState, (resource) =>
+            activeFileMatches(generation, projectId, resource),
           );
-          if (!result) {
-            return null;
-          }
-          return result.outcome === "conflict"
-            ? null
-            : result.document.resource;
+          return result && result.outcome !== "conflict"
+            ? result.document.resource
+            : null;
         });
-        if (!savedResource) {
-          return false;
-        }
+        if (!savedResource) return false;
         const parent = parentResource(savedResource);
         set((state) => {
           const directoryListings = { ...state.directoryListings };
@@ -200,52 +206,28 @@ export const createEditorSlice: StateCreator<
           delete diffs[resourceKey(savedResource)];
           return { directoryListings, diffs };
         });
-        await Promise.all([
-          get().refreshRepository(),
-          get().loadDirectory(parent),
-        ]);
+        const s = get();
+        await Promise.all([s.refreshRepository(), s.loadDirectory(parent)]);
         return true;
-      } catch (error) {
-        if (!matchesProjectIntent(get(), generation, projectId)) return false;
-        await reportFailure(error, "save");
-        return false;
-      }
-    },
+      }),
 
-    discardActiveEditor: async () => {
-      const generation = get().projectGeneration;
-      const projectId = get().project?.id;
-      if (!projectId || get().projectTransitioning) return false;
-      try {
-        return await enqueueEditorOperation(async () => {
+    discardActiveEditor: () =>
+      runEditorTransition("discard", false, (generation, projectId) =>
+        enqueueEditorOperation(async () => {
+          const s = get();
           if (
-            get().projectTransitioning ||
-            !matchesProjectIntent(get(), generation, projectId)
+            s.projectTransitioning ||
+            !matchesProjectIntent(s, generation, projectId)
           ) {
             return false;
           }
           const document = await editorController.discard(
             editorState,
-            (resource) =>
-              !get().projectTransitioning &&
-              matchesProjectIntent(get(), generation, projectId) &&
-              matchesActiveTabIntent(
-                get(),
-                generation,
-                projectId,
-                "file",
-                resource,
-              ),
+            (resource) => activeFileMatches(generation, projectId, resource),
           );
           return document !== null;
-        });
-      } catch (error) {
-        if (matchesProjectIntent(get(), generation, projectId)) {
-          await reportFailure(error, "discard");
-        }
-        return false;
-      }
-    },
+        }),
+      ),
   };
 };
 

@@ -84,6 +84,10 @@ const RootTree = memo(function RootTree({
     [contextMenu],
   );
   const rootSelected = sameResource(rootResource, selected);
+  const rootName = displayRootName(root.name);
+  const rootTitle = rootGitDecoration
+    ? `${rootName}, ${rootGitDecoration.label}`
+    : rootName;
   const listing = listings[resourceKey(rootResource)];
   const nestedTruncatedResource = tree.entries.find((entry) => {
     const entryListing = listings[resourceKey(entry.resource)];
@@ -114,16 +118,8 @@ const RootTree = memo(function RootTree({
         data-resource-key={resourceKey(rootResource)}
         type="button"
         aria-current={rootSelected ? "page" : undefined}
-        aria-label={
-          rootGitDecoration
-            ? `${displayRootName(root.name)}, ${rootGitDecoration.label}`
-            : undefined
-        }
-        title={
-          rootGitDecoration
-            ? `${displayRootName(root.name)}, ${rootGitDecoration.label}`
-            : displayRootName(root.name)
-        }
+        aria-label={rootGitDecoration ? rootTitle : undefined}
+        title={rootTitle}
         onClick={() => selectRoot(root.id)}
         onContextMenu={(event) => {
           event.preventDefault();
@@ -139,7 +135,7 @@ const RootTree = memo(function RootTree({
         }}
       >
         <FileKindIcon path={root.name} entryKind="directory" />
-        <span>{displayRootName(root.name)}</span>
+        <span>{rootName}</span>
         <span className={`root-state root-state--${root.availability}`}>
           {root.availability === "available" ? "" : root.availability}
         </span>

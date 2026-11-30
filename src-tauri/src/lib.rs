@@ -51,6 +51,7 @@ mod helper_entrypoints;
 mod image_artifacts_commands;
 mod ipc_commands;
 mod launch_profile;
+mod launch_trace;
 mod native_session_import;
 mod notifications;
 mod preview_lifecycle;
@@ -85,6 +86,7 @@ mod settings_commands;
 mod settings_store;
 mod side_chat;
 mod side_chat_storage;
+mod startup_prep;
 mod startup_refusal;
 mod state;
 mod system_browser;
@@ -156,6 +158,7 @@ pub(crate) fn share_async_runtime() {
 
 pub fn run() {
     initialize_tracing();
+    launch_trace::init();
     share_async_runtime();
     tauri::async_runtime::spawn_blocking(acp::redaction::text::home::load_folders_beside_home);
 
@@ -165,6 +168,7 @@ pub fn run() {
         .plugin(window_memory::init())
         .plugin(window_viewport::init())
         .setup(|app| {
+            launch_trace::mark(launch_trace::LaunchMilestone::SetupStart);
             let disposable_root = std::env::var_os("SAGE_DISPOSABLE_PROFILE_ROOT");
             let profile = resolve_launch_profile(
                 disposable_root.as_deref(),
@@ -183,9 +187,6 @@ pub fn run() {
                 Err(error) => return Err(error.into()),
             };
             app.manage(profile_lock);
-            acp::bindings::pi::bridge::install::use_profile_copy(
-                profile.durable_dir().join("pi-bridge"),
-            );
             reject_unavailable_fixture_environment_inputs()?;
             #[cfg(all(windows, feature = "acp-fixture"))]
             let fixture_mode = resolve_desktop_fixture_mode_from_environment(&profile)?;
@@ -196,14 +197,19 @@ pub fn run() {
                     | DesktopFixtureMode::ClaudeFixture(_)
                     | DesktopFixtureMode::PiFixture(_)
             );
-            let database =
-                match crate::database::open_database(&profile.durable_dir().join("sage.db")) {
-                    Ok(database) => database,
-                    Err(error @ AppError::NewerProfile { .. }) => {
-                        startup_refusal::exit(Refusal::NewerProfile(error.to_string()), &profile)
-                    }
-                    Err(error) => return Err(error.into()),
-                };
+            let startup_prep::ParallelStores {
+                database,
+                settings,
+                passwords: passwords_state,
+            } = startup_prep::open_parallel_stores(&profile);
+            let database = match database {
+                Ok(database) => database,
+                Err(error @ AppError::NewerProfile { .. }) => {
+                    startup_refusal::exit(Refusal::NewerProfile(error.to_string()), &profile)
+                }
+                Err(error) => return Err(error.into()),
+            };
+            let settings = settings?;
             let seed_project_root = if profile.is_disposable() {
                 profile.project_root().map(ToOwned::to_owned)
             } else {
@@ -223,6 +229,7 @@ pub fn run() {
                 .map(|record| record.absolute_path)
                 .collect::<Vec<_>>();
             let next_browser_tab_number = database.next_browser_tab_number()?;
+            launch_trace::mark(launch_trace::LaunchMilestone::DbReady);
             let browser_state = browser::BrowserState::new(
                 &profile,
                 app.path().app_local_data_dir()?,
@@ -230,16 +237,12 @@ pub fn run() {
                 next_browser_tab_number,
             )
             .map_err(std::io::Error::other)?;
-            let settings =
-                settings_store::SettingsStore::open(&profile.durable_dir().join("settings.db"))?;
             browser_state
                 .attach_site_settings(settings.clone())
                 .map_err(std::io::Error::other)?;
             app.manage(browser_state);
             app.manage(project_create_commands::ProjectSourcePicks::default());
-            app.manage(browser::passwords::PasswordsState::new(
-                profile.durable_dir(),
-            ));
+            app.manage(passwords_state);
             #[cfg(all(windows, feature = "acp-fixture"))]
             let state = match fixture_mode {
                 DesktopFixtureMode::GenericCharacterization(binding) => {
@@ -285,6 +288,7 @@ pub fn run() {
             notifications::start(app.handle());
             #[cfg_attr(not(windows), allow(clippy::default_constructed_unit_structs))]
             app.manage(voice_input::VoiceInputState::default());
+            launch_trace::mark(launch_trace::LaunchMilestone::BackendReady);
             let main_window_config = app
                 .config()
                 .app
@@ -311,6 +315,7 @@ pub fn run() {
                 tauri::WebviewWindowBuilder::from_config(app.handle(), &main_window_config)?
                     .on_page_load(move |window, payload| match payload.event() {
                         PageLoadEvent::Started => {
+                            launch_trace::mark(launch_trace::LaunchMilestone::NavigationStart);
                             let start = renderer_recreation
                                 .begin_start(&renderer_recreation_app.state::<AppState>());
                             let lifecycle = Arc::clone(&renderer_recreation);
@@ -348,6 +353,7 @@ pub fn run() {
                 None => main_window,
             };
             main_window.build()?;
+            launch_trace::mark(launch_trace::LaunchMilestone::WindowBuilt);
             #[cfg(all(feature = "browser-bridge", debug_assertions))]
             dev_bridge::start(
                 app.handle(),

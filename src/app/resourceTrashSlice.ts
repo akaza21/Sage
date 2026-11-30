@@ -14,7 +14,10 @@ import type {
 } from "../domain/workbench";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { trashName } from "../ui/trashName";
-import { currentProjectLayout } from "./projectProjection";
+import {
+  currentProjectLayout,
+  hasBlockingResourceMutation,
+} from "./projectProjection";
 import { matchesProjectIntent, nextProjectGeneration } from "./projectIntent";
 import type { WorkbenchState } from "./store";
 
@@ -177,14 +180,7 @@ async function trashResource(
     !root ||
     root.availability !== "available" ||
     source.relativePath === "" ||
-    state.projectTransitioning ||
-    state.fileCreateInFlight ||
-    state.folderCreateInFlight ||
-    state.fileRenameInFlight ||
-    state.resourceTrashInFlight ||
-    state.repositoryRefreshing ||
-    state.repositoryMutation !== null ||
-    state.repositoryCommit !== null ||
+    hasBlockingResourceMutation(state) ||
     !sameResource(state.selectedResource, source) ||
     parentListing?.phase !== "ready" ||
     parentListing.value.truncated ||
@@ -213,20 +209,19 @@ async function trashResource(
     resourceTrashNotice: null,
     resourceTrashRequestGeneration: requestGeneration,
   });
+  const matches = () =>
+    intentMatches(
+      get(),
+      projectGeneration,
+      project.id,
+      transitionEpoch,
+      requestGeneration,
+    );
   try {
     await get().flushActiveEditor();
     const { validateResourceTrashResult } =
       await import("../features/files/resourceTrashContract");
-    if (
-      !intentMatches(
-        get(),
-        projectGeneration,
-        project.id,
-        transitionEpoch,
-        requestGeneration,
-      ) ||
-      hasOpenResource(get(), source)
-    ) {
+    if (!matches() || hasOpenResource(get(), source)) {
       return false;
     }
     const currentLayout = currentProjectLayout(get());
@@ -236,16 +231,7 @@ async function trashResource(
       currentLayout,
       transitionEpoch,
     );
-    if (
-      !intentMatches(
-        get(),
-        projectGeneration,
-        project.id,
-        transitionEpoch,
-        requestGeneration,
-      ) ||
-      hasOpenResource(get(), source)
-    ) {
+    if (!matches() || hasOpenResource(get(), source)) {
       return false;
     }
     const result = await getWorkbenchPorts().project.trashProjectResource({
@@ -256,15 +242,7 @@ async function trashResource(
       kind,
       currentLayout,
     });
-    if (
-      !intentMatches(
-        get(),
-        projectGeneration,
-        project.id,
-        transitionEpoch,
-        requestGeneration,
-      )
-    ) {
+    if (!matches()) {
       return false;
     }
     const validated = validateResourceTrashResult(result, {
@@ -297,15 +275,7 @@ async function trashResource(
     }
     return true;
   } catch (error) {
-    if (
-      intentMatches(
-        get(),
-        projectGeneration,
-        project.id,
-        transitionEpoch,
-        requestGeneration,
-      )
-    ) {
+    if (matches()) {
       set({
         resourceTrashInFlight: false,
         projectTransitioning: false,

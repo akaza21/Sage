@@ -41,8 +41,10 @@ pub(crate) mod page_context;
 pub(crate) mod page_controls;
 pub(crate) use page_controls::open_external_link;
 pub(crate) mod passwords;
+mod platform;
 pub(crate) mod popups;
 mod profile;
+pub(crate) mod residency;
 mod shortcuts;
 pub(crate) mod site_permissions;
 mod state_init;
@@ -79,6 +81,7 @@ pub(crate) struct BrowserState {
     annotate: annotate::Annotate,
     clearing_data: AtomicBool,
     browsing_history: browsing_history::BrowsingHistory,
+    residency_monitor: AtomicBool,
     #[cfg_attr(
         not(windows),
         expect(dead_code, reason = "only the Windows build uses it")
@@ -141,6 +144,10 @@ struct BrowserTab<T> {
     fallback_url: Option<String>,
     last_error: Option<&'static str>,
     evidence: navigation::NavigationEvidence,
+    residency: residency::ResidencyTier,
+    covered: bool,
+    cover_snapshot: Option<String>,
+    agent: bool,
 }
 
 #[derive(Clone)]
@@ -161,8 +168,10 @@ struct BrowserSnapshot {
 struct BrowserTabs<T> {
     next_number: u64,
     entries: BTreeMap<String, BrowserTab<T>>,
+    hibernated: BTreeMap<String, residency::HibernatedTab>,
     opening: BTreeSet<String>,
     closing: BTreeSet<String>,
+    hibernating: BTreeSet<String>,
     teardown: lifecycle::TeardownQuarantine,
     browsing_history: browsing_history::BrowsingHistory,
 }
@@ -172,8 +181,10 @@ impl<T> BrowserTabs<T> {
         Self {
             next_number: 1,
             entries: BTreeMap::new(),
+            hibernated: BTreeMap::new(),
             opening: BTreeSet::new(),
             closing: BTreeSet::new(),
+            hibernating: BTreeSet::new(),
             teardown: lifecycle::TeardownQuarantine::default(),
             browsing_history: browsing_history::BrowsingHistory::default(),
         }
@@ -201,16 +212,21 @@ impl<T> BrowserTabs<T> {
 
     fn slot_count(&self) -> usize {
         self.entries.len()
+            + self.hibernated.len()
             + self
                 .opening
                 .iter()
-                .filter(|label| !self.entries.contains_key(*label))
+                .filter(|label| {
+                    !self.entries.contains_key(*label) && !self.hibernated.contains_key(*label)
+                })
                 .count()
             + self
                 .closing
                 .iter()
                 .filter(|label| {
-                    !self.entries.contains_key(*label) && !self.opening.contains(*label)
+                    !self.entries.contains_key(*label)
+                        && !self.hibernated.contains_key(*label)
+                        && !self.opening.contains(*label)
                 })
                 .count()
     }
@@ -237,6 +253,10 @@ impl<T> BrowserTabs<T> {
                 fallback_url: None,
                 last_error: None,
                 evidence: navigation::NavigationEvidence::default(),
+                residency: residency::ResidencyTier::Active,
+                covered: false,
+                cover_snapshot: None,
+                agent: false,
             },
         );
     }

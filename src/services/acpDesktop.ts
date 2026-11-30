@@ -22,7 +22,7 @@ import type {
 } from "../domain/agentDiff";
 import type { PreviewProjectionChangedEvent } from "../domain/previewProjection";
 import type { ResourceRef } from "../domain/workbench";
-import { isTauriRuntime } from "../ports/desktopRuntime";
+import { isTauriRuntime, listenNative } from "../ports/desktopRuntime";
 import { invokeNative } from "../ports/nativeInvoke";
 import { resolvePermissionDecision } from "./acpDesktopPermission";
 import { subscribePreviewProjectionChanges } from "./acpDesktopPreview";
@@ -191,8 +191,7 @@ export const acpDesktop = {
     onChange: (event: AcpProjectionChangedEvent) => void,
   ): Promise<() => void> {
     if (!isTauriRuntime()) return () => undefined;
-    const { listen } = await import("@tauri-apps/api/event");
-    return listen<unknown>(ACP_PROJECTION_CHANGED_EVENT, (event) => {
+    return listenNative<unknown>(ACP_PROJECTION_CHANGED_EVENT, (event) => {
       const normalized = safeProjectionChanged(event.payload);
       if (normalized) onChange(normalized);
     });

@@ -1,7 +1,24 @@
-import type { ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import type { DiffLine, DiffLineKind, FileDiff } from "../../domain/workbench";
+import type { highlightCodeSource } from "../files/CodeMirrorEditorRuntime";
+import { editorLanguageForPath } from "../files/editorLanguage";
 
+type HighlightSpan = readonly [from: number, to: number, className: string];
+type ChunkHighlights = ReadonlyMap<
+  number,
+  ReadonlyMap<number, readonly HighlightSpan[]>
+>;
+type DiffRow = DiffLine | string;
+
+const EMPTY_HIGHLIGHTS: ChunkHighlights = new Map();
 const linePrefix: Record<DiffLineKind, string> = {
   context: " ",
   added: "+",
@@ -9,11 +26,89 @@ const linePrefix: Record<DiffLineKind, string> = {
   meta: "\\",
 };
 
+function firstRowAtOrAfter(tops: readonly number[], y: number): number {
+  let lo = 0;
+  let hi = tops.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (tops[mid + 1]! <= y) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+async function highlightDiffChunk(
+  items: readonly DiffRow[],
+  chunkStart: number,
+  chunkEnd: number,
+  highlight: typeof highlightCodeSource,
+  language: ReturnType<typeof editorLanguageForPath>,
+  alive: () => boolean,
+) {
+  const mapped = new Map<number, readonly HighlightSpan[]>();
+  for (const pass of [0, 1]) {
+    const entries: Array<readonly [number, number, number]> = [];
+    const parts: string[] = [];
+    let off = 0;
+    for (let r = chunkStart; r < chunkEnd; r += 1) {
+      const l = items[r]!;
+      if (
+        typeof l === "string" ||
+        l.kind === "meta" ||
+        (pass ? l.kind === "added" : l.kind === "removed")
+      )
+        continue;
+      parts.push(l.text);
+      if (!pass || l.kind === "removed")
+        entries.push([r, off, off + l.text.length]);
+      off += l.text.length + 1;
+    }
+    const spans = entries.length
+      ? await highlight(parts.join("\n"), language, alive, 4_096)
+      : null;
+    if (!spans?.length) continue;
+    let si = 0;
+    for (const [row, from, end] of entries) {
+      while (si < spans.length && spans[si]!.to <= from) si += 1;
+      const out: HighlightSpan[] = [];
+      for (let j = si; j < spans.length && spans[j]!.from < end; j += 1) {
+        const sp = spans[j]!;
+        const s = Math.max(0, sp.from - from);
+        const e = Math.min(end - from, sp.to - from);
+        if (e > s) out.push([s, e, sp.className]);
+      }
+      if (out.length) mapped.set(row, out);
+    }
+  }
+  return mapped;
+}
+
+function renderLine(
+  line: DiffLine,
+  spans?: readonly HighlightSpan[],
+): ReactNode {
+  const prefix = linePrefix[line.kind];
+  if (!spans?.length) return prefix + line.text;
+  const parts: ReactNode[] = [prefix];
+  let off = 0;
+  for (const [s, e, cls] of spans) {
+    if (s > off) parts.push(line.text.slice(off, s));
+    parts.push(
+      <span key={s} className={cls}>
+        {line.text.slice(s, e)}
+      </span>,
+    );
+    off = e;
+  }
+  if (off < line.text.length) parts.push(line.text.slice(off));
+  return parts;
+}
+
 export function DiffHunks({
   diff,
   label,
-  maxLines = Number.POSITIVE_INFINITY,
-  limitMessage,
+  maxLines = 16_000,
+  limitMessage = "Diff capped at 16,000 lines to protect UI responsiveness.",
   renderComment,
 }: {
   diff: FileDiff;
@@ -22,49 +117,186 @@ export function DiffHunks({
   limitMessage?: string;
   renderComment?: (line: DiffLine) => ReactNode;
 }) {
-  let remaining = maxLines;
-  let clipped = diff.truncated;
-  const visibleHunks = [];
-  for (const hunk of diff.hunks) {
-    const lines = hunk.lines.slice(0, Math.max(0, remaining));
-    if (lines.length < hunk.lines.length) clipped = true;
-    remaining -= lines.length;
-    visibleHunks.push({ ...hunk, lines });
-  }
+  const editorRef = useRef<HTMLDivElement>(null);
+  const [hl, setHl] = useState<readonly [readonly DiffRow[], ChunkHighlights]>([
+    [],
+    EMPTY_HIGHLIGHTS,
+  ]);
+
+  const [items, tops, clipped] = useMemo(() => {
+    let left = Math.max(0, maxLines);
+    let clip = diff.truncated;
+    const flat: DiffRow[] = [];
+    const offsets: number[] = [];
+    let top = 0;
+    for (const hunk of diff.hunks) {
+      const take = Math.min(hunk.lines.length, left);
+      if (take < hunk.lines.length) clip = true;
+      left -= take;
+      if (!take) continue;
+      offsets.push(top);
+      top += flat.length ? 40 : 28;
+      flat.push(hunk.header);
+      for (let i = 0; i < take; i += 1) {
+        offsets.push(top);
+        flat.push(hunk.lines[i]!);
+        top += 24;
+      }
+    }
+    offsets.push(top);
+    return [flat, offsets, clip] as const;
+  }, [diff, maxLines]);
+  const totalHeight = tops[items.length]!;
+
+  const highlights = hl[0] === items ? hl[1] : EMPTY_HIGHLIGHTS;
+  const virtualized = items.length > 160;
+  const [range, setRange] = useState<readonly [number, number]>([0, 59]);
+
+  useLayoutEffect(() => {
+    const el = editorRef.current;
+    if (!el || !virtualized) {
+      setRange([0, items.length]);
+      return;
+    }
+    const outer = el.closest<HTMLElement>(".changes-surface, .message-list");
+    const target = outer && el.clientHeight >= el.scrollHeight - 1 ? outer : el;
+    let frame = 0;
+    const compute = () => {
+      frame = 0;
+      const h = target.clientHeight || 640;
+      const top =
+        target === outer
+          ? Math.max(
+              0,
+              outer.getBoundingClientRect().top -
+                el.getBoundingClientRect().top,
+            )
+          : el.scrollTop;
+      const s = firstRowAtOrAfter(tops, top - 384);
+      const e = Math.min(
+        items.length,
+        firstRowAtOrAfter(tops, top + h + 384) + 1,
+      );
+      setRange((p) => (p[0] === s && p[1] === e ? p : [s, e]));
+    };
+    const schedule = () => {
+      frame ||= requestAnimationFrame(compute);
+    };
+    compute();
+    target.addEventListener("scroll", schedule, { passive: true });
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(schedule);
+    observer?.observe(target);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      target.removeEventListener("scroll", schedule);
+      observer?.disconnect();
+    };
+  }, [items, tops, virtualized]);
+
+  const start = virtualized ? Math.min(range[0], items.length) : 0;
+  const end = virtualized ? Math.min(range[1], items.length) : items.length;
+  const language = editorLanguageForPath(diff.resource.relativePath);
+  const firstChunk = Math.floor(start / 96);
+  const lastChunk = end > start ? Math.floor((end - 1) / 96) : -1;
+
+  useEffect(() => {
+    if (language === "plain" || lastChunk < firstChunk) return;
+    const missing: number[] = [];
+    for (let c = firstChunk; c <= lastChunk; c += 1) {
+      if (!highlights.has(c)) missing.push(c);
+    }
+    if (!missing.length) return;
+    let cancelled = false;
+    void import("../files/CodeMirrorEditorRuntime")
+      .then(async ({ highlightCodeSource }) => {
+        const added: Array<
+          readonly [number, Map<number, readonly HighlightSpan[]>]
+        > = [];
+        for (const chunkIdx of missing) {
+          if (cancelled) return;
+          const chunkStart = chunkIdx * 96;
+          added.push([
+            chunkIdx,
+            await highlightDiffChunk(
+              items,
+              chunkStart,
+              Math.min(items.length, chunkStart + 96),
+              highlightCodeSource,
+              language,
+              () => !cancelled,
+            ),
+          ]);
+        }
+        if (cancelled) return;
+        setHl((prev) => {
+          const next = new Map(prev[0] === items ? prev[1] : undefined);
+          for (const [idx, m] of added) {
+            if (next.size >= 32) next.delete(next.keys().next().value!);
+            next.set(idx, m);
+          }
+          return [items, next];
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [diff, firstChunk, highlights, items, language, lastChunk]);
+
+  const spacer = (h: number) =>
+    h > 0 ? <div aria-hidden="true" style={{ height: h }} /> : null;
+
+  const emptyState = diff.binary
+    ? "Binary file changed."
+    : diff.hunks.length === 0 && !diff.truncated
+      ? "No textual changes for this file."
+      : null;
+
   return (
-    <div className="diff-editor" role="table" aria-label={label}>
-      {diff.binary ? (
-        <p className="resource-state">Binary file changed.</p>
-      ) : null}
-      {visibleHunks.map((hunk, hunkIndex) => {
-        return hunk.lines.length > 0 ? (
-          <div className="diff-hunk" key={`${hunk.header}:${hunkIndex}`}>
-            <div className="diff-hunk__header" role="row">
-              <span role="cell">{hunk.header}</span>
+    <div
+      ref={editorRef}
+      className="diff-editor"
+      role="table"
+      aria-label={label}
+      aria-rowcount={items.length}
+    >
+      {emptyState ? <p className="resource-state">{emptyState}</p> : null}
+      {spacer(tops[start]!)}
+      {items.slice(start, end).map((row, offset) => {
+        const rowIndex = start + offset;
+        if (typeof row === "string") {
+          return (
+            <div
+              className={`diff-hunk__header${rowIndex > 0 ? " diff-hunk__header--spaced" : ""}`}
+              role="row"
+              aria-rowindex={rowIndex + 1}
+              key={`h${rowIndex}`}
+            >
+              <span role="cell">{row}</span>
             </div>
-            {hunk.lines.map((line, lineIndex) => (
-              <div
-                className={`diff-line diff-line--${line.kind}${renderComment ? " diff-line--commentable" : ""}`}
-                role="row"
-                key={`${hunkIndex}:${lineIndex}`}
-              >
-                <span role="cell">{line.oldLine}</span>
-                <span role="cell">{line.newLine}</span>
-                <div className="diff-line__comment-gutter" role="cell">
-                  {renderComment?.(line)}
-                </div>
-                <code role="cell">
-                  {linePrefix[line.kind]}
-                  {line.text}
-                </code>
-              </div>
-            ))}
+          );
+        }
+        const spans = highlights.get(Math.floor(rowIndex / 96))?.get(rowIndex);
+        return (
+          <div
+            className={`diff-line diff-line--${row.kind}${renderComment ? " diff-line--commentable" : ""}`}
+            role="row"
+            aria-rowindex={rowIndex + 1}
+            key={rowIndex}
+          >
+            <span role="cell">{row.oldLine}</span>
+            <span role="cell">{row.newLine}</span>
+            <div className="diff-line__comment-gutter" role="cell">
+              {renderComment?.(row)}
+            </div>
+            <code role="cell">{renderLine(row, spans)}</code>
           </div>
-        ) : null;
+        );
       })}
-      {diff.hunks.length === 0 && !diff.binary && !diff.truncated ? (
-        <p className="resource-state">No textual changes for this file.</p>
-      ) : null}
+      {spacer(Math.max(0, totalHeight - tops[end]!))}
       {clipped && limitMessage ? (
         <p className="diff-limit">{limitMessage}</p>
       ) : null}

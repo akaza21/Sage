@@ -1,11 +1,16 @@
 import {
-  ChevronsUpDown,
   LoaderCircle,
   RefreshCw,
   ChevronDown,
   ChevronRight,
   Replace,
 } from "../../ui/leanIcons";
+import { lucideIcon } from "../../ui/leanIconCore";
+
+const ChevronsUpDown = /* @__PURE__ */ lucideIcon("chevrons-up-down", [
+  "m7 15 5 5 5-5",
+  "m7 9 5-5 5 5",
+]);
 
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 
@@ -365,9 +370,7 @@ export function WorkspaceSearchView({
                                 type="button"
                                 aria-label={`Open ${match.resource.relativePath} at line ${match.lineNumber}, column ${match.columnNumber}`}
                                 onClick={() => openMatch(match)}
-                                onKeyDown={(event) =>
-                                  handleMatchKeyDown(event, match)
-                                }
+                                onKeyDown={(e) => handleMatchKeyDown(e, match)}
                               >
                                 <span className="workspace-search__preview">
                                   {highlightPreview(
@@ -378,9 +381,8 @@ export function WorkspaceSearchView({
                                     fileMatches
                                       .slice(0, index)
                                       .filter(
-                                        (candidate) =>
-                                          candidate.lineNumber ===
-                                          match.lineNumber,
+                                        (c) =>
+                                          c.lineNumber === match.lineNumber,
                                       ).length,
                                     state.useRegex,
                                   )}

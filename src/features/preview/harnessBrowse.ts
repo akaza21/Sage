@@ -64,12 +64,11 @@ function hasForbiddenControlChars(raw: string): boolean {
 
 export function admitHarnessBrowseUrl(raw: string): HarnessBrowseUrl | null {
   if (
-    raw.length === 0 ||
+    !raw ||
     utf8ByteLength(raw) > MAX_HARNESS_BROWSE_URL_BYTES ||
     hasForbiddenControlChars(raw)
-  ) {
+  )
     return null;
-  }
   let parsed: URL;
   try {
     parsed = new URL(raw);
@@ -77,17 +76,18 @@ export function admitHarnessBrowseUrl(raw: string): HarnessBrowseUrl | null {
     return null;
   }
   if (
-    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
-    parsed.username !== "" ||
-    parsed.password !== "" ||
-    parsed.port === "" ||
+    !/^https?:$/.test(parsed.protocol) ||
+    parsed.username ||
+    parsed.password ||
+    !parsed.port ||
     !isLoopbackHost(parsed.hostname)
   ) {
     return null;
   }
   const host = parsed.hostname === "::1" ? "[::1]" : parsed.hostname;
-  const path = `${parsed.pathname}${parsed.search}${parsed.hash}`;
-  return { href: `${parsed.protocol}//${host}:${parsed.port}${path}` };
+  return {
+    href: `${parsed.protocol}//${host}:${parsed.port}${parsed.pathname}${parsed.search}${parsed.hash}`,
+  };
 }
 
 export function extractAdmittedBrowseUrl(
