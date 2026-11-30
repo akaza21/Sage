@@ -18,9 +18,14 @@ export function editorAppearanceFrom(
 ): EditorAppearance {
   return {
     fontSize: settings["editor.fontSize"],
+    fontFamily: settings["editor.fontFamily"],
+    lineHeight: settings["editor.lineHeight"],
     tabSize: settings["editor.tabSize"],
+    insertSpaces: settings["editor.insertSpaces"],
     wordWrap: settings["editor.wordWrap"],
     lineNumbers: settings["editor.lineNumbers"],
+    highlightActiveLine: settings["editor.highlightActiveLine"],
+    indentGuides: settings["editor.indentGuides"],
     showWhitespace: settings["editor.renderWhitespace"],
   };
 }

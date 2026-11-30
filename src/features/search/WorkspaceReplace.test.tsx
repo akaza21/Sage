@@ -457,4 +457,26 @@ describe("Workspace Replace", () => {
       view.destroy();
     }
   });
+
+  it("clears stale diff caches and refreshes Source Control after disk replace", async () => {
+    const refreshRepository = vi.fn().mockResolvedValue(undefined);
+    useWorkbenchStore.setState({
+      refreshRepository,
+      diffs: {
+        [resourceKey(alpha)]: { status: "ready", data: {} } as never,
+      },
+    });
+    const replace = replaceGateway();
+    await searchAndOpenReplace(replace);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Replace all in src/alpha.ts" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Replace" }));
+    await screen.findByText("Replaced 2 matches in 1 file.");
+    expect(
+      useWorkbenchStore.getState().diffs[resourceKey(alpha)],
+    ).toBeUndefined();
+    expect(refreshRepository).toHaveBeenCalledTimes(1);
+  });
 });

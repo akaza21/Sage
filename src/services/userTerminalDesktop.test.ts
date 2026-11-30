@@ -163,3 +163,20 @@ it("sends only opaque handle fields when a session also carries shell metadata",
     request: { scope, handle },
   });
 });
+
+it("sends workspace-scoped requests without a chatId when invoked from Editor mode", async () => {
+  const workspaceScope: UserTerminalScope = {
+    projectId: "project-1",
+    projectGeneration: "3",
+  };
+  invokeNative.mockResolvedValue({
+    ...handle,
+    shellPath: "C:\\Windows\\System32\\cmd.exe",
+  });
+  await expect(
+    createUserTerminal(workspaceScope, 80, 24),
+  ).resolves.toMatchObject(handle);
+  expect(invokeNative).toHaveBeenCalledWith("terminal_create", {
+    request: { scope: workspaceScope, columns: 80, rows: 24 },
+  });
+});

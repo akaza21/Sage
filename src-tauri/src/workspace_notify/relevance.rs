@@ -186,9 +186,10 @@ fn repository_of_exclude(relative: &str) -> Option<&str> {
     }
 }
 
-/// Branch, remote-branch, packed-ref and fetch records of the root's own
-/// repository: a fetch, push or `git branch` changes nothing else Windows
-/// reports in `.git` itself. Objects and logs stay dropped.
+/// Root repository state that drives Source Control / Git decorations / gutter:
+/// refs, fetch records, `index`, `HEAD`, merge/rebase/cherry-pick/revert state,
+/// and `config`. Objects, logs, and `.lock` files stay dropped (except `.git/refs/*.lock`
+/// kept for ref update atomicity).
 fn root_git_refs(relative: &str) -> bool {
     let Some(inside) = relative
         .get(..5)
@@ -197,11 +198,29 @@ fn root_git_refs(relative: &str) -> bool {
     else {
         return false;
     };
-    inside.eq_ignore_ascii_case("FETCH_HEAD")
-        || inside.eq_ignore_ascii_case("packed-refs")
-        || inside
-            .get(..5)
-            .is_some_and(|refs| refs.eq_ignore_ascii_case("refs/"))
+    [
+        "FETCH_HEAD",
+        "packed-refs",
+        "index",
+        "HEAD",
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "REBASE_HEAD",
+        "ORIG_HEAD",
+        "config",
+        "rebase-merge",
+        "rebase-apply",
+    ]
+    .iter()
+    .any(|name| inside.eq_ignore_ascii_case(name))
+        || ["refs/", "rebase-merge/", "rebase-apply/"]
+            .iter()
+            .any(|prefix| {
+                inside
+                    .get(..prefix.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+            })
 }
 
 fn is_named(relative: &str, name: &str) -> bool {

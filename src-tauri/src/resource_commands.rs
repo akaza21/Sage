@@ -344,11 +344,18 @@ pub async fn save_editor_document(
     state: State<'_, AppState>,
     resource: ResourceRef,
 ) -> Result<EditorSaveResult, String> {
+    let settings = state
+        .settings
+        .editor_settings()
+        .map_err(|error| error.to_string())?;
+    let format = crate::editor_content::SaveFormatOptions::from_settings(&settings);
     run_editor_operation(
         state,
         resource,
         EditorOperationKind::Terminal,
-        editor::save_document,
+        move |database, workspace, resource| {
+            editor::save_document_with_options(database, workspace, resource, format)
+        },
     )
     .await
     .map_err(|error| error.to_string())

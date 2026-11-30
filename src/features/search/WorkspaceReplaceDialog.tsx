@@ -1,15 +1,12 @@
 import { useId, useRef } from "react";
 
+import { resourceKey } from "../../domain/resourceIdentity";
 import { ModalDialog } from "../../ui/ModalDialog";
 
 import type { ReplacePlan } from "./workspaceReplace";
 
 function plural(count: number, word: string) {
   return `${count} ${word}${count === 1 ? "" : word.endsWith("h") ? "es" : "s"}`;
-}
-
-function replaceSummary(plan: ReplacePlan) {
-  return `Replace ${plural(plan.matchCount, "match")} in ${plural(plan.files.length, "file")}?`;
 }
 
 export function WorkspaceReplaceDialog({
@@ -38,7 +35,9 @@ export function WorkspaceReplaceDialog({
       onDismiss={onCancel}
     >
       <h2 id={`${id}-title`}>
-        {empty ? "Nothing to replace" : replaceSummary(plan)}
+        {empty
+          ? "Nothing to replace"
+          : `Replace ${plural(plan.matchCount, "match")} in ${plural(plan.files.length, "file")}?`}
       </h2>
       <p id={`${id}-description`}>
         {empty
@@ -52,7 +51,7 @@ export function WorkspaceReplaceDialog({
       >
         {plan.files.map((file) => (
           <section
-            key={`${file.resource.rootId}\0${file.resource.relativePath}`}
+            key={resourceKey(file.resource)}
             role="listitem"
             aria-label={`${file.resource.relativePath}: ${plural(file.count, "match")}`}
           >
@@ -96,9 +95,7 @@ export function WorkspaceReplaceDialog({
           aria-label="Files left as they are"
         >
           {plan.problems.map((problem) => (
-            <li
-              key={`${problem.resource.rootId}\0${problem.resource.relativePath}`}
-            >
+            <li key={resourceKey(problem.resource)}>
               {problem.resource.relativePath}: {problem.message}
             </li>
           ))}

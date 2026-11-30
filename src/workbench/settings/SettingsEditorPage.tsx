@@ -1,5 +1,3 @@
-import { type ReactNode } from "react";
-
 import { useEditorSettingsStore } from "../../app/editorSettingsStore";
 import {
   EDITOR_SETTINGS,
@@ -10,10 +8,12 @@ import {
   type IntegerSettingSpec,
   sameEditorSettingValue,
 } from "../../domain/editorSettingsCatalogue";
+import { EDITOR_SETTING_COPY } from "../../domain/editorSettingsCopy";
 import {
-  EDITOR_SETTING_COPY,
+  EDITOR_SETTING_CHOICE_LABELS,
   EDITOR_SETTING_GROUPS,
-} from "../../domain/editorSettingsCopy";
+  EDITOR_SETTING_UNITS,
+} from "./editorSettingControlCopy";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 import { GlobListSetting } from "./GlobListSetting";
 
@@ -25,27 +25,6 @@ function controlId(key: EditorSettingKey) {
 
 function withUnit(value: number, unit: string) {
   return unit === "px" ? `${value}px` : `${value} ${unit}`;
-}
-
-function SettingGroup({
-  id,
-  title,
-  children,
-}: {
-  id: string;
-  title: string;
-  children: ReactNode;
-}) {
-  return (
-    <section
-      className="settings-surface__group"
-      role="group"
-      aria-labelledby={id}
-    >
-      <h3 id={id}>{title}</h3>
-      {children}
-    </section>
-  );
 }
 
 function SettingCopy({
@@ -118,11 +97,18 @@ function SelectSetting({
 }) {
   const id = controlId(spec.key as EditorSettingKey);
   const copy = EDITOR_SETTING_COPY[spec.key as EditorSettingKey];
-  const label = (choice: number | string) =>
-    spec.kind === "choice"
-      ? (copy.choiceLabels?.[choice]?.[usesMetaModifier() ? 1 : 0] ??
-        String(choice))
-      : withUnit(Number(choice), copy.unit ?? "");
+  const label = (choice: number | string) => {
+    if (spec.kind !== "choice")
+      return withUnit(
+        Number(choice),
+        EDITOR_SETTING_UNITS[spec.key as EditorSettingKey] ?? "",
+      );
+    const entry =
+      EDITOR_SETTING_CHOICE_LABELS[spec.key as EditorSettingKey]?.[choice];
+    return Array.isArray(entry)
+      ? entry[usesMetaModifier() ? 1 : 0]
+      : (entry ?? String(choice));
+  };
   return (
     <div className="settings-surface__row">
       <SettingCopy
@@ -178,12 +164,15 @@ export function SettingsEditorPage({
             visible.has(spec.key),
         );
         if (specs.length === 0) return null;
+        const headingId = `editor-${group.toLowerCase()}-heading`;
         return (
-          <SettingGroup
+          <section
             key={group}
-            id={`editor-${group.toLowerCase()}-heading`}
-            title={group}
+            className="settings-surface__group"
+            role="group"
+            aria-labelledby={headingId}
           >
+            <h3 id={headingId}>{group}</h3>
             {specs.map((spec) =>
               spec.kind === "boolean" ? (
                 <ToggleSetting
@@ -217,7 +206,7 @@ export function SettingsEditorPage({
                 />
               ),
             )}
-          </SettingGroup>
+          </section>
         );
       })}
       {visible.has("reset") ? (

@@ -9,23 +9,21 @@ export const TERMINAL_MAX_COLUMNS = 500;
 export const TERMINAL_MAX_ROWS = 300;
 export const TERMINAL_INPUT_BYTES = 4_096;
 
+const inGrid = (value: number, max: number) =>
+  Number.isInteger(value) && value >= 1 && value <= max;
+
 function validateDimensions(columns: number, rows: number): void {
   if (
-    !Number.isInteger(columns) ||
-    columns < 1 ||
-    columns > TERMINAL_MAX_COLUMNS ||
-    !Number.isInteger(rows) ||
-    rows < 1 ||
-    rows > TERMINAL_MAX_ROWS
-  ) {
+    !inGrid(columns, TERMINAL_MAX_COLUMNS) ||
+    !inGrid(rows, TERMINAL_MAX_ROWS)
+  )
     throw new Error("Invalid terminal dimensions");
-  }
 }
 
 export interface UserTerminalScope {
   projectId: string;
   projectGeneration: string;
-  chatId: string;
+  chatId?: string;
 }
 
 export interface UserTerminalHandle {
@@ -44,23 +42,22 @@ export interface UserTerminalPage {
 }
 
 export function terminalErrorCode(error: unknown): unknown {
-  return typeof error === "object"
-    ? (error as { code?: unknown } | null)?.code
-    : undefined;
+  return (error as { code?: unknown } | null)?.code;
 }
 
+const detached = "Terminal detached.";
+
+const ERROR_LABELS: Readonly<Record<string, string>> = {
+  unavailable: "Terminal unavailable.",
+  capacity: "Terminal limit.",
+  invalid_scope: detached,
+  unknown_session: detached,
+  ended: "Session ended",
+  busy: "Input was not sent: the program in the terminal is not reading it.",
+};
+
 export function terminalErrorLabel(error: unknown): string {
-  const code = terminalErrorCode(error);
-  if (code === "unavailable")
-    return "Terminal is unavailable on this platform.";
-  if (code === "capacity")
-    return "Terminal limit reached for this chat or project.";
-  if (code === "invalid_scope" || code === "unknown_session")
-    return "This terminal is no longer attached to the current chat.";
-  if (code === "ended") return "Session ended";
-  if (code === "busy")
-    return "Input was not sent: the program in the terminal is not reading it.";
-  return "Terminal operation failed. The native session may need cleanup.";
+  return ERROR_LABELS[String(terminalErrorCode(error))] ?? "Terminal failed.";
 }
 
 const handlePattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/u;
@@ -70,14 +67,14 @@ const base64Pattern =
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Invalid terminal response");
+    throw new Error("Invalid response");
   }
   return value as Record<string, unknown>;
 }
 
 function decimal(value: unknown): string {
   if (typeof value !== "string" || !decimalPattern.test(value)) {
-    throw new Error("Invalid terminal cursor or revision");
+    throw new Error("Invalid cursor");
   }
   return value;
 }
@@ -87,13 +84,26 @@ function validHandle(handle: UserTerminalHandle): void {
     !handlePattern.test(handle.sessionId) ||
     decimal(handle.revision) === "0"
   ) {
-    throw new Error("Invalid terminal handle");
+    throw new Error("Invalid handle");
   }
 }
 
-function wireHandle(handle: UserTerminalHandle): UserTerminalHandle {
+function sendHandle<T>(
+  command: string,
+  scope: UserTerminalScope,
+  handle: UserTerminalHandle,
+  extra?: Record<string, unknown>,
+) {
   validHandle(handle);
-  return { sessionId: handle.sessionId, revision: handle.revision };
+  return invokeNative<T>(command, {
+    request: Object.assign(
+      {
+        scope,
+        handle: { sessionId: handle.sessionId, revision: handle.revision },
+      },
+      extra,
+    ),
+  });
 }
 
 export async function createUserTerminal(
@@ -113,8 +123,8 @@ export async function createUserTerminal(
     shellPath: String(response.shellPath ?? ""),
   };
   validHandle(session);
-  if (session.shellPath.length === 0 || session.shellPath.length > 32_767) {
-    throw new Error("Invalid terminal shell metadata");
+  if (!session.shellPath || session.shellPath.length > 32_767) {
+    throw new Error("Invalid shell");
   }
   return session;
 }
@@ -124,13 +134,10 @@ export async function writeUserTerminal(
   handle: UserTerminalHandle,
   text: string,
 ): Promise<void> {
-  const exactHandle = wireHandle(handle);
   if (!text || utf8ByteLength(text) > TERMINAL_INPUT_BYTES) {
-    throw new Error("Terminal input must be 1–4096 UTF-8 bytes");
+    throw new Error("Input > 4096 bytes");
   }
-  await invokeNative<void>("terminal_write", {
-    request: { scope, handle: exactHandle, text },
-  });
+  await sendHandle<void>("terminal_write", scope, handle, { text });
 }
 
 export async function resizeUserTerminal(
@@ -139,11 +146,8 @@ export async function resizeUserTerminal(
   columns: number,
   rows: number,
 ): Promise<void> {
-  const exactHandle = wireHandle(handle);
   validateDimensions(columns, rows);
-  await invokeNative<void>("terminal_resize", {
-    request: { scope, handle: exactHandle, columns, rows },
-  });
+  await sendHandle<void>("terminal_resize", scope, handle, { columns, rows });
 }
 
 export async function readUserTerminal(
@@ -151,12 +155,9 @@ export async function readUserTerminal(
   handle: UserTerminalHandle,
   cursor: string,
 ): Promise<UserTerminalPage> {
-  const exactHandle = wireHandle(handle);
   decimal(cursor);
   const response = record(
-    await invokeNative<unknown>("terminal_read", {
-      request: { scope, handle: exactHandle, cursor },
-    }),
+    await sendHandle<unknown>("terminal_read", scope, handle, { cursor }),
   );
   const encoded = response.bytesBase64;
   if (
@@ -181,7 +182,5 @@ export async function closeUserTerminal(
   scope: UserTerminalScope,
   handle: UserTerminalHandle,
 ): Promise<void> {
-  await invokeNative<void>("terminal_close", {
-    request: { scope, handle: wireHandle(handle) },
-  });
+  await sendHandle<void>("terminal_close", scope, handle);
 }

@@ -361,6 +361,10 @@
   background: var(--resource-document-active-line);
 }
 
+.editor-input .cm-indent-guide {
+  box-shadow: inset 1px 0 0 var(--resource-document-gutter-divider);
+}
+
 .editor-input .cm-cursor {
   border-left-color: var(--resource-document-caret);
 }

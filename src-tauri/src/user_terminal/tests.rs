@@ -92,6 +92,10 @@ impl Fixture {
         TerminalAuthority(&self.state)
     }
 
+    fn chat_id(&self) -> &SageChatId {
+        self.scope.chat.as_ref().expect("fixture scope has chat")
+    }
+
     fn add_chat_scope(&self) -> TerminalScope {
         let snapshot = self.state.database.bootstrap_snapshot().unwrap();
         let layout = sage_domain::chat::ProjectLayoutRequest {
@@ -107,7 +111,7 @@ impl Fixture {
             .create_chat_on(self.scope.project.as_str(), &layout)
             .unwrap();
         TerminalScope {
-            chat: SageChatId::parse(id).unwrap(),
+            chat: Some(SageChatId::parse(id).unwrap()),
             ..self.scope.clone()
         }
     }
@@ -130,7 +134,7 @@ impl Fixture {
         let scope = TerminalScope {
             project: SageProjectId::parse(project.id).unwrap(),
             generation: ProjectGeneration::ZERO,
-            chat: SageChatId::parse(chat_id).unwrap(),
+            chat: Some(SageChatId::parse(chat_id).unwrap()),
         };
         let record = Arc::new(Mutex::new(FixtureRecord::default()));
         let port = TerminalSessionPort::new(Box::new(FixtureFactory(record.clone())));
@@ -354,7 +358,7 @@ fn create_rejects_a_chat_without_a_tab_in_the_project_before_spawn() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let fixture = Fixture::new();
         let unknown = TerminalScope {
-            chat: SageChatId::new(),
+            chat: Some(SageChatId::new()),
             ..fixture.scope.clone()
         };
         assert_eq!(
@@ -385,7 +389,7 @@ fn chat_close_kills_only_owned_sessions_and_releases_capacity() {
             .await
             .unwrap();
         let foreign = TerminalScope {
-            chat: SageChatId::new(),
+            chat: Some(SageChatId::new()),
             ..fixture.scope.clone()
         };
         assert_eq!(
@@ -397,7 +401,7 @@ fn chat_close_kills_only_owned_sessions_and_releases_capacity() {
         );
         fixture
             .port
-            .close_chat(&fixture.scope.project, &fixture.scope.chat)
+            .close_chat(&fixture.scope.project, fixture.chat_id())
             .unwrap();
         assert_eq!(fixture.record.lock().unwrap().terminated, 1);
         assert_eq!(
@@ -437,7 +441,7 @@ fn sixteen_sessions_per_project_admit_exact_limit_and_reject_plus_one_before_spa
                 .create_chat_on(fixture.scope.project.as_str(), &layout)
                 .unwrap();
             scopes.push(TerminalScope {
-                chat: SageChatId::parse(id).unwrap(),
+                chat: Some(SageChatId::parse(id).unwrap()),
                 ..fixture.scope.clone()
             });
         }
@@ -523,4 +527,120 @@ fn a_shutdown_during_a_spawn_ends_the_new_shell_instead_of_orphaning_it() {
     assert_eq!(created, Err(TerminalError::Ended));
     assert_eq!(fixture.record.lock().unwrap().terminated, 1);
     assert!(fixture.port.sessions.lock().unwrap().is_empty());
+}
+
+#[test]
+fn workspace_terminal_opens_without_chats_and_scales_to_project_limit() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let fixture = Fixture::new();
+        let snapshot = fixture.state.database.bootstrap_snapshot().unwrap();
+        fixture
+            .state
+            .database
+            .persist_project_layout(&sage_domain::chat::ProjectLayoutRequest {
+                project_id: fixture.scope.project.as_str().to_owned(),
+                tabs: Vec::new(),
+                active_tab_id: None,
+                selected_root_id: snapshot.selected_root_id,
+                selected_resource: None,
+            })
+            .unwrap();
+        let workspace_scope = TerminalScope {
+            chat: None,
+            ..fixture.scope.clone()
+        };
+        assert_eq!(
+            fixture
+                .port
+                .create(&fixture.authority(), &fixture.scope, 80, 24)
+                .await,
+            Err(TerminalError::InvalidScope)
+        );
+        let mut handles = Vec::new();
+        for _ in 0..MAX_PER_PROJECT {
+            handles.push(
+                fixture
+                    .port
+                    .create(&fixture.authority(), &workspace_scope, 80, 24)
+                    .await
+                    .unwrap(),
+            );
+        }
+        assert_eq!(
+            fixture
+                .port
+                .create(&fixture.authority(), &workspace_scope, 80, 24)
+                .await,
+            Err(TerminalError::Capacity)
+        );
+        fixture
+            .port
+            .project_changed(&SageProjectId::new(), ProjectGeneration::ZERO)
+            .unwrap();
+        assert_eq!(fixture.record.lock().unwrap().terminated, MAX_PER_PROJECT);
+        assert!(fixture.port.sessions.lock().unwrap().is_empty());
+    });
+}
+
+#[test]
+fn workspace_terminal_stays_isolated_from_chat_scopes_and_close_chat() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let fixture = Fixture::new();
+        let workspace_scope = TerminalScope {
+            chat: None,
+            ..fixture.scope.clone()
+        };
+        let workspace_handle = fixture
+            .port
+            .create(&fixture.authority(), &workspace_scope, 80, 24)
+            .await
+            .unwrap();
+        let chat_handle = fixture
+            .port
+            .create(&fixture.authority(), &fixture.scope, 80, 24)
+            .await
+            .unwrap();
+        assert_eq!(
+            fixture
+                .port
+                .write_input(
+                    &fixture.authority(),
+                    &fixture.scope,
+                    workspace_handle,
+                    "ls\n"
+                )
+                .await,
+            Err(TerminalError::InvalidScope)
+        );
+        fixture
+            .port
+            .close_chat(&fixture.scope.project, fixture.chat_id())
+            .unwrap();
+        assert_eq!(
+            fixture
+                .port
+                .read_output(&fixture.authority(), &fixture.scope, chat_handle, 0)
+                .await,
+            Err(TerminalError::UnknownSession)
+        );
+        assert!(
+            fixture
+                .port
+                .write_input(
+                    &fixture.authority(),
+                    &workspace_scope,
+                    workspace_handle,
+                    "pwd\n"
+                )
+                .await
+                .is_ok()
+        );
+        assert_eq!(
+            fixture
+                .port
+                .close(&fixture.authority(), &workspace_scope, workspace_handle)
+                .await,
+            Ok(())
+        );
+    });
 }

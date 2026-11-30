@@ -14,6 +14,7 @@ use std::{
 
 const MAX_POINTER_BYTES: u64 = 1024;
 const MAX_REMOTES: usize = 8;
+const MAX_REF_DIRS: usize = 64;
 /// A linked worktree has its own.
 const CHECKOUT_FILES: &[&str] = &[
     "HEAD",
@@ -22,6 +23,8 @@ const CHECKOUT_FILES: &[&str] = &[
     "MERGE_HEAD",
     "CHERRY_PICK_HEAD",
     "REVERT_HEAD",
+    "REBASE_HEAD",
+    "ORIG_HEAD",
     "rebase-merge",
     "rebase-apply",
 ];
@@ -44,9 +47,18 @@ pub fn change_stamp(root: &Path) -> u64 {
     for name in CHECKOUT_FILES {
         hash_metadata(&mut hasher, &git_dir.join(name));
     }
-    for name in ["packed-refs", "FETCH_HEAD", "config", "refs/heads"] {
+    for name in [
+        "packed-refs",
+        "FETCH_HEAD",
+        "config",
+        "info/exclude",
+        "refs/stash",
+        "refs/remotes",
+    ] {
         hash_metadata(&mut hasher, &common.join(name));
     }
+    let mut ref_dir_budget = MAX_REF_DIRS;
+    hash_ref_dirs(&mut hasher, &common.join("refs/heads"), &mut ref_dir_budget);
     let mut remotes = fs::read_dir(common.join("refs/remotes"))
         .map(|entries| {
             entries
@@ -58,7 +70,7 @@ pub fn change_stamp(root: &Path) -> u64 {
     remotes.sort();
     remotes.truncate(MAX_REMOTES);
     for remote in &remotes {
-        hash_metadata(&mut hasher, remote);
+        hash_ref_dirs(&mut hasher, remote, &mut ref_dir_budget);
     }
     if let Some(branch) = read_pointer(&git_dir.join("HEAD"))
         .as_deref()
@@ -72,6 +84,29 @@ pub fn change_stamp(root: &Path) -> u64 {
         }
     }
     hasher.finish()
+}
+
+fn hash_ref_dirs(hasher: &mut DefaultHasher, dir: &Path, budget: &mut usize) {
+    let mut queue = std::collections::VecDeque::from([dir.to_path_buf()]);
+    while let Some(current) = queue.pop_front() {
+        hash_metadata(hasher, &current);
+        let Ok(entries) = fs::read_dir(&current) else {
+            continue;
+        };
+        let mut children: Vec<PathBuf> = entries
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.path())
+            .collect();
+        children.sort();
+        for child in children {
+            if *budget == 0 {
+                return;
+            }
+            *budget -= 1;
+            queue.push_back(child);
+        }
+    }
 }
 
 fn hash_metadata(hasher: &mut DefaultHasher, path: &Path) {
@@ -223,12 +258,18 @@ mod tests {
         for (path, text) in [
             ("index", "staged"),
             ("refs/heads/main", "commit b\n"),
+            ("refs/heads/feature/sub/topic", "slash branch\n"),
             ("refs/remotes/origin/main", "fetched\n"),
             ("refs/remotes/origin/release", "pushed\n"),
+            ("refs/remotes/origin/feature/one", "nested remote\n"),
             ("refs/heads/other", "branch\n"),
+            ("refs/stash", "stash\n"),
+            ("info/exclude", "*.tmp\n"),
             ("config", "[core]\n"),
             ("packed-refs", "# packed\n"),
             ("MERGE_HEAD", "c\n"),
+            ("REBASE_HEAD", "d\n"),
+            ("ORIG_HEAD", "e\n"),
             ("HEAD", "ref: refs/heads/topic\n"),
         ] {
             std::thread::sleep(METADATA_TICK);

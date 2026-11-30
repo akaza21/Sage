@@ -3,8 +3,13 @@
   "defaults": {
     "editor.autoClosingBrackets": true,
     "editor.folding": true,
+    "editor.fontFamily": "system",
     "editor.fontSize": 13,
     "editor.gitGutter": true,
+    "editor.highlightActiveLine": true,
+    "editor.indentGuides": true,
+    "editor.insertSpaces": true,
+    "editor.lineHeight": "1.65",
     "editor.lineNumbers": true,
     "editor.matchBrackets": true,
     "editor.multiCursorModifier": "alt",
@@ -13,6 +18,7 @@
     "editor.tabSize": 2,
     "editor.wordWrap": false,
     "explorer.showIgnored": "dimmed",
+    "files.autoSave": "off",
     "files.exclude": [
       "**/.git",
       "**/.svn",
@@ -21,9 +27,12 @@
       "**/.DS_Store",
       "**/Thumbs.db"
     ],
+    "files.insertFinalNewline": false,
+    "files.trimTrailingWhitespace": false,
     "git.autoRefresh": true,
     "git.decorations": true,
-    "search.useIgnoreFiles": true
+    "search.useIgnoreFiles": true,
+    "terminal.fontSize": 12
   },
   "writes": [
     {
@@ -87,6 +96,30 @@
       "stored": { "files.exclude": ["*.log", "**/dist"] }
     },
     {
+      "changes": {
+        "editor.fontFamily": "jetbrainsMono",
+        "editor.lineHeight": "1.5",
+        "editor.highlightActiveLine": false,
+        "editor.indentGuides": false,
+        "editor.insertSpaces": false,
+        "files.trimTrailingWhitespace": true,
+        "files.insertFinalNewline": true,
+        "files.autoSave": "afterDelay",
+        "terminal.fontSize": 17
+      },
+      "stored": {
+        "editor.fontFamily": "jetbrainsMono",
+        "editor.lineHeight": "1.5",
+        "editor.highlightActiveLine": false,
+        "editor.indentGuides": false,
+        "editor.insertSpaces": false,
+        "files.trimTrailingWhitespace": true,
+        "files.insertFinalNewline": true,
+        "files.autoSave": "afterDelay",
+        "terminal.fontSize": 16
+      }
+    },
+    {
       "changes": { "editor.unknown": 1, "editor.wordWrap": true },
       "stored": { "editor.wordWrap": true }
     }
@@ -94,12 +127,16 @@
   "rejected": [
     { "editor.fontSize": "large" },
     { "editor.fontSize": 13.5 },
+    { "editor.fontFamily": "comicSans" },
+    { "editor.lineHeight": "2.0" },
     { "editor.tabSize": 9007199254740992 },
     { "editor.wordWrap": 1 },
     { "editor.multiCursorModifier": "meta" },
     { "explorer.showIgnored": "shown" },
     { "files.exclude": "**/dist" },
     { "files.exclude": ["dist/"] },
-    { "git.decorations": null }
+    { "files.autoSave": "onFocusChange" },
+    { "git.decorations": null },
+    { "terminal.fontSize": "large" }
   ]
 }

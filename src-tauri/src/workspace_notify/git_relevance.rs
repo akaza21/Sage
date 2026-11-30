@@ -98,7 +98,12 @@ impl GitWindow {
     }
 
     async fn irrelevant(&self, root: &Path, cancelled: Arc<AtomicBool>) -> Result<bool, AppError> {
-        if self.overflow || self.paths == 0 {
+        if self.overflow
+            || self.paths == 0
+            || self.groups.get("").is_some_and(|group| {
+                group.paths.contains_key(".git") || group.paths.contains_key(".git/")
+            })
+        {
             return Ok(false);
         }
         let mut paths = BTreeMap::new();

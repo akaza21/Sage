@@ -9,7 +9,7 @@
 import { validPathGlob } from "./pathGlob";
 
 interface EntryShape {
-  key: `${"editor" | "explorer" | "files" | "git" | "search"}.${string}`;
+  key: `${"editor" | "explorer" | "files" | "git" | "search" | "terminal"}.${string}`;
 }
 
 export interface BooleanSettingSpec extends EntryShape {
@@ -46,75 +46,61 @@ export type EditorSettingSpec =
 
 export type EditorSettingValue = boolean | number | string | readonly string[];
 
+const boolSpec = <K extends EntryShape["key"]>(key: K, def = true) => ({
+  key,
+  kind: "boolean" as const,
+  default: def,
+});
+
+const intSpec = <
+  K extends EntryShape["key"],
+  const C extends readonly number[],
+>(
+  key: K,
+  def: number,
+  choices: C,
+) => ({
+  key,
+  kind: "integer" as const,
+  default: def,
+  min: choices[0],
+  max: choices[choices.length - 1],
+  choices,
+});
+
+const choiceSpec = <
+  K extends EntryShape["key"],
+  const C extends readonly string[],
+>(
+  key: K,
+  def: C[number],
+  choices: C,
+) => ({ key, kind: "choice" as const, default: def, choices });
+
 export const EDITOR_SETTINGS = [
-  {
-    key: "editor.fontSize",
-    kind: "integer",
-    default: 13,
-    min: 12,
-    max: 16,
-    choices: [12, 13, 14, 16],
-  },
-  {
-    key: "editor.lineNumbers",
-    kind: "boolean",
-    default: true,
-  },
-  {
-    key: "editor.wordWrap",
-    kind: "boolean",
-    default: false,
-  },
-  {
-    key: "editor.renderWhitespace",
-    kind: "boolean",
-    default: false,
-  },
-  {
-    key: "editor.tabSize",
-    kind: "integer",
-    default: 2,
-    min: 2,
-    max: 8,
-    choices: [2, 4, 8],
-  },
-  {
-    key: "editor.matchBrackets",
-    kind: "boolean",
-    default: true,
-  },
-  {
-    key: "editor.autoClosingBrackets",
-    kind: "boolean",
-    default: true,
-  },
-  {
-    key: "editor.folding",
-    kind: "boolean",
-    default: true,
-  },
-  {
-    key: "editor.occurrencesHighlight",
-    kind: "boolean",
-    default: true,
-  },
-  {
-    key: "editor.multiCursorModifier",
-    kind: "choice",
-    default: "alt",
-    choices: ["alt", "ctrlCmd"],
-  },
-  {
-    key: "search.useIgnoreFiles",
-    kind: "boolean",
-    default: true,
-  },
-  {
-    key: "explorer.showIgnored",
-    kind: "choice",
-    default: "dimmed",
-    choices: ["dimmed", "hidden"],
-  },
+  intSpec("editor.fontSize", 13, [12, 13, 14, 16]),
+  choiceSpec("editor.fontFamily", "system", [
+    "system",
+    "cascadiaCode",
+    "consolas",
+    "jetbrainsMono",
+    "firaCode",
+  ]),
+  choiceSpec("editor.lineHeight", "1.65", ["1.35", "1.5", "1.65", "1.8"]),
+  boolSpec("editor.lineNumbers"),
+  boolSpec("editor.highlightActiveLine"),
+  boolSpec("editor.indentGuides"),
+  boolSpec("editor.wordWrap", false),
+  boolSpec("editor.renderWhitespace", false),
+  intSpec("editor.tabSize", 2, [2, 4, 8]),
+  boolSpec("editor.insertSpaces"),
+  boolSpec("editor.matchBrackets"),
+  boolSpec("editor.autoClosingBrackets"),
+  boolSpec("editor.folding"),
+  boolSpec("editor.occurrencesHighlight"),
+  choiceSpec("editor.multiCursorModifier", "alt", ["alt", "ctrlCmd"]),
+  boolSpec("search.useIgnoreFiles"),
+  choiceSpec("explorer.showIgnored", "dimmed", ["dimmed", "hidden"]),
   {
     key: "files.exclude",
     kind: "globs",
@@ -127,21 +113,13 @@ export const EDITOR_SETTINGS = [
       "**/Thumbs.db",
     ],
   },
-  {
-    key: "git.autoRefresh",
-    kind: "boolean",
-    default: true,
-  },
-  {
-    key: "git.decorations",
-    kind: "boolean",
-    default: true,
-  },
-  {
-    key: "editor.gitGutter",
-    kind: "boolean",
-    default: true,
-  },
+  boolSpec("files.trimTrailingWhitespace", false),
+  boolSpec("files.insertFinalNewline", false),
+  choiceSpec("files.autoSave", "off", ["off", "afterDelay"]),
+  boolSpec("git.autoRefresh"),
+  boolSpec("git.decorations"),
+  boolSpec("editor.gitGutter"),
+  intSpec("terminal.fontSize", 12, [11, 12, 13, 14, 16, 18]),
 ] as const satisfies readonly EditorSettingSpec[];
 
 type Entry = (typeof EDITOR_SETTINGS)[number];

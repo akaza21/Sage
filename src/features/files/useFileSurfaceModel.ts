@@ -18,14 +18,18 @@ import type { FindControl, FindOpenRequest } from "./FileFindBar";
 import { fileNavigationSelection } from "./fileNavigation";
 import {
   getFileEditorController,
-  useFileEditorLifecycle,
   type EditorStateBridge,
 } from "./fileEditorController";
+import { registerSaveFormatting } from "./saveFormatting";
+import { useFileEditorLifecycle } from "./useFileEditorLifecycle";
+
+registerSaveFormatting();
 
 export function useFileSurfaceModel(
   tab: WorkbenchTab,
   editorInputRef: RefObject<EditorAdapterHandle | null>,
   findInputRef: RefObject<HTMLInputElement | null>,
+  readOnly = false,
 ) {
   const resource = tab.resource;
   const path = resource?.relativePath ?? tab.title;
@@ -76,8 +80,11 @@ export function useFileSurfaceModel(
   useFileEditorLifecycle(controller, {
     resource,
     editor,
+    dirty: tab.dirty,
+    readOnly,
     loadEditor,
     flushActiveEditor,
+    saveActiveEditor,
   });
   const editorFocusBoundary = useCallback(
     () => editorInputRef.current?.view()?.dom ?? null,

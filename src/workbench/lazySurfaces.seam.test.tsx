@@ -18,6 +18,7 @@ import {
 import { pinAgentChatOwner } from "../app/agentChatOwner";
 import { openAgentArtifact } from "../app/openAgentArtifact";
 import { useWorkbenchStore } from "../app/store";
+import { useTerminalDockStore } from "../app/terminalDockStore";
 import type * as NativeInvoke from "../ports/nativeInvoke";
 import type * as UserTerminalDesktop from "../services/userTerminalDesktop";
 import { FileMarkdownPreview } from "../features/files/FileMarkdownPreview";
@@ -26,7 +27,10 @@ import { settleLazyModules } from "../test/settleLazyModules";
 import { registerWorkbenchSurfaces } from "./registeredSurfaces";
 import { renderFileOrDiffCanvas } from "./surfaceRegistry";
 import { Workbench } from "./Workbench";
-import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
+import {
+  resetWorkbenchLayoutCache,
+  writeWorkbenchLayout,
+} from "./workbenchLayoutStorage";
 
 // Each named surface records when its module is first evaluated. A static
 // import anywhere on the startup path would evaluate it before the Workbench
@@ -145,6 +149,8 @@ afterEach(() => {
   localStorage.clear();
   clearAcpProjectionRegistry();
   pinAgentChatOwner(null);
+  resetWorkbenchLayoutCache();
+  useTerminalDockStore.setState({ visible: false, ready: false, error: null });
   useWorkbenchStore.setState(initialState, true);
 });
 
@@ -320,7 +326,7 @@ describe("Q04 lazy surfaces", () => {
     expect(await within(diagram).findByText("Start")).toBeInTheDocument();
     expect(within(diagram).getByText("Finish")).toBeInTheDocument();
   });
-  it("loads the terminal only when opened and scopes it to the pinned Agent chat", async () => {
+  it("loads the terminal only when opened and scopes Editor mode to workspace", async () => {
     native.tauri = true;
     const chat = (id: string, position: number) => ({
       id,
@@ -354,7 +360,34 @@ describe("Q04 lazy surfaces", () => {
     expect(evaluated.has("TerminalDockShell")).toBe(true);
     expect(evaluated.has("TerminalDock")).toBe(true);
     expect(native.terminalScopes).toEqual([
-      { projectId: "project-a", projectGeneration: "7", chatId: "chat:pinned" },
+      { projectId: "project-a", projectGeneration: "7" },
+    ]);
+  });
+
+  it("opens a working Editor terminal via Ctrl+` from Settings when no chats exist", async () => {
+    native.tauri = true;
+    useWorkbenchStore.setState({
+      phase: "ready",
+      project: { id: "project-solo", name: "Solo", roots: [] },
+      nativeTransitionEpoch: 2,
+      tabs: [],
+      activeTabId: null,
+    });
+    render(createElement(Workbench));
+    await settleLazyModules();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
+    await settleLazyModules();
+    await screen.findByRole("region", { name: "Settings" });
+
+    fireEvent.keyDown(window, { key: "`", ctrlKey: true });
+    await settleLazyModules();
+
+    expect(
+      await screen.findByText("Shell f99cd56a-32d9-4600-a1f6-000000000001"),
+    ).toBeInTheDocument();
+    expect(native.terminalScopes).toEqual([
+      { projectId: "project-solo", projectGeneration: "2" },
     ]);
   });
 });

@@ -162,13 +162,20 @@ describe("SettingsSurface", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("Default: 13px")).toBeInTheDocument();
     expect(screen.getByText("Default: 2 spaces")).toBeInTheDocument();
-    expect(screen.getAllByText("Default: On")).toHaveLength(9);
-    expect(screen.getAllByText("Default: Off")).toHaveLength(2);
+    expect(screen.getAllByText("Default: On")).toHaveLength(12);
+    expect(screen.getAllByText("Default: Off")).toHaveLength(5);
     expect(screen.getByText("Default: Alt")).toBeInTheDocument();
     expect(screen.getByText("Default: Dimmed")).toBeInTheDocument();
+    expect(screen.getByText("Default: System mono")).toBeInTheDocument();
+    expect(screen.getByText("Default: 1.65")).toBeInTheDocument();
+    expect(screen.getByText("Default: 12px")).toBeInTheDocument();
     const files = screen.getByRole("group", { name: "Files" });
     const search = screen.getByRole("group", { name: "Search" });
+    const terminal = screen.getByRole("group", { name: "Terminal" });
     expect(within(search).getByLabelText("Use ignore files")).toBeChecked();
+    expect(
+      within(terminal).getByLabelText("Terminal font size"),
+    ).toBeInTheDocument();
     const git = screen.getByRole("group", { name: "Git" });
     expect(within(git).getByLabelText("Auto refresh")).toBeChecked();
     expect(within(git).getByLabelText("Decorations")).toBeChecked();
@@ -232,6 +239,23 @@ describe("SettingsSurface", () => {
     fireEvent.change(modifier, { target: { value: "ctrlCmd" } });
     fireEvent.click(within(search).getByLabelText("Use ignore files"));
     fireEvent.change(ignored, { target: { value: "hidden" } });
+    fireEvent.change(within(display).getByLabelText("Font family"), {
+      target: { value: "jetbrainsMono" },
+    });
+    fireEvent.change(within(display).getByLabelText("Line height"), {
+      target: { value: "1.5" },
+    });
+    fireEvent.click(within(display).getByLabelText("Highlight active line"));
+    fireEvent.click(within(display).getByLabelText("Indent guides"));
+    fireEvent.click(within(indentation).getByLabelText("Insert spaces"));
+    fireEvent.click(within(files).getByLabelText("Trim trailing whitespace"));
+    fireEvent.click(within(files).getByLabelText("Insert final newline"));
+    fireEvent.change(within(files).getByLabelText("Auto save"), {
+      target: { value: "afterDelay" },
+    });
+    fireEvent.change(within(terminal).getByLabelText("Terminal font size"), {
+      target: { value: "14" },
+    });
     expect(useEditorSettingsStore.getState().settings).toEqual({
       ...DEFAULT_EDITOR_SETTINGS,
       "search.useIgnoreFiles": false,
@@ -239,10 +263,19 @@ describe("SettingsSurface", () => {
       "editor.folding": false,
       "editor.multiCursorModifier": "ctrlCmd",
       "editor.fontSize": 16,
+      "editor.fontFamily": "jetbrainsMono",
+      "editor.lineHeight": "1.5",
+      "editor.highlightActiveLine": false,
+      "editor.indentGuides": false,
       "editor.tabSize": 4,
+      "editor.insertSpaces": false,
       "editor.wordWrap": true,
       "editor.lineNumbers": false,
       "editor.renderWhitespace": true,
+      "files.trimTrailingWhitespace": true,
+      "files.insertFinalNewline": true,
+      "files.autoSave": "afterDelay",
+      "terminal.fontSize": 14,
     });
     expect(reset).toBeEnabled();
     fireEvent.click(reset);

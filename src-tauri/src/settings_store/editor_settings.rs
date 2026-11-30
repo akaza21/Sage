@@ -13,7 +13,10 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::SettingsStore;
-use sage_workspace::path_glob::{DEFAULT_FILES_EXCLUDE, MAX_GLOBS, valid_path_glob};
+use sage_workspace::path_glob::{MAX_GLOBS, valid_path_glob};
+
+mod specs;
+pub use specs::EDITOR_SETTINGS;
 
 const ROW_VERSION: i64 = 1;
 
@@ -81,101 +84,6 @@ pub struct SettingSpec {
     pub kind: SettingKind,
     pub default: SettingValue,
 }
-
-pub const EDITOR_SETTINGS: &[SettingSpec] = &[
-    SettingSpec {
-        key: "editor.fontSize",
-        kind: SettingKind::Int {
-            min: 12,
-            max: 16,
-            choices: &[12, 13, 14, 16],
-        },
-        default: SettingValue::Int(13),
-    },
-    SettingSpec {
-        key: "editor.lineNumbers",
-        kind: SettingKind::Bool,
-        default: SettingValue::Bool(true),
-    },
-    SettingSpec {
-        key: "editor.wordWrap",
-        kind: SettingKind::Bool,
-        default: SettingValue::Bool(false),
-    },
-    SettingSpec {
-        key: "editor.renderWhitespace",
-        kind: SettingKind::Bool,
-        default: SettingValue::Bool(false),
-    },
-    SettingSpec {
-        key: "editor.tabSize",
-        kind: SettingKind::Int {
-            min: 2,
-            max: 8,
-            choices: &[2, 4, 8],
-        },
-        default: SettingValue::Int(2),
-    },
-    SettingSpec {
-        key: "editor.matchBrackets",
-        kind: SettingKind::Bool,
-        default: SettingValue::Bool(true),
-    },
-    SettingSpec {
-        key: "editor.autoClosingBrackets",
-        kind: SettingKind::Bool,
-        default: SettingValue::Bool(true),
-    },
-    SettingSpec {
-        key: "editor.folding",
-        kind: SettingKind::Bool,
-        default: SettingValue::Bool(true),
-    },
-    SettingSpec {
-        key: "editor.occurrencesHighlight",
-        kind: SettingKind::Bool,
-        default: SettingValue::Bool(true),
-    },
-    SettingSpec {
-        key: "editor.multiCursorModifier",
-        kind: SettingKind::Choice {
-            choices: &["alt", "ctrlCmd"],
-        },
-        default: SettingValue::Text("alt"),
-    },
-    SettingSpec {
-        key: "search.useIgnoreFiles",
-        kind: SettingKind::Bool,
-        default: SettingValue::Bool(true),
-    },
-    SettingSpec {
-        key: "explorer.showIgnored",
-        kind: SettingKind::Choice {
-            choices: &["dimmed", "hidden"],
-        },
-        default: SettingValue::Text("dimmed"),
-    },
-    SettingSpec {
-        key: "files.exclude",
-        kind: SettingKind::Globs,
-        default: SettingValue::Globs(DEFAULT_FILES_EXCLUDE),
-    },
-    SettingSpec {
-        key: "git.autoRefresh",
-        kind: SettingKind::Bool,
-        default: SettingValue::Bool(true),
-    },
-    SettingSpec {
-        key: "git.decorations",
-        kind: SettingKind::Bool,
-        default: SettingValue::Bool(true),
-    },
-    SettingSpec {
-        key: "editor.gitGutter",
-        kind: SettingKind::Bool,
-        default: SettingValue::Bool(true),
-    },
-];
 
 /// Every registry key is present.
 pub type EditorSettings = BTreeMap<&'static str, EditorValue>;
@@ -419,9 +327,16 @@ mod tests {
         for spec in EDITOR_SETTINGS {
             assert!(keys.insert(spec.key), "duplicate key {}", spec.key);
             assert!(
-                ["editor.", "explorer.", "files.", "git.", "search."]
-                    .iter()
-                    .any(|prefix| spec.key.starts_with(prefix)),
+                [
+                    "editor.",
+                    "explorer.",
+                    "files.",
+                    "git.",
+                    "search.",
+                    "terminal."
+                ]
+                .iter()
+                .any(|prefix| spec.key.starts_with(prefix)),
                 "{}",
                 spec.key
             );
@@ -668,9 +583,14 @@ mod tests {
             serde_json::to_value(settings).unwrap(),
             json!({
                 "editor.fontSize": 13,
+                "editor.fontFamily": "system",
+                "editor.lineHeight": "1.65",
                 "editor.lineNumbers": true,
+                "editor.highlightActiveLine": true,
+                "editor.indentGuides": true,
                 "editor.renderWhitespace": false,
                 "editor.tabSize": 2,
+                "editor.insertSpaces": true,
                 "editor.wordWrap": false,
                 "editor.matchBrackets": true,
                 "editor.autoClosingBrackets": true,
@@ -687,9 +607,13 @@ mod tests {
                     "**/.DS_Store",
                     "**/Thumbs.db",
                 ],
+                "files.trimTrailingWhitespace": false,
+                "files.insertFinalNewline": false,
+                "files.autoSave": "off",
                 "git.autoRefresh": true,
                 "git.decorations": true,
                 "editor.gitGutter": true,
+                "terminal.fontSize": 12,
             })
         );
     }

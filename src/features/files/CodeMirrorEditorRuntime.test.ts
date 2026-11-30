@@ -1,9 +1,10 @@
 import { undo } from "@codemirror/commands";
-import { syntaxTree, type TagStyle } from "@codemirror/language";
+import { indentUnit, syntaxTree, type TagStyle } from "@codemirror/language";
 import { EditorState, Text, type Extension } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { DEFAULT_EDITOR_APPEARANCE } from "./editorAppearance";
 import { createCodeMirrorEditorRuntime } from "./CodeMirrorEditorRuntime";
 
 function runtimeForPath(
@@ -384,6 +385,7 @@ describe("CodeMirrorEditorRuntime appearance", () => {
       disabled: false,
       maxContentLength: 1024,
       appearance: {
+        ...DEFAULT_EDITOR_APPEARANCE,
         fontSize: 16,
         tabSize: 4,
         wordWrap: true,
@@ -408,6 +410,7 @@ describe("CodeMirrorEditorRuntime appearance", () => {
       disabled: false,
       maxContentLength: 1024,
       appearance: {
+        ...DEFAULT_EDITOR_APPEARANCE,
         fontSize: 13,
         tabSize: 2,
         wordWrap: false,
@@ -743,6 +746,45 @@ describe("CodeMirrorEditorRuntime read-only editor", () => {
     runtime.update(props(false));
     expect(view.contentDOM).toHaveAttribute("aria-readonly", "false");
     expect(view.hasFocus).toBe(true);
+    runtime.destroy();
+  });
+
+  it("applies font family, line height, indentation style, active-line highlight, and indent guides", async () => {
+    const { parent, runtime, view } = runtimeForPath(
+      "sample.ts",
+      "doc-1",
+      "function demo() {\n  return 1;\n}\n",
+    );
+    const scroller = parent.querySelector<HTMLElement>(".cm-scroller")!;
+    expect(view.state.facet(indentUnit)).toBe("  ");
+    expect(parent.querySelectorAll(".cm-activeLine")).toHaveLength(1);
+    await vi.waitFor(() =>
+      expect(parent.querySelectorAll(".cm-indent-guide")).toHaveLength(1),
+    );
+
+    runtime.update({
+      ariaLabel: "Edit sample.ts",
+      path: "sample.ts",
+      content: "function demo() {\n  return 1;\n}\n",
+      disabled: false,
+      maxContentLength: 1024,
+      appearance: {
+        ...DEFAULT_EDITOR_APPEARANCE,
+        fontFamily: "jetbrainsMono",
+        lineHeight: "1.5",
+        tabSize: 4,
+        insertSpaces: false,
+        highlightActiveLine: false,
+        indentGuides: false,
+      },
+      onChange: vi.fn(),
+    });
+
+    expect(view.state.facet(indentUnit)).toBe("\t");
+    expect(parent.querySelectorAll(".cm-activeLine")).toHaveLength(0);
+    expect(parent.querySelectorAll(".cm-indent-guide")).toHaveLength(0);
+    expect(getComputedStyle(scroller).fontFamily).toContain("JetBrains Mono");
+    expect(getComputedStyle(scroller).lineHeight).toBe("1.5");
     runtime.destroy();
   });
 });

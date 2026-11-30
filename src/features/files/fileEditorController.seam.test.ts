@@ -1,6 +1,9 @@
+import { renderHook } from "@testing-library/react";
 import { Text } from "@codemirror/state";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { useEditorSettingsStore } from "../../app/editorSettingsStore";
+import { DEFAULT_EDITOR_SETTINGS } from "../../domain/editorSettingsCatalogue";
 import type { EditorDocument } from "../../domain/workbench";
 import { createBrowserWorkbenchPorts } from "../../../tests/ui/simulator/browserWorkbenchPorts";
 import type { EditorPort } from "../../ports/workbenchPorts";
@@ -10,6 +13,11 @@ import {
   type EditorStateBridge,
   getFileEditorController,
 } from "./fileEditorController";
+import { registerSaveFormatting } from "./saveFormatting";
+import {
+  EDITOR_AUTO_SAVE_DELAY_MS,
+  useFileEditorLifecycle,
+} from "./useFileEditorLifecycle";
 
 const savedResource = {
   rootId: "root-notes",
@@ -47,6 +55,8 @@ function fakeEditorPort(): EditorPort {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
+  useEditorSettingsStore.setState({ settings: DEFAULT_EDITOR_SETTINGS });
   vi.restoreAllMocks();
 });
 
@@ -274,5 +284,89 @@ describe("file editor controller seam", () => {
     } finally {
       await editor.discardEditorBuffer(resource);
     }
+  });
+
+  it("trims trailing whitespace and inserts a final newline on save", async () => {
+    registerSaveFormatting();
+    const editor = fakeEditorPort();
+    vi.mocked(editor.snapshotEditorBuffer).mockResolvedValue({
+      revision: 2,
+      applied: true,
+      persistedAt: 1,
+      dirty: true,
+    });
+    vi.mocked(editor.saveEditorDocument).mockResolvedValue({
+      outcome: "saved",
+      document: {
+        ...document,
+        buffer: { ...document.buffer, content: "line 1\nline 2\n" },
+      },
+    });
+    useEditorSettingsStore.setState({
+      settings: {
+        ...DEFAULT_EDITOR_SETTINGS,
+        "files.trimTrailingWhitespace": true,
+        "files.insertFinalNewline": true,
+      },
+    });
+    const controller = bindFileEditorController(editor);
+    let activeEditor = controller.ready(document);
+    const bridge: EditorStateBridge = {
+      getActiveEditor: () => activeEditor,
+      setActiveEditor: (next) => {
+        activeEditor = next;
+      },
+    };
+    controller.updateContent(bridge, "line 1   \t\nline 2  ");
+    const saved = await controller.save(bridge, () => true);
+    expect(saved?.outcome).toBe("saved");
+    expect(editor.snapshotEditorBuffer).toHaveBeenCalledWith(
+      expect.objectContaining({ content: "line 1\nline 2\n" }),
+    );
+    expect(editor.saveEditorDocument).toHaveBeenCalledWith(savedResource);
+  });
+
+  it("auto-saves dirty editable documents after the delay when enabled and skips read-only views", async () => {
+    vi.useFakeTimers();
+    const editor = fakeEditorPort();
+    const controller = bindFileEditorController(editor);
+    const loadEditor = vi.fn(async () => undefined);
+    const flushActiveEditor = vi.fn(async () => undefined);
+    const saveActiveEditor = vi.fn(async () => true);
+
+    useEditorSettingsStore.setState({
+      settings: { ...DEFAULT_EDITOR_SETTINGS, "files.autoSave": "afterDelay" },
+    });
+
+    const dirtyReady = {
+      ...controller.ready(document),
+      revision: 1,
+      persistedRevision: 1,
+    };
+
+    const { rerender, unmount } = renderHook(
+      ({ readOnly }: { readOnly: boolean }) =>
+        useFileEditorLifecycle(controller, {
+          resource: savedResource,
+          editor: dirtyReady,
+          dirty: true,
+          readOnly,
+          loadEditor,
+          flushActiveEditor,
+          saveActiveEditor,
+        }),
+      { initialProps: { readOnly: true } },
+    );
+
+    await vi.advanceTimersByTimeAsync(EDITOR_AUTO_SAVE_DELAY_MS + 50);
+    expect(saveActiveEditor).not.toHaveBeenCalled();
+
+    rerender({ readOnly: false });
+    await vi.advanceTimersByTimeAsync(EDITOR_AUTO_SAVE_DELAY_MS - 1);
+    expect(saveActiveEditor).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(saveActiveEditor).toHaveBeenCalledTimes(1);
+    unmount();
   });
 });

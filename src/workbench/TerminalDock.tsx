@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 
+import { useEditorSettingsStore } from "../app/editorSettingsStore";
 import {
   readUserTerminal,
   resizeUserTerminal,
@@ -76,17 +77,19 @@ export default function TerminalDock({
     let fitRequired = true;
     const terminal = new Terminal({
       scrollback: SCROLLBACK_LINES,
-      fontSize: 12,
       lineHeight: 1.3,
     });
+    const options = terminal.options;
     const applyTheme = () => {
       const tokens = getComputedStyle(document.documentElement);
       const token = (name: string) =>
         tokens.getPropertyValue(name).trim() || undefined;
       const text = token("--color-text-primary");
       const font = token("--font-family-mono");
-      if (font) terminal.options.fontFamily = font;
-      terminal.options.theme = {
+      if (font) options.fontFamily = font;
+      options.fontSize =
+        useEditorSettingsStore.getState().settings["terminal.fontSize"];
+      options.theme = {
         background: token("--color-canvas"),
         foreground: text,
         cursor: text,
@@ -127,8 +130,7 @@ export default function TerminalDock({
           if (stopped || !showing) continue;
           const output = page;
           page = undefined;
-          if (output.truncated)
-            terminal.write("\r\n[Earlier terminal output was truncated]\r\n");
+          if (output.truncated) terminal.write("\r\n[Truncated]\r\n");
           await new Promise<void>((resolve) =>
             terminal.write(output.bytes, resolve),
           );
@@ -214,8 +216,9 @@ export default function TerminalDock({
     const refreshDimensions = () => {
       if (stopped || !showing || !element.clientWidth || !element.clientHeight)
         return;
-      if (devicePixelRatio !== observedPixelRatio) {
-        observedPixelRatio = devicePixelRatio;
+      const dpr = devicePixelRatio;
+      if (dpr !== observedPixelRatio) {
+        observedPixelRatio = dpr;
         terminal.refresh(0, terminal.rows - 1);
       }
       const cell = (terminal as MeasuredTerminal)._core._renderService
@@ -230,8 +233,7 @@ export default function TerminalDock({
           Math.min(
             TERMINAL_MAX_COLUMNS,
             Math.floor(
-              ((element.clientWidth - scrollbarWidth) * devicePixelRatio) /
-                cell.width,
+              ((element.clientWidth - scrollbarWidth) * dpr) / cell.width,
             ),
           ),
         ),
@@ -239,7 +241,7 @@ export default function TerminalDock({
           MIN_ROWS,
           Math.min(
             TERMINAL_MAX_ROWS,
-            Math.floor((element.clientHeight * devicePixelRatio) / cell.height),
+            Math.floor((element.clientHeight * dpr) / cell.height),
           ),
         ),
       ];
@@ -257,24 +259,24 @@ export default function TerminalDock({
     const palette = window.matchMedia?.(FORCED_COLORS_QUERY);
     const followTheme = () => {
       if (!showing) return;
+      fitRequired = true;
       applyTheme();
       refreshDimensions();
     };
     const observer = new ResizeObserver(refreshDimensions);
+    const unsubscribeSettings = useEditorSettingsStore.subscribe(followTheme);
     displayRef.current = (show) => {
       showing = show;
-      terminal.options.cursorBlink = show;
+      options.cursorBlink = show;
+      const eventFn = show ? "addEventListener" : "removeEventListener";
+      palette?.[eventFn]("change", followTheme);
+      window[eventFn]("resize", refreshDimensions);
       if (!show) {
         observer.disconnect();
-        palette?.removeEventListener("change", followTheme);
-        window.removeEventListener("resize", refreshDimensions);
         latestResize = null;
         return;
       }
       observer.observe(element);
-      palette?.addEventListener("change", followTheme);
-      window.addEventListener("resize", refreshDimensions);
-      fitRequired = true;
       resumeRead?.();
       resumeRead = null;
       followTheme();
@@ -284,6 +286,7 @@ export default function TerminalDock({
     return () => {
       stopped = true;
       resumeRead?.();
+      unsubscribeSettings();
       displayRef.current?.(false);
       displayRef.current = null;
       terminal.dispose();

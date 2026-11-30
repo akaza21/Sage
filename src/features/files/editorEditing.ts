@@ -39,12 +39,14 @@ import {
   type StateEffectType,
 } from "@codemirror/state";
 import {
+  Decoration,
   drawSelection,
   EditorView,
   gutter,
   GutterMarker,
   keymap,
   ViewPlugin,
+  type DecorationSet,
   type KeyBinding,
   type ViewUpdate,
 } from "@codemirror/view";
@@ -382,4 +384,35 @@ export function editingExtensions(editing: EditorEditing): Extension {
       ).map(({ id: _id, ...binding }) => binding),
     ]),
   ];
+}
+
+const guideMark = Decoration.mark({ class: "cm-indent-guide" });
+
+export function indentGuides(tabSize: number): Extension {
+  const step = Math.max(1, tabSize);
+  const paint = (v: EditorView): DecorationSet => {
+    const b = new RangeSetBuilder<Decoration>();
+    let seen = -1;
+    for (const block of v.viewportLineBlocks) {
+      if (block.from <= seen) continue;
+      seen = block.from;
+      const m = v.state.doc.lineAt(block.from).text.match(/^[ \t]+(?=\S)/)?.[0];
+      if (!m) continue;
+      for (let j = 0, col = 0; j < m.length && j < 160; j++) {
+        if (col % step === 0)
+          b.add(block.from + j, block.from + j + 1, guideMark);
+        col += m[j] === "\t" ? step - (col % step) : 1;
+      }
+    }
+    return b.finish();
+  };
+  return ViewPlugin.define(
+    (v) => ({
+      decorations: paint(v),
+      update(u: ViewUpdate) {
+        if (u.docChanged || u.viewportChanged) this.decorations = paint(u.view);
+      },
+    }),
+    { decorations: (p) => p.decorations },
+  );
 }

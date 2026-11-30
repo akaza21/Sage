@@ -317,7 +317,7 @@ fn failed_spawn_retains_job_owned_process_until_cleanup_proves_exit() {
         assert_eq!(
             fixture
                 .port
-                .close_chat(&fixture.scope.project, &fixture.scope.chat),
+                .close_chat(&fixture.scope.project, fixture.chat_id()),
             Err(TerminalError::Backend)
         );
         fixture.record.lock().unwrap().fail_spawn_retained = false;
@@ -338,7 +338,7 @@ fn failed_spawn_retains_job_owned_process_until_cleanup_proves_exit() {
         fixture.record.lock().unwrap().fail_terminate = false;
         fixture
             .port
-            .close_chat(&fixture.scope.project, &fixture.scope.chat)
+            .close_chat(&fixture.scope.project, fixture.chat_id())
             .unwrap();
         assert_eq!(fixture.record.lock().unwrap().terminated, 4);
     });
@@ -385,7 +385,7 @@ fn unsettled_previous_project_sessions_hold_global_capacity() {
         let next_scope = TerminalScope {
             project: SageProjectId::parse(next_project.id).unwrap(),
             generation: ProjectGeneration::new(1).unwrap(),
-            chat: SageChatId::parse(next_chat).unwrap(),
+            chat: Some(SageChatId::parse(next_chat).unwrap()),
         };
         fixture.record.lock().unwrap().fail_terminate = true;
         assert_eq!(
@@ -430,7 +430,7 @@ fn failed_termination_retains_session_and_capacity() {
         assert_eq!(
             fixture
                 .port
-                .close_chat(&fixture.scope.project, &fixture.scope.chat),
+                .close_chat(&fixture.scope.project, fixture.chat_id()),
             Err(TerminalError::Backend)
         );
         assert_eq!(

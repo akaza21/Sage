@@ -57,36 +57,7 @@ export const EditorAdapter = forwardRef<
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">(
     "loading",
   );
-  const fontSize = useEditorSettingsStore(
-    (state) => state.settings["editor.fontSize"],
-  );
-  const tabSize = useEditorSettingsStore(
-    (state) => state.settings["editor.tabSize"],
-  );
-  const wordWrap = useEditorSettingsStore(
-    (state) => state.settings["editor.wordWrap"],
-  );
-  const lineNumbers = useEditorSettingsStore(
-    (state) => state.settings["editor.lineNumbers"],
-  );
-  const showWhitespace = useEditorSettingsStore(
-    (state) => state.settings["editor.renderWhitespace"],
-  );
-  const matchBrackets = useEditorSettingsStore(
-    (state) => state.settings["editor.matchBrackets"],
-  );
-  const autoClosingBrackets = useEditorSettingsStore(
-    (state) => state.settings["editor.autoClosingBrackets"],
-  );
-  const folding = useEditorSettingsStore(
-    (state) => state.settings["editor.folding"],
-  );
-  const occurrencesHighlight = useEditorSettingsStore(
-    (state) => state.settings["editor.occurrencesHighlight"],
-  );
-  const multiCursorModifier = useEditorSettingsStore(
-    (state) => state.settings["editor.multiCursorModifier"],
-  );
+  const settings = useEditorSettingsStore((state) => state.settings);
   latestPropsRef.current = props;
 
   useLayoutEffect(() => {
@@ -139,33 +110,12 @@ export const EditorAdapter = forwardRef<
     if (runtime) {
       runtime.update({
         ...latestPropsRef.current,
-        appearance: {
-          fontSize,
-          tabSize,
-          wordWrap,
-          lineNumbers,
-          showWhitespace,
-        },
-        editing: props.readOnly
-          ? null
-          : {
-              matchBrackets,
-              autoClosingBrackets,
-              folding,
-              occurrencesHighlight,
-              multiCursorModifier,
-            },
+        appearance: editorAppearanceFrom(settings),
+        editing: props.readOnly ? null : editorEditingFrom(settings),
       });
     }
   }, [
-    autoClosingBrackets,
-    folding,
-    matchBrackets,
-    multiCursorModifier,
-    occurrencesHighlight,
     props.readOnly,
-    fontSize,
-    lineNumbers,
     props.ariaLabel,
     props.content,
     props.documentIdentity,
@@ -175,9 +125,7 @@ export const EditorAdapter = forwardRef<
     props.onCaretOffset,
     props.onLimitExceeded,
     props.path,
-    tabSize,
-    showWhitespace,
-    wordWrap,
+    settings,
   ]);
 
   useImperativeHandle(

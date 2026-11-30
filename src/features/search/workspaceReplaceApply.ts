@@ -21,6 +21,9 @@ import { problemFrom, unsavedEdits } from "./workspaceReplacePlan";
 
 export { WorkspaceReplaceDialog } from "./WorkspaceReplaceDialog";
 
+const STALE_MESSAGE = "it was edited since the preview; search again";
+const staleError = () => new Error(STALE_MESSAGE);
+
 async function replaceInEditor(
   file: ResourceRef,
   text: string,
@@ -29,9 +32,7 @@ async function replaceInEditor(
   const { replaceEditorText } = await import("../files/editorTextReplace");
   const result = replaceEditorText(resourceKey(file), text, content);
   if (result === "missing") throw new Error("its editor is not showing");
-  if (result === "changed") {
-    throw new Error("it was edited since the preview; search again");
-  }
+  if (result === "changed") throw staleError();
 }
 
 async function replaceInBuffer(
@@ -45,7 +46,7 @@ async function replaceInBuffer(
     document.buffer.revision !== planned.buffer.revision ||
     document.buffer.content !== planned.buffer.content
   ) {
-    throw new Error("it was edited since the preview; search again");
+    throw staleError();
   }
   const revision = document.buffer.revision + 1;
   const ack = await editor.snapshotEditorBuffer({
@@ -56,15 +57,15 @@ async function replaceInBuffer(
     revision,
   });
   // Only an ack that says this text is stored proves the change.
-  if (ack.applied !== true || ack.revision !== revision) {
-    throw new Error("it was edited since the preview; search again");
-  }
+  if (ack.applied !== true || ack.revision !== revision) throw staleError();
 }
 
 type AppliedOnDisk = Awaited<ReturnType<WorkspaceReplaceGateway["apply"]>>;
 
+const store = useWorkbenchStore;
+
 function cleanEditorOf(file: ResourceRef) {
-  const editor = useWorkbenchStore.getState().activeEditor;
+  const editor = store.getState().activeEditor;
   if (
     editor?.phase !== "ready" ||
     !sameResource(editor.resource, file) ||
@@ -79,9 +80,9 @@ function cleanEditorOf(file: ResourceRef) {
 }
 
 const editorBridge: EditorStateBridge = {
-  getActiveEditor: () => useWorkbenchStore.getState().activeEditor,
+  getActiveEditor: () => store.getState().activeEditor,
   setActiveEditor: (editor, update) =>
-    useWorkbenchStore.setState((state) => ({
+    store.setState((state) => ({
       activeEditor: editor,
       tabs: tabsWithEditorUpdate(state.tabs, editor.resource, update),
     })),
@@ -89,11 +90,11 @@ const editorBridge: EditorStateBridge = {
 
 /** Checked once the queued operation runs, so an edit made meanwhile is never dropped. */
 function reopenIfUnchanged(file: ResourceRef, revision: number) {
-  const { project, projectGeneration } = useWorkbenchStore.getState();
+  const { project, projectGeneration } = store.getState();
   const projectId = project?.id;
   if (!projectId) return Promise.resolve();
   const unchanged = () => {
-    const state = useWorkbenchStore.getState();
+    const state = store.getState();
     return (
       !state.projectTransitioning &&
       matchesProjectIntent(state, projectGeneration, projectId) &&
@@ -103,7 +104,7 @@ function reopenIfUnchanged(file: ResourceRef, revision: number) {
   return enqueueEditorOperation(async () => {
     if (!unchanged()) return;
     await getFileEditorController().load(file, editorBridge, unchanged);
-  });
+  }).catch(() => undefined);
 }
 
 export async function applyReplacePlan(
@@ -117,11 +118,9 @@ export async function applyReplacePlan(
     const { target } = file;
     if (target.kind === "disk") continue;
     try {
-      if (target.kind === "editor") {
-        await replaceInEditor(file.resource, target.text, target.content);
-      } else {
-        await replaceInBuffer(file.resource, target.document, target.content);
-      }
+      await (target.kind === "editor"
+        ? replaceInEditor(file.resource, target.text, target.content)
+        : replaceInBuffer(file.resource, target.document, target.content));
       matchCount += file.count;
       fileCount += 1;
     } catch (error) {
@@ -130,9 +129,7 @@ export async function applyReplacePlan(
   }
   let onDisk = plan.files.filter((file) => file.target.kind === "disk");
   if (!onDisk.length) return { matchCount, fileCount, problems };
-  // What was typed since the preview is stored first, so a File the user
-  // has edited meanwhile is seen as such and left to them.
-  await useWorkbenchStore
+  await store
     .getState()
     .flushActiveEditor()
     .catch(() => undefined);
@@ -141,18 +138,18 @@ export async function applyReplacePlan(
   try {
     applied = await enqueueEditorOperation(() => {
       onDisk = onDisk.filter((file) => {
-        if (!unsavedEdits(file.resource)) return true;
-        problems.push({
-          resource: file.resource,
-          kind: "stale",
-          message: "it was edited since the preview; search again",
-        });
-        return false;
-      });
-      for (const file of onDisk) {
+        if (unsavedEdits(file.resource)) {
+          problems.push({
+            resource: file.resource,
+            kind: "stale",
+            message: STALE_MESSAGE,
+          });
+          return false;
+        }
         const editor = cleanEditorOf(file.resource);
         if (editor) reopen.set(resourceKey(file.resource), editor.revision);
-      }
+        return true;
+      });
       if (!onDisk.length) {
         return Promise.resolve<AppliedOnDisk>({ replaced: [], problems: [] });
       }
@@ -164,13 +161,11 @@ export async function applyReplacePlan(
           resource: file.resource,
           fingerprint:
             file.target.kind === "disk" ? file.target.fingerprint : "",
-          ...(plan.only ? { only: plan.only } : {}),
+          ...(plan.only && { only: plan.only }),
         })),
       });
     });
   } catch (error) {
-    // The editors' changes are made and stay counted; the Files on disk
-    // are reported, since none of them is known to be written.
     for (const file of onDisk) {
       problems.push(problemFrom(file.resource, "refused", error));
     }
@@ -181,20 +176,13 @@ export async function applyReplacePlan(
     matchCount += file.count;
     fileCount += 1;
   }
-  const changed = [
-    ...applied.replaced.map((file) => file.resource),
-    ...applied.problems
-      .filter((problem) => problem.kind === "keptUnsaved")
-      .map((problem) => problem.resource),
-  ];
-  for (const file of changed) {
-    const revision = reopen.get(resourceKey(file));
-    if (revision === undefined) continue;
-    try {
-      await reopenIfUnchanged(file, revision);
-    } catch {
-      // The File is replaced; a failed reopen leaves the editor as it is.
-    }
+  for (const entry of [
+    ...applied.replaced,
+    ...applied.problems.filter((p) => p.kind === "keptUnsaved"),
+  ]) {
+    const revision = reopen.get(resourceKey(entry.resource));
+    if (revision !== undefined)
+      await reopenIfUnchanged(entry.resource, revision);
   }
   return { matchCount, fileCount, problems };
 }

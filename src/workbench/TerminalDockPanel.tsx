@@ -22,7 +22,7 @@ import {
 
 const INITIAL_COLUMNS = 80;
 const INITIAL_ROWS = 24;
-const TERMINAL_MAX_PER_CHAT = 4;
+const maxTabs = (scope: UserTerminalScope) => (scope.chatId ? 4 : 16);
 const loadTerminalView = () => import("./TerminalDock");
 
 type SessionEntry = {
@@ -74,8 +74,7 @@ export function TerminalDockPanel({
     const owner = ownerRef.current;
     // After unmount nothing calls this: the auto-create checks the mount epoch.
     if (owner.creating) return;
-    if (owner.entries.length >= TERMINAL_MAX_PER_CHAT)
-      return handoff?.run(null);
+    if (owner.entries.length >= maxTabs(scope)) return handoff?.run(null);
     const epoch = owner.epoch;
     owner.creating = true;
     setCreating(true);
@@ -216,7 +215,7 @@ export function TerminalDockPanel({
         <div className="terminal-dock__actions">
           <IconButton
             aria-label="New terminal"
-            disabled={creating || entries.length >= TERMINAL_MAX_PER_CHAT}
+            disabled={creating || entries.length >= maxTabs(scope)}
             onClick={create}
           >
             <Plus size={16} />

@@ -658,3 +658,31 @@ it("uses the native transition epoch for a valid project scope", async () => {
     24,
   );
 });
+
+it("opens a standalone workspace terminal in Editor mode when a project has no chats", async () => {
+  useWorkbenchStore.setState({
+    project: { id: scope.projectId, name: "Project", roots: [] },
+    projectGeneration: 3,
+    nativeTransitionEpoch: 2,
+    projectTransitioning: false,
+    activeTabId: null,
+    tabs: [],
+  });
+  render(
+    <TerminalDockForWorkbench
+      visible
+      open
+      container={document.body}
+      setOpen={() => undefined}
+      pinnedChatId={null}
+      windowMode="editor"
+    />,
+  );
+  await screen.findByTitle(handle.shellPath);
+  expect(native.create).toHaveBeenCalledWith(
+    { projectId: scope.projectId, projectGeneration: "2" },
+    80,
+    24,
+  );
+  expect(screen.queryByText("Open a chat first.")).not.toBeInTheDocument();
+});

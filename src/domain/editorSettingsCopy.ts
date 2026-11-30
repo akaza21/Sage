@@ -5,24 +5,13 @@ import type { EditorSettingKey } from "./editorSettingsCatalogue";
  * Settings page.
  */
 
-export const EDITOR_SETTING_GROUPS = [
-  "Text",
-  "Editing",
-  "Files",
-  "Search",
-  "Git",
-  "Languages",
-] as const;
-
-export type EditorSettingGroup = (typeof EDITOR_SETTING_GROUPS)[number];
+export type EditorSettingGroup =
+  "Text" | "Editing" | "Files" | "Search" | "Git" | "Languages" | "Terminal";
 
 export interface EditorSettingCopy {
   group: EditorSettingGroup;
   label: string;
   description: string;
-  unit?: string;
-  /** Choice settings: display labels as [other platforms, macOS]. */
-  choiceLabels?: Readonly<Record<string, readonly [string, string]>>;
 }
 
 export const EDITOR_SETTING_COPY: Readonly<
@@ -32,18 +21,36 @@ export const EDITOR_SETTING_COPY: Readonly<
     group: "Text",
     label: "Font size",
     description: "Controls the size of text in the code editor.",
-
-    unit: "px",
+  },
+  "editor.fontFamily": {
+    group: "Text",
+    label: "Font family",
+    description: "Code font.",
+  },
+  "editor.lineHeight": {
+    group: "Text",
+    label: "Line height",
+    description: "Line height.",
   },
   "editor.lineNumbers": {
     group: "Text",
     label: "Line numbers",
-    description: "Shows a numbered gutter beside each line.",
+    description: "Numbered gutter.",
+  },
+  "editor.highlightActiveLine": {
+    group: "Text",
+    label: "Highlight active line",
+    description: "Highlight active line.",
+  },
+  "editor.indentGuides": {
+    group: "Text",
+    label: "Indent guides",
+    description: "Indent guides.",
   },
   "editor.wordWrap": {
     group: "Text",
     label: "Word wrap",
-    description: "Wraps long lines so they remain inside the Editor window.",
+    description: "Wrap lines.",
   },
   "editor.renderWhitespace": {
     group: "Text",
@@ -53,79 +60,86 @@ export const EDITOR_SETTING_COPY: Readonly<
   "editor.tabSize": {
     group: "Editing",
     label: "Tab size",
-    description: "Sets the number of spaces used for indentation.",
-
-    unit: "spaces",
+    description: "Spaces per tab indentation.",
+  },
+  "editor.insertSpaces": {
+    group: "Editing",
+    label: "Insert spaces",
+    description: "Spaces on Tab.",
   },
   "editor.matchBrackets": {
     group: "Text",
     label: "Match brackets",
-    description:
-      "Highlights the bracket that pairs with the one at the cursor.",
+    description: "Highlight matching bracket.",
   },
   "editor.autoClosingBrackets": {
     group: "Editing",
     label: "Auto-close brackets",
-    description:
-      "Types the closing bracket or quote when you type the opening one.",
+    description: "Auto-close brackets.",
   },
   "editor.folding": {
     group: "Text",
     label: "Code folding",
-    description: "Shows fold arrows in the gutter so blocks can be collapsed.",
+    description: "Fold arrows.",
   },
   "editor.occurrencesHighlight": {
     group: "Text",
     label: "Highlight occurrences",
-    description:
-      "Marks other copies of the selected text or the word at the cursor.",
+    description: "Highlight matching words.",
   },
   "editor.multiCursorModifier": {
     group: "Editing",
     label: "Multi-cursor modifier",
-    description: "The key to hold while clicking to add another cursor.",
-
-    choiceLabels: { alt: ["Alt", "Option"], ctrlCmd: ["Ctrl", "Cmd"] },
+    description: "Key to add cursor.",
   },
   "search.useIgnoreFiles": {
     group: "Search",
     label: "Use ignore files",
-    description:
-      "Search skips files that ignore rules match: .gitignore, .ignore and Git's exclude files.",
+    description: "Use .gitignore.",
   },
   "explorer.showIgnored": {
     group: "Files",
     label: "Ignored files in Explorer",
-    description:
-      "Shows files that ignore rules match in a dimmed color, or hides them.",
-
-    choiceLabels: {
-      dimmed: ["Dimmed", "Dimmed"],
-      hidden: ["Hidden", "Hidden"],
-    },
+    description: "Dim or hide ignored.",
   },
   "files.exclude": {
     group: "Files",
     label: "Exclude",
-    description:
-      "Glob patterns for files and folders that Explorer and Search leave out, such as **/dist or **/*.log.",
+    description: "Excluded globs.",
+  },
+  "files.trimTrailingWhitespace": {
+    group: "Files",
+    label: "Trim trailing whitespace",
+    description: "Trim trailing whitespace.",
+  },
+  "files.insertFinalNewline": {
+    group: "Files",
+    label: "Insert final newline",
+    description: "Append final newline.",
+  },
+  "files.autoSave": {
+    group: "Files",
+    label: "Auto save",
+    description: "Auto-save changed files.",
   },
   "git.autoRefresh": {
     group: "Git",
     label: "Auto refresh",
-    description:
-      "Updates Source Control when files or Git state change outside Sage, such as a commit from a terminal.",
+    description: "Refresh Source Control.",
   },
   "git.decorations": {
     group: "Git",
     label: "Decorations",
-    description:
-      "Shows Git status in Explorer and on tabs: a colored name and a letter for each changed file, and a dot on folders that contain changes.",
+    description: "Git status colors.",
   },
   "editor.gitGutter": {
     group: "Git",
     label: "Change markers",
-    description:
-      "Marks lines you have added, changed or deleted since the last stage or commit next to the line numbers. Click a marker to see what was there and revert it.",
+    description: "Gutter diff marks.",
+  },
+  "terminal.fontSize": {
+    group: "Terminal",
+    label: "Terminal font size",
+    description: "Terminal text size.",
   },
 };

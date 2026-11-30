@@ -144,15 +144,38 @@ function sameText(left: EditorContent, right: EditorContent) {
     : String(left) === String(right);
 }
 
+const FONTS: Record<string, string> = {
+  cascadiaCode: '"Cascadia Code"',
+  consolas: "Consolas",
+  jetbrainsMono: '"JetBrains Mono"',
+  firaCode: '"Fira Code"',
+};
+
 function appearanceExtensions(appearance: EditorAppearance): Extension {
+  const font = FONTS[appearance.fontFamily];
   return [
     EditorState.tabSize.of(appearance.tabSize),
-    indentUnit.of(" ".repeat(appearance.tabSize)),
+    indentUnit.of(
+      appearance.insertSpaces ? " ".repeat(appearance.tabSize) : "\t",
+    ),
     appearance.wordWrap ? EditorView.lineWrapping : [],
-    appearance.lineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : [],
+    appearance.highlightActiveLine ? highlightActiveLine() : [],
+    appearance.lineNumbers
+      ? [
+          lineNumbers(),
+          appearance.highlightActiveLine ? highlightActiveLineGutter() : [],
+        ]
+      : [],
+    appearance.indentGuides && editingModule
+      ? editingModule.indentGuides(appearance.tabSize)
+      : [],
     appearance.showWhitespace ? highlightWhitespace() : [],
     EditorView.theme({
-      ".cm-scroller": { fontSize: `${appearance.fontSize}px` },
+      "&.cm-editor .cm-scroller": {
+        fontSize: `${appearance.fontSize}px`,
+        ...(font && { fontFamily: `${font},var(--font-family-mono)` }),
+        lineHeight: appearance.lineHeight,
+      },
     }),
   ];
 }
@@ -212,7 +235,7 @@ export function createCodeMirrorEditorRuntime(
   const languageCompartment = new Compartment();
   const appearanceCompartment = new Compartment();
   const editingCompartment = new Compartment();
-  let current: RuntimeProps = {
+  let current: RuntimeProps & { appearance: EditorAppearance } = {
     ...options,
     appearance: options.appearance ?? DEFAULT_EDITOR_APPEARANCE,
   };
@@ -232,7 +255,6 @@ export function createCodeMirrorEditorRuntime(
       extensions: [
         // The base theme and every theme mount as a <style> under the page CSP.
         EditorView.cspNonce.of(styleNonce()),
-        highlightActiveLine(),
         history(),
         // Ahead of the base keymap, so the editing chords take precedence.
         editingCompartment.of(editingExtensionsFor(current.editing)),
@@ -241,9 +263,7 @@ export function createCodeMirrorEditorRuntime(
         documentSelectionTheme,
         editableCompartment.of(editableExtensions(current)),
         languageCompartment.of([]),
-        appearanceCompartment.of(
-          appearanceExtensions(current.appearance ?? DEFAULT_EDITOR_APPEARANCE),
-        ),
+        appearanceCompartment.of(appearanceExtensions(current.appearance)),
         utf8LengthField,
         EditorState.transactionFilter.of((transaction) => {
           if (withinUtf8Limit(transaction, current.maxContentLength)) {
@@ -298,11 +318,24 @@ export function createCodeMirrorEditorRuntime(
       });
   }
 
+  const needsEditing = () =>
+    Boolean(current.editing || current.appearance.indentGuides);
+
   function applyEditing() {
-    if (current.editing && !editingModule) {
+    if (!editingModule && needsEditing()) {
       void loadEditing()
         .then(() => {
-          if (!destroyed && current.editing) applyEditing();
+          if (destroyed) return;
+          view.dispatch({
+            effects: [
+              editingCompartment.reconfigure(
+                editingExtensionsFor(current.editing),
+              ),
+              appearanceCompartment.reconfigure(
+                appearanceExtensions(current.appearance),
+              ),
+            ],
+          });
         })
         .catch(() => undefined);
       return;
@@ -314,7 +347,7 @@ export function createCodeMirrorEditorRuntime(
     });
   }
 
-  if (current.editing && !editingModule) applyEditing();
+  if (needsEditing()) applyEditing();
   selectLanguage(options.path);
   base =
     typeof options.content === "string"
@@ -353,22 +386,20 @@ export function createCodeMirrorEditorRuntime(
       if (!sameEditableConfiguration(previous, next)) {
         effects.push(editableCompartment.reconfigure(editableExtensions(next)));
       }
-      if (
-        !sameValues(
-          previous.appearance ?? DEFAULT_EDITOR_APPEARANCE,
-          next.appearance ?? DEFAULT_EDITOR_APPEARANCE,
-        )
-      ) {
+      if (!sameValues(previous.appearance, next.appearance)) {
         effects.push(
           appearanceCompartment.reconfigure(
-            appearanceExtensions(next.appearance ?? DEFAULT_EDITOR_APPEARANCE),
+            appearanceExtensions(next.appearance),
           ),
         );
       }
       if (effects.length > 0) {
         view.dispatch({ effects });
       }
-      if (!sameValues(previous.editing, next.editing)) {
+      if (
+        !sameValues(previous.editing, next.editing) ||
+        (!editingModule && needsEditing())
+      ) {
         applyEditing();
       }
       // A changed identity is deliberately stronger than a local revision, so

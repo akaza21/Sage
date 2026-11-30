@@ -3,6 +3,9 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Terminal } from "@xterm/xterm";
 
+import { useEditorSettingsStore } from "../app/editorSettingsStore";
+import { DEFAULT_EDITOR_SETTINGS } from "../domain/editorSettingsCatalogue";
+
 const native = vi.hoisted(() => ({ read: vi.fn(), resize: vi.fn() }));
 
 vi.mock(import("../services/userTerminalDesktop"), async (importOriginal) => ({
@@ -277,4 +280,37 @@ it("follows the forced-colors palette while mounted and keeps its output", async
 
   unmount();
   expect(mediaListeners.get(FORCED_COLORS)?.size).toBe(0);
+});
+
+it("applies terminal.fontSize on mount and updates open terminals live", async () => {
+  const originalSettings = useEditorSettingsStore.getState().settings;
+  useEditorSettingsStore.setState({
+    settings: { ...DEFAULT_EDITOR_SETTINGS, "terminal.fontSize": 13 },
+  });
+  let opened: ReturnType<typeof vi.spyOn> | undefined;
+  try {
+    opened = vi.spyOn(Terminal.prototype, "open");
+    render(
+      <TerminalDock
+        scope={scope}
+        session={handle}
+        ended={false}
+        visible
+        onStatus={() => undefined}
+      />,
+    );
+    await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
+    const terminal = opened.mock.instances[0] as Terminal;
+    expect(terminal.options.fontSize).toBe(13);
+
+    act(() => {
+      useEditorSettingsStore.setState({
+        settings: { ...DEFAULT_EDITOR_SETTINGS, "terminal.fontSize": 16 },
+      });
+    });
+    expect(terminal.options.fontSize).toBe(16);
+  } finally {
+    opened?.mockRestore();
+    useEditorSettingsStore.setState({ settings: originalSettings });
+  }
 });

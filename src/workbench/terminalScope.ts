@@ -7,6 +7,6 @@ export const forScope = <T extends UserTerminalScope>(
 ) =>
   a?.projectId === b.projectId &&
   a.projectGeneration === b.projectGeneration &&
-  a.chatId === b.chatId
+  (a.chatId ?? null) === (b.chatId ?? null)
     ? a
     : null;

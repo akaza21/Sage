@@ -84,11 +84,11 @@ it("releases the terminal placeholder while its host is covered and restores it 
     <TerminalDockForWorkbench {...props} visible />,
   );
   try {
-    expect(screen.getByText("Open a chat first.")).toBeVisible();
+    expect(screen.getByText("Open a project first.")).toBeVisible();
     rerender(<TerminalDockForWorkbench {...props} visible={false} />);
-    expect(screen.queryByText("Open a chat first.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Open a project first.")).not.toBeInTheDocument();
     rerender(<TerminalDockForWorkbench {...props} visible />);
-    expect(screen.getByText("Open a chat first.")).toBeVisible();
+    expect(screen.getByText("Open a project first.")).toBeVisible();
   } finally {
     unmount();
     useWorkbenchStore.setState(original, true);
@@ -278,4 +278,87 @@ it("does not retain a stale creation across a StrictMode remount", async () => {
   ).toBeInTheDocument();
   expect(screen.getAllByRole("tab")).toHaveLength(1);
   expect(native.close).not.toHaveBeenCalled();
+});
+
+it("opens a workspace terminal in Editor mode even from Settings or with background chats", async () => {
+  const original = useWorkbenchStore.getState();
+  useWorkbenchStore.setState({
+    project: { id: "project-1", name: "Project", roots: [] },
+    projectGeneration: 2,
+    nativeTransitionEpoch: 4,
+    projectTransitioning: false,
+    activeTabId: "settings:appearance",
+    tabs: [
+      {
+        id: "chat-1",
+        kind: "chat",
+        title: "Chat",
+        position: 0,
+        pinned: false,
+        dirty: false,
+      },
+      {
+        id: "settings:appearance",
+        kind: "settings",
+        title: "Settings",
+        position: 1,
+        pinned: false,
+        dirty: false,
+      },
+    ],
+  });
+  const onClose = vi.fn();
+  const { rerender, unmount } = render(
+    <TerminalDockForWorkbench
+      visible
+      open
+      container={document.body}
+      pinnedChatId="chat-1"
+      windowMode="editor"
+      setOpen={onClose}
+    />,
+  );
+  try {
+    expect(
+      await screen.findByText(`Active session ${session(1).sessionId}`),
+    ).toBeInTheDocument();
+    expect(native.create).toHaveBeenCalledWith(
+      { projectId: "project-1", projectGeneration: "4" },
+      80,
+      24,
+    );
+    expect(screen.queryByText("Open a chat first.")).not.toBeInTheDocument();
+
+    // Opening more than 4 workspace terminals is allowed up to project limit (16).
+    for (let i = 0; i < 4; i++) {
+      fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+      await waitFor(() =>
+        expect(screen.getAllByRole("tab")).toHaveLength(i + 2),
+      );
+    }
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Switching Editor -> Agent releases the workspace scope and opens the chat scope cleanly.
+    rerender(
+      <TerminalDockForWorkbench
+        visible
+        open
+        container={document.body}
+        pinnedChatId="chat-1"
+        windowMode="agent"
+        setOpen={onClose}
+      />,
+    );
+    await waitFor(() =>
+      expect(native.create).toHaveBeenLastCalledWith(
+        { projectId: "project-1", projectGeneration: "4", chatId: "chat-1" },
+        80,
+        24,
+      ),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+  } finally {
+    unmount();
+    useWorkbenchStore.setState(original, true);
+  }
 });

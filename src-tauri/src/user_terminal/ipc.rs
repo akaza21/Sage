@@ -9,7 +9,7 @@ use super::*;
 pub struct ScopeWire {
     project_id: String,
     project_generation: String,
-    chat_id: String,
+    chat_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -130,7 +130,10 @@ impl ScopeWire {
                 .map_err(|_| TerminalIpcError::new("invalid_request"))?,
             generation: ProjectGeneration::new(decimal(&self.project_generation)?)
                 .map_err(|_| TerminalIpcError::new("invalid_request"))?,
-            chat: SageChatId::parse(self.chat_id)
+            chat: self
+                .chat_id
+                .map(SageChatId::parse)
+                .transpose()
                 .map_err(|_| TerminalIpcError::new("invalid_request"))?,
         })
     }
@@ -294,5 +297,33 @@ mod tests {
             truncated: true,
         };
         assert!(serde_json::to_vec(&response).unwrap().len() <= 65_536);
+    }
+
+    #[test]
+    fn scope_wire_accepts_optional_chat_id_and_rejects_empty_chat_id() {
+        let omitted: CreateRequest = serde_json::from_value(serde_json::json!({
+            "scope": { "projectId": "project-1", "projectGeneration": "0" },
+            "columns": 80,
+            "rows": 24,
+        }))
+        .unwrap();
+        let parsed_omitted = omitted.scope.parse().unwrap();
+        assert_eq!(parsed_omitted.chat, None);
+
+        let nulled: CreateRequest = serde_json::from_value(serde_json::json!({
+            "scope": { "projectId": "project-1", "projectGeneration": "0", "chatId": null },
+            "columns": 80,
+            "rows": 24,
+        }))
+        .unwrap();
+        assert_eq!(nulled.scope.parse().unwrap().chat, None);
+
+        let empty: CreateRequest = serde_json::from_value(serde_json::json!({
+            "scope": { "projectId": "project-1", "projectGeneration": "0", "chatId": "" },
+            "columns": 80,
+            "rows": 24,
+        }))
+        .unwrap();
+        assert!(empty.scope.parse().is_err());
     }
 }

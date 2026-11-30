@@ -523,3 +523,37 @@ fn a_case_only_ignored_folder_rename_keeps_force_added_edits_relevant() {
         &[("DIST/app.js", 3)]
     )));
 }
+
+#[test]
+fn index_and_head_notices_refresh_repository_immediately_without_spawning_git_ignore() {
+    let mut git_window = GitWindow::default();
+    git_window.push(".git", true, false, None);
+    let skipped = sage_core::rt::block_on(git_window.irrelevant(
+        Path::new("/nonexistent/sage-missing-repo"),
+        Arc::new(AtomicBool::new(false)),
+    ))
+    .expect("short-circuits without spawning git check-ignore");
+    assert!(!skipped);
+
+    let repo = Repository::new();
+    let mut refresh = repo.refresh();
+    let mut relevance = NoticeRelevance::new(&repo.0);
+    let delivered = deliver_window(
+        &mut refresh,
+        &mut relevance,
+        &[(".git/index", 3), (".git/HEAD", 3), (".git/MERGE_HEAD", 1)],
+    );
+    assert_eq!(delivered.len(), 2);
+    assert!(
+        delivered[0]
+            .notices
+            .iter()
+            .all(|notice| notice.relative_path == ".git" && notice.git_relevant == Some(false))
+    );
+    assert!(
+        delivered[1]
+            .notices
+            .iter()
+            .all(|notice| notice.relative_path == ".git" && notice.kind == "repository")
+    );
+}

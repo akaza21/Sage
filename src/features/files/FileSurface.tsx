@@ -70,7 +70,7 @@ export function FileSurface({
     hideFind,
     findControlRef,
     find,
-  } = useFileSurfaceModel(tab, editorInputRef, findInputRef);
+  } = useFileSurfaceModel(tab, editorInputRef, findInputRef, readOnly);
   const [previewSessionKey, setPreviewSessionKey] = useState("");
   const [sourceSessionKey, setSourceSessionKey] = useState("");
   const [goToSessionKey, setGoToSessionKey] = useState("");

@@ -8,6 +8,9 @@ export function EditorStatusItems() {
   const tabSize = useEditorSettingsStore(
     (state) => state.settings["editor.tabSize"],
   );
+  const insertSpaces = useEditorSettingsStore(
+    (state) => state.settings["editor.insertSpaces"],
+  );
   const caretLabel = caretStatusLabel(
     useEditorCaretStore((state) => state.caret),
   );
@@ -32,7 +35,9 @@ export function EditorStatusItems() {
           {caretLabel}
         </button>
       ) : null}
-      <span title="Indentation">Spaces: {tabSize}</span>
+      <span title="Indentation">
+        {insertSpaces ? "Spaces" : "Tabs"}: {tabSize}
+      </span>
       {lineEnding !== null ? <span title="Encoding">UTF-8</span> : null}
       {lineEnding && lineEnding !== "none" ? (
         <span title="End of line sequence">{lineEnding.toUpperCase()}</span>

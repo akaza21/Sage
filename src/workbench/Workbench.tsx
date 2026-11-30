@@ -386,6 +386,7 @@ export function Workbench() {
               open={terminal.visible}
               inert={resourceModal}
               pinnedChatId={pinnedAgentChatOwner()}
+              windowMode={windowMode}
             />
           )}
         />

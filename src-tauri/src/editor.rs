@@ -1,5 +1,6 @@
 mod absent;
 mod filesystem;
+mod projection;
 mod replace;
 
 use sage_core::error::{AppError, AppResult};
@@ -7,25 +8,29 @@ use sage_core::error::{AppError, AppResult};
 pub use self::replace::{DiskReplace, read_for_replace, replace_on_disk, replaced_file_text};
 
 pub use self::absent::{ABSENT_FINGERPRINT, rebase_buffer};
-use self::absent::{create_document, deleted_conflict, deleted_document, disk_version};
+use self::absent::{create_document, deleted_document, disk_version};
 use self::filesystem::{
     DiskDocument, HeldParent, cleanup_failed_save, cleanup_recorded_temp, ensure_path_names,
     read_disk_document, read_disk_document_if_present, split_contract_path,
     temporary_contract_path,
 };
+use self::projection::{
+    buffered_document, clean_document, conflict_result, external_change_conflict,
+};
 use crate::editor_persistence::store::EditorBufferStore;
 use crate::{
     editor_content::{
-        canonicalize_editor_content, fingerprint, materialize_content,
-        reject_oversized_materialized, reject_unsupported_content, validate_line_ending,
+        SaveFormatOptions, apply_save_formatting, canonicalize_editor_content, fingerprint,
+        materialize_content, reject_oversized_materialized, reject_unsupported_content,
+        validate_line_ending,
     },
     editor_persistence::PersistedEditorBuffer,
 };
 use sage_db::database::Database;
 use sage_domain::{
     editor::{
-        BufferSnapshotAck, BufferSnapshotRequest, DocumentVersion, EditorBufferVersion,
-        EditorConflict, EditorDocument, EditorSaveResult, RecoveredEditorBuffer,
+        BufferSnapshotAck, BufferSnapshotRequest, EditorDocument, EditorSaveResult,
+        RecoveredEditorBuffer,
     },
     resource::ResourceRef,
 };
@@ -103,12 +108,28 @@ pub fn snapshot_buffer(
     )
 }
 
+#[cfg(test)]
 pub fn save_document(
     database: &Database,
     workspace: &Workspace,
     resource: &ResourceRef,
 ) -> AppResult<EditorSaveResult> {
-    save_document_with(database, workspace, resource, |_| Ok(()))
+    save_document_internal(
+        database,
+        workspace,
+        resource,
+        SaveFormatOptions::default(),
+        |_| Ok(()),
+    )
+}
+
+pub fn save_document_with_options(
+    database: &Database,
+    workspace: &Workspace,
+    resource: &ResourceRef,
+    options: SaveFormatOptions,
+) -> AppResult<EditorSaveResult> {
+    save_document_internal(database, workspace, resource, options, |_| Ok(()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,21 +141,39 @@ enum SaveStage {
     BeforeRecoveryClear,
 }
 
+#[cfg(test)]
 fn save_document_with(
     database: &Database,
     workspace: &Workspace,
     resource: &ResourceRef,
+    observe: impl FnMut(SaveStage) -> std::io::Result<()>,
+) -> AppResult<EditorSaveResult> {
+    save_document_internal(
+        database,
+        workspace,
+        resource,
+        SaveFormatOptions::default(),
+        observe,
+    )
+}
+
+fn save_document_internal(
+    database: &Database,
+    workspace: &Workspace,
+    resource: &ResourceRef,
+    options: SaveFormatOptions,
     mut observe: impl FnMut(SaveStage) -> std::io::Result<()>,
 ) -> AppResult<EditorSaveResult> {
     let resource = normalized_resource(workspace, resource)?;
     let path = resource.relative_path.clone();
-    let Some(buffer) = database.editor_buffer(workspace.project_id(), &resource)? else {
+    let Some(mut buffer) = database.editor_buffer(workspace.project_id(), &resource)? else {
         return Ok(EditorSaveResult {
             outcome: "unchanged".into(),
             document: clean_document(resource, read_disk_document(workspace, &path)?),
         });
     };
     validate_persisted_buffer(&buffer)?;
+    let materialized = apply_save_formatting(&mut buffer, options)?;
 
     let disk = read_disk_document_if_present(workspace, &path)?;
     if buffer.base_fingerprint == ABSENT_FINGERPRINT {
@@ -148,13 +187,6 @@ fn save_document_with(
         disk => return Ok(conflict_result(resource, disk, buffer)),
     };
 
-    let materialized = materialize_content(&buffer.content, &buffer.line_ending);
-    reject_oversized_materialized(&materialized)?;
-    if fingerprint(materialized.as_bytes()) != buffer.buffer_fingerprint {
-        return Err(AppError::InvalidRequest(
-            "durable editor buffer fingerprint is inconsistent".into(),
-        ));
-    }
     if buffer.buffer_fingerprint == buffer.base_fingerprint {
         database.delete_editor_buffer(workspace.project_id(), &resource)?;
         return Ok(EditorSaveResult {
@@ -331,76 +363,6 @@ pub fn recovered_buffers(
                 })
                 .collect()
         })
-}
-
-fn clean_document(resource: ResourceRef, disk: DiskDocument) -> EditorDocument {
-    EditorDocument {
-        resource,
-        base: disk.version.clone(),
-        buffer: EditorBufferVersion {
-            fingerprint: disk.version.fingerprint.clone(),
-            byte_len: disk.canonical_content.len() as u64,
-            revision: 0,
-            content: disk.canonical_content,
-        },
-        line_ending: disk.line_ending,
-        dirty: false,
-        conflict: None,
-        disk: disk.version,
-    }
-}
-
-fn buffered_document(
-    resource: ResourceRef,
-    disk: Option<DiskDocument>,
-    buffer: PersistedEditorBuffer,
-) -> EditorDocument {
-    let disk = disk_version(disk.as_ref());
-    let conflict = (disk.fingerprint != buffer.base_fingerprint).then(|| {
-        if disk.fingerprint == ABSENT_FINGERPRINT {
-            deleted_conflict()
-        } else {
-            external_change_conflict()
-        }
-    });
-    EditorDocument {
-        resource,
-        disk,
-        base: DocumentVersion {
-            fingerprint: buffer.base_fingerprint,
-            byte_len: buffer.base_byte_len,
-            modified_at: buffer.base_modified_at,
-        },
-        buffer: EditorBufferVersion {
-            fingerprint: buffer.buffer_fingerprint,
-            byte_len: buffer.byte_len,
-            revision: buffer.revision,
-            content: buffer.content,
-        },
-        line_ending: buffer.line_ending,
-        dirty: true,
-        conflict,
-    }
-}
-
-fn external_change_conflict() -> EditorConflict {
-    EditorConflict {
-        kind: "external-change".into(),
-        message: "The file changed on disk after this buffer was opened. Reload it, keep your \
-                  version, or compare the two."
-            .into(),
-    }
-}
-
-fn conflict_result(
-    resource: ResourceRef,
-    disk: Option<DiskDocument>,
-    buffer: PersistedEditorBuffer,
-) -> EditorSaveResult {
-    EditorSaveResult {
-        outcome: "conflict".into(),
-        document: buffered_document(resource, disk, buffer),
-    }
 }
 
 fn normalized_resource(workspace: &Workspace, resource: &ResourceRef) -> AppResult<ResourceRef> {

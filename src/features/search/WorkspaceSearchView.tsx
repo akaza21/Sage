@@ -2,17 +2,17 @@ import {
   ChevronsUpDown,
   LoaderCircle,
   RefreshCw,
-  ChevronDown,
-  ChevronRight,
   Replace,
 } from "../../ui/leanIcons";
 
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 
+import { useWorkbenchStore } from "../../app/store";
 import {
   keymapBinding,
   matchesPlatformChord,
 } from "../../domain/keymapRegistry";
+import { resourceKey } from "../../domain/resourceIdentity";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 
 import type {
@@ -21,12 +21,11 @@ import type {
   WorkspaceSearchMatch,
   WorkspaceSearchNavigationRequest,
 } from "./workspaceSearchDomain";
-import { searchResultFileName } from "./searchResultFileName";
 import { WORKSPACE_SEARCH_LIMITS } from "./workspaceSearchLimits";
 import { workspaceSearchDesktop } from "./workspaceSearchDesktop";
 import { useWorkspaceSearch } from "./useWorkspaceSearch";
 import { WorkspaceSearchCommandBar } from "./WorkspaceSearchCommandBar";
-import { FileKindIcon } from "../files/FileKindIcon";
+import { WorkspaceSearchResults } from "./WorkspaceSearchResults";
 import type { WorkspaceReplaceGateway } from "./workspaceReplace";
 import {
   loadReplace,
@@ -34,8 +33,7 @@ import {
   preloadReplace,
   preloadReplaceWhenIdle,
 } from "./workspaceReplaceLoader";
-import type { ReplaceState } from "./WorkspaceReplaceParts";
-import { highlightPreview } from "./workspaceSearchHighlight";
+import type { ReplaceContext, ReplaceState } from "./WorkspaceReplaceParts";
 
 interface WorkspaceSearchViewProps {
   projectId: string | null;
@@ -145,14 +143,25 @@ export function WorkspaceSearchView({
   }, [matches]);
   const allCollapsed =
     groups.length > 0 && groups.every(([key]) => collapsedPaths.has(key));
-  const replace =
+  const replace: ReplaceContext | undefined =
     replaceOpen && parts
       ? {
           state: replaceState,
           setState: setReplaceState,
           search: state,
           gateway: replaceGateway,
-          onReplaced: () => void refresh(),
+          onReplaced: (diskReplaced) => {
+            if (diskReplaced.length > 0) {
+              useWorkbenchStore.setState((s) => {
+                const diffs = { ...s.diffs };
+                for (const file of diskReplaced)
+                  delete diffs[resourceKey(file)];
+                return { diffs };
+              });
+              void useWorkbenchStore.getState().refreshRepository();
+            }
+            void refresh();
+          },
           files: groups.map(([, fileMatches]) => fileMatches[0].resource),
           projectId,
         }
@@ -291,117 +300,27 @@ export function WorkspaceSearchView({
                 No matches found for "{state.response.query}".
               </p>
             ) : (
-              <div
-                className={
-                  replace
-                    ? "workspace-search__results workspace-replace"
-                    : "workspace-search__results"
+              <WorkspaceSearchResults
+                groups={groups}
+                collapsedPaths={collapsedPaths}
+                onToggleCollapse={(key) =>
+                  setCollapsedPaths((current) => {
+                    const next = new Set(current);
+                    if (next.has(key)) next.delete(key);
+                    else next.add(key);
+                    return next;
+                  })
                 }
-                role="list"
-              >
-                {groups.map(([key, fileMatches]) => {
-                  const first = fileMatches[0];
-                  const collapsed = collapsedPaths.has(key);
-                  const relativePath = first.resource.relativePath;
-                  const fileName =
-                    searchResultFileName(relativePath) || relativePath;
-                  const directory = relativePath
-                    .slice(
-                      0,
-                      Math.max(0, relativePath.length - fileName.length),
-                    )
-                    .replace(/[\\/]$/, "");
-                  const rootName =
-                    rootNames.get(first.resource.rootId) ?? "Root";
-                  return (
-                    <section className="workspace-search__file-group" key={key}>
-                      <button
-                        className="workspace-search__file-heading"
-                        type="button"
-                        aria-expanded={!collapsed}
-                        aria-label={`${collapsed ? "Expand" : "Collapse"} results for ${relativePath}`}
-                        title={relativePath}
-                        onClick={() =>
-                          setCollapsedPaths((current) => {
-                            const next = new Set(current);
-                            if (next.has(key)) next.delete(key);
-                            else next.add(key);
-                            return next;
-                          })
-                        }
-                      >
-                        {collapsed ? (
-                          <ChevronRight size={14} aria-hidden="true" />
-                        ) : (
-                          <ChevronDown size={14} aria-hidden="true" />
-                        )}
-                        <FileKindIcon path={relativePath} entryKind="file" />
-                        <span className="workspace-search__file-identity">
-                          <strong>{fileName}</strong>
-                          <span>
-                            {directory
-                              ? `${rootName} › ${directory}`
-                              : rootName}
-                          </span>
-                        </span>
-                        <span className="workspace-search__file-count">
-                          {fileMatches.length}
-                        </span>
-                      </button>
-                      {replace && parts && (
-                        <parts.ReplaceFileAction
-                          context={replace}
-                          resource={first.resource}
-                        />
-                      )}
-                      {!collapsed
-                        ? fileMatches.map((match, index) => (
-                            <div
-                              key={`${match.lineNumber}:${match.columnNumber}:${index}`}
-                              role="listitem"
-                            >
-                              <button
-                                className="workspace-search__result"
-                                type="button"
-                                aria-label={`Open ${match.resource.relativePath} at line ${match.lineNumber}, column ${match.columnNumber}`}
-                                onClick={() => openMatch(match)}
-                                onKeyDown={(event) =>
-                                  handleMatchKeyDown(event, match)
-                                }
-                              >
-                                <span className="workspace-search__preview">
-                                  {highlightPreview(
-                                    match.preview,
-                                    state.response?.query ?? "",
-                                    state.caseSensitive,
-                                    state.wholeWord,
-                                    fileMatches
-                                      .slice(0, index)
-                                      .filter(
-                                        (candidate) =>
-                                          candidate.lineNumber ===
-                                          match.lineNumber,
-                                      ).length,
-                                    state.useRegex,
-                                  )}
-                                </span>
-                                <span className="workspace-search__position">
-                                  {match.lineNumber}:{match.columnNumber}
-                                </span>
-                              </button>
-                              {replace && parts && (
-                                <parts.ReplaceMatchAction
-                                  context={replace}
-                                  match={match}
-                                />
-                              )}
-                            </div>
-                          ))
-                        : null}
-                    </section>
-                  );
-                })}
-              </div>
+                rootNames={rootNames}
+                replace={replace}
+                parts={parts}
+                query={state.response.query}
+                caseSensitive={state.caseSensitive}
+                wholeWord={state.wholeWord}
+                useRegex={state.useRegex}
+                onOpenMatch={openMatch}
+                onMatchKeyDown={handleMatchKeyDown}
+              />
             )}
           </>
         ) : null}

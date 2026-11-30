@@ -1,8 +1,18 @@
+export type EditorFontFamily =
+  "system" | "cascadiaCode" | "consolas" | "jetbrainsMono" | "firaCode";
+
+export type EditorLineHeight = "1.35" | "1.5" | "1.65" | "1.8";
+
 export interface EditorAppearance {
   fontSize: number;
+  fontFamily: EditorFontFamily;
+  lineHeight: EditorLineHeight;
   tabSize: number;
+  insertSpaces: boolean;
   wordWrap: boolean;
   lineNumbers: boolean;
+  highlightActiveLine: boolean;
+  indentGuides: boolean;
   showWhitespace: boolean;
 }
 
@@ -13,9 +23,14 @@ export interface EditorAppearance {
  */
 export const DEFAULT_EDITOR_APPEARANCE: EditorAppearance = {
   fontSize: 13,
+  fontFamily: "system",
+  lineHeight: "1.65",
   tabSize: 2,
+  insertSpaces: true,
   wordWrap: false,
   lineNumbers: true,
+  highlightActiveLine: true,
+  indentGuides: true,
   showWhitespace: false,
 };
 

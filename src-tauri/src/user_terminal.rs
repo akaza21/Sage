@@ -67,7 +67,7 @@ pub enum TerminalError {
 pub struct TerminalScope {
     pub project: SageProjectId,
     pub generation: ProjectGeneration,
-    pub chat: SageChatId,
+    pub chat: Option<SageChatId>,
 }
 
 pub struct TerminalAuthority<'a>(&'a crate::state::AppState);
@@ -155,11 +155,12 @@ struct Session {
 
 async fn chat_tab_exists(
     database: &sage_db::database::Database,
-    scope: &TerminalScope,
+    project: &SageProjectId,
+    chat: &SageChatId,
 ) -> Result<bool, TerminalError> {
     let database = database.clone();
-    let project = scope.project.clone();
-    let chat = scope.chat.clone();
+    let project = project.clone();
+    let chat = chat.clone();
     tauri::async_runtime::spawn_blocking(move || {
         database
             .connection()
@@ -189,12 +190,15 @@ impl TerminalSessionPort {
         let sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
         let (project, chat) = sessions.values().fold((0, 0), |(project, chat), session| {
             let same_project = session.scope.project == scope.project;
+            let same_chat = scope.chat.is_some() && session.scope == *scope;
             (
                 project + usize::from(same_project),
-                chat + usize::from(same_project && session.scope == *scope),
+                chat + usize::from(same_chat),
             )
         });
-        Ok(sessions.len() < MAX_GLOBAL && project < MAX_PER_PROJECT && chat < MAX_PER_CHAT)
+        Ok(sessions.len() < MAX_GLOBAL
+            && project < MAX_PER_PROJECT
+            && (scope.chat.is_none() || chat < MAX_PER_CHAT))
     }
 
     fn new(factory: Box<dyn TerminalFactory>) -> Self {
@@ -233,7 +237,9 @@ impl TerminalSessionPort {
             .lock_active_project(&scope.project, scope.generation)
             .await
             .map_err(|_| TerminalError::InvalidScope)?;
-        if !chat_tab_exists(&state.database, scope).await? {
+        if let Some(chat) = &scope.chat
+            && !chat_tab_exists(&state.database, &scope.project, chat).await?
+        {
             return Err(TerminalError::InvalidScope);
         }
         if !self.admits(scope)? {
@@ -385,7 +391,9 @@ impl TerminalSessionPort {
         project: &SageProjectId,
         chat: &SageChatId,
     ) -> Result<(), TerminalError> {
-        self.terminate_matching(|scope| &scope.project == project && &scope.chat == chat)
+        self.terminate_matching(|scope| {
+            &scope.project == project && scope.chat.as_ref() == Some(chat)
+        })
     }
 
     pub fn project_changed(

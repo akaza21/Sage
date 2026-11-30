@@ -1,5 +1,3 @@
-import { useEffect } from "react";
-
 import { boundedError } from "../../domain/errors";
 import { sameResource } from "../../domain/resourceIdentity";
 import type {
@@ -14,6 +12,14 @@ import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import type { EditorContent, EditorContentBase } from "./editorContent";
 
 export const EDITOR_SNAPSHOT_DELAY_MS = 750;
+
+let formatBeforeSave: ((content: EditorContent) => string | null) | undefined;
+
+export function setSaveContentFormatter(
+  formatter: ((content: EditorContent) => string | null) | undefined,
+): void {
+  formatBeforeSave = formatter;
+}
 
 const MAX_SNAPSHOTS_PER_FLUSH = 8;
 
@@ -55,18 +61,15 @@ export interface EditorStateBridge {
   ): void;
 }
 
-interface EditorLifecycleState {
+export interface EditorLifecycleState {
   phase: "loading" | "error" | "ready";
   resource: ResourceRef;
   revision?: number;
   persistedRevision?: number;
-}
-
-interface FileEditorLifecycleOptions {
-  resource: ResourceRef | undefined;
-  editor: EditorLifecycleState | null;
-  loadEditor(resource: ResourceRef): Promise<void>;
-  flushActiveEditor(): Promise<void>;
+  saving?: boolean;
+  message?: string | null;
+  unstored?: string;
+  document?: { conflict: unknown | null };
 }
 
 export interface FileEditorController {
@@ -252,8 +255,12 @@ function createFileEditorController(editor: EditorPort): FileEditorController {
       if (!active || !canCommit(active.resource)) {
         return null;
       }
+      const formatted = formatBeforeSave?.(active.content) ?? null;
       bridge.setActiveEditor({
         ...active,
+        ...(formatted !== null
+          ? { content: formatted, revision: active.revision + 1 }
+          : {}),
         saving: true,
         message: null,
         details: undefined,
@@ -313,45 +320,4 @@ export function getFileEditorController(): FileEditorController {
     getWorkbenchPorts().editor,
   );
   return sharedFileEditorController;
-}
-
-export function useFileEditorLifecycle(
-  controller: FileEditorController,
-  {
-    resource,
-    editor,
-    loadEditor,
-    flushActiveEditor,
-  }: FileEditorLifecycleOptions,
-) {
-  const editorPhase = editor?.phase;
-  const editorResource = editor?.resource;
-  const revision = editor?.revision ?? 0;
-  const persistedRevision = editor?.persistedRevision ?? 0;
-
-  useEffect(() => {
-    if (resource) {
-      void loadEditor(resource);
-    }
-  }, [loadEditor, resource]);
-
-  useEffect(() => {
-    if (
-      !resource ||
-      editorPhase !== "ready" ||
-      !sameResource(editorResource, resource) ||
-      revision <= persistedRevision
-    ) {
-      return;
-    }
-    return controller.scheduleSnapshot(flushActiveEditor);
-  }, [
-    controller,
-    editorPhase,
-    editorResource,
-    flushActiveEditor,
-    persistedRevision,
-    resource,
-    revision,
-  ]);
 }

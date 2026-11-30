@@ -50,7 +50,7 @@ export interface ReplaceContext {
   search: WorkspaceSearchState;
   /** The native gateway when left out. */
   gateway?: WorkspaceReplaceGateway;
-  onReplaced: () => void;
+  onReplaced: (diskReplaced: readonly ResourceRef[]) => void;
   files: ResourceRef[];
   projectId: string | null;
 }
@@ -151,12 +151,16 @@ async function start(
 async function confirm(context: ReplaceContext, plan: ReplacePlan) {
   update(context, { step: { kind: "applying", plan } });
   let report: ReplaceReport;
+  let diskReplaced: ResourceRef[] = [];
   try {
     const { applyReplacePlan } = await loadApply();
     const outcome = await applyReplacePlan(
       plan,
       context.gateway ?? workspaceReplaceDesktop,
     );
+    diskReplaced = plan.files
+      .filter((f) => f.target.kind === "disk")
+      .map((f) => f.resource);
     report = {
       message: `Replaced ${counted(outcome.matchCount, "match", "matches")} in ${counted(outcome.fileCount, "file", "files")}.`,
       problems: [...plan.problems, ...outcome.problems],
@@ -165,7 +169,7 @@ async function confirm(context: ReplaceContext, plan: ReplacePlan) {
     report = { message: `Couldn't replace: ${errorText(error)}`, problems: [] };
   }
   update(context, { step: { kind: "idle" }, report });
-  context.onReplaced();
+  context.onReplaced(diskReplaced);
 }
 
 export function ReplaceRow({ context }: { context: ReplaceContext }) {

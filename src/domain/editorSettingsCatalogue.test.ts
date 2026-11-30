@@ -14,10 +14,12 @@ import {
   MAX_GLOBS,
   sameEditorSettingValue,
 } from "./editorSettingsCatalogue";
+import { EDITOR_SETTING_COPY } from "./editorSettingsCopy";
 import {
-  EDITOR_SETTING_COPY,
+  EDITOR_SETTING_CHOICE_LABELS,
   EDITOR_SETTING_GROUPS,
-} from "./editorSettingsCopy";
+  EDITOR_SETTING_UNITS,
+} from "../workbench/settings/editorSettingControlCopy";
 import { MAX_PATH_GLOB_BYTES } from "./pathGlob";
 
 const spec = (key: string): EditorSettingSpec => {
@@ -80,9 +82,14 @@ describe("editor settings catalogue", () => {
       expect(settings).toEqual(answer);
       expect(editorAppearanceFrom(settings)).toEqual({
         fontSize: answer["editor.fontSize"],
+        fontFamily: answer["editor.fontFamily"],
+        lineHeight: answer["editor.lineHeight"],
         tabSize: answer["editor.tabSize"],
+        insertSpaces: answer["editor.insertSpaces"],
         wordWrap: answer["editor.wordWrap"],
         lineNumbers: answer["editor.lineNumbers"],
+        highlightActiveLine: answer["editor.highlightActiveLine"],
+        indentGuides: answer["editor.indentGuides"],
         showWhitespace: answer["editor.renderWhitespace"],
       });
     }
@@ -109,11 +116,27 @@ describe("editor settings catalogue", () => {
       expect(admitEditorSetting(entry, entry.default)).toEqual(entry.default);
       expect(copy.label).not.toBe("");
       expect(copy.description).not.toBe("");
-      expect(copy.unit !== undefined).toBe(entry.kind === "integer");
-      expect(copy.choiceLabels !== undefined).toBe(entry.kind === "choice");
+      const unit = EDITOR_SETTING_UNITS[entry.key];
+      const choiceLabels = EDITOR_SETTING_CHOICE_LABELS[entry.key];
+      expect(unit !== undefined).toBe(entry.kind === "integer");
+      expect(choiceLabels !== undefined).toBe(
+        entry.kind === "choice" && entry.key !== "editor.lineHeight",
+      );
       if (entry.kind === "choice") {
         for (const choice of entry.choices) {
-          expect(copy.choiceLabels?.[choice]).toHaveLength(2);
+          if (entry.key === "editor.lineHeight") {
+            expect(Number(choice)).toBeGreaterThan(0);
+            continue;
+          }
+          const label = choiceLabels?.[choice];
+          if (Array.isArray(label)) {
+            expect(label).toHaveLength(2);
+            expect(label.every((part) => part.trim().length > 0)).toBe(true);
+          } else {
+            expect(typeof label === "string" && label.trim().length > 0).toBe(
+              true,
+            );
+          }
         }
       }
     }

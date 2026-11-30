@@ -84,6 +84,57 @@ pub(crate) fn reject_oversized_materialized(content: &str) -> AppResult<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SaveFormatOptions {
+    pub trim_trailing_whitespace: bool,
+    pub insert_final_newline: bool,
+}
+
+impl SaveFormatOptions {
+    pub fn from_settings(settings: &crate::settings_store::EditorSettings) -> Self {
+        Self {
+            trim_trailing_whitespace: matches!(
+                settings.get("files.trimTrailingWhitespace"),
+                Some(crate::settings_store::EditorValue::Bool(true))
+            ),
+            insert_final_newline: matches!(
+                settings.get("files.insertFinalNewline"),
+                Some(crate::settings_store::EditorValue::Bool(true))
+            ),
+        }
+    }
+}
+
+pub(crate) fn format_content_for_save(content: &str, options: SaveFormatOptions) -> String {
+    let mut result = if options.trim_trailing_whitespace {
+        content
+            .split('\n')
+            .map(|line| line.trim_end_matches([' ', '\t']))
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        content.to_owned()
+    };
+    if options.insert_final_newline && !result.is_empty() && !result.ends_with('\n') {
+        result.push('\n');
+    }
+    result
+}
+
+pub(crate) fn apply_save_formatting(
+    buffer: &mut crate::editor_persistence::PersistedEditorBuffer,
+    options: SaveFormatOptions,
+) -> AppResult<String> {
+    let formatted = format_content_for_save(&buffer.content, options);
+    let materialized = materialize_content(&formatted, &buffer.line_ending);
+    reject_oversized_materialized(&materialized)?;
+    if formatted != buffer.content {
+        buffer.buffer_fingerprint = fingerprint(materialized.as_bytes());
+        buffer.content = formatted;
+    }
+    Ok(materialized)
+}
+
 #[cfg(test)]
 mod tests {
     use std::{hint::black_box, time::Instant};

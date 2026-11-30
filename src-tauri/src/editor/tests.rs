@@ -10,7 +10,9 @@ use super::*;
 use crate::editor_coordination::{EditorOperationCoordinator, EditorOperationKind};
 use crate::editor_persistence::store::EditorBufferStore;
 use crate::project_registry::create::ProjectCreateStore;
-use sage_domain::editor::{BufferRebaseRequest, BufferSnapshotRequest, DocumentVersion};
+use sage_domain::editor::{
+    BufferRebaseRequest, BufferSnapshotRequest, DocumentVersion, EditorBufferVersion,
+};
 use sage_workspace::MAX_EDITABLE_BYTES;
 
 struct Fixture {
@@ -1804,4 +1806,54 @@ fn a_snapshot_says_whether_its_text_is_the_stored_buffer() {
     assert!(snapshot("other\n", 2).is_err());
     assert!(snapshot("base\n", 2).is_err());
     assert_eq!(fixture.buffer(path).unwrap().content, "two\n");
+}
+
+#[test]
+fn save_with_formatting_trims_trailing_whitespace_and_inserts_final_newline() {
+    let fixture = Fixture::new();
+    let path = "formatted.txt";
+    fixture.write(path, b"one\n");
+    let opened = open_document(fixture.database(), &fixture.workspace, path).unwrap();
+    snapshot_buffer(
+        fixture.database(),
+        &fixture.workspace,
+        snapshot_request(&opened, "alpha   \t\nbeta  ", 1),
+    )
+    .unwrap();
+    let saved = save_document_with_options(
+        fixture.database(),
+        &fixture.workspace,
+        &fixture.resource(path),
+        crate::editor_content::SaveFormatOptions {
+            trim_trailing_whitespace: true,
+            insert_final_newline: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(saved.outcome, "saved");
+    assert_eq!(saved.document.buffer.content, "alpha\nbeta\n");
+    assert_eq!(fs::read(fixture.root.join(path)).unwrap(), b"alpha\nbeta\n");
+
+    // Empty files stay empty even when insert_final_newline is enabled.
+    let empty_path = "empty.txt";
+    fixture.write(empty_path, b"seed\n");
+    let empty_doc = open_document(fixture.database(), &fixture.workspace, empty_path).unwrap();
+    snapshot_buffer(
+        fixture.database(),
+        &fixture.workspace,
+        snapshot_request(&empty_doc, "   \t", 1),
+    )
+    .unwrap();
+    let saved_empty = save_document_with_options(
+        fixture.database(),
+        &fixture.workspace,
+        &fixture.resource(empty_path),
+        crate::editor_content::SaveFormatOptions {
+            trim_trailing_whitespace: true,
+            insert_final_newline: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(saved_empty.document.buffer.content, "");
+    assert_eq!(fs::read(fixture.root.join(empty_path)).unwrap(), b"");
 }
