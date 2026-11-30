@@ -41,21 +41,67 @@ export function withSubagentNames(
   items: readonly AcpItem[],
 ): readonly AcpItem[] {
   const identities = subagentIdentities(items);
-  return items.map((item) => {
-    if (item.kind !== "collaboration" || !item.payload.agentKeys?.length)
-      return item;
-    const receiverLabels = item.payload.agentKeys.map(
+  const native = new Map<string, "started" | "completed" | "interrupted">();
+  for (const item of items) {
+    if (item.kind !== "collaboration") continue;
+    const { agentKey, agentKeys, operation } = item.payload;
+    if (!agentKey || agentKeys?.length) continue;
+    const key = identity(item, agentKey);
+    if (operation === "started") native.set(key, operation);
+    else if (
+      native.has(key) &&
+      (operation === "completed" || operation === "interrupted")
+    )
+      native.set(key, operation);
+  }
+  const out: AcpItem[] = [];
+  for (const item of items) {
+    if (item.kind !== "collaboration") {
+      out.push(item);
+      continue;
+    }
+    const { agentKey, agentKeys, operation, label, summary, receiverLabels } =
+      item.payload;
+    if (agentKey && !agentKeys?.length) {
+      const key = identity(item, agentKey);
+      const end = native.get(key);
+      if (end && end !== "started") {
+        if (operation === "started") {
+          const name = identities.get(key);
+          out.push({
+            ...item,
+            payload: {
+              ...item.payload,
+              operation: end,
+              label: label === "Subagent" && name ? name : label,
+            },
+          });
+          continue;
+        }
+        if (
+          (operation === "completed" || operation === "interrupted") &&
+          !summary.trim()
+        )
+          continue;
+      }
+    }
+    if (!agentKeys?.length) {
+      out.push(item);
+      continue;
+    }
+    const next = agentKeys.map(
       (key, index) =>
-        (item.payload.receiverLabels.length === item.payload.agentKeys?.length
-          ? item.payload.receiverLabels[index]?.trim()
+        (receiverLabels.length === agentKeys.length
+          ? receiverLabels[index]?.trim()
           : "") ||
         identities.get(identity(item, key)) ||
         "",
     );
-    return receiverLabels.some(
-      (label, index) => label !== item.payload.receiverLabels[index],
-    )
-      ? { ...item, payload: { ...item.payload, receiverLabels } }
-      : item;
-  });
+    out.push(
+      next.some((value, index) => value !== receiverLabels[index])
+        ? { ...item, payload: { ...item.payload, receiverLabels: next } }
+        : item,
+    );
+  }
+  return out;
 }

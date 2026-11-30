@@ -293,6 +293,8 @@ export const CollaborationItem = memo(
         (item, index) =>
           item.id === rightItems[index].id &&
           item.revision === rightItems[index].revision &&
+          item.payload.operation === rightItems[index].payload.operation &&
+          item.payload.label === rightItems[index].payload.label &&
           item.payload.summary === rightItems[index].payload.summary &&
           item.payload.receiverLabels.join("\0") ===
             rightItems[index].payload.receiverLabels.join("\0"),

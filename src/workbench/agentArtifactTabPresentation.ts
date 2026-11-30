@@ -52,14 +52,25 @@ export function liveAgent(status: AgentStatus | undefined) {
   return status === "starting" || status === "working";
 }
 
+const AGENT_STATUS: Record<string, AgentStatus> = {
+  pendingInit: "starting",
+  running: "working",
+  completed: "done",
+  shutdown: "stopped",
+  interrupted: "stopped",
+  errored: "failed",
+  notFound: "failed",
+  unknown: "unknown",
+};
+
+const NATIVE_STATUS: Record<string, AgentStatus> = {
+  started: "working",
+  completed: "done",
+  interrupted: "stopped",
+};
+
 function agentStatus(state: string | undefined): AgentStatus | null {
-  if (state === "pendingInit") return "starting";
-  if (state === "running") return "working";
-  if (state === "completed") return "done";
-  if (state === "shutdown" || state === "interrupted") return "stopped";
-  if (state === "errored" || state === "notFound") return "failed";
-  if (state === "unknown") return state;
-  return null;
+  return (state && AGENT_STATUS[state]) || null;
 }
 
 /** The newest turns, holding at most a bounded number of items, oldest first. */
@@ -98,19 +109,15 @@ export function projectRecentAgents(
       continue;
     for (const item of turn.items) {
       if (item.kind === "collaboration") {
-        if (item.payload.operation !== "spawnAgent" && item.payload.agentKey) {
-          const invocation = latestInvocation.get(item.payload.agentKey);
+        const { payload } = item;
+        if (payload.operation !== "spawnAgent" && payload.agentKey) {
+          const { agentKey, operation } = payload;
+          const invocation = latestInvocation.get(agentKey);
           const agent = invocation ? agents.get(invocation) : null;
-          const target = childTarget(
-            page,
-            turn.sessionId,
-            item,
-            item.payload.agentKey,
-          );
-          const label = item.payload.label?.trim();
-          const operation = item.payload.operation;
-          const live = liveAgent(agent?.status);
-          if (invocation && agent)
+          const target = childTarget(page, turn.sessionId, item, agentKey);
+          const label = payload.label?.trim();
+          const next = operation ? NATIVE_STATUS[operation] : undefined;
+          if (invocation && agent) {
             agents.set(invocation, {
               ...agent,
               ...(target
@@ -120,38 +127,44 @@ export function projectRecentAgents(
                       agent.label === "Subagent" && label ? label : agent.label,
                   }
                 : {}),
-              status: current.has(invocation)
-                ? agent.status
-                : operation === "interrupted"
-                  ? "stopped"
-                  : live && operation === "completed"
-                    ? "done"
-                    : live && operation === "started"
-                      ? "working"
-                      : agent.status,
+              status:
+                current.has(invocation) || !next
+                  ? agent.status
+                  : next === "stopped" || liveAgent(agent.status)
+                    ? next
+                    : agent.status,
             });
+          } else if (!payload.agentKeys?.length && next) {
+            const id = `${item.id}:${agentKey}`;
+            latestInvocation.set(agentKey, id);
+            agents.set(id, {
+              id,
+              label: label || "Subagent",
+              status: next,
+              agentKey,
+              ...(target ? { target } : {}),
+            });
+          }
         }
-        const states = (item.payload.agentStates ?? []).slice(
+        const states = (payload.agentStates ?? []).slice(
           0,
           MAX_RESOURCE_DETAILS_PER_ITEM,
         );
-        if (item.payload.operation === "spawnAgent") {
-          for (const [index, key] of (item.payload.agentKeys ?? [])
+        if (payload.operation === "spawnAgent") {
+          for (const [index, key] of (payload.agentKeys ?? [])
             .slice(0, MAX_RESOURCE_DETAILS_PER_ITEM)
             .entries()) {
             const invocation = `${item.id}:${key}`;
             latestInvocation.set(key, invocation);
-            if (item.payload.currentAgents?.includes(key))
-              current.add(invocation);
-            const state = states.find(([agent]) => agent === key)?.[1];
-            const label =
-              item.payload.receiverLabels[index]?.trim() || "Subagent";
-            const status = agentStatus(state);
+            if (payload.currentAgents?.includes(key)) current.add(invocation);
+            const status = agentStatus(
+              states.find(([agent]) => agent === key)?.[1],
+            );
             const target = childTarget(page, turn.sessionId, item, key);
             if (status)
               agents.set(invocation, {
                 id: invocation,
-                label,
+                label: payload.receiverLabels[index]?.trim() || "Subagent",
                 status,
                 agentKey: key,
                 ...(target ? { target } : {}),
@@ -172,8 +185,8 @@ export function projectRecentAgents(
                 ...agent,
                 id: invocation,
                 label:
-                  item.payload.receiverLabels[
-                    (item.payload.agentKeys ?? []).indexOf(key)
+                  payload.receiverLabels[
+                    (payload.agentKeys ?? []).indexOf(key)
                   ]?.trim() ||
                   agent?.label ||
                   "Subagent",

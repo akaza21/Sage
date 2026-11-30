@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 
 import type { AcpChatPage, AcpItem } from "../domain/acp";
 import { projectRecentAgents } from "./agentArtifactTabPresentation";
+import { invocationOf } from "./SubagentResourceRows";
 
 function event(
   id: string,
@@ -219,4 +220,53 @@ it("keeps a resumed child working past an earlier wait that saw it complete", ()
   expect(summary([spawn("running", ["a"]), waited, native])[0].status).toBe(
     "working",
   );
+});
+
+it("projects native Codex subAgentActivity started/completed items without a spawnAgent item", () => {
+  const native = (id: string, operation: string, key: string, label: string) =>
+    ({
+      id,
+      projectId: "project",
+      chatId: "chat",
+      sessionId: "session",
+      kind: "collaboration",
+      payload: {
+        operation,
+        label,
+        agentKey: key,
+        agentKeys: [],
+        receiverLabels: [],
+        agentStates: [],
+      },
+    }) as unknown as AcpItem;
+
+  const started = [
+    native("s-gpu", "started", "thread-gpu", "gpu"),
+    native("s-cpu", "started", "thread-cpu", "cpu"),
+    native("s-mem", "started", "thread-mem", "memory"),
+  ];
+  const live = summary(started);
+  expect(live.map((a) => [a.label, a.status, Boolean(a.target)])).toEqual([
+    ["gpu", "working", true],
+    ["cpu", "working", true],
+    ["memory", "working", true],
+  ]);
+
+  const settled = summary([
+    ...started,
+    native("d-cpu", "completed", "thread-cpu", "cpu"),
+    native("d-mem", "interrupted", "thread-mem", "memory"),
+  ]);
+  expect(settled.map((a) => [a.label, a.status])).toEqual([
+    ["gpu", "working"],
+    ["cpu", "done"],
+    ["memory", "stopped"],
+  ]);
+
+  const page = {
+    projectId: "project",
+    chatId: "chat",
+    turns: [{ id: "turn", sessionId: "session", items: started }],
+  } as unknown as AcpChatPage;
+  expect(invocationOf(page, "s-gpu", "thread-gpu")).toBe("s-gpu:thread-gpu");
 });

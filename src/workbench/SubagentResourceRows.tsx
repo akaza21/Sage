@@ -1,21 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { openSubagentTab } from "../app/openSubagentTab";
-import type { AcpChatPage, AcpItem } from "../domain/acpProjection";
+import type { AcpChatPage } from "../domain/acpProjection";
 import { Check, Circle, CircleX, LoaderCircle } from "../ui/leanIcons";
 import { focusPopoverDialog } from "../ui/menuPopoverDialogFocus";
 import { liveAgent, type RecentAgent } from "./agentArtifactTabPresentation";
 
 export type SubagentTime = { startedAt: number; updatedAt: number };
-
-export function childActivityLabel(item: AcpItem): string {
-  if (item.kind === "toolCall") return item.payload.presentation.label;
-  if (item.kind === "collaboration") return item.payload.label;
-  if (item.kind === "thoughtSummary") return "Thought summary";
-  if (item.kind === "plan") return "Plan";
-  if (item.kind === "error") return item.payload.code;
-  return item.kind === "text" ? "Message" : "Activity";
-}
 
 const statusText = {
   starting: "Starting",
@@ -45,7 +36,7 @@ export function choiceName(page: AcpChatPage, category: string, value: string) {
   return value;
 }
 
-/** Bind observations to the latest preceding spawn, not a later reused key. */
+/** Bind observations to the latest preceding spawn or native start, not a later reused key. */
 export function invocationOf(
   page: AcpChatPage,
   itemId: string,
@@ -54,12 +45,23 @@ export function invocationOf(
   let spawn: string | null = null;
   for (const turn of page.turns)
     for (const item of turn.items) {
-      if (
-        item.kind === "collaboration" &&
-        item.payload.operation === "spawnAgent" &&
-        item.payload.agentKeys?.includes(agentKey)
-      )
-        spawn = item.id;
+      if (item.kind === "collaboration") {
+        if (
+          item.payload.operation === "spawnAgent" &&
+          item.payload.agentKeys?.includes(agentKey)
+        ) {
+          spawn = item.id;
+        } else if (
+          !spawn &&
+          item.payload.agentKey === agentKey &&
+          (item.payload.agentKeys?.length ?? 0) === 0 &&
+          (item.payload.operation === "started" ||
+            item.payload.operation === "completed" ||
+            item.payload.operation === "interrupted")
+        ) {
+          spawn = item.id;
+        }
+      }
       if (item.id === itemId) return spawn && `${spawn}:${agentKey}`;
     }
   return null;
@@ -180,17 +182,21 @@ export function SubagentResourceRows({
         const age = time
           ? `${Math.max(0, Math.floor(((liveAgent(agent.status) ? now : time.updatedAt) - time.startedAt) / 1_000))}s`
           : null;
+        const displayLabel =
+          agent.label === "Subagent" && agents.length > 1
+            ? `Subagent ${index + 1}`
+            : agent.label;
         return (
           <Row
             className="agent-overview__row agent-task-header__agent agent-task-header__resource-row"
             key={agent.id}
-            title={agent.label}
+            title={displayLabel}
             {...(target
               ? {
                   type: "button" as const,
                   "aria-label": `Open subagent ${agent.label === "Subagent" ? `Subagent ${index + 1}, ${agent.status}` : agent.label}`,
                   onClick: () => {
-                    openSubagentTab({ ...target, label: agent.label });
+                    openSubagentTab({ ...target, label: displayLabel });
                     onSelect();
                   },
                 }
@@ -198,7 +204,7 @@ export function SubagentResourceRows({
           >
             <span className="agent-subagent-row__main">
               <SubagentStatusIcon status={agent.status} />
-              <span className="agent-subagent-row__label">{agent.label}</span>
+              <span className="agent-subagent-row__label">{displayLabel}</span>
             </span>
             <span className="agent-subagent-row__status">
               <span>{statusText[agent.status]}</span>

@@ -556,6 +556,47 @@ describe("Subagent activity rows", () => {
       view.unmount();
     }
   });
+
+  it("hides empty Codex wait rows and reconciles native started/completed subagents across prose", () => {
+    const native = (
+      id: string,
+      operation: "started" | "completed" | "wait",
+      key: string | null,
+      label: string,
+    ): Collaboration =>
+      ({
+        ...child(key ?? id, ""),
+        id,
+        payload: {
+          label,
+          summary: "",
+          activityId: null,
+          operation,
+          agentKey: key,
+          agentKeys: [],
+          receiverLabels: [],
+          agentStates: [],
+        },
+      }) as unknown as Collaboration;
+
+    activities([
+      native("s-gpu", "started", "thread-gpu", "gpu"),
+      native("s-cpu", "started", "thread-cpu", "cpu"),
+      native("w-1", "wait", null, "wait"),
+      { ...child("prose", ""), kind: "text" } as unknown as AcpItem,
+      native("w-2", "wait", null, "wait"),
+      native("d-cpu", "completed", "thread-cpu", "cpu"),
+      native("d-gpu", "completed", "thread-gpu", "gpu"),
+    ]);
+
+    expect(screen.queryByText("Collaboration")).toBeNull();
+    expect(screen.queryByText("Waiting for subagent")).toBeNull();
+    expect(row("gpu and cpu finished")).toBeVisible();
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(
+      screen.getAllByRole("button", { name: /^Open Subagent: (gpu|cpu)$/ }),
+    ).toHaveLength(2);
+  });
 });
 
 describe("subagentSegments", () => {

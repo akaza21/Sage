@@ -130,14 +130,16 @@
 
 /* Plan: a bordered checklist while the Turn runs (Antigravity .plan). */
 .acp-plan {
-  margin: var(--space-1) 0;
-  padding: 6px var(--space-1);
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-1);
   border: var(--border-width) solid var(--color-hairline);
   border-radius: var(--radius-lg);
+  background: var(--color-surface);
 }
 
 .acp-plan ol {
   display: grid;
+  gap: 2px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -146,12 +148,12 @@
 .acp-plan ol > li {
   display: flex;
   min-width: 0;
-  min-height: var(--control-height-compact);
+  min-height: 30px;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  padding: 0 var(--space-3);
-  color: var(--color-text-secondary);
+  padding: 2px var(--space-3);
+  color: var(--color-text-primary);
   font-size: var(--font-size-md);
 }
 
@@ -167,6 +169,7 @@
 
 .acp-plan li[data-plan-state="inProgress"] {
   color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
 }
 
 .acp-plan li[data-plan-state="failed"] > svg {
@@ -177,17 +180,36 @@
   flex: none;
 }
 
+.acp-plan__done,
 .acp-plan__dot {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   flex: none;
   border: 1.5px solid var(--color-text-muted);
   border-radius: var(--radius-circle);
 }
 
+.acp-plan__done {
+  display: inline-grid;
+  place-items: center;
+  color: var(--color-text-muted);
+}
+
 li[data-plan-state="inProgress"] > .acp-plan__dot {
-  border: 2px dotted var(--color-accent);
-  animation: sage-spin 2.4s linear infinite;
+  border: 0;
+  border-radius: var(--radius-none);
+  background:
+    radial-gradient(circle 2px at 4px 4px, currentColor 98%, transparent),
+    radial-gradient(circle 2px at 11px 4px, currentColor 98%, transparent),
+    radial-gradient(circle 2px at 4px 11px, currentColor 98%, transparent),
+    radial-gradient(circle 2px at 11px 11px, currentColor 98%, transparent);
+  animation: acp-plan-dot-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes acp-plan-dot-pulse {
+  50% {
+    opacity: 0.45;
+  }
 }
 
 /* A settled Turn's plan, folded beside Worked for. */

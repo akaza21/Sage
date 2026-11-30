@@ -9,10 +9,14 @@ type PlanState = PlanItem["payload"]["entries"][number]["state"];
 // The protocol reports no skipped state, so none is drawn; step states
 // share the tool state wording.
 function PlanMark({ state }: { state: PlanState }) {
-  const Mark =
-    state === "completed" ? Check : state === "failed" ? XCircle : null;
-  return Mark ? (
-    <Mark size={14} aria-hidden="true" />
+  if (state === "completed")
+    return (
+      <span className="acp-plan__done" aria-hidden="true">
+        <Check size={10} />
+      </span>
+    );
+  return state === "failed" ? (
+    <XCircle size={15} aria-hidden="true" />
   ) : (
     <span className="acp-plan__dot" aria-hidden="true" />
   );

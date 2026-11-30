@@ -268,19 +268,18 @@ export function toolRollupState(
   const commands = items.every(
     (item) => item.payload.presentation.kind === "execute",
   );
-  const running = items.some((item) => item.toolState === "inProgress");
+  const states = new Set(items.map((item) => item.toolState));
+  const running = states.has("inProgress");
   if (commands && running) return "inProgress";
-  if (items.some((item) => item.toolState === "failed")) return "failed";
-  if (items.some((item) => item.toolState === "declined")) return "declined";
-  if (items.some((item) => item.toolState === "cancelled")) return "cancelled";
+  for (const state of ["failed", "declined", "cancelled"] as const)
+    if (states.has(state)) return state;
   if (
     running ||
-    (!commands && items.some((item) => !terminalToolStates.has(item.toolState)))
+    (!commands && [...states].some((state) => !terminalToolStates.has(state)))
   )
     return "inProgress";
-  if (items.some((item) => item.toolState === "waitingForApproval"))
-    return "waitingForApproval";
-  if (items.some((item) => item.toolState === "pending")) return "pending";
+  if (states.has("waitingForApproval")) return "waitingForApproval";
+  if (states.has("pending")) return "pending";
   return "completed";
 }
 
@@ -308,8 +307,20 @@ export function toolRollupDurationLabel(
 }
 
 export function groupPrimaryActivities(
-  items: readonly AcpItem[],
+  rawItems: readonly AcpItem[],
 ): readonly PrimaryActivityItem[] {
+  const items = rawItems.filter(
+    (e) =>
+      e.kind !== "collaboration" ||
+      e.payload.operation !== "wait" ||
+      !!(
+        e.payload.agentKey ||
+        e.payload.agentKeys?.length ||
+        e.payload.agentStates?.length ||
+        e.payload.summary.trim() ||
+        e.payload.receiverLabels.some((l) => l.trim())
+      ),
+  );
   const grouped: PrimaryActivityItem[] = [];
   let cursor = 0;
   while (cursor < items.length) {

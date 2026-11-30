@@ -257,22 +257,13 @@ pub(super) fn collaboration(item: &Map<String, Value>) -> Result<ItemNormalizati
             .flatten()
         })
         .collect();
-    let display = item
-        .get("agentPath")
-        .and_then(Value::as_str)
-        .filter(|value| {
-            !value.is_empty()
-                && value.len() <= 512
-                && !value.chars().any(|character| {
-                    character.is_control() || matches!(character, '/' | '\\' | ':')
-                })
-        })
-        .unwrap_or("Subagent");
+    let display = subagent_display_label(item);
     let label = if is_call {
         operation.unwrap_or("Subagent")
     } else {
         display
     };
+    let allow_spawn_meta = is_call || operation == Some("started");
     Ok((
         NormalizedPayload::Collaboration {
             label: SafeText::new("activityLabel", label).map_err(content)?,
@@ -285,23 +276,67 @@ pub(super) fn collaboration(item: &Map<String, Value>) -> Result<ItemNormalizati
             agent_key,
             agent_keys: BoundedVec::new("agentKeys", receiver_ids).map_err(content)?,
             agent_states: BoundedVec::new("agentStates", agent_states).map_err(content)?,
-            model: spawn_text(item, is_call, "model"),
-            reasoning_effort: spawn_text(item, is_call, "reasoningEffort"),
+            model: spawn_text(item, allow_spawn_meta, "model"),
+            reasoning_effort: spawn_text(item, allow_spawn_meta, "reasoningEffort"),
         },
         None,
         None,
     ))
 }
 
+fn subagent_display_label(item: &Map<String, Value>) -> &str {
+    let Some(raw) = item.get("agentPath").and_then(Value::as_str) else {
+        return "Subagent";
+    };
+    if raw.is_empty()
+        || raw.len() > 512
+        || raw
+            .chars()
+            .any(|ch| ch.is_control() || matches!(ch, '\\' | ':'))
+    {
+        return "Subagent";
+    }
+    if !raw.contains('/') {
+        return raw;
+    }
+    // Codex virtual subagent paths have the form `/root/<slug>` (e.g. `/root/gpu`).
+    // Reject filesystem paths (`/etc/...`, `/Users/...`) and traversal segments.
+    let Some(rest) = raw.strip_prefix("/root/") else {
+        return "Subagent";
+    };
+    if rest.is_empty() {
+        return "Subagent";
+    }
+    let mut leaf = None;
+    for segment in rest.split('/') {
+        if segment.is_empty()
+            || segment == "."
+            || segment == ".."
+            || !segment
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | ' '))
+        {
+            return "Subagent";
+        }
+        leaf = Some(segment);
+    }
+    leaf.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("Subagent")
+}
+
 fn spawn_text<const N: usize>(
     item: &Map<String, Value>,
-    is_call: bool,
+    allow_meta: bool,
     field: &'static str,
 ) -> Option<SafeText<N>> {
     item.get(field)
         .and_then(Value::as_str)
         .filter(|value| {
-            is_call && !value.is_empty() && value.len() <= N && !value.chars().any(char::is_control)
+            allow_meta
+                && !value.is_empty()
+                && value.len() <= N
+                && !value.chars().any(char::is_control)
         })
         .and_then(|value| SafeText::new(field, value).ok())
 }

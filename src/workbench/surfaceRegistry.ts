@@ -32,18 +32,6 @@ export function registerToolSurface(
   toolSurfaces.set(id, surface);
 }
 
-export function getRegisteredCanvasSurface(
-  kind: CanvasSurfaceKind,
-): CanvasSurface | undefined {
-  return canvasSurfaces.get(kind);
-}
-
-export function getRegisteredToolSurface(
-  id: ToolSurfaceId,
-): ToolSurface | undefined {
-  return toolSurfaces.get(id);
-}
-
 export function listRegisteredCanvasKinds(): CanvasSurfaceKind[] {
   return [...canvasSurfaces.keys()];
 }

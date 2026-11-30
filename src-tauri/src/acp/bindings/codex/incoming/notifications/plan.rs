@@ -32,7 +32,7 @@ pub(super) fn structured_plan(
         let entry = entry.as_object().ok_or(IngressError::Malformed)?;
         let state = match text(entry, "status", 32)? {
             "pending" => NormalizedPlanState::Pending,
-            "inProgress" => NormalizedPlanState::InProgress,
+            "inProgress" | "in_progress" => NormalizedPlanState::InProgress,
             "completed" => NormalizedPlanState::Completed,
             _ => return Err(IngressError::Malformed),
         };

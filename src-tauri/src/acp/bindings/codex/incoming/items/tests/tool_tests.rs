@@ -223,7 +223,13 @@ fn completed_child_activity_preserves_its_emitted_operation() {
 fn subagent_activity_uses_only_safe_display_paths() {
     for (agent_path, expected) in [
         ("Code review", "Code review"),
-        ("/root/private", "Subagent"),
+        ("/root/gpu", "gpu"),
+        ("/root/team/code_review", "code_review"),
+        ("/etc/passwd", "Subagent"),
+        ("/Users/alice/secret", "Subagent"),
+        ("/root/../secret", "Subagent"),
+        ("/root/", "Subagent"),
+        ("C:\\private\\agent", "Subagent"),
     ] {
         let activity = item(json!({
             "type": "subAgentActivity",
@@ -236,8 +242,9 @@ fn subagent_activity_uses_only_safe_display_paths() {
             .expect("activity")
             .expect("item");
         assert!(
-            matches!(payload, NormalizedPayload::Collaboration { label, agent_key: Some(key), .. }
-                if label.as_str() == expected && key.as_str() == "private-thread")
+            matches!(&payload, NormalizedPayload::Collaboration { label, agent_key: Some(key), .. }
+                if label.as_str() == expected && key.as_str() == "private-thread"),
+            "agentPath={agent_path:?} expected={expected:?} got={payload:?}"
         );
     }
 }
@@ -540,9 +547,23 @@ fn spawn_keeps_only_the_wire_supplied_bounded_model_and_effort() {
         (None, None)
     );
     assert_eq!(spawn(json!("m".repeat(257)), json!("")), (None, None));
-    let activity = item(json!({"type": "subAgentActivity", "id": "a-1",
-        "agentThreadId": "child-1", "kind": "started", "model": "gpt-6-astra"}));
-    let (payload, _, _) = normalize_item(&activity, ItemLifecycle::Completed, &UnusedMapper)
+    let activity_started = item(json!({"type": "subAgentActivity", "id": "a-1",
+        "agentThreadId": "child-1", "kind": "started", "model": "gpt-6-astra", "reasoningEffort": "medium"}));
+    let (payload, _, _) =
+        normalize_item(&activity_started, ItemLifecycle::Completed, &UnusedMapper)
+            .unwrap()
+            .unwrap();
+    assert!(matches!(
+        payload,
+        NormalizedPayload::Collaboration {
+            model: Some(ref m),
+            reasoning_effort: Some(ref e),
+            ..
+        } if m.as_str() == "gpt-6-astra" && e.as_str() == "medium"
+    ));
+    let activity_done = item(json!({"type": "subAgentActivity", "id": "a-2",
+        "agentThreadId": "child-1", "kind": "completed", "model": "gpt-6-astra"}));
+    let (payload, _, _) = normalize_item(&activity_done, ItemLifecycle::Completed, &UnusedMapper)
         .unwrap()
         .unwrap();
     assert!(matches!(

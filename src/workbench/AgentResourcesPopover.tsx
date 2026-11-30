@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import { FileDiff, FileText, GitBranch, Globe2 } from "../ui/leanIcons";
 import { Workflow } from "../ui/leanIconNodesLazy";
 import { openAgentArtifact } from "../app/openAgentArtifact";
@@ -9,12 +9,12 @@ import { openPaneBrowser } from "./AgentArtifactPaneControls";
 import { useChatArtifacts } from "./chatArtifactsStore";
 import {
   AgentOverviewEntries,
-  countBadge,
+  diffStatsNode,
+  overviewHeading,
   overviewRowButton,
   type OverviewRenderContext,
 } from "./AgentPaneLauncher";
 import type { TaskChange } from "./taskResourceProjection";
-import "./agent-resources.css";
 
 export { AgentPaneLauncher, AgentPaneAskPill } from "./AgentPaneLauncher";
 export { AgentPaneViewCanvas } from "./AgentPaneViewCanvas";
@@ -37,6 +37,7 @@ export function AgentResourcesPopover({
   onDismiss: () => void;
 }) {
   const chatArtifacts = useChatArtifacts(chatId);
+  const clearSubagent = () => useSubagentPaneStore.getState().select(false);
   const openItem = (
     item: TaskChange,
     target: "file" | "diff" | "workingTreeDiff",
@@ -49,26 +50,28 @@ export function AgentResourcesPopover({
       ...(item.diffRef ? { diffRef: item.diffRef } : {}),
     }).then((opened) => {
       if (opened) {
-        useSubagentPaneStore.getState().select(false);
+        clearSubagent();
         finish(() => {});
       }
     });
 
-  const renderBody = ({
+  const renderSections = ({
     page,
     validPage,
-    projected: { changes, outputs },
+    projected: { changes, outputs, prs, sources },
     finish,
     launch,
-  }: OverviewRenderContext) => {
+  }: OverviewRenderContext): [ReactNode, ReactNode] => {
     const visibleChanges = changes.slice(0, MAX_INLINE_CHANGES);
-    return (
+    const isStale = (item: TaskChange) =>
+      !validPage || item.owner.sessionId !== page?.currentSessionId;
+    const itemKey = (item: TaskChange) =>
+      `${item.resource.rootId}:${item.label}`;
+    return [
       <>
         {chatArtifacts.length > 0 ? (
           <section aria-label="Artifacts">
-            <strong className="agent-overview__heading">
-              Artifacts{countBadge(chatArtifacts.length)}
-            </strong>
+            {overviewHeading("Artifacts", chatArtifacts.length)}
             {chatArtifacts.map((artifact) => {
               const Icon =
                 artifact.kind === "diagram"
@@ -85,7 +88,7 @@ export function AgentResourcesPopover({
                 <Icon size={15} aria-hidden="true" />,
                 () =>
                   finish(() => {
-                    useSubagentPaneStore.getState().select(false);
+                    clearSubagent();
                     openAgentPaneView(
                       {
                         chatId,
@@ -108,9 +111,7 @@ export function AgentResourcesPopover({
         ) : null}
         {visibleChanges.length > 0 ? (
           <section aria-label="Changed files">
-            <strong className="agent-overview__heading">
-              Changed files{countBadge(changes.length)}
-            </strong>
+            {overviewHeading("Changed files", changes.length)}
             {visibleChanges.map((change) =>
               overviewRowButton(
                 change.label,
@@ -122,27 +123,12 @@ export function AgentResourcesPopover({
                     finish,
                   ),
                 {
-                  key: `${change.resource.rootId}:${change.label}`,
+                  key: itemKey(change),
                   cls: "agent-overview__change",
                   ariaLabel: `Diff ${change.label}`,
-                  disabled:
-                    !validPage ||
-                    change.owner.sessionId !== page?.currentSessionId,
+                  disabled: isStale(change),
                   title: change.label,
-                  detail:
-                    change.additions !== null || change.deletions !== null ? (
-                      <span className="agent-overview__diff-stats">
-                        {change.additions !== null
-                          ? `+${change.additions}`
-                          : ""}
-                        {change.additions !== null && change.deletions !== null
-                          ? " "
-                          : ""}
-                        {change.deletions !== null
-                          ? `-${change.deletions}`
-                          : ""}
-                      </span>
-                    ) : null,
+                  detail: diffStatsNode(change.additions, change.deletions),
                 },
               ),
             )}
@@ -159,16 +145,15 @@ export function AgentResourcesPopover({
         ) : null}
         {outputs.length > 0 ? (
           <section aria-label="Outputs">
-            <strong className="agent-overview__heading">Outputs</strong>
+            {overviewHeading("Outputs")}
             {outputs.map((output) => {
-              const stale =
-                !validPage || output.owner.sessionId !== page?.currentSessionId;
+              const stale = isStale(output);
               return overviewRowButton(
                 output.label,
                 <FileText size={16} aria-hidden="true" />,
                 () => openItem(output, output.target, finish),
                 {
-                  key: `${output.resource.rootId}:${output.label}`,
+                  key: itemKey(output),
                   ariaLabel: `Open output ${output.label}`,
                   disabled: stale,
                   title: stale
@@ -179,58 +164,56 @@ export function AgentResourcesPopover({
             })}
           </section>
         ) : null}
-      </>
-    );
-  };
-
-  const renderFooter = ({
-    projected: { prs, sources },
-    finish,
-  }: OverviewRenderContext) => (
-    <>
-      {prs.length > 0 ? (
-        <section aria-label="Pull requests">
-          <strong className="agent-overview__heading">Pull requests</strong>
-          {prs.map((pr) =>
-            overviewRowButton(
-              pr.label,
-              <GitBranch size={15} aria-hidden="true" />,
-              () => finish(() => openPaneBrowser(pr.url)),
-              { key: pr.url, ariaLabel: `Open PR ${pr.label}`, title: pr.url },
-            ),
-          )}
-        </section>
-      ) : null}
-      {sources.length > 0 ? (
-        <section aria-label="Sources">
-          <strong className="agent-overview__heading">Sources</strong>
-          {(showAllSources ? sources : sources.slice(-3)).map(
-            (source, index) => (
-              <span
-                key={source.label + ":" + index}
-                className="agent-overview__row"
-                title={
-                  source.label + " - Recorded source; not a live browser link"
-                }
+      </>,
+      <>
+        {prs.length > 0 ? (
+          <section aria-label="Pull requests">
+            {overviewHeading("Pull requests")}
+            {prs.map((pr) =>
+              overviewRowButton(
+                pr.label,
+                <GitBranch size={15} aria-hidden="true" />,
+                () => finish(() => openPaneBrowser(pr.url)),
+                {
+                  key: pr.url,
+                  ariaLabel: `Open PR ${pr.label}`,
+                  title: pr.url,
+                },
+              ),
+            )}
+          </section>
+        ) : null}
+        {sources.length > 0 ? (
+          <section aria-label="Sources">
+            {overviewHeading("Sources")}
+            {(showAllSources ? sources : sources.slice(-3)).map(
+              (source, index) => (
+                <span
+                  key={source.label + ":" + index}
+                  className="agent-overview__row"
+                  title={
+                    source.label + " - Recorded source; not a live browser link"
+                  }
+                >
+                  <Globe2 size={16} aria-hidden="true" />
+                  <span>{source.label}</span>
+                </span>
+              ),
+            )}
+            {sources.length > 3 ? (
+              <button
+                className="agent-task-header__view-all"
+                type="button"
+                onClick={onToggleSources}
               >
-                <Globe2 size={16} aria-hidden="true" />
-                <span>{source.label}</span>
-              </span>
-            ),
-          )}
-          {sources.length > 3 ? (
-            <button
-              className="agent-task-header__view-all"
-              type="button"
-              onClick={onToggleSources}
-            >
-              {showAllSources ? "Show less" : "View all"}
-            </button>
-          ) : null}
-        </section>
-      ) : null}
-    </>
-  );
+                {showAllSources ? "Show less" : "View all"}
+              </button>
+            ) : null}
+          </section>
+        ) : null}
+      </>,
+    ];
+  };
 
   return (
     <MenuPopover
@@ -242,13 +225,12 @@ export function AgentResourcesPopover({
       triggerRef={resourcesTriggerRef}
       onDismiss={onDismiss}
     >
-      <strong className="agent-overview__heading">Overview</strong>
+      {overviewHeading("Overview")}
       <AgentOverviewEntries
         chatId={chatId}
         onDone={onDismiss}
         focusReturn={resourcesTriggerRef}
-        renderBody={renderBody}
-        renderFooter={renderFooter}
+        renderSections={renderSections}
       />
     </MenuPopover>
   );

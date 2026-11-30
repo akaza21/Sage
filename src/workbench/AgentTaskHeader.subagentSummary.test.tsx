@@ -796,12 +796,13 @@ it("uses a supplied native child name when its retained spawn was unnamed", asyn
   ).toBeInTheDocument();
 });
 
-it("exposes the full project name when its breadcrumb is ellipsized", () => {
-  const name = "long-project-name-".repeat(12);
-  useWorkbenchStore.setState({ project: { id: "project-a", name, roots: [] } });
-  render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
-  const crumb = screen.getByText(name);
-  expect(crumb).toHaveAttribute("title", name);
+it("exposes the full chat title when its breadcrumb is ellipsized", () => {
+  const title = "long-chat-title-".repeat(12);
+  render(
+    <AgentTaskHeader tab={{ ...tab, title }} chatCount={1} snapshot={null} />,
+  );
+  const crumb = screen.getByText(title);
+  expect(crumb).toHaveAttribute("title", title);
 });
 
 it("separates recent working and done figures without an inert child-open control", async () => {

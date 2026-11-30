@@ -41,6 +41,8 @@ function SessionStatus({
   ) : null;
 }
 
+const MAX_COLLAPSED_BG_TASKS = 3;
+
 /** The session's background processes, with Stop where the harness offers it. */
 export function BackgroundProcesses({
   surface,
@@ -50,6 +52,7 @@ export function BackgroundProcesses({
   chatId: string;
 }) {
   const { status, run } = useSessionControl(chatId || undefined);
+  const [showAll, setShowAll] = useState(false);
   const tasks = backgroundTasks(surface);
   // Only a harness whose task output Sage can read gets an Output view.
   const readable = useStore(acpProjectionStoreFor(chatId), ({ page }) =>
@@ -60,13 +63,17 @@ export function BackgroundProcesses({
     ),
   );
   if (!tasks.length) return <p>No background processes reported.</p>;
+  const visible =
+    showAll || tasks.length <= MAX_COLLAPSED_BG_TASKS
+      ? tasks
+      : tasks.slice(0, MAX_COLLAPSED_BG_TASKS);
   return (
     <>
       <ul
         className="acp-session-surface__activities"
         aria-label="Background tasks"
       >
-        {tasks.map((activity) => {
+        {visible.map((activity) => {
           const title =
             activity.kind === "subagent"
               ? `Subagent: ${activity.label}`
@@ -120,6 +127,15 @@ export function BackgroundProcesses({
           );
         })}
       </ul>
+      {tasks.length > MAX_COLLAPSED_BG_TASKS ? (
+        <button
+          type="button"
+          className="acp-ss-see-all"
+          onClick={() => setShowAll((prev) => !prev)}
+        >
+          {showAll ? "Show less" : "See all"}
+        </button>
+      ) : null}
       <SessionStatus status={status} />
     </>
   );

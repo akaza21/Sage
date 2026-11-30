@@ -301,16 +301,4 @@ export function clearBrowseSessions(): void {
   visibleChatIds.clear();
   if (hadSessions || hadOwner) emitBrowseSessions();
 }
-
-export function listBrowseSessions(
-  visibleChatIds: readonly string[] = [],
-): HarnessBrowseSession[] {
-  const visible = new Set(visibleChatIds.slice(0, 2));
-  return [...sessions.values()]
-    .filter(
-      (session) => visible.size === 0 || visible.has(session.owner.chatId),
-    )
-    .sort((left, right) => left.revision - right.revision)
-    .slice(0, 4);
-}
 import { utf8ByteLength } from "../../domain/text";

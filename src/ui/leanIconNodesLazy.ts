@@ -2,12 +2,6 @@ import { lucideIcon as leanIcon } from "./leanIconCore";
 
 // Icons only lazily loaded parts draw. They are imported from here, never
 // through leanIcons, so the startup chunks that hold that barrel skip them.
-export const ArrowDownUp = leanIcon("arrow-down-up", [
-  "m3 16 4 4 4-4",
-  "M7 20V4",
-  "m21 8-4-4-4 4",
-  "M17 4v16",
-]);
 export const ChevronLeft = leanIcon("chevron-left", ["m15 18-6-6 6-6"]);
 export const CirclePlus = leanIcon("circle-plus", [
   ["circle", { cx: "12", cy: "12", r: "10" }],
@@ -57,10 +51,6 @@ export const MessageCircleQuestion = leanIcon("message-circle-question-mark", [
   "M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719",
   "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3",
   "M12 17h.01",
-]);
-export const PanelLeft = leanIcon("panel-left", [
-  ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
-  "M9 3v18",
 ]);
 export const Paperclip = leanIcon("paperclip", [
   "m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551",

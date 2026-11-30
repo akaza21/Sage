@@ -98,11 +98,6 @@ export const PanelRightClose = leanIcon("panel-right-close", [
   "M15 3v18",
   "m8 9 3 3-3 3",
 ]);
-export const PanelRightOpen = leanIcon("panel-right-open", [
-  ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
-  "M15 3v18",
-  "m10 15-3-3 3-3",
-]);
 export const Pencil = leanIcon("pencil", [
   "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
   "m15 5 4 4",

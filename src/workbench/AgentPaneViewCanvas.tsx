@@ -1,31 +1,18 @@
-import { lazy, Suspense } from "react";
 import { useWorkbenchStore } from "../app/store";
+import { lazyParts } from "../features/chat/lazyParts";
 import { MermaidFigureBoundary } from "../features/chat/acp/MermaidFigureBoundary";
 import type { AgentPaneView } from "./agentPaneViews";
+import { loadSubagentSurface } from "./loadSubagentSurface";
 
-const ArtifactSurface = lazy(() =>
-  import("../features/artifacts/ArtifactSurface").then((module) => ({
-    default: module.ArtifactSurface,
+const ArtifactPart = lazyParts(
+  () => import("../features/artifacts/ArtifactSurface"),
+);
+const BgTaskPart = lazyParts(() =>
+  import("./BackgroundTaskOutput").then(({ BackgroundTaskOutput }) => ({
+    BackgroundTaskOutput,
   })),
 );
-
-const ArtifactsListView = lazy(() =>
-  import("../features/artifacts/ArtifactSurface").then((module) => ({
-    default: module.ArtifactsListView,
-  })),
-);
-
-const BackgroundTaskOutput = lazy(() =>
-  import("./BackgroundTaskOutput").then((module) => ({
-    default: module.BackgroundTaskOutput,
-  })),
-);
-
-const SubagentPaneView = lazy(() =>
-  import("./SubagentSurface").then((module) => ({
-    default: module.SubagentPaneView,
-  })),
-);
+const SubagentPart = lazyParts(loadSubagentSurface);
 
 /**
  * A diagram opens at full pane width; an artifact, a subagent's transcript,
@@ -49,30 +36,31 @@ export function AgentPaneViewCanvas({
       aria-label={view.title}
     >
       {view.kind === "artifact" && view.source && projectId ? (
-        <Suspense fallback={<p role="status">Loading artifact…</p>}>
-          <ArtifactSurface
-            projectId={projectId}
-            chatId={view.chatId}
-            artifactId={view.source}
-            maximized={maximized}
-            onToggleFullView={onToggleFullView}
-            onRestorePane={onRestorePane}
-          />
-        </Suspense>
+        <ArtifactPart
+          part="ArtifactSurface"
+          projectId={projectId}
+          chatId={view.chatId}
+          artifactId={view.source}
+          maximized={maximized}
+          onToggleFullView={onToggleFullView}
+          onRestorePane={onRestorePane}
+        />
       ) : view.kind === "artifactsList" ? (
-        <Suspense fallback={<p role="status">Loading artifacts…</p>}>
-          <ArtifactsListView projectId={projectId} chatId={view.chatId} />
-        </Suspense>
+        <ArtifactPart
+          part="ArtifactsListView"
+          projectId={projectId}
+          chatId={view.chatId}
+        />
       ) : view.kind === "diagram" && view.source !== undefined ? (
         <MermaidFigureBoundary source={view.source} />
       ) : view.kind === "backgroundTask" && view.source ? (
-        <Suspense fallback={<p role="status">Loading task output…</p>}>
-          <BackgroundTaskOutput chatId={view.chatId} taskId={view.source} />
-        </Suspense>
+        <BgTaskPart
+          part="BackgroundTaskOutput"
+          chatId={view.chatId}
+          taskId={view.source}
+        />
       ) : view.kind === "subagentTranscript" ? (
-        <Suspense fallback={<p role="status">Loading subagent view…</p>}>
-          <SubagentPaneView view={view} />
-        </Suspense>
+        <SubagentPart part="SubagentPaneView" view={view} />
       ) : (
         <p role="status">Not available for this harness yet.</p>
       )}
