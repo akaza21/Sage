@@ -101,12 +101,10 @@ export function projectRecentAgents(
   const agents = new Map<string, RecentAgent>();
   const latestInvocation = new Map<string, string>();
   const current = new Set<string>();
+  const activeSessionId =
+    page.currentSessionId ?? page.turns.at(-1)?.sessionId;
   for (const turn of recentResourceTurns(page)) {
-    if (
-      page.currentSessionId !== undefined &&
-      turn.sessionId !== page.currentSessionId
-    )
-      continue;
+    if (activeSessionId && turn.sessionId !== activeSessionId) continue;
     for (const item of turn.items) {
       if (item.kind === "collaboration") {
         const { payload } = item;

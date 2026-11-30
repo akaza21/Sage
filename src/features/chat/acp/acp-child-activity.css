@@ -268,6 +268,7 @@
   background: transparent;
   font: inherit;
   font-weight: var(--font-weight-medium);
+  line-height: 1.4;
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;

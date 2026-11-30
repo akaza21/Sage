@@ -266,7 +266,17 @@ it("projects native Codex subAgentActivity started/completed items without a spa
   const page = {
     projectId: "project",
     chatId: "chat",
+    currentSessionId: null,
     turns: [{ id: "turn", sessionId: "session", items: started }],
   } as unknown as AcpChatPage;
   expect(invocationOf(page, "s-gpu", "thread-gpu")).toBe("s-gpu:thread-gpu");
+  // A cold/closed chat with `currentSessionId: null` still projects its latest
+  // session's subagents in Overview so users can inspect historical transcripts.
+  expect(
+    projectRecentAgents(page, "chat").map((a) => [a.label, Boolean(a.target)]),
+  ).toEqual([
+    ["gpu", true],
+    ["cpu", true],
+    ["memory", true],
+  ]);
 });

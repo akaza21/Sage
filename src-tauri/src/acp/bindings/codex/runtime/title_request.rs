@@ -299,10 +299,14 @@ impl CodexRuntime {
                             .and_then(serde_json::Value::as_str),
                         "Codex temporary title unsubscribe answered"
                     );
-                    // Keep global admission through Codex's unload grace period.
-                    // thread/closed releases it earlier when the supervisor confirms unload.
-                    if value.pointer("/result/status").and_then(Value::as_str) == Some("notLoaded")
-                    {
+                    // `thread/unsubscribe` detaches this connection from the
+                    // ephemeral title thread; Codex 0.167+ may not send a later
+                    // `thread/closed` once unsubscribed, though any late event
+                    // for `request.thread` stays absorbed.
+                    if matches!(
+                        value.pointer("/result/status").and_then(Value::as_str),
+                        Some("notLoaded" | "notSubscribed" | "unsubscribed")
+                    ) {
                         request.finish();
                     } else {
                         request.cancel();

@@ -135,6 +135,44 @@ fn not_loaded_unsubscribe_finishes_cleanup_without_a_closed_notification() {
 }
 
 #[test]
+fn unsubscribed_title_reply_finishes_cleanup_without_waiting_for_thread_closed() {
+    let mut runtime = titled_runtime();
+    runtime.start_title("bounded input").unwrap();
+    let config = request(&mut runtime);
+    absorb(
+        &mut runtime,
+        json!({"id":config["id"],"result":{"config":{}}}),
+    );
+    let start = request(&mut runtime);
+    absorb(
+        &mut runtime,
+        json!({"id":start["id"],"result":{"thread":{"id":"temporary"},"sandbox":{"type":"readOnly"}}}),
+    );
+    runtime.cancel_title();
+    let unsubscribe = request(&mut runtime);
+    assert_eq!(unsubscribe["method"], "thread/unsubscribe");
+    absorb(
+        &mut runtime,
+        json!({"id":unsubscribe["id"],"result":{"status":"unsubscribed"}}),
+    );
+    assert!(!runtime.title_pending());
+    assert!(!runtime.title_requires_teardown());
+    absorb(
+        &mut runtime,
+        json!({"method":"thread/closed","params":{"threadId":"temporary"}}),
+    );
+    assert!(
+        runtime
+            .command(AdapterCommand::Prompt {
+                prompt: Prompt::new("prompt", "Continue").unwrap(),
+                client_message_id: RequiredText::new("client", "foreground").unwrap(),
+                access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+            })
+            .is_ok()
+    );
+}
+
+#[test]
 fn retried_titles_absorb_retired_thread_events_without_changing_the_main_conversation() {
     let mut runtime = titled_runtime();
     let main = runtime.inner.clone();
