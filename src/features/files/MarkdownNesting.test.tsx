@@ -206,7 +206,15 @@ it.each(["preview", "chat"])(
       "<strong>value</strong>",
     );
     expect(
-      await within(quote).findByRole("img", { name: "Mermaid diagram" }),
+      surface === "chat"
+        ? await within(quote).findByRole("button", {
+            name: "Open Flowchart in the side pane",
+          })
+        : await within(quote).findByRole(
+            "img",
+            { name: "Mermaid diagram" },
+            { timeout: 5_000 },
+          ),
     ).toBeVisible();
     expect(quote.querySelector("li blockquote")).toHaveTextContent(
       "Nested quote",

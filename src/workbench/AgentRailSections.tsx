@@ -254,31 +254,29 @@ export function AgentRailSections({
 }) {
   const activeArchived = useWorkbenchStore((state) => state.archivedChats);
   const readMarks = useChatReadMarks();
-  const filteredProjects =
+  const filterChats = (chats: (typeof projects)[number]["chats"]) =>
+    prefs.chatFilter === "all"
+      ? chats
+      : chats.filter((chat) =>
+          matchesAgentRailFilter(chat, prefs.chatFilter, readMarks),
+        );
+  const sortedProjects = orderAgentRailProjects(
     prefs.chatFilter === "all"
       ? projects
       : projects.map((group) => ({
           ...group,
-          chats: group.chats.filter((chat) =>
-            matchesAgentRailFilter(chat, prefs.chatFilter, readMarks),
-          ),
-        }));
-  const sortedProjects = orderAgentRailProjects(
-    filteredProjects,
+          chats: filterChats(group.chats),
+        })),
     prefs.projectSort,
   );
-  const visibleRecent =
+  const filterItems = (items: ReadonlyArray<AgentRailChatItem>) =>
     prefs.chatFilter === "all"
-      ? recent
-      : recent.filter((item) =>
+      ? items
+      : items.filter((item) =>
           matchesAgentRailFilter(item.chat, prefs.chatFilter, readMarks),
         );
-  const visibleAll =
-    prefs.chatFilter === "all"
-      ? all
-      : all.filter((item) =>
-          matchesAgentRailFilter(item.chat, prefs.chatFilter, readMarks),
-        );
+  const visibleRecent = filterItems(recent);
+  const visibleAll = filterItems(all);
   const archived = unscoped.filter(
     (group) =>
       (group.id === currentProjectId ? activeArchived : group.archived).length >
@@ -304,6 +302,11 @@ export function AgentRailSections({
       </AgentRailSection>
     ) : null;
 
+  const onSearchMore =
+    allOverflowProjectId === null
+      ? undefined
+      : () => onShowMore(allOverflowProjectId);
+
   if (view === "recent") {
     const byRecency = [...pinned, ...all].sort((left, right) =>
       compareAgentRailViewChats(left.chat, right.chat, "recency"),
@@ -318,11 +321,7 @@ export function AgentRailSections({
           part="AgentRecentChats"
           items={byRecency}
           currentProjectId={currentProjectId}
-          onSearchMore={
-            allOverflowProjectId === null
-              ? undefined
-              : () => onShowMore(allOverflowProjectId)
-          }
+          onSearchMore={onSearchMore}
         />
       </AgentRailSection>
     );
@@ -366,11 +365,7 @@ export function AgentRailSections({
             items={visibleAll}
             groups={archived}
             currentProjectId={currentProjectId}
-            onSearchMore={
-              allOverflowProjectId === null
-                ? undefined
-                : () => onShowMore(allOverflowProjectId)
-            }
+            onSearchMore={onSearchMore}
           />
         </AgentRailSection>
       </>

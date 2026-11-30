@@ -4,6 +4,7 @@ import { acpProjectionStoreFor } from "../../../app/acpProjectionRegistry";
 import type * as AgentDiffAdmission from "../../../app/agentDiffAdmission";
 import { useWorkbenchStore } from "../../../app/store";
 import type { AgentDiffRef } from "../../../domain/agentDiff";
+import { SAVED_EDIT_UNAVAILABLE } from "../../../domain/agentDiffIdentity";
 import { errorMessage } from "../../../domain/errors";
 import type { FileDiff, ResourceRef } from "../../../domain/workbench";
 import { sameResource } from "../../../domain/resourceIdentity";
@@ -12,6 +13,8 @@ import { DiffHunks } from "../../diff/DiffHunks";
 import { acpDesktop } from "../../../services/acpDesktop";
 
 const MAX_INLINE_LINES = 120;
+const SAVED_DIFF_CHANGED =
+  "Saved diff changed. Retry to preview the current version.";
 type LoadState =
   | { phase: "loading"; revision: string | null }
   | { phase: "error"; message: string }
@@ -107,11 +110,7 @@ export function InlineSavedDiff({
         if (
           admission.snapshotProjectionRevision(latest, ref) !== expectedRevision
         ) {
-          setLoad({
-            phase: "error",
-            message:
-              "Saved diff changed. Retry to preview the current version.",
-          });
+          setLoad({ phase: "error", message: SAVED_DIFF_CHANGED });
           return;
         }
         setLoad({
@@ -129,38 +128,26 @@ export function InlineSavedDiff({
     };
   }, [ref, file, attempt, admission]);
 
+  const retryNotice = (text: string) => (
+    <p role="alert">
+      {text}{" "}
+      <button type="button" onClick={retry}>
+        Retry saved diff
+      </button>
+    </p>
+  );
+  if (admission && !admitted)
+    return <p role="alert">{SAVED_EDIT_UNAVAILABLE}</p>;
   if (!admission && load.phase !== "error")
     return <p role="status">Loading saved diff…</p>;
-  if (admission && !admitted) {
-    return (
-      <p role="alert">
-        This saved edit is unavailable for the current chat session.
-      </p>
-    );
-  }
   if (
     (load.phase === "ready" || load.phase === "loading") &&
     load.revision !== null &&
     load.revision !== revision
   )
-    return (
-      <p role="alert">
-        Saved diff changed. Retry to preview the current version.{" "}
-        <button type="button" onClick={retry}>
-          Retry saved diff
-        </button>
-      </p>
-    );
+    return retryNotice(SAVED_DIFF_CHANGED);
   if (load.phase === "loading") return <p role="status">Loading saved diff…</p>;
-  if (load.phase === "error")
-    return (
-      <p role="alert">
-        {load.message}{" "}
-        <button type="button" onClick={retry}>
-          Retry saved diff
-        </button>
-      </p>
-    );
+  if (load.phase === "error") return retryNotice(load.message);
   return (
     <div className="acp-inline-diff">
       <DiffHunks

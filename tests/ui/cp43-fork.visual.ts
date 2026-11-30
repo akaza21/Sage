@@ -162,7 +162,9 @@ test("T11a: an earlier prompt rewinds after confirmation and one retry restores 
   const actions = page.locator(".acp-prompt-actions");
   await expect(actions).toHaveCount(2);
   await expect(
-    actions.first().getByRole("button", { name: "Undo to this point", exact: true }),
+    actions
+      .first()
+      .getByRole("button", { name: "Undo to this point", exact: true }),
   ).toBeVisible();
   await actions
     .first()
@@ -596,7 +598,9 @@ test("T11a: a fork-only offer has no in-place rewind and explains the shared fol
   const actions = page.locator(".acp-prompt-actions");
   await expect(actions).toHaveCount(2);
   await expect(
-    actions.first().getByRole("button", { name: "Undo to this point", exact: true }),
+    actions
+      .first()
+      .getByRole("button", { name: "Undo to this point", exact: true }),
   ).toHaveCount(0);
   await actions
     .first()

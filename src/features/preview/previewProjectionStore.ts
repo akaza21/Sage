@@ -31,30 +31,27 @@ type Subscribe = (
 
 const MAX_LISTENER_RETRIES = 1;
 
+const ALLOWED_TRANSITIONS: Record<
+  PreviewProjection["phase"],
+  readonly PreviewProjection["phase"][]
+> = {
+  idle: ["discovering", "starting"],
+  discovering: ["idle"],
+  starting: ["waitingForOrigin", "healthFailed", "exited", "stopping"],
+  waitingForOrigin: ["healthChecking", "healthFailed", "exited", "stopping"],
+  healthChecking: ["active", "healthFailed", "exited", "stopping"],
+  active: ["healthChecking", "stopping", "exited"],
+  healthFailed: ["discovering", "starting"],
+  exited: ["discovering", "starting"],
+  stopped: ["discovering", "starting"],
+  stopping: ["stopped"],
+};
+
 function transitionAllowed(
   previous: PreviewProjection["phase"],
   next: PreviewProjection["phase"],
 ): boolean {
-  return (
-    previous === next ||
-    (previous === "idle" && (next === "discovering" || next === "starting")) ||
-    (previous === "discovering" && next === "idle") ||
-    (previous === "starting" &&
-      ["waitingForOrigin", "healthFailed", "exited", "stopping"].includes(
-        next,
-      )) ||
-    (previous === "waitingForOrigin" &&
-      ["healthChecking", "healthFailed", "exited", "stopping"].includes(
-        next,
-      )) ||
-    (previous === "healthChecking" &&
-      ["active", "healthFailed", "exited", "stopping"].includes(next)) ||
-    (previous === "active" &&
-      ["healthChecking", "stopping", "exited"].includes(next)) ||
-    (["healthFailed", "exited", "stopped"].includes(previous) &&
-      ["discovering", "starting"].includes(next)) ||
-    (previous === "stopping" && next === "stopped")
-  );
+  return previous === next || ALLOWED_TRANSITIONS[previous].includes(next);
 }
 
 function message(error: unknown): string {

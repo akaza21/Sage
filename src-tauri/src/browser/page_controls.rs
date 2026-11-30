@@ -1,11 +1,11 @@
-use tauri::{AppHandle, State, Webview};
+use std::time::Instant;
 
-use tauri::Manager;
+use tauri::{AppHandle, Manager, State, Webview};
 
-#[cfg(windows)]
-use std::{sync::mpsc, time::Duration};
-
-use super::{BrowserState, BrowserTabs, admit_url};
+use super::{
+    BrowserState, BrowserTabs, admit_url,
+    platform::{self, BrowserPlatformBridge},
+};
 
 fn dispatch_user_print<T, R>(
     tabs: &BrowserTabs<T>,
@@ -19,9 +19,11 @@ fn dispatch_user_print<T, R>(
 
 #[tauri::command]
 pub(crate) async fn browser_print(
+    app: AppHandle,
     state: State<'_, BrowserState>,
     tab_id: String,
 ) -> Result<(), String> {
+    let _ = super::residency::ensure_live_tab(&app, &state, &tab_id).await?;
     let (webview, revision) = {
         let tabs = state.tabs.lock().map_err(|_| "browser unavailable")?;
         dispatch_user_print(&tabs, &tab_id, |webview| {
@@ -32,56 +34,7 @@ pub(crate) async fn browser_print(
             Ok((webview.clone(), revision))
         })?
     };
-    native_print(webview, revision).await
-}
-
-#[cfg(windows)]
-async fn native_print(webview: Webview, expected_revision: u64) -> Result<(), String> {
-    use webview2_com_sys::Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_PRINT_DIALOG_KIND_SYSTEM, ICoreWebView2_16,
-    };
-    use windows_core::Interface;
-
-    let (sender, receiver) = mpsc::sync_channel(1);
-    let app = webview.app_handle().clone();
-    let tab_id = webview.label().to_owned();
-    webview
-        .with_webview(move |platform| {
-            let result: Result<(), String> = (|| {
-                {
-                    let state = app.state::<BrowserState>();
-                    let tabs = state.tabs.lock().map_err(|_| "browser unavailable")?;
-                    if tabs
-                        .snapshot(&tab_id)
-                        .is_none_or(|snapshot| snapshot.revision != expected_revision)
-                        || tabs.openable_url(&tab_id).is_err()
-                    {
-                        return Err("browser page changed; retry print".into());
-                    }
-                }
-                let core = unsafe { platform.controller().CoreWebView2() }
-                    .map_err(|error| error.to_string())?;
-                let printer = core
-                    .cast::<ICoreWebView2_16>()
-                    .map_err(|_| "system print dialog is unavailable in this WebView".to_owned())?;
-                unsafe { printer.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_SYSTEM) }
-                    .map_err(|error| error.to_string())
-            })();
-            let _ = sender.send(result);
-        })
-        .map_err(|error| error.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
-        receiver
-            .recv_timeout(Duration::from_secs(5))
-            .map_err(|_| "system print dialog did not open".to_owned())?
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
-#[cfg(not(windows))]
-async fn native_print(_webview: Webview, _expected_revision: u64) -> Result<(), String> {
-    Err("system print dialog is unavailable on this platform".into())
+    platform::native_print(webview, revision).await
 }
 
 fn active_webview(state: &State<'_, BrowserState>, tab_id: &str) -> Result<Webview, String> {
@@ -100,26 +53,70 @@ pub(crate) async fn browser_hide(
     state: State<'_, BrowserState>,
     tab_id: String,
     cover: Option<bool>,
-) -> Result<(), String> {
-    let webview = active_webview(&state, &tab_id)?;
+) -> Result<Option<String>, String> {
+    let covering = cover == Some(true);
+    let webview = match active_webview(&state, &tab_id) {
+        Ok(webview) => webview,
+        Err(_)
+            if !covering
+                && state
+                    .tabs
+                    .lock()
+                    .ok()
+                    .is_some_and(|tabs| tabs.hibernated.contains_key(&tab_id)) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
     let visibility = state
         .page_visibility_for_tab(&tab_id)
         .ok_or("browser tab unavailable")?;
+    let snapshot = if covering {
+        let cached = state.tabs.lock().ok().and_then(|tabs| {
+            tabs.entries
+                .get(&tab_id)
+                .and_then(|t| t.cover_snapshot.clone())
+        });
+        if let Some(cached) = cached {
+            Some(cached)
+        } else {
+            let snap_view = webview.clone();
+            let captured = tauri::async_runtime::spawn_blocking(move || {
+                platform::bridge().capture_cover_snapshot(&snap_view)
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Some(ref data_url) = captured
+                && let Ok(mut tabs) = state.tabs.lock()
+                && let Some(tab) = tabs.entries.get_mut(&tab_id)
+            {
+                tab.cover_snapshot = Some(data_url.clone());
+            }
+            captured
+        }
+    } else {
+        None
+    };
+    if let Ok(mut tabs) = state.tabs.lock() {
+        tabs.mark_hidden(&tab_id, covering, Instant::now());
+    }
     // A toolbar popover only covers the page for a moment, so Annotate stays
     // on; any other hide ends it.
     let (sender, receiver) = tokio::sync::oneshot::channel();
     app.clone()
         .run_on_main_thread(move || {
             visibility.hide();
-            if cover != Some(true) {
+            if !covering {
                 visibility.sleep();
-                super::memory_target::keep_less(&webview, true);
+                platform::bridge().set_memory_target(&webview, true);
                 app.state::<crate::state::AppState>()
                     .acp
                     .suspend_browser_tab(&tab_id);
             }
             let state = app.state::<BrowserState>();
-            if let Some(exit) = state.annotate.hiding(&tab_id, cover == Some(true)) {
+            if let Some(exit) = state.annotate.hiding(&tab_id, covering) {
                 super::annotate::leave(&app, &tab_id, exit);
             }
             let _ = sender.send(webview.hide().map_err(|error| error.to_string()));
@@ -127,17 +124,19 @@ pub(crate) async fn browser_hide(
         .map_err(|error| error.to_string())?;
     receiver
         .await
-        .map_err(|_| "browser hide unavailable".to_owned())?
+        .map_err(|_| "browser hide unavailable".to_owned())??;
+    Ok(snapshot)
 }
 
 #[tauri::command]
 pub(crate) async fn browser_navigate(
+    app: AppHandle,
     state: State<'_, BrowserState>,
     tab_id: String,
     url: String,
 ) -> Result<(), String> {
     let url = admit_url(&url).map_err(str::to_owned)?;
-    let webview = active_webview(&state, &tab_id)?;
+    let webview = super::residency::ensure_live_tab(&app, &state, &tab_id).await?;
     state
         .downloads
         .lock()
@@ -161,14 +160,14 @@ fn admitted_zoom(percent: u16) -> Result<f64, String> {
 
 #[tauri::command]
 pub(crate) async fn browser_zoom(
+    app: AppHandle,
     state: State<'_, BrowserState>,
     tab_id: String,
     percent: u16,
 ) -> Result<(), String> {
     let scale = admitted_zoom(percent)?;
-    active_webview(&state, &tab_id)?
-        .set_zoom(scale)
-        .map_err(|error| error.to_string())?;
+    let webview = super::residency::ensure_live_tab(&app, &state, &tab_id).await?;
+    webview.set_zoom(scale).map_err(|error| error.to_string())?;
     let updated = state
         .tabs
         .lock()
@@ -186,30 +185,38 @@ pub(crate) async fn browser_open_external(
     state: State<'_, BrowserState>,
     tab_id: String,
 ) -> Result<(), String> {
-    let url = state
-        .tabs
-        .lock()
-        .map_err(|error| error.to_string())?
-        .openable_url(&tab_id)?;
+    let url = {
+        let tabs = state.tabs.lock().map_err(|error| error.to_string())?;
+        if let Some(hibernated) = tabs.hibernated.get(&tab_id) {
+            hibernated
+                .url
+                .clone()
+                .ok_or_else(|| "browser page has no committed URL".to_owned())?
+        } else {
+            tabs.openable_url(&tab_id)?
+        }
+    };
     let url = admit_url(&url).map_err(str::to_owned)?;
-    open_external(url.as_str())
+    platform::bridge().open_external(url.as_str())
 }
 
 /// Admitted the same way as a browser tab's URL.
 pub(crate) fn open_external_link(url: &str) -> Result<(), String> {
     let url = admit_url(url).map_err(str::to_owned)?;
-    open_external(url.as_str())
+    platform::bridge().open_external(url.as_str())
 }
 
 #[tauri::command]
 pub(crate) async fn browser_find(
+    app: AppHandle,
     state: State<'_, BrowserState>,
     tab_id: String,
     action: String,
     query: Option<String>,
 ) -> Result<(), String> {
     validate_find(&action, query.as_deref())?;
-    native_find(active_webview(&state, &tab_id)?, action, query).await
+    let webview = super::residency::ensure_live_tab(&app, &state, &tab_id).await?;
+    platform::native_find(webview, action, query).await
 }
 
 fn validate_find(action: &str, query: Option<&str>) -> Result<(), String> {
@@ -225,107 +232,6 @@ fn validate_find(action: &str, query: Option<&str>) -> Result<(), String> {
         return Err("find text is only accepted when starting a search".into());
     }
     Ok(())
-}
-
-#[cfg(windows)]
-async fn native_find(
-    webview: Webview,
-    action: String,
-    query: Option<String>,
-) -> Result<(), String> {
-    use webview2_com_sys::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_2, ICoreWebView2_28, ICoreWebView2Environment15,
-    };
-    use windows_core::{Interface, PCWSTR};
-
-    let (sender, receiver) = mpsc::sync_channel(1);
-    webview
-        .with_webview(move |platform| {
-            let result: Result<(), String> = (|| {
-                let core = unsafe { platform.controller().CoreWebView2() }
-                    .map_err(|error| error.to_string())?;
-                let find = core
-                    .cast::<ICoreWebView2_28>()
-                    .and_then(|core| unsafe { core.Find() })
-                    .map_err(|error| error.to_string())?;
-                let result = match action.as_str() {
-                    "next" => unsafe { find.FindNext() },
-                    "previous" => unsafe { find.FindPrevious() },
-                    "stop" => unsafe { find.Stop() },
-                    _ => {
-                        let environment = core
-                            .cast::<ICoreWebView2_2>()
-                            .and_then(|core| unsafe { core.Environment() })
-                            .and_then(|environment| {
-                                environment.cast::<ICoreWebView2Environment15>()
-                            })
-                            .map_err(|error| error.to_string())?;
-                        let options = unsafe { environment.CreateFindOptions() }
-                            .map_err(|error| error.to_string())?;
-                        let text = query.expect("validated start query");
-                        let text = format!("{text}\0").encode_utf16().collect::<Vec<_>>();
-                        unsafe {
-                            options
-                                .SetFindTerm(PCWSTR(text.as_ptr()))
-                                .map_err(|error| error.to_string())?;
-                            options
-                                .SetShouldHighlightAllMatches(true)
-                                .map_err(|error| error.to_string())?;
-                            find.Start(&options, None)
-                        }
-                    }
-                };
-                result.map_err(|error| error.to_string())
-            })();
-            let _ = sender.send(result);
-        })
-        .map_err(|error| error.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
-        receiver
-            .recv_timeout(Duration::from_secs(5))
-            .map_err(|error| error.to_string())?
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
-#[cfg(not(windows))]
-async fn native_find(
-    _webview: Webview,
-    _action: String,
-    _query: Option<String>,
-) -> Result<(), String> {
-    Err("native browser find is unavailable on this platform".into())
-}
-
-#[cfg(windows)]
-fn open_external(url: &str) -> Result<(), String> {
-    use windows::{Win32::UI::Shell::ShellExecuteW, core::PCWSTR};
-
-    let operation = "open\0".encode_utf16().collect::<Vec<_>>();
-    let target = format!("{url}\0").encode_utf16().collect::<Vec<_>>();
-    // SAFETY: both buffers are NUL-terminated and live through the synchronous call.
-    // The admitted URL is a ShellExecute target, never a shell command or argument.
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            PCWSTR(operation.as_ptr()),
-            PCWSTR(target.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
-        )
-    };
-    if result.0 as isize <= 32 {
-        Err("could not open browser URL externally".into())
-    } else {
-        Ok(())
-    }
-}
-
-#[cfg(not(windows))]
-fn open_external(_url: &str) -> Result<(), String> {
-    Err("external browser open is unavailable on this platform".into())
 }
 
 #[cfg(test)]

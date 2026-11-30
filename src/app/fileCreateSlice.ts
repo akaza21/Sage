@@ -13,6 +13,7 @@ import {
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { editorNavigationUpdate } from "./editorNavigation";
 import { matchesProjectIntent, nextProjectGeneration } from "./projectIntent";
+import { hasCreateMoveOrTransition } from "./projectProjection";
 import { resourceTabUpdate } from "./resourceTabs";
 import {
   boundedExpandedUpdate,
@@ -105,39 +106,32 @@ function creationStart(
 function creationFailure(
   kind: ResourceCreateKind,
   error: string,
+  inFlight = false,
 ): Partial<WorkbenchState> {
   return kind === "file"
-    ? { fileCreateInFlight: false, fileCreateError: error }
-    : { folderCreateInFlight: false, folderCreateError: error };
-}
-
-function creationError(
-  kind: ResourceCreateKind,
-  error: string,
-): Partial<WorkbenchState> {
-  return kind === "file"
-    ? { fileCreateError: error }
-    : { folderCreateError: error };
+    ? { fileCreateInFlight: inFlight, fileCreateError: error }
+    : { folderCreateInFlight: inFlight, folderCreateError: error };
 }
 
 function creationComplete(
   kind: ResourceCreateKind,
-  warning: string | null,
+  notice: string | null,
 ): Partial<WorkbenchState> {
   return kind === "file"
     ? {
         fileCreateInFlight: false,
         fileCreateError: null,
-        fileCreateNotice: warning,
+        fileCreateNotice: notice,
       }
     : {
         folderCreateInFlight: false,
         folderCreateError: null,
-        folderCreateNotice: warning,
+        folderCreateNotice: notice,
       };
 }
 
-function applyFileCreation(
+function applyCreation(
+  kind: ResourceCreateKind,
   state: WorkbenchState,
   result: CreateProjectFileResult,
   resourceConfirmed: boolean,
@@ -145,37 +139,25 @@ function applyFileCreation(
 ): Partial<WorkbenchState> {
   return {
     ...(resourceConfirmed
-      ? {
-          ...resourceTabUpdate(state, "file", result.resource),
-          activeEditor: null,
-        }
+      ? kind === "file"
+        ? {
+            ...resourceTabUpdate(state, "file", result.resource),
+            activeEditor: null,
+          }
+        : {
+            selectedRootId: result.resource.rootId,
+            selectedResource: result.resource,
+          }
       : {}),
     directoryListings: resourceConfirmed
       ? boundedListingUpdate(state.directoryListings, result.parentListing)
       : withoutListing(state.directoryListings, parent),
-    expandedDirectories: expandDirectories(state.expandedDirectories, parent),
-  };
-}
-
-function applyFolderCreation(
-  state: WorkbenchState,
-  result: CreateProjectFileResult,
-  resourceConfirmed: boolean,
-  parent: ResourceRef,
-): Partial<WorkbenchState> {
-  return {
-    ...(resourceConfirmed
-      ? {
-          selectedRootId: result.resource.rootId,
-          selectedResource: result.resource,
-        }
-      : {}),
-    directoryListings: resourceConfirmed
-      ? boundedListingUpdate(state.directoryListings, result.parentListing)
-      : withoutListing(state.directoryListings, parent),
-    expandedDirectories: resourceConfirmed
-      ? expandDirectories(state.expandedDirectories, parent, result.resource)
-      : expandDirectories(state.expandedDirectories, parent),
+    expandedDirectories: expandDirectories(
+      state.expandedDirectories,
+      ...(resourceConfirmed && kind === "folder"
+        ? [parent, result.resource]
+        : [parent]),
+    ),
   };
 }
 
@@ -190,9 +172,10 @@ export const createFileCreateSlice: StateCreator<
     parent: ResourceRef,
     basename: string,
   ) => {
-    const project = get().project;
-    const projectGeneration = get().projectGeneration;
-    const transitionEpoch = get().nativeTransitionEpoch;
+    const s0 = get();
+    const project = s0.project;
+    const projectGeneration = s0.projectGeneration;
+    const transitionEpoch = s0.nativeTransitionEpoch;
     const validation = validateNewFilePath(parent, basename);
     const validationError =
       kind === "folder" && validation
@@ -206,45 +189,50 @@ export const createFileCreateSlice: StateCreator<
       !project ||
       !root ||
       root.availability !== "available" ||
-      get().projectTransitioning ||
-      get().fileCreateInFlight ||
-      get().folderCreateInFlight ||
-      get().fileRenameInFlight ||
-      get().resourceTrashInFlight
+      hasCreateMoveOrTransition(s0)
     ) {
       set(
-        creationError(
+        creationFailure(
           kind,
           validationError ??
             `Select one available project root to create a ${kind}.`,
+          kind === "file" ? s0.fileCreateInFlight : s0.folderCreateInFlight,
         ),
       );
       return false;
     }
     const resource = newFileResource(parent, basename);
     const preflight =
-      kind === "file" ? resourceTabUpdate(get(), "file", resource) : null;
+      kind === "file" ? resourceTabUpdate(s0, "file", resource) : null;
     if (preflight?.error) {
-      set(creationError(kind, preflight.error));
+      set(
+        creationFailure(
+          kind,
+          preflight.error,
+          kind === "file" ? s0.fileCreateInFlight : s0.folderCreateInFlight,
+        ),
+      );
       return false;
     }
     const requestGeneration = nextProjectGeneration(
-      creationGeneration(get(), kind),
+      creationGeneration(s0, kind),
     );
     set(creationStart(kind, requestGeneration));
+    const stillValid = () => {
+      const cur = get();
+      return (
+        matchesProjectIntent(cur, projectGeneration, project.id) &&
+        cur.nativeTransitionEpoch === transitionEpoch &&
+        !cur.projectTransitioning
+      );
+    };
     try {
-      await get().flushActiveEditor();
+      await s0.flushActiveEditor();
       const {
         validateCreateProjectFileResult,
         validateCreateProjectFolderResult,
       } = await import("../features/files/newFileResult");
-      if (
-        !matchesProjectIntent(get(), projectGeneration, project.id) ||
-        get().nativeTransitionEpoch !== transitionEpoch ||
-        get().projectTransitioning
-      ) {
-        return false;
-      }
+      if (!stillValid()) return false;
       const request = {
         projectId: project.id,
         projectGeneration,
@@ -252,10 +240,12 @@ export const createFileCreateSlice: StateCreator<
         parent,
         basename,
       };
-      const result =
+      const projectPorts = getWorkbenchPorts().project;
+      const result = await (
         kind === "file"
-          ? await getWorkbenchPorts().project.createProjectFile(request)
-          : await getWorkbenchPorts().project.createProjectFolder(request);
+          ? projectPorts.createProjectFile
+          : projectPorts.createProjectFolder
+      )(request);
       const expected = {
         projectId: project.id,
         projectGeneration,
@@ -268,17 +258,13 @@ export const createFileCreateSlice: StateCreator<
           ? validateCreateProjectFileResult(result, expected)
           : validateCreateProjectFolderResult(result, expected);
       if (
-        !matchesProjectIntent(get(), projectGeneration, project.id) ||
-        get().nativeTransitionEpoch !== transitionEpoch ||
-        get().projectTransitioning ||
+        !stillValid() ||
         creationGeneration(get(), kind) !== requestGeneration
       ) {
         return false;
       }
       set((state) => ({
-        ...(kind === "file"
-          ? applyFileCreation(state, result, resourceConfirmed, parent)
-          : applyFolderCreation(state, result, resourceConfirmed, parent)),
+        ...applyCreation(kind, state, result, resourceConfirmed, parent),
         ...creationComplete(kind, result.warning),
       }));
       if (kind === "file" && resourceConfirmed) {
@@ -290,9 +276,10 @@ export const createFileCreateSlice: StateCreator<
       }
       return true;
     } catch (error) {
+      const cur = get();
       if (
-        matchesProjectIntent(get(), projectGeneration, project.id) &&
-        creationGeneration(get(), kind) === requestGeneration
+        matchesProjectIntent(cur, projectGeneration, project.id) &&
+        creationGeneration(cur, kind) === requestGeneration
       ) {
         set(
           creationFailure(

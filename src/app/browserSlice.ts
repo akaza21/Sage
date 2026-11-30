@@ -98,6 +98,26 @@ export const createBrowserSlice: StateCreator<
         set({ error: "Could not restore browser popups. Try again." }),
       );
   }
+  const clearBrowserTabTracking = (tabId: string) => {
+    titleRevisions.delete(tabId);
+    faviconRevisions.delete(tabId);
+    clearBrowserAgentPresence(tabId);
+  };
+  const withBrowserTab = (
+    tabs: WorkbenchState["tabs"],
+    id: string,
+    title: string,
+  ): WorkbenchState["tabs"] => [
+    ...tabs,
+    {
+      id,
+      kind: "browser",
+      title,
+      position: tabs.length,
+      pinned: false,
+      dirty: false,
+    },
+  ];
   if (nativeRuntime) {
     void import("@tauri-apps/api/event")
       .then(async ({ listen }) => {
@@ -114,93 +134,71 @@ export const createBrowserSlice: StateCreator<
         };
         window.addEventListener("pagehide", dispose, { once: true });
         try {
-          keep(
-            await listen<BrowserPopupIntent>(
-              "browser:popup-request",
-              (event) => {
-                void processPopup(event.payload);
-              },
-            ),
-          );
+          const on = async <T>(ev: string, fn: (payload: T) => void) =>
+            keep(await listen<T>(ev, (e) => fn(e.payload)));
+          await on<BrowserPopupIntent>("browser:popup-request", (payload) => {
+            void processPopup(payload);
+          });
           replayPopups();
-          keep(
-            await listen<BrowserOperationProjection>(
-              "browser:agent-operation",
-              (event) => {
-                recordBrowserAgentOperation(event.payload);
-              },
-            ),
+          await on<BrowserOperationProjection>(
+            "browser:agent-operation",
+            recordBrowserAgentOperation,
           );
-          keep(
-            await listen<string>("browser:tab-closed", (event) => {
-              reconcileNativeClosedBrowserTabs(set, get, [event.payload]);
-            }),
-          );
-          keep(
-            await listen<BrowserNavigation>("browser:navigation", (event) => {
-              const status = event.payload;
-              get().updateBrowserTabFavicon(
+          await on<string>("browser:tab-closed", (tabId) => {
+            reconcileNativeClosedBrowserTabs(set, get, [tabId]);
+          });
+          await on<BrowserNavigation>("browser:navigation", (status) => {
+            const s = get();
+            s.updateBrowserTabFavicon(
+              status.tabId,
+              status.favicon,
+              status.revision,
+            );
+            if (!status.loading && !status.error && status.url)
+              s.updateBrowserTabTitle(
                 status.tabId,
-                status.favicon,
+                status.url,
+                status.title,
                 status.revision,
               );
-              if (!status.loading && !status.error && status.url)
-                get().updateBrowserTabTitle(
-                  status.tabId,
-                  status.url,
-                  status.title,
-                  status.revision,
+          });
+          await on<{ projectId: string; tabId: string; url: string }>(
+            "browser:agent-opened",
+            ({ projectId, tabId, url }) => {
+              const s = get();
+              const generation = s.projectGeneration;
+              if (!matchesProjectIntent(s, generation, projectId)) return;
+              if (s.tabs.some((tab) => tab.id === tabId)) return;
+              let flush: Promise<void>;
+              try {
+                flush = s.flushActiveEditor();
+              } catch (error) {
+                flush = Promise.reject(error);
+              }
+              let title = "New tab";
+              try {
+                title = new URL(url).host.slice(0, 48);
+              } catch {
+                // Retain the default title when the native URL is unreadable.
+              }
+              set((state) => ({
+                tabs: withBrowserTab(state.tabs, tabId, title),
+                activeTabId: tabId,
+                error: null,
+              }));
+              void flush
+                .then(() => {
+                  const now = get();
+                  if (
+                    matchesProjectIntent(now, generation, projectId) &&
+                    now.activeTabId === tabId
+                  )
+                    set({ activeEditor: null });
+                })
+                .catch(() =>
+                  set({ error: "Could not save the editor. Try again." }),
                 );
-            }),
-          );
-          keep(
-            await listen<{ projectId: string; tabId: string; url: string }>(
-              "browser:agent-opened",
-              (event) => {
-                const { projectId, tabId, url } = event.payload;
-                const generation = get().projectGeneration;
-                if (!matchesProjectIntent(get(), generation, projectId)) return;
-                if (get().tabs.some((tab) => tab.id === tabId)) return;
-                let flush: Promise<void>;
-                try {
-                  flush = get().flushActiveEditor();
-                } catch (error) {
-                  flush = Promise.reject(error);
-                }
-                let title = "New tab";
-                try {
-                  title = new URL(url).host.slice(0, 48);
-                } catch {
-                  // Retain the default title when the native URL is unreadable.
-                }
-                set((state) => ({
-                  tabs: [
-                    ...state.tabs,
-                    {
-                      id: tabId,
-                      kind: "browser",
-                      title,
-                      position: state.tabs.length,
-                      pinned: false,
-                      dirty: false,
-                    },
-                  ],
-                  activeTabId: tabId,
-                  error: null,
-                }));
-                void flush
-                  .then(() => {
-                    if (
-                      matchesProjectIntent(get(), generation, projectId) &&
-                      get().activeTabId === tabId
-                    )
-                      set({ activeEditor: null });
-                  })
-                  .catch(() =>
-                    set({ error: "Could not save the editor. Try again." }),
-                  );
-              },
-            ),
+            },
           );
         } catch {
           dispose();
@@ -223,27 +221,16 @@ export const createBrowserSlice: StateCreator<
     );
     for (const tab of previous.tabs) {
       if (tab.kind === "browser" && !remaining.has(tab.id)) {
-        if (tab.status === "closed") {
-          titleRevisions.delete(tab.id);
-          faviconRevisions.delete(tab.id);
-          clearBrowserAgentPresence(tab.id);
-          continue;
-        }
         if (
+          tab.status === "closed" ||
           consumeBrowserAlreadyClosed(tab.id) ||
           isBrowserCloseInFlight(tab.id)
         ) {
-          titleRevisions.delete(tab.id);
-          faviconRevisions.delete(tab.id);
-          clearBrowserAgentPresence(tab.id);
+          clearBrowserTabTracking(tab.id);
           continue;
         }
         void closeBrowser(tab.id)
-          .then(() => {
-            titleRevisions.delete(tab.id);
-            faviconRevisions.delete(tab.id);
-            clearBrowserAgentPresence(tab.id);
-          })
+          .then(() => clearBrowserTabTracking(tab.id))
           .catch(() => {
             set((current) => ({
               tabs: current.tabs.some((item) => item.id === tab.id)
@@ -304,17 +291,11 @@ export const createBrowserSlice: StateCreator<
           return;
         }
         set((state) => ({
-          tabs: [
-            ...state.tabs,
-            {
-              id,
-              kind: "browser",
-              title: url ? (browserTabTitle(url) ?? "New tab") : "New tab",
-              position: state.tabs.length,
-              pinned: false,
-              dirty: false,
-            },
-          ],
+          tabs: withBrowserTab(
+            state.tabs,
+            id,
+            url ? (browserTabTitle(url) ?? "New tab") : "New tab",
+          ),
           activeTabId: id,
           userOpenedBrowserTabId: id,
           activeEditor: null,

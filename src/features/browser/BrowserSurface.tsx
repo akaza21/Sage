@@ -162,7 +162,13 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
       stop();
     };
   }, [tab.id, screenshotEpoch, setScreenshotStatus]);
-  useBrowserPlacement(tab.id, viewport, surface, setError, historyOpen);
+  const coverSnapshot = useBrowserPlacement(
+    tab.id,
+    viewport,
+    surface,
+    setError,
+    historyOpen,
+  );
   const status = navigation?.tabId === tab.id ? navigation : null;
   const device = useBrowserDeviceTrigger(tab.id, status);
   function navigate() {
@@ -381,7 +387,16 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
         ref={frame}
         className={`browser-surface__frame${newTab || historyOpen ? " browser-surface__frame--new-tab" : ""}`}
       >
-        <div ref={viewport} className="browser-surface__viewport" />
+        <div ref={viewport} className="browser-surface__viewport">
+          {coverSnapshot ? (
+            <img
+              className="browser-surface__snapshot"
+              src={coverSnapshot}
+              alt=""
+              draggable={false}
+            />
+          ) : null}
+        </div>
       </div>
     </section>
   );

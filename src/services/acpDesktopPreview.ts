@@ -164,11 +164,11 @@ export async function subscribePreviewProjectionChanges(
 ): Promise<() => void> {
   if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window))
     return () => undefined;
-  const { listen } = await import("@tauri-apps/api/event");
-  return listen<unknown>(EVENT, (event) => {
+  return listenNative<unknown>(EVENT, (event) => {
     const parsed = safePreviewProjectionChanged(event.payload);
     if (parsed) onChange(parsed);
   });
 }
+import { listenNative } from "../ports/desktopRuntime";
 import { safeOrdinal } from "../domain/guards";
 import { utf8ByteLength } from "../domain/text";

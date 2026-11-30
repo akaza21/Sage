@@ -65,12 +65,8 @@ export function BackgroundTaskOutput({
   const taskState = activity?.state ?? "running";
   const running = taskState === "running";
   const stateLabel =
-    (
-      { completed: "Done", failed: "Failed", cancelled: "Stopped" } as Record<
-        string,
-        string
-      >
-    )[taskState] ?? "Running";
+    { completed: "Done", failed: "Failed", cancelled: "Stopped" }[taskState] ??
+    "Running";
   const title = activity?.label || paneTitle || "Background task";
   const runningRef = useRef(running);
   useEffect(() => {
@@ -90,14 +86,13 @@ export function BackgroundTaskOutput({
           if (!live) return;
           cursor = chunk.next;
           setShown((before) => {
-            const base =
-              before.key === scopeKey ? before : emptyShown(scopeKey);
-            const text = base.text + chunk.text;
+            const b = before.key === scopeKey ? before : emptyShown(scopeKey);
+            const text = b.text + chunk.text;
             const cut = Math.max(0, text.length - KEPT_CHARS);
             return {
               key: scopeKey,
               text: text.slice(cut),
-              dropped: base.dropped + chunk.dropped + cut,
+              dropped: b.dropped + chunk.dropped + cut,
               waiting: false,
             };
           });

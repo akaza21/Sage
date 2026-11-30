@@ -187,7 +187,9 @@ it('hides redundant "…" on an earlier answer when fork is not offered', () => 
     name: "Message actions",
   });
   expect(within(row).getByRole("button", { name: "Copy" })).toBeEnabled();
-  expect(within(row).queryByRole("button", { name: "More actions" })).toBeNull();
+  expect(
+    within(row).queryByRole("button", { name: "More actions" }),
+  ).toBeNull();
 });
 
 it('keeps Copy usable and omits redundant "…" on inherited fork answers', async () => {
@@ -207,7 +209,9 @@ it('keeps Copy usable and omits redundant "…" on inherited fork answers', asyn
   for (const turn of container.querySelectorAll(".acp-turn"))
     expect(turn).toHaveAttribute("inert");
   for (const row of rows) expect(row.closest("[inert]")).toBeNull();
-  expect(within(rows[1]).queryByRole("button", { name: "More actions" })).toBeNull();
+  expect(
+    within(rows[1]).queryByRole("button", { name: "More actions" }),
+  ).toBeNull();
   await act(async () => {
     fireEvent.click(within(rows[1]).getByRole("button", { name: "Copy" }));
   });
@@ -310,7 +314,9 @@ it("offers Retry and Branch only on the latest answer, following its session's r
     });
   expect(within(row(1)).queryByRole("button", { name: "Retry" })).toBeNull();
   expect(within(row(2)).getByRole("button", { name: "Retry" })).toBeVisible();
-  expect(within(row(1)).queryByRole("button", { name: "More actions" })).toBeNull();
+  expect(
+    within(row(1)).queryByRole("button", { name: "More actions" }),
+  ).toBeNull();
   expect(await moreItems(row(2))).toEqual(["Branch in new chat"]);
 
   // A rewind at any turn keeps the fork through the latest answer.
@@ -333,7 +339,9 @@ it("offers Retry and Branch only on the latest answer, following its session's r
     acpProjectionStoreFor(projection.chatId).setState({ page: anyTurn });
   });
   rerender(ui(anyTurn));
-  expect(within(row(1)).queryByRole("button", { name: "More actions" })).toBeNull();
+  expect(
+    within(row(1)).queryByRole("button", { name: "More actions" }),
+  ).toBeNull();
   expect(await moreItems(row(2))).toEqual(["Branch in new chat"]);
 
   const parked: AcpChatPage = {
@@ -347,11 +355,14 @@ it("offers Retry and Branch only on the latest answer, following its session's r
     acpProjectionStoreFor(projection.chatId).setState({ page: parked });
   });
   rerender(ui(parked));
-  expect(within(row(2)).queryByRole("button", { name: "More actions" })).toBeNull();
+  expect(
+    within(row(2)).queryByRole("button", { name: "More actions" }),
+  ).toBeNull();
 });
 
 it("shows inline Undo to this point next to Copy on rewindable user prompts (AGY layout)", async () => {
-  const undoId = "turn-6f9619ff-8b86-d011-b42d-00cf4fc964ff" as AcpChatPage["turns"][number]["id"];
+  const undoId =
+    "turn-6f9619ff-8b86-d011-b42d-00cf4fc964ff" as AcpChatPage["turns"][number]["id"];
   const base = forkable(page("completed"));
   base.sessions[0].capabilities.rewind = {
     effects: { conversation: true, files: true },

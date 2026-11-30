@@ -502,9 +502,8 @@ it("lists flat command step cards inside expanded Worked", () => {
   ).toHaveLength(0);
   const steps = container.querySelectorAll(".acp-cmd");
   expect(steps).toHaveLength(2);
-  const outputs = container.querySelectorAll<HTMLDetailsElement>(
-    ".acp-cmd > details",
-  );
+  const outputs =
+    container.querySelectorAll<HTMLDetailsElement>(".acp-cmd > details");
   expect(outputs).toHaveLength(2);
   for (const output of outputs) expect(output.open).toBe(false);
 });

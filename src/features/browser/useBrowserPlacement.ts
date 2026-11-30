@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   nativePageOverlapped,
   subscribeNativePageLayers,
@@ -15,7 +15,11 @@ export function useBrowserPlacement(
   surface: RefObject<HTMLElement | null>,
   onError: (message: string) => void,
   hidden = false,
-) {
+): string | null {
+  const [coverSnapshot, setCoverSnapshot] = useState<{
+    tabId: string;
+    src: string;
+  } | null>(null);
   // A page that replaces the browser for a while (History) hides it for
   // real, ending Annotate, as a tab switch does.
   const hiddenRef = useRef(hidden);
@@ -35,13 +39,26 @@ export function useBrowserPlacement(
     const reportError = (cause: unknown) => {
       if (active) onError(String(cause).slice(0, 512));
     };
-    const update = (key: string, send: () => Promise<void>) => {
+    const update = (key: string, send: () => Promise<string | null | void>) => {
       if (lastPlacement === key) return;
       lastPlacement = key;
-      void send().catch((cause) => {
-        if (lastPlacement === key) lastPlacement = undefined;
-        reportError(cause);
-      });
+      if (key !== "covered") setCoverSnapshot(null);
+      void send()
+        .then((result) => {
+          if (
+            active &&
+            key === "covered" &&
+            lastPlacement === "covered" &&
+            typeof result === "string" &&
+            /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(result)
+          ) {
+            setCoverSnapshot({ tabId, src: result });
+          }
+        })
+        .catch((cause) => {
+          if (lastPlacement === key) lastPlacement = undefined;
+          reportError(cause);
+        });
     };
     const place = () => {
       cancelAnimationFrame(frameId);
@@ -138,4 +155,5 @@ export function useBrowserPlacement(
       void hideBrowser(tabId).catch(() => undefined);
     };
   }, [tabId, frame, surface, onError]);
+  return coverSnapshot?.tabId === tabId ? coverSnapshot.src : null;
 }

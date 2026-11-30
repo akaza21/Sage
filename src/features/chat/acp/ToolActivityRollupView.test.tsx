@@ -271,7 +271,11 @@ describe("ToolActivityRollup", () => {
     running.payload.outputSummary = "compiling...\n";
     render(
       <ToolActivityRollup
-        rollup={{ kind: "execute", commandActivity: "ordinary", items: [running] }}
+        rollup={{
+          kind: "execute",
+          commandActivity: "ordinary",
+          items: [running],
+        }}
         interactive
       />,
     );
@@ -290,9 +294,8 @@ describe("ToolActivityRollup", () => {
     expect(screen.getByLabelText("Command line").textContent).toBe(
       "$ npm run check",
     );
-    const outputDisclosure = rollup.querySelector<HTMLDetailsElement>(
-      ".acp-cmd > details",
-    )!;
+    const outputDisclosure =
+      rollup.querySelector<HTMLDetailsElement>(".acp-cmd > details")!;
     expect(outputDisclosure.open).toBe(false);
     outputDisclosure.open = true;
     fireEvent(outputDisclosure, new Event("toggle"));

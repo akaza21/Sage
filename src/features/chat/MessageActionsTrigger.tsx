@@ -60,7 +60,8 @@ export function PromptActions({
 }) {
   const page = useContext(PromptPageContext);
   const requestFork = useContext(ConversationRequestContext);
-  if (!page || item.kind !== "text" || item.payload.role !== "user") return null;
+  if (!page || item.kind !== "text" || item.payload.role !== "user")
+    return null;
   const actions = offeredTurns(page).get(turn.id);
   const text = item.payload.text;
   return (
@@ -80,15 +81,14 @@ export function PromptActions({
           <Undo2 size={14} aria-hidden="true" />
         </AnswerActionButton>
       ) : null}
-      {actions?.fork ? (
-        <MessageActionsTrigger page={page} turn={turn} />
-      ) : null}
+      {actions?.fork ? <MessageActionsTrigger page={page} turn={turn} /> : null}
     </AnswerActions>
   );
 }
 
 function canForkAnswer(page: AcpChatPage, forkable?: boolean) {
-  const turn = forkable && !isSideChatId(page.chatId) ? page.turns.at(-1) : undefined;
+  const turn =
+    forkable && !isSideChatId(page.chatId) ? page.turns.at(-1) : undefined;
   const s =
     turn?.state === "completed" && turn.sessionId === page.currentSessionId
       ? page.sessions.find((x) => x.id === turn.sessionId)
@@ -108,7 +108,9 @@ export function MessageActionsTrigger(
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const close = () => setTrigger(null);
   const ref = { current: trigger };
-  const showMore = Boolean(props.turn || canForkAnswer(props.page, props.forkable));
+  const showMore = Boolean(
+    props.turn || canForkAnswer(props.page, props.forkable),
+  );
   if (!showMore) return null;
   return (
     <>

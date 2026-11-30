@@ -17,7 +17,6 @@ import { MoreHorizontal } from "../ui/leanIcons";
 import type { MenuDismissReason } from "../ui/MenuPopover";
 import { ResourceStateNotice } from "../ui/ResourceStateNotice";
 import { whenIdle } from "../ui/whenIdle";
-import type { AgentRailTrailingState } from "./agentRailStatusView";
 import type * as ActionsChunk from "./ProjectChatActionPopover";
 import {
   AgentHeaderMenuPart as MenuPart,
@@ -222,41 +221,5 @@ export function AgentHeaderMore({
         </MenuPart>
       ) : null}
     </div>
-  );
-}
-
-const GLYPH_LABELS = {
-  unread: "Unread updates",
-  working: "Working",
-  recovering: "Recovering",
-  waiting: "Needs attention",
-} as const;
-
-export function ProjectChatRailGlyph({
-  state,
-}: {
-  state: AgentRailTrailingState | null;
-}) {
-  if (!state) return null;
-  if (state.kind === "failed")
-    return (
-      <span className="project-chat__state project-chat__state--failed">
-        {state.label}
-      </span>
-    );
-  return (
-    <span
-      className={`project-chat__state project-chat__state--${state.kind}`}
-      role="img"
-      aria-label={GLYPH_LABELS[state.kind]}
-    >
-      {state.kind === "working" || state.kind === "recovering" ? (
-        <span className="project-chat__working" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </span>
-      ) : null}
-    </span>
   );
 }

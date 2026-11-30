@@ -1,6 +1,9 @@
 import { useContext, useRef, useState } from "react";
 import type { RailProviderQuotas } from "../features/chat/AgentRailFooter";
-import { CommandPanelPart, HarnessNoticePart } from "../features/chat/lazyParts";
+import {
+  CommandPanelPart,
+  HarnessNoticePart,
+} from "../features/chat/lazyParts";
 import { useAgentSettingsState } from "../features/settings/agentSettingsState";
 import {
   Archive,
@@ -93,7 +96,13 @@ export function AgentIconRail({
       {RAIL_PROVIDERS.map(([key, name]) => {
         const pct = quotas[key];
         const tone =
-          pct === null ? "" : pct >= 85 ? "ur-bad" : pct >= 60 ? "ur-warn" : "ur-ok";
+          pct === null
+            ? ""
+            : pct >= 85
+              ? "ur-bad"
+              : pct >= 60
+                ? "ur-warn"
+                : "ur-ok";
         const label = `${name} usage & sign-in${pct !== null ? ` · ${pct}% used` : ""}`;
         return (
           <button
@@ -153,7 +162,9 @@ export function AgentIconRail({
       </button>
       {!inert && popover ? (
         <CommandPanelPart
-          part={popover === "host" ? "LocalHostPopover" : "ProviderUsagePopover"}
+          part={
+            popover === "host" ? "LocalHostPopover" : "ProviderUsagePopover"
+          }
           providerId={popover === "claude" ? "claude-code" : "codex"}
           hostName={hostName}
           triggerRef={refs[popover]}

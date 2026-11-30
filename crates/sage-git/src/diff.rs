@@ -2,12 +2,18 @@ use std::path::Path;
 
 use sage_core::error::{AppError, AppResult};
 
+pub use crate::diff_parse::{DEFAULT_DIFF_WINDOW_LINES, MAX_DIFF_LINES};
 use crate::{
-    RepositoryBoundary, ensure_success,
-    parse::{MAX_DIFF_LINES, added_file_diff, parse_unified_diff},
-    repository_boundary, run_git,
+    RepositoryBoundary,
+    diff_parse::{
+        added_file_diff, added_file_diff_window, parse_unified_diff, parse_unified_diff_window,
+    },
+    ensure_success, repository_boundary, run_git,
 };
-use sage_domain::{editor::FileDiff, resource::ResourceRef};
+use sage_domain::{
+    editor::{DiffWindow, FileDiff, TextFile},
+    resource::ResourceRef,
+};
 use sage_workspace::Workspace;
 
 const MAX_DIFF_BYTES: usize = 1024 * 1024;
@@ -19,15 +25,23 @@ pub enum GitDiffScope {
     Unstaged,
 }
 
-pub async fn file_diff(workspace: &Workspace, resource: &ResourceRef) -> AppResult<FileDiff> {
-    scoped_file_diff(workspace, resource, None).await
+enum RawDiff {
+    Untracked {
+        resource: ResourceRef,
+        document: TextFile,
+    },
+    Unified {
+        resource: ResourceRef,
+        stdout: Vec<u8>,
+        truncated: bool,
+    },
 }
 
-pub async fn scoped_file_diff(
+async fn load_raw_diff(
     workspace: &Workspace,
     resource: &ResourceRef,
     scope: Option<GitDiffScope>,
-) -> AppResult<FileDiff> {
+) -> AppResult<RawDiff> {
     if !matches!(
         repository_boundary(workspace.root()).await?,
         RepositoryBoundary::Exact
@@ -71,18 +85,78 @@ pub async fn scoped_file_diff(
         && is_untracked(workspace.root(), relative_path).await?
     {
         let document = workspace.read_text_file(&resource)?;
-        return Ok(added_file_diff(
-            resource,
-            &document.content,
-            document.content.lines().count() > MAX_DIFF_LINES,
-        ));
+        return Ok(RawDiff::Untracked { resource, document });
     }
 
-    parse_unified_diff(
-        &resource,
-        &String::from_utf8_lossy(&output.stdout),
-        output.stdout_truncated,
-    )
+    Ok(RawDiff::Unified {
+        resource,
+        stdout: output.stdout,
+        truncated: output.stdout_truncated,
+    })
+}
+
+pub async fn file_diff(workspace: &Workspace, resource: &ResourceRef) -> AppResult<FileDiff> {
+    scoped_file_diff(workspace, resource, None).await
+}
+
+pub async fn scoped_file_diff(
+    workspace: &Workspace,
+    resource: &ResourceRef,
+    scope: Option<GitDiffScope>,
+) -> AppResult<FileDiff> {
+    match load_raw_diff(workspace, resource, scope).await? {
+        RawDiff::Untracked { resource, document } => {
+            let truncated = document.content.lines().nth(MAX_DIFF_LINES).is_some();
+            Ok(added_file_diff(resource, &document.content, truncated))
+        }
+        RawDiff::Unified {
+            resource,
+            stdout,
+            truncated,
+        } => parse_unified_diff(&resource, &String::from_utf8_lossy(&stdout), truncated),
+    }
+}
+
+pub async fn file_diff_window(
+    workspace: &Workspace,
+    resource: &ResourceRef,
+    start_line: usize,
+    max_lines: usize,
+) -> AppResult<DiffWindow> {
+    scoped_file_diff_window(workspace, resource, None, start_line, max_lines).await
+}
+
+pub async fn scoped_file_diff_window(
+    workspace: &Workspace,
+    resource: &ResourceRef,
+    scope: Option<GitDiffScope>,
+    start_line: usize,
+    max_lines: usize,
+) -> AppResult<DiffWindow> {
+    let clamped_max = max_lines.clamp(1, MAX_DIFF_LINES);
+    match load_raw_diff(workspace, resource, scope).await? {
+        RawDiff::Untracked { resource, document } => {
+            let truncated = document.content.lines().nth(MAX_DIFF_LINES).is_some();
+            Ok(added_file_diff_window(
+                resource,
+                &document.content,
+                truncated,
+                start_line,
+                clamped_max,
+            ))
+        }
+        RawDiff::Unified {
+            resource,
+            stdout,
+            truncated,
+        } => parse_unified_diff_window(
+            &resource,
+            &String::from_utf8_lossy(&stdout),
+            truncated,
+            start_line,
+            clamped_max,
+        ),
+    }
 }
 
 #[cfg(test)]

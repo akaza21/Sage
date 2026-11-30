@@ -111,6 +111,18 @@ export function useFollowEnd({
     return cancelFrame;
   }, [cancelFrame, ownerKey, transcriptRef]);
 
+  const setFollow = useCallback(
+    (following: boolean) => {
+      followingEndRef.current = following;
+      setFollowState({ ownerKey, following });
+    },
+    [ownerKey],
+  );
+  const hideJump = useCallback(
+    () => setJumpState({ ownerKey, visible: false }),
+    [ownerKey],
+  );
+
   const anchorToEnd = useCallback(
     (behavior: ScrollBehavior) => {
       const transcript = transcriptRef.current;
@@ -132,14 +144,13 @@ export function useFollowEnd({
     if (!jumpingRef.current) return;
     cancelFrame();
     jumpingRef.current = false;
-    followingEndRef.current = false;
-    setFollowState({ ownerKey, following: false });
+    setFollow(false);
     const transcript = transcriptRef.current;
     if (transcript) {
       transcript.scrollTo({ behavior: "auto", top: transcript.scrollTop });
       setJumpState(jumpFor(transcript));
     }
-  }, [cancelFrame, ownerKey, jumpFor, transcriptRef]);
+  }, [cancelFrame, setFollow, jumpFor, transcriptRef]);
 
   useEffect(() => {
     const transcript = transcriptRef.current;
@@ -153,8 +164,7 @@ export function useFollowEnd({
     const navigate = () => {
       readerInput();
       navigationPausedRef.current = true;
-      followingEndRef.current = false;
-      setFollowState({ ownerKey, following: false });
+      setFollow(false);
     };
     // An upward wheel that will move the transcript leaves the end at once:
     // its smooth scroll can still be inside the follow threshold when new
@@ -185,7 +195,7 @@ export function useFollowEnd({
       transcript.removeEventListener("keydown", readerInput);
       transcript.removeEventListener("sage-chat-navigation", navigate);
     };
-  }, [interruptJump, ownerKey, transcriptRef]);
+  }, [interruptJump, setFollow, transcriptRef]);
 
   useEffect(() => {
     // A jump drives its own travel; a native smooth scroll would fight it.
@@ -271,11 +281,10 @@ export function useFollowEnd({
     navigationPausedRef.current = false;
     cancelFrame();
     jumpingRef.current = true;
-    setFollowState({ ownerKey, following: true });
-    const hide = () => setJumpState({ ownerKey, visible: false });
+    setFollow(true);
     const transcript = transcriptRef.current;
     if (!transcript || followEndScrollBehavior() === "auto") {
-      hide();
+      hideJump();
       anchorToEnd("auto");
       jumpingRef.current = false;
       return;
@@ -302,10 +311,10 @@ export function useFollowEnd({
       }
       jumpingRef.current = false;
       anchoringRef.current = distanceFromEnd(current) > 1;
-      hide();
+      hideJump();
     };
     frameRef.current = requestAnimationFrame(step);
-  }, [anchorToEnd, cancelFrame, ownerKey, transcriptRef]);
+  }, [anchorToEnd, cancelFrame, hideJump, setFollow, transcriptRef]);
 
   return { followingEnd, showJumpToLatest, updateFollowEnd, jumpToLatest };
 }

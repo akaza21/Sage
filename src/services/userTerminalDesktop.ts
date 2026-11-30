@@ -1,5 +1,11 @@
+import { decimalU64Counter, isRecord } from "../domain/guards";
+import { listenNative } from "../ports/desktopRuntime";
 import { invokeNative } from "../ports/nativeInvoke";
-import { utf8ByteLength } from "../domain/text";
+import { decodeBase64, isBase64, utf8ByteLength } from "../domain/text";
+
+function bad(msg: string): never {
+  throw new Error(`Invalid terminal ${msg}`);
+}
 
 /**
  * Native limits, mirrored from `src-tauri/src/user_terminal.rs`. Both sides
@@ -9,15 +15,21 @@ export const TERMINAL_MAX_COLUMNS = 500;
 export const TERMINAL_MAX_ROWS = 300;
 export const TERMINAL_INPUT_BYTES = 4_096;
 
-const inGrid = (value: number, max: number) =>
-  Number.isInteger(value) && value >= 1 && value <= max;
-
-function validateDimensions(columns: number, rows: number): void {
-  if (
-    !inGrid(columns, TERMINAL_MAX_COLUMNS) ||
-    !inGrid(rows, TERMINAL_MAX_ROWS)
-  )
-    throw new Error("Invalid terminal dimensions");
+function dims(
+  columns: number,
+  rows: number,
+): { columns: number; rows: number } {
+  if (!(
+    columns >= 1 &&
+    columns <= TERMINAL_MAX_COLUMNS &&
+    (columns | 0) === columns &&
+    rows >= 1 &&
+    rows <= TERMINAL_MAX_ROWS &&
+    (rows | 0) === rows
+  )) {
+    bad("dimensions");
+  }
+  return { columns, rows };
 }
 
 export interface UserTerminalScope {
@@ -41,6 +53,10 @@ export interface UserTerminalPage {
   truncated: boolean;
 }
 
+export interface UserTerminalPushChunk extends UserTerminalPage {
+  cursor: string;
+}
+
 export function terminalErrorCode(error: unknown): unknown {
   return (error as { code?: unknown } | null)?.code;
 }
@@ -60,49 +76,43 @@ export function terminalErrorLabel(error: unknown): string {
   return ERROR_LABELS[String(terminalErrorCode(error))] ?? "Terminal failed.";
 }
 
-const handlePattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/u;
-const decimalPattern = /^(0|[1-9]\d{0,19})$/u;
-const base64Pattern =
-  /^(?:[A-Za-z\d+/]{4})*(?:[A-Za-z\d+/]{2}==|[A-Za-z\d+/]{3}=)?$/u;
+const handlePattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
 
 function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Invalid response");
-  }
-  return value as Record<string, unknown>;
-}
-
-function decimal(value: unknown): string {
-  if (typeof value !== "string" || !decimalPattern.test(value)) {
-    throw new Error("Invalid cursor");
-  }
+  if (!isRecord(value)) bad("response");
   return value;
 }
 
-function validHandle(handle: UserTerminalHandle): void {
-  if (
-    !handlePattern.test(handle.sessionId) ||
-    decimal(handle.revision) === "0"
-  ) {
-    throw new Error("Invalid handle");
-  }
+function decimal(value: unknown): string {
+  return decimalU64Counter(value, { allowZero: true }) ?? bad("cursor");
 }
 
-function sendHandle<T>(
-  command: string,
+function wireHandle({
+  sessionId,
+  revision,
+}: UserTerminalHandle): UserTerminalHandle {
+  if (
+    typeof sessionId !== "string" ||
+    !handlePattern.test(sessionId) ||
+    decimal(revision) === "0"
+  ) {
+    bad("handle");
+  }
+  return { sessionId, revision };
+}
+
+function send<T>(
+  op: string,
   scope: UserTerminalScope,
-  handle: UserTerminalHandle,
+  handle: UserTerminalHandle | null,
   extra?: Record<string, unknown>,
-) {
-  validHandle(handle);
-  return invokeNative<T>(command, {
-    request: Object.assign(
-      {
-        scope,
-        handle: { sessionId: handle.sessionId, revision: handle.revision },
-      },
-      extra,
-    ),
+): Promise<T> {
+  return invokeNative<T>(`terminal_${op}`, {
+    request: {
+      scope,
+      ...(handle && { handle: wireHandle(handle) }),
+      ...extra,
+    },
   });
 }
 
@@ -111,22 +121,12 @@ export async function createUserTerminal(
   columns: number,
   rows: number,
 ): Promise<UserTerminalSession> {
-  validateDimensions(columns, rows);
-  const response = record(
-    await invokeNative<unknown>("terminal_create", {
-      request: { scope, columns, rows },
-    }),
-  );
-  const session: UserTerminalSession = {
-    sessionId: String(response.sessionId ?? ""),
-    revision: decimal(response.revision),
-    shellPath: String(response.shellPath ?? ""),
-  };
-  validHandle(session);
-  if (!session.shellPath || session.shellPath.length > 32_767) {
-    throw new Error("Invalid shell");
+  const res = record(await send("create", scope, null, dims(columns, rows)));
+  const shellPath = String(res.shellPath ?? "");
+  if (!shellPath || shellPath.length > 32_767) {
+    bad("shell");
   }
-  return session;
+  return { ...wireHandle(res as unknown as UserTerminalHandle), shellPath };
 }
 
 export async function writeUserTerminal(
@@ -137,7 +137,7 @@ export async function writeUserTerminal(
   if (!text || utf8ByteLength(text) > TERMINAL_INPUT_BYTES) {
     throw new Error("Input > 4096 bytes");
   }
-  await sendHandle<void>("terminal_write", scope, handle, { text });
+  return send<void>("write", scope, handle, { text });
 }
 
 export async function resizeUserTerminal(
@@ -146,41 +146,63 @@ export async function resizeUserTerminal(
   columns: number,
   rows: number,
 ): Promise<void> {
-  validateDimensions(columns, rows);
-  await sendHandle<void>("terminal_resize", scope, handle, { columns, rows });
+  return send<void>("resize", scope, handle, dims(columns, rows));
+}
+
+function parseOutputPage(page: Record<string, unknown>): UserTerminalPage {
+  const encoded = page.bytesBase64;
+  if (
+    typeof encoded !== "string" ||
+    encoded.length > 64_000 ||
+    !isBase64(encoded) ||
+    typeof page.truncated !== "boolean"
+  ) {
+    bad("output page");
+  }
+  // The validated base64 is at most 64,000 characters: at most 48,000 bytes.
+  return {
+    bytes: decodeBase64(encoded),
+    nextCursor: decimal(page.nextCursor),
+    truncated: page.truncated,
+  };
 }
 
 export async function readUserTerminal(
   scope: UserTerminalScope,
   handle: UserTerminalHandle,
   cursor: string,
+  wait = true,
 ): Promise<UserTerminalPage> {
-  decimal(cursor);
-  const response = record(
-    await sendHandle<unknown>("terminal_read", scope, handle, { cursor }),
-  );
-  const encoded = response.bytesBase64;
-  if (
-    typeof encoded !== "string" ||
-    encoded.length > 64_000 ||
-    !base64Pattern.test(encoded) ||
-    typeof response.truncated !== "boolean"
-  ) {
-    throw new Error("Invalid terminal output page");
-  }
-  // The validated base64 is at most 64,000 characters: at most 48,000 bytes.
-  return {
-    bytes: Uint8Array.from(atob(encoded), (character) =>
-      character.charCodeAt(0),
+  return parseOutputPage(
+    record(
+      await send("read", scope, handle, {
+        cursor: decimal(cursor),
+        ...(wait ? null : { wait }),
+      }),
     ),
-    nextCursor: decimal(response.nextCursor),
-    truncated: response.truncated,
-  };
+  );
 }
 
-export async function closeUserTerminal(
+export function subscribeUserTerminalOutput(
+  handle: UserTerminalHandle,
+  onChunk: (chunk: UserTerminalPushChunk) => void,
+): Promise<() => void> {
+  const { sessionId, revision } = wireHandle(handle);
+  return listenNative<unknown>("terminal:output", ({ payload }) => {
+    try {
+      const raw = record(payload);
+      if (raw.sessionId === sessionId && raw.revision === revision) {
+        onChunk({ ...parseOutputPage(raw), cursor: decimal(raw.cursor) });
+      }
+    } catch {
+      // Ignore malformed push frames; catch-up read resynchronizes cursor.
+    }
+  });
+}
+
+export function closeUserTerminal(
   scope: UserTerminalScope,
   handle: UserTerminalHandle,
 ): Promise<void> {
-  await sendHandle<void>("terminal_close", scope, handle);
+  return send<void>("close", scope, handle);
 }

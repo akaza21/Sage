@@ -19,6 +19,8 @@ use super::{BrowserSnapshot, BrowserState, BrowserTabs, page_context::valid_page
 pub(crate) mod element;
 #[cfg(windows)]
 mod native;
+#[cfg(not(windows))]
+mod portable;
 pub(crate) mod selection;
 pub(crate) mod zoom;
 
@@ -263,7 +265,7 @@ pub(crate) async fn set(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<BrowserState>();
-        let overlay = NativeOverlay(&state, &app);
+        let overlay = overlay_bridge(&state, &app);
         let announce = |change| emit(&app, change);
         match action {
             Action::On => state.annotate.run(announce, |mode| {
@@ -319,7 +321,7 @@ pub(crate) fn pick(app: &AppHandle, label: &str, backend_node_id: u64) {
     let label = label.to_owned();
     std::thread::spawn(move || {
         let state = app.state::<BrowserState>();
-        let overlay = NativeOverlay(&state, &app);
+        let overlay = overlay_bridge(&state, &app);
         let _ = state
             .annotate
             .pick(&overlay, &label, backend_node_id, |change| {
@@ -335,7 +337,7 @@ pub(crate) fn leave(app: &AppHandle, label: &str, exit: Exit) {
     let label = label.to_owned();
     std::thread::spawn(move || {
         let state = app.state::<BrowserState>();
-        let overlay = NativeOverlay(&state, &app);
+        let overlay = overlay_bridge(&state, &app);
         let _ = state.annotate.run(
             |change| emit(&app, change),
             |mode| mode.leave(&overlay, &label, exit),
@@ -351,34 +353,17 @@ fn emit(app: &AppHandle, change: AnnotateChange) {
     let _ = app.emit_to("main", "browser:annotate", change);
 }
 
+#[cfg(windows)]
 struct NativeOverlay<'a>(&'a BrowserState, &'a AppHandle);
-
+#[cfg(windows)]
+fn overlay_bridge<'a>(state: &'a BrowserState, app: &'a AppHandle) -> NativeOverlay<'a> {
+    NativeOverlay(state, app)
+}
 #[cfg(not(windows))]
-impl InspectOverlay for NativeOverlay<'_> {
-    fn start(&self, _: &str) -> Result<(), String> {
-        let _ = (self.0, self.1);
-        Err(UNAVAILABLE_REASON.unwrap_or_default().into())
-    }
-
-    fn stop(&self, _: &str, _: bool) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn pick(&self, _: &str, _: u64, _: &dyn Fn()) -> Result<Selection, String> {
-        Err(UNAVAILABLE_REASON.unwrap_or_default().into())
-    }
-
-    fn release(&self, _: &str, _: bool, _: bool) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn focus(&self, _: &str, _: bool) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn clear_outline(&self, _: &str) -> Result<(), String> {
-        Ok(())
-    }
+struct PortableOverlay<'a>(&'a BrowserState, &'a AppHandle);
+#[cfg(not(windows))]
+fn overlay_bridge<'a>(state: &'a BrowserState, app: &'a AppHandle) -> PortableOverlay<'a> {
+    PortableOverlay(state, app)
 }
 
 #[cfg(test)]

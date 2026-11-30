@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 describe("DiffSurface resource states", () => {
-  it("caps rendered lines even when an adapter returns more than the native limit", () => {
+  it("virtualizes large diffs past 1,200 lines and updates visible rows on scroll", async () => {
     useWorkbenchStore.setState({
       tabs: [tab],
       activeTabId: tab.id,
@@ -46,7 +46,7 @@ describe("DiffSurface resource states", () => {
             hunks: [
               {
                 header: "@@",
-                lines: Array.from({ length: 1201 }, (_, index) => ({
+                lines: Array.from({ length: 3000 }, (_, index) => ({
                   kind: "added" as const,
                   oldLine: null,
                   newLine: index + 1,
@@ -59,17 +59,79 @@ describe("DiffSurface resource states", () => {
       },
     });
     const { container } = render(<DiffSurface tab={tab} />);
-    // Text queries without a selector read every element's text: thousands
-    // here. Check the rendered lines directly and look up the notice by tag.
-    const lines = container.querySelectorAll(".diff-line");
-    expect(lines).toHaveLength(1200);
-    expect(lines[lines.length - 1]).toHaveTextContent(/bounded line 1200$/);
+    const editor = container.querySelector<HTMLElement>(".diff-editor")!;
+    expect(editor).toHaveAttribute("aria-rowcount", "3001");
+    const initialLines = container.querySelectorAll(".diff-line");
+    expect(initialLines.length).toBeGreaterThan(10);
+    expect(initialLines.length).toBeLessThan(120);
+    expect(initialLines[0]).toHaveTextContent(/bounded line 1$/);
+    expect(container.querySelector(".diff-limit")).toBeNull();
+
+    Object.defineProperty(editor, "clientHeight", {
+      value: 480,
+      configurable: true,
+    });
+    editor.scrollTop = 2500 * 24;
+    await act(async () => {
+      fireEvent.scroll(editor);
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+
+    const scrolledLines = container.querySelectorAll(".diff-line");
+    expect(scrolledLines.length).toBeLessThan(120);
     expect(
-      screen.getByText(
-        "Diff capped at 1,200 lines to protect UI responsiveness.",
-        { selector: "p" },
+      [...scrolledLines].some((line) =>
+        /bounded line 2500$/.test(line.textContent ?? ""),
       ),
-    ).toBeVisible();
+    ).toBe(true);
+  });
+
+  it("lazily highlights source lines with Lezer tokens", async () => {
+    useWorkbenchStore.setState({
+      tabs: [tab],
+      activeTabId: tab.id,
+      loadDiff: vi.fn(async () => undefined),
+      diffs: {
+        [cacheKey]: {
+          phase: "ready",
+          value: {
+            resource,
+            binary: false,
+            truncated: false,
+            hunks: [
+              {
+                header: "@@ -1 +1 @@",
+                lines: [
+                  {
+                    kind: "removed",
+                    oldLine: 1,
+                    newLine: null,
+                    text: "const prior = 'old';",
+                  },
+                  {
+                    kind: "added",
+                    oldLine: null,
+                    newLine: 1,
+                    text: "export const answer = 42;",
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    });
+    const { container } = render(<DiffSurface tab={tab} />);
+    await vi.waitFor(() => {
+      const highlighted = container.querySelectorAll(
+        ".diff-line code span[class]",
+      );
+      expect(highlighted.length).toBeGreaterThanOrEqual(4);
+    });
+    const removedCode = container.querySelector(".diff-line--removed code");
+    expect(removedCode?.querySelectorAll("span[class]").length).toBeGreaterThan(
+      0,
+    );
   });
   it("refreshes the current diff and opens its file from the review toolbar", () => {
     const loadDiff = vi.fn(async () => undefined);

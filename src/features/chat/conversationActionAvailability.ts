@@ -71,7 +71,8 @@ function loadedTurnActions(
     turn.terminalAt != null &&
     !busy &&
     (!latestOnly || turn.id === latest);
-  const rewindAvailable = baseAvailable && (hot || Boolean(offer.onResume && !latestOnly));
+  const rewindAvailable =
+    baseAvailable && (hot || Boolean(offer.onResume && !latestOnly));
   return {
     rewind: !!(rewindAvailable && offer.effects.conversation),
     fork: !!(

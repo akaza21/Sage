@@ -1,3 +1,4 @@
+import { listenNative } from "../../ports/desktopRuntime";
 import { isTauriRuntime, invokeNative } from "../../ports/nativeInvoke";
 import {
   MAX_ARTIFACTS_PER_CHAT,
@@ -108,8 +109,7 @@ export const artifactsDesktop = {
     onEvent: (event: ArtifactUpdatedEventV1) => void,
   ): Promise<() => void> {
     if (!isTauriRuntime()) return () => undefined;
-    const { listen } = await import("@tauri-apps/api/event");
-    return listen<unknown>(ARTIFACT_UPDATED_EVENT, (event) => {
+    return listenNative<unknown>(ARTIFACT_UPDATED_EVENT, (event) => {
       const parsed = parseArtifactUpdatedEvent(event.payload);
       if (parsed) onEvent(parsed);
     });

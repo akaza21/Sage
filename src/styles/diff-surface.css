@@ -145,7 +145,8 @@
   font-size: var(--font-size-sm);
 }
 
-.diff-hunk + .diff-hunk {
+.diff-hunk + .diff-hunk,
+.diff-hunk__header--spaced {
   margin-top: 12px;
 }
 

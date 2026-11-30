@@ -65,7 +65,7 @@ impl IssueAttempt {
     }
 }
 
-pub(super) fn call(
+pub(in crate::browser) fn call(
     webview: &Webview,
     method: &str,
     params: &str,

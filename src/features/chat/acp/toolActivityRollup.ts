@@ -94,10 +94,12 @@ export function liveToolItem(
   items: readonly ToolProjectionItem[],
   turnEnded = false,
 ): ToolProjectionItem | undefined {
-  if (turnEnded) return undefined;
-  return [...items]
-    .reverse()
-    .find((item) => !terminalToolStates.has(item.toolState));
+  if (!turnEnded) {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      if (!terminalToolStates.has(items[i]!.toolState)) return items[i];
+    }
+  }
+  return undefined;
 }
 
 export function liveToolProgress(
@@ -161,18 +163,13 @@ export function toolRollupOutcome(
   if (items.length !== 1) return null;
   const { toolState, payload } = items[0]!;
   const presentation = payload.presentation;
-  if (presentation.kind === "execute") {
-    if (presentation.exitCode)
-      return `Exited with code ${presentation.exitCode}`;
-    return toolState === "failed" ? "Failed" : null;
-  }
+  if (presentation.kind === "execute" && presentation.exitCode)
+    return `Exited with code ${presentation.exitCode}`;
   return toolState === "failed"
     ? "Failed"
-    : toolState === "declined"
-      ? "Rejected"
-      : toolState === "cancelled"
-        ? "Cancelled"
-        : null;
+    : presentation.kind === "execute"
+      ? null
+      : (settledVerbs[toolState] ?? null);
 }
 
 function mixedClauses(items: readonly ToolProjectionItem[]): string {

@@ -20,16 +20,17 @@ import {
   X,
 } from "../ui/leanIcons";
 
-const INITIAL_COLUMNS = 80;
-const INITIAL_ROWS = 24;
 const maxTabs = (scope: UserTerminalScope) => (scope.chatId ? 4 : 16);
 const loadTerminalView = () => import("./TerminalDock");
 
-type SessionEntry = {
-  session: UserTerminalSession;
-  ended: boolean;
-  message: string | null;
-};
+type SessionEntry = readonly [
+  session: UserTerminalSession,
+  ended: boolean,
+  message: string | null,
+];
+
+const quietClose = (scope: UserTerminalScope, session: UserTerminalSession) =>
+  void closeUserTerminal(scope, session).catch(() => {});
 
 /** One chat's terminal tabs; the lazy dock entry mounts it for its scope. */
 export function TerminalDockPanel({
@@ -47,8 +48,8 @@ export function TerminalDockPanel({
 }) {
   const [entries, setEntries] = useState<SessionEntry[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [closing, setClosing] = useState(false);
+  // Bit 1: create in flight; bit 2: close in flight.
+  const [busy, setBusy] = useState(0);
   const [collapsed, setCollapsed] = useState(false);
   if (!open && collapsed) setCollapsed(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -57,121 +58,101 @@ export function TerminalDockPanel({
   const handoff = useWorkbenchStore((state) =>
     forScope(state.terminalHandoff, scope),
   );
+  // Short private fields (`l` list, `b` busy mask, `e` epoch, `c` autoClose).
   const ownerRef = useRef({
-    entries: [] as SessionEntry[],
-    creating: false,
-    epoch: 0,
-    closing: false,
-    closeAfterCreate: false,
+    l: [] as SessionEntry[],
+    b: 0,
+    e: 0,
+    c: false,
   });
 
-  const commit = (next: SessionEntry[]) => {
-    ownerRef.current.entries = next;
-    setEntries(next);
-  };
+  const commit = (next: SessionEntry[]) =>
+    setEntries((ownerRef.current.l = next));
 
-  const create = useCallback(async () => {
-    const owner = ownerRef.current;
-    // After unmount nothing calls this: the auto-create checks the mount epoch.
-    if (owner.creating) return;
-    if (owner.entries.length >= maxTabs(scope)) return handoff?.run(null);
-    const epoch = owner.epoch;
-    owner.creating = true;
-    setCreating(true);
-    setMessage(null);
-    try {
-      const session = await createUserTerminal(
-        scope,
-        INITIAL_COLUMNS,
-        INITIAL_ROWS,
-      );
-      // A tab the dock no longer owns closes best effort, without waiting.
-      if (owner.epoch !== epoch)
-        return void closeUserTerminal(scope, session).catch(() => undefined);
-      owner.closeAfterCreate = false;
-      commit([...owner.entries, { session, ended: false, message: null }]);
-      setActiveId(session.sessionId);
-      setCollapsed(false);
-      // Typed through the keystroke write path, unterminated, so it stays unrun.
-      // The sender types nothing once it timed out, and reports a failed write.
-      handoff?.run((text) => writeUserTerminal(scope, session, text));
-    } catch (error) {
-      if (owner.epoch === epoch) setMessage(terminalErrorLabel(error));
-    } finally {
-      if (owner.epoch === epoch) {
-        owner.creating = false;
-        setCreating(false);
-        if (owner.closeAfterCreate && !owner.entries.length) onClose();
+  const runBusy = useCallback(
+    async (
+      bit: number,
+      work: (o: typeof ownerRef.current, epoch: number) => Promise<void>,
+    ) => {
+      const o = ownerRef.current;
+      const epoch = o.e;
+      if (o.b & bit) return;
+      setBusy((o.b |= bit));
+      try {
+        await work(o, epoch);
+      } catch (error) {
+        if (o.e === epoch) setMessage(terminalErrorLabel(error));
+      } finally {
+        if (o.e === epoch) {
+          setBusy((o.b &= ~bit));
+          if (bit & 1 && o.c && !o.l.length) onClose();
+        }
       }
-    }
-  }, [scope, onClose, handoff]);
+    },
+    [onClose],
+  );
+
+  const create = useCallback(
+    () =>
+      runBusy(1, async (o, epoch) => {
+        if (o.l.length >= maxTabs(scope)) return handoff?.run(null);
+        setMessage(null);
+        const session = await createUserTerminal(scope, 80, 24);
+        // A tab the dock no longer owns closes best effort, without waiting.
+        if (o.e !== epoch) return quietClose(scope, session);
+        o.c = false;
+        commit([...o.l, [session, false, null]]);
+        setActiveId(session.sessionId);
+        setCollapsed(false);
+        // Typed through the keystroke write path, unterminated, so it stays unrun.
+        // The sender types nothing once it timed out, and reports a failed write.
+        handoff?.run((text) => writeUserTerminal(scope, session, text));
+      }),
+    [runBusy, scope, handoff],
+  );
 
   useEffect(() => {
-    const owner = ownerRef.current;
-    owner.epoch += 1;
+    const o = ownerRef.current;
+    o.e += 1;
     return () => {
-      owner.epoch += 1;
-      owner.creating = false;
-      for (const entry of owner.entries)
-        void closeUserTerminal(scope, entry.session).catch(() => undefined);
-      owner.entries = [];
+      o.e += 1;
+      o.b &= ~1;
+      for (const [session] of o.l) quietClose(scope, session);
+      o.l = [];
     };
   }, [scope]);
 
   useEffect(() => {
-    const owner = ownerRef.current;
-    const epoch = owner.epoch;
+    const o = ownerRef.current;
+    const epoch = o.e;
     if (!visible || (entries.length && !handoff)) return;
     // A tab in flight holds `create`; one that lands changes `entries` first.
     queueMicrotask(() => {
-      if (owner.epoch === epoch) void create();
+      if (o.e === epoch) void create();
     });
   }, [create, visible, entries.length, handoff]);
 
-  const close = async (sessionId: string) => {
-    const owner = ownerRef.current;
-    if (owner.closing) return;
-    const index = owner.entries.findIndex(
-      (entry) => entry.session.sessionId === sessionId,
-    );
-    if (index < 0) return;
-    owner.closing = true;
-    setClosing(true);
-    try {
-      await closeUserTerminal(scope, owner.entries[index].session);
+  const close = (sessionId: string) =>
+    runBusy(2, async (o) => {
+      const index = o.l.findIndex(([s]) => s.sessionId === sessionId);
+      if (index < 0) return;
+      await closeUserTerminal(scope, o.l[index]![0]);
       // Closing is serialized; a concurrent creation can only append.
-      const next = owner.entries.filter((_, position) => position !== index);
+      const next = o.l.filter((_, i) => i !== index);
       commit(next);
       setActiveId((current) =>
         current === sessionId
-          ? (next[Math.min(index, next.length - 1)]?.session.sessionId ?? null)
+          ? ((next[index] ?? next[index - 1])?.[0].sessionId ?? null)
           : current,
       );
       if (!next.length) {
-        if (owner.creating) owner.closeAfterCreate = true;
+        if (o.b & 1) o.c = true;
         else onClose();
       }
-    } catch (error) {
-      setMessage(terminalErrorLabel(error));
-    } finally {
-      owner.closing = false;
-      setClosing(false);
-    }
-  };
-
-  const updateStatus = (sessionId: string, status: string, ended?: boolean) => {
-    commit(
-      ownerRef.current.entries.map((entry) =>
-        entry.session.sessionId === sessionId
-          ? { ...entry, ended: entry.ended || !!ended, message: status }
-          : entry,
-      ),
-    );
-  };
+    });
 
   const status =
-    message ??
-    entries.find((entry) => entry.session.sessionId === activeId)?.message;
+    message ?? entries.find(([s]) => s.sessionId === activeId)?.[2];
   const CollapseIcon = collapsed ? ChevronUp : ChevronDown;
   return (
     <section
@@ -186,36 +167,39 @@ export function TerminalDockPanel({
           role="tablist"
           aria-label="Terminal tabs"
         >
-          {entries.map(({ session }, index) => (
-            <div className="terminal-dock__tab" key={session.sessionId}>
-              <button
-                type="button"
-                role="tab"
-                className="terminal-dock__tab-label"
-                aria-selected={session.sessionId === activeId}
-                title={session.shellPath}
-                onClick={() => setActiveId(session.sessionId)}
-              >
-                <TerminalSquare size={14} />
-                <span>
-                  {session.shellPath.split(/[\\/]/u).at(-1)}
-                  {entries.length > 1 ? ` ${index + 1}` : null}
-                </span>
-              </button>
-              <IconButton
-                aria-label="Close terminal tab"
-                disabled={closing}
-                onClick={() => void close(session.sessionId)}
-              >
-                <X size={14} />
-              </IconButton>
-            </div>
-          ))}
+          {entries.map(([session], index) => {
+            const id = session.sessionId;
+            return (
+              <div className="terminal-dock__tab" key={id}>
+                <button
+                  type="button"
+                  role="tab"
+                  className="terminal-dock__tab-label"
+                  aria-selected={id === activeId}
+                  title={session.shellPath}
+                  onClick={() => setActiveId(id)}
+                >
+                  <TerminalSquare size={14} />
+                  <span>
+                    {session.shellPath.split(/[\\/]/).at(-1)}
+                    {entries.length > 1 ? ` ${index + 1}` : null}
+                  </span>
+                </button>
+                <IconButton
+                  aria-label="Close terminal tab"
+                  disabled={Boolean(busy & 2)}
+                  onClick={() => void close(id)}
+                >
+                  <X size={14} />
+                </IconButton>
+              </div>
+            );
+          })}
         </div>
         <div className="terminal-dock__actions">
           <IconButton
             aria-label="New terminal"
-            disabled={creating || entries.length >= maxTabs(scope)}
+            disabled={Boolean(busy & 1) || entries.length >= maxTabs(scope)}
             onClick={create}
           >
             <Plus size={16} />
@@ -239,20 +223,27 @@ export function TerminalDockPanel({
           load={loadTerminalView}
           fallback={null}
           render={(TerminalView) =>
-            entries.map(({ session, ended }) => (
-              <TerminalView
-                key={session.sessionId}
-                scope={scope}
-                session={session}
-                ended={ended}
-                visible={
-                  visible && !collapsed && session.sessionId === activeId
-                }
-                onStatus={(status, ended) =>
-                  updateStatus(session.sessionId, status, ended)
-                }
-              />
-            ))
+            entries.map(([session, ended]) => {
+              const id = session.sessionId;
+              return (
+                <TerminalView
+                  key={id}
+                  scope={scope}
+                  session={session}
+                  ended={ended}
+                  visible={visible && !collapsed && id === activeId}
+                  onStatus={(s, end) =>
+                    commit(
+                      ownerRef.current.l.map((entry) =>
+                        entry[0] === session
+                          ? [entry[0], entry[1] || !!end, s]
+                          : entry,
+                      ),
+                    )
+                  }
+                />
+              );
+            })
           }
         />
       ) : null}

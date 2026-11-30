@@ -99,25 +99,16 @@ export function groupAgentRailProjects(input: {
 }): AgentRailProjectGroup[] {
   const groups: AgentRailProjectGroup[] = [];
   const currentProjectId = admittedProjectId(input.currentProjectId);
-  let currentProjectIndex = -1;
-  const projectScanLimit = Math.min(
-    input.projects.length,
-    MAX_AGENT_RAIL_PROJECTS + 1,
-  );
-  for (let index = 0; index < projectScanLimit; index += 1) {
-    if (input.projects[index]?.id === currentProjectId) {
-      currentProjectIndex = index;
-      break;
-    }
+  const listed = input.projects.slice(0, MAX_AGENT_RAIL_PROJECTS);
+  const tailProject = input.projects[MAX_AGENT_RAIL_PROJECTS];
+  if (
+    currentProjectId &&
+    listed.length === MAX_AGENT_RAIL_PROJECTS &&
+    tailProject?.id === currentProjectId &&
+    !listed.some((project) => project.id === currentProjectId)
+  ) {
+    listed[MAX_AGENT_RAIL_PROJECTS - 1] = tailProject;
   }
-  const projectIndexes = Array.from(
-    { length: Math.min(input.projects.length, MAX_AGENT_RAIL_PROJECTS) },
-    (_, index) => index,
-  );
-  if (currentProjectIndex >= MAX_AGENT_RAIL_PROJECTS) {
-    projectIndexes[projectIndexes.length - 1] = currentProjectIndex;
-  }
-  const listed = projectIndexes.map((index) => input.projects[index]);
   let currentIncluded = false;
   for (const project of listed) {
     const id = admittedProjectId(project?.id);
@@ -284,9 +275,11 @@ export function deriveAgentRailSections(
       compareAgentRailViewChats(left.chat, right.chat, ordering),
     );
   }
-  const all = unpinned.slice(0, MAX_AGENT_RAIL_RECENT_CANDIDATES);
-  const active = unpinned.find((item) => item.chat.id === activeChatId);
-  if (active && !all.includes(active)) all[all.length - 1] = active;
+  const all = retainActiveChat(
+    unpinned,
+    MAX_AGENT_RAIL_RECENT_CANDIDATES,
+    unpinned.find((item) => item.chat.id === activeChatId),
+  );
   return {
     pinned,
     projects,
@@ -308,8 +301,14 @@ export interface AgentChatMoveDestination {
   kind: AgentChatMoveKind;
 }
 
-export function agentChatMoveKind(rootCount: number): AgentChatMoveKind {
-  return rootCount === 0 ? "local" : "folder";
+function retainActiveChat<T>(
+  list: T[],
+  limit: number,
+  active: T | undefined,
+): T[] {
+  const slice = list.slice(0, limit);
+  if (active && !slice.includes(active)) slice[slice.length - 1] = active;
+  return slice;
 }
 
 export function agentChatMoveDestinations(
@@ -317,14 +316,10 @@ export function agentChatMoveDestinations(
   currentProjectId: string | null,
 ): AgentChatMoveDestination[] {
   const next: AgentChatMoveDestination[] = [];
-  const limit = Math.min(projects.length, MAX_AGENT_CHAT_MOVE_DESTINATIONS);
-  for (let index = 0; index < limit; index += 1) {
-    const project = projects[index];
+  for (const project of projects.slice(0, MAX_AGENT_CHAT_MOVE_DESTINATIONS)) {
     if (
       !project ||
-      typeof project.id !== "string" ||
-      project.id.length === 0 ||
-      project.id.length > 512 ||
+      !admittedProjectId(project.id) ||
       project.id === currentProjectId
     ) {
       continue;
@@ -333,9 +328,8 @@ export function agentChatMoveDestinations(
     next.push({
       id: project.id,
       name,
-      kind: agentChatMoveKind(project.rootCount),
+      kind: project.rootCount === 0 ? "local" : "folder",
     });
-    if (next.length >= MAX_AGENT_CHAT_MOVE_DESTINATIONS) break;
   }
   return next;
 }
@@ -358,8 +352,9 @@ export function visibleProjectChats(
     .slice()
     .sort((left, right) => compareAgentRailViewChats(left, right, ordering));
   if (expanded) return sorted;
-  const visible = sorted.slice(0, MAX_AGENT_RAIL_PROJECT_PREVIEW_CHATS);
-  const active = sorted.find((chat) => chat.id === activeId);
-  if (active && !visible.includes(active)) visible[visible.length - 1] = active;
-  return visible;
+  return retainActiveChat(
+    sorted,
+    MAX_AGENT_RAIL_PROJECT_PREVIEW_CHATS,
+    sorted.find((chat) => chat.id === activeId),
+  );
 }

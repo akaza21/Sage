@@ -16,7 +16,7 @@ function selectedScope(
   windowMode: WorkbenchWindowMode,
   pinnedChatId: string | null,
   preferredChatId?: string,
-): UserTerminalScope | null {
+): readonly [UserTerminalScope, number] | null {
   const state = useWorkbenchStore.getState();
   if (!state.project || state.projectTransitioning) return null;
   const next: UserTerminalScope = {
@@ -30,7 +30,7 @@ function selectedScope(
       ) ?? firstChatTabId(state.tabs);
     if (chatId) next.chatId = chatId;
   }
-  return next;
+  return [next, state.projectGeneration];
 }
 
 type WorkbenchDockProps = {
@@ -55,35 +55,31 @@ export default function TerminalDockForWorkbench({
   const onClose = useCallback(() => setOpen(false), [setOpen]);
   // The dock takes its chat or workspace scope when shown (below), and again
   // after a project, chat, or window-mode change releases it.
-  const [[scope, uiProjectGeneration], setOwner] = useState<
-    readonly [UserTerminalScope | null, number]
-  >([null, 0]);
-  const staleMode = scope && !scope.chatId !== (windowMode === "editor");
-  if (visible && (!scope || staleMode)) {
+  const [owner, setOwner] = useState<
+    readonly [UserTerminalScope, number] | null
+  >(null);
+  const staleMode = Boolean(
+    owner && !owner[0].chatId !== (windowMode === "editor"),
+  );
+  if (visible && (!owner || staleMode)) {
     const next = selectedScope(windowMode, pinnedChatId);
-    if (next || staleMode)
-      setOwner([next, useWorkbenchStore.getState().projectGeneration]);
+    if (next || staleMode) setOwner(next);
   }
   useEffect(() => {
-    if (!scope) return;
+    if (!owner) return;
     return useWorkbenchStore.subscribe(() => {
-      if (
-        !forScope(
-          selectedScope(windowMode, pinnedChatId, scope.chatId),
-          scope,
-        ) ||
-        useWorkbenchStore.getState().projectGeneration !== uiProjectGeneration
-      ) {
-        setOwner([null, 0]);
+      const next = selectedScope(windowMode, pinnedChatId, owner[0].chatId);
+      if (!next || !forScope(next[0], owner[0]) || next[1] !== owner[1]) {
+        setOwner(null);
         onClose();
       }
     });
-  }, [scope, onClose, pinnedChatId, windowMode, uiProjectGeneration]);
+  }, [owner, onClose, pinnedChatId, windowMode]);
   return portal(
-    scope ? (
+    owner ? (
       <TerminalDockPanel
-        key={scope.chatId}
-        scope={scope}
+        key={owner[0].chatId ?? "workspace"}
+        scope={owner[0]}
         onClose={onClose}
         inert={inert}
         visible={visible}

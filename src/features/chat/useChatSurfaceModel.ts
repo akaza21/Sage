@@ -188,16 +188,16 @@ export function useChatSurfaceModel({
               !terminalTurnStates.has(turn.state),
           ).length
         : 0;
+    const hasRuntime = Boolean(
+      model.useNativeAcp && model.nativeSession?.runtimeEpoch,
+    );
     const canCloseSession = Boolean(
-      model.useNativeAcp &&
-      model.nativeSession?.runtimeEpoch &&
-      model.nativeSession.capabilities.closeSession &&
+      hasRuntime &&
+      model.nativeSession!.capabilities.closeSession &&
       !activeAcpTurn,
     );
     const canEndSession = Boolean(
-      model.useNativeAcp &&
-      model.nativeSession?.runtimeEpoch &&
-      !model.nativeSession.capabilities.closeSession,
+      hasRuntime && !model.nativeSession!.capabilities.closeSession,
     );
     const canPrompt = model.useNativeAcp
       ? Boolean(

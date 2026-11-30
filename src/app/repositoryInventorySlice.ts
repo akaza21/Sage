@@ -12,6 +12,7 @@ import type {
 } from "../domain/workbench";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { matchesProjectIntent, nextProjectGeneration } from "./projectIntent";
+import { hasFileMoveOrTransition } from "./projectProjection";
 import type { WorkbenchState } from "./store";
 
 export type RepositoryInventoryPhase = "idle" | "loading" | "ready" | "error";
@@ -41,18 +42,30 @@ export interface RepositoryInventorySlice {
   ) => Promise<void>;
 }
 
-function canLoad(state: WorkbenchState): boolean {
-  return !(
-    state.projectTransitioning ||
-    state.fileRenameInFlight ||
-    state.resourceTrashInFlight
-  );
-}
+const CLEARED_REPO_STATUS = {
+  selectedRepositoryStatus: null,
+  repositoryStatusPhase: "idle" as const,
+  repositoryStatusError: null,
+};
 
 function projectScope(state: WorkbenchState): string | null {
   if (!state.project) return null;
   return `${state.project.id}\0${state.projectGeneration}\0${state.nativeTransitionEpoch}`;
 }
+
+const stillCurrent = (
+  s: WorkbenchState,
+  gen: number,
+  projectId: string,
+  epoch: number,
+  reqGen: number,
+  key:
+    | "repositoryInventoryRequestGeneration"
+    | "repositoryStatusRequestGeneration",
+) =>
+  matchesProjectIntent(s, gen, projectId) &&
+  s.nativeTransitionEpoch === epoch &&
+  s[key] === reqGen;
 
 export const createRepositoryInventorySlice: StateCreator<
   WorkbenchState,
@@ -68,20 +81,18 @@ export const createRepositoryInventorySlice: StateCreator<
   repositoryInventoryProjectScope: null,
   repositoryInventoryRequestGeneration: 0,
   selectedRepository: null,
-  selectedRepositoryStatus: null,
-  repositoryStatusPhase: "idle",
-  repositoryStatusError: null,
+  ...CLEARED_REPO_STATUS,
   repositoryStatusRequestGeneration: 0,
 
   loadRepositoryInventory: async (options) => {
-    const current = get();
-    const projectId = current.project?.id;
-    const scope = projectScope(current);
+    const initial = get();
+    const projectId = initial.project?.id;
+    const scope = projectScope(initial);
     const background =
       options?.background === true &&
-      current.repositoryInventoryProjectScope === scope &&
-      current.repositoryInventoryPhase === "ready";
-    if (current.repositoryInventoryProjectScope !== scope) {
+      initial.repositoryInventoryProjectScope === scope &&
+      initial.repositoryInventoryPhase === "ready";
+    if (initial.repositoryInventoryProjectScope !== scope) {
       set({
         repositoryInventoryPhase: "idle",
         repositoryInventoryError: null,
@@ -90,23 +101,21 @@ export const createRepositoryInventorySlice: StateCreator<
         repositoryDiscoveryTruncated: false,
         repositoryInventoryProjectScope: scope,
         repositoryInventoryRequestGeneration: nextProjectGeneration(
-          current.repositoryInventoryRequestGeneration,
+          initial.repositoryInventoryRequestGeneration,
         ),
         selectedRepository: null,
-        selectedRepositoryStatus: null,
-        repositoryStatusPhase: "idle",
-        repositoryStatusError: null,
+        ...CLEARED_REPO_STATUS,
         repositoryStatusRequestGeneration: nextProjectGeneration(
-          current.repositoryStatusRequestGeneration,
+          initial.repositoryStatusRequestGeneration,
         ),
       });
     }
-    if (!canLoad(get())) return;
-    if (!projectId) return;
-    const projectGeneration = get().projectGeneration;
-    const expectedTransitionEpoch = get().nativeTransitionEpoch;
+    const current = get();
+    if (hasFileMoveOrTransition(current) || !projectId) return;
+    const projectGeneration = current.projectGeneration;
+    const expectedTransitionEpoch = current.nativeTransitionEpoch;
     const requestGeneration = nextProjectGeneration(
-      get().repositoryInventoryRequestGeneration,
+      current.repositoryInventoryRequestGeneration,
     );
     set({
       repositoryInventoryPhase: background ? "ready" : "loading",
@@ -120,16 +129,22 @@ export const createRepositoryInventorySlice: StateCreator<
           projectGeneration,
           expectedTransitionEpoch,
         });
+      const s = get();
       if (
-        !matchesProjectIntent(get(), projectGeneration, projectId) ||
-        get().nativeTransitionEpoch !== expectedTransitionEpoch ||
-        get().repositoryInventoryRequestGeneration !== requestGeneration ||
+        !stillCurrent(
+          s,
+          projectGeneration,
+          projectId,
+          expectedTransitionEpoch,
+          requestGeneration,
+          "repositoryInventoryRequestGeneration",
+        ) ||
         result.projectId !== projectId ||
         result.transitionEpoch !== expectedTransitionEpoch
       ) {
         return;
       }
-      const selected = get().selectedRepository;
+      const selected = s.selectedRepository;
       const kept =
         selected !== null &&
         result.refs.some((ref) => sameRepository(ref, selected));
@@ -145,19 +160,23 @@ export const createRepositoryInventorySlice: StateCreator<
         ...(keepStatus
           ? {}
           : {
-              selectedRepositoryStatus: null,
-              repositoryStatusError: null,
+              ...CLEARED_REPO_STATUS,
               repositoryStatusPhase: nextSelected ? "loading" : "idle",
             }),
       });
       if (nextSelected) {
-        await get().selectRepository(nextSelected, { background: keepStatus });
+        await s.selectRepository(nextSelected, { background: keepStatus });
       }
     } catch (error) {
       if (
-        matchesProjectIntent(get(), projectGeneration, projectId) &&
-        get().nativeTransitionEpoch === expectedTransitionEpoch &&
-        get().repositoryInventoryRequestGeneration === requestGeneration
+        stillCurrent(
+          get(),
+          projectGeneration,
+          projectId,
+          expectedTransitionEpoch,
+          requestGeneration,
+          "repositoryInventoryRequestGeneration",
+        )
       ) {
         set({
           repositoryInventoryPhase: "error",
@@ -167,31 +186,27 @@ export const createRepositoryInventorySlice: StateCreator<
           repositoryDiscoveryTruncated: false,
           repositoryInventoryProjectScope: scope,
           selectedRepository: null,
-          selectedRepositoryStatus: null,
-          repositoryStatusPhase: "idle",
+          ...CLEARED_REPO_STATUS,
         });
       }
     }
   },
 
   selectRepository: async (repository, options) => {
-    if (!canLoad(get())) return;
-    const projectId = get().project?.id;
-    if (!projectId) return;
-    const projectGeneration = get().projectGeneration;
-    const expectedTransitionEpoch = get().nativeTransitionEpoch;
+    const s0 = get();
+    const projectId = s0.project?.id;
+    if (hasFileMoveOrTransition(s0) || !projectId) return;
+    const projectGeneration = s0.projectGeneration;
+    const expectedTransitionEpoch = s0.nativeTransitionEpoch;
     const requestGeneration = nextProjectGeneration(
-      get().repositoryStatusRequestGeneration,
+      s0.repositoryStatusRequestGeneration,
     );
-    const rootStatus = rootRepositoryStatus(
-      repository,
-      get().repositories.roots,
-    );
+    const rootStatus = rootRepositoryStatus(repository, s0.repositories.roots);
     const quiet =
       options?.background === true &&
       !isRootRepository(repository) &&
-      sameRepository(get().selectedRepository, repository) &&
-      get().selectedRepositoryStatus !== null;
+      sameRepository(s0.selectedRepository, repository) &&
+      s0.selectedRepositoryStatus !== null;
     set(
       quiet
         ? { repositoryStatusRequestGeneration: requestGeneration }
@@ -214,11 +229,17 @@ export const createRepositoryInventorySlice: StateCreator<
           expectedTransitionEpoch,
           ref: repository,
         });
+      const s = get();
       if (
-        !matchesProjectIntent(get(), projectGeneration, projectId) ||
-        get().nativeTransitionEpoch !== expectedTransitionEpoch ||
-        get().repositoryStatusRequestGeneration !== requestGeneration ||
-        !sameRepository(get().selectedRepository, repository) ||
+        !stillCurrent(
+          s,
+          projectGeneration,
+          projectId,
+          expectedTransitionEpoch,
+          requestGeneration,
+          "repositoryStatusRequestGeneration",
+        ) ||
+        !sameRepository(s.selectedRepository, repository) ||
         result.projectId !== projectId ||
         result.transitionEpoch !== expectedTransitionEpoch ||
         !sameRepository(result.ref, repository)
@@ -231,11 +252,17 @@ export const createRepositoryInventorySlice: StateCreator<
         repositoryStatusError: null,
       });
     } catch (error) {
+      const s = get();
       if (
-        matchesProjectIntent(get(), projectGeneration, projectId) &&
-        get().nativeTransitionEpoch === expectedTransitionEpoch &&
-        get().repositoryStatusRequestGeneration === requestGeneration &&
-        sameRepository(get().selectedRepository, repository)
+        stillCurrent(
+          s,
+          projectGeneration,
+          projectId,
+          expectedTransitionEpoch,
+          requestGeneration,
+          "repositoryStatusRequestGeneration",
+        ) &&
+        sameRepository(s.selectedRepository, repository)
       ) {
         set({
           selectedRepositoryStatus: null,

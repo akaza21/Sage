@@ -1,3 +1,4 @@
+import { decodeBase64 } from "../../domain/text";
 import { browserCaptureScreenshot } from "../../ports/nativeBrowserPort";
 
 export async function copyPngToClipboard(pngBase64: string): Promise<void> {
@@ -7,10 +8,9 @@ export async function copyPngToClipboard(pngBase64: string): Promise<void> {
   if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
     throw new Error("image clipboard unavailable");
   }
-  const bytes = Uint8Array.from(atob(pngBase64), (char) => char.charCodeAt(0));
   await navigator.clipboard.write([
     new ClipboardItem({
-      "image/png": new Blob([bytes], { type: "image/png" }),
+      "image/png": new Blob([decodeBase64(pngBase64)], { type: "image/png" }),
     }),
   ]);
 }

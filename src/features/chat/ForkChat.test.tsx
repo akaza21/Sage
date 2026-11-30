@@ -176,9 +176,7 @@ describe("answer More actions", () => {
     async (_, acpPage) => {
       await renderActions(acpPage);
       expect(screen.getByRole("button", { name: "Copy" })).toBeEnabled();
-      expect(
-        screen.queryByRole("button", { name: "More actions" }),
-      ).toBeNull();
+      expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
     },
   );
 });

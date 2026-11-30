@@ -224,16 +224,23 @@ export function listingResourceForNotify(
   });
 }
 
+function subscribeBounded(
+  subscribers: Set<(notice: WorkspaceNotifyNotice) => void>,
+  listener: (notice: WorkspaceNotifyNotice) => void,
+): () => void {
+  if (subscribers.size >= MAX_NOTIFY_SEARCH_SUBSCRIBERS) {
+    return () => undefined;
+  }
+  subscribers.add(listener);
+  return () => {
+    subscribers.delete(listener);
+  };
+}
+
 export function subscribeWorkspaceNotifySearch(
   listener: (notice: WorkspaceNotifyNotice) => void,
 ): () => void {
-  if (searchSubscribers.size >= MAX_NOTIFY_SEARCH_SUBSCRIBERS) {
-    return () => undefined;
-  }
-  searchSubscribers.add(listener);
-  return () => {
-    searchSubscribers.delete(listener);
-  };
+  return subscribeBounded(searchSubscribers, listener);
 }
 
 export function publishWorkspaceNotifySearch(
@@ -251,13 +258,7 @@ export function publishWorkspaceNotifySearch(
 export function subscribeWorkspaceNotifyRepository(
   listener: (notice: WorkspaceNotifyNotice) => void,
 ): () => void {
-  if (repositorySubscribers.size >= MAX_NOTIFY_SEARCH_SUBSCRIBERS) {
-    return () => undefined;
-  }
-  repositorySubscribers.add(listener);
-  return () => {
-    repositorySubscribers.delete(listener);
-  };
+  return subscribeBounded(repositorySubscribers, listener);
 }
 
 export function resetWorkspaceNotifyComposeForTests(): void {

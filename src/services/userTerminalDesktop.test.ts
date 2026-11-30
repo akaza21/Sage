@@ -1,13 +1,18 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
-const { invokeNative } = vi.hoisted(() => ({ invokeNative: vi.fn() }));
+const { invokeNative, listenMock } = vi.hoisted(() => ({
+  invokeNative: vi.fn(),
+  listenMock: vi.fn(),
+}));
 vi.mock("../ports/nativeInvoke", () => ({ invokeNative }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: listenMock }));
 
 import {
   closeUserTerminal,
   createUserTerminal,
   readUserTerminal,
   resizeUserTerminal,
+  subscribeUserTerminalOutput,
   writeUserTerminal,
   type UserTerminalScope,
 } from "./userTerminalDesktop";
@@ -179,4 +184,51 @@ it("sends workspace-scoped requests without a chatId when invoked from Editor mo
   expect(invokeNative).toHaveBeenCalledWith("terminal_create", {
     request: { scope: workspaceScope, columns: 80, rows: 24 },
   });
+});
+
+it("forwards optional non-blocking wait flag and filters push chunks by session handle", async () => {
+  invokeNative.mockResolvedValue({
+    bytesBase64: "",
+    nextCursor: "0",
+    truncations: "0",
+    truncated: false,
+  });
+  await readUserTerminal(scope, handle, "0", false);
+  expect(invokeNative).toHaveBeenCalledWith("terminal_read", {
+    request: { scope, handle, cursor: "0", wait: false },
+  });
+
+  let callback: ((ev: { payload: unknown }) => void) | undefined;
+  listenMock.mockImplementation(
+    async (_name: string, cb: (ev: { payload: unknown }) => void) => {
+      callback = cb;
+      return () => undefined;
+    },
+  );
+  const received: string[] = [];
+  await subscribeUserTerminalOutput(handle, (chunk) => {
+    received.push(
+      `${chunk.cursor}->${chunk.nextCursor}:${new TextDecoder().decode(chunk.bytes)}`,
+    );
+  });
+  callback?.({
+    payload: {
+      sessionId: "00000000-0000-0000-0000-000000000000",
+      revision: "1",
+      cursor: "0",
+      nextCursor: "2",
+      bytesBase64: btoa("no"),
+      truncated: false,
+    },
+  });
+  callback?.({
+    payload: {
+      ...handle,
+      cursor: "0",
+      nextCursor: "3",
+      bytesBase64: btoa("yes"),
+      truncated: false,
+    },
+  });
+  expect(received).toEqual(["0->3:yes"]);
 });

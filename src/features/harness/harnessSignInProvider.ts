@@ -4,13 +4,15 @@ import { safeFailure } from "../../services/acpDesktopCommand";
 import { acpDesktop } from "../../services/acpDesktop";
 import { acpHarnessDesktop } from "../../services/acpHarnessDesktop";
 
+const get = useWorkbenchStore.getState;
+
 export function signInHarnesses() {
-  return useWorkbenchStore.getState().harnesses.slice(0, 32);
+  return get().harnesses.slice(0, 32);
 }
 
 /** Native installation capabilities select adapters; IDs only identify entries. */
 export function signInProvider(harnessId: string) {
-  const state = useWorkbenchStore.getState();
+  const state = get();
   const harness = signInHarnesses().find((entry) => entry.id === harnessId);
   if (harness?.installState !== "available") return;
   if (harness.accountModelDiscovery && harness.bindingId) {
@@ -31,21 +33,21 @@ export function signInProvider(harnessId: string) {
             state.pendingHarnessSignIn
           ? "Harness is busy."
           : null;
+    const providerStillMatches = () => signInProvider(harnessId);
     return {
       key,
       backgroundCheck: false,
       refreshRequirement,
       status: async () => {
-        const before = useWorkbenchStore.getState();
-        if (!scope || signInProvider(harnessId)?.refreshRequirement !== null)
+        const before = get();
+        if (!scope || providerStillMatches()?.refreshRequirement !== null)
           return { state: "unknown" as const, accountReadStartedAt: null };
         const reading = before.retryHarnessDiscovery();
-        const requestGeneration =
-          useWorkbenchStore.getState().harnessRequestGeneration;
+        const requestGeneration = get().harnessRequestGeneration;
         await reading;
-        const current = useWorkbenchStore.getState();
+        const current = get();
         if (
-          signInProvider(harnessId)?.key !== key ||
+          providerStillMatches()?.key !== key ||
           current.selectedHarnessId !== harnessId ||
           current.harnessRequestGeneration !== requestGeneration
         )
@@ -62,11 +64,11 @@ export function signInProvider(harnessId: string) {
       },
       start: async () => {
         if (!scope) throw new Error("Open a workspace to sign in.");
-        if (useWorkbenchStore.getState().selectedHarnessId !== harnessId)
-          await useWorkbenchStore.getState().selectHarness(harnessId);
-        const current = useWorkbenchStore.getState();
+        if (get().selectedHarnessId !== harnessId)
+          await get().selectHarness(harnessId);
+        const current = get();
         if (
-          signInProvider(harnessId)?.key === key &&
+          providerStillMatches()?.key === key &&
           current.selectedHarnessId === harnessId
         )
           await current.signInHarnessWith(
@@ -136,15 +138,18 @@ export function subscribeAccountSignIn(
       !state.projectTransitioning &&
       state.harnessAccountReadStartedAt != null
     ) {
-      if (state.harnessDiscoveryPhase === "error")
-        publish(harness.id, "unavailable", state.harnessAccountReadStartedAt);
-      else if (
-        state.harnessDiscoveryPhase === "signInRequired" ||
-        state.harnessAccount === "signedOut"
-      )
-        publish(harness.id, "signedOut", state.harnessAccountReadStartedAt);
-      else if (state.harnessDiscoveryPhase === "ready" && state.harnessAccount)
-        publish(harness.id, "signedIn", state.harnessAccountReadStartedAt);
+      const accountState =
+        state.harnessDiscoveryPhase === "error"
+          ? "unavailable"
+          : state.harnessDiscoveryPhase === "signInRequired" ||
+              state.harnessAccount === "signedOut"
+            ? "signedOut"
+            : state.harnessDiscoveryPhase === "ready" && state.harnessAccount
+              ? "signedIn"
+              : null;
+      if (accountState) {
+        publish(harness.id, accountState, state.harnessAccountReadStartedAt);
+      }
     }
     changed();
   };

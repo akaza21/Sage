@@ -145,6 +145,9 @@ export function TabStrip({
           const Icon = icons[tab.kind];
           const active = tab.id === activeTabId;
           const closeDisabled = tab.kind === "chat" && attachedChatCount <= 1;
+          const dirtyMark = tab.dirty ? (
+            <span className="tab__dirty" title="Unsaved changes" />
+          ) : null;
 
           return (
             <div
@@ -227,9 +230,7 @@ export function TabStrip({
                 {tab.status === "working" ? (
                   <span className="tab__status" title="Working" />
                 ) : null}
-                {tab.pinned && tab.dirty ? (
-                  <span className="tab__dirty" title="Unsaved changes" />
-                ) : null}
+                {tab.pinned ? dirtyMark : null}
               </button>
               {!tab.pinned ? (
                 <button
@@ -239,9 +240,7 @@ export function TabStrip({
                   disabled={closeDisabled}
                   onClick={() => closeTab(tab.id)}
                 >
-                  {tab.dirty ? (
-                    <span className="tab__dirty" title="Unsaved changes" />
-                  ) : null}
+                  {dirtyMark}
                   <X size={14} aria-hidden="true" />
                 </button>
               ) : null}

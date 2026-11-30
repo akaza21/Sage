@@ -226,7 +226,6 @@ export function parseDiffLineCommentContext(
     !endLine ||
     BigInt(startLine) > BigInt(endLine) ||
     !note ||
-    [...note].some(unsafeDisplayCharacter) ||
     utf8ByteLength(note) > MAX_ATTACHED_CONTEXT_NOTE_BYTES
   ) {
     return null;

@@ -188,7 +188,8 @@ export function UsageReport({
       ? state.snapshot
       : null;
   const visibleWindows = includeLimits && snap ? snap.windows : [];
-  const sessionOnly = !includeLimits || !!(snap && !visibleWindows.length && snap.session);
+  const sessionOnly =
+    !includeLimits || !!(snap && !visibleWindows.length && snap.session);
   const sid = sessionOnly ? id : `${id}s`;
   if (!includeLimits && snap && !snap.session) return null;
   return (
@@ -202,7 +203,9 @@ export function UsageReport({
       ) : typeof state === "string" ? (
         <p role="alert">{state}</p>
       ) : state.kind !== "usage" ? (
-        includeLimits ? <p role="status">{NOTICE[state.kind]}</p> : null
+        includeLimits ? (
+          <p role="status">{NOTICE[state.kind]}</p>
+        ) : null
       ) : (
         <>
           {includeLimits && snap!.limitReached && (

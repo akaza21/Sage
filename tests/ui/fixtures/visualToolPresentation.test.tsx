@@ -51,9 +51,15 @@ describe("visual fixture tool presentations", () => {
         continue;
       }
       expect(
-        view.container.querySelector(`[data-tool-kind-icon="${kind}"]`),
-        `${scenario} renders the ${kind} tool card with a known kind icon`,
+        view.container.querySelector(`[data-activity-kind="${kind}"]`),
+        `${scenario} renders the ${kind} tool card with its activity kind`,
       ).not.toBeNull();
+      expect(
+        view.container.querySelector(
+          ".acp-tool-card__header > .acp-tool-running",
+        ),
+        `${scenario} omits the running spinner on settled ${kind} tool cards`,
+      ).toBeNull();
       view.unmount();
     }
   });

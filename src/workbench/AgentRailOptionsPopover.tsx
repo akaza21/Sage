@@ -4,7 +4,16 @@ import { useWorkbenchStore } from "../app/store";
 import { markChatRead } from "../features/chat/acp/chatReadMarks";
 import { useAgentSettingsState } from "../features/settings/agentSettingsState";
 import { Check, FolderOpen } from "../ui/leanIcons";
-import { List } from "../ui/leanIconNodesLazy";
+import { lucideIcon } from "../ui/leanIconCore";
+
+const List = /* @__PURE__ */ lucideIcon("list", [
+  "M3 5h.01",
+  "M3 12h.01",
+  "M3 19h.01",
+  "M8 5h13",
+  "M8 12h13",
+  "M8 19h13",
+]);
 import { MenuPopover } from "../ui/MenuPopover";
 import { MenuSubmenu } from "../ui/MenuSubmenu";
 import { useSubmenuGrace } from "../ui/submenuGrace";

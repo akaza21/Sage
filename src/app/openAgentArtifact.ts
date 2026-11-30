@@ -16,11 +16,13 @@ import { useSubagentPaneStore } from "./subagentPaneStore";
 import type { RepositoryRef, ResourceRef } from "../domain/workbench";
 import { enterEditorModeFromChat } from "../workbench/workbenchWindowMode";
 
+const get = useWorkbenchStore.getState;
+
 export function openAgentFolderInEditor(
   owner: AgentArtifactOwner,
   resource: ResourceRef,
 ) {
-  const state = useWorkbenchStore.getState();
+  const state = get();
   if (state.projectTransitioning || state.project?.id !== owner.projectId) {
     return false;
   }
@@ -38,7 +40,7 @@ export function agentArtifactOwnerIsCurrent(
   owner: AgentArtifactOwner,
   projectGeneration: number,
 ): boolean {
-  const workbench = useWorkbenchStore.getState();
+  const workbench = get();
   if (
     workbench.projectTransitioning ||
     workbench.projectGeneration !== projectGeneration ||
@@ -46,9 +48,7 @@ export function agentArtifactOwnerIsCurrent(
   ) {
     return false;
   }
-  const projection = acpProjectionStoreFor(owner.chatId).getState();
-  const scope = projection.scope;
-  const page = projection.page;
+  const { scope, page } = acpProjectionStoreFor(owner.chatId).getState();
   return Boolean(
     scope &&
     scope.projectId === owner.projectId &&
@@ -69,14 +69,14 @@ export async function openAgentArtifact(
     !intent.resource.relativePath.trim()
   )
     return false;
-  const projectGeneration = useWorkbenchStore.getState().projectGeneration;
+  const projectGeneration = get().projectGeneration;
   if (!agentArtifactOwnerIsCurrent(intent.owner, projectGeneration)) {
     return false;
   }
 
   let repository: RepositoryRef | undefined;
   if (intent.target === "file") {
-    await useWorkbenchStore.getState().openFile(intent.resource);
+    await get().openFile(intent.resource);
   } else if (intent.target === "workingTreeDiff") {
     // Summary-only edits use the ordinary Git Diff resource. Never downgrade
     // an invalid or stale saved snapshot reference to a working-tree diff.
@@ -88,7 +88,7 @@ export async function openAgentArtifact(
     );
     if (!resolved) return false;
     repository = resolved.repository;
-    await useWorkbenchStore.getState().openDiff(intent.resource, repository);
+    await get().openDiff(intent.resource, repository);
   } else {
     const admission = await import("./agentDiffAdmission");
     const ref = intent.diffRef;
@@ -97,22 +97,14 @@ export async function openAgentArtifact(
       !sameAgentArtifactOwner(intent.owner, ref) ||
       !sameResource(intent.resource, ref) ||
       !agentArtifactOwnerIsCurrent(intent.owner, projectGeneration) ||
-      !admission.selectedSnapshotIsCurrent(useWorkbenchStore.getState(), ref)
+      !admission.selectedSnapshotIsCurrent(get(), ref)
     )
       return false;
-    const revision = admission.snapshotProjectionRevision(
-      useWorkbenchStore.getState(),
-      ref,
-    );
-    await useWorkbenchStore
-      .getState()
-      .openDiff(intent.resource, undefined, ref);
+    const revision = admission.snapshotProjectionRevision(get(), ref);
+    await get().openDiff(intent.resource, undefined, ref);
     if (
-      admission.snapshotProjectionRevision(
-        useWorkbenchStore.getState(),
-        ref,
-      ) !== revision ||
-      !admission.selectedSnapshotIsCurrent(useWorkbenchStore.getState(), ref)
+      admission.snapshotProjectionRevision(get(), ref) !== revision ||
+      !admission.selectedSnapshotIsCurrent(get(), ref)
     )
       return false;
   }
@@ -121,21 +113,19 @@ export async function openAgentArtifact(
     return false;
   }
   const target = intent.target === "workingTreeDiff" ? "diff" : intent.target;
-  const tab = useWorkbenchStore
-    .getState()
-    .tabs.find(
-      (candidate) =>
-        candidate.kind === target &&
-        sameResource(candidate.resource, intent.resource) &&
-        (intent.target === "file" ||
-          (!intent.diffRef &&
-            !candidate.diffRef &&
-            sameRepository(candidate.repository, repository)) ||
-          (sameRepository(candidate.repository, undefined) &&
-            candidate.diffRef &&
-            intent.diffRef &&
-            agentDiffKey(candidate.diffRef) === agentDiffKey(intent.diffRef))),
-    );
+  const tab = get().tabs.find(
+    (candidate) =>
+      candidate.kind === target &&
+      sameResource(candidate.resource, intent.resource) &&
+      (intent.target === "file" ||
+        (!intent.diffRef &&
+          !candidate.diffRef &&
+          sameRepository(candidate.repository, repository)) ||
+        (sameRepository(candidate.repository, undefined) &&
+          candidate.diffRef &&
+          intent.diffRef &&
+          agentDiffKey(candidate.diffRef) === agentDiffKey(intent.diffRef))),
+  );
   if (!tab) return false;
   useAgentArtifactAdmissionStore.getState().admit({
     owner: intent.owner,

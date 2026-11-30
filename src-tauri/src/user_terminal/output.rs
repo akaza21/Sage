@@ -1,6 +1,9 @@
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio::sync::watch;
 
@@ -10,6 +13,7 @@ use super::{OUTPUT_BYTES, OUTPUT_CHUNK_BYTES, OUTPUT_LINES, OUTPUT_PAGE_BYTES, T
 pub(super) struct TerminalOutputSink {
     ring: Arc<Mutex<OutputRing>>,
     changed: watch::Sender<u64>,
+    stopped: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +43,7 @@ impl TerminalOutputSink {
         Self {
             ring: Arc::new(Mutex::new(OutputRing::default())),
             changed,
+            stopped: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -73,6 +78,15 @@ impl TerminalOutputSink {
     pub(super) fn wake(&self) {
         self.changed
             .send_modify(|value| *value = value.saturating_add(1));
+    }
+
+    pub(super) fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+        self.wake();
+    }
+
+    pub(super) fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
     }
 
     pub(super) fn snapshot(&self) -> Result<TerminalOutputSnapshot, TerminalError> {

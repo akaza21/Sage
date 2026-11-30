@@ -69,6 +69,34 @@ type BootstrapReply = BootstrapSnapshot & {
   workbenchLayout?: unknown;
 };
 
+export function hasFileMoveOrTransition(state: WorkbenchState): boolean {
+  return (
+    state.projectTransitioning ||
+    state.fileRenameInFlight ||
+    state.resourceTrashInFlight
+  );
+}
+
+export function hasCreateMoveOrTransition(state: WorkbenchState): boolean {
+  return (
+    hasFileMoveOrTransition(state) ||
+    state.fileCreateInFlight ||
+    state.folderCreateInFlight
+  );
+}
+
+export function hasBlockingResourceMutation(
+  state: WorkbenchState,
+  includeCommit = true,
+): boolean {
+  return (
+    hasCreateMoveOrTransition(state) ||
+    state.repositoryRefreshing ||
+    state.repositoryMutation !== null ||
+    (includeCommit && state.repositoryCommit !== null)
+  );
+}
+
 export function snapshotProjection(snapshot: BootstrapReply) {
   const selectedHarnessId = snapshot.sessionId
     ? snapshot.selectedHarnessId

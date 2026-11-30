@@ -134,7 +134,12 @@ describe("actual saved-edit card to shared Diff surface", () => {
       await screen.findByRole("table", { name: "Inline saved diff" }),
     ).toBeVisible();
     expect(screen.getByText("-old")).toBeVisible();
-    expect(screen.getByText("+new")).toBeVisible();
+    expect(
+      screen.getByText(
+        (_, element) =>
+          element?.tagName === "CODE" && element.textContent === "+new",
+      ),
+    ).toBeVisible();
     expect(acpDesktop.getFileSnapshot).toHaveBeenCalledOnce();
     expect(acpDesktop.getFileSnapshot).toHaveBeenCalledWith({
       ...ref,
@@ -431,7 +436,12 @@ describe("actual saved-edit card to shared Diff surface", () => {
       await screen.findByRole("table", { name: "Unified file diff" }),
     ).toBeVisible();
     expect(screen.getByText("-old")).toBeVisible();
-    expect(screen.getByText("+new")).toBeVisible();
+    expect(
+      screen.getByText(
+        (_, element) =>
+          element?.tagName === "CODE" && element.textContent === "+new",
+      ),
+    ).toBeVisible();
     expect(screen.getByText("Saved agent change")).toBeVisible();
     expect(screen.queryByText("Working tree changes")).toBeNull();
     expect(git).not.toHaveBeenCalled();

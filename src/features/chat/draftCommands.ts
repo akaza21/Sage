@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { listenNative } from "../../ports/desktopRuntime";
 import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
 import {
   decodeCommandList,
@@ -44,11 +45,12 @@ export function useDraftCommands(
         (rows) => live && setShown({ key, rows: rows ?? [] }),
       );
     read();
-    void import("@tauri-apps/api/event").then(({ listen }) =>
-      listen<{ harnessId?: unknown }>("draft-commands-changed-v1", (event) => {
+    void listenNative<{ harnessId?: unknown }>(
+      "draft-commands-changed-v1",
+      (event) => {
         if (event.payload?.harnessId === harnessId) read();
-      }).then((stop) => (live ? (unlisten = stop) : stop())),
-    );
+      },
+    ).then((stop) => (live ? (unlisten = stop) : stop()));
     return () => {
       live = false;
       unlisten?.();

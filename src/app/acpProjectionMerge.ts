@@ -15,6 +15,11 @@ export function compareDecimalRevision(
   return left === right ? 0 : left < right ? -1 : 1;
 }
 
+const byOrdinalId = <T extends { ordinal: number; id: string }>(
+  left: T,
+  right: T,
+) => left.ordinal - right.ordinal || left.id.localeCompare(right.id);
+
 function mergeById<T extends { id: string; revision: EntityRevision }>(
   current: readonly T[],
   incoming: readonly T[],
@@ -43,10 +48,7 @@ function mergeTurn(
   const authority = comparison !== null && comparison >= 0 ? incoming : current;
   return {
     ...authority,
-    items: mergeById(current.items, incoming.items).sort(
-      (left, right) =>
-        left.ordinal - right.ordinal || left.id.localeCompare(right.id),
-    ),
+    items: mergeById(current.items, incoming.items).sort(byOrdinalId),
     activities: mergeById(current.activities, incoming.activities),
   };
 }
@@ -64,24 +66,14 @@ function mergeTurns(
 }
 
 export function normalizeProjectionPage(page: AcpChatPage): AcpChatPage {
-  const sessions = page.sessions
-    .slice()
-    .sort(
-      (left, right) =>
-        left.ordinal - right.ordinal || left.id.localeCompare(right.id),
-    );
+  const sessions = page.sessions.slice().sort(byOrdinalId);
   const sessionOrdinals = new Map(
     sessions.map((session) => [session.id, session.ordinal]),
   );
   const turns = page.turns
     .map((turn) => ({
       ...turn,
-      items: turn.items
-        .slice()
-        .sort(
-          (left, right) =>
-            left.ordinal - right.ordinal || left.id.localeCompare(right.id),
-        ),
+      items: turn.items.slice().sort(byOrdinalId),
       activities: turn.activities.slice(),
     }))
     .sort(

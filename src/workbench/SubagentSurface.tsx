@@ -40,6 +40,14 @@ type ReadState = {
   stale: number;
 };
 
+const STATUS_LABELS: Record<string, string> = {
+  working: "Working",
+  starting: "Starting",
+  done: "Done",
+  stopped: "Stopped",
+  failed: "Failed",
+};
+
 export function SubagentSurface({
   page,
   projectGeneration,
@@ -193,18 +201,9 @@ export function SubagentSurface({
     rawSummary && rawSummary !== label && rawSummary !== item.payload.label
       ? rawSummary
       : null;
-  const statusLabel =
-    observed?.status === "working"
-      ? "Working"
-      : observed?.status === "starting"
-        ? "Starting"
-        : observed?.status === "done"
-          ? "Done"
-          : observed?.status === "stopped"
-            ? "Stopped"
-            : observed?.status === "failed"
-              ? "Failed"
-              : null;
+  const statusLabel = observed
+    ? (STATUS_LABELS[observed.status] ?? null)
+    : null;
 
   return (
     <section className="subagent-surface" aria-label="Subagent activity">

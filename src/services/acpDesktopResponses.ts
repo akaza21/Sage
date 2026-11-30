@@ -3,6 +3,7 @@ import {
   isRecord,
   safeCounter,
   safeIdentifier,
+  safeIds,
   safeInt,
   safeList,
   safeOrdinal,
@@ -120,8 +121,7 @@ import {
 
 function safeSession(value: unknown): AgentSessionProjection | null {
   if (!isRecord(value)) return null;
-  const id = safeIdentifier(value.id);
-  const bindingId = safeIdentifier(value.bindingId);
+  const ids = safeIds(value, ["id", "bindingId"] as const);
   const modelId = safeNullableIdentifier(value.modelId);
   const runtimeEpoch = safeNullableCounter(value.runtimeEpoch, false);
   const nextRuntimeEpoch = safeNullableCounter(value.nextRuntimeEpoch, false);
@@ -130,9 +130,8 @@ function safeSession(value: unknown): AgentSessionProjection | null {
   const projectionRevision = safeCounter(value.projectionRevision, false);
   const capabilities = safeCapabilities(value.capabilities);
   if (
-    !id ||
+    !ids ||
     ordinal === null ||
-    !bindingId ||
     modelId === undefined ||
     !isOneOf(value.state, [
       "created",
@@ -156,9 +155,8 @@ function safeSession(value: unknown): AgentSessionProjection | null {
   )
     return null;
   return {
-    id: id as AgentSessionProjection["id"],
+    ...(ids as Pick<AgentSessionProjection, "id" | "bindingId">),
     ordinal,
-    bindingId: bindingId as AgentSessionProjection["bindingId"],
     modelId: modelId as AgentSessionProjection["modelId"],
     state: value.state,
     residency: value.residency,
@@ -180,8 +178,9 @@ export function safeAcpMutationResponse(
 ): AcpMutationResult | null {
   if (!isRecord(value) || !isRecord(value.projection)) return null;
   const projection = value.projection;
-  const projectId = safeIdentifier(projection.projectId);
-  const chatId = safeIdentifier(projection.chatId);
+  const ids = safeIds(projection, ["projectId", "chatId"] as const);
+  const projectId = ids?.projectId;
+  const chatId = ids?.chatId;
   const title = safeText(projection.title, 8192);
   const projectionRevision = safeCounter(projection.projectionRevision, true);
   const currentSessionId =

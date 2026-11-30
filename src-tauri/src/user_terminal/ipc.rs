@@ -44,12 +44,18 @@ pub struct ResizeRequest {
     rows: u16,
 }
 
+fn default_wait() -> bool {
+    true
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ReadRequest {
     scope: ScopeWire,
     handle: HandleWire,
     cursor: String,
+    #[serde(default = "default_wait")]
+    wait: bool,
 }
 
 #[derive(Deserialize)]
@@ -162,6 +168,7 @@ impl HandleWire {
 
 #[tauri::command]
 pub async fn terminal_create(
+    app: tauri::AppHandle,
     state: State<'_, crate::state::AppState>,
     request: CreateRequest,
 ) -> Result<HandleResponse, TerminalIpcError> {
@@ -177,6 +184,9 @@ pub async fn terminal_create(
         )
         .await?;
     let shell_path = state.terminals.shell_path(handle)?;
+    if let Ok(output) = state.terminals.output_sink(handle) {
+        super::stream::spawn_terminal_push(app, handle, output);
+    }
     Ok(HandleResponse {
         session_id: handle.id.0.to_string(),
         revision: handle.revision.0.to_string(),
@@ -231,7 +241,13 @@ pub async fn terminal_read(
     let cursor = decimal(&request.cursor)?;
     let page = state
         .terminals
-        .read_output(&TerminalAuthority(&state), &scope, handle, cursor)
+        .read_output_with_wait(
+            &TerminalAuthority(&state),
+            &scope,
+            handle,
+            cursor,
+            request.wait,
+        )
         .await?;
     Ok(ReadResponse {
         bytes_base64: base64::engine::general_purpose::STANDARD.encode(page.bytes),

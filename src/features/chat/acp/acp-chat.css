@@ -20,6 +20,10 @@
   margin-bottom: var(--space-6);
 }
 
+.acp-virtual-turn-row--part {
+  margin-bottom: var(--transcript-item-gap);
+}
+
 .acp-history-notice {
   margin: var(--space-3) 0;
   color: var(--color-text-muted);

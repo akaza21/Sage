@@ -14,7 +14,10 @@ import { renameFolderTargetResource } from "../features/files/folderRenameContra
 import type { ProjectPort } from "../ports/workbenchPorts";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { matchesProjectIntent, nextProjectGeneration } from "./projectIntent";
-import { currentProjectLayout } from "./projectProjection";
+import {
+  currentProjectLayout,
+  hasBlockingResourceMutation,
+} from "./projectProjection";
 import {
   remapExpandedResourceHierarchy,
   withoutResourceHierarchy,
@@ -29,6 +32,20 @@ type Set = (
 ) => void;
 
 const MAX_FILE_RENAME_ERROR_UNITS = 2_048;
+const CLOSE_TABS_BEFORE_RENAME =
+  "Close file and diff tabs for the source and target before renaming.";
+
+type RenameKind = "file" | "folder";
+
+function matchesRenamePath(
+  candidate: ResourceRef | null | undefined,
+  source: ResourceRef,
+  target: ResourceRef,
+  kind: RenameKind,
+) {
+  const match = kind === "folder" ? sameOrDescendantResource : sameResource;
+  return match(candidate, source) || match(candidate, target);
+}
 
 function hasResourceTab(
   state: WorkbenchState,
@@ -39,15 +56,9 @@ function hasResourceTab(
   return state.tabs.some(
     (tab) =>
       (tab.kind === "file" || tab.kind === "diff") &&
-      (kind === "folder"
-        ? sameOrDescendantResource(tab.resource, source) ||
-          sameOrDescendantResource(tab.resource, target)
-        : sameResource(tab.resource, source) ||
-          sameResource(tab.resource, target)),
+      matchesRenamePath(tab.resource, source, target, kind),
   );
 }
-
-type RenameKind = "file" | "folder";
 
 function intentMatches(
   state: WorkbenchState,
@@ -135,6 +146,8 @@ export async function renameProjectResource(
   const project = state.project;
   const projectGeneration = state.projectGeneration;
   const transitionEpoch = state.nativeTransitionEpoch;
+  const toRenameError = (error: unknown) =>
+    boundedError(error, MAX_FILE_RENAME_ERROR_UNITS, "utf16");
   let target: ResourceRef;
   try {
     target =
@@ -142,13 +155,7 @@ export async function renameProjectResource(
         ? renameTargetResource(source, basename)
         : renameFolderTargetResource(source, basename);
   } catch (error) {
-    set({
-      fileRenameError: boundedError(
-        error,
-        MAX_FILE_RENAME_ERROR_UNITS,
-        "utf16",
-      ),
-    });
+    set({ fileRenameError: toRenameError(error) });
     return false;
   }
   const root = project?.roots.find(
@@ -175,37 +182,22 @@ export async function renameProjectResource(
     !project ||
     !root ||
     root.availability !== "available" ||
-    state.projectTransitioning ||
-    state.fileCreateInFlight ||
-    state.folderCreateInFlight ||
-    state.fileRenameInFlight ||
-    state.resourceTrashInFlight ||
-    state.repositoryRefreshing ||
-    state.repositoryMutation !== null ||
+    hasBlockingResourceMutation(state, false) ||
     !sameResource(state.selectedResource, source) ||
     parentListing?.phase !== "ready" ||
     parentListing.value.truncated ||
     !validSource
   ) {
     set({
-      fileRenameError:
-        kind === "file"
-          ? "Select one visible regular file in an available project root to rename."
-          : "Select one visible empty folder in an available project root to rename.",
+      fileRenameError: `Select one visible ${kind === "file" ? "regular file" : "empty folder"} in an available project root to rename.`,
     });
     return false;
   }
-  const activeEditorConflict =
-    kind === "folder"
-      ? sameOrDescendantResource(state.activeEditor?.resource, source) ||
-        sameOrDescendantResource(state.activeEditor?.resource, target)
-      : sameResource(state.activeEditor?.resource, source) ||
-        sameResource(state.activeEditor?.resource, target);
-  if (hasResourceTab(state, source, target, kind) || activeEditorConflict) {
-    set({
-      fileRenameError:
-        "Close file and diff tabs for the source and target before renaming.",
-    });
+  if (
+    hasResourceTab(state, source, target, kind) ||
+    matchesRenamePath(state.activeEditor?.resource, source, target, kind)
+  ) {
+    set({ fileRenameError: CLOSE_TABS_BEFORE_RENAME });
     return false;
   }
 
@@ -219,41 +211,28 @@ export async function renameProjectResource(
     fileRenameNotice: null,
     fileRenameRequestGeneration: requestGeneration,
   });
+  const matches = () =>
+    intentMatches(
+      get(),
+      projectGeneration,
+      project.id,
+      transitionEpoch,
+      requestGeneration,
+    );
   try {
     await get().flushActiveEditor();
     const { validateFileRenameResult, validateFolderRenameResult } =
       await import("../features/files/fileRenameResult");
-    if (
-      !intentMatches(
-        get(),
-        projectGeneration,
-        project.id,
-        transitionEpoch,
-        requestGeneration,
-      )
-    ) {
+    if (!matches()) {
       return false;
     }
     const currentLayout = currentProjectLayout(get());
     if (!currentLayout || hasResourceTab(get(), source, target, kind)) {
-      throw new Error(
-        "Close file and diff tabs for the source and target before renaming.",
-      );
+      throw new Error(CLOSE_TABS_BEFORE_RENAME);
     }
-    await getWorkbenchPorts().project.persistProjectLayout(
-      currentLayout,
-      transitionEpoch,
-    );
-    if (
-      !intentMatches(
-        get(),
-        projectGeneration,
-        project.id,
-        transitionEpoch,
-        requestGeneration,
-      ) ||
-      hasResourceTab(get(), source, target, kind)
-    ) {
+    const projectPort = getWorkbenchPorts().project;
+    await projectPort.persistProjectLayout(currentLayout, transitionEpoch);
+    if (!matches() || hasResourceTab(get(), source, target, kind)) {
       return false;
     }
     const request = {
@@ -266,35 +245,20 @@ export async function renameProjectResource(
     };
     const result =
       kind === "file"
-        ? await getWorkbenchPorts().project.renameProjectFile(request)
-        : await getWorkbenchPorts().project.renameProjectFolder(request);
-    if (
-      !intentMatches(
-        get(),
-        projectGeneration,
-        project.id,
-        transitionEpoch,
-        requestGeneration,
-      )
-    ) {
+        ? await projectPort.renameProjectFile(request)
+        : await projectPort.renameProjectFolder(request);
+    if (!matches()) {
       return false;
     }
-    const resourceConfirmed =
-      kind === "file"
-        ? validateFileRenameResult(result, {
-            projectId: project.id,
-            projectGeneration,
-            transitionEpoch,
-            source,
-            target,
-          })
-        : validateFolderRenameResult(result, {
-            projectId: project.id,
-            projectGeneration,
-            transitionEpoch,
-            source,
-            target,
-          });
+    const resourceConfirmed = (
+      kind === "file" ? validateFileRenameResult : validateFolderRenameResult
+    )(result, {
+      projectId: project.id,
+      projectGeneration,
+      transitionEpoch,
+      source,
+      target,
+    });
     set((state) => ({
       ...renameProjection(state, result as RenameProjectFolderResult, parent),
       projectGeneration: nextProjectGeneration(projectGeneration),
@@ -309,30 +273,19 @@ export async function renameProjectResource(
     }
     return true;
   } catch (error) {
-    if (
-      intentMatches(
-        get(),
-        projectGeneration,
-        project.id,
-        transitionEpoch,
-        requestGeneration,
-      )
-    ) {
+    if (matches()) {
       set({
         fileRenameInFlight: false,
         projectTransitioning: false,
-        fileRenameError: boundedError(
-          error,
-          MAX_FILE_RENAME_ERROR_UNITS,
-          "utf16",
-        ),
+        fileRenameError: toRenameError(error),
       });
     }
     return false;
   } finally {
+    const latest = get();
     if (
-      get().fileRenameRequestGeneration === requestGeneration &&
-      matchesProjectIntent(get(), projectGeneration, project.id)
+      latest.fileRenameRequestGeneration === requestGeneration &&
+      matchesProjectIntent(latest, projectGeneration, project.id)
     ) {
       set({ fileRenameInFlight: false, projectTransitioning: false });
     }

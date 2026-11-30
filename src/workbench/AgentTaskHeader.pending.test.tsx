@@ -37,7 +37,7 @@ afterEach(() => {
   useWorkbenchStore.setState(initialState, true);
 });
 
-it("cancels cold resources and rename on outside pointer, Escape and Tab before loading can steal focus", async () => {
+it("cancels cold resources on outside pointer, Escape and Tab before loading can steal focus", async () => {
   const tab: WorkbenchTab = {
     id: "chat:pending",
     kind: "chat",
@@ -59,18 +59,6 @@ it("cancels cold resources and rename on outside pointer, Escape and Tab before 
   );
   const outside = screen.getByRole("button", { name: "Composer" });
   const resources = screen.getByRole("button", { name: "Overview" });
-  const actions = screen.getByRole("button", {
-    name: "Chat actions for Pending header task",
-  });
-  const openRename = async () => {
-    fireEvent.click(actions);
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "More chat actions in Sage" }),
-    );
-    fireEvent.click(
-      await screen.findByRole("menuitem", { name: "Rename chat" }),
-    );
-  };
   resources.focus();
   fireEvent.keyDown(resources, { key: "Tab" });
   for (const key of ["Escape", "Tab", null]) {
@@ -83,17 +71,8 @@ it("cancels cold resources and rename on outside pointer, Escape and Tab before 
       fireEvent.pointerDown(outside);
     }
     expect(resources).toHaveAttribute("aria-expanded", "false");
-    await openRename();
-    expect(screen.getByText("Pending header")).toBeVisible();
-    expect(resources).toHaveFocus();
-    if (key) fireEvent.keyDown(resources, { key });
-    else {
-      outside.focus();
-      fireEvent.pointerDown(outside);
-    }
-    expect(actions).not.toBeDisabled();
   }
-  await openRename();
+  fireEvent.click(resources);
   mounted.rerender(
     <>
       <button>Composer</button>
@@ -113,7 +92,6 @@ it("cancels cold resources and rename on outside pointer, Escape and Tab before 
   const chunk = await import("./AgentTaskResources");
   expect(chunk.AgentTaskResources).not.toHaveBeenCalled();
   expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
-  expect(screen.queryByRole("textbox", { name: "New chat name" })).toBeNull();
   fireEvent.click(resources);
   expect(await screen.findByRole("dialog", { name: "Overview" })).toBeVisible();
 });

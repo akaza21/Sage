@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { AgentSessionChrome } from "../app/agentChatOwner";
 import { useWorkbenchStore } from "../app/store";
@@ -7,7 +7,6 @@ import { settleLazyModules } from "../test/settleLazyModules";
 import type { WorkbenchTab } from "../domain/workbench";
 import type { ChatLiveSnapshot } from "../features/chat/acp/chatLiveSnapshot";
 import { AgentChatCenterHeader } from "./AgentChatCenterHeader";
-import { preloadAgentHeaderMenu } from "./agentTaskHeaderLazy";
 
 vi.mock("../features/chat/transcriptLazy", () => ({
   TranscriptPart: ({ chatId }: { chatId: string }) => (
@@ -28,8 +27,6 @@ const snapshot = (chatId: string, working: boolean): ChatLiveSnapshot => ({
 vi.mock("../features/chat/acp/useAcpChatLiveSnapshot", () => ({
   useAcpChatLiveSnapshot: (chatId: string) => snapshot(chatId, true),
 }));
-
-beforeAll(() => preloadAgentHeaderMenu());
 
 const initialState = useWorkbenchStore.getState();
 const parent: WorkbenchTab = {
@@ -96,17 +93,8 @@ it("keeps the parent's own live session chrome while its side chat is focused", 
   );
   expect(screen.getByLabelText("Harness status: Parent live")).toBeVisible();
   expect(screen.queryByLabelText("Harness status: Side live")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /Chat actions for/ }));
-  fireEvent.click(
-    screen.getByRole("menuitem", { name: "More chat actions in Sage" }),
-  );
-  expect(
-    await screen.findByRole("menuitem", { name: "Close session" }),
-  ).toBeInTheDocument();
-  const more = screen.getByRole("button", { name: /Chat actions for/ });
-  fireEvent.click(more);
-  fireEvent.click(more);
-  expect(screen.queryByRole("menuitem", { name: "Close session" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Overview" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Chat actions for/ })).toBeNull();
 });
 
 it("shows no session chrome the parent did not publish", async () => {
@@ -123,9 +111,6 @@ it("shows no session chrome the parent did not publish", async () => {
   );
   await settleLazyModules();
   expect(screen.queryByLabelText(/^Harness status:/)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /Chat actions for/ }));
-  fireEvent.click(
-    screen.getByRole("menuitem", { name: "More chat actions in Sage" }),
-  );
-  expect(screen.queryByRole("menuitem", { name: "Close session" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Overview" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Chat actions for/ })).toBeNull();
 });

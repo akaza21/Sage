@@ -2,6 +2,7 @@ import type {
   AcpMutationResult,
   AcpSessionMutationIntent,
 } from "../domain/acp";
+import { listenNative } from "../ports/desktopRuntime";
 import { AcpDesktopError, invokeAcp } from "./acpDesktopCommand";
 import { utf8ByteLength } from "../domain/text";
 import { isRecord, safeIdentifier, safeOrdinal } from "./acpDesktopGuards";
@@ -167,8 +168,7 @@ export const acpCommandsDesktop = {
   ): Promise<() => void> {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window))
       return () => undefined;
-    const { listen } = await import("@tauri-apps/api/event");
-    return listen<unknown>("acp-commands-changed-v1", (event) => {
+    return listenNative<unknown>("acp-commands-changed-v1", (event) => {
       const notice = decodeCommandsNotice(event.payload);
       if (notice) onChange(notice);
     });

@@ -113,7 +113,7 @@ export function hideBrowser(tabId: string): Promise<void> {
 }
 
 /** Hides the page while a toolbar popover covers it; Annotate stays on. */
-export function coverBrowser(tabId: string): Promise<void> {
+export function coverBrowser(tabId: string): Promise<string | null | void> {
   return invokeNative("browser_hide", { tabId, cover: true });
 }
 

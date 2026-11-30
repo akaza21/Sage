@@ -377,61 +377,12 @@ describe("AgentChatPanes browse ownership across independent generation counters
 });
 
 describe("AgentTaskHeader working status", () => {
-  it("keeps session actions and live status reachable from the header", async () => {
-    const closeSession = vi.fn();
-    const endSession = vi.fn();
+  it("keeps live status and Overview reachable from the header without a duplicate More menu", async () => {
     const chrome: AgentSessionChrome = {
       chatId: "chat:a",
       harnessStatus: "Live",
       canCloseSession: true,
       canEndSession: true,
-      busy: false,
-      acpPage: null,
-      messages: [],
-      actions: {
-        current: { closeSession, endSession, focusComposer: vi.fn() },
-      },
-    };
-    useWorkbenchStore.setState({
-      project: { id: "project-a", name: "Sage", roots: [] },
-      projects: [{ id: "project-a", name: "Sage", roots: [] }],
-      activeTabId: "chat:a",
-    } as never);
-    render(
-      <AgentTaskHeader
-        tab={headerTab}
-        chatCount={2}
-        snapshot={null}
-        sessionChrome={chrome}
-      />,
-    );
-    expect(screen.queryByLabelText("Harness status: Live")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Chat actions for/ }));
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "More chat actions in Sage" }),
-    );
-    const close = await screen.findByRole("menuitem", {
-      name: "Close session",
-    });
-    expect(
-      screen.getByRole("menuitem", { name: "Hand off chat" }),
-    ).toBeEnabled();
-    fireEvent.click(close);
-    expect(closeSession).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: /Chat actions for/ }));
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "More chat actions in Sage" }),
-    );
-    fireEvent.click(screen.getByRole("menuitem", { name: "End session" }));
-    expect(endSession).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps the handoff dialog mounted after the header menu closes", async () => {
-    const chrome: AgentSessionChrome = {
-      chatId: "chat:a",
-      harnessStatus: "Live",
-      canCloseSession: false,
-      canEndSession: false,
       busy: false,
       acpPage: null,
       messages: [],
@@ -456,28 +407,11 @@ describe("AgentTaskHeader working status", () => {
         sessionChrome={chrome}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /Chat actions for/ }));
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "More chat actions in Sage" }),
-    );
-    fireEvent.click(
-      await screen.findByRole("menuitem", { name: "Hand off chat" }),
-    );
+    expect(screen.queryByLabelText("Harness status: Live")).toBeNull();
+    expect(screen.getByRole("button", { name: "Overview" })).toBeVisible();
     expect(
-      await screen.findByRole("dialog", { name: "Hand off this chat" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /Chat actions for/ }),
-    ).toHaveAttribute("aria-expanded", "false");
-    fireEvent.keyDown(
-      screen.getByRole("dialog", { name: "Hand off this chat" }),
-      { key: "Escape" },
-    );
-    await vi.waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: /Chat actions for/ }),
-      ).toHaveFocus(),
-    );
+      screen.queryByRole("button", { name: /Chat actions for/ }),
+    ).toBeNull();
   });
 
   it("opens and dismisses the Outputs, Subagents, and Sources panel", async () => {
@@ -894,12 +828,11 @@ describe("AgentTaskHeader working status", () => {
           : index === 128
             ? [
                 collaborationItem(
-                  "started-late",
+                  "wait-late",
                   1,
-                  "started",
-                  [],
-                  [],
-                  "child-old",
+                  "wait",
+                  ["child-old"],
+                  [["child-old", "running"]],
                 ),
               ]
             : [],
@@ -1227,7 +1160,7 @@ it("restores the requested side pair after compact and narrow layouts", () => {
   );
 });
 
-it("keeps a parent's rename text and focus when pairing and unpairing its side chat", async () => {
+it("keeps the parent header Overview open when pairing and unpairing its side chat", async () => {
   useWorkbenchStore.setState({
     project: { id: "project-a", name: "A", roots: [] },
     tabs: [tabs[0], { ...tabs[1], id: "side-b" }],
@@ -1238,23 +1171,13 @@ it("keeps a parent's rename text and focus when pairing and unpairing its side c
     pairedId: null,
   });
   render(<AgentChatPanes />);
-  fireEvent.click(
-    screen.getByRole("button", { name: /Chat actions for .* task/ }),
-  );
-  fireEvent.click(
-    screen.getByRole("menuitem", { name: "More chat actions in A" }),
-  );
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Rename chat" }));
-  const input = await screen.findByRole("textbox", { name: "New chat name" });
-  fireEvent.change(input, { target: { value: "Uncommitted rename" } });
-  input.focus();
+  const overview = screen.getByRole("button", { name: "Overview" });
+  fireEvent.click(overview);
+  const dialog = await screen.findByRole("dialog", { name: "Overview" });
   act(() => useSideChatState.setState({ pairedId: "side-b" }));
-  expect(screen.getByRole("textbox", { name: "New chat name" })).toBe(input);
-  expect(input).toHaveValue("Uncommitted rename");
-  expect(input).toHaveFocus();
+  expect(screen.getByRole("dialog", { name: "Overview" })).toBe(dialog);
   act(() => useSideChatState.setState({ pairedId: null }));
-  expect(screen.getByRole("textbox", { name: "New chat name" })).toBe(input);
-  expect(input).toHaveFocus();
+  expect(screen.getByRole("dialog", { name: "Overview" })).toBe(dialog);
 });
 
 it.each([false, true])(

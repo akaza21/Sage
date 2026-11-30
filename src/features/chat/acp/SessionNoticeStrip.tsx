@@ -34,13 +34,13 @@ export function SessionStrip({
   const latest = page.turns.at(-1);
   const latestHasPromptUndo = Boolean(
     latest &&
-      latest.terminalAt != null &&
-      latest.items.some(
-        (item) =>
-          item.kind === "text" &&
-          item.payload.role === "user" &&
-          !!item.payload.text.trim(),
-      ),
+    latest.terminalAt != null &&
+    latest.items.some(
+      (item) =>
+        item.kind === "text" &&
+        item.payload.role === "user" &&
+        !!item.payload.text.trim(),
+    ),
   );
   return active ? (
     <ConversationView

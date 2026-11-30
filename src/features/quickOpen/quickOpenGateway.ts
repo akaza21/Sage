@@ -1,4 +1,4 @@
-import { invokeNative } from "../../ports/nativeInvoke";
+import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
 
 import {
   parseQuickOpenResponse,
@@ -8,7 +8,7 @@ import {
 } from "./quickOpenDomain";
 
 function invokeDesktop(command: string, args: Record<string, unknown>) {
-  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+  if (!isTauriRuntime()) {
     return Promise.reject(
       new Error("Quick Open is available in the Sage desktop runtime."),
     );

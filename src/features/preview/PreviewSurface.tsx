@@ -19,15 +19,14 @@ import {
   stopPreviewTarget,
   type PreviewTargetRef,
 } from "./previewDesktop";
-import { previewFailureMessage, samePreviewOwner } from "./previewPresentation";
+import {
+  previewDiscoveryRequest,
+  previewFailureMessage,
+  previewRequestErrorMessage,
+  samePreviewOwner,
+} from "./previewPresentation";
 import { usePreviewProjection } from "./previewProjectionStore";
 import { useHarnessBrowseOwner } from "./useHarnessBrowseSession";
-
-function message(error: unknown): string {
-  return error instanceof Error
-    ? error.message
-    : "Preview request failed safely.";
-}
 
 export function PreviewSurface() {
   const project = useWorkbenchStore((state) => state.project);
@@ -108,20 +107,15 @@ function PreviewSession({
     const captured = owner;
     setError(null);
     try {
-      const response = await discoverPreviewTargets({
-        projectId: captured.projectId,
-        projectGeneration: captured.projectGeneration,
-        expectedTransitionEpoch: captured.transitionEpoch,
-        chatId: captured.chatId,
-        sessionId: captured.sessionId,
-        runtimeEpoch: captured.runtimeEpoch,
-      });
+      const response = await discoverPreviewTargets(
+        previewDiscoveryRequest(captured),
+      );
       if (!samePreviewOwner(captured, ownerRef.current)) return;
       setTargets(response.targets);
       setDiscovered(true);
     } catch (reason) {
       if (samePreviewOwner(captured, ownerRef.current))
-        setError(message(reason));
+        setError(previewRequestErrorMessage(reason));
     }
   }, [owner]);
 
@@ -213,7 +207,7 @@ function PreviewSession({
                   if (!captured) return;
                   void stopPreviewTarget(target).catch((reason) => {
                     if (samePreviewOwner(captured, ownerRef.current))
-                      setError(message(reason));
+                      setError(previewRequestErrorMessage(reason));
                   });
                 }}
               >
@@ -229,7 +223,7 @@ function PreviewSession({
                   setError(null);
                   void startPreviewTarget(target).catch((reason) => {
                     if (samePreviewOwner(captured, ownerRef.current))
-                      setError(message(reason));
+                      setError(previewRequestErrorMessage(reason));
                   });
                 }}
               >

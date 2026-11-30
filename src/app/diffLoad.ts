@@ -94,6 +94,22 @@ export async function runLoadDiff(
       ),
     };
   });
+  const commitDiff = (entry: WorkbenchState["diffs"][string]) => {
+    if (
+      !matchesActiveTabIntent(get(), generation, projectId, "diff", resource) ||
+      !matchesRequestIntent(get(), requestKey, requestGeneration)
+    ) {
+      return;
+    }
+    set((state) => ({
+      diffs: boundedResourceStateUpdate(
+        state.diffs,
+        key,
+        entry,
+        MAX_CACHED_DIFFS,
+      ),
+    }));
+  };
   try {
     const value = await fetchWorkbenchFileDiff(
       resource,
@@ -102,34 +118,8 @@ export async function runLoadDiff(
       generation,
       get().nativeTransitionEpoch,
     );
-    if (
-      !matchesActiveTabIntent(get(), generation, projectId, "diff", resource) ||
-      !matchesRequestIntent(get(), requestKey, requestGeneration)
-    ) {
-      return;
-    }
-    set((state) => ({
-      diffs: boundedResourceStateUpdate(
-        state.diffs,
-        key,
-        { phase: "ready", value },
-        MAX_CACHED_DIFFS,
-      ),
-    }));
+    commitDiff({ phase: "ready", value });
   } catch (error) {
-    if (
-      !matchesActiveTabIntent(get(), generation, projectId, "diff", resource) ||
-      !matchesRequestIntent(get(), requestKey, requestGeneration)
-    ) {
-      return;
-    }
-    set((state) => ({
-      diffs: boundedResourceStateUpdate(
-        state.diffs,
-        key,
-        { phase: "error", message: errorMessage(error) },
-        MAX_CACHED_DIFFS,
-      ),
-    }));
+    commitDiff({ phase: "error", message: errorMessage(error) });
   }
 }

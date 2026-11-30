@@ -43,9 +43,8 @@ export async function forkChat({
   if (!layout || get().projectTransitioning)
     return "Wait for the current project operation.";
   const context = createChatTransitionContext(set, get);
-  const parentConfig =
-    acpProjectionStoreFor(chatId).getState().page?.sessionConfig;
   const parentPage = acpProjectionStoreFor(chatId).getState().page;
+  const parentConfig = parentPage?.sessionConfig;
   const sourceTurn = parentPage?.turns.find((turn) => turn.id === turnId);
   const offer = parentPage?.sessions.find(
     (session) => session.id === sourceTurn?.sessionId,

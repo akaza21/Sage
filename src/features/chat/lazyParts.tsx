@@ -169,7 +169,13 @@ export const HarnessNoticePart = lazyParts<typeof HarnessNoticeChunk>(
 export function LazyHarnessNotice(
   props: ComponentProps<typeof HarnessNoticeChunk.HarnessDiscoveryNotice>,
 ) {
-  return <HarnessNoticePart part="HarnessDiscoveryNotice" {...props} fallback={null} />;
+  return (
+    <HarnessNoticePart
+      part="HarnessDiscoveryNotice"
+      {...props}
+      fallback={null}
+    />
+  );
 }
 
 export const HarnessMenuPart = lazyParts<

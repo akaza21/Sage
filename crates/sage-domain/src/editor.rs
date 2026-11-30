@@ -117,3 +117,12 @@ pub struct FileDiff {
     pub binary: bool,
     pub truncated: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffWindow {
+    pub diff: FileDiff,
+    pub start_line: usize,
+    pub total_lines: usize,
+    pub next_line: Option<usize>,
+}

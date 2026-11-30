@@ -1,6 +1,6 @@
 mod capability;
 #[cfg(windows)]
-mod cdp;
+pub(super) mod cdp;
 #[cfg(all(test, unix, feature = "cdp-lane"))]
 mod cdp_lane;
 #[cfg(windows)]

@@ -70,26 +70,22 @@ export function useAcpChatProjection(
   const store = acpProjectionStoreFor(boundChatId);
   const page = useStore(store, (state) => state.page);
   const projectionScope = useStore(store, (state) => state.scope);
-  const activateScope = useStore(store, (state) => state.activateScope);
-  const beginPageLoad = useStore(store, (state) => state.beginPageLoad);
-  const completePageLoad = useStore(store, (state) => state.completePageLoad);
-  const failPageLoad = useStore(store, (state) => state.failPageLoad);
-  const clear = useStore(store, (state) => state.clear);
   const loadNonce = useStore(store, (state) => state.loadNonce);
-  const enqueueProjectionChange = useStore(
-    store,
-    (state) => state.enqueueProjectionChange,
-  );
-  const takeProjectionChange = useStore(
-    store,
-    (state) => state.takeProjectionChange,
-  );
   useEffect(() => {
     if (!boundChatId || externallyOwned) return;
     return () => releaseAcpProjectionStore(boundChatId);
   }, [boundChatId, externallyOwned]);
 
   useEffect(() => {
+    const {
+      activateScope,
+      beginPageLoad,
+      completePageLoad,
+      failPageLoad,
+      clear,
+      enqueueProjectionChange,
+      takeProjectionChange,
+    } = store.getState();
     if (externallyOwned) return;
     if (!enabled || !projectId || !resolvedChatId || projectTransitioning) {
       clear();
@@ -187,21 +183,14 @@ export function useAcpChatProjection(
       unlisten?.();
     };
   }, [
-    activateScope,
     resolvedChatId,
-    beginPageLoad,
-    clear,
-    completePageLoad,
-    enqueueProjectionChange,
     enabled,
     externallyOwned,
-    failPageLoad,
     loadNonce,
     nativeTransitionEpoch,
     projectGeneration,
     projectId,
     projectTransitioning,
-    takeProjectionChange,
     store,
   ]);
 

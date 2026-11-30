@@ -1,8 +1,13 @@
 use std::sync::{Arc, Mutex};
 
-use tauri::{LogicalPosition, LogicalSize, Manager, State, Webview};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, State, Webview};
 
-use super::{BrowserState, BrowserTabs, page_controls::browser_hide, visibility::PageVisibility};
+use super::{
+    BrowserState, BrowserTabs,
+    page_controls::browser_hide,
+    platform::{self, BrowserPlatformBridge},
+    visibility::PageVisibility,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum PlacementGrid {
@@ -54,6 +59,7 @@ fn snap_inward(frame: Frame, scale: f64, grid: PlacementGrid) -> Option<Frame> {
 
 #[tauri::command]
 pub(crate) async fn browser_set_bounds(
+    app: AppHandle,
     state: State<'_, BrowserState>,
     tab_id: String,
     x: f64,
@@ -71,6 +77,7 @@ pub(crate) async fn browser_set_bounds(
     {
         return Err("invalid browser bounds".into());
     }
+    let _ = super::residency::ensure_live_tab(&app, &state, &tab_id).await?;
     let (webview, visibility) = unlocked_tab(&state.tabs, &tab_id)?;
     let target = NativeTarget {
         state,
@@ -143,10 +150,17 @@ impl BoundsTarget for NativeTarget<'_> {
         let tab_id = self.tab_id.clone();
         app.clone()
             .run_on_main_thread(move || {
-                if visibility.place() {
-                    super::memory_target::keep_less(&shown, false);
+                let state = app.state::<BrowserState>();
+                if let Ok(mut tabs) = state.tabs.lock() {
+                    tabs.mark_active(&tab_id);
+                    if let Some(tab) = tabs.entries.get_mut(&tab_id) {
+                        tab.cover_snapshot = None;
+                    }
                 }
-                if app.state::<BrowserState>().annotate.placed(&tab_id)
+                if visibility.place() {
+                    platform::bridge().set_memory_target(&shown, false);
+                }
+                if state.annotate.placed(&tab_id)
                     && let Err(error) = shown.show()
                 {
                     eprintln!("browser show failed for {tab_id}: {error}");
@@ -157,7 +171,9 @@ impl BoundsTarget for NativeTarget<'_> {
 
     async fn hide(&self) -> Result<(), String> {
         let app = self.webview.app_handle().clone();
-        browser_hide(app, self.state.clone(), self.tab_id.clone(), None).await
+        browser_hide(app, self.state.clone(), self.tab_id.clone(), None)
+            .await
+            .map(|_| ())
     }
 }
 

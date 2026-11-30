@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 
 import { createSettingWriter } from "../../app/settingWriteQueue";
+import { isRecord } from "../../domain/guards";
 import {
   browserPreferences,
   browserSetPreferences,
@@ -20,14 +21,10 @@ export const DEFAULT_BROWSER_PREFERENCES: BrowserPreferences = Object.freeze({
 
 /** Keep only the known fields; Rust validates the same record again. */
 export function admitBrowserPreferences(input: unknown): BrowserPreferences {
-  const source =
-    typeof input === "object" && input !== null
-      ? (input as Record<string, unknown>)
-      : {};
   return {
     showFullUrl:
-      typeof source.showFullUrl === "boolean"
-        ? source.showFullUrl
+      isRecord(input) && typeof input.showFullUrl === "boolean"
+        ? input.showFullUrl
         : DEFAULT_BROWSER_PREFERENCES.showFullUrl,
   };
 }
@@ -85,10 +82,10 @@ export const useBrowserPreferencesStore = create<BrowserPreferencesStore>(
 );
 
 export function ensureBrowserPreferences(): void {
-  if (!isTauriRuntime()) return;
-  if (useBrowserPreferencesStore.getState().ready) return;
-  if (failedLoads >= MAX_AUTOMATIC_LOADS) return;
-  void useBrowserPreferencesStore.getState().restore();
+  const state = useBrowserPreferencesStore.getState();
+  if (!isTauriRuntime() || state.ready || failedLoads >= MAX_AUTOMATIC_LOADS)
+    return;
+  void state.restore();
 }
 
 export function resetBrowserPreferencesForTests(): void {

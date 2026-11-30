@@ -114,19 +114,6 @@ export function ComposerMcpServers({
     return <p role="status">MCP servers appear once the session is running.</p>;
   const actions = load.kind === "ready" ? load.inventory.actions : null;
   const reload = () => start("reload", acpMcpDesktop.reload);
-  const signIn = (server: McpServer) =>
-    start(
-      `signIn:${server.name}`,
-      (live) => acpMcpDesktop.signIn({ ...live, name: server.name }),
-      () =>
-        setNotice(
-          `Finish signing in to ${server.title ?? server.name} in your browser.`,
-        ),
-    );
-  const reconnect = (server: McpServer) =>
-    start(`reconnect:${server.name}`, (live) =>
-      acpMcpDesktop.reconnect({ ...live, name: server.name }),
-    );
   const serverAction = (
     server: McpServer,
     what: "signIn" | "reconnect",
@@ -138,7 +125,18 @@ export function ComposerMcpServers({
       className="button button--compact button--primary"
       aria-disabled={busy !== null}
       aria-label={`${what === "signIn" ? "Sign in to" : label} ${server.title ?? server.name}`}
-      onClick={() => (what === "signIn" ? signIn : reconnect)(server)}
+      onClick={() =>
+        start(
+          `${what}:${server.name}`,
+          (live) => acpMcpDesktop[what]({ ...live, name: server.name }),
+          what === "signIn"
+            ? () =>
+                setNotice(
+                  `Finish signing in to ${server.title ?? server.name} in your browser.`,
+                )
+            : undefined,
+        )
+      }
     >
       {busy === `${what}:${server.name}` ? pending : label}
     </button>
@@ -147,23 +145,20 @@ export function ComposerMcpServers({
     <div className="composer-command-panel__mcp">
       <div className="composer-command-panel__heading">
         <strong>MCP servers</strong>
-        {actions?.reload ? (
+        {actions?.reload || load.kind === "error" ? (
           <button
             type="button"
             className="button button--compact"
             aria-disabled={busy !== null}
-            onClick={reload}
+            onClick={actions?.reload ? reload : read}
           >
-            {busy === "reload" ? "Reloading…" : "Reload"}
-          </button>
-        ) : load.kind === "error" ? (
-          <button
-            type="button"
-            className="button button--compact"
-            aria-disabled={busy !== null}
-            onClick={read}
-          >
-            {busy === "read" ? "Reading…" : "Try again"}
+            {actions?.reload
+              ? busy === "reload"
+                ? "Reloading…"
+                : "Reload"
+              : busy === "read"
+                ? "Reading…"
+                : "Try again"}
           </button>
         ) : null}
       </div>

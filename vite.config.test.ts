@@ -311,7 +311,8 @@ const REQUIRED_DYNAMIC_FACADES = [
   "src/workbench/TerminalDockShell.tsx",
   // Terminal controls load outside the shared workbench.
   "src/workbench/terminalDockCommands.tsx",
-  // Local artifacts: viewer, sync and lazy Mermaid engine load on demand.
+  // Local artifacts: viewer, sandboxed HTML view, sync and lazy Mermaid engine load on demand.
+  "src/features/artifacts/ArtifactHtmlView.tsx",
   "src/features/artifacts/ArtifactSurface.tsx",
   "src/features/artifacts/artifactSync.ts",
   "src/features/artifacts/mermaidEngine.ts",
@@ -445,7 +446,6 @@ const CONSOLIDATED_AGENT_MODULES = [
   "src/workbench/agentRailStatusView.ts",
   "src/workbench/artifactChipStats.ts",
   "src/workbench/LeftSidebar.tsx",
-  "src/workbench/ProjectChatActionMenu.tsx",
   "src/workbench/useAgentArtifactFollowLifecycle.ts",
   "src/workbench/useAgentArtifactPaneFocus.ts",
   "src/workbench/useSubagentPaneExpansion.ts",

@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { listenNative } from "../../ports/desktopRuntime";
 import { useWorkbenchStore } from "../../app/store";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { useClearProgress } from "./browserClearProgress";
@@ -9,10 +10,16 @@ import {
   type BrowserClearDataCompletion,
 } from "../../ports/nativeBrowserPort";
 
-const setBusy = (busy: boolean) => useClearProgress.setState({ busy });
-const setError = (error: string | null) => useClearProgress.setState({ error });
-const setSuccess = (success: string | null) =>
-  useClearProgress.setState({ success });
+function syncClearState(
+  error: string | null,
+  success: string | null,
+  busy?: boolean,
+) {
+  useClearProgress.setState(
+    busy === undefined ? { error, success } : { busy, error, success },
+  );
+  useWorkbenchStore.setState({ error, browserClearNotice: success });
+}
 
 export function BrowserClearData({
   menuItem = false,
@@ -29,28 +36,21 @@ export function BrowserClearData({
   async function clear() {
     if (useClearProgress.getState().busy) return;
     setConfirming(false);
-    setBusy(true);
-    setError(null);
-    setSuccess(null);
-    useWorkbenchStore.setState({ browserClearNotice: null });
+    syncClearState(null, null, true);
     let unlisten: (() => void) | undefined;
     let pending = false;
     let completion: BrowserClearDataCompletion | null = null;
     const finish = (outcome: BrowserClearDataCompletion) => {
       unlisten?.();
       unlisten = undefined;
-      setBusy(false);
-      setError(outcome.error);
-      const notice = outcome.cleared ? "Browsing data cleared." : null;
-      setSuccess(notice);
-      useWorkbenchStore.setState({
-        error: outcome.error,
-        browserClearNotice: notice,
-      });
+      syncClearState(
+        outcome.error,
+        outcome.cleared ? "Browsing data cleared." : null,
+        false,
+      );
     };
     try {
-      const { listen } = await import("@tauri-apps/api/event");
-      unlisten = await listen<BrowserClearDataCompletion>(
+      unlisten = await listenNative<BrowserClearDataCompletion>(
         "browser:clear-data-complete",
         (event) => {
           completion = event.payload;
@@ -65,29 +65,25 @@ export function BrowserClearData({
       );
       if (result.pending) {
         pending = true;
-        setError(result.error);
-        useWorkbenchStore.setState({ error: result.error });
+        syncClearState(result.error, null);
         if (completion) finish(completion);
         return;
       }
       unlisten();
       unlisten = undefined;
       if (!result.cleared) {
-        const message = result.error ?? "Browser data could not be cleared.";
-        setError(message);
-        useWorkbenchStore.setState({ error: message });
+        syncClearState(
+          result.error ?? "Browser data could not be cleared.",
+          null,
+        );
       } else {
-        const notice = "Browsing data cleared.";
-        setSuccess(notice);
-        useWorkbenchStore.setState({ browserClearNotice: notice });
+        syncClearState(null, "Browsing data cleared.");
       }
     } catch (cause) {
       unlisten?.();
-      const message = String(cause).slice(0, 512);
-      setError(message);
-      useWorkbenchStore.setState({ error: message });
+      syncClearState(String(cause).slice(0, 512), null);
     } finally {
-      if (!pending) setBusy(false);
+      if (!pending) useClearProgress.setState({ busy: false });
     }
   }
 

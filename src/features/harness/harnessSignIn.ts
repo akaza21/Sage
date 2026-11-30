@@ -89,6 +89,9 @@ function prune() {
   if (changed) notify();
 }
 
+const harnessBindingId = (harnessId: string) =>
+  signInHarnesses().find((entry) => entry.id === harnessId)?.bindingId;
+
 function publish(harnessId: string, status: HarnessSignInStatus) {
   const provider = signInProvider(harnessId);
   if (!provider) return;
@@ -106,9 +109,7 @@ function publish(harnessId: string, status: HarnessSignInStatus) {
     status = { ...status, state: "signedOut" };
   identities.set(harnessId, provider.key);
   statuses.set(harnessId, status);
-  const bindingId = signInHarnesses().find(
-    (entry) => entry.id === harnessId,
-  )?.bindingId;
+  const bindingId = harnessBindingId(harnessId);
   if (
     bindingId &&
     status.evidenceAt != null &&
@@ -133,9 +134,7 @@ export function harnessSignInStatus(harnessId: string): HarnessSignInStatus {
     identities.get(harnessId) === provider.key
       ? (statuses.get(harnessId) ?? UNKNOWN)
       : UNKNOWN;
-  const bindingId = signInHarnesses().find(
-    (entry) => entry.id === harnessId,
-  )?.bindingId;
+  const bindingId = harnessBindingId(harnessId);
   const evidence = bindingId && harnessSignInEvidence.get(bindingId);
   return evidence &&
     (status.evidenceAt == null || evidence[0] >= status.evidenceAt)
@@ -216,11 +215,10 @@ export function startHarnessSignIn(harnessId: string): Promise<void> {
     .then(() => {
       owner.starting = undefined;
       if (polls.get(harnessId) !== owner) return;
-      if (signInProvider(harnessId)?.key !== provider.key) {
-        stopPolling(harnessId);
-        return;
-      }
-      if (!provider.backgroundCheck) {
+      if (
+        signInProvider(harnessId)?.key !== provider.key ||
+        !provider.backgroundCheck
+      ) {
         stopPolling(harnessId);
         return;
       }

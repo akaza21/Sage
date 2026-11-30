@@ -140,13 +140,14 @@ export function AgentTaskHeader({
     );
     return { count, active };
   }, [overviewChatId, snapshot?.working, tabs, validOverviewPage]);
+  const overviewBadged = overviewStatus.count > 0 || overviewStatus.active;
   const resources = (
     <div className="agent-task-header__resources">
       <button
         ref={resourcesTriggerRef}
         type="button"
         className={
-          overviewStatus.count > 0 || overviewStatus.active
+          overviewBadged
             ? "agent-task-header__overview-trigger--badged"
             : undefined
         }
@@ -157,7 +158,7 @@ export function AgentTaskHeader({
         title="Overview"
         onClick={() => setResourcesOpen((open) => !open)}
       >
-        {overviewStatus.count > 0 || overviewStatus.active ? (
+        {overviewBadged ? (
           <span
             className="agent-task-header__overview-badge"
             data-active={overviewStatus.active ? "true" : undefined}

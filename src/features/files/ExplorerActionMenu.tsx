@@ -17,7 +17,10 @@ import {
   pointerPopoverPosition,
   type PopoverPoint,
 } from "../../ui/pointerPopoverPosition";
-import { explorerSelectionAction } from "./explorerActionDialogController";
+import {
+  explorerSelectionAction,
+  isExplorerScopeCurrent,
+} from "./explorerActionDialogController";
 import { ExplorerContextMenuContext } from "./explorerContextMenu";
 import { ExplorerReleasesOpenFiles } from "./explorerOpenFiles";
 import { RenameFileControl } from "./RenameFileControl";
@@ -120,12 +123,7 @@ export function ExplorerActionMenu() {
       transitionEpoch,
     };
     return useWorkbenchStore.subscribe((state) => {
-      if (
-        state.projectTransitioning ||
-        state.project?.id !== scope.projectId ||
-        state.projectGeneration !== scope.projectGeneration ||
-        state.nativeTransitionEpoch !== scope.transitionEpoch
-      ) {
+      if (!isExplorerScopeCurrent(state, scope)) {
         setOpen(false);
       }
     });
@@ -191,33 +189,25 @@ export function ExplorerActionMenu() {
           <FolderPlus size={14} aria-hidden="true" />
           <span>Add folder root</span>
         </button>
-        {action.kind === "file" ? (
+        {action.kind === "file" || action.kind === "emptyFolder" ? (
           <>
-            <RenameFileControl
-              source={action.source}
-              rootName={rootName}
-              returnFocusRef={anchorRef}
-              onDialogOpen={() => setOpen(false)}
-            />
+            {(() => {
+              const RenameControl =
+                action.kind === "file"
+                  ? RenameFileControl
+                  : RenameFolderControl;
+              return (
+                <RenameControl
+                  source={action.source}
+                  rootName={rootName}
+                  returnFocusRef={anchorRef}
+                  onDialogOpen={() => setOpen(false)}
+                />
+              );
+            })()}
             <TrashResourceControl
               source={action.source}
-              kind="file"
-              rootName={rootName}
-              returnFocusRef={anchorRef}
-              onDialogOpen={() => setOpen(false)}
-            />
-          </>
-        ) : action.kind === "emptyFolder" ? (
-          <>
-            <RenameFolderControl
-              source={action.source}
-              rootName={rootName}
-              returnFocusRef={anchorRef}
-              onDialogOpen={() => setOpen(false)}
-            />
-            <TrashResourceControl
-              source={action.source}
-              kind="emptyFolder"
+              kind={action.kind}
               rootName={rootName}
               returnFocusRef={anchorRef}
               onDialogOpen={() => setOpen(false)}

@@ -8,6 +8,7 @@ import {
   type McpServerRequest,
 } from "../domain/acpMcp";
 import type { AcpUsageRequest } from "../domain/acpUsage";
+import { listenNative } from "../ports/desktopRuntime";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { AcpDesktopError, invokeAcp } from "./acpDesktopCommand";
 import { isOneOf, isRecord, safeText } from "./acpDesktopGuards";
@@ -171,8 +172,7 @@ export async function subscribeMcpChanges(
   if (!isTauriRuntime()) {
     return () => undefined;
   }
-  const { listen } = await import("@tauri-apps/api/event");
-  return listen("acp-mcp-changed-v1", (event) => {
+  return listenNative<unknown>("acp-mcp-changed-v1", (event) => {
     const notice = decodeMcpNotice(event.payload);
     if (notice) onChange(notice);
   });

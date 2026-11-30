@@ -106,27 +106,20 @@ function buildTree(
   return nodesByActivity.get(root.id) ?? [];
 }
 
-function flattenVisible(
-  nodes: readonly ActivityItemNode[],
-  expandedIds: ReadonlySet<AcpItem["id"]>,
-): ActivityItemNode[] {
-  const visible: ActivityItemNode[] = [];
-  function visit(node: ActivityItemNode) {
-    visible.push(node);
-    if (expandedIds.has(node.item.id)) node.children.forEach(visit);
-  }
-  nodes.forEach(visit);
-  return visible;
-}
+const clampDepth = (depth: number) => Math.min(4, Math.max(1, depth));
 
-function flattenAll(nodes: readonly ActivityItemNode[]): ActivityItemNode[] {
-  const all: ActivityItemNode[] = [];
+function flattenNodes(
+  nodes: readonly ActivityItemNode[],
+  expandedIds?: ReadonlySet<AcpItem["id"]>,
+): ActivityItemNode[] {
+  const result: ActivityItemNode[] = [];
   function visit(node: ActivityItemNode) {
-    all.push(node);
-    node.children.forEach(visit);
+    result.push(node);
+    if (!expandedIds || expandedIds.has(node.item.id))
+      node.children.forEach(visit);
   }
   nodes.forEach(visit);
-  return all;
+  return result;
 }
 
 export function HarnessActivity({
@@ -146,7 +139,7 @@ export function HarnessActivity({
   const focusedItemRef = useRef<AcpItem["id"] | null>(null);
   const restoredItemRef = useRef<AcpItem["id"] | null>(null);
   const roots = buildTree(activity, activities, items);
-  const allNodes = flattenAll(roots);
+  const allNodes = flattenNodes(roots);
   const allIds = new Set(allNodes.map((node) => node.item.id));
   const [expandedIds, setExpandedIds] = useState<Set<AcpItem["id"]>>(
     () => new Set(),
@@ -157,7 +150,7 @@ export function HarnessActivity({
   const validExpandedIds = new Set(
     [...expandedIds].filter((id) => allIds.has(id)),
   );
-  const visibleNodes = flattenVisible(roots, validExpandedIds);
+  const visibleNodes = flattenNodes(roots, validExpandedIds);
   const activeVisible = visibleNodes.some(
     (node) => node.item.id === activeItemId,
   );
@@ -166,7 +159,7 @@ export function HarnessActivity({
     : (visibleNodes[0]?.item.id ?? null);
   const safeLabel = activity.provenance.safeLabel ?? "Harness activity";
   const activityKind = activityKindLabels[activity.role];
-  const activityLevel = Math.min(4, Math.max(1, activity.depth));
+  const activityLevel = clampDepth(activity.depth);
   const activeStale = activeItemId !== null && !allIds.has(activeItemId);
 
   useEffect(() => {
@@ -283,7 +276,7 @@ export function HarnessActivity({
               else nodeRefs.current.delete(node.item.id);
             }}
             role="treeitem"
-            aria-level={Math.min(4, Math.max(1, node.activity.depth))}
+            aria-level={clampDepth(node.activity.depth)}
             aria-expanded={
               node.children.length > 0
                 ? validExpandedIds.has(node.item.id)

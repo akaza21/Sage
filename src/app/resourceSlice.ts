@@ -18,6 +18,10 @@ import type {
 } from "../domain/workbench";
 import { editorNavigationUpdate } from "./editorNavigation";
 import { matchesResourceIntent } from "./projectIntent";
+import {
+  hasCreateMoveOrTransition,
+  hasFileMoveOrTransition,
+} from "./projectProjection";
 import { boundedExpandedUpdate } from "./resourceStateHelpers";
 import { resourceTabUpdate } from "./resourceTabs";
 import { useAgentArtifactAdmissionStore } from "./agentArtifactAdmissionStore";
@@ -70,205 +74,189 @@ export const createResourceSlice: StateCreator<
   [],
   [],
   ResourceSlice
-> = (set, get) => ({
-  directoryListings: {},
-  expandedDirectories: {},
-  diffs: {},
-  requestGenerations: {},
-  requestIntentSequence: 0,
-
-  openDiff: async (resource, repository, diffRef) => {
-    const generation = get().projectGeneration;
-    const projectId = get().project?.id;
-    const snapshotAdmission = diffRef
-      ? await import("./agentDiffAdmission")
-      : undefined;
-    if (
-      !projectId ||
-      get().fileCreateInFlight ||
-      get().folderCreateInFlight ||
-      get().fileRenameInFlight ||
-      get().resourceTrashInFlight ||
-      get().projectTransitioning ||
-      (diffRef &&
-        (!snapshotAdmission?.selectedSnapshotIsCurrent(get(), diffRef) ||
-          repository)) ||
-      !matchesResourceIntent(get(), generation, projectId, resource)
-    ) {
-      return;
-    }
+> = (set, get) => {
+  const commitOpenTab = async (
+    kind: "file" | "diff",
+    resource: ResourceRef,
+    generation: number,
+    projectId: string,
+    repository?: RepositoryRef,
+    diffRef?: AgentDiffRef,
+    extraReady?: () => boolean,
+  ) => {
     try {
       await get().flushActiveEditor();
     } catch (error) {
       set({ error: errorMessage(error) });
-      return;
+      return null;
     }
+    const afterFlush = get();
     if (
-      get().projectTransitioning ||
-      (diffRef &&
-        !snapshotAdmission?.selectedSnapshotIsCurrent(get(), diffRef)) ||
-      !matchesResourceIntent(get(), generation, projectId, resource)
+      afterFlush.projectTransitioning ||
+      (extraReady && !extraReady()) ||
+      !matchesResourceIntent(afterFlush, generation, projectId, resource)
     ) {
-      return;
+      return null;
     }
-    const tabsBeforeOpen = get().tabs;
+    const tabsBeforeOpen = afterFlush.tabs;
     set((state) =>
-      resourceTabUpdate(state, "diff", resource, repository, diffRef),
+      resourceTabUpdate(state, kind, resource, repository, diffRef),
     );
-    forgetRemovedResourceAdmissions(tabsBeforeOpen, get().tabs);
-    const tab = get().tabs.find(
-      (candidate) => candidate.id === get().activeTabId,
+    const afterSet = get();
+    forgetRemovedResourceAdmissions(tabsBeforeOpen, afterSet.tabs);
+    const tab = afterSet.tabs.find(
+      (candidate) => candidate.id === afterSet.activeTabId,
     );
     if (
-      tab?.kind !== "diff" ||
+      tab?.kind !== kind ||
       !sameResource(tab.resource, resource) ||
       (diffRef
         ? !tab.diffRef || agentDiffKey(tab.diffRef) !== agentDiffKey(diffRef)
         : tab.diffRef)
     ) {
-      return;
+      return null;
     }
     set({
       activeEditor: null,
       ...editorNavigationUpdate(),
     });
-    void get().loadDiff(resource, tab.repository ?? repository, tab.diffRef);
-    void get().revealFile(resource);
-  },
+    return tab;
+  };
 
-  openFile: async (resource) => {
-    const generation = get().projectGeneration;
-    const projectId = get().project?.id;
-    if (
-      !projectId ||
-      get().fileCreateInFlight ||
-      get().folderCreateInFlight ||
-      get().fileRenameInFlight ||
-      get().resourceTrashInFlight ||
-      get().projectTransitioning ||
-      !matchesResourceIntent(get(), generation, projectId, resource)
-    ) {
-      return;
-    }
-    const existing = get().tabs.find(
-      (tab) => tab.kind === "file" && sameResource(tab.resource, resource),
-    );
-    if (existing) {
-      await get().activateTab(existing.id);
+  return {
+    directoryListings: {},
+    expandedDirectories: {},
+    diffs: {},
+    requestGenerations: {},
+    requestIntentSequence: 0,
+
+    openDiff: async (resource, repository, diffRef) => {
+      const s0 = get();
+      const generation = s0.projectGeneration;
+      const projectId = s0.project?.id;
+      const snapshotAdmission = diffRef
+        ? await import("./agentDiffAdmission")
+        : undefined;
+      const s1 = get();
       if (
-        !get().projectTransitioning &&
-        matchesResourceIntent(get(), generation, projectId, resource) &&
-        get().activeTabId === existing.id
+        !projectId ||
+        hasCreateMoveOrTransition(s1) ||
+        (diffRef &&
+          (!snapshotAdmission?.selectedSnapshotIsCurrent(s1, diffRef) ||
+            repository)) ||
+        !matchesResourceIntent(s1, generation, projectId, resource)
       ) {
-        const navigation = editorNavigationUpdate();
-        if (navigation) set(navigation);
+        return;
       }
-      return;
-    }
-    try {
-      await get().flushActiveEditor();
-    } catch (error) {
-      set({ error: errorMessage(error) });
-      return;
-    }
-    if (
-      get().projectTransitioning ||
-      !matchesResourceIntent(get(), generation, projectId, resource)
-    ) {
-      return;
-    }
-    const tabsBeforeOpen = get().tabs;
-    set((state) => resourceTabUpdate(state, "file", resource));
-    forgetRemovedResourceAdmissions(tabsBeforeOpen, get().tabs);
-    const tab = get().tabs.find(
-      (candidate) => candidate.id === get().activeTabId,
-    );
-    if (tab?.kind !== "file" || !sameResource(tab.resource, resource)) {
-      return;
-    }
-    set({
-      activeEditor: null,
-      ...editorNavigationUpdate(),
-    });
-    await get().loadEditor(resource);
-    void get().revealFile(resource);
-  },
-
-  loadDirectory: (resource, refresh) =>
-    runLoadDirectory(get, set, resource, refresh),
-
-  toggleDirectory: (resource) => {
-    if (
-      get().projectTransitioning ||
-      get().fileRenameInFlight ||
-      get().resourceTrashInFlight
-    )
-      return;
-    const key = resourceKey(resource);
-    const expanded = !get().expandedDirectories[key];
-    set((state) => {
-      let next = { ...state.expandedDirectories };
-      if (expanded) {
-        next = boundedExpandedUpdate(next, [key], MAX_CACHED_DIRECTORIES);
-      } else if (state.directoryListings[key]?.phase === "loading") {
-        delete next[key];
-        const directoryListings = { ...state.directoryListings };
-        delete directoryListings[key];
-        return { expandedDirectories: next, directoryListings };
-      } else {
-        delete next[key];
-      }
-      return { expandedDirectories: next };
-    });
-    if (expanded) {
-      void get().loadDirectory(resource);
-    }
-  },
-
-  selectDirectory: (resource) => {
-    if (
-      get().projectTransitioning ||
-      get().fileRenameInFlight ||
-      get().resourceTrashInFlight
-    )
-      return;
-    set({
-      selectedRootId: resource.rootId,
-      selectedResource: resource,
-      fileCreateError: null,
-      fileCreateNotice: null,
-      folderCreateError: null,
-      folderCreateNotice: null,
-      fileRenameError: null,
-      fileRenameNotice: null,
-    });
-  },
-
-  revealFile: async (resource) => {
-    if (
-      get().projectTransitioning ||
-      get().fileRenameInFlight ||
-      get().resourceTrashInFlight
-    )
-      return;
-    const parts = resource.relativePath.split("/").filter(Boolean);
-    const parents = parts
-      .slice(0, -1)
-      .map((_, index) =>
-        childResource(resource.rootId, parts.slice(0, index + 1).join("/")),
+      const tab = await commitOpenTab(
+        "diff",
+        resource,
+        generation,
+        projectId,
+        repository,
+        diffRef,
+        () =>
+          !diffRef ||
+          Boolean(snapshotAdmission?.selectedSnapshotIsCurrent(get(), diffRef)),
       );
-    set((state) => {
-      return {
+      if (!tab) return;
+      void get().loadDiff(resource, tab.repository ?? repository, tab.diffRef);
+      void get().revealFile(resource);
+    },
+
+    openFile: async (resource) => {
+      const s0 = get();
+      const generation = s0.projectGeneration;
+      const projectId = s0.project?.id;
+      if (
+        !projectId ||
+        hasCreateMoveOrTransition(s0) ||
+        !matchesResourceIntent(s0, generation, projectId, resource)
+      ) {
+        return;
+      }
+      const existing = s0.tabs.find(
+        (tab) => tab.kind === "file" && sameResource(tab.resource, resource),
+      );
+      if (existing) {
+        await s0.activateTab(existing.id);
+        const s1 = get();
+        if (
+          !s1.projectTransitioning &&
+          matchesResourceIntent(s1, generation, projectId, resource) &&
+          s1.activeTabId === existing.id
+        ) {
+          const navigation = editorNavigationUpdate();
+          if (navigation) set(navigation);
+        }
+        return;
+      }
+      const tab = await commitOpenTab("file", resource, generation, projectId);
+      if (!tab) return;
+      await get().loadEditor(resource);
+      void get().revealFile(resource);
+    },
+
+    loadDirectory: (resource, refresh) =>
+      runLoadDirectory(get, set, resource, refresh),
+
+    toggleDirectory: (resource) => {
+      const s = get();
+      if (hasFileMoveOrTransition(s)) return;
+      const key = resourceKey(resource);
+      const expanded = !s.expandedDirectories[key];
+      set((state) => {
+        let next = { ...state.expandedDirectories };
+        if (expanded) {
+          next = boundedExpandedUpdate(next, [key], MAX_CACHED_DIRECTORIES);
+        } else if (state.directoryListings[key]?.phase === "loading") {
+          delete next[key];
+          const directoryListings = { ...state.directoryListings };
+          delete directoryListings[key];
+          return { expandedDirectories: next, directoryListings };
+        } else {
+          delete next[key];
+        }
+        return { expandedDirectories: next };
+      });
+      if (expanded) {
+        void get().loadDirectory(resource);
+      }
+    },
+
+    selectDirectory: (resource) => {
+      if (hasFileMoveOrTransition(get())) return;
+      set({
+        selectedRootId: resource.rootId,
+        selectedResource: resource,
+        fileCreateError: null,
+        fileCreateNotice: null,
+        folderCreateError: null,
+        folderCreateNotice: null,
+        fileRenameError: null,
+        fileRenameNotice: null,
+      });
+    },
+
+    revealFile: async (resource) => {
+      if (hasFileMoveOrTransition(get())) return;
+      const parts = resource.relativePath.split("/").filter(Boolean);
+      const parents = parts
+        .slice(0, -1)
+        .map((_, index) =>
+          childResource(resource.rootId, parts.slice(0, index + 1).join("/")),
+        );
+      set((state) => ({
         expandedDirectories: boundedExpandedUpdate(
           state.expandedDirectories,
           parents.map(resourceKey),
           MAX_CACHED_DIRECTORIES,
         ),
-      };
-    });
-    await Promise.all(parents.map((parent) => get().loadDirectory(parent)));
-  },
+      }));
+      await Promise.all(parents.map((parent) => get().loadDirectory(parent)));
+    },
 
-  loadDiff: (resource, repository, diffRef) =>
-    runLoadDiff(get, set, resource, repository, diffRef),
-});
+    loadDiff: (resource, repository, diffRef) =>
+      runLoadDiff(get, set, resource, repository, diffRef),
+  };
+};

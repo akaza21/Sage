@@ -3,19 +3,13 @@ use tauri::{AppHandle, Manager, State};
 use crate::project_registry::ProjectRegistryStore;
 use crate::workbench_persistence::store::WorkbenchStore;
 use crate::{
-    editor,
-    editor_coordination::EditorOperationKind,
-    state::AppState,
-    workbench_restore::{
-        MAX_RESOURCE_TABS, MAX_RESTORED_TAB_BYTES, MAX_RESTORED_TABS, tab_projection_bytes,
-        validate_tab_projection,
-    },
+    editor, editor_coordination::EditorOperationKind, state::AppState,
+    workbench_restore::validate_tab_projection,
 };
 use sage_domain::{
-    chat::WorkbenchTab,
     editor::{
-        BufferSnapshotAck, BufferSnapshotRequest, EditorDocument, EditorSaveResult, FileDiff,
-        TextFile,
+        BufferSnapshotAck, BufferSnapshotRequest, DiffWindow, EditorDocument, EditorSaveResult,
+        FileDiff, TextFile,
     },
     project::{BootstrapSnapshot, DirectoryListing},
     repository::ProjectRepositoryStatus,
@@ -24,7 +18,7 @@ use sage_domain::{
 use sage_workspace::Workspace;
 
 mod bootstrap_reply;
-use bootstrap_reply::BootstrapReply;
+use bootstrap_reply::{BootstrapReply, append_startup_recovery_notice, merge_recovered_file_tabs};
 
 #[tauri::command]
 pub async fn get_bootstrap_snapshot(state: State<'_, AppState>) -> Result<BootstrapReply, String> {
@@ -53,6 +47,22 @@ pub(crate) async fn build_bootstrap_snapshot(
     build_bootstrap_snapshot_with_repository_status(state, transition_epoch).await
 }
 
+fn finalize_bootstrap_snapshot(
+    database: &sage_db::database::Database,
+    snapshot: &mut BootstrapSnapshot,
+    startup_recovery_notice: Option<&str>,
+) -> sage_core::error::AppResult<()> {
+    if let Some(project) = &snapshot.project {
+        snapshot.recovered_buffers = editor::recovered_buffers(database, &project.id)?;
+        merge_recovered_file_tabs(snapshot);
+        append_startup_recovery_notice(snapshot, startup_recovery_notice);
+        validate_tab_projection(&snapshot.tabs)?;
+    } else {
+        append_startup_recovery_notice(snapshot, startup_recovery_notice);
+    }
+    Ok(())
+}
+
 fn build_initial_bootstrap_snapshot(
     database: &sage_db::database::Database,
     harnesses: &crate::harnesses::HarnessCatalog,
@@ -61,14 +71,7 @@ fn build_initial_bootstrap_snapshot(
 ) -> sage_core::error::AppResult<BootstrapSnapshot> {
     let mut snapshot = database.bootstrap_snapshot_with_catalog(harnesses)?;
     snapshot.transition_epoch = transition_epoch;
-    let Some(project) = &snapshot.project else {
-        append_startup_recovery_notice(&mut snapshot, startup_recovery_notice);
-        return Ok(snapshot);
-    };
-    snapshot.recovered_buffers = editor::recovered_buffers(database, &project.id)?;
-    merge_recovered_file_tabs(&mut snapshot);
-    append_startup_recovery_notice(&mut snapshot, startup_recovery_notice);
-    validate_tab_projection(&snapshot.tabs)?;
+    finalize_bootstrap_snapshot(database, &mut snapshot, startup_recovery_notice)?;
     Ok(snapshot)
 }
 
@@ -80,125 +83,32 @@ async fn build_bootstrap_snapshot_with_repository_status(
         .database
         .bootstrap_snapshot_with_catalog(&state.harnesses)?;
     snapshot.transition_epoch = transition_epoch;
-    let Some(project) = &snapshot.project else {
-        append_startup_recovery_notice(&mut snapshot, state.startup_recovery_notice.as_deref());
-        return Ok(snapshot);
-    };
-    let roots = state.database.root_records(&project.id)?;
-    let mut repository_roots = Vec::with_capacity(roots.len());
-    for root in roots {
-        let workspace =
-            Workspace::open_registered_root(&root.project_id, &root.id, &root.absolute_path)
-                .and_then(|workspace| {
-                    editor::recover_pending_saves(&state.database, &workspace)?;
-                    Ok(workspace)
+    if let Some(project) = &snapshot.project {
+        let roots = state.database.root_records(&project.id)?;
+        let repository_roots = roots
+            .into_iter()
+            .map(|root| {
+                let ws = Workspace::open_registered_root(
+                    &root.project_id,
+                    &root.id,
+                    &root.absolute_path,
+                )
+                .and_then(|ws| {
+                    editor::recover_pending_saves(&state.database, &ws)?;
+                    Ok(ws)
                 })
                 .map_err(|error| error.to_string());
-        repository_roots.push((root.id, workspace));
+                (root.id, ws)
+            })
+            .collect();
+        snapshot.repositories = sage_git::project_status(repository_roots).await;
     }
-    snapshot.repositories = sage_git::project_status(repository_roots).await;
-    snapshot.recovered_buffers = editor::recovered_buffers(&state.database, &project.id)?;
-    merge_recovered_file_tabs(&mut snapshot);
-    append_startup_recovery_notice(&mut snapshot, state.startup_recovery_notice.as_deref());
-    validate_tab_projection(&snapshot.tabs)?;
+    finalize_bootstrap_snapshot(
+        &state.database,
+        &mut snapshot,
+        state.startup_recovery_notice.as_deref(),
+    )?;
     Ok(snapshot)
-}
-
-fn append_startup_recovery_notice(snapshot: &mut BootstrapSnapshot, notice: Option<&str>) {
-    let Some(notice) = notice else { return };
-    snapshot.recovery_notice = Some(match snapshot.recovery_notice.take() {
-        Some(existing) => format!("{existing} {notice}"),
-        None => notice.into(),
-    });
-}
-
-fn merge_recovered_file_tabs(snapshot: &mut BootstrapSnapshot) {
-    let mut next_position = snapshot
-        .tabs
-        .iter()
-        .map(|tab| tab.position)
-        .max()
-        .unwrap_or(-1)
-        .checked_add(1);
-    let mut resource_count = snapshot
-        .tabs
-        .iter()
-        .filter(|tab| tab.kind == "file" || tab.kind == "diff")
-        .count();
-    let mut projection_bytes = snapshot.tabs.iter().map(tab_projection_bytes).sum::<i64>();
-    let mut hidden = 0_usize;
-    let mut used_ids = snapshot
-        .tabs
-        .iter()
-        .map(|tab| tab.id.clone())
-        .collect::<std::collections::HashSet<_>>();
-    for recovered in &snapshot.recovered_buffers {
-        if let Some(tab) = snapshot
-            .tabs
-            .iter_mut()
-            .find(|tab| tab.resource.as_ref() == Some(&recovered.resource))
-        {
-            tab.dirty = true;
-            continue;
-        }
-        if snapshot.tabs.len() == MAX_RESTORED_TABS
-            || resource_count == MAX_RESOURCE_TABS
-            || next_position.is_none()
-        {
-            hidden += 1;
-            continue;
-        }
-        let title = recovered
-            .resource
-            .relative_path
-            .rsplit('/')
-            .next()
-            .unwrap_or(&recovered.resource.relative_path)
-            .to_owned();
-        let base_id = format!(
-            "recovered-file:{}:{}",
-            recovered.resource.root_id, recovered.resource.relative_path
-        );
-        let mut id = base_id.clone();
-        let mut suffix = 1_u32;
-        while used_ids.contains(&id) {
-            id = format!("{base_id}:{suffix}");
-            suffix += 1;
-        }
-        let tab = WorkbenchTab {
-            id,
-            kind: "file".into(),
-            title,
-            position: next_position.unwrap_or_default(),
-            pinned: false,
-            dirty: true,
-            status: Some("recovering".into()),
-            updated_at: None,
-            finished_at: None,
-            resource: Some(recovered.resource.clone()),
-            repository: None,
-            diff_ref: None,
-        };
-        let tab_bytes = tab_projection_bytes(&tab);
-        if projection_bytes.saturating_add(tab_bytes) > MAX_RESTORED_TAB_BYTES {
-            hidden += 1;
-            continue;
-        }
-        used_ids.insert(tab.id.clone());
-        projection_bytes += tab_bytes;
-        resource_count += 1;
-        snapshot.tabs.push(tab);
-        next_position = next_position.and_then(|position| position.checked_add(1));
-    }
-    snapshot.recovery_notice = (hidden > 0).then(|| {
-        format!(
-            "{hidden} dirty buffer{} remain safely stored; close a File/Diff tab and restart to open recovery tabs",
-            if hidden == 1 { "" } else { "s" }
-        )
-    });
-    if hidden == 0 {
-        snapshot.recovery_notice = None;
-    }
 }
 
 #[tauri::command]
@@ -240,6 +150,24 @@ pub async fn get_file_diff(
         None => sage_git::diff::file_diff(&workspace, &resource).await,
     }
     .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn get_file_diff_window(
+    state: State<'_, AppState>,
+    resource: ResourceRef,
+    scope: Option<sage_git::diff::GitDiffScope>,
+    start_line: usize,
+    max_lines: Option<usize>,
+) -> Result<DiffWindow, String> {
+    let workspace = state
+        .database
+        .resolve_active_resource(&resource)
+        .map_err(|error| error.to_string())?;
+    let limit = max_lines.unwrap_or(sage_git::diff::DEFAULT_DIFF_WINDOW_LINES);
+    sage_git::diff::scoped_file_diff_window(&workspace, &resource, scope, start_line, limit)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -417,7 +345,8 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use sage_domain::editor::RecoveredEditorBuffer;
+    use crate::workbench_restore::{MAX_RESOURCE_TABS, MAX_RESTORED_TABS};
+    use sage_domain::{chat::WorkbenchTab, editor::RecoveredEditorBuffer};
 
     fn snapshot() -> (std::path::PathBuf, BootstrapSnapshot, String) {
         let root = std::env::temp_dir().join(format!("sage-recovery-tabs-{}", Uuid::new_v4()));

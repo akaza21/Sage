@@ -129,46 +129,41 @@ function reproject() {
   emit();
 }
 
+const rec = (value: unknown): Record<string, unknown> | null =>
+  typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : null;
+
+const nat = (value: unknown, min = 0): number | null =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= min
+    ? value
+    : null;
+
 function admitCapacity(answer: unknown) {
-  if (typeof answer !== "object" || answer === null) return;
-  const reported = (answer as Record<string, unknown>).capacity;
-  if (
-    typeof reported === "number" &&
-    Number.isSafeInteger(reported) &&
-    reported > 0
-  )
-    capacity = reported;
+  const reported = nat(rec(answer)?.capacity, 1);
+  if (reported !== null) capacity = reported;
 }
 
 function admitEvicted(answer: unknown): string[] {
-  if (typeof answer !== "object" || answer === null) return [];
-  const { evicted } = answer as Record<string, unknown>;
-  if (!Array.isArray(evicted)) return [];
-  return evicted
-    .slice(0, knownBound())
-    .filter(
-      (chatId): chatId is string =>
-        typeof chatId === "string" && chatId.length > 0,
-    );
+  const evicted = rec(answer)?.evicted;
+  return Array.isArray(evicted)
+    ? evicted
+        .slice(0, knownBound())
+        .filter((id): id is string => typeof id === "string" && id.length > 0)
+    : [];
 }
 
 function admitSequence(answer: unknown): number | undefined {
-  if (typeof answer !== "object" || answer === null) return undefined;
-  const { sequence } = answer as Record<string, unknown>;
-  return typeof sequence === "number" && Number.isSafeInteger(sequence)
-    ? sequence
-    : undefined;
+  return nat(rec(answer)?.sequence, Number.MIN_SAFE_INTEGER) ?? undefined;
 }
 
 function admitMark(mark: unknown): [string, number] | null {
-  if (typeof mark !== "object" || mark === null) return null;
-  const { chatId, readThrough } = mark as Record<string, unknown>;
-  return typeof chatId === "string" &&
-    chatId.length > 0 &&
-    typeof readThrough === "number" &&
-    Number.isSafeInteger(readThrough) &&
-    readThrough >= 0
-    ? [chatId, readThrough]
+  const item = rec(mark);
+  const readThrough = nat(item?.readThrough);
+  return typeof item?.chatId === "string" &&
+    item.chatId.length > 0 &&
+    readThrough !== null
+    ? [item.chatId, readThrough]
     : null;
 }
 

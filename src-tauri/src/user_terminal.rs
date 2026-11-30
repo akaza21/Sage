@@ -186,6 +186,14 @@ impl TerminalSessionPort {
         Ok(session.process.shell_path().to_owned())
     }
 
+    fn output_sink(&self, handle: TerminalHandle) -> Result<TerminalOutputSink, TerminalError> {
+        let sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
+        let session = sessions
+            .get(&handle.id)
+            .ok_or(TerminalError::UnknownSession)?;
+        Ok(session.output.clone())
+    }
+
     fn admits(&self, scope: &TerminalScope) -> Result<bool, TerminalError> {
         let sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
         let (project, chat) = sessions.values().fold((0, 0), |(project, chat), session| {
@@ -292,18 +300,15 @@ impl TerminalSessionPort {
         }
     }
 
-    pub async fn write_input(
+    async fn with_session<T>(
         &self,
         authority: &TerminalAuthority<'_>,
         scope: &TerminalScope,
         handle: TerminalHandle,
-        text: &str,
-    ) -> Result<(), TerminalError> {
-        let state = authority.0;
-        if text.is_empty() || text.len() > INPUT_BYTES {
-            return Err(TerminalError::InvalidInput);
-        }
-        let _context = state
+        op: impl FnOnce(&mut Session) -> Result<T, TerminalError>,
+    ) -> Result<T, TerminalError> {
+        let _context = authority
+            .0
             .lock_active_project(&scope.project, scope.generation)
             .await
             .map_err(|_| TerminalError::InvalidScope)?;
@@ -314,7 +319,23 @@ impl TerminalSessionPort {
         if session.scope != *scope || session.revision != handle.revision {
             return Err(TerminalError::InvalidScope);
         }
-        session.process.write(text.as_bytes())
+        op(session)
+    }
+
+    pub async fn write_input(
+        &self,
+        authority: &TerminalAuthority<'_>,
+        scope: &TerminalScope,
+        handle: TerminalHandle,
+        text: &str,
+    ) -> Result<(), TerminalError> {
+        if text.is_empty() || text.len() > INPUT_BYTES {
+            return Err(TerminalError::InvalidInput);
+        }
+        self.with_session(authority, scope, handle, |s| {
+            s.process.write(text.as_bytes())
+        })
+        .await
     }
 
     pub async fn resize(
@@ -325,20 +346,11 @@ impl TerminalSessionPort {
         columns: u16,
         rows: u16,
     ) -> Result<(), TerminalError> {
-        let state = authority.0;
         validate_dimensions(columns, rows)?;
-        let _context = state
-            .lock_active_project(&scope.project, scope.generation)
-            .await
-            .map_err(|_| TerminalError::InvalidScope)?;
-        let mut sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
-        let session = sessions
-            .get_mut(&handle.id)
-            .ok_or(TerminalError::UnknownSession)?;
-        if session.scope != *scope || session.revision != handle.revision {
-            return Err(TerminalError::InvalidScope);
-        }
-        session.process.resize(columns, rows)
+        self.with_session(authority, scope, handle, |s| {
+            s.process.resize(columns, rows)
+        })
+        .await
     }
 
     pub async fn output_snapshot(
@@ -347,19 +359,8 @@ impl TerminalSessionPort {
         scope: &TerminalScope,
         handle: TerminalHandle,
     ) -> Result<TerminalOutputSnapshot, TerminalError> {
-        let state = authority.0;
-        let _context = state
-            .lock_active_project(&scope.project, scope.generation)
+        self.with_session(authority, scope, handle, |s| s.output.snapshot())
             .await
-            .map_err(|_| TerminalError::InvalidScope)?;
-        let sessions = self.sessions.lock().map_err(|_| TerminalError::Backend)?;
-        let session = sessions
-            .get(&handle.id)
-            .ok_or(TerminalError::UnknownSession)?;
-        if session.scope != *scope || session.revision != handle.revision {
-            return Err(TerminalError::InvalidScope);
-        }
-        session.output.snapshot()
     }
 
     pub async fn close(
@@ -381,7 +382,7 @@ impl TerminalSessionPort {
             return Err(TerminalError::InvalidScope);
         }
         session.process.terminate()?;
-        session.output.wake();
+        session.output.stop();
         sessions.remove(&handle.id);
         Ok(())
     }
@@ -425,7 +426,7 @@ impl TerminalSessionPort {
         for id in ids {
             if let Some(session) = sessions.get_mut(&id) {
                 if session.process.terminate().is_ok() {
-                    session.output.wake();
+                    session.output.stop();
                     sessions.remove(&id);
                 } else {
                     failed = true;

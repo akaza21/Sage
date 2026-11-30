@@ -180,12 +180,12 @@
   font: inherit;
   font-size: var(--font-size-2xs);
   white-space: nowrap;
+  cursor: pointer;
 }
 .browser-surface__attachment button {
   flex: none;
   width: 28px;
   padding: 0;
-  cursor: pointer;
 }
 
 .browser-surface__chat-picker {
@@ -198,7 +198,6 @@
 .browser-surface__attachment select {
   width: 100%;
   text-overflow: ellipsis;
-  cursor: pointer;
 }
 .browser-surface__chat-icon {
   position: absolute;
@@ -264,13 +263,13 @@
   opacity: 0.5;
   cursor: default;
 }
-.browser-surface__menu {
+.browser-surface__menu,
+.browser-downloads__popover {
   position: absolute;
   z-index: var(--z-popover);
   top: calc(100% + 6px);
   right: 0;
   display: grid;
-  width: 220px;
   border: 1px solid var(--browser-control-hover);
   border-radius: var(--radius-lg);
   background: var(--browser-control-fill);
@@ -278,8 +277,12 @@
   box-shadow: var(--browser-popover-shadow);
   font-size: var(--font-size-xs);
 }
+.browser-surface__menu {
+  width: 220px;
+}
 
-.browser-surface__menu[hidden] {
+.browser-surface__menu[hidden],
+.browser-surface__frame--new-tab {
   display: none;
 }
 
@@ -388,9 +391,6 @@
   color: var(--color-text-secondary);
   font-size: var(--font-size-2xs);
 }
-.browser-surface__toolbar .browser-surface__agent-stop {
-  width: 28px;
-}
 .browser-surface__toolbar .browser-surface__agent-handoff {
   width: auto;
   padding: 0 var(--space-2);
@@ -431,16 +431,30 @@
 }
 /* The native page sits over this box: the whole frame, or a centred
    device with a gutter for its resize handles (BF-7a, browser-device.css). */
-.browser-surface__viewport {
+.browser-surface__viewport,
+.browser-surface__snapshot,
+.browser-annotate,
+.browser-annotate__frame {
   position: absolute;
   inset: 0;
 }
+.browser-surface__snapshot,
+.browser-annotate__frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.browser-surface__snapshot {
+  object-fit: cover;
+  pointer-events: none;
+}
 .browser-annotate {
-  position: absolute;
-  inset: 0;
   overflow: hidden;
   background: var(--browser-start-fill);
   container-type: size;
+}
+.browser-annotate,
+.browser-downloads__popover:focus {
   outline: none;
 }
 .browser-annotate__stage {
@@ -449,13 +463,6 @@
   left: 0;
   width: min(100cqw, calc(100cqh * var(--browser-annotate-ratio)));
   aspect-ratio: var(--browser-annotate-ratio);
-}
-.browser-annotate__frame {
-  position: absolute;
-  inset: 0;
-  display: block;
-  width: 100%;
-  height: 100%;
 }
 .browser-annotate__outline {
   position: absolute;
@@ -551,10 +558,6 @@
   border: 1px solid var(--color-danger-border);
   font-size: var(--font-size-xs);
 }
-.browser-surface__frame--new-tab {
-  display: none;
-}
-
 .browser-clear-data {
   display: flex;
   padding: 2px 8px;
@@ -563,18 +566,18 @@
 .browser-site-permissions p[role="alert"] {
   color: var(--color-danger);
 }
-
 .browser-site-permissions {
   border-top: 1px solid var(--color-border-subtle);
   background: var(--color-panel);
   font-size: var(--font-size-xs);
-  display: grid;
-  gap: 4px;
   padding: 4px 8px;
 }
+.browser-site-permissions,
 .browser-site-permissions ul {
   display: grid;
   gap: 4px;
+}
+.browser-site-permissions ul {
   max-height: 180px;
   overflow-y: auto;
   margin: 0;
@@ -610,24 +613,10 @@
   }
 }
 .browser-downloads__popover {
-  position: absolute;
-  z-index: var(--z-popover);
-  top: calc(100% + 6px);
-  right: 0;
-  display: grid;
   gap: 4px;
   width: 320px;
   max-width: calc(100cqi - 16px);
-  border: 1px solid var(--browser-control-hover);
-  border-radius: var(--radius-lg);
-  background: var(--browser-control-fill);
-  padding: 8px;
-  box-shadow: var(--browser-popover-shadow);
   color: var(--browser-control-text);
-  font-size: var(--font-size-xs);
-}
-.browser-downloads__popover:focus {
-  outline: none;
 }
 .browser-site-permissions__prompt,
 .browser-site-permissions li {

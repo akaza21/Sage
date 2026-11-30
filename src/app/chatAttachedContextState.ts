@@ -36,54 +36,58 @@ export function createAttachedContextActions({
   ownsChat,
   activeChatId,
 }: Dependencies) {
+  const owned = (intent: ChatOwnershipIntent) => {
+    const state = get();
+    if (!ownsChat(state, intent)) return null;
+    return {
+      state,
+      entry: normalizeEntry(state.chatUiById[intent.chatId]),
+    };
+  };
+  const write = (
+    state: WorkbenchState,
+    chatId: string,
+    next: ReturnType<typeof normalizeEntry>,
+    activeField?: Partial<Pick<WorkbenchState, "chatError" | "composerText">>,
+  ) =>
+    set({
+      chatUiById: { ...state.chatUiById, [chatId]: next },
+      ...(activeChatId(state) === chatId ? activeField : undefined),
+    });
+
   return {
     attachChatContext(intent: ChatOwnershipIntent, context: AttachedContext) {
-      const state = get();
-      if (!ownsChat(state, intent)) return false;
-      const entry = normalizeEntry(state.chatUiById[intent.chatId]);
-      if (entry.sending) return false;
+      const current = owned(intent);
+      if (!current || current.entry.sending) return false;
+      const { state, entry } = current;
       try {
         const attachedContext = attachContextToDraft(
           entry.attachedContext,
           context,
         );
         if (attachedContext === entry.attachedContext) return true;
-        set({
-          chatUiById: {
-            ...state.chatUiById,
-            [intent.chatId]: { ...entry, attachedContext },
-          },
-        });
+        write(state, intent.chatId, { ...entry, attachedContext });
         return true;
       } catch (error) {
         const message = boundedChatError(errorMessage(error));
-        set({
-          chatUiById: {
-            ...state.chatUiById,
-            [intent.chatId]: { ...entry, error: message },
-          },
-          ...(activeChatId(state) === intent.chatId
-            ? { chatError: message }
-            : {}),
-        });
+        write(
+          state,
+          intent.chatId,
+          { ...entry, error: message },
+          { chatError: message },
+        );
         return false;
       }
     },
     detachChatContext(intent: ChatOwnershipIntent, contextKey: string) {
-      const state = get();
-      if (!ownsChat(state, intent)) return false;
-      const entry = normalizeEntry(state.chatUiById[intent.chatId]);
-      if (entry.sending) return false;
+      const current = owned(intent);
+      if (!current || current.entry.sending) return false;
+      const { state, entry } = current;
       const attachedContext = entry.attachedContext.filter(
         (context) => attachedContextKey(context) !== contextKey,
       );
       if (attachedContext.length === entry.attachedContext.length) return false;
-      set({
-        chatUiById: {
-          ...state.chatUiById,
-          [intent.chatId]: { ...entry, attachedContext },
-        },
-      });
+      write(state, intent.chatId, { ...entry, attachedContext });
       return true;
     },
     clearAttachedComposer(
@@ -91,20 +95,20 @@ export function createAttachedContextActions({
       expectedPrompt: string,
       expectedContext: readonly AttachedContext[],
     ) {
-      const state = get();
-      if (!ownsChat(state, intent)) return false;
-      const entry = normalizeEntry(state.chatUiById[intent.chatId]);
-      if (entry.composerText.trim() !== expectedPrompt) return false;
+      const current = owned(intent);
+      if (!current || current.entry.composerText.trim() !== expectedPrompt)
+        return false;
+      const { state, entry } = current;
       const sentKeys = new Set(expectedContext.map(attachedContextKey));
       const attachedContext = entry.attachedContext.filter(
         (context) => !sentKeys.has(attachedContextKey(context)),
       );
-      const updated = { ...entry, composerText: "", attachedContext };
-      const active = activeChatId(state) === intent.chatId;
-      set({
-        chatUiById: { ...state.chatUiById, [intent.chatId]: updated },
-        ...(active ? { composerText: "" } : {}),
-      });
+      write(
+        state,
+        intent.chatId,
+        { ...entry, composerText: "", attachedContext },
+        { composerText: "" },
+      );
       return true;
     },
     restoreAttachedComposer(
@@ -112,9 +116,9 @@ export function createAttachedContextActions({
       composerText: string,
       context: readonly AttachedContext[],
     ) {
-      const state = get();
-      if (!ownsChat(state, intent)) return false;
-      const entry = normalizeEntry(state.chatUiById[intent.chatId]);
+      const current = owned(intent);
+      if (!current) return false;
+      const { state, entry } = current;
       const attachedContext: AttachedContext[] = [];
       const existing = new Set<string>();
       for (const source of [entry.attachedContext, context]) {
@@ -133,12 +137,12 @@ export function createAttachedContextActions({
         }
       }
       composerText = entry.composerText || composerText;
-      const updated = { ...entry, composerText, attachedContext };
-      const active = activeChatId(state) === intent.chatId;
-      set({
-        chatUiById: { ...state.chatUiById, [intent.chatId]: updated },
-        ...(active ? { composerText } : {}),
-      });
+      write(
+        state,
+        intent.chatId,
+        { ...entry, composerText, attachedContext },
+        { composerText },
+      );
       return true;
     },
   };

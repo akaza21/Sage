@@ -41,14 +41,18 @@ const ROW_VERBS: Record<SubagentRowState, string> = {
   "outcome unknown": "Outcome unknown",
 };
 
+function itemOwner(source: CollaborationProjectionItem) {
+  return {
+    projectId: source.projectId,
+    chatId: source.chatId,
+    sessionId: source.sessionId,
+  };
+}
+
 function targetFor(agent?: SubagentRowEntry) {
   return agent?.source
     ? {
-        owner: {
-          projectId: agent.source.projectId,
-          chatId: agent.source.chatId,
-          sessionId: agent.source.sessionId,
-        },
+        owner: itemOwner(agent.source),
         itemId: agent.source.id,
         agentKey: agent.key,
       }
@@ -125,13 +129,7 @@ function CollaborationItemContent({
       .join("; ");
     const fallbackOpen = targetFor(allAgents.find((entry) => entry.source));
     const rootState = working ? "started working" : allAgents[0].state;
-    const owner = item.projectId
-      ? {
-          projectId: item.projectId,
-          chatId: item.chatId,
-          sessionId: item.sessionId,
-        }
-      : undefined;
+    const owner = item.projectId ? itemOwner(item) : undefined;
 
     const preview =
       allAgents.length === 1 &&
@@ -283,11 +281,15 @@ function CollaborationItemContent({
 export const CollaborationItem = memo(
   CollaborationItemContent,
   (left, right) => {
+    if (
+      left.item.id !== right.item.id ||
+      left.item.revision !== right.item.revision
+    ) {
+      return false;
+    }
     const leftItems = left.items ?? [left.item];
     const rightItems = right.items ?? [right.item];
     return (
-      left.item.id === right.item.id &&
-      left.item.revision === right.item.revision &&
       leftItems.length === rightItems.length &&
       leftItems.every(
         (item, index) =>

@@ -13,6 +13,7 @@ import {
   commitIdentityChatResult,
   createChatTransitionContext,
   errorMessage,
+  flushBeforeChatMutation,
   matchesExactLayout,
   type ProjectionOutcome,
 } from "./chatTransitions";
@@ -38,8 +39,10 @@ function archivedChat(
 
 export function createChatArchiveActions(set: Set, get: Get) {
   const { chat } = getWorkbenchPorts();
-  const { applyProjection, loadAuthoritativeProjection, runChatTransition } =
-    createChatTransitionContext(set, get);
+  const { runChatTransition, commitIdentityChat } = createChatTransitionContext(
+    set,
+    get,
+  );
 
   const runRowAction = async (
     action: ChatRowAction,
@@ -72,6 +75,47 @@ export function createChatArchiveActions(set: Set, get: Get) {
     return committed;
   };
 
+  const runForeign = (
+    failedMessage: string,
+    invoke: (epoch: number) => Promise<ProjectTransitionResult>,
+  ) =>
+    commitIdentityChat(failedMessage, () =>
+      invoke(get().nativeTransitionEpoch),
+    );
+
+  const runLocalLayout = async (
+    action: "archive" | "restore",
+    build: (current: ProjectLayoutRequest) => ProjectLayoutRequest,
+    invoke: (
+      current: ProjectLayoutRequest,
+      epoch: number,
+    ) => Promise<ProjectTransitionResult>,
+    isCommitted: (snapshot: BootstrapSnapshot) => boolean,
+  ) => {
+    const current = currentProjectLayout(get());
+    if (!current) return false;
+    let requested: ProjectLayoutRequest;
+    try {
+      requested = build(current);
+    } catch (error) {
+      set({ projectTransitioning: false, error: errorMessage(error) });
+      return false;
+    }
+    const expectedTransitionEpoch = get().nativeTransitionEpoch;
+    const outcome = await runChatTransition({
+      action,
+      expectedTransitionEpoch,
+      invoke: () => invoke(current, expectedTransitionEpoch),
+      classify: (snapshot): ProjectionOutcome =>
+        isCommitted(snapshot) && matchesExactLayout(snapshot, requested)
+          ? "committed"
+          : !isCommitted(snapshot) && matchesExactLayout(snapshot, current)
+            ? "unchanged"
+            : "diverged",
+    });
+    return outcome === "committed";
+  };
+
   return {
     archiveChat: (
       chatId: string,
@@ -101,24 +145,24 @@ export function createChatArchiveActions(set: Set, get: Get) {
   };
 
   async function archiveAttachedChat(chatId: string, projectId?: string) {
-    const initial = currentProjectLayout(get());
+    const s = get();
+    const initial = currentProjectLayout(s);
     const sourceProjectId = projectId ?? initial?.projectId;
     const attachedChats = initial?.tabs.filter((tab) => tab.kind === "chat");
     const foreign =
       typeof sourceProjectId === "string" &&
       sourceProjectId !== initial?.projectId;
     const foreignChats =
-      [...get().projects, ...get().unscopedChats].find(
+      [...s.projects, ...s.unscopedChats].find(
         (item) => item.id === sourceProjectId,
       )?.railChats ?? [];
     const allowEmpty =
-      get().unscopedChats.some((item) => item.id === sourceProjectId) ||
-      (get().project?.id === sourceProjectId &&
-        get().project?.isInternal === true);
+      s.unscopedChats.some((item) => item.id === sourceProjectId) ||
+      (s.project?.id === sourceProjectId && s.project?.isInternal === true);
     if (
       !initial ||
       !sourceProjectId ||
-      get().projectTransitioning ||
+      s.projectTransitioning ||
       (!foreign &&
         (!attachedChats?.some((tab) => tab.id === chatId) ||
           (attachedChats.length <= 1 && !allowEmpty))) ||
@@ -134,16 +178,8 @@ export function createChatArchiveActions(set: Set, get: Get) {
       }
       return false;
     }
-    set({ projectTransitioning: true, error: null });
-    try {
-      await get().flushActiveEditor();
-    } catch (error) {
-      set({
-        projectTransitioning: false,
-        error: `Chat archive blocked by editor snapshot failure: ${errorMessage(error)}`,
-      });
+    if (!(await flushBeforeChatMutation(set, get, "Chat archive")))
       return false;
-    }
     const current = currentProjectLayout(get());
     if (
       !current ||
@@ -156,89 +192,41 @@ export function createChatArchiveActions(set: Set, get: Get) {
       return false;
     }
     if (foreign) {
-      const expectedTransitionEpoch = get().nativeTransitionEpoch;
-      return commitIdentityChatResult({
-        set,
-        get,
-        applyProjection,
-        loadAuthoritativeProjection,
-        failedMessage: "native chat archive did not commit",
-        invoke: () =>
-          chat.archiveChat(
-            {
-              projectId: sourceProjectId,
-              chatId,
-              currentLayout: current,
-            },
-            expectedTransitionEpoch,
-          ),
-      });
-    }
-    let requested: ProjectLayoutRequest;
-    try {
-      requested = archiveChatLayout(current, chatId, allowEmpty);
-    } catch (error) {
-      set({ projectTransitioning: false, error: errorMessage(error) });
-      return false;
-    }
-    const expectedTransitionEpoch = get().nativeTransitionEpoch;
-    const classify = (snapshot: BootstrapSnapshot): ProjectionOutcome => {
-      const isArchived = snapshot.archivedChats.some(
-        (chat) => chat.id === chatId,
-      );
-      if (isArchived && matchesExactLayout(snapshot, requested)) {
-        return "committed";
-      }
-      if (!isArchived && matchesExactLayout(snapshot, current)) {
-        return "unchanged";
-      }
-      return "diverged";
-    };
-    const outcome = await runChatTransition({
-      action: "archive",
-      expectedTransitionEpoch,
-      invoke: () =>
+      return runForeign("native chat archive did not commit", (epoch) =>
         chat.archiveChat(
-          { projectId: current.projectId, chatId, currentLayout: current },
-          expectedTransitionEpoch,
+          { projectId: sourceProjectId, chatId, currentLayout: current },
+          epoch,
         ),
-      classify,
-    });
-    return outcome === "committed";
+      );
+    }
+    return runLocalLayout(
+      "archive",
+      (layout) => archiveChatLayout(layout, chatId, allowEmpty),
+      (layout, epoch) =>
+        chat.archiveChat(
+          { projectId: layout.projectId, chatId, currentLayout: layout },
+          epoch,
+        ),
+      (snapshot) => snapshot.archivedChats.some((c) => c.id === chatId),
+    );
   }
 
   async function restoreArchivedChat(chatId: string, projectId?: string) {
-    const initial = currentProjectLayout(get());
+    const s = get();
+    const initial = currentProjectLayout(s);
     const sourceProjectId = projectId ?? initial?.projectId;
     const foreign =
       typeof sourceProjectId === "string" &&
       sourceProjectId !== initial?.projectId;
-    const archived = archivedChat(get(), foreign, sourceProjectId, chatId);
-    if (
-      !initial ||
-      !sourceProjectId ||
-      !archived ||
-      get().projectTransitioning
-    ) {
+    const archived = archivedChat(s, foreign, sourceProjectId, chatId);
+    if (!initial || !sourceProjectId || !archived || s.projectTransitioning) {
       return false;
     }
-    set({ projectTransitioning: true, error: null });
-    try {
-      await get().flushActiveEditor();
-    } catch (error) {
-      set({
-        projectTransitioning: false,
-        error: `Chat restore blocked by editor snapshot failure: ${errorMessage(error)}`,
-      });
+    if (!(await flushBeforeChatMutation(set, get, "Chat restore")))
       return false;
-    }
-    const current = currentProjectLayout(get());
-    const currentArchived = archivedChat(
-      get(),
-      foreign,
-      sourceProjectId,
-      chatId,
-    );
+    const s1 = get();
+    const current = currentProjectLayout(s1);
+    const currentArchived = archivedChat(s1, foreign, sourceProjectId, chatId);
     if (!current || !currentArchived) {
       set({
         projectTransitioning: false,
@@ -247,56 +235,23 @@ export function createChatArchiveActions(set: Set, get: Get) {
       return false;
     }
     if (foreign) {
-      const expectedTransitionEpoch = get().nativeTransitionEpoch;
-      const committed = await commitIdentityChatResult({
-        set,
-        get,
-        applyProjection,
-        loadAuthoritativeProjection,
-        failedMessage: "native chat restore did not commit",
-        invoke: () =>
-          chat.restoreChat(
-            {
-              projectId: sourceProjectId,
-              chatId,
-              currentLayout: current,
-            },
-            expectedTransitionEpoch,
-          ),
-      });
-      return committed;
-    }
-    let requested: ProjectLayoutRequest;
-    try {
-      requested = restoreChatLayout(current, currentArchived);
-    } catch (error) {
-      set({ projectTransitioning: false, error: errorMessage(error) });
-      return false;
-    }
-    const expectedTransitionEpoch = get().nativeTransitionEpoch;
-    const classify = (snapshot: BootstrapSnapshot): ProjectionOutcome => {
-      const remainsArchived = snapshot.archivedChats.some(
-        (chat) => chat.id === chatId,
-      );
-      if (!remainsArchived && matchesExactLayout(snapshot, requested)) {
-        return "committed";
-      }
-      if (remainsArchived && matchesExactLayout(snapshot, current)) {
-        return "unchanged";
-      }
-      return "diverged";
-    };
-    const outcome = await runChatTransition({
-      action: "restore",
-      expectedTransitionEpoch,
-      invoke: () =>
+      return runForeign("native chat restore did not commit", (epoch) =>
         chat.restoreChat(
-          { projectId: current.projectId, chatId, currentLayout: current },
-          expectedTransitionEpoch,
+          { projectId: sourceProjectId, chatId, currentLayout: current },
+          epoch,
         ),
-      classify,
-    });
-    return outcome === "committed";
+      );
+    }
+    return runLocalLayout(
+      "restore",
+      (layout) => restoreChatLayout(layout, currentArchived),
+      (layout, epoch) =>
+        chat.restoreChat(
+          { projectId: layout.projectId, chatId, currentLayout: layout },
+          epoch,
+        ),
+      (snapshot) => !snapshot.archivedChats.some((c) => c.id === chatId),
+    );
   }
 
   async function deleteArchivedChat(chatId: string, projectId?: string) {
@@ -311,19 +266,9 @@ export function createChatArchiveActions(set: Set, get: Get) {
       return false;
     }
     set({ projectTransitioning: true, error: null });
-    const expectedTransitionEpoch = get().nativeTransitionEpoch;
-    return commitIdentityChatResult({
-      set,
-      get,
-      applyProjection,
-      loadAuthoritativeProjection,
-      failedMessage: "native chat delete did not commit",
-      invoke: () =>
-        chat.deleteChat(
-          { projectId: sourceProjectId, chatId },
-          expectedTransitionEpoch,
-        ),
-    });
+    return runForeign("native chat delete did not commit", (epoch) =>
+      chat.deleteChat({ projectId: sourceProjectId, chatId }, epoch),
+    );
   }
 }
 

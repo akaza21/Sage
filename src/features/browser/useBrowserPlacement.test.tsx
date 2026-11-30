@@ -1,7 +1,8 @@
-import { cleanup, renderHook } from "@testing-library/react";
+import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { positionBrowser } from "../../ports/nativeBrowserPort";
+import { coverBrowser, positionBrowser } from "../../ports/nativeBrowserPort";
+import { useNativePageLayer } from "../../ui/nativePageLayers";
 import { useBrowserPlacement } from "./useBrowserPlacement";
 
 vi.mock("../../ports/nativeBrowserPort", () => ({
@@ -107,5 +108,35 @@ describe("useBrowserPlacement", () => {
     );
     unmount();
     expect(queries.every((query) => query.listeners.size === 0)).toBe(true);
+  });
+
+  it("retains a cover snapshot while overlapped and clears it when revealed", async () => {
+    vi.mocked(coverBrowser).mockResolvedValueOnce(
+      "data:image/jpeg;base64,/9j/4AAQ",
+    );
+    const frame = placeFrame();
+    const surface = { current: null };
+    const onError = vi.fn();
+    const modal = document.createElement("div");
+    modal.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300);
+    document.body.append(modal);
+    const modalRef = { current: modal };
+
+    const { result, rerender } = renderHook(
+      ({ overlapped }: { overlapped: boolean }) => {
+        useNativePageLayer(modalRef, { open: overlapped });
+        return useBrowserPlacement("browser-1", frame, surface, onError);
+      },
+      { initialProps: { overlapped: false } },
+    );
+    expect(result.current).toBeNull();
+
+    rerender({ overlapped: true });
+    await waitFor(() =>
+      expect(result.current).toBe("data:image/jpeg;base64,/9j/4AAQ"),
+    );
+
+    rerender({ overlapped: false });
+    await waitFor(() => expect(result.current).toBeNull());
   });
 });

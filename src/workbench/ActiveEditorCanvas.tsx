@@ -102,11 +102,10 @@ export function ActiveEditorCanvas({
           render={(SettingsSurface) => <SettingsSurface />}
         />
       ) : null}
-      {activeTab &&
+      {!showEditorEmpty &&
       !editorTab &&
-      activeTab.kind !== "chat" &&
-      activeTab.kind !== "settings" &&
-      activeTab.kind !== "browser" ? (
+      activeTab &&
+      activeTab.kind !== "settings" ? (
         <PlaceholderSurface tab={activeTab} />
       ) : null}
       {showEditorEmpty ? <EditorWelcome onOpenAgent={onOpenAgent} /> : null}

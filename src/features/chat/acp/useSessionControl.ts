@@ -13,10 +13,9 @@ export type SessionControlStatus =
   | { kind: "failed"; message: string };
 
 /** `control` addressed to the chat's session (running, or cold `onResume` conversation rewind). */
-export function sessionRequest<Control extends { kind: string; files?: boolean }>(
-  chatId: string | null | undefined,
-  control: Control,
-) {
+export function sessionRequest<
+  Control extends { kind: string; files?: boolean },
+>(chatId: string | null | undefined, control: Control) {
   const context = currentContext(chatId);
   const session = context?.page.sessions.find(
     (item) => item.id === context.page.currentSessionId,

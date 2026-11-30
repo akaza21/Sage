@@ -138,13 +138,14 @@ export function ProviderUsageRings({
           const planLabel = q?.plan ? `${q.plan} plan` : null;
           const badge = planLabel ?? BADGE[signIn];
           const windows = q?.windows ?? [];
-          const emptyText = !available && h
-            ? "Not installed"
-            : needsSignIn
-              ? "Sign in to track usage"
-              : busy || !data
-                ? "Signed in · Checking usage…"
-                : "Signed in · Refresh to check usage";
+          const emptyText =
+            !available && h
+              ? "Not installed"
+              : needsSignIn
+                ? "Sign in to track usage"
+                : busy || !data
+                  ? "Signed in · Checking usage…"
+                  : "Signed in · Refresh to check usage";
           const canSignIn = available && needsSignIn;
           return (
             <div key={id} className="ur-provider">
@@ -186,7 +187,10 @@ export function ProviderUsageRings({
               {windows.length > 0 ? (
                 <ul className="ur-windows">
                   {windows.map((w) => {
-                    const pct = Math.max(0, Math.min(100, Math.round(w.usedPercent)));
+                    const pct = Math.max(
+                      0,
+                      Math.min(100, Math.round(w.usedPercent)),
+                    );
                     const left = Math.max(0, 100 - pct);
                     return (
                       <li
@@ -213,11 +217,15 @@ export function ProviderUsageRings({
                         </div>
                         <div className="ur-meta">
                           <div className="ur-win-row">
-                            <span className="ur-win-title">{windowTitle(w)}</span>
+                            <span className="ur-win-title">
+                              {windowTitle(w)}
+                            </span>
                             <span className="ur-win-left">{`${left}% left`}</span>
                           </div>
                           {w.resetsAtMs ? (
-                            <span className="ur-sub">{resetText(w.resetsAtMs)}</span>
+                            <span className="ur-sub">
+                              {resetText(w.resetsAtMs)}
+                            </span>
                           ) : null}
                         </div>
                       </li>

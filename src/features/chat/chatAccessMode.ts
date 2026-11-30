@@ -13,8 +13,9 @@ export function chatAccessCandidates(
   advertised: readonly string[] | null,
 ) {
   const usesSessionModes =
-    capabilities?.some((capability) => capability.sessionModeId !== undefined) ??
-    false;
+    capabilities?.some(
+      (capability) => capability.sessionModeId !== undefined,
+    ) ?? false;
   return sessionAccessModeCandidates(
     capabilities,
     usesSessionModes ? advertised !== null : true,

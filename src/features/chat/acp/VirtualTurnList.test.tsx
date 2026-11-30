@@ -17,7 +17,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TurnProjection } from "../../../domain/acp";
 import { useFollowEnd } from "../useFollowEnd";
 import { page } from "./acpProjection.fixture";
+import { PromptPageContext } from "./TurnPrompts";
 import { VirtualTurnList } from "./VirtualTurnList";
+import {
+  estimateTurnBlockCount,
+  projectTurnBlocks,
+  splitMarkdownChunks,
+} from "./turnPresentationBlocks";
 import type { TurnListHost } from "../chatScroll";
 import { useTurnListNavigation } from "../useTurnListNavigation";
 
@@ -56,11 +62,38 @@ beforeEach(() => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
+      private observed = new Set<Element>();
+      private scheduled = false;
       constructor(private callback: ResizeObserverCallback) {
         observers.add(callback);
       }
-      observe() {}
+      observe(target: Element) {
+        this.observed.add(target);
+        if (this.scheduled) return;
+        this.scheduled = true;
+        setTimeout(() => {
+          this.scheduled = false;
+          if (!observers.has(this.callback) || this.observed.size === 0) return;
+          const entries = [...this.observed]
+            .filter((el) => el.isConnected)
+            .map(
+              (el) =>
+                ({
+                  target: el,
+                  borderBoxSize: [{ blockSize: height(el), inlineSize: 700 }],
+                  contentRect: { height: height(el), width: 700 },
+                }) as unknown as ResizeObserverEntry,
+            );
+          if (entries.length > 0) {
+            this.callback(entries, this as unknown as ResizeObserver);
+          }
+        }, 0);
+      }
+      unobserve(target: Element) {
+        this.observed.delete(target);
+      }
       disconnect() {
+        this.observed.clear();
         observers.delete(this.callback);
       }
     },
@@ -340,4 +373,109 @@ it("streams each delta into the pinned final Turn in one commit, staying at the 
     document.querySelector('[data-turn-id="turn-100"]')!.getBoundingClientRect()
       .bottom,
   ).toBeLessThanOrEqual(400);
+});
+
+it("uses a single shared ResizeObserver reading borderBoxSize without per-row DOM layout reads", () => {
+  const rowMeasureSpy = vi.fn();
+  const rectMock = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+  const originalImpl = rectMock.getMockImplementation()!;
+  rectMock.mockImplementation(function (this: HTMLElement) {
+    if (this.classList.contains("acp-virtual-turn-row")) rowMeasureSpy();
+    return originalImpl.call(this);
+  });
+  const current = turns();
+  render(<History turns={current} />);
+  act(() => vi.advanceTimersByTime(50));
+  const initialObserverCount = observers.size;
+  expect(initialObserverCount).toBeLessThanOrEqual(3);
+  expect(rowMeasureSpy).not.toHaveBeenCalled();
+
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(2400);
+  rowMeasureSpy.mockClear();
+  const mountedRows = [
+    ...document.querySelectorAll<HTMLElement>(".acp-virtual-turn-row"),
+  ];
+  expect(mountedRows.length).toBeGreaterThan(3);
+  act(() => {
+    for (const observer of [...observers]) {
+      observer(
+        mountedRows.map(
+          (row, idx) =>
+            ({
+              target: row,
+              borderBoxSize: [{ blockSize: 120 + idx, inlineSize: 700 }],
+              contentRect: { height: 0, width: 700 },
+            }) as unknown as ResizeObserverEntry,
+        ),
+        {} as ResizeObserver,
+      );
+    }
+  });
+  expect(observers.size).toBe(initialObserverCount);
+  expect(rowMeasureSpy).not.toHaveBeenCalled();
+});
+
+it("virtualizes a single giant turn into bounded blocks while keeping code fences intact", () => {
+  const samplePage = page("completed");
+  const baseTurn = samplePage.turns[0]!;
+  const sections = Array.from({ length: 24 }, (_, idx) => {
+    const code = "```ts\nconst part" + idx + " = " + idx + ";\n```\n";
+    return `## Section ${idx}\n\n${`Paragraph detail for block ${idx}. `.repeat(24)}\n\n${code}`;
+  });
+  const longText = sections.join("\n\n");
+  const chunks = splitMarkdownChunks(longText, 1_800);
+  expect(chunks.length).toBeGreaterThan(8);
+  for (const chunk of chunks) {
+    const fenceCount = (chunk.match(/```/g) ?? []).length;
+    expect(fenceCount % 2).toBe(0);
+  }
+
+  const giantTurn: TurnProjection = {
+    ...baseTurn,
+    items: [
+      ...baseTurn.items.filter(
+        (i) => !(i.kind === "text" && i.payload.role === "assistant"),
+      ),
+      {
+        ...baseTurn.items.find(
+          (i) => i.kind === "text" && i.payload.role === "assistant",
+        )!,
+        payload: { role: "assistant", text: longText },
+      } as TurnProjection["items"][number],
+    ],
+  };
+  expect(estimateTurnBlockCount(giantTurn)).toBeGreaterThan(10);
+
+  const giantPage = { ...samplePage, turns: [giantTurn] };
+  const blocks = projectTurnBlocks(
+    [giantTurn],
+    {
+      page: giantPage,
+      dayTimestamps: [undefined],
+      incompleteTurnIds: new Set(),
+      fileSummaryInDock: false,
+    },
+    (turn) => (
+      <article className="acp-turn" data-turn-id={turn.id}>
+        {turn.id}
+      </article>
+    ),
+  );
+  expect(blocks.length).toBeGreaterThan(10);
+
+  const hostRef = { current: null } as { current: TurnListHost | null };
+  render(
+    <div className="message-list">
+      <PromptPageContext value={giantPage}>
+        <VirtualTurnList
+          turns={[giantTurn]}
+          blocks={blocks}
+          navigationRef={hostRef}
+        />
+      </PromptPageContext>
+    </div>,
+  );
+  const renderedRows = document.querySelectorAll(".acp-virtual-turn-row");
+  expect(renderedRows.length).toBeLessThan(blocks.length);
+  expect(renderedRows.length).toBeLessThanOrEqual(16);
 });

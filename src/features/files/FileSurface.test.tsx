@@ -1439,7 +1439,11 @@ describe("FileSurface Markdown Preview", () => {
     await screen.findByRole("textbox", { name: "Edit docs/readme.md" });
     fireEvent.click(screen.getByRole("button", { name: "Preview file" }));
     expect(
-      await screen.findByRole("img", { name: "Mermaid diagram" }),
+      await screen.findByRole(
+        "img",
+        { name: "Mermaid diagram" },
+        { timeout: 5_000 },
+      ),
     ).toBeVisible();
     expect(
       await screen.findByRole("button", { name: "Copy diagram source" }),

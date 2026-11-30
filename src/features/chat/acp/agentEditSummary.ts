@@ -1,3 +1,8 @@
+import {
+  boundedIdentifier,
+  decimalU64Counter,
+  safeOrdinal,
+} from "../../../domain/guards";
 import { resourceKey } from "../../../domain/resourceIdentity";
 import {
   parseAgentDiffRef,
@@ -39,13 +44,10 @@ export function projectRootLabelKey(roots: readonly SummaryRoot[]): string {
 export const MAX_AGENT_EDIT_SUMMARY_FILES = MAX_AGENT_DIFFS_PER_TURN;
 const MAX_PROJECTED_ITEMS_PER_TURN = 1_000;
 const MAX_CHANGES_PER_ITEM = MAX_AGENT_DIFFS_PER_TURN;
-const MAX_ID_BYTES = 512;
 const MAX_PATH_BYTES = 16 * 1024;
 const MAX_SUMMARY_BYTES = 64 * 1024;
 const MAX_UNAVAILABLE_LABEL_BYTES = 512;
 const MAX_FILE_CHANGE_LINES = 1_000_000;
-const MAX_COUNTER_BYTES = 19;
-const MAX_COUNTER_VALUE = 9_223_372_036_854_775_807n;
 
 export interface AgentEditSummaryProjection {
   changes: readonly AgentEditSummaryChange[];
@@ -67,29 +69,11 @@ function boundedText(value: unknown, maximumBytes: number): value is string {
   );
 }
 
-function boundedId(value: unknown): value is string {
-  return boundedText(value, MAX_ID_BYTES) && value.length > 0;
-}
+const boundedId = (value: unknown): value is string =>
+  boundedIdentifier(value) !== null;
 
-function safeOrdinal(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
-}
-
-function safeTimestamp(value: unknown): value is number {
-  return Number.isSafeInteger(value);
-}
-
-function codeUnitComparison(left: string, right: string): number {
-  return left === right ? 0 : left < right ? -1 : 1;
-}
-
-function canonicalCounter(value: unknown): value is string {
-  return (
-    boundedText(value, MAX_COUNTER_BYTES) &&
-    /^(?:0|[1-9][0-9]*)$/.test(value) &&
-    BigInt(value) <= MAX_COUNTER_VALUE
-  );
-}
+const canonicalCounter = (value: unknown): value is string =>
+  decimalU64Counter(value, { allowZero: true }) !== null;
 
 export function canonicalRelativePath(value: unknown): value is string {
   return (
@@ -160,26 +144,27 @@ function revisionComparison(left: string, right: string): number | null {
   return left === right ? 0 : left < right ? -1 : 1;
 }
 
+function validTurnOwner(page: AcpChatPage, turn: TurnProjection): boolean {
+  return (
+    [page.projectId, page.chatId, turn.id, turn.sessionId].every(boundedId) &&
+    canonicalCounter(turn.runtimeEpoch) &&
+    safeOrdinal(turn.ordinal) !== null
+  );
+}
+
 export function itemOwnershipMatches(
   page: AcpChatPage,
   turn: TurnProjection,
   item: AcpItem,
 ): boolean {
   if (
-    !boundedId(page.projectId) ||
-    !boundedId(page.chatId) ||
-    !boundedId(turn.id) ||
-    !boundedId(turn.sessionId) ||
-    !canonicalCounter(turn.runtimeEpoch) ||
-    !safeOrdinal(turn.ordinal) ||
-    !boundedId(item.id) ||
-    !boundedId(item.projectId) ||
-    !boundedId(item.chatId) ||
-    !boundedId(item.sessionId) ||
-    !boundedId(item.turnId) ||
+    !validTurnOwner(page, turn) ||
+    ![item.id, item.projectId, item.chatId, item.sessionId, item.turnId].every(
+      boundedId,
+    ) ||
     !canonicalCounter(item.runtimeEpoch) ||
-    !safeOrdinal(item.ordinal) ||
-    !safeTimestamp(item.updatedAt)
+    safeOrdinal(item.ordinal) === null ||
+    !Number.isSafeInteger(item.updatedAt)
   ) {
     return false;
   }
@@ -216,10 +201,7 @@ function newerItem(current: AcpItem, candidate: AcpItem): AcpItem | null {
   if (candidate.ordinal !== current.ordinal) {
     return candidate.ordinal > current.ordinal ? candidate : current;
   }
-  return codeUnitComparison(
-    JSON.stringify(candidate),
-    JSON.stringify(current),
-  ) >= 0
+  return JSON.stringify(candidate) >= JSON.stringify(current)
     ? candidate
     : current;
 }
@@ -244,12 +226,7 @@ export function projectAgentEditSummary(
 ): AgentEditSummaryProjection {
   let rejectedUnsafeOrStale = false;
   const turnBelongsToPage =
-    boundedId(page.projectId) &&
-    boundedId(page.chatId) &&
-    boundedId(turn.id) &&
-    boundedId(turn.sessionId) &&
-    canonicalCounter(turn.runtimeEpoch) &&
-    safeOrdinal(turn.ordinal) &&
+    validTurnOwner(page, turn) &&
     page.sessions.some(
       (session) => boundedId(session.id) && session.id === turn.sessionId,
     ) &&
@@ -294,7 +271,7 @@ export function projectAgentEditSummary(
     (left, right) =>
       left.ordinal - right.ordinal ||
       left.updatedAt - right.updatedAt ||
-      codeUnitComparison(left.id, right.id),
+      (left.id === right.id ? 0 : left.id < right.id ? -1 : 1),
   );
   const changesByResource = new Map<string, AgentEditSummaryChange>();
   const changeKeys = new Set<string>();

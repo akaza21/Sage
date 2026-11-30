@@ -6,6 +6,7 @@ import {
 import { createInjectedEditorWatchDelivery } from "../domain/editorWatchDelivery";
 import type { ResourceRef } from "../domain/workbench";
 import { EDITOR_EXTERNAL_WATCH_EVENT } from "../domain/editorWatch";
+import { listenNative } from "./desktopRuntime";
 import { invokeNative, isTauriRuntime } from "./nativeInvoke";
 
 export interface EditorWatchNativeHooks {
@@ -51,8 +52,7 @@ export function startNativeEditorWatchSession(
   return startEditorWatchSession(resource, {
     async listen(_watched, emit) {
       if (!isTauriRuntime()) return () => undefined;
-      const { listen } = await import("@tauri-apps/api/event");
-      return listen<EditorExternalWatchNotice>(
+      return listenNative<EditorExternalWatchNotice>(
         EDITOR_EXTERNAL_WATCH_EVENT,
         (event) => emit(event.payload),
       );

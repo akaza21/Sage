@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { listenNative } from "../../ports/desktopRuntime";
 import { browserSiteSettingReset } from "../../ports/nativeBrowserPort";
 import {
   browserSiteReloadTabs,
@@ -14,7 +15,6 @@ import {
   browserSiteSettingsResetAll,
   type BrowserSiteSetting,
 } from "../../ports/nativeBrowserSiteSettingsPort";
-import type { BrowserPermissionKind } from "../../ports/nativeBrowserPort";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import {
   admitSiteSettingsView,
@@ -72,17 +72,23 @@ export function BrowserSiteSettings({ describedBy }: { describedBy: string }) {
     setReady(true);
   }, []);
 
-  const retry = useCallback(async () => {
-    const seen = events.current;
-    try {
-      const loaded = await browserSiteSettings();
-      if (seen === events.current) show(loaded);
-      setReady(true);
-      setError(null);
-    } catch {
-      setError(LOAD_FAILURE);
-    }
-  }, [show]);
+  const load = useCallback(
+    async (isLive: () => boolean = () => true, clearError = false) => {
+      const seen = events.current;
+      try {
+        const loaded = await browserSiteSettings();
+        if (!isLive() || seen !== events.current) return;
+        show(loaded);
+        if (clearError) {
+          setReady(true);
+          setError(null);
+        }
+      } catch {
+        if (isLive() && seen === events.current) setError(LOAD_FAILURE);
+      }
+    },
+    [show],
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -92,8 +98,7 @@ export function BrowserSiteSettings({ describedBy }: { describedBy: string }) {
     // invalidate its reply.
     void (async () => {
       try {
-        const { listen } = await import("@tauri-apps/api/event");
-        const dispose = await listen<unknown>(
+        const dispose = await listenNative<unknown>(
           "browser:site-settings",
           (event) => {
             if (!mounted) return;
@@ -108,21 +113,13 @@ export function BrowserSiteSettings({ describedBy }: { describedBy: string }) {
         // Without live updates the list still loads; Settings refreshes on
         // its own changes.
       }
-      if (!mounted) return;
-      const seen = events.current;
-      try {
-        const loaded = await browserSiteSettings();
-        if (!mounted || seen !== events.current) return;
-        show(loaded);
-      } catch {
-        if (mounted && seen === events.current) setError(LOAD_FAILURE);
-      }
+      if (mounted) await load(() => mounted);
     })();
     return () => {
       mounted = false;
       unlisten?.();
     };
-  }, [show]);
+  }, [load, show]);
 
   async function run(
     key: string,
@@ -151,8 +148,6 @@ export function BrowserSiteSettings({ describedBy }: { describedBy: string }) {
     void change("all", browserSiteSettingsResetAll);
   }
 
-  const label = (kind: BrowserPermissionKind) => SITE_PERMISSION_LABELS[kind];
-
   return (
     <div className="settings-surface__site-permissions">
       {confirmResetAll ? (
@@ -171,7 +166,7 @@ export function BrowserSiteSettings({ describedBy }: { describedBy: string }) {
             <button
               className="button button--compact"
               type="button"
-              onClick={() => void retry()}
+              onClick={() => void load(undefined, true)}
             >
               Retry
             </button>
@@ -216,13 +211,14 @@ export function BrowserSiteSettings({ describedBy }: { describedBy: string }) {
             <tbody>
               {rows.map((row) => {
                 const key = rowKey(row);
-                const name = `${label(row.kind)} for ${row.origin}`;
+                const permLabel = SITE_PERMISSION_LABELS[row.kind];
+                const name = `${permLabel} for ${row.origin}`;
                 return (
                   <tr key={key}>
                     <th scope="row" title={row.origin}>
                       {row.origin}
                     </th>
-                    <td>{label(row.kind)}</td>
+                    <td>{permLabel}</td>
                     <td>
                       <select
                         className="select"

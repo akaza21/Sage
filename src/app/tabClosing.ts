@@ -9,6 +9,7 @@ import { closeBrowser } from "../ports/nativeBrowserPort";
 import { pinnedAgentChatOwner } from "./agentChatOwner";
 import { useAcpProjectionStore } from "./acpProjectionStore";
 import { isAcpProjectionPinned } from "./acpProjectionRegistry";
+import { hasFileMoveOrTransition } from "./projectProjection";
 
 export const BROWSER_CLOSE_ERROR =
   "Could not close the browser tab. Try again.";
@@ -24,6 +25,29 @@ export function isBrowserCloseInFlight(tabId: string): boolean {
   return browserClosesInFlight.has(tabId);
 }
 
+function forgetTabStores(tabId: string) {
+  useAgentArtifactAdmissionStore.getState().forget(tabId);
+  useAgentArtifactFollowStore.getState().forgetTab(tabId);
+}
+
+function applyTabCloseSelection(
+  set: StoreApi<WorkbenchState>["setState"],
+  state: WorkbenchState,
+  tabs: WorkbenchState["tabs"],
+  activeTabId: string | null,
+  activeEditor: WorkbenchState["activeEditor"],
+) {
+  const next = tabs.find((candidate) => candidate.id === activeTabId);
+  set({
+    tabs,
+    activeTabId,
+    selectedResource: next?.resource ?? state.selectedResource,
+    selectedRootId: next?.resource?.rootId ?? state.selectedRootId,
+    activeEditor,
+  });
+  return next;
+}
+
 export function reconcileNativeClosedBrowserTabs(
   set: StoreApi<WorkbenchState>["setState"],
   get: StoreApi<WorkbenchState>["getState"],
@@ -36,21 +60,19 @@ export function reconcileNativeClosedBrowserTabs(
     const tab = tabs.find((candidate) => candidate.id === id);
     if (tab?.kind !== "browser") continue;
     browsersAlreadyClosed.add(id);
-    useAgentArtifactAdmissionStore.getState().forget(id);
-    useAgentArtifactFollowStore.getState().forgetTab(id);
+    forgetTabStores(id);
     const result = closeTabState(tabs, activeTabId ?? "", id);
     tabs = result.tabs;
     activeTabId = result.activeTabId;
   }
   if (tabs === state.tabs) return;
-  const next = tabs.find((tab) => tab.id === activeTabId);
-  set({
+  const next = applyTabCloseSelection(
+    set,
+    state,
     tabs,
     activeTabId,
-    selectedResource: next?.resource ?? state.selectedResource,
-    selectedRootId: next?.resource?.rootId ?? state.selectedRootId,
-    activeEditor: state.activeTabId === activeTabId ? state.activeEditor : null,
-  });
+    state.activeTabId === activeTabId ? state.activeEditor : null,
+  );
   if (
     next?.kind === "chat" &&
     state.activeTabId !== activeTabId &&
@@ -69,13 +91,7 @@ export function closeWorkbenchTab(
   preferredNextTabId: string | null = null,
   nativeBrowserClosed = false,
 ) {
-  if (
-    !nativeBrowserClosed &&
-    (get().projectTransitioning ||
-      get().fileRenameInFlight ||
-      get().resourceTrashInFlight)
-  )
-    return;
+  if (!nativeBrowserClosed && hasFileMoveOrTransition(get())) return;
   const state = get();
   const tab = state.tabs.find((candidate) => candidate.id === tabId);
   if (nativeBrowserClosed && tab?.kind === "browser") {
@@ -121,8 +137,7 @@ export function closeWorkbenchTab(
       delete diffs[agentDiffKey(tab.diffRef)];
       set({ diffs });
     }
-    useAgentArtifactAdmissionStore.getState().forget(tabId);
-    useAgentArtifactFollowStore.getState().forgetTab(tabId);
+    forgetTabStores(tabId);
   }
   const activeTabId =
     tabId === state.activeTabId &&
@@ -135,14 +150,13 @@ export function closeWorkbenchTab(
     void get().activateChat(next.id, result.tabs);
     return;
   }
-  set({
-    tabs: result.tabs,
+  applyTabCloseSelection(
+    set,
+    state,
+    result.tabs,
     activeTabId,
-    selectedResource: next?.resource ?? state.selectedResource,
-    selectedRootId: next?.resource?.rootId ?? state.selectedRootId,
-    activeEditor:
-      tabId === state.activeTabId && tab?.kind === "file"
-        ? null
-        : state.activeEditor,
-  });
+    tabId === state.activeTabId && tab?.kind === "file"
+      ? null
+      : state.activeEditor,
+  );
 }

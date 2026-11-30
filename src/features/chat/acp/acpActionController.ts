@@ -17,7 +17,11 @@ import type {
 } from "../../../app/acpProjectionStore";
 import { chatAccessDraftPort } from "../../../app/chatAccessDraftPort";
 import { AcpDesktopError, acpDesktop } from "../../../services/acpDesktop";
-import { createAcpSessionActions, typedError } from "./acpSessionActions";
+import {
+  IDLE_ATTACHMENT_PROMPT,
+  createAcpSessionActions,
+  typedError,
+} from "./acpSessionActions";
 import { currentSession } from "./acpTurnState";
 import { createActionProjectionCommit, sameScope } from "./acpActionProjection";
 import { createClientIntentFactory } from "./clientIntent";
@@ -113,27 +117,19 @@ function localFailure(message: string): AcpDesktopError {
 }
 
 function scopeKey(context: AcpActionContext): string {
-  return JSON.stringify([
-    context.scope.projectId,
-    context.scope.chatId,
-    context.ownershipEpoch,
-  ]);
+  return `${context.scope.projectId}\0${context.scope.chatId}\0${context.ownershipEpoch}`;
 }
 
-/**
- * The page's head session, which activation may have replaced, checked
- * against the selected harness and model.
- */
+const NOT_READY_ERROR =
+  "This chat is not ready to send. Reload it and try again.";
+
 function requireSelectedSession(
   page: AcpChatPage,
   bindingId: CuratedBindingId,
   modelId: CuratedModelId | null,
 ): AgentSessionProjection {
   const session = currentSession(page);
-  if (!session)
-    throw localFailure(
-      "This chat is not ready to send. Reload it and try again.",
-    );
+  if (!session) throw localFailure(NOT_READY_ERROR);
   if (session.bindingId !== bindingId || session.modelId !== modelId) {
     throw localFailure(
       "The session does not match the selected harness and model.",
@@ -143,10 +139,10 @@ function requireSelectedSession(
 }
 
 function definitePromptNonDispatch(error: AcpDesktopError): boolean {
-  if (error.failure.promptDispatch) {
-    return error.failure.promptDispatch === "notStarted";
-  }
-  return !["recoveryRequired", "internal"].includes(error.failure.kind);
+  const kind = error.failure.promptDispatch;
+  if (kind) return kind === "notStarted";
+  const fk = error.failure.kind;
+  return fk !== "recoveryRequired" && fk !== "internal";
 }
 
 export function createAcpActionController(dependencies: AcpActionDependencies) {
@@ -252,9 +248,7 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
       );
     }
     if (!captured) {
-      dependencies.onUnscopedRefusal?.(
-        "This chat is not ready to send. Reload it and try again.",
-      );
+      dependencies.onUnscopedRefusal?.(NOT_READY_ERROR);
       return "rejected";
     }
     if (!normalizedPrompt && !boundedContext.length && !staged)
@@ -336,7 +330,7 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
           target: "session",
           sessionId: session.id,
           runtimeEpoch: session.runtimeEpoch,
-          prompt: normalizedPrompt || "Please respond to the attached context.",
+          prompt: normalizedPrompt || IDLE_ATTACHMENT_PROMPT,
           ...(boundedContext.length > 0
             ? { attachedContext: boundedContext }
             : {}),
@@ -379,18 +373,13 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
 
   const { steer, cancel, close, end, setSessionMode, setSessionConfigOption } =
     createAcpSessionActions({
+      ...commands,
+      steerTurn: commands.steerTurn ?? acpDesktop.steerTurn,
       getContext: dependencies.getContext,
       enqueue,
       apply,
       sameScope,
       nextIntentId,
-      cancelTurn: commands.cancelTurn,
-      steerTurn: commands.steerTurn ?? acpDesktop.steerTurn,
-      closeSession: commands.closeSession,
-      endSession: commands.endSession,
-      setSessionMode: commands.setSessionMode,
-      setSessionConfigOption: commands.setSessionConfigOption,
-      queueSessionConfigChoice: commands.queueSessionConfigChoice,
     });
 
   const runSessionAction = createSessionActionRunner({

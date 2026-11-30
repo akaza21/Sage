@@ -104,12 +104,7 @@ export function ChangesFileDiff({ entry }: { entry: ChangesEntry }) {
       detail={error}
     />
   ) : diff ? (
-    <DiffHunks
-      diff={diff}
-      label="Unified file diff"
-      maxLines={1200}
-      limitMessage="Diff capped at 1,200 lines to protect UI responsiveness."
-    />
+    <DiffHunks diff={diff} label="Unified file diff" />
   ) : (
     <ResourceStateNotice state="loading" title="Loading diff..." />
   );
