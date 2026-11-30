@@ -87,11 +87,12 @@ pub(super) fn notification<M: ResourceMapper>(
                 .and_then(Value::as_object)
                 .ok_or(IngressError::Malformed)?;
             match text(status, "type", 32)? {
-                // Codex emits these informational transitions both immediately
-                // after `thread/resume` and immediately after `turn/start`.
-                // They carry no durable state Sage needs to project, but must
-                // not tear down the live runner before `turn/started` arrives.
-                "idle" => Ok(IngressDisposition::IgnoredLate),
+                // Codex emits these informational transitions after `thread/resume`,
+                // `turn/start`, and during `thread/revert` (which temporarily unloads
+                // the thread as `notLoaded` before reloading it as `idle`).
+                // They carry no durable state Sage needs to project, and must not
+                // tear down the live runner.
+                "idle" | "notLoaded" => Ok(IngressDisposition::IgnoredLate),
                 "active" => {
                     let flags = status
                         .get("activeFlags")

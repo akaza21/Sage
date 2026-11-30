@@ -261,7 +261,12 @@ where
                                 None,
                             )
                         }
-                        Err(_) => {
+                        Err(error) => {
+                            tracing::warn!(
+                                activation_checkpoint = "live_runner.drive.reusable_stdout",
+                                ?error,
+                                "ACP idle stdout frame rejected between turns"
+                            );
                             fail_pending_config(&mut pending_config, HostError::RecoveryRequired);
                             return failed(FirstTurnWorkerState::Reusable(parts));
                         }

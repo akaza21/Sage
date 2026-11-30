@@ -76,6 +76,26 @@ fn undo_reverts_the_thread_before_the_latest_turn_once() {
         runtime.session_control(&undo(TURN)).is_err(),
         "one at a time"
     );
+    // Codex 0.167+ emits `thread/status/changed` with `notLoaded` then `idle`
+    // while truncating and reloading the rollout during `thread/revert`.
+    runtime
+        .ingest(
+            &frame(json!({
+                "method": "thread/status/changed",
+                "params": {"threadId": "thread-1", "status": {"type": "notLoaded"}}
+            })),
+            &Mapper,
+        )
+        .expect("notLoaded status during revert");
+    runtime
+        .ingest(
+            &frame(json!({
+                "method": "thread/status/changed",
+                "params": {"threadId": "thread-1", "status": {"type": "idle"}}
+            })),
+            &Mapper,
+        )
+        .expect("idle status after revert reload");
     runtime
         .ingest(
             &frame(json!({"id":id,"result":{"thread":{"id":"thread-1","turns":[]}}})),
@@ -168,6 +188,26 @@ fn rewinding_at_a_middle_turn_reverts_before_its_native_id_and_retires_the_last_
         runtime.session_control(&undo(THIRD)).is_err(),
         "one at a time"
     );
+    // Codex 0.167+ emits `thread/status/changed` with `notLoaded` then `idle`
+    // while truncating and reloading the rollout during `thread/revert`.
+    runtime
+        .ingest(
+            &frame(json!({
+                "method": "thread/status/changed",
+                "params": {"threadId": "thread-1", "status": {"type": "notLoaded"}}
+            })),
+            &Mapper,
+        )
+        .expect("notLoaded status during revert");
+    runtime
+        .ingest(
+            &frame(json!({
+                "method": "thread/status/changed",
+                "params": {"threadId": "thread-1", "status": {"type": "idle"}}
+            })),
+            &Mapper,
+        )
+        .expect("idle status after revert reload");
     runtime
         .ingest(
             &frame(json!({"id":id,"result":{"thread":{"id":"thread-1","turns":[]}}})),
@@ -328,6 +368,26 @@ fn a_turn_sent_during_an_undo_runs_and_can_itself_be_undone() {
     finished_turn(&mut runtime);
     let (id, _) = written_undo(&mut runtime);
     run_turn(&mut runtime, NEXT, "turn-2");
+    // Codex 0.167+ emits `thread/status/changed` with `notLoaded` then `idle`
+    // while truncating and reloading the rollout during `thread/revert`.
+    runtime
+        .ingest(
+            &frame(json!({
+                "method": "thread/status/changed",
+                "params": {"threadId": "thread-1", "status": {"type": "notLoaded"}}
+            })),
+            &Mapper,
+        )
+        .expect("notLoaded status during revert");
+    runtime
+        .ingest(
+            &frame(json!({
+                "method": "thread/status/changed",
+                "params": {"threadId": "thread-1", "status": {"type": "idle"}}
+            })),
+            &Mapper,
+        )
+        .expect("idle status after revert reload");
     runtime
         .ingest(
             &frame(json!({"id":id,"result":{"thread":{"id":"thread-1","turns":[]}}})),
