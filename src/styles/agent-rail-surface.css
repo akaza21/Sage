@@ -410,7 +410,7 @@
   fill: none;
   stroke: var(--color-text-muted);
   opacity: 0.32;
-  stroke-width: 2.25;
+  stroke-width: 1.75;
 }
 
 .ur-ok .rail-usage-ring__track,
@@ -420,8 +420,8 @@
   opacity: 1;
 }
 
-.rail-usage-ring__arc {
-  stroke-width: 2.25;
+.rail-usage-ring .rail-usage-ring__arc {
+  stroke-width: 1.75;
   stroke-dasharray: 66;
 }
 
