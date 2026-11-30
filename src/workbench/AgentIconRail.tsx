@@ -1,9 +1,6 @@
 import { useContext, useRef, useState } from "react";
 import type { RailProviderQuotas } from "../features/chat/AgentRailFooter";
-import {
-  CommandPanelPart,
-  ComposerOptionsPart,
-} from "../features/chat/lazyParts";
+import { CommandPanelPart, HarnessNoticePart } from "../features/chat/lazyParts";
 import { useAgentSettingsState } from "../features/settings/agentSettingsState";
 import {
   Archive,
@@ -22,16 +19,13 @@ const RAIL_ITEMS = [
   ["home", "Home", Home],
   ["recent", "Recent chats", History],
   ["projects", "Projects", FolderOpen],
-  ["Archived chats", "Archived chats", Archive],
+  ["archived", "Archived chats", Archive],
 ] as const;
 
 const RAIL_PROVIDERS = [
   ["claude", "Claude Code"],
   ["codex", "Codex"],
 ] as const;
-
-const ringTone = (pct: number | null) =>
-  pct === null ? "" : pct >= 85 ? "ur-bad" : pct >= 60 ? "ur-warn" : "ur-ok";
 
 /**
  * The 48 px Agent icon rail: list views on top; per-provider Claude Code and
@@ -58,10 +52,9 @@ export function AgentIconRail({
   const claudeRef = useRef<HTMLButtonElement>(null);
   const codexRef = useRef<HTMLButtonElement>(null);
   const hostRef = useRef<HTMLButtonElement>(null);
-  const providerRefs = { claude: claudeRef, codex: codexRef } as const;
+  const refs = { claude: claudeRef, codex: codexRef, host: hostRef } as const;
 
   const hostLabel = `${hostName} · Running locally`;
-  const usageOpen = popover === "claude" || popover === "codex";
 
   return (
     <nav className="project-sidebar__icon-rail" aria-label="Sidebar sections">
@@ -71,12 +64,12 @@ export function AgentIconRail({
           type="button"
           aria-label={label}
           aria-pressed={
-            target === "Archived chats" ? undefined : !inert && view === target
+            target === "archived" ? undefined : !inert && view === target
           }
           data-tooltip=""
           onClick={() => {
-            if (target === "Archived chats") {
-              openSettings(target);
+            if (target === "archived") {
+              openSettings("Archived chats");
               return;
             }
             if (target === "projects") expandAgentRailSection(target);
@@ -90,7 +83,7 @@ export function AgentIconRail({
       ))}
       <span className="project-sidebar__rail-gap" />
       {!inert ? (
-        <ComposerOptionsPart
+        <HarnessNoticePart
           part="AgentRailTelemetry"
           onHost={setHostName}
           onQuotas={setQuotas}
@@ -99,11 +92,13 @@ export function AgentIconRail({
       ) : null}
       {RAIL_PROVIDERS.map(([key, name]) => {
         const pct = quotas[key];
+        const tone =
+          pct === null ? "" : pct >= 85 ? "ur-bad" : pct >= 60 ? "ur-warn" : "ur-ok";
         const label = `${name} usage & sign-in${pct !== null ? ` · ${pct}% used` : ""}`;
         return (
           <button
             key={key}
-            ref={providerRefs[key]}
+            ref={refs[key]}
             type="button"
             className={`rail-usage-button rail-usage-button--${key}`}
             aria-label={label}
@@ -113,7 +108,7 @@ export function AgentIconRail({
             onClick={() => setPopover((p) => (p === key ? null : key))}
           >
             <svg
-              className={`rail-usage-ring ${ringTone(pct)}`}
+              className={`rail-usage-ring ${tone}`}
               viewBox="0 0 26 26"
               aria-hidden="true"
             >
@@ -158,16 +153,10 @@ export function AgentIconRail({
       </button>
       {!inert && popover ? (
         <CommandPanelPart
-          part={usageOpen ? "ProviderUsagePopover" : "LocalHostPopover"}
-          providerId={
-            popover === "claude"
-              ? "claude-code"
-              : popover === "codex"
-                ? "codex"
-                : undefined
-          }
+          part={popover === "host" ? "LocalHostPopover" : "ProviderUsagePopover"}
+          providerId={popover === "claude" ? "claude-code" : "codex"}
           hostName={hostName}
-          triggerRef={popover === "host" ? hostRef : providerRefs[popover]}
+          triggerRef={refs[popover]}
           onClose={() => setPopover(null)}
         />
       ) : null}

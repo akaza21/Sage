@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
+import "./artifact-canvas-view.css";
 
 const SANDBOX_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;";
@@ -104,3 +105,5 @@ export function ArtifactHtmlView({
     </div>
   );
 }
+
+export default ArtifactHtmlView;

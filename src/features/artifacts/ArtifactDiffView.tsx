@@ -30,9 +30,9 @@ function computeLineDiff(
   }
 
   const out: DiffLine[] = [];
-  for (let i = 0; i < prefix; i += 1) {
-    out.push({ kind: "context", text: a[i] });
-  }
+  const push = (kind: DiffLine["kind"], text: string) =>
+    out.push({ kind, text });
+  for (let i = 0; i < prefix; i += 1) push("context", a[i]);
   const aMid = a.slice(prefix, a.length - suffix);
   const bMid = b.slice(prefix, b.length - suffix);
 
@@ -52,26 +52,23 @@ function computeLineDiff(
     let j = 0;
     while (i < n && j < m) {
       if (aMid[i] === bMid[j]) {
-        out.push({ kind: "context", text: aMid[i] });
-        i += 1;
+        push("context", aMid[i++]);
         j += 1;
       } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-        out.push({ kind: "del", text: aMid[i] });
-        i += 1;
+        push("del", aMid[i++]);
       } else {
-        out.push({ kind: "add", text: bMid[j] });
-        j += 1;
+        push("add", bMid[j++]);
       }
     }
-    while (i < n) out.push({ kind: "del", text: aMid[i++] });
-    while (j < m) out.push({ kind: "add", text: bMid[j++] });
+    while (i < n) push("del", aMid[i++]);
+    while (j < m) push("add", bMid[j++]);
   } else {
-    for (const line of aMid) out.push({ kind: "del", text: line });
-    for (const line of bMid) out.push({ kind: "add", text: line });
+    for (const line of aMid) push("del", line);
+    for (const line of bMid) push("add", line);
   }
 
   for (let i = a.length - suffix; i < a.length; i += 1) {
-    out.push({ kind: "context", text: a[i] });
+    push("context", a[i]);
   }
   return { lines: out, truncated };
 }

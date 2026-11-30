@@ -258,12 +258,127 @@
   cursor: pointer;
 }
 
-.acp-tool-command--output {
-  max-height: 14rem;
+.acp-tool-output[open]
+  > .acp-tool-command__disclosure
+  .acp-tool-rollup__chevron {
+  transform: rotate(90deg);
+}
+
+.acp-cmd {
+  display: grid;
+  gap: var(--space-1);
   padding: var(--space-1) var(--space-2);
+  border: var(--border-width) solid var(--color-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
+
+.acp-cmd > header {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--transcript-nested-row-height);
+}
+
+.acp-cmd > header::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-text-muted);
+}
+
+[data-activity-state="completed"] .acp-cmd > header::before {
+  background: var(--color-success);
+}
+
+[data-activity-state="inProgress"] .acp-cmd > header::before,
+[data-activity-state="pending"] .acp-cmd > header::before {
+  border: 1.5px solid var(--color-accent);
+  border-top-color: transparent;
+  background: transparent;
+  animation: sage-spin var(--motion-duration-spin) linear infinite;
+}
+
+.acp-cmd > header > span:first-of-type {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-primary);
   font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acp-cmd > header .acp-tool-command__outcome {
+  margin-left: auto;
+  flex: none;
+  padding: 0;
+  white-space: nowrap;
+}
+
+.acp-cmd > .acp-tool-command--line {
+  padding: 2px var(--space-2);
+  border: var(--border-width) solid var(--color-hairline);
+  border-radius: var(--radius-xs);
+  color: var(--color-text-secondary);
+}
+
+.acp-cmd > pre,
+.acp-cmd > details pre {
+  max-width: 100%;
+  max-height: 14rem;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  overflow: auto;
+  border-radius: var(--radius-xs);
+  color: var(--color-text-secondary);
+  font-family: var(--chat-font-family-mono, var(--font-family-mono));
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.acp-cmd > pre {
+  border: var(--border-width) solid var(--color-hairline);
+}
+
+.acp-cmd > details {
+  border: var(--border-width) solid var(--color-hairline);
+  border-radius: var(--radius-transcript-output);
+}
+
+.acp-cmd > details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  list-style: none;
+  cursor: pointer;
+}
+
+.acp-cmd > details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.acp-cmd > details > summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform var(--motion-duration-chevron) ease-out;
+}
+
+.acp-cmd > details[open] > summary::after {
+  transform: rotate(45deg);
 }
 
 .acp-thought {
@@ -277,6 +392,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .acp-tool-running > svg,
+  .acp-cmd > header::before,
   .acp-live-shimmer {
     animation: none;
   }

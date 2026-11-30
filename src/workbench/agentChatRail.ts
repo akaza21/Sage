@@ -262,7 +262,13 @@ export function deriveAgentRailSections(
       )
         recentCandidates.push(item);
     }
-    if (!group.isInternal)
+    if (
+      !group.isInternal &&
+      (group.rootCount ||
+        group.name !== "Local" ||
+        projectChats.length ||
+        group.archived.length)
+    )
       projects.push({
         ...group,
         chats: projectChats,

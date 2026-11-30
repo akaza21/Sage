@@ -77,10 +77,13 @@ describe("ArtifactCard in chat", () => {
   it("opens the artifact in the right pane and triggers Proceed for actionable plans", async () => {
     render(<ArtifactCards chatId="chat-1" artifacts={sampleArtifacts} />);
     expect(screen.getByText("Architecture Plan")).toBeVisible();
+    expect(screen.getByText("Document")).toBeVisible();
     expect(screen.getByText("v3")).toBeVisible();
     expect(screen.getByText("2")).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    const openBtn = screen.getByRole("button", { name: "Open" });
+    expect(openBtn).toHaveAttribute("title", "Open in side pane");
+    fireEvent.click(openBtn);
     const paneState = useAgentPaneViews.getState();
     expect(paneState.views).toEqual([
       expect.objectContaining({
@@ -108,5 +111,44 @@ describe("ArtifactCard in chat", () => {
       useWorkbenchStore.getState().chatUiById["chat-1"]?.composerText,
     ).toBe('Proceed with "Architecture Plan" (v3).');
     host.remove();
+  });
+
+  it("renders kind badges and opens Diagram and HTML cards in the side pane on click", () => {
+    const items: ArtifactSummary[] = [
+      {
+        ...sampleArtifacts[0],
+        id: "art-diag-1",
+        title: "Sequence Flow",
+        kind: "diagram",
+        actionable: false,
+        version: 1,
+        unresolvedAnnotationCount: 0,
+      },
+      {
+        ...sampleArtifacts[0],
+        id: "art-html-1",
+        title: "Interactive Dashboard",
+        kind: "html",
+        actionable: false,
+        version: 2,
+        unresolvedAnnotationCount: 0,
+      },
+    ];
+    render(<ArtifactCards chatId="chat-1" artifacts={items} />);
+
+    expect(screen.getByText("Diagram")).toBeVisible();
+    expect(screen.getByText("v1")).toBeVisible();
+    expect(screen.getByText("HTML")).toBeVisible();
+    expect(screen.getByText("v2")).toBeVisible();
+
+    fireEvent.click(screen.getByText("Interactive Dashboard"));
+    expect(useAgentPaneViews.getState().views).toEqual([
+      expect.objectContaining({
+        chatId: "chat-1",
+        kind: "artifact",
+        title: "Interactive Dashboard",
+        source: "art-html-1",
+      }),
+    ]);
   });
 });

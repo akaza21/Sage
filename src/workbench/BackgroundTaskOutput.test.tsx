@@ -1,4 +1,10 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
@@ -15,15 +21,23 @@ const native = vi.hoisted(() => ({
   output: "",
   reported: true,
   reads: [] as { taskId: string; cursor: number }[],
+  controls: [] as unknown[],
 }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (
     command: string,
-    args: { request: { taskId: string; cursor: number } },
+    args: { request: Record<string, unknown> },
   ) => {
+    if (command === "control_acp_session") {
+      native.controls.push(args.request);
+      return { summary: "Stopped" };
+    }
     if (command !== "get_background_task_output")
       throw new Error(`unexpected command ${command}`);
-    const { taskId, cursor } = args.request;
+    const { taskId, cursor } = args.request as {
+      taskId: string;
+      cursor: number;
+    };
     native.reads.push({ taskId, cursor });
     if (!native.reported)
       throw { kind: "unavailable", reason: "capabilityUnavailable" };
@@ -59,7 +73,13 @@ function page(state: "running" | "completed", readable = true): AcpChatPage {
     nextCursor: null,
     sessionSurface: {
       activities: [
-        { key: TASK, kind: "backgroundTask", label: "sleep 20", state },
+        {
+          key: TASK,
+          kind: "backgroundTask",
+          label: "sleep 20",
+          state,
+          stoppable: state === "running",
+        },
       ],
     },
   } as unknown as AcpChatPage;
@@ -71,6 +91,7 @@ beforeEach(() => {
   native.output = "";
   native.reported = true;
   native.reads = [];
+  native.controls = [];
 });
 
 afterEach(() => {
@@ -163,4 +184,35 @@ it("refuses a read whose cursor runs past its bounded size", () => {
       size: 1,
     }),
   ).toBeNull();
+});
+
+it("renders header metadata, copies output, and stops a running stoppable task", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.assign(navigator, { clipboard: { writeText } });
+  acpProjectionStoreFor("chat-1").setState({ page: page("running") });
+  native.output = "line 1\n";
+  render(<BackgroundTaskOutput chatId="chat-1" taskId={TASK} />);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+
+  expect(screen.getByRole("heading", { name: "sleep 20" })).toBeVisible();
+  expect(screen.getByText("Running")).toBeVisible();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Copy output" }));
+  });
+  expect(writeText).toHaveBeenCalledWith("line 1\n");
+  expect(screen.getByRole("button", { name: "Copy output" })).toHaveTextContent(
+    "Copied",
+  );
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  });
+  expect(native.controls).toHaveLength(1);
+
+  await act(async () => {
+    acpProjectionStoreFor("chat-1").setState({ page: page("completed") });
+  });
+  expect(screen.getByText("Done")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
 });

@@ -19,11 +19,12 @@ export function TurnSessionActivities({
 }: {
   activities?: readonly TurnSessionActivity[];
 }) {
-  if (!activities?.length) return null;
+  const shown = activities?.filter((a) => a.kind !== "backgroundTask");
+  if (!shown?.length) return null;
   return (
     <WorkRow>
       <ul className="acp-session-activities">
-        {activities.map((activity, index) => {
+        {shown.map((activity, index) => {
           if (activity.kind === "compaction") {
             return (
               <li

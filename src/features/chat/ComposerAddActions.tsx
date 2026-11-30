@@ -14,7 +14,6 @@ const SectionPart = lazyParts<
   Pick<typeof SectionChunk, "ComposerOptionsMenu" | "ComposerSectionMenu">
 >(() => import("./ComposerSectionMenu"));
 
-export { AgentRailTelemetry } from "./AgentRailFooter";
 export { ListedHarnessModels } from "./ListedHarnessModels";
 export { ComposerNoticeSurface, HarnessAccountMenu } from "./ChatSignInNotices";
 

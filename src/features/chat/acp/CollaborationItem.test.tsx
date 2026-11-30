@@ -636,4 +636,31 @@ describe("CollaborationItem", () => {
     fireEvent.click(summary);
     expect(screen.getByText("Root layout exposes two modes.")).toBeVisible();
   });
+
+  it("shows Done status badge and task preview on a settled spawnAgent card", () => {
+    const spawn = {
+      id: "spawn-preview",
+      kind: "collaboration",
+      lifecycle: "completed",
+      projectId: "p-1",
+      chatId: "c-1",
+      sessionId: "s-1",
+      payload: {
+        activityId: "activity-preview",
+        label: "spawn_agent",
+        summary: "Inspect tool activity layout",
+        receiverLabels: ["Code Reviewer"],
+        operation: "spawnAgent",
+        agentKey: "child-preview",
+        agentKeys: ["child-preview"],
+        agentStates: [["child-preview", "completed"]],
+      },
+    } as unknown as Extract<AcpItem, { kind: "collaboration" }>;
+    render(<CollaborationItem item={spawn} />);
+    expect(screen.getByText("Done")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Open Subagent: Code Reviewer" }),
+    ).toBeVisible();
+    expect(screen.getByText("Inspect tool activity layout")).toBeVisible();
+  });
 });

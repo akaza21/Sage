@@ -62,17 +62,20 @@ it("keeps reads and commands in separate Worked rows, commands behind individual
   expect(rollup).toHaveAttribute("open");
   expect(rollup!.querySelector("summary")).toHaveTextContent("Ran commands");
   expect(screen.queryByText("Shell")).toBeNull();
-  const commands = rollup!.querySelectorAll<HTMLDetailsElement>(
-    ".acp-tool-rollup__items > .acp-tool-rollup__row > details",
+  expect(
+    rollup!.querySelectorAll(
+      ".acp-tool-rollup__items > .acp-tool-rollup__row > details.acp-tool-rollup",
+    ),
+  ).toHaveLength(0);
+  const steps = rollup!.querySelectorAll<HTMLElement>(
+    '.acp-tool-rollup__items > .acp-tool-rollup__row [data-activity-kind="execute"]',
   );
-  expect(commands).toHaveLength(2);
-  for (const command of commands) {
-    expect(command).toHaveTextContent("Ran git status --short");
-    expect(command).not.toHaveAttribute("open");
+  expect(steps).toHaveLength(2);
+  for (const step of steps) {
+    expect(within(step).getByLabelText("Command line")).toHaveTextContent(
+      "$ git status --short",
+    );
   }
-  commands[0].open = true;
-  fireEvent(commands[0], new Event("toggle"));
-  expect(screen.getAllByText("Shell")).toHaveLength(1);
 });
 
 it("keeps the diff-only live editing row to one label and inline spinner", () => {
@@ -122,13 +125,6 @@ it.each(["failed", "cancelled", "declined"] as const)(
     const disclosure = container.querySelector("details")!;
     disclosure.open = true;
     fireEvent(disclosure, new Event("toggle"));
-    const commands = disclosure.querySelectorAll<HTMLDetailsElement>("details");
-    expect(commands).toHaveLength(2);
-    for (const command of commands) {
-      expect(command).not.toHaveAttribute("open");
-      command.open = true;
-      fireEvent(command, new Event("toggle"));
-    }
     const cards = screen.getAllByRole("group", { name: "git status --short" });
     expect(within(cards[0]).getByRole("status")).toHaveTextContent("✓ Success");
     expect(within(cards[1]).getByRole("status")).toHaveTextContent(
@@ -138,7 +134,9 @@ it.each(["failed", "cancelled", "declined"] as const)(
           ? "Cancelled"
           : "Declined",
     );
-    expect(cards[1].querySelector("header")).toBeNull();
+    expect(
+      disclosure.querySelectorAll(".acp-tool-rollup__items details.acp-tool-rollup"),
+    ).toHaveLength(0);
   },
 );
 
@@ -250,17 +248,21 @@ it.each(["execute", "read"] as const)(
       );
       file.open = true;
       fireEvent(file, new Event("toggle"));
+      expect(screen.getByText("Read")).toBeVisible();
+      expect(screen.getByText("fixture output")).toBeVisible();
+      expect(
+        container.querySelector(".acp-tool-rollup__items header"),
+      ).toBeNull();
+    } else {
+      expect(screen.queryByText("Shell")).toBeNull();
+      const outputToggle = disclosure.querySelector<HTMLDetailsElement>(
+        ".acp-cmd > details",
+      )!;
+      expect(outputToggle.open).toBe(false);
+      outputToggle.open = true;
+      fireEvent(outputToggle, new Event("toggle"));
+      expect(screen.getByText("fixture output")).toBeVisible();
     }
-    expect(
-      screen.getByText(kind === "execute" ? "Shell" : "Read"),
-    ).toBeVisible();
-    expect(screen.getByText("fixture output")).toBeVisible();
-    expect(
-      container.querySelector(".acp-tool-rollup__items header"),
-    ).toBeNull();
-    expect(
-      container.querySelectorAll(".acp-tool-rollup__items details"),
-    ).toHaveLength(kind === "read" ? 1 : 0);
     expect(
       within(container.querySelector(".acp-tool-rollup__items")!).getByRole(
         "status",
@@ -347,22 +349,24 @@ it("expanding Worked lists three collapsed per-command Ran rows", () => {
   expect(group).not.toHaveAttribute("open");
   group.open = true;
   fireEvent(group, new Event("toggle"));
-  const commands = document
-    .getElementById(work.getAttribute("aria-controls")!)!
-    .querySelectorAll<HTMLDetailsElement>(
-      ".acp-tool-rollup__items > .acp-tool-rollup__row > details",
-    );
-  expect(commands).toHaveLength(3);
-  for (const command of commands) {
-    expect(command).toHaveTextContent("Ran git status --short");
-    expect(command).not.toHaveAttribute("open");
-  }
+  const root = document.getElementById(work.getAttribute("aria-controls")!)!;
+  expect(
+    root.querySelectorAll(
+      ".acp-tool-rollup__items > .acp-tool-rollup__row > details.acp-tool-rollup",
+    ),
+  ).toHaveLength(0);
+  const steps = root.querySelectorAll<HTMLElement>(".acp-cmd");
+  expect(steps).toHaveLength(3);
   expect(screen.queryByText("Shell")).toBeNull();
-  commands[1].open = true;
-  fireEvent(commands[1], new Event("toggle"));
-  expect(screen.getAllByText("Shell")).toHaveLength(1);
-  expect(screen.getAllByLabelText("Command line")).toHaveLength(1);
-  expect(screen.getAllByText("fixture output")).toHaveLength(1);
+  expect(screen.getAllByLabelText("Command line")).toHaveLength(3);
+  const outputs = root.querySelectorAll<HTMLDetailsElement>(".acp-cmd > details");
+  expect(outputs).toHaveLength(3);
+  for (const output of outputs) expect(output.open).toBe(false);
+  outputs[1].open = true;
+  fireEvent(outputs[1], new Event("toggle"));
+  expect(within(outputs[1]).getByText("fixture output")).toBeVisible();
+  expect(outputs[0].open).toBe(false);
+  expect(outputs[2].open).toBe(false);
 });
 
 it("keeps a steered message visible once the turn's work is folded away", async () => {

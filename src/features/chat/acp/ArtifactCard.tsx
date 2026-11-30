@@ -4,7 +4,7 @@ import {
   Globe2,
   MessageSquare,
 } from "../../../ui/leanIcons";
-import { Workflow } from "../../../ui/leanIconNodesLazy";
+import { SquareArrowOutUpRight, Workflow } from "../../../ui/leanIconNodesLazy";
 import { openAgentPaneView } from "../../../workbench/agentPaneViewOpen";
 import { submitPromptToChat } from "../../artifacts/artifactActions";
 import type { ArtifactKind, ArtifactSummary } from "../../artifacts/types";
@@ -90,9 +90,11 @@ export function ArtifactCard({
         <button
           type="button"
           className="acp-artifact-card__btn"
+          title="Open in side pane"
           onClick={openArtifact}
         >
           Open
+          <SquareArrowOutUpRight size={11} aria-hidden="true" />
         </button>
         {artifact.actionable && interactive ? (
           <button

@@ -68,6 +68,29 @@ it("preserves a valid gapped layout for authoritative transition comparisons", (
   expect(layout?.tabs).toBe(tabs);
 });
 
+it("omits empty-path root selections from persisted selectedResource", () => {
+  const state = useWorkbenchStore.getState();
+  const layout = currentProjectLayout({
+    ...state,
+    project: { id: "project", name: "Project", roots: [] },
+    selectedRootId: "root-1",
+    selectedResource: { rootId: "root-1", relativePath: "" },
+  });
+  expect(layout?.selectedRootId).toBe("root-1");
+  expect(layout?.selectedResource).toBeNull();
+
+  const fileLayout = currentProjectLayout({
+    ...state,
+    project: { id: "project", name: "Project", roots: [] },
+    selectedRootId: "root-1",
+    selectedResource: { rootId: "root-1", relativePath: "src/main.rs" },
+  });
+  expect(fileLayout?.selectedResource).toEqual({
+    rootId: "root-1",
+    relativePath: "src/main.rs",
+  });
+});
+
 it("shows the remembered listing for a restored harness still being checked", () => {
   const harness = (
     id: string,

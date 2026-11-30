@@ -241,7 +241,7 @@ describe("ToolActivityRollup", () => {
     const worked = screen.getByRole("button", { name: /^Worked for/ });
     expect(worked).toHaveAttribute("aria-expanded", "false");
     expect(document.querySelector(".acp-tool-rollup")).toBeNull();
-    expect(screen.queryByText("Shell")).toBeNull();
+    expect(screen.queryByLabelText("Command line")).toBeNull();
     fireEvent.click(worked);
     expect(worked).toHaveAttribute("aria-expanded", "true");
     let row = document.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
@@ -249,16 +249,54 @@ describe("ToolActivityRollup", () => {
     expect(row.querySelector(".acp-tool-rollup__chevron")).not.toBeNull();
     fireEvent.click(row.querySelector("summary")!);
     fireEvent(row, new Event("toggle"));
-    expect(await screen.findByText("Shell")).toBeVisible();
+    expect(screen.queryByText("Shell")).toBeNull();
+    expect(
+      row.querySelector(".acp-tool-rollup__items .acp-tool-rollup"),
+    ).toBeNull();
     expect(screen.getByLabelText("Command line").textContent).toBe(
       "$ npm run check",
     );
     fireEvent.click(worked);
-    expect(screen.queryByText("Shell")).toBeNull();
+    expect(screen.queryByLabelText("Command line")).toBeNull();
     fireEvent.click(worked);
     row = document.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
     expect(row.open).toBe(false);
+    expect(screen.queryByLabelText("Command line")).toBeNull();
+  });
+
+  it("never double-nests a single command rollup and reveals Output behind its own toggle", () => {
+    const running = tool("cmd-run", "execute");
+    running.toolState = "inProgress";
+    running.payload.inputSummary = "npm run check";
+    running.payload.outputSummary = "compiling...\n";
+    render(
+      <ToolActivityRollup
+        rollup={{ kind: "execute", commandActivity: "ordinary", items: [running] }}
+        interactive
+      />,
+    );
+    const rollup =
+      document.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
+    expect(rollup.querySelector("summary")).toHaveTextContent(
+      "Running npm run check",
+    );
+    rollup.open = true;
+    fireEvent(rollup, new Event("toggle"));
+    expect(
+      rollup.querySelectorAll(".acp-tool-rollup__items .acp-tool-rollup"),
+    ).toHaveLength(0);
     expect(screen.queryByText("Shell")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("In progress");
+    expect(screen.getByLabelText("Command line").textContent).toBe(
+      "$ npm run check",
+    );
+    const outputDisclosure = rollup.querySelector<HTMLDetailsElement>(
+      ".acp-cmd > details",
+    )!;
+    expect(outputDisclosure.open).toBe(false);
+    outputDisclosure.open = true;
+    fireEvent(outputDisclosure, new Event("toggle"));
+    expect(screen.getByLabelText("Command output")).toBeVisible();
   });
 
   it.each(["execute", "read", "edit", "search", "other"] as const)(
@@ -581,19 +619,11 @@ describe("ToolActivityRollup", () => {
     const row = document.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
     row.open = true;
     fireEvent(row, new Event("toggle"));
-    const commands = row.querySelectorAll<HTMLDetailsElement>(
-      ".acp-tool-rollup__items > .acp-tool-rollup__row > .acp-tool-rollup",
-    );
     expect(
-      [...commands].map(
-        (command) =>
-          command.querySelector(".acp-tool-rollup__label")?.textContent,
+      row.querySelectorAll(
+        ".acp-tool-rollup__items > .acp-tool-rollup__row > .acp-tool-rollup",
       ),
-    ).toEqual(["Ran a command", "Ran a command"]);
-    for (const command of commands) {
-      command.open = true;
-      fireEvent(command, new Event("toggle"));
-    }
+    ).toHaveLength(0);
     expect(
       [...row.querySelectorAll("[data-acp-item-id]")].map((card) =>
         card.getAttribute("data-acp-item-id"),
@@ -1303,15 +1333,11 @@ describe("ToolActivityRollup", () => {
     disclosure.open = true;
     fireEvent(disclosure, new Event("toggle"));
 
-    expect(screen.queryByLabelText("Command line")).toBeNull();
-    const command = document.querySelector<HTMLDetailsElement>(
-      ".acp-tool-rollup__items > .acp-tool-rollup__row > .acp-tool-rollup",
-    )!;
-    expect(command.querySelector("summary")).toHaveTextContent(
-      "Ran npm run build",
-    );
-    command.open = true;
-    fireEvent(command, new Event("toggle"));
+    expect(
+      document.querySelector(
+        ".acp-tool-rollup__items > .acp-tool-rollup__row > .acp-tool-rollup",
+      ),
+    ).toBeNull();
     expect(screen.getByLabelText("Command line").textContent).toBe(
       "$ npm run build",
     );

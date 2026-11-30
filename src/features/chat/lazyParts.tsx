@@ -1,8 +1,5 @@
-import {
-  DeferredModuleSurface,
-  LazyModuleBoundary,
-} from "../../ui/LazyModuleBoundary";
-import type { HarnessDiscoveryNotice } from "./HarnessDiscoveryNotice";
+import { DeferredModuleSurface } from "../../ui/LazyModuleBoundary";
+import type * as HarnessNoticeChunk from "./HarnessDiscoveryNotice";
 import { ArrowRightLeft } from "../../ui/leanIcons";
 
 import {
@@ -165,24 +162,14 @@ export function QueuedRows(
   ) : null;
 }
 
-const loadHarnessNotice = () =>
-  import("./HarnessDiscoveryNotice").then((module) => ({
-    default: module.HarnessDiscoveryNotice,
-  }));
+export const HarnessNoticePart = lazyParts<typeof HarnessNoticeChunk>(
+  () => import("./HarnessDiscoveryNotice"),
+);
 
 export function LazyHarnessNotice(
-  props: NonNullable<Parameters<typeof HarnessDiscoveryNotice>[0]>,
+  props: ComponentProps<typeof HarnessNoticeChunk.HarnessDiscoveryNotice>,
 ) {
-  return (
-    <LazyModuleBoundary<
-      NonNullable<Parameters<typeof HarnessDiscoveryNotice>[0]>
-    >
-      label="Harness status"
-      load={loadHarnessNotice}
-      fallback={null}
-      render={(Notice) => <Notice {...props} />}
-    />
-  );
+  return <HarnessNoticePart part="HarnessDiscoveryNotice" {...props} fallback={null} />;
 }
 
 export const HarnessMenuPart = lazyParts<
@@ -195,7 +182,6 @@ export const HarnessMenuPart = lazyParts<
 export const ComposerOptionsPart = lazyParts<
   Pick<
     typeof ComposerOptionsChunk,
-    | "AgentRailTelemetry"
     | "ComposerOptionsMenu"
     | "ListedHarnessModels"
     | "ComposerNoticeSurface"

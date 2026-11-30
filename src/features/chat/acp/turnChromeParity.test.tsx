@@ -252,7 +252,11 @@ it("hides a completed Ran row while Worked is closed and shows it closed once op
   expect(screen.queryByText("Shell")).toBeNull();
   disclosure.open = true;
   fireEvent(disclosure, new Event("toggle"));
-  expect(screen.getByText("Shell")).toBeVisible();
+  expect(screen.queryByText("Shell")).toBeNull();
+  expect(screen.getByLabelText("Command line")).toHaveTextContent(
+    "$ git status --short",
+  );
+  expect(screen.getByText("✓ Success")).toBeVisible();
 });
 
 it("adds no empty tool row group beside a closed Worked without tool calls", () => {
@@ -451,20 +455,23 @@ it.each(["execute", "read", "edit"] as const)(
 );
 
 it.each(["completed", "failed"] as const)(
-  "puts the %s tool outcome after output in the card footer",
+  "puts the %s tool outcome in the command step header with Output below",
   (state) => {
     const { container } = render(
       <ToolItem compact item={parityTool("execute", 1, state)} />,
     );
-    const frame = container.querySelector(".acp-tool-command-frame")!;
-    expect(frame.lastElementChild).toHaveAttribute("role", "status");
-    expect(frame.lastElementChild).toHaveTextContent(
+    const step = container.querySelector(".acp-cmd")!;
+    expect(step.querySelector("header [role='status']")).toHaveTextContent(
       state === "completed" ? "✓ Success" : "Failed",
+    );
+    expect(step.lastElementChild?.tagName).toBe("DETAILS");
+    expect(step.lastElementChild?.querySelector("summary")).toHaveTextContent(
+      "Output",
     );
   },
 );
 
-it("lists individually collapsed Ran command rows inside expanded Worked", () => {
+it("lists flat command step cards inside expanded Worked", () => {
   const projection = page("completed");
   projection.turns[0].items = [
     parityTool(),
@@ -485,20 +492,19 @@ it("lists individually collapsed Ran command rows inside expanded Worked", () =>
   const group =
     container.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
   expect(group.open).toBe(false);
+  expect(container.querySelectorAll(".acp-cmd")).toHaveLength(0);
   group.open = true;
   fireEvent(group, new Event("toggle"));
-  const commands = container.querySelectorAll<HTMLDetailsElement>(
-    ".acp-tool-rollup__items > .acp-tool-rollup__row > details",
+  expect(
+    container.querySelectorAll(
+      ".acp-tool-rollup__items > .acp-tool-rollup__row > .acp-tool-rollup",
+    ),
+  ).toHaveLength(0);
+  const steps = container.querySelectorAll(".acp-cmd");
+  expect(steps).toHaveLength(2);
+  const outputs = container.querySelectorAll<HTMLDetailsElement>(
+    ".acp-cmd > details",
   );
-  expect(commands).toHaveLength(2);
-  for (const command of commands) {
-    expect(command.open).toBe(false);
-    expect(command.querySelector("summary")).toHaveTextContent(
-      "Ran git status --short",
-    );
-  }
-  expect(container.querySelectorAll(".acp-tool-command-frame")).toHaveLength(0);
-  commands[0].open = true;
-  fireEvent(commands[0], new Event("toggle"));
-  expect(container.querySelectorAll(".acp-tool-command-frame")).toHaveLength(1);
+  expect(outputs).toHaveLength(2);
+  for (const output of outputs) expect(output.open).toBe(false);
 });

@@ -51,6 +51,7 @@ import { Workbench } from "../../workbench/Workbench";
 import { AgentChatRuntimeHarness } from "../../test/AgentChatRuntimeHarness";
 import { AgentChatPanes } from "../../workbench/AgentChatPanes";
 import { AgentTaskHeader } from "../../workbench/AgentTaskHeader";
+import { ProjectChatActionMenu } from "../../workbench/ProjectChatActionMenu";
 import { useAgentSettingsState } from "../settings/agentSettingsState";
 import type * as AcpModule from "./acp";
 import type * as ChatSignInRecovery from "./chatSignInRecovery";
@@ -133,13 +134,15 @@ function ChatSurface(props: { chatId?: string }) {
   );
 }
 
-/** A Chat under its Agent header, where Hand off lives in the More menu. */
+/** A Chat alongside its sidebar row action menu, where Hand off lives. */
 function HandoffSurface({ chatId }: { chatId: string }) {
   const [chrome, setChrome] = useState<AgentSessionChrome | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const publish = useCallback(
     (_id: string, next: AgentSessionChrome | null) => setChrome(next),
     [],
   );
+  const project = useWorkbenchStore((state) => state.project);
   const tab = useWorkbenchStore(
     (state) => state.tabs.find((candidate) => candidate.id === chatId) ?? null,
   );
@@ -151,6 +154,21 @@ function HandoffSurface({ chatId }: { chatId: string }) {
         snapshot={null}
         sessionChrome={chrome}
       />
+      {tab && project ? (
+        <ProjectChatActionMenu
+          chatId={tab.id}
+          chatTitle={tab.title}
+          pinned={tab.pinned}
+          open={menuOpen}
+          disabled={false}
+          archiveDisabled={false}
+          projectId={project.id}
+          onOpenChange={setMenuOpen}
+          onRename={() => undefined}
+          sessionChrome={chrome}
+          triggerLabel={`Chat actions for ${tab.title}`}
+        />
+      ) : null}
       <ChatSurface chatId={chatId} />
     </AgentSessionChromeContext.Provider>
   );
@@ -158,9 +176,6 @@ function HandoffSurface({ chatId }: { chatId: string }) {
 
 async function openHandoff() {
   fireEvent.click(screen.getByRole("button", { name: /Chat actions for/ }));
-  fireEvent.click(
-    await screen.findByRole("menuitem", { name: /More chat actions in/ }),
-  );
   fireEvent.click(
     await screen.findByRole("menuitem", { name: "Hand off chat" }),
   );
@@ -595,9 +610,10 @@ describe("ChatSurface ACP resource integration", () => {
     expect(
       screen.getByLabelText("Harness status: Unavailable"),
     ).toBeInTheDocument();
-    expect(
-      screen.getAllByText("Unavailable harness can't start yet."),
-    ).toHaveLength(1);
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Unavailable harness can't start yet.",
+    );
     expect(
       screen.getByRole("combobox", { name: "Message agent" }),
     ).toBeDisabled();
@@ -3319,9 +3335,10 @@ describe("ChatSurface ACP resource integration", () => {
       name: "Harness and model",
     });
     const tabs = within(dialog).getAllByRole("tab");
-    expect(tabs).toHaveLength(1);
-    expect(tabs[0]).toHaveTextContent(/^Simulator$/);
-    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(tabs).toHaveLength(2);
+    expect(tabs[0]).toHaveTextContent(/^Starred$/);
+    expect(tabs[1]).toHaveTextContent(/^Simulator$/);
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
     expect(within(dialog).getByText("4 not installed")).toBeVisible();
     expect(
       within(dialog).getByRole("button", { name: "Manage harnesses" }),
@@ -3376,8 +3393,9 @@ describe("ChatSurface ACP resource integration", () => {
       name: "Harness and model",
     });
     const tabs = within(dialog).getAllByRole("tab");
-    expect(tabs).toHaveLength(1);
-    expect(tabs[0]).toHaveTextContent(/^Simulator$/);
+    expect(tabs).toHaveLength(2);
+    expect(tabs[0]).toHaveTextContent(/^Starred$/);
+    expect(tabs[1]).toHaveTextContent(/^Simulator$/);
     expect(
       within(dialog).getByText("1 harness unavailable · 1 not installed"),
     ).toBeVisible();
@@ -3424,8 +3442,9 @@ describe("ChatSurface ACP resource integration", () => {
       name: "Harness and model",
     });
     const tabs = within(dialog).getAllByRole("tab");
-    expect(tabs).toHaveLength(1);
-    expect(tabs[0]).toHaveTextContent(/^Simulator$/);
+    expect(tabs).toHaveLength(2);
+    expect(tabs[0]).toHaveTextContent(/^Starred$/);
+    expect(tabs[1]).toHaveTextContent(/^Simulator$/);
     expect(within(dialog).getByText("1 not installed")).toBeVisible();
     expect(
       within(dialog).getByRole("button", { name: "Manage harnesses" }),

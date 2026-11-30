@@ -454,4 +454,123 @@ describe("Unified Harness + Model + Effort picker", () => {
       within(dialog).getByRole("option", { name: /Claude Haiku 4\.5/ }),
     ).toBeVisible();
   });
+
+  it("shows accurate empty-models status copy for uninstalled, unavailable, and unconfigured harnesses without Pi chat copy", async () => {
+    const piMissing: HarnessDefinition = {
+      ...codex,
+      id: "pi",
+      name: "Pi",
+      bindingId: null,
+      brand: "pi",
+      installState: "notInstalled",
+      accountModelDiscovery: true,
+    };
+    const piUnconfigured: HarnessDefinition = {
+      ...piMissing,
+      bindingId: "pi-rpc",
+      installState: "available",
+    };
+
+    const onSelectHarness = vi.fn().mockImplementation(async (harnessId) => {
+      useWorkbenchStore.setState({ selectedHarnessId: harnessId, models: [] });
+    });
+
+    useWorkbenchStore.setState({
+      project: { id: "project-a", name: "Alpha", roots: [] },
+      harnesses: [piMissing, unavailableHarness, codex],
+      selectedHarnessId: "pi",
+      models: [],
+      harnessDiscoveryPhase: "ready",
+    });
+
+    const { rerender } = render(
+      <ChatHarnessControls
+        availableBinding={false}
+        canPrompt={false}
+        modelLabelScope="project-a/chat-a"
+        selectedHarnessId="pi"
+        selectedModelId={null}
+        projectName={null}
+        turnBusy={false}
+        modelChangeDuringTurn={false}
+        sessionConfig={null}
+        modePending={false}
+        modeError={null}
+        focused={false}
+        onSetSessionMode={async () => {}}
+        onSetSessionConfigOption={async () => {}}
+        onSelectHarness={onSelectHarness}
+        onSelectModel={async () => {}}
+        onModeRemoved={() => {}}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Harness and model",
+    });
+    expect(within(dialog).getByText("Pi isn't installed")).toBeVisible();
+    expect(within(dialog).queryByText(/Start a Pi chat/)).toBeNull();
+
+    useWorkbenchStore.setState({
+      harnesses: [piUnconfigured, unavailableHarness, codex],
+    });
+    rerender(
+      <ChatHarnessControls
+        availableBinding
+        canPrompt={false}
+        modelLabelScope="project-a/chat-a"
+        selectedHarnessId="pi"
+        selectedModelId={null}
+        projectName={null}
+        turnBusy={false}
+        modelChangeDuringTurn={false}
+        sessionConfig={null}
+        modePending={false}
+        modeError={null}
+        focused={false}
+        onSetSessionMode={async () => {}}
+        onSetSessionConfigOption={async () => {}}
+        onSelectHarness={onSelectHarness}
+        onSelectModel={async () => {}}
+        onModeRemoved={() => {}}
+      />,
+    );
+    expect(
+      within(dialog).getByText(
+        "No configured provider models available for Pi",
+      ),
+    ).toBeVisible();
+    expect(within(dialog).queryByText(/Start a Pi chat/)).toBeNull();
+
+    useWorkbenchStore.setState({
+      harnesses: [unavailableHarness, codex],
+      selectedHarnessId: "broken",
+    });
+    rerender(
+      <ChatHarnessControls
+        availableBinding={false}
+        canPrompt={false}
+        modelLabelScope="project-a/chat-a"
+        selectedHarnessId="broken"
+        selectedModelId={null}
+        projectName={null}
+        turnBusy={false}
+        modelChangeDuringTurn={false}
+        sessionConfig={null}
+        modePending={false}
+        modeError={null}
+        focused={false}
+        onSetSessionMode={async () => {}}
+        onSetSessionConfigOption={async () => {}}
+        onSelectHarness={onSelectHarness}
+        onSelectModel={async () => {}}
+        onModeRemoved={() => {}}
+      />,
+    );
+    expect(within(dialog).queryByText(/Start a Pi chat/)).toBeNull();
+    expect(
+      within(dialog).getByText("Broken Harness can't start yet."),
+    ).toBeVisible();
+  });
 });

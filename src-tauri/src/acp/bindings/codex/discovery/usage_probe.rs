@@ -6,13 +6,43 @@ use crate::acp::bindings::codex::incoming::rate_limits::RateLimits;
 use sage_acp_protocol::usage::UsageSnapshot;
 
 use super::{
-    CodexDiscoveryDeadline, CodexDiscoveryProtocol,
-    runner::{DiscoveryTransport, is_interleaved_notification, write_frame},
+    CodexAccountSnapshot, CodexDiscoveryContent, CodexDiscoveryDeadline, CodexDiscoveryProtocol,
+    CodexDiscoveryRunError,
+    runner::{DiscoveryTransport, execute, is_interleaved_notification, write_frame},
     schema::{json_request, response_result},
 };
 
 const RATE_LIMITS_READ_TIMEOUT_MS: u64 = 3_000;
 const MAX_SKIPPED_FRAMES: usize = 16;
+
+/// Runs discovery and piggybacks a best-effort `account/rateLimits/read` on
+/// the same connection before shutdown so Codex quota windows populate with
+/// zero extra child processes and zero prompts.
+pub(super) fn run_discovery_protocol_with_usage(
+    protocol: &mut CodexDiscoveryProtocol,
+    transport: &mut dyn DiscoveryTransport,
+    runtime_epoch: u64,
+    deadline: CodexDiscoveryDeadline,
+) -> Result<(CodexDiscoveryContent, Option<UsageSnapshot>), CodexDiscoveryRunError> {
+    let result = execute(protocol, transport, deadline);
+    let usage = match &result {
+        Ok(content) if content.account != CodexAccountSnapshot::SignedOut => protocol
+            .next_probe_id()
+            .ok()
+            .and_then(|id| read_rate_limits_on_transport(transport, id, deadline)),
+        _ => None,
+    };
+    transport.close_stdin();
+    let zero = transport.terminate_zero(result.is_err(), deadline);
+    match (result, zero) {
+        (Ok(content), Ok(zero)) if zero.runtime_epoch() == runtime_epoch => Ok((content, usage)),
+        (Err(error), Ok(zero)) if zero.runtime_epoch() == runtime_epoch => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+        (Err(_), Err(CodexDiscoveryRunError::Cleanup)) => Err(CodexDiscoveryRunError::Cleanup),
+        (Err(error), Err(_)) => Err(error),
+        _ => Err(CodexDiscoveryRunError::Cleanup),
+    }
+}
 
 /// Reads Codex's account rate limits on an already-initialized discovery
 /// transport without starting a thread or sending a prompt. Best-effort:

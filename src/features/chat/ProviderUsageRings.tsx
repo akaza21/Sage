@@ -106,30 +106,19 @@ export function ProviderUsageRings({
 
   useEffect(() => {
     let alive = true;
-    let unlisten: (() => void) | undefined;
+    const onUsage = (e: Event) => {
+      const next = (e as CustomEvent<ProviderUsageSummary | unknown[]>).detail;
+      if (alive && next && !Array.isArray(next)) {
+        setData(next);
+        setBusy(false);
+      }
+    };
+    addEventListener("sage:usage", onUsage);
     read(false, () => alive);
     read(true, () => alive);
-    if (isTauriRuntime()) {
-      void import("@tauri-apps/api/event").then(({ listen }) =>
-        listen<ProviderUsageSummary>("provider-usage-changed-v1", (event) => {
-          if (!alive || !event.payload) return;
-          setData(event.payload);
-          setBusy(false);
-          window.dispatchEvent(
-            new CustomEvent("sage:usage", { detail: event.payload.quotas }),
-          );
-        }).then(
-          (remove) => {
-            if (alive) unlisten = remove;
-            else remove();
-          },
-          () => undefined,
-        ),
-      );
-    }
     return () => {
       alive = false;
-      unlisten?.();
+      removeEventListener("sage:usage", onUsage);
     };
   }, []);
 

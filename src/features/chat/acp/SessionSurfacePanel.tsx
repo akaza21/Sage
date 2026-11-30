@@ -5,7 +5,6 @@ import { openBackgroundTaskView } from "../../../workbench/agentPaneViewOpen";
 import { decodeSessionSurface } from "../../../services/acpSessionSurface";
 import { lucideIcon } from "../../../ui/leanIconCore";
 import { MenuPopover } from "../../../ui/MenuPopover";
-import { isSideChatId } from "../../../workbench/sideChatState";
 import { AnswerActionButton } from "../AnswerActions";
 import { FileRewindPreview, useFileRewindPreview } from "../FileRewindPreview";
 import "./session-surface.css";
@@ -71,49 +70,63 @@ export function BackgroundProcesses({
   if (!tasks.length) return <p>No background processes reported.</p>;
   return (
     <>
-      <ul className="acp-session-surface__activities">
-        {tasks.map((activity) => (
-          <li key={activity.key} data-state={activity.state}>
-            <span className="acp-session-surface__label">
-              {activity.kind === "subagent"
-                ? `Subagent: ${activity.label}`
-                : activity.label}
-            </span>
-            {activity.progress ? (
-              <span className="acp-session-surface__progress">
-                {activity.progress}
-              </span>
-            ) : null}
-            <span className="acp-session-surface__state">
-              {STATE_LABEL[activity.state]}
-            </span>
-            {readable && activity.kind === "backgroundTask" ? (
-              <button
-                type="button"
-                aria-label={`Show output of ${activity.label}`}
-                onClick={() =>
-                  openBackgroundTaskView(chatId, activity.key, activity.label)
-                }
-              >
-                Output
-              </button>
-            ) : null}
-            {activity.stoppable && activity.state === "running" ? (
-              <button
-                type="button"
-                disabled={status.kind === "pending"}
-                onClick={() =>
-                  void run(
-                    { kind: "stopActivity", activityKey: activity.key },
-                    `Stopping ${activity.label}`,
-                  )
-                }
-              >
-                Stop
-              </button>
-            ) : null}
-          </li>
-        ))}
+      <ul
+        className="acp-session-surface__activities"
+        aria-label="Background tasks"
+      >
+        {tasks.map((activity) => {
+          const title =
+            activity.kind === "subagent"
+              ? `Subagent: ${activity.label}`
+              : activity.label;
+          return (
+            <li key={activity.key} data-state={activity.state}>
+              <div className="acp-ss-main">
+                <i className="acp-ss-ico" aria-hidden="true" />
+                <div className="acp-ss-copy">
+                  <span title={title}>{title}</span>
+                  {activity.progress ? (
+                    <span title={activity.progress}>{activity.progress}</span>
+                  ) : null}
+                </div>
+              </div>
+              <div className="acp-ss-acts">
+                <span className="acp-ss-tag">
+                  {STATE_LABEL[activity.state]}
+                </span>
+                {readable && activity.kind === "backgroundTask" ? (
+                  <button
+                    type="button"
+                    aria-label={`Show output of ${activity.label}`}
+                    onClick={() =>
+                      openBackgroundTaskView(
+                        chatId,
+                        activity.key,
+                        activity.label,
+                      )
+                    }
+                  >
+                    Output
+                  </button>
+                ) : null}
+                {activity.stoppable && activity.state === "running" ? (
+                  <button
+                    type="button"
+                    disabled={status.kind === "pending"}
+                    onClick={() =>
+                      void run(
+                        { kind: "stopActivity", activityKey: activity.key },
+                        `Stopping ${activity.label}`,
+                      )
+                    }
+                  >
+                    Stop
+                  </button>
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
       </ul>
       <SessionStatus status={status} />
     </>
@@ -225,7 +238,6 @@ export function SessionSurfacePanel({
   const [confirming, setConfirming] = useState(false);
   // Each confirm asks the native side again for what the undo would restore.
   const [asked, setAsked] = useState(0);
-  const [listed, setListed] = useState(false);
   const decoded = decodeSessionSurface(surface);
   const tasks = backgroundTasks(surface);
   const keepsFiles = decoded?.undoKeepsFiles === true;
@@ -254,35 +266,9 @@ export function SessionSurfacePanel({
     );
   };
   if (!tasks.length && !undoTurn) return null;
-  const running = tasks.filter(({ state }) => state === "running").length;
-  // The task chat's header lists them under its resources; a side chat
-  // has no such header, so its list opens here.
-  const resources = () =>
-    isSideChatId(chatId)
-      ? null
-      : document.querySelector<HTMLButtonElement>(
-          'button[aria-label="Overview"]',
-        );
   return (
     <section className="acp-session-surface" aria-label="Session activity">
       {tasks.length ? (
-        <button
-          type="button"
-          className="acp-session-surface__summary"
-          {...(resources()
-            ? { "aria-haspopup": "dialog" as const }
-            : { "aria-expanded": listed })}
-          onClick={() => {
-            const trigger = resources();
-            if (!trigger) setListed((open) => !open);
-            else if (trigger.getAttribute("aria-expanded") !== "true")
-              trigger.click();
-          }}
-        >
-          {`${tasks.length} background ${tasks.length === 1 ? "task" : "tasks"}${running ? ` · ${running} running` : ""}`}
-        </button>
-      ) : null}
-      {listed && tasks.length ? (
         <BackgroundProcesses surface={surface} chatId={chatId} />
       ) : null}
       {undoTurn ? (

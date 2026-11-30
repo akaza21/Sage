@@ -26,6 +26,22 @@ describe("compaction timeline divider and provider usage decoder", () => {
     );
   });
 
+  it("omits backgroundTask activities handled by SessionSurfacePanel", () => {
+    const { container } = render(
+      <TurnSessionActivities
+        activities={[
+          {
+            kind: "backgroundTask",
+            label: "Run clippy default and pedantic",
+            state: "completed",
+            progress: 'Background command "Run clippy" completed',
+          },
+        ]}
+      />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it("decodes durable SQLite provider usage summaries strictly within bounds", () => {
     const valid = decodeProviderUsageSummary({
       quotas: [

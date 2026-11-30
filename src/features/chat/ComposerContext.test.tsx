@@ -5,6 +5,7 @@ import type { AcpUsageRequest } from "../../domain/acpUsage";
 import { acpUsageDesktop } from "../../services/acpUsageDesktop";
 import type { ChatUsage } from "./acp/chatUsage";
 import { ComposerContext } from "./ComposerContext";
+import { UsageReport } from "./ComposerUsageLimits";
 
 afterEach(() => {
   cleanup();
@@ -194,6 +195,25 @@ describe("ComposerContext", () => {
     expect(read).not.toHaveBeenCalled();
 
     fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Usage" });
+    expect(dialog.firstElementChild).toHaveTextContent(
+      "Context window98% left",
+    );
+    const compact = new Intl.NumberFormat(undefined, {
+      notation: "compact",
+      maximumFractionDigits: 1,
+    });
+    expect(dialog).toHaveTextContent(
+      `${compact.format(6_000)} / ${compact.format(272_000)} tokens used`,
+    );
+    expect(read).toHaveBeenCalledWith(request);
+    // Provider usage limits now live in the left rail popover, not the composer.
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+
+    fireEvent.click(trigger);
+    expect(screen.queryByRole("dialog", { name: "Usage" })).toBeNull();
+
+    render(<UsageReport request={request} includeLimits />);
     const limits = await screen.findAllByRole("listitem");
     expect(limits.map((limit) => limit.textContent)).toEqual([
       "5-hour limit58% left",
@@ -207,21 +227,6 @@ describe("ComposerContext", () => {
     ]);
     expect(screen.getByRole("alert")).toHaveTextContent("Usage limit reached.");
     expect(screen.getByText("Pro plan")).toBeVisible();
-    const dialog = screen.getByRole("dialog", { name: "Usage" });
-    expect(dialog.firstElementChild).toHaveTextContent(
-      "Context window98% left",
-    );
-    const compact = new Intl.NumberFormat(undefined, {
-      notation: "compact",
-      maximumFractionDigits: 1,
-    });
-    expect(dialog).toHaveTextContent(
-      `${compact.format(6_000)} / ${compact.format(272_000)} tokens used`,
-    );
-    expect(read).toHaveBeenCalledWith(request);
-
-    fireEvent.click(trigger);
-    expect(screen.queryByRole("dialog", { name: "Usage" })).toBeNull();
     read.mockRestore();
   });
 

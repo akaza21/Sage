@@ -229,43 +229,7 @@ pub(crate) fn run_discovery_protocol(
     }
 }
 
-/// Runs discovery and piggybacks a best-effort `account/rateLimits/read` on
-/// the same connection before shutdown so Codex quota windows populate with
-/// zero extra child processes and zero prompts.
-pub(super) fn run_discovery_protocol_with_usage(
-    protocol: &mut CodexDiscoveryProtocol,
-    transport: &mut dyn DiscoveryTransport,
-    runtime_epoch: u64,
-    deadline: CodexDiscoveryDeadline,
-) -> Result<
-    (
-        CodexDiscoveryContent,
-        Option<sage_acp_protocol::usage::UsageSnapshot>,
-    ),
-    CodexDiscoveryRunError,
-> {
-    let result = execute(protocol, transport, deadline);
-    let usage = match &result {
-        Ok(content) if content.account != super::CodexAccountSnapshot::SignedOut => {
-            protocol.next_probe_id().ok().and_then(|id| {
-                super::usage_probe::read_rate_limits_on_transport(transport, id, deadline)
-            })
-        }
-        _ => None,
-    };
-    transport.close_stdin();
-    let zero = transport.terminate_zero(result.is_err(), deadline);
-    match (result, zero) {
-        (Ok(content), Ok(zero)) if zero.runtime_epoch == runtime_epoch => Ok((content, usage)),
-        (Err(error), Ok(zero)) if zero.runtime_epoch == runtime_epoch => Err(error),
-        (Ok(_), Err(error)) => Err(error),
-        (Err(_), Err(CodexDiscoveryRunError::Cleanup)) => Err(CodexDiscoveryRunError::Cleanup),
-        (Err(error), Err(_)) => Err(error),
-        _ => Err(CodexDiscoveryRunError::Cleanup),
-    }
-}
-
-fn execute(
+pub(super) fn execute(
     protocol: &mut CodexDiscoveryProtocol,
     transport: &mut dyn DiscoveryTransport,
     deadline: CodexDiscoveryDeadline,

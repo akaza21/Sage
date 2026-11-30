@@ -8,7 +8,7 @@ use std::{
     path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc,
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
@@ -27,9 +27,9 @@ use super::{
     CodexDiscoveryProtocol,
     runner::{
         CodexDiscoveryDeadline, CodexDiscoveryRunError, DiscoveryTransport, DiscoveryZeroProcess,
-        RevalidationCheckpoint, run_discovery_protocol_with_usage,
+        RevalidationCheckpoint,
     },
-    usage_probe::run_usage_only,
+    usage_probe::{run_discovery_protocol_with_usage, run_usage_only},
 };
 use crate::acp::{
     bindings::codex::AdmittedCodexBinding,
@@ -37,8 +37,13 @@ use crate::acp::{
     transport::{Frame, FrameError, FrameWriteOutcome, OutboundFrame},
 };
 
-const PROBE_OPERATION: Duration = Duration::from_secs(20);
-const PROBE_CLEANUP: Duration = Duration::from_secs(5);
+mod catalog;
+mod frames;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use catalog::CodexModelCatalog;
+
 /// How long a probe whose stdin is closed may take to end its output before
 /// it is killed.
 const EXIT_GRACE: Duration = Duration::from_secs(2);
@@ -46,8 +51,6 @@ const EXIT_GRACE: Duration = Duration::from_secs(2);
 const SETTLE_POLL: Duration = Duration::from_millis(5);
 /// Startup output and four catalog pages; this bounds a misbehaving CLI.
 const PROBE_BYTES: u64 = 4 * 1024 * 1024;
-const RETRY_AFTER: Duration = Duration::from_secs(60);
-const USAGE_REFRESH_COOLDOWN: Duration = Duration::from_secs(10);
 /// Time kept before the cleanup deadline to stop a reader whose output a
 /// process outside the probe's tree still holds open.
 const READER_STOP: Duration = Duration::from_millis(200);
@@ -58,199 +61,6 @@ const MAX_UNRESOLVED: usize = 4;
 /// The probe owns no session, so its runtime epoch only pairs its own exit.
 const PROBE_EPOCH: u64 = 1;
 
-#[derive(Debug)]
-enum Listed {
-    Models(Vec<ModelOption>),
-    Failed(Instant),
-}
-
-#[derive(Debug, Default)]
-struct CatalogState {
-    /// Advances when the account changes, so a listing read before then is
-    /// not stored after it.
-    generation: u64,
-    /// Advances with every stored listing, so a probe that began before one
-    /// does not replace it.
-    revision: u64,
-    listed: Option<([u8; 32], Listed)>,
-    usage: Option<([u8; 32], Instant, UsageSnapshot)>,
-}
-
-impl CatalogState {
-    fn store(&mut self, binding_digest: [u8; 32], listed: Listed) {
-        self.revision = self.revision.wrapping_add(1);
-        self.listed = Some((binding_digest, listed));
-    }
-
-    fn store_usage(&mut self, binding_digest: [u8; 32], snapshot: UsageSnapshot) {
-        self.usage = Some((binding_digest, Instant::now(), snapshot));
-    }
-
-    fn known_usage(&self, binding_digest: [u8; 32]) -> Option<UsageSnapshot> {
-        match &self.usage {
-            Some((digest, _, snapshot)) if *digest == binding_digest => Some(snapshot.clone()),
-            _ => None,
-        }
-    }
-
-    fn fresh_usage(&self, binding_digest: [u8; 32]) -> Option<UsageSnapshot> {
-        match &self.usage {
-            Some((digest, at, snapshot))
-                if *digest == binding_digest && at.elapsed() < USAGE_REFRESH_COOLDOWN =>
-            {
-                Some(snapshot.clone())
-            }
-            _ => None,
-        }
-    }
-
-    fn models(&self, binding_digest: [u8; 32]) -> Option<Vec<ModelOption>> {
-        match &self.listed {
-            Some((digest, Listed::Models(models))) if *digest == binding_digest => {
-                Some(models.clone())
-            }
-            _ => None,
-        }
-    }
-}
-
-/// The models the admitted Codex build lists before any session, by binding
-/// digest: from a probe, or refreshed by a signed-in Project discovery.
-#[derive(Debug, Default)]
-pub(crate) struct CodexModelCatalog {
-    state: Mutex<CatalogState>,
-    /// Held while a probe runs, so concurrent lookups share its outcome.
-    probing: Mutex<()>,
-    /// Probe reader threads still running and killed roots a reaper thread
-    /// is still waiting for.
-    unresolved: Arc<AtomicUsize>,
-}
-
-impl CodexModelCatalog {
-    pub(crate) fn known(&self, binding_digest: [u8; 32]) -> Option<Vec<ModelOption>> {
-        lock(&self.state).models(binding_digest)
-    }
-
-    /// `None` when the build could not be read; a later lookup probes again
-    /// once [`RETRY_AFTER`] has passed.
-    pub(crate) fn probed(&self, binding: &AdmittedCodexBinding) -> Option<Vec<ModelOption>> {
-        self.probed_within(binding, PROBE_OPERATION, PROBE_CLEANUP)
-    }
-
-    fn probed_within(
-        &self,
-        binding: &AdmittedCodexBinding,
-        operation: Duration,
-        cleanup: Duration,
-    ) -> Option<Vec<ModelOption>> {
-        let digest = binding.binding_digest();
-        if let Some(known) = self.settled(digest) {
-            return known;
-        }
-        let _probing = lock(&self.probing);
-        if let Some(known) = self.settled(digest) {
-            return known;
-        }
-        let (generation, revision) = {
-            let state = lock(&self.state);
-            (state.generation, state.revision)
-        };
-        let probed = CodexDiscoveryDeadline::starting_now(operation, cleanup)
-            .ok()
-            .and_then(|deadline| probe(binding, deadline, &self.unresolved));
-        let (models, usage) = match probed {
-            Some((models, usage)) => ((!models.is_empty()).then_some(models), usage),
-            None => (None, None),
-        };
-        let mut state = lock(&self.state);
-        if state.generation != generation {
-            return None;
-        }
-        if let Some(snapshot) = usage {
-            state.store_usage(digest, snapshot);
-        }
-        if state.revision != revision {
-            return state.models(digest);
-        }
-        let listed = models
-            .clone()
-            .map_or_else(|| Listed::Failed(Instant::now()), Listed::Models);
-        state.store(digest, listed);
-        models
-    }
-
-    pub(crate) fn known_usage(&self, binding_digest: [u8; 32]) -> Option<UsageSnapshot> {
-        lock(&self.state).known_usage(binding_digest)
-    }
-
-    pub(crate) fn probe_usage(&self, binding: &AdmittedCodexBinding) -> Option<UsageSnapshot> {
-        let digest = binding.binding_digest();
-        if let Some(fresh) = lock(&self.state).fresh_usage(digest) {
-            return Some(fresh);
-        }
-        let _probing = lock(&self.probing);
-        if let Some(fresh) = lock(&self.state).fresh_usage(digest) {
-            return Some(fresh);
-        }
-        let generation = lock(&self.state).generation;
-        let snapshot = CodexDiscoveryDeadline::starting_now(PROBE_OPERATION, PROBE_CLEANUP)
-            .ok()
-            .and_then(|deadline| probe_usage_only(binding, deadline, &self.unresolved));
-        let mut state = lock(&self.state);
-        if state.generation != generation {
-            return None;
-        }
-        if let Some(snapshot) = snapshot.clone() {
-            state.store_usage(digest, snapshot);
-        }
-        snapshot
-    }
-
-    fn settled(&self, binding_digest: [u8; 32]) -> Option<Option<Vec<ModelOption>>> {
-        match &lock(&self.state).listed {
-            Some((digest, Listed::Models(models))) if *digest == binding_digest => {
-                Some(Some(models.clone()))
-            }
-            Some((digest, Listed::Failed(at)))
-                if *digest == binding_digest && at.elapsed() < RETRY_AFTER =>
-            {
-                Some(None)
-            }
-            _ => None,
-        }
-    }
-
-    pub(crate) fn generation(&self) -> u64 {
-        lock(&self.state).generation
-    }
-
-    /// Stores what a signed-in discovery listed, unless the account changed
-    /// after `generation` was read.
-    pub(crate) fn refresh(
-        &self,
-        generation: u64,
-        binding_digest: [u8; 32],
-        models: Vec<ModelOption>,
-    ) -> bool {
-        let mut state = lock(&self.state);
-        if state.generation != generation {
-            return false;
-        }
-        state.store(binding_digest, Listed::Models(models));
-        true
-    }
-
-    /// The account changed: drop its listing and refuse any read before now.
-    pub(crate) fn forget(&self) {
-        let mut state = lock(&self.state);
-        state.generation = state.generation.wrapping_add(1);
-        state.listed = None;
-        state.usage = None;
-    }
-}
-
-/// Only a build the user installed is probed: Sage's managed package runs
-/// only inside its supervised containment.
 fn probe(
     binding: &AdmittedCodexBinding,
     deadline: CodexDiscoveryDeadline,
@@ -331,9 +141,6 @@ fn profile_directory(environment: &[(OsString, OsString)]) -> Option<PathBuf> {
         .filter(|path| path.is_absolute() && path.is_dir())
 }
 
-/// Everything the probe starts, such as the node and codex.exe behind a
-/// `.cmd` shim, runs inside its tree: a Job Object on Windows, the process
-/// group it leads on Unix.
 fn isolate(command: &mut Command) {
     #[cfg(unix)]
     sage_process::process_group::isolate(command);
@@ -363,16 +170,12 @@ struct Running {
 }
 
 struct ProbeTransport<'a> {
-    /// Taken when the probe is torn down.
     running: Option<Running>,
     stdin: Option<ChildStdin>,
     frames: mpsc::Receiver<Result<Option<Frame>, FrameError>>,
     reader: Option<frames::Reader>,
     binding: &'a AdmittedCodexBinding,
-    /// The probe's teardown ends by then, whichever path tears it down.
     cleanup_end: Instant,
-    /// How teardown learns the tree is empty; a test stands in a tree that
-    /// never empties, since no real process outlives the tree's kill.
     tree_empty: fn(&ProbeTree) -> bool,
     unresolved: Arc<AtomicUsize>,
 }
@@ -411,12 +214,6 @@ impl<'a> ProbeTransport<'a> {
         Some(transport)
     }
 
-    /// Codex exits once its stdin closes. Whatever is left of its tree after
-    /// the grace, such as a child still holding its stdout, is killed before
-    /// the root is reaped, while the root still pins the tree's identity.
-    /// Zero processes are proven only once the root is reaped, the whole
-    /// tree is empty and its output has ended by `cleanup_end`; teardown
-    /// never waits past it.
     fn tear_down(&mut self, cleanup_end: Instant) -> Result<(), CodexDiscoveryRunError> {
         let Some(Running { mut child, tree }) = self.running.take() else {
             return Ok(());
@@ -442,9 +239,6 @@ impl<'a> ProbeTransport<'a> {
             .ok_or(CodexDiscoveryRunError::Cleanup)
     }
 
-    /// Discards output until the reader ends at end of stream; false when
-    /// `until` passes first. Draining keeps the reader from blocking on a
-    /// full channel.
     fn drain_output(&self, until: Instant) -> bool {
         loop {
             match self
@@ -459,9 +253,6 @@ impl<'a> ProbeTransport<'a> {
     }
 }
 
-/// Reaps a killed root by `until`; a root that has not ended by then, such as
-/// one stuck in uninterruptible I/O, is left to a thread that reaps it later
-/// and is counted in `unresolved` until it does.
 fn reap_root(mut child: Child, until: Instant, unresolved: &Arc<AtomicUsize>) -> bool {
     if settles_by(until, || matches!(child.try_wait(), Ok(Some(_)))) {
         return true;
@@ -474,7 +265,6 @@ fn reap_root(mut child: Child, until: Instant, unresolved: &Arc<AtomicUsize>) ->
     false
 }
 
-/// Polls `settled` until it holds or `until` passes; true when it held.
 fn settles_by(until: Instant, mut settled: impl FnMut() -> bool) -> bool {
     loop {
         if settled() {
@@ -539,11 +329,3 @@ impl Drop for ProbeTransport<'_> {
         let _ = self.tear_down(self.cleanup_end);
     }
 }
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-mod frames;
-#[cfg(test)]
-mod tests;

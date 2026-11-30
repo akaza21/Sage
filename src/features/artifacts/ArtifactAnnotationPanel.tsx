@@ -28,8 +28,9 @@ export function ArtifactAnnotationPanel({
     return null;
   }
 
-  const unresolved = annotations.filter((item) => !item.resolved);
-  const resolved = annotations.filter((item) => item.resolved);
+  let openCount = 0;
+  for (const item of annotations) if (!item.resolved) openCount += 1;
+  const resolvedCount = annotations.length - openCount;
 
   return (
     <aside
@@ -39,16 +40,16 @@ export function ArtifactAnnotationPanel({
       <div className="artifact-annotations__header">
         <span className="artifact-annotations__title">
           <MessageSquare size={14} aria-hidden="true" />
-          Review comments ({unresolved.length} open
-          {resolved.length > 0 ? `, ${resolved.length} resolved` : ""})
+          Review comments ({openCount} open
+          {resolvedCount > 0 ? `, ${resolvedCount} resolved` : ""})
         </span>
-        {unresolved.length > 0 ? (
+        {openCount > 0 ? (
           <button
             type="button"
             className="artifact-surface__btn artifact-surface__btn--primary"
             onClick={onSubmitReview}
           >
-            Submit Review ({unresolved.length})
+            Submit Review ({openCount})
           </button>
         ) : null}
       </div>

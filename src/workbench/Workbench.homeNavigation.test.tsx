@@ -137,21 +137,23 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it("refocuses the unsent draft without a project through the sidebar New chat button", async () => {
+it("refocuses the unsent draft scoped to the active project through the sidebar New chat button", async () => {
   render(<Workbench />);
   await settleLazyModules();
+  const activeProject = useWorkbenchStore.getState().project!;
   const sidebar = screen.getByRole("complementary", {
     name: "Projects and chats",
   });
   const newChat = within(sidebar).getByRole("button", { name: "New chat" });
   fireEvent.click(newChat);
   await settleLazyModules();
-  fireEvent.click(screen.getByRole("button", { name: "Choose project" }));
-  fireEvent.click(
-    await screen.findByRole("option", {
-      name: useWorkbenchStore.getState().project!.name,
+  const locationGroup = () =>
+    screen.getByRole("group", { name: "Chat location" });
+  expect(
+    within(locationGroup()).getByRole("button", {
+      name: `Project: ${activeProject.name}`,
     }),
-  );
+  ).toBeVisible();
   const composer = screen.getByRole("combobox", { name: "Message agent" });
   fireEvent.change(composer, { target: { value: "Keep my unsent prompt" } });
   act(() =>
@@ -168,9 +170,13 @@ it("refocuses the unsent draft without a project through the sidebar New chat bu
   expect(composer).toHaveValue("Keep my unsent prompt");
   expect(useWorkbenchStore.getState().newChatDraft).toEqual({
     ...draft,
-    targetProjectId: null,
+    targetProjectId: activeProject.id,
   });
-  expect(screen.getByRole("button", { name: "Choose project" })).toBeVisible();
+  expect(
+    within(locationGroup()).getByRole("button", {
+      name: `Project: ${activeProject.name}`,
+    }),
+  ).toBeVisible();
 });
 
 it("restores Files with collapsed navigation when split space returns and lets navigation reclaim the space", async () => {
@@ -396,8 +402,12 @@ it.each(["approval", "disabled"] as const)(
     expect(await ports.project.getBootstrapSnapshot()).toEqual(before);
     expect(create).not.toHaveBeenCalled();
     if (unavailable === "disabled") {
-      fireEvent.click(screen.getByRole("button", { name: "Harness" }));
-      const picker = await screen.findByRole("dialog", { name: "Harness" });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Harness and model" }),
+      );
+      const picker = await screen.findByRole("dialog", {
+        name: "Harness and model",
+      });
       expect(await within(picker).findByRole("alert")).toHaveTextContent(
         "Choose a harness.",
       );
@@ -460,10 +470,12 @@ it.each(["parent", "side"] as const)(
       within(focused).getByRole("combobox", { name: "Message agent" }),
     ).toBeDisabled();
     const harnessTrigger = within(focused).getByRole("button", {
-      name: "Harness",
+      name: "Harness and model",
     });
     fireEvent.click(harnessTrigger);
-    const picker = await screen.findByRole("dialog", { name: "Harness" });
+    const picker = await screen.findByRole("dialog", {
+      name: "Harness and model",
+    });
     expect(await within(picker).findByRole("alert")).toHaveTextContent(
       /can't start yet/,
     );

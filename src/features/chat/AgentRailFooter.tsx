@@ -18,10 +18,13 @@ const providerPct = (q: unknown, prefix: string): number | null => {
   return m < 0 ? null : Math.min(100, Math.round(m));
 };
 
-const readProviderQuotas = (q: unknown): RailProviderQuotas => ({
-  claude: providerPct(q, "claude-code"),
-  codex: providerPct(q, "codex"),
-});
+const readProviderQuotas = (d: unknown): RailProviderQuotas => {
+  const q = Array.isArray(d) ? d : (d as { quotas?: unknown } | null)?.quotas;
+  return {
+    claude: providerPct(q, "claude-code"),
+    codex: providerPct(q, "codex"),
+  };
+};
 
 /** Headless rail footer subscriber for local host name and Claude Code / Codex quota %. */
 export function AgentRailTelemetry({
@@ -36,7 +39,7 @@ export function AgentRailTelemetry({
       onQuotas(readProviderQuotas((e as CustomEvent).detail));
     addEventListener("sage:usage", onUsage);
     let alive = true;
-    let unlisten: (() => void) | undefined;
+    let off: (() => void) | undefined;
     if (isTauriRuntime()) {
       const noop = () => undefined;
       void invokeNative<{ hostName?: string }>("get_local_host_info").then(
@@ -48,17 +51,22 @@ export function AgentRailTelemetry({
         noop,
       );
       void import("@tauri-apps/api/event").then(({ listen }) =>
-        listen<{ quotas?: unknown }>("provider-usage-changed-v1", (event) => {
-          if (alive) onQuotas(readProviderQuotas(event.payload?.quotas));
-        }).then((remove) => {
-          if (alive) unlisten = remove;
-          else remove();
-        }, noop),
+        listen("provider-usage-changed-v1", (e) =>
+          dispatchEvent(new CustomEvent("sage:usage", { detail: e.payload })),
+        ).then(
+          (u) => {
+            if (alive) off = u;
+            else void Promise.resolve().then(u).catch(noop);
+          },
+          noop,
+        ),
       );
     }
     return () => {
       alive = false;
-      unlisten?.();
+      const stop = off;
+      off = undefined;
+      if (stop) void Promise.resolve().then(stop).catch(() => undefined);
       removeEventListener("sage:usage", onUsage);
     };
   }, [onHost, onQuotas]);

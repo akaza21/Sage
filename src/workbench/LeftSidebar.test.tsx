@@ -463,7 +463,7 @@ it("opens Chat search on a truncated foreign folder without switching", async ()
     loadRepositoryInventory: vi.fn(async () => undefined),
   });
   render(<LeftSidebar />);
-  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  fireEvent.click(screen.getByRole("button", { name: "See all (1)" }));
   expect(switchProject).not.toHaveBeenCalled();
   expect(
     await screen.findByRole("combobox", { name: "Search chats" }),
@@ -503,7 +503,7 @@ it("continues In one list into Chat search when a folder holds more chats than t
   });
   act(() => setAgentRailOrganize("list"));
   render(<LeftSidebar />);
-  const recents = screen.getByRole("region", { name: "Recents" });
+  const recents = screen.getByRole("region", { name: "Conversations" });
   fireEvent.click(
     await within(recents).findByRole("button", { name: "Show more" }),
   );
@@ -601,23 +601,19 @@ it("organizes the sidebar by project or in one list, in either sort order", asyn
       .closest(".project-entry") as HTMLElement;
   expect(titles(sage())).toEqual(["Sage second", "Sage first"]);
 
-  await choose("Sort chats by", "Manual order");
+  await choose("Sort Conversations", "Manual Order");
   expect(titles(sage())).toEqual(["Sage first", "Sage second"]);
 
-  await choose("Organize sidebar", "In one list");
+  await choose("Group By", "None");
   expect(screen.queryByRole("region", { name: "Projects" })).toBeNull();
-  expect(titles(screen.getByRole("region", { name: "Recents" }))).toEqual([
-    "Cross newest",
-    "Sage first",
-    "Sage second",
-  ]);
+  expect(titles(screen.getByRole("region", { name: "Conversations" }))).toEqual(
+    ["Cross newest", "Sage first", "Sage second"],
+  );
 
-  await choose("Sort chats by", "Last updated");
-  expect(titles(screen.getByRole("region", { name: "Recents" }))).toEqual([
-    "Cross newest",
-    "Sage second",
-    "Sage first",
-  ]);
+  await choose("Sort Conversations", "Last Updated");
+  expect(titles(screen.getByRole("region", { name: "Conversations" }))).toEqual(
+    ["Cross newest", "Sage second", "Sage first"],
+  );
 });
 
 it("promotes pinned tasks without duplicating them in recents", async () => {
@@ -686,12 +682,12 @@ it("promotes pinned tasks without duplicating them in recents", async () => {
 
   const pinned = screen.getByRole("region", { name: "Pinned" });
   const projects = screen.getByRole("region", { name: "Projects" });
-  const recent = screen.getByRole("region", { name: "Chats" });
+  const recent = screen.getByRole("region", { name: "Conversations" });
   expect(
-    pinned.compareDocumentPosition(recent) & Node.DOCUMENT_POSITION_FOLLOWING,
+    pinned.compareDocumentPosition(projects) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(
-    recent.compareDocumentPosition(projects) & Node.DOCUMENT_POSITION_FOLLOWING,
+    projects.compareDocumentPosition(recent) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
   expect(within(pinned).getByText("Pinned research")).toBeInTheDocument();
   expect(within(projects).queryByText("Pinned research")).toBeNull();
@@ -792,11 +788,14 @@ it("collapses Pinned and Projects but keeps Recents open", async () => {
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
   }
   expect(
-    within(screen.getByRole("region", { name: "Chats" })).getByRole("heading", {
-      name: "Chats",
-    }),
+    within(screen.getByRole("region", { name: "Conversations" })).getByRole(
+      "heading",
+      {
+        name: "Conversations",
+      },
+    ),
   ).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Chats" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Conversations" })).toBeNull();
 });
 
 it("groups attached chats with no listed project under Unknown project", () => {
@@ -980,7 +979,8 @@ it("switches the panel list from the rail, lists harnesses in the panel and open
   act(() => useAgentSettingsState.getState().close());
   expect(screen.queryByRole("button", { name: "Harnesses" })).toBeNull();
   expect(railButton("This machine · Running locally")).toBeEnabled();
-  expect(railButton("Provider usage & sign-in")).toBeEnabled();
+  expect(railButton("Claude Code usage & sign-in")).toBeEnabled();
+  expect(railButton("Codex usage & sign-in")).toBeEnabled();
 
   fireEvent.click(railButton("Home"));
   expect(screen.getByRole("button", { name: "New chat" })).toBeVisible();

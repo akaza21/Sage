@@ -9,6 +9,19 @@ import type { ArtifactAnnotation, ArtifactSummary } from "./types";
 const nextFrame = () =>
   new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
 
+export async function copyArtifactText(
+  text: string,
+  setCopied: (copied: boolean) => void,
+): Promise<void> {
+  try {
+    await navigator.clipboard?.writeText(text);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  } catch {
+    // Clipboard unavailable in constrained webview contexts.
+  }
+}
+
 export function toArtifactAnnotationContext(
   artifact: Pick<ArtifactSummary, "id" | "title" | "version">,
   annotation: ArtifactAnnotation,

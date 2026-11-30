@@ -171,7 +171,13 @@ export function LeftSidebar({
             aria-label="New chat"
             aria-keyshortcuts={usesMetaModifier() ? "Meta+N" : "Control+N"}
             disabled={projectTransitioning}
-            onClick={() => void createChat(null)}
+            onClick={() =>
+              void createChat(
+                project?.roots.length && !project.isInternal
+                  ? project.id
+                  : null,
+              )
+            }
           >
             <span className="project-action__box" aria-hidden="true">
               <Plus size={14} />

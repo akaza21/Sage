@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { FileText, Globe2 } from "../../ui/leanIcons";
+import { FileText, Globe } from "../../ui/leanIcons";
 import { Workflow } from "../../ui/leanIconNodesLazy";
 import { openAgentPaneView } from "../../workbench/agentPaneViewOpen";
 import { useChatArtifacts } from "../../workbench/chatArtifactsStore";
@@ -12,7 +12,7 @@ const KIND_LABEL: Record<ArtifactKind, string> = {
 };
 
 function kindIcon(kind: ArtifactKind) {
-  if (kind === "html") return <Globe2 size={15} aria-hidden="true" />;
+  if (kind === "html") return <Globe size={15} aria-hidden="true" />;
   if (kind === "diagram") return <Workflow size={15} aria-hidden="true" />;
   return <FileText size={15} aria-hidden="true" />;
 }
@@ -48,7 +48,7 @@ export function ArtifactsListView({
   return (
     <div className="artifact-surface artifact-surface--list">
       <header className="artifact-surface__header">
-        <div className="artifact-surface__title-group">
+        <div className="artifact-surface__identity">
           <h2 className="artifact-surface__title">Artifacts</h2>
           <span className="artifact-surface__badge">{artifacts.length}</span>
         </div>

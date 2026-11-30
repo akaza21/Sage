@@ -15,7 +15,10 @@ import {
   cachedHarnessModels,
   harnessModelIdentity,
 } from "../../app/harnessModelCache";
-import type { HarnessDefinition } from "../../domain/harness";
+import {
+  harnessUnavailableReason,
+  type HarnessDefinition,
+} from "../../domain/harness";
 import type { ComposerModelChoice } from "./ChatModelPicker";
 import { composerModelName } from "./composerModelName";
 import type { DraftEffort } from "./DraftEffortControl";
@@ -46,7 +49,9 @@ export function collectStarredEntries(
   const entries: StarredModelEntry[] = [];
   for (const harness of tabs) {
     const key = harness.bindingId ?? harness.id;
-    const ids = allStarred[key] ?? (harness.id !== key ? allStarred[harness.id] : undefined);
+    const ids =
+      allStarred[key] ??
+      (harness.id !== key ? allStarred[harness.id] : undefined);
     if (!ids?.length) continue;
     const known =
       harness.id === selectedHarnessId
@@ -98,6 +103,20 @@ export function unavailableSummary(
   ]
     .filter(Boolean)
     .join(" · ");
+}
+
+export function emptyModelsMessage(harness: HarnessDefinition | null): string {
+  if (!harness) return "No models available for this harness";
+  if (harness.installState === "notInstalled")
+    return `${harness.name} isn't installed`;
+  if (harness.installState === "installing")
+    return `Installing ${harness.name}…`;
+  if (harness.installState === "detecting") return `Checking ${harness.name}…`;
+  if (harness.installState === "unavailable")
+    return harnessUnavailableReason(harness.unavailableReason, harness.name);
+  return harness.accountModelDiscovery
+    ? `No configured provider models available for ${harness.name}`
+    : "No models available for this harness";
 }
 
 export function moveHorizontalFocus(

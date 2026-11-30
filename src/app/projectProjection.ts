@@ -21,7 +21,11 @@ export function currentProjectLayout(
         : state.tabs.map(positionTab),
     activeTabId,
     selectedRootId: state.selectedRootId,
-    selectedResource: state.selectedResource,
+    // Root selection is represented by `selectedRootId` alone; Rust rejects
+    // an empty `selectedResource.relativePath` when persisting a layout.
+    selectedResource: state.selectedResource?.relativePath
+      ? state.selectedResource
+      : null,
   };
 }
 

@@ -39,15 +39,16 @@ export const artifactsDesktop = {
     artifactId: string,
     version?: number,
   ): Promise<ArtifactRecord> {
-    const raw = await invokeNative<unknown>("read_chat_artifact", {
-      request: {
-        projectId,
-        chatId,
-        artifactId,
-        ...(version !== undefined ? { version } : {}),
-      },
-    });
-    const parsed = parseArtifactRecord(raw);
+    const parsed = parseArtifactRecord(
+      await invokeNative<unknown>("read_chat_artifact", {
+        request: {
+          projectId,
+          chatId,
+          artifactId,
+          ...(version !== undefined ? { version } : {}),
+        },
+      }),
+    );
     if (!parsed) throw new Error("Artifact payload failed validation.");
     return parsed;
   },

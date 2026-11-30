@@ -81,13 +81,11 @@ it("summarises background tasks on one line and stops a running one", () => {
       }}
     />,
   );
-  expect(screen.queryByText("Dev server")).toBeNull();
-  expect(screen.queryByText(/Hook format/)).toBeNull();
-  // No task header here (a side chat or Editor), so the list opens in place.
-  fireEvent.click(
-    screen.getByRole("button", { name: "2 background tasks · 1 running" }),
-  );
+  expect(screen.getByText("Dev server")).toBeVisible();
+  expect(screen.getByText("Running")).toBeVisible();
   expect(screen.getByText("Lint")).toBeVisible();
+  expect(screen.getByText("Done")).toBeVisible();
+  expect(screen.queryByText(/Hook format/)).toBeNull();
   const stops = screen.getAllByRole("button", { name: "Stop" });
   expect(stops).toHaveLength(1);
   fireEvent.click(stops[0]);

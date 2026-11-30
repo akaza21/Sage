@@ -161,6 +161,7 @@ pub(crate) fn handle_main_invoke(invoke: tauri::ipc::Invoke) -> bool {
         commands::acp::usage::set_acp_provider_spend_budget,
         commands::acp::artifacts::list_chat_artifacts,
         commands::acp::artifacts::read_chat_artifact,
+        commands::acp::artifacts::update_chat_artifact,
         commands::acp::artifacts::create_artifact_annotation,
         commands::acp::artifacts::resolve_artifact_annotation,
         commands::acp::artifacts::delete_artifact_annotation,

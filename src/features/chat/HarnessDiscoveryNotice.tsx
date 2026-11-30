@@ -15,6 +15,8 @@ import { useAgentSettingsState } from "../settings/agentSettingsState";
 import "./build-notice.css";
 
 /** Facts are shared; Settings retains its existing presentation until its phase. */
+export { AgentRailTelemetry } from "./AgentRailFooter";
+
 export function HarnessDiscoveryNotice({
   harness: provided,
   discoveryPhase,

@@ -64,7 +64,11 @@ export function agentArtifactOwnerIsCurrent(
 export async function openAgentArtifact(
   intent: AgentArtifactOpenIntent,
 ): Promise<boolean> {
-  if (!validAgentArtifactOwner(intent.owner)) return false;
+  if (
+    !validAgentArtifactOwner(intent.owner) ||
+    !intent.resource.relativePath.trim()
+  )
+    return false;
   const projectGeneration = useWorkbenchStore.getState().projectGeneration;
   if (!agentArtifactOwnerIsCurrent(intent.owner, projectGeneration)) {
     return false;

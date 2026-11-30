@@ -159,10 +159,9 @@ export const createHarnessSlice: StateCreator<
       });
       return;
     }
-    const identity = usesAccountModelDiscovery
-      ? null
-      : harnessModelIdentity(harness);
+    const identity = harnessModelIdentity(harness);
     const cached = cachedHarnessModels(identity);
+    const directCache = cached && !usesAccountModelDiscovery;
     // The listing kept from the last start stays shown while this one is
     // asked; the phase stays unsettled, so nothing sends with it.
     const shown =
@@ -176,7 +175,7 @@ export const createHarnessSlice: StateCreator<
         selectedModelId: preferredModelId(shown, previousModelId),
       }),
       harnessRequestGeneration: requestGeneration,
-      harnessDiscoveryPhase: cached
+      harnessDiscoveryPhase: directCache
         ? "ready"
         : detecting || usesAccountModelDiscovery
           ? "checking"
@@ -185,7 +184,7 @@ export const createHarnessSlice: StateCreator<
       harnessAccount: null,
     });
     if (detecting) return;
-    if (cached) {
+    if (directCache) {
       list(harnessId, identity, generation, projectId, requestGeneration).catch(
         () => undefined,
       );
@@ -222,6 +221,7 @@ export const createHarnessSlice: StateCreator<
         }
         // The desktop decoder already owns a fresh, validated catalog.
         const models = response.models.slice();
+        rememberHarnessModels(identity, models);
         // Signed out, the catalog is still listed; sign-in gates a send.
         set({
           harnessAccount: response.account,

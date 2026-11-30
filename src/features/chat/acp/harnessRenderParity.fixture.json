@@ -38,8 +38,7 @@
         "  the guide",
         "  .",
         "group \"Message actions\"",
-        "button \"Copy\"",
-        "button \"More actions\""
+        "button \"Copy\""
       ]
     },
     "toolCompletes": {
@@ -152,8 +151,7 @@
         "article",
         "  The read failed.",
         "group \"Message actions\"",
-        "button \"Copy\"",
-        "button \"More actions\""
+        "button \"Copy\""
       ]
     },
     "commandWithOutput": {
@@ -190,12 +188,12 @@
         "summary \"Ran echo hello, Completed, 1s\"",
         "  Ran echo hello",
         "group \"echo hello\"",
-        "note",
-        "  Shell",
-        "  $ echo hello",
-        "  hello",
         "status",
-        "  ✓ Success"
+        "  ✓ Success",
+        "  $ echo hello",
+        "summary",
+        "  Output",
+        "  hello"
       ]
     },
     "fileEditWithDiff": {
@@ -412,8 +410,7 @@
         "article",
         "  Switching to main.rs.",
         "group \"Message actions\"",
-        "button \"Copy\"",
-        "button \"More actions\""
+        "button \"Copy\""
       ]
     }
   },

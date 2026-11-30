@@ -73,9 +73,15 @@
   font-size: var(--font-size-2xs);
 }
 
-.acp-artifact-card__comments {
+.acp-artifact-card__comments,
+[data-artifact-kind="diagram"] .acp-artifact-card__badge {
   background: var(--color-accent-muted);
   color: var(--color-accent-text);
+}
+
+[data-artifact-kind="html"] .acp-artifact-card__badge {
+  background: var(--color-success-muted);
+  color: var(--color-success);
 }
 
 .acp-artifact-card__summary {
@@ -114,8 +120,12 @@
 .acp-artifact-card__btn--primary {
   background: var(--color-accent);
   color: var(--color-accent-foreground);
-  border-color: var(--color-accent);
   font-weight: var(--font-weight-medium);
+}
+
+.acp-artifact-card__btn--primary,
+.acp-artifact-card:hover {
+  border-color: var(--color-accent);
 }
 
 .acp-artifact-card__btn--primary:hover {

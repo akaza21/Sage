@@ -1,13 +1,7 @@
 import { memo, useId } from "react";
 import { openSubagentTab } from "../../../app/openSubagentTab";
 import { attributedSubagentKey } from "../../../app/subagentPaneStore";
-import {
-  Check,
-  ChevronRight,
-  Circle,
-  CircleX,
-  LoaderCircle,
-} from "../../../ui/leanIcons";
+import { ChevronRight } from "../../../ui/leanIcons";
 import { LazyModuleBoundary } from "../../../ui/LazyModuleBoundary";
 import {
   collaborationRows,
@@ -40,43 +34,12 @@ type SubagentRowEntry = SubagentEntry & {
 
 const ROW_VERBS: Record<SubagentRowState, string> = {
   "started working": "Started",
-  finished: "Started",
+  finished: "Done",
   "failed to start": "Failed to start",
   failed: "Failed",
   stopped: "Stopped",
   "outcome unknown": "Outcome unknown",
 };
-
-function SubagentInlineIcon({ state }: { state: SubagentRowState }) {
-  if (state === "started working") {
-    return (
-      <LoaderCircle
-        size={13}
-        className="acp-subagent-row__spinner"
-        aria-hidden="true"
-      />
-    );
-  }
-  if (state === "finished") {
-    return (
-      <Check size={13} className="acp-subagent-row__check" aria-hidden="true" />
-    );
-  }
-  if (
-    state === "failed to start" ||
-    state === "failed" ||
-    state === "stopped"
-  ) {
-    return (
-      <CircleX
-        size={13}
-        className="acp-subagent-row__error"
-        aria-hidden="true"
-      />
-    );
-  }
-  return <Circle size={13} aria-hidden="true" />;
-}
 
 function targetFor(agent?: SubagentRowEntry) {
   return agent?.source
@@ -170,6 +133,14 @@ function CollaborationItemContent({
         }
       : undefined;
 
+    const preview =
+      allAgents.length === 1 &&
+      items.length === 1 &&
+      item.payload.operation === "spawnAgent" &&
+      item.payload.summary !== "Waiting for children"
+        ? item.payload.summary.trim()
+        : "";
+
     const renderEntry = (
       verb: string,
       state: typeof rootState,
@@ -177,9 +148,17 @@ function CollaborationItemContent({
       onOpen?: () => void,
       key?: string,
     ) => (
-      <div key={key} className="acp-subagent-row__entry">
-        <span className="acp-subagent-row__verb">{verb}</span>
-        <SubagentInlineIcon state={state} />
+      <div key={key}>
+        <span
+          className={`acp-subagent-row__verb${
+            state === "finished" || state === "started working"
+              ? ` acp-subagent-row__${state === "finished" ? "check" : "spinner"}`
+              : ""
+          }`}
+          data-state={state}
+        >
+          {verb}
+        </span>
         {onOpen ? (
           <button
             type="button"
@@ -190,8 +169,9 @@ function CollaborationItemContent({
             {text}
           </button>
         ) : (
-          <span className="acp-subagent-row__label">{text}</span>
+          <span>{text}</span>
         )}
+        {preview ? <p>{preview}</p> : null}
       </div>
     );
 
@@ -229,16 +209,12 @@ function CollaborationItemContent({
                 fallbackOpen ? () => openSubagentTab(fallbackOpen) : undefined,
               )
             : null}
-          {working ? (
-            <p className="acp-subagent-row__waiting">Waiting for subagent</p>
-          ) : null}
+          {working ? <p>Waiting for subagent</p> : null}
         </div>
         {messages.map((message) => (
           <details key={message.id} className="acp-subagent-message">
             <summary className="acp-subagent-message__summary">
-              <span className="acp-subagent-message__label">
-                Message from {message.sender}
-              </span>
+              <span>Message from {message.sender}</span>
               <ChevronRight
                 size={14}
                 className="acp-subagent-message__chevron"

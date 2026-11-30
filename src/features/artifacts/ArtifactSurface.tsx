@@ -1,24 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
-import { useWorkbenchStore } from "../../app/store";
-import { isArtifactAnnotation } from "../../domain/artifactAnnotationContext";
+import { lazy, Suspense } from "react";
 import { ArrowRight } from "../../ui/leanIcons";
-import { useArtifactSummary } from "../../workbench/chatArtifactsStore";
-import { upsertChatArtifact } from "./artifactStoreActions";
 import { ArtifactDiagramView } from "./ArtifactDiagramView";
 import { ArtifactDiffView } from "./ArtifactDiffView";
-import { ArtifactHtmlView } from "./ArtifactHtmlView";
 import { ArtifactMarkdownView } from "./ArtifactMarkdownView";
-import { ArtifactSurfaceHeader } from "./ArtifactSurfaceHeader";
+import { ArtifactSourcePane } from "./ArtifactSourcePane";
 import {
-  attachArtifactAnnotationToChat,
-  detachArtifactAnnotationFromChat,
-  submitPromptToChat,
-  toArtifactAnnotationContext,
-} from "./artifactActions";
-import { artifactsDesktop } from "./artifactsDesktop";
-import { triggerBlobDownload } from "./diagramExport";
-import type { ArtifactAnnotation, ArtifactKind, ArtifactRecord } from "./types";
+  ArtifactSurfaceHeader,
+  type ArtifactViewMode,
+} from "./ArtifactSurfaceHeader";
+import { useArtifactSurfaceState } from "./useArtifactSurfaceState";
 import "./artifact-surface.css";
+
+const ArtifactHtmlView = lazy(() => import("./ArtifactHtmlView"));
 
 export { ArtifactsListView } from "./ArtifactsListView";
 export interface ArtifactSurfaceProps {
@@ -30,21 +23,6 @@ export interface ArtifactSurfaceProps {
   onRestorePane?: () => void;
 }
 
-const DOWNLOAD_META: Record<ArtifactKind, { ext: string; mime: string }> = {
-  markdown: { ext: "md", mime: "text/markdown;charset=utf-8" },
-  diagram: { ext: "mmd", mime: "text/plain;charset=utf-8" },
-  html: { ext: "html", mime: "text/html;charset=utf-8" },
-};
-
-function sanitizeFilename(title: string): string {
-  const slug = title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 64);
-  return slug || "artifact";
-}
-
 export function ArtifactSurface({
   projectId,
   chatId,
@@ -53,258 +31,14 @@ export function ArtifactSurface({
   onToggleFullView,
   onRestorePane,
 }: ArtifactSurfaceProps) {
-  const targetKey = `${projectId}\u0000${chatId}\u0000${artifactId}`;
-  const liveSummary = useArtifactSummary(chatId, artifactId);
-  const [versionState, setVersionState] = useState<{
-    targetKey: string;
-    version: number | null;
-  }>({ targetKey, version: null });
-  const [reloadNonce, setReloadNonce] = useState(0);
-  const [loadState, setLoadState] = useState<{
-    fetchKey: string;
-    record: ArtifactRecord | null;
-    error: string | null;
-  } | null>(null);
-  const [diffResult, setDiffResult] = useState<{
-    diffKey: string;
-    record: ArtifactRecord | null;
-  } | null>(null);
-  const [diffToggle, setDiffToggle] = useState<{
-    targetKey: string;
-    open: boolean;
-  }>({ targetKey, open: false });
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [busyAnnotationId, setBusyAnnotationId] = useState<string | null>(null);
+  const s = useArtifactSurfaceState({
+    projectId,
+    chatId,
+    artifactId,
+    onRestorePane,
+  });
 
-  const selectedVersion =
-    versionState.targetKey === targetKey ? versionState.version : null;
-  const showDiff = diffToggle.targetKey === targetKey ? diffToggle.open : false;
-  const setSelectedVersion = (version: number | null) =>
-    setVersionState({ targetKey, version });
-  const setShowDiff = (updater: boolean | ((value: boolean) => boolean)) =>
-    setDiffToggle((prev) => {
-      const current = prev.targetKey === targetKey ? prev.open : false;
-      return {
-        targetKey,
-        open: typeof updater === "function" ? updater(current) : updater,
-      };
-    });
-
-  const liveVersion = liveSummary?.version ?? 0;
-  const liveUpdatedAt = liveSummary?.updatedAt ?? 0;
-  const liveUnresolved = liveSummary?.unresolvedAnnotationCount ?? 0;
-  const fetchKey = `${targetKey}:${selectedVersion ?? "latest"}:${liveVersion}:${liveUpdatedAt}:${liveUnresolved}:${reloadNonce}`;
-
-  useEffect(() => {
-    let active = true;
-    void artifactsDesktop
-      .readChatArtifact(
-        projectId,
-        chatId,
-        artifactId,
-        selectedVersion ?? undefined,
-      )
-      .then((loaded) => {
-        if (!active) return;
-        setLoadState({ fetchKey, record: loaded, error: null });
-        upsertChatArtifact(loaded);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setLoadState((prev) => ({
-          fetchKey,
-          record: prev?.record?.id === artifactId ? prev.record : null,
-          error: err instanceof Error ? err.message : String(err),
-        }));
-      });
-    return () => {
-      active = false;
-    };
-  }, [artifactId, chatId, fetchKey, projectId, selectedVersion]);
-
-  const record = loadState?.record?.id === artifactId ? loadState.record : null;
-  const loading = !record && loadState?.fetchKey !== fetchKey;
-  const error =
-    actionError ?? (loadState?.fetchKey === fetchKey ? loadState.error : null);
-
-  const activeVersion = record?.requestedVersion ?? 1;
-  const diffKey = `${targetKey}:${activeVersion}`;
-  useEffect(() => {
-    if (!showDiff || activeVersion <= 1) return;
-    let active = true;
-    void artifactsDesktop
-      .readChatArtifact(projectId, chatId, artifactId, activeVersion - 1)
-      .then((prev) => {
-        if (active) setDiffResult({ diffKey, record: prev });
-      })
-      .catch(() => {
-        if (active) setDiffResult({ diffKey, record: null });
-      });
-    return () => {
-      active = false;
-    };
-  }, [activeVersion, artifactId, chatId, diffKey, projectId, showDiff]);
-
-  const previousRecord =
-    showDiff && activeVersion > 1 && diffResult?.diffKey === diffKey
-      ? diffResult.record
-      : null;
-
-  const refresh = useCallback(() => {
-    setActionError(null);
-    setReloadNonce((n) => n + 1);
-  }, []);
-
-  const handleCopy = useCallback(async () => {
-    if (!record) return;
-    try {
-      await navigator.clipboard?.writeText(record.content);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    } catch {
-      // Clipboard unavailable in constrained webview contexts.
-    }
-  }, [record]);
-
-  const handleDownload = useCallback(() => {
-    if (!record) return;
-    const isRawSvg =
-      record.kind === "diagram" &&
-      /^\s*(?:<\?xml[\s\S]*?\?>\s*)?<svg\b/iu.test(record.content);
-    const meta = DOWNLOAD_META[record.kind];
-    triggerBlobDownload(
-      `${sanitizeFilename(record.title)}-v${record.requestedVersion}.${isRawSvg ? "svg" : meta.ext}`,
-      new Blob([record.content], {
-        type: isRawSvg ? "image/svg+xml;charset=utf-8" : meta.mime,
-      }),
-    );
-  }, [record]);
-
-  const handleCreateAnnotation = useCallback(
-    async (input: {
-      quote: string;
-      anchor: string;
-      comment: string;
-      version: number;
-    }): Promise<boolean> => {
-      if (!record) return false;
-      try {
-        const created = await artifactsDesktop.createArtifactAnnotation({
-          projectId,
-          chatId,
-          artifactId: record.id,
-          version: input.version,
-          quote: input.quote,
-          anchor: input.anchor,
-          comment: input.comment,
-        });
-        attachArtifactAnnotationToChat(chatId, record, created);
-        refresh();
-        return true;
-      } catch (err) {
-        setActionError(err instanceof Error ? err.message : String(err));
-        return false;
-      }
-    },
-    [chatId, projectId, record, refresh],
-  );
-
-  const handleToggleAttach = useCallback(
-    (annotation: ArtifactAnnotation) => {
-      if (!record) return;
-      const attached = useWorkbenchStore
-        .getState()
-        .chatUiById[chatId]?.attachedContext.some(
-          (ctx) =>
-            isArtifactAnnotation(ctx) &&
-            ctx.artifactId === record.id &&
-            ctx.annotationId === annotation.id,
-        );
-      if (attached) {
-        detachArtifactAnnotationFromChat(chatId, record.id, annotation.id);
-      } else {
-        attachArtifactAnnotationToChat(chatId, record, annotation);
-      }
-    },
-    [chatId, record],
-  );
-
-  const handleResolveAnnotation = useCallback(
-    (annotationId: string, resolved: boolean) => {
-      if (!record) return;
-      setBusyAnnotationId(annotationId);
-      void artifactsDesktop
-        .resolveArtifactAnnotation({
-          projectId,
-          chatId,
-          artifactId: record.id,
-          annotationId,
-          resolved,
-        })
-        .then(() => {
-          if (resolved) {
-            detachArtifactAnnotationFromChat(chatId, record.id, annotationId);
-          }
-          refresh();
-        })
-        .catch((err) => {
-          setActionError(err instanceof Error ? err.message : String(err));
-        })
-        .finally(() => setBusyAnnotationId(null));
-    },
-    [chatId, projectId, record, refresh],
-  );
-
-  const handleDeleteAnnotation = useCallback(
-    (annotationId: string) => {
-      if (!record) return;
-      setBusyAnnotationId(annotationId);
-      void artifactsDesktop
-        .deleteArtifactAnnotation({
-          projectId,
-          chatId,
-          artifactId: record.id,
-          annotationId,
-        })
-        .then(() => {
-          detachArtifactAnnotationFromChat(chatId, record.id, annotationId);
-          refresh();
-        })
-        .catch((err) => {
-          setActionError(err instanceof Error ? err.message : String(err));
-        })
-        .finally(() => setBusyAnnotationId(null));
-    },
-    [chatId, projectId, record, refresh],
-  );
-
-  const submitReview = useCallback(() => {
-    if (!record || record.unresolvedAnnotations.length === 0) return;
-    const contexts = record.unresolvedAnnotations.map((item) =>
-      toArtifactAnnotationContext(record, item),
-    );
-    const count = contexts.length;
-    void submitPromptToChat(
-      chatId,
-      `Please address the ${count} review comment${count === 1 ? "" : "s"} on "${record.title}" (v${record.requestedVersion}).`,
-      { contexts, onRestorePane },
-    );
-  }, [chatId, onRestorePane, record]);
-
-  const handleProceed = useCallback(() => {
-    if (!record) return;
-    const contexts = record.unresolvedAnnotations.map((item) =>
-      toArtifactAnnotationContext(record, item),
-    );
-    void submitPromptToChat(
-      chatId,
-      `Proceed with "${record.title}" (v${record.requestedVersion}).`,
-      { contexts, onRestorePane },
-    );
-  }, [chatId, onRestorePane, record]);
-
-  if (loading && !record) {
+  if (s.loading && !s.record) {
     return (
       <div className="artifact-surface artifact-surface--empty">
         <p role="status" className="artifact-surface__loading">
@@ -314,72 +48,97 @@ export function ArtifactSurface({
     );
   }
 
-  if (error && !record) {
+  if (s.error && !s.record) {
     return (
       <div className="artifact-surface artifact-surface--empty">
         <p role="alert" className="artifact-surface__error">
-          {error}
+          {s.error}
         </p>
       </div>
     );
   }
 
+  const record = s.record;
   if (!record) return null;
 
+  const activeMode: ArtifactViewMode =
+    record.kind !== "markdown" && s.viewMode === "edit" ? "code" : s.viewMode;
   const unresolvedCount = record.unresolvedAnnotations.length;
   const hasFooter = unresolvedCount > 0 || record.actionable;
+  const diffPending =
+    s.showDiff && record.requestedVersion > 1 && !s.previousRecord;
+  const diffReady =
+    s.showDiff && record.requestedVersion > 1 && Boolean(s.previousRecord);
+  const sourceMode = !diffReady && activeMode !== "preview" ? activeMode : null;
 
   return (
     <div className="artifact-surface" data-artifact-kind={record.kind}>
       <ArtifactSurfaceHeader
         record={record}
-        showDiff={showDiff}
-        copied={copied}
+        showDiff={s.showDiff}
+        viewMode={activeMode}
+        copied={s.copied}
         maximized={maximized}
-        onSelectVersion={(next) => {
-          setSelectedVersion(next);
-          if (next !== null && next <= 1) setShowDiff(false);
-        }}
-        onToggleDiff={() => setShowDiff((value) => !value)}
-        onCopy={() => void handleCopy()}
-        onDownload={handleDownload}
+        onSelectVersion={s.setSelectedVersion}
+        onToggleDiff={s.toggleDiff}
+        onChangeViewMode={s.setViewMode}
+        onCopy={s.handleCopy}
+        onDownload={s.handleDownload}
         onToggleFullView={onToggleFullView}
       />
 
-      {error ? (
+      {s.error ? (
         <p role="alert" className="artifact-surface__error-banner">
-          {error}
+          {s.error}
         </p>
       ) : null}
 
       <div className="artifact-surface__body">
-        {showDiff && record.requestedVersion > 1 ? (
-          previousRecord ? (
-            <ArtifactDiffView
-              previousVersion={previousRecord.requestedVersion}
-              currentVersion={record.requestedVersion}
-              previousContent={previousRecord.content}
-              currentContent={record.content}
-            />
-          ) : (
-            <p role="status" className="artifact-surface__loading">
-              Loading version diff…
-            </p>
-          )
+        {diffPending ? (
+          <p role="status" className="artifact-surface__loading">
+            Loading version diff…
+          </p>
+        ) : diffReady && s.previousRecord ? (
+          <ArtifactDiffView
+            previousVersion={s.previousRecord.requestedVersion}
+            currentVersion={record.requestedVersion}
+            previousContent={s.previousRecord.content}
+            currentContent={record.content}
+          />
+        ) : sourceMode ? (
+          <ArtifactSourcePane
+            key={`${s.targetKey}:${record.requestedVersion}:${sourceMode}`}
+            mode={sourceMode}
+            kind={record.kind}
+            content={record.content}
+            saving={s.savingEdit}
+            error={s.error}
+            onSaveMarkdown={s.handleSaveEdit}
+            onCancelEdit={() => s.setViewMode("preview")}
+          />
+        ) : record.kind === "html" ? (
+          <Suspense
+            fallback={
+              <p role="status" className="artifact-surface__loading">
+                Loading…
+              </p>
+            }
+          >
+            <ArtifactHtmlView html={record.content} title={record.title} />
+          </Suspense>
         ) : record.kind === "markdown" ? (
           <ArtifactMarkdownView
             artifact={record}
-            busyAnnotationId={busyAnnotationId}
-            onCreateAnnotation={handleCreateAnnotation}
-            onToggleAttachAnnotation={handleToggleAttach}
-            onResolveAnnotation={handleResolveAnnotation}
-            onDeleteAnnotation={handleDeleteAnnotation}
-            onSubmitReview={submitReview}
+            busyAnnotationId={s.busyAnnotationId}
+            onCreateAnnotation={s.handleCreateAnnotation}
+            onToggleAttachAnnotation={s.handleToggleAttach}
+            onResolveAnnotation={s.handleResolveAnnotation}
+            onDeleteAnnotation={s.handleDeleteAnnotation}
+            onSubmitReview={s.submitReview}
+            onQuickAction={s.handleQuickAction}
           />
-        ) : record.kind === "diagram" ? (
-          <ArtifactDiagramView source={record.content} title={record.title} />
         ) : (
-          <ArtifactHtmlView html={record.content} title={record.title} />
+          <ArtifactDiagramView source={record.content} title={record.title} />
         )}
       </div>
 
@@ -389,7 +148,7 @@ export function ArtifactSurface({
             <button
               type="button"
               className="artifact-surface__btn artifact-surface__btn--primary"
-              onClick={submitReview}
+              onClick={s.submitReview}
             >
               Submit Review ({unresolvedCount})
             </button>
@@ -398,7 +157,7 @@ export function ArtifactSurface({
             <button
               type="button"
               className="artifact-surface__btn artifact-surface__btn--primary"
-              onClick={handleProceed}
+              onClick={s.handleProceed}
             >
               Proceed
               <ArrowRight size={13} aria-hidden="true" />

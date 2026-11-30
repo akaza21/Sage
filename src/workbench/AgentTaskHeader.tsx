@@ -21,15 +21,9 @@ import { chatDisplayTitle } from "../domain/chatTitle";
 import type { WorkbenchTab } from "../domain/workbench";
 import type { ChatLiveSnapshot } from "../features/chat/acp/chatLiveSnapshot";
 import type { AgentSessionChrome } from "../app/agentChatOwner";
-import {
-  AgentHeaderMore,
-  ProjectChatActionMenu,
-} from "./ProjectChatActionMenu";
 import "./agent-subagent-summary.css";
-
 import { useDismissLayer } from "../ui/dismissLayer";
 import { AgentTaskStatus } from "./AgentTaskStatus";
-import { isSideChatId } from "./sideChatState";
 import { AgentTaskResourcesPart } from "./agentTaskHeaderLazy";
 import { AgentNavigationPart } from "./agentNavigationLazy";
 
@@ -41,14 +35,13 @@ function preloadResources() {
 
 export function AgentTaskHeader({
   tab,
-  chatCount,
   snapshot,
   sessionChrome,
   showNewChat = false,
   draft = false,
 }: {
   tab: WorkbenchTab | null;
-  chatCount: number;
+  chatCount?: number;
   snapshot: ChatLiveSnapshot | null;
   sessionChrome?: AgentSessionChrome | null;
   showNewChat?: boolean;
@@ -61,8 +54,6 @@ export function AgentTaskHeader({
     (state) => state.projectTransitioning,
   );
   const generation = useWorkbenchStore((state) => state.projectGeneration);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [renaming, setRenaming] = useState(false);
   const [resourcesOpen, setResourcesOpen] = useState(false);
   const [showAllSources, setShowAllSources] = useState(false);
   useEffect(() => {
@@ -71,12 +62,10 @@ export function AgentTaskHeader({
   }, []);
   const resourcesTriggerRef = useRef<HTMLButtonElement | null>(null);
   const resourcesId = useId();
-  const renameId = `${resourcesId}-rename`;
   const dismissPending = useCallback(() => {
     if (!document.getElementById(resourcesId)) setResourcesOpen(false);
-    if (!document.getElementById(renameId)) setRenaming(false);
-  }, [resourcesId, renameId]);
-  useDismissLayer(resourcesOpen || renaming, {
+  }, [resourcesId]);
+  useDismissLayer(resourcesOpen, {
     inside: [resourcesTriggerRef],
     onOutside: dismissPending,
   });
@@ -117,8 +106,6 @@ export function AgentTaskHeader({
     ]);
     setResourcesOpen(false);
     setShowAllSources(false);
-    setRenaming(false);
-    setMenuOpen(false);
   }
   useLayoutEffect(() => {
     if (restoreFocus) resourcesTriggerRef.current?.focus();
@@ -211,34 +198,16 @@ export function AgentTaskHeader({
       </header>
     );
   if (!tab || !project) return null;
-  const currentTab = tab;
-  const currentProject = project;
-  const title = chatDisplayTitle(currentTab.title);
-  const heading = (
-    <strong className="agent-task-header__title" title={title}>
-      {title}
-    </strong>
-  );
+  const title = chatDisplayTitle(tab.title);
 
   return (
     <header className="agent-task-header" {...headerEvents}>
       {showNewChat ? <AgentNavigationPart part="AgentNewChatButton" /> : null}
       <div className="agent-task-header__breadcrumb">
         <span className="agent-task-header__folder" aria-hidden="true" />
-        {renaming ? (
-          <AgentTaskResourcesPart
-            part="AgentTaskRenameForm"
-            id={renameId}
-            title={title}
-            chatId={currentTab.id}
-            projectId={currentProject.id}
-            disabled={projectTransitioning}
-            onCancel={() => setRenaming(false)}
-            fallback={heading}
-          />
-        ) : (
-          heading
-        )}
+        <strong className="agent-task-header__title" title={title}>
+          {title}
+        </strong>
       </div>
       <AgentTaskStatus
         chatId={tab.id}
@@ -246,35 +215,6 @@ export function AgentTaskHeader({
         status={tab.status}
         harnessStatus={sessionChrome?.harnessStatus}
       />
-      {isSideChatId(tab?.id) ? null : (
-        <AgentHeaderMore
-          scope={resourcesScope}
-          title={title}
-          projectName={currentProject.name}
-          disabled={projectTransitioning || renaming}
-          onDismiss={() => setMenuOpen(false)}
-        >
-          <ProjectChatActionMenu
-            chatId={currentTab.id}
-            chatTitle={`${title} task`}
-            pinned={currentTab.pinned}
-            open={menuOpen}
-            disabled={projectTransitioning || renaming}
-            archiveDisabled={projectTransitioning || chatCount <= 1}
-            projectId={currentProject.id}
-            onOpenChange={setMenuOpen}
-            onRename={() => {
-              setRenaming(true);
-              // Keep Escape/Tab dismissal reachable while the rename
-              // form loads.
-              resourcesTriggerRef.current?.focus();
-            }}
-            sessionChrome={sessionChrome}
-            triggerLabel={`More chat actions in ${currentProject.name}`}
-            triggerRole="menuitem"
-          />
-        </AgentHeaderMore>
-      )}
       {resources}
     </header>
   );

@@ -40,33 +40,53 @@ export function BackgroundTerminals({
   };
   return (
     <details className="acp-background-terminals">
-      <summary>Background terminals ({terminals.length})</summary>
+      <summary>
+        <span>Background terminals ({terminals.length})</span>
+        <span className="acp-background-terminals__badge">Running</span>
+      </summary>
       <ul aria-label="Background terminals">
         {terminals.map((terminal) => {
           const where = place(terminal.cwd, rootLabels);
           return (
-            <li key={terminal.handle}>
-              <code title={terminal.command}>{terminal.command}</code>
-              {where ? <span>{where}</span> : null}
-              {onShowOutput ? (
+            <li
+              key={terminal.handle}
+              className="acp-background-terminals__card"
+            >
+              <div className="acp-background-terminals__main">
+                <i
+                  className="acp-background-terminals__spinner"
+                  aria-hidden="true"
+                />
+                <div className="acp-background-terminals__copy">
+                  <code title={terminal.command}>{terminal.command}</code>
+                  {where ? (
+                    <span className="acp-background-terminals__where">
+                      {where}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              <div className="acp-background-terminals__actions">
+                {onShowOutput ? (
+                  <button
+                    className="button button--compact"
+                    type="button"
+                    aria-label={`Show output of ${terminal.command}`}
+                    onClick={() => onShowOutput(terminal)}
+                  >
+                    Output
+                  </button>
+                ) : null}
                 <button
                   className="button button--compact"
                   type="button"
-                  aria-label={`Show output of ${terminal.command}`}
-                  onClick={() => onShowOutput(terminal)}
+                  disabled={stopping}
+                  aria-label={`Stop ${terminal.command}`}
+                  onClick={() => stop(terminal.handle)}
                 >
-                  Output
+                  Stop
                 </button>
-              ) : null}
-              <button
-                className="button button--compact"
-                type="button"
-                disabled={stopping}
-                aria-label={`Stop ${terminal.command}`}
-                onClick={() => stop(terminal.handle)}
-              >
-                Stop
-              </button>
+              </div>
             </li>
           );
         })}

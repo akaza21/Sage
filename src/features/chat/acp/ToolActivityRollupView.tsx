@@ -33,11 +33,7 @@ export function ToolActivityRollup({
   const current = liveToolItem(rollup.items, turnEnded);
   const label =
     nested && rollup.items.length === 1
-      ? toolItemLabel(
-          rollup.items[0]!,
-          Boolean(current),
-          rollup.commandActivity === "declaredTest",
-        )
+      ? toolItemLabel(rollup.items[0]!, Boolean(current))
       : toolRollupLabel(
           rollup.kind,
           rollup.items,
@@ -94,15 +90,13 @@ export function ToolActivityRollup({
           {rollup.items.map((item) => (
             <div key={item.id} className="acp-tool-rollup__row">
               {rollup.kind !== "subagent" &&
+              rollup.kind !== "execute" &&
               (rollup.items.length > 1 ||
                 (!nested && namesCategory(rollup.kind))) ? (
                 <ToolActivityRollup
                   rollup={{
                     kind: item.payload.presentation.kind,
-                    commandActivity:
-                      item.payload.presentation.kind === "execute"
-                        ? item.payload.presentation.activity
-                        : "ordinary",
+                    commandActivity: "ordinary",
                     items: [item],
                   }}
                   interactive={interactive}

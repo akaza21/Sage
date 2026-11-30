@@ -10,13 +10,15 @@ export function CompactToolItem({ item, onOpenResource }: ToolItemProps) {
   const label = compactToolLabels[kind];
   if (label === undefined) return null;
   const { commandLine, output } = toolCommandContent(item);
-  const exit = presentation.kind === "execute" ? presentation.exitCode : null;
+  const execute = kind === "execute";
   // A failure reads as a quiet grey fact, as in the Worked-for row.
-  const outcome = exit
-    ? `Exited with code ${exit}`
-    : item.toolState === "completed"
-      ? "✓ Success"
-      : toolStateLabels[item.toolState];
+  const outcome =
+    execute && presentation.exitCode
+      ? `Exited with code ${presentation.exitCode}`
+      : item.toolState === "completed"
+        ? "✓ Success"
+        : toolStateLabels[item.toolState];
+
   return (
     <article
       className="acp-activity acp-tool-compact"
@@ -30,10 +32,11 @@ export function CompactToolItem({ item, onOpenResource }: ToolItemProps) {
         <ToolCommandFrame
           label={label}
           commandLine={
-            commandLine && kind === "execute" ? `$ ${commandLine}` : commandLine
+            execute && commandLine ? `$ ${commandLine}` : commandLine
           }
           output={output}
           outcome={outcome}
+          stepTitle={execute ? presentation.label : undefined}
         />
       ) : null}
       <ToolItemDetails

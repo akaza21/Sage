@@ -18,23 +18,29 @@ const KIND_META: Record<
   html: { label: "Interactive HTML", Icon: Globe },
 };
 
+export type ArtifactViewMode = "preview" | "code" | "edit";
+
 export function ArtifactSurfaceHeader({
   record,
   showDiff,
+  viewMode = "preview",
   copied,
   maximized,
   onSelectVersion,
   onToggleDiff,
+  onChangeViewMode,
   onCopy,
   onDownload,
   onToggleFullView,
 }: {
   record: ArtifactRecord;
   showDiff: boolean;
+  viewMode?: ArtifactViewMode;
   copied: boolean;
   maximized: boolean;
   onSelectVersion: (version: number | null) => void;
   onToggleDiff: () => void;
+  onChangeViewMode?: (mode: ArtifactViewMode) => void;
   onCopy: () => void;
   onDownload: () => void;
   onToggleFullView?: () => void;
@@ -55,18 +61,45 @@ export function ArtifactSurfaceHeader({
       </div>
 
       <div className="artifact-surface__controls">
+        {onChangeViewMode ? (
+          <div
+            className="artifact-surface__controls"
+            role="group"
+            aria-label="Artifact view mode"
+          >
+            {(
+              [
+                ["preview", "Preview"],
+                ["code", "Code"],
+                ...(record.kind === "markdown"
+                  ? ([["edit", "Edit"]] as const)
+                  : []),
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                className="artifact-surface__btn"
+                aria-pressed={!showDiff && viewMode === mode}
+                onClick={() => onChangeViewMode(mode)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : null}
         {record.versions.length > 0 ? (
           <select
             aria-label="Artifact version"
             className="artifact-surface__select"
-            value={String(record.requestedVersion)}
+            value={record.requestedVersion}
             onChange={(event) => {
               const next = Number.parseInt(event.target.value, 10);
               onSelectVersion(next === record.version ? null : next);
             }}
           >
             {record.versions.map((ver) => (
-              <option key={ver.version} value={String(ver.version)}>
+              <option key={ver.version} value={ver.version}>
                 v{ver.version}
                 {ver.version === record.version ? " (latest)" : ""}
               </option>
@@ -107,7 +140,7 @@ export function ArtifactSurfaceHeader({
           aria-label="Download artifact"
         >
           <Download size={13} aria-hidden="true" />
-          Save
+          Download
         </button>
 
         {onToggleFullView ? (

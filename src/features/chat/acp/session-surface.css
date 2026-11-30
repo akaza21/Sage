@@ -1,89 +1,146 @@
-.acp-session-surface {
-  display: grid;
-  gap: var(--space-1);
-  font-size: var(--font-size-xs);
-}
-
-.acp-session-surface__activities {
-  display: grid;
-  gap: var(--space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.acp-session-surface__activities li {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-}
-
-.acp-session-surface__label {
-  overflow: hidden;
-  color: var(--color-text-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.acp-session-surface__progress {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--color-text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.acp-session-surface__state {
-  margin-left: auto;
-  color: var(--color-text-secondary);
-}
-
-.acp-session-surface__activities button,
-.acp-session-surface__summary,
-.acp-session-surface__undo {
-  min-height: var(--control-height-compact);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  color: var(--color-text-primary);
-  background: transparent;
-  font: inherit;
-}
-
-.acp-session-surface__summary,
-.acp-session-surface__undo {
-  justify-self: start;
-}
-
+.acp-session-surface,
+.acp-session-surface__activities,
 .acp-session-surface__undo-group {
   display: grid;
   gap: var(--space-1);
 }
 
-.acp-session-surface__preview p {
+.acp-session-surface {
+  font-size: var(--font-size-xs);
+}
+
+.acp-session-surface__activities {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.acp-session-surface__activities li,
+.acp-session-surface__activities button,
+.acp-session-surface__undo {
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.acp-session-surface__activities li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--color-surface);
+}
+
+.acp-ss-main,
+.acp-ss-acts {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.acp-ss-main,
+.acp-ss-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.acp-ss-ico,
+.acp-ss-acts {
+  flex: none;
+}
+
+.acp-ss-ico {
+  width: 8px;
+  height: 8px;
+  background: var(--color-text-muted);
+}
+
+.acp-ss-ico,
+.acp-ss-tag {
+  border-radius: var(--radius-pill);
+}
+
+[data-state="running"] .acp-ss-ico {
+  border: 1.5px solid var(--color-accent);
+  border-top-color: transparent;
+  background: transparent;
+  animation: sage-spin var(--motion-duration-spin) linear infinite;
+}
+
+[data-state="completed"] .acp-ss-ico {
+  background: var(--color-success);
+}
+
+[data-state="failed"] .acp-ss-ico {
+  background: var(--color-danger);
+}
+
+.acp-ss-copy {
+  display: grid;
+}
+
+.acp-ss-copy span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+}
+
+.acp-ss-copy span:first-child {
+  color: var(--color-text-primary);
+  font-weight: 500;
+}
+
+.acp-ss-tag {
+  padding: 1px var(--space-2);
+  color: var(--color-text-secondary);
+  background: var(--color-fill-soft);
+}
+
+[data-state="running"] .acp-ss-tag {
+  color: var(--color-accent);
+  background: var(--color-accent-muted);
+}
+
+[data-state="failed"] .acp-ss-tag,
+.acp-session-surface__notice[data-level="error"] {
+  color: var(--color-danger);
+}
+
+[data-state="failed"] .acp-ss-tag {
+  background: var(--color-danger-muted);
+}
+
+.acp-session-surface__activities button,
+.acp-session-surface__undo {
+  min-height: var(--control-height-compact);
+  padding: 0 var(--space-2);
+  color: var(--color-text-primary);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.acp-session-surface__activities button:hover:not(:disabled),
+.acp-session-surface__undo:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+}
+
+.acp-session-surface__undo {
+  justify-self: start;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acp-ss-ico {
+    animation: none;
+  }
+}
+
+.acp-session-surface__preview p,
+.acp-session-surface__notice {
   margin: 0 0 var(--space-1);
   color: var(--color-text-secondary);
 }
 
 .acp-session-surface__preview [role="alert"] {
   color: var(--color-warning);
-}
-
-.acp-session-surface__notice {
-  margin: 0;
-  color: var(--color-text-secondary);
-}
-
-.acp-session-surface__notice[data-level="warning"] {
-  color: var(--color-warning);
-}
-
-.acp-session-surface__notice[data-level="error"] {
-  color: var(--color-danger);
 }

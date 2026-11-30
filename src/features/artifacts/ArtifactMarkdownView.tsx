@@ -55,6 +55,7 @@ interface ArtifactMarkdownViewProps {
   onResolveAnnotation: (annotationId: string, resolved: boolean) => void;
   onDeleteAnnotation: (annotationId: string) => void;
   onSubmitReview: () => void;
+  onQuickAction?: (prompt: string) => void;
 }
 
 export function ArtifactMarkdownView({
@@ -65,6 +66,7 @@ export function ArtifactMarkdownView({
   onResolveAnnotation,
   onDeleteAnnotation,
   onSubmitReview,
+  onQuickAction,
 }: ArtifactMarkdownViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const articleRef = useRef<HTMLElement>(null);
@@ -388,8 +390,10 @@ export function ArtifactMarkdownView({
           popoverRef={popoverRef}
           selection={pendingSelection}
           version={artifact.requestedVersion}
+          artifactTitle={artifact.title}
           onCancel={() => setPendingSelection(null)}
           onSave={onCreateAnnotation}
+          onQuickAction={onQuickAction}
         />
       ) : null}
 

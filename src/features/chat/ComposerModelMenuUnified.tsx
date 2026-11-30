@@ -21,6 +21,7 @@ import { useAllStarredModels } from "./starredModelsStore";
 import type { UnifiedHarnessPickerProps } from "./ComposerModelControls";
 import {
   collectStarredEntries,
+  emptyModelsMessage,
   moveHorizontalFocus,
   resolveEffortControls,
   unavailableSummary,
@@ -278,9 +279,7 @@ export default function ComposerModelMenuUnified({
             </p>
           ) : (
             <p className="menu-empty">
-              {unified.selectedHarnessId === "pi"
-                ? "Start a Pi chat to load its available models"
-                : "No models available for this harness"}
+              {emptyModelsMessage(unified.selectedHarness)}
             </p>
           )
         ) : !filteredChoices.length ? (

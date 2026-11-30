@@ -1,7 +1,7 @@
 use rusqlite::OptionalExtension;
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_core::time::now_millis;
-use sage_db::artifacts::CreateAnnotationInput;
+use sage_db::artifacts::{CreateAnnotationInput, UpdateArtifactInput};
 use serde::Deserialize;
 use tauri::{AppHandle, Emitter, State};
 
@@ -33,6 +33,19 @@ pub(crate) struct ReadChatArtifactRequest {
     artifact_id: String,
     #[serde(default)]
     version: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct UpdateChatArtifactRequest {
+    project_id: SageProjectId,
+    chat_id: SageChatId,
+    artifact_id: String,
+    content: String,
+    #[serde(default)]
+    summary: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -162,6 +175,38 @@ pub(crate) fn read_chat_artifact(
 }
 
 #[tauri::command]
+pub(crate) fn update_chat_artifact(
+    state: State<'_, AppState>,
+    app: AppHandle,
+    request: UpdateChatArtifactRequest,
+) -> Result<ArtifactRecordDto, AcpIpcError> {
+    ensure_chat_exists(&state, &request.project_id, &request.chat_id)?;
+    let now_ms = now_millis();
+    let record = state
+        .database
+        .artifacts()
+        .update_artifact(&UpdateArtifactInput {
+            project_id: request.project_id.as_str().to_owned(),
+            chat_id: request.chat_id.as_str().to_owned(),
+            turn_id: None,
+            id: request.artifact_id.clone(),
+            content: request.content,
+            summary: request.summary,
+            title: request.title,
+            now_ms,
+        })
+        .map_err(artifact_error)?;
+    emit_artifact_summary(
+        &app,
+        &state,
+        request.project_id.as_str(),
+        request.chat_id.as_str(),
+        &request.artifact_id,
+    );
+    Ok(record.into())
+}
+
+#[tauri::command]
 pub(crate) fn create_artifact_annotation(
     state: State<'_, AppState>,
     app: AppHandle,
@@ -259,7 +304,7 @@ pub(crate) fn delete_artifact_annotation(
 mod tests {
     use crate::project_registry::create::ProjectCreateStore;
     use crate::workbench_persistence::store::WorkbenchStore;
-    use sage_db::artifacts::{ArtifactKind, CreateArtifactInput};
+    use sage_db::artifacts::{ArtifactKind, CreateArtifactInput, UpdateArtifactInput};
 
     #[test]
     fn lists_reads_annotates_and_resolves_scoped_to_chat() {
@@ -295,6 +340,22 @@ mod tests {
             .unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, "plan-1");
+
+        let updated = database
+            .artifacts()
+            .update_artifact(&UpdateArtifactInput {
+                project_id: project.id.clone(),
+                chat_id: chat_id.clone(),
+                turn_id: None,
+                id: "plan-1".into(),
+                content: "# Title\nUpdated body".into(),
+                summary: Some("Inline edit".into()),
+                title: None,
+                now_ms: 200,
+            })
+            .unwrap();
+        assert_eq!(updated.summary.version, 2);
+        assert_eq!(updated.content, "# Title\nUpdated body");
 
         let _ = std::fs::remove_dir_all(root);
     }

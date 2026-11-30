@@ -1953,7 +1953,16 @@ it("retargets a created draft without losing its unsent prompt on global New cha
   const originalProjectId = useWorkbenchStore.getState().project!.id;
   const { chatId } = await createdDraft({ text: "Owned prompt" });
   render(<LeftSidebar />);
+  // While inside a folder-backed project, sidebar New chat keeps that project.
   fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+  await settleLazyModules();
+  expect(useWorkbenchStore.getState().newChatDraft).toMatchObject({
+    targetProjectId: originalProjectId,
+    text: "Owned prompt",
+    submission: { status: "created", chatId },
+  });
+  // Clearing the project target retargets the created draft to a private folder.
+  await act(async () => useWorkbenchStore.getState().openNewChatDraft(null));
   await settleLazyModules();
   expect(useWorkbenchStore.getState().newChatDraft).toMatchObject({
     targetProjectId: null,
@@ -2619,8 +2628,10 @@ it("switches a just-created chat to another harness from its pill after the firs
   fireEvent.click(pill());
   fireEvent.click(await screen.findByRole("tab", { name: "Other harness" }));
   await settleLazyModules();
-  await waitFor(() => expect(pill()).toHaveTextContent("Other harness"));
-  expect(pill()).toHaveAttribute("data-selected-harness-id", otherHarness.id);
+  await waitFor(() =>
+    expect(pill()).toHaveAttribute("data-selected-harness-id", otherHarness.id),
+  );
+  expect(pill()).toHaveTextContent("Model A");
   expect(useWorkbenchStore.getState().chatUiById[chatId]?.harnessId).toBe(
     otherHarness.id,
   );
@@ -2641,8 +2652,10 @@ it("switches a just-created project-less chat to another harness from its pill",
   fireEvent.click(pill());
   fireEvent.click(await screen.findByRole("tab", { name: "Other harness" }));
   await settleLazyModules();
-  await waitFor(() => expect(pill()).toHaveTextContent("Other harness"));
-  expect(pill()).toHaveAttribute("data-selected-harness-id", otherHarness.id);
+  await waitFor(() =>
+    expect(pill()).toHaveAttribute("data-selected-harness-id", otherHarness.id),
+  );
+  expect(pill()).toHaveTextContent("Model A");
   expect(useWorkbenchStore.getState().chatUiById[chatId]?.harnessId).toBe(
     otherHarness.id,
   );
