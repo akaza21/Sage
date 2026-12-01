@@ -15,7 +15,9 @@ mod plan;
 mod refresh;
 #[path = "wire_replay_tests.rs"]
 mod wire_replay;
-use crate::acp::{transcript_quote::Prompt, transport::FrameReader};
+use crate::acp::{
+    bindings::runtime::NativeRuntime, transcript_quote::Prompt, transport::FrameReader,
+};
 use sage_acp_protocol::{
     contract::RequiredText,
     intent::{NormalizedPayload, SafeResourceRef, UnavailableResourceReason},
@@ -82,6 +84,7 @@ fn runtime_at(native_root: &str) -> ClaudeSdkRuntime {
         root: None,
         mcp: Default::default(),
         cwd: None,
+        titles: Default::default(),
         epoch: RuntimeEpoch::new(1).unwrap(),
         session_id: SageAgentSessionId::parse("session-claude-sdk").unwrap(),
     };
