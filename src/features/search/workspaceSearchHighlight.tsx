@@ -9,7 +9,7 @@ export function highlightPreview(
   const source = preview || "(empty line)";
   if (!query) return source;
   const ranges = useRegex
-    ? regexPreviewMatchRanges(source, query, caseSensitive)
+    ? regexPreviewMatchRanges(source, query, caseSensitive, wholeWord)
     : literalPreviewMatchRanges(source, query, caseSensitive, wholeWord);
   const target = ranges[occurrenceIndex];
   if (!target) return source;
@@ -32,6 +32,7 @@ function regexPreviewMatchRanges(
   source: string,
   pattern: string,
   caseSensitive: boolean,
+  wholeWord: boolean,
 ): PreviewMatchRange[] {
   let expression: RegExp;
   try {
@@ -42,7 +43,8 @@ function regexPreviewMatchRanges(
   const ranges: PreviewMatchRange[] = [];
   for (const found of source.matchAll(expression)) {
     if (!found[0]) continue;
-    ranges.push({ start: found.index, end: found.index + found[0].length });
+    const range = { start: found.index, end: found.index + found[0].length };
+    if (!wholeWord || hasWordBoundaries(source, range)) ranges.push(range);
   }
   return ranges;
 }

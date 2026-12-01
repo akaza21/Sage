@@ -7,6 +7,7 @@ import "./workbench-window-mode.css";
 import {
   agentCenterNeedsDraft,
   isAgentArtifactTabKind,
+  isSettingsOpenPending,
   lastArtifactTabId,
   type WorkbenchWindowMode,
 } from "./workbenchWindowMode";
@@ -38,8 +39,9 @@ export function EditorContinuityKeeper({
     const active =
       state.tabs.find((tab) => tab.id === state.activeTabId) ?? null;
     if (
-      active &&
-      (isAgentArtifactTabKind(active.kind) || active.kind === "settings")
+      isSettingsOpenPending() ||
+      (active &&
+        (isAgentArtifactTabKind(active.kind) || active.kind === "settings"))
     )
       return;
     const continuity = lastArtifactTabId(state.tabs, lastArtifactId.current);

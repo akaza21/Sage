@@ -52,6 +52,7 @@ import {
   DEFAULT_WORKBENCH_WINDOW_MODE,
   EDITOR_CANVAS_KINDS,
   isCompactDrawerOpen,
+  markSettingsOpenPending,
   type WorkbenchWindowMode,
 } from "./workbenchWindowMode";
 
@@ -306,6 +307,7 @@ export function Workbench() {
             <AgentSettingsSurface
               chatRuntimeOwned={agentVisited}
               onOpenEditorSettings={() => {
+                markSettingsOpenPending();
                 useAgentSettingsState.getState().close();
                 setWindowMode("editor");
                 void useWorkbenchStore.getState().openSettings();

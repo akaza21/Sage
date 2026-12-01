@@ -77,7 +77,7 @@ pub(crate) async fn resolve_conflicted_file(
 pub async fn continue_rebase(workspace: &Workspace) -> AppResult<()> {
     continue_rebase_with_policy(
         workspace,
-        crate::GitProcessPolicy::mutation(std::time::Duration::from_secs(3)),
+        crate::GitProcessPolicy::mutation(crate::budget::MUTATION),
     )
     .await
 }
@@ -136,7 +136,7 @@ pub(crate) async fn continue_rebase_with_policy(
 pub async fn continue_cherry_pick(workspace: &Workspace) -> AppResult<()> {
     continue_cherry_pick_with_policy(
         workspace,
-        crate::GitProcessPolicy::mutation(std::time::Duration::from_secs(3)),
+        crate::GitProcessPolicy::mutation(crate::budget::MUTATION),
     )
     .await
 }

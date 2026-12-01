@@ -33,7 +33,7 @@ import {
   FileSurfaceContent,
   FileSurfaceResourceState,
 } from "./FileSurfaceContent";
-import { canPreviewMarkdown } from "./filePreviewKind";
+import { canPreviewBinaryImage, canPreviewMarkdown } from "./filePreviewKind";
 import { useFileSurfaceModel } from "./useFileSurfaceModel";
 import { useGitGutter, type GitGutterEditor } from "./useGitGutter";
 
@@ -43,10 +43,52 @@ const MixedEolFileView = lazy(() =>
   })),
 );
 
+const ImageFileSurface = lazy(() =>
+  import("./ImageFileSurface").then((module) => ({
+    default: module.ImageFileSurface,
+  })),
+);
+
 const LIMIT_EXCEEDED_STATUS =
   "That edit was not applied: it would make this file larger than 1 MiB, the editor's limit.";
 
+function selectBreadcrumbFolder(rootId: string, dir: string) {
+  const s = useWorkbenchStore.getState();
+  s.setSidebarView("explorer");
+  if (!dir) return s.selectRoot(rootId);
+  s.selectDirectory({ rootId, relativePath: dir });
+  void s.revealFile({ rootId, relativePath: `${dir}/_` });
+}
+
 export function FileSurface({
+  tab,
+  readOnly = false,
+}: {
+  tab: WorkbenchTab;
+  readOnly?: boolean;
+}) {
+  const resource = tab.resource;
+  const path = resource?.relativePath ?? tab.title;
+  if (resource && canPreviewBinaryImage(path)) {
+    return (
+      <Suspense fallback={<p role="status">Loading image preview...</p>}>
+        <ImageFileSurface
+          key={`${resource.rootId}\0${resource.relativePath}`}
+          resource={resource}
+          path={path}
+          onSelectBreadcrumbFolder={
+            readOnly
+              ? undefined
+              : (dir) => selectBreadcrumbFolder(resource.rootId, dir)
+          }
+        />
+      </Suspense>
+    );
+  }
+  return <TextFileSurface tab={tab} readOnly={readOnly} />;
+}
+
+function TextFileSurface({
   tab,
   readOnly = false,
 }: {
@@ -295,15 +337,7 @@ export function FileSurface({
       onSelectBreadcrumbFolder={
         readOnly || !resource
           ? undefined
-          : (dir) => {
-              const s = useWorkbenchStore.getState();
-              const { rootId } = resource;
-              s.setSidebarView("explorer");
-              if (!s.sidebarOpen) s.toggleSidebar();
-              if (!dir) return s.selectRoot(rootId);
-              s.selectDirectory({ rootId, relativePath: dir });
-              void s.revealFile({ rootId, relativePath: `${dir}/_` });
-            }
+          : (dir) => selectBreadcrumbFolder(resource.rootId, dir)
       }
       onSurfaceKeyDown={(event) => {
         handleFileSurfaceCommandKey(event, {
@@ -311,7 +345,8 @@ export function FileSurface({
           findOpen,
           goToOpen,
           closePreview: () => {
-            setPreviewSessionKey("");
+            if (agentMarkdown) setSourceSessionKey(activeResourceKey);
+            else setPreviewSessionKey("");
             hideFind();
             setGoToSessionKey("");
           },

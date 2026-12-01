@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { usePortalHost } from "../ui/usePortalHost";
 
@@ -6,10 +6,7 @@ import { useWorkbenchStore } from "../app/store";
 import type { UserTerminalScope } from "../services/userTerminalDesktop";
 import { TerminalDockPanel } from "./TerminalDockPanel";
 import { forScope } from "./terminalScope";
-import {
-  firstChatTabId,
-  type WorkbenchWindowMode,
-} from "./workbenchWindowMode";
+import type { WorkbenchWindowMode } from "./workbenchWindowMode";
 import "./terminal-dock.css";
 
 function selectedScope(
@@ -24,10 +21,11 @@ function selectedScope(
     projectGeneration: String(state.nativeTransitionEpoch),
   };
   if (windowMode !== "editor") {
+    const chats = state.tabs.filter((tab) => tab.kind === "chat");
     const chatId =
       [state.activeTabId, preferredChatId, pinnedChatId].find((id) =>
-        state.tabs.some((tab) => tab.kind === "chat" && tab.id === id),
-      ) ?? firstChatTabId(state.tabs);
+        chats.some((tab) => tab.id === id),
+      ) ?? chats[0]?.id;
     if (chatId) next.chatId = chatId;
   }
   return [next, state.projectGeneration];
@@ -52,7 +50,7 @@ export default function TerminalDockForWorkbench({
   open,
 }: WorkbenchDockProps & { container: HTMLElement | null }) {
   const { portal } = usePortalHost(container);
-  const onClose = useCallback(() => setOpen(false), [setOpen]);
+  const onClose = () => setOpen(false);
   // The dock takes its chat or workspace scope when shown (below), and again
   // after a project, chat, or window-mode change releases it.
   const [owner, setOwner] = useState<
@@ -71,10 +69,10 @@ export default function TerminalDockForWorkbench({
       const next = selectedScope(windowMode, pinnedChatId, owner[0].chatId);
       if (!next || !forScope(next[0], owner[0]) || next[1] !== owner[1]) {
         setOwner(null);
-        onClose();
+        setOpen(false);
       }
     });
-  }, [owner, onClose, pinnedChatId, windowMode]);
+  }, [owner, setOpen, pinnedChatId, windowMode]);
   return portal(
     owner ? (
       <TerminalDockPanel

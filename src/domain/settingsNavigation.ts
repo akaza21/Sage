@@ -29,6 +29,14 @@ export const EDITOR_EDITING_BINDINGS: readonly DescribedKeymapBinding[] =
       { description: "Selects the next copy of the selected text as well." },
     ),
     keymapChord(
+      "editor.selectAllOccurrences",
+      "Select all occurrences",
+      "Editor",
+      "l",
+      "rrf",
+      { description: "Selects every occurrence of the current selection." },
+    ),
+    keymapChord(
       "editor.addCursorAbove",
       "Add cursor above",
       "Editor",
@@ -44,6 +52,43 @@ export const EDITOR_EDITING_BINDINGS: readonly DescribedKeymapBinding[] =
       "rfr",
       { description: "Adds a cursor on the line below." },
     ),
+    keymapChord(
+      "editor.moveLineUp",
+      "Move line up",
+      "Editor",
+      "arrowup",
+      "ffr",
+      {
+        description: "Moves the current line or selection up one line.",
+      },
+    ),
+    keymapChord(
+      "editor.moveLineDown",
+      "Move line down",
+      "Editor",
+      "arrowdown",
+      "ffr",
+      { description: "Moves the current line or selection down one line." },
+    ),
+    keymapChord(
+      "editor.copyLineUp",
+      "Copy line up",
+      "Editor",
+      "arrowup",
+      "frr",
+      { description: "Duplicates the current line or selection above." },
+    ),
+    keymapChord(
+      "editor.copyLineDown",
+      "Copy line down",
+      "Editor",
+      "arrowdown",
+      "frr",
+      { description: "Duplicates the current line or selection below." },
+    ),
+    keymapChord("editor.deleteLine", "Delete line", "Editor", "k", "rrf", {
+      description: "Deletes the current line or selected lines.",
+    }),
     keymapChord(
       "editor.toggleLineComment",
       "Toggle line comment",
@@ -243,7 +288,7 @@ export function admitSettingsPageId(value: unknown): SettingsPageId {
 
 function entryMatches(entry: SettingsEntry, normalized: string): boolean {
   if (!normalized) return true;
-  return `${entry.label} ${entry.description} ${entry.group}`
+  return `${entry.id} ${entry.label} ${entry.description} ${entry.group}`
     .toLowerCase()
     .includes(normalized);
 }

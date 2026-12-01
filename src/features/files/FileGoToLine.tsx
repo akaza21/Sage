@@ -23,7 +23,17 @@ export function FileGoToLine({ onQueryChange, ...props }: FileGoToLineProps) {
   const pendingSubmitRef = useRef(false);
   const submitRef = useRef<() => void>(null);
   return (
-    <div className="editor-find" role="search" aria-label="Go to line">
+    <div
+      className="editor-find"
+      role="search"
+      aria-label="Go to line"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          pendingSubmitRef.current = false;
+          props.onClose();
+        }
+      }}
+    >
       <form
         className="editor-find__query"
         action={() => {

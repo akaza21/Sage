@@ -386,8 +386,8 @@
       },
       {
         "entry": "src/features/files/editorEditing.ts",
-        "maxGzipBytes": 4286,
-        "reason": "Editor pack: editing features of an editable File (EP-03 bracket matching, auto-close, folding, multiple cursors, occurrences); loads with the first editable File."
+        "maxGzipBytes": 4800,
+        "reason": "Editor pack: editing features, box selection, indentOnInput, line move/copy/delete, select all; loads with first editable File. Measured 4563 B."
       },
       {
         "entry": "src/features/files/FileFindBar.tsx",
@@ -477,9 +477,20 @@
         "reason": "Same-file symbol navigation and stale-buffer guard; loads only on F12 or Go to Definition. Measured 823 B; cap 910 B."
       },
       {
+        "entry": "src/features/files/ExplorerSurface.tsx",
+        "maxGzipBytes": 7200,
+        "reason": "Editor Explorer file tree and sticky header; loads only when Explorer opens in Editor mode."
+      },
+      {
         "entry": "src/features/files/FileSurface.tsx",
-        "maxGzipBytes": 7480,
-        "reason": "File resource surface, clickable breadcrumbs, editor host and fileNavigation (moved off startup workbench-deps); loads only when a File opens. Measured 7319 B."
+        "maxGzipBytes": 8100,
+        "reason": "File resource surface, clickable breadcrumbs, editor host, calm binary notice and lazy ImageFileSurface dispatch; loads only when a File opens."
+      },
+      {
+        "entry": "src/features/files/ImageFileSurface.tsx",
+        "maxGzipBytes": 1800,
+        "maxCssGzipBytes": 850,
+        "reason": "Lazy image preview surface for PNG/JPEG/GIF/WEBP/ICO/BMP/AVIF files; loads only when a supported raster image opens."
       },
       {
         "entry": "src/features/preview/AgentPreviewPresentation.tsx",
@@ -493,14 +504,14 @@
       },
       {
         "entry": "src/features/search/SearchSurface.tsx",
-        "maxGzipBytes": 6271,
-        "reason": "Editor Search tool and bounded result list; loads only when Search is selected."
+        "maxGzipBytes": 6700,
+        "reason": "Editor Search tool, debounced live search, folder filter normalization, session state retention and bounded result list; loads only when Search is selected."
       },
       {
         "entry": "src/features/search/WorkspaceReplaceParts.tsx",
-        "maxGzipBytes": 3369,
+        "maxGzipBytes": 3500,
         "maxCssGzipBytes": 820,
-        "reason": "Workspace Replace: field, row actions, preview and planning; loads when the user opens Replace or reaches for its toggle, never with Search alone."
+        "reason": "Workspace Replace: field, row actions, whole-word regex preview and planning; loads when the user opens Replace, never with Search alone."
       },
       {
         "entry": "src/features/search/workspaceReplaceApply.ts",
@@ -514,8 +525,8 @@
       },
       {
         "entry": "src/features/settings/openEditorSettings.ts",
-        "maxGzipBytes": 466,
-        "reason": "Editor Settings resource action; loads only on an explicit Settings request."
+        "maxGzipBytes": 500,
+        "reason": "Editor Settings resource action and pending-open guard across Agent-to-Editor mode switch; loads only on an explicit Settings request."
       },
       {
         "entry": "src/workbench/ActiveEditorCanvas.tsx",

@@ -496,6 +496,8 @@ describe("workspace Search state", () => {
       ["*.{ts,tsx}", ["**/*.ts", "**/*.tsx"]],
       ["{src,lib}/*.ts, *.md", ["src/*.ts", "lib/*.ts", "**/*.md"]],
       ["src, ./src/", ["**/src", "**/src/**", "src/**"]],
+      ["src/features", ["src/features", "src/features/**"]],
+      ["src\\features", ["src/features", "src/features/**"]],
     ])("sends %j as %j", async (field, expected) => {
       expect(await sentPatterns(field)).toEqual(expected);
     });

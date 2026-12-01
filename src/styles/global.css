@@ -315,7 +315,7 @@
   --doc-syntax-class: var(--doc-syntax-type);
   --doc-syntax-variable-special: #89ddff;
   --doc-syntax-property-definition: var(--doc-syntax-variable-definition);
-  --doc-syntax-comment: var(--doc-syntax-meta);
+  --doc-syntax-comment: #6f7b8a;
   --doc-syntax-invalid: #ff869a;
   --diff-add: #68d983;
   --diff-add-muted: color-mix(in srgb, var(--diff-add) 12%, var(--doc-panel));

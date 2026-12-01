@@ -234,53 +234,55 @@ export function ExplorerSurface() {
   const [contextMenu] = useState(createExplorerContextMenu);
   return (
     <ExplorerContextMenuContext.Provider value={contextMenu}>
-      <div className="sidebar__heading">
-        <span>Explorer</span>
-        <ExplorerActions />
-      </div>
-      {fileCreateNotice ? (
-        <p className="tree__limit" role="status">
-          {fileCreateNotice}
-        </p>
-      ) : null}
-      {folderCreateNotice ? (
-        <p className="tree__limit" role="status">
-          {folderCreateNotice}
-        </p>
-      ) : null}
-      {fileRenameNotice ? (
-        <p className="tree__limit" role="status">
-          {fileRenameNotice}
-        </p>
-      ) : null}
-      {resourceTrashNotice ? (
-        <p className="tree__limit" role="status">
-          {resourceTrashNotice}
-        </p>
-      ) : null}
-      <div className="tree" role="tree" aria-label="Project files">
-        {trees?.length ? (
-          trees.map(({ root, tree }) => (
-            <RootTree key={root.id} root={root} tree={tree} />
-          ))
-        ) : (
-          <div className="explorer-empty">
-            <p className="explorer-empty__title">No Folder Opened</p>
-            <p className="explorer-empty__body">
-              You have not yet opened a folder.
-            </p>
-            <button
-              className="explorer-empty__action"
-              type="button"
-              onClick={() => {
-                if (project) void addProjectRoot();
-                else openProjectCreation();
-              }}
-            >
-              Open Folder
-            </button>
-          </div>
-        )}
+      <div className="explorer-surface">
+        <div className="sidebar__heading">
+          <span>Explorer</span>
+          <ExplorerActions />
+        </div>
+        {fileCreateNotice ? (
+          <p className="tree__limit" role="status">
+            {fileCreateNotice}
+          </p>
+        ) : null}
+        {folderCreateNotice ? (
+          <p className="tree__limit" role="status">
+            {folderCreateNotice}
+          </p>
+        ) : null}
+        {fileRenameNotice ? (
+          <p className="tree__limit" role="status">
+            {fileRenameNotice}
+          </p>
+        ) : null}
+        {resourceTrashNotice ? (
+          <p className="tree__limit" role="status">
+            {resourceTrashNotice}
+          </p>
+        ) : null}
+        <div className="tree" role="tree" aria-label="Project files">
+          {trees?.length ? (
+            trees.map(({ root, tree }) => (
+              <RootTree key={root.id} root={root} tree={tree} />
+            ))
+          ) : (
+            <div className="explorer-empty">
+              <p className="explorer-empty__title">No Folder Opened</p>
+              <p className="explorer-empty__body">
+                You have not yet opened a folder.
+              </p>
+              <button
+                className="explorer-empty__action"
+                type="button"
+                onClick={() => {
+                  if (project) void addProjectRoot();
+                  else openProjectCreation();
+                }}
+              >
+                Open Folder
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </ExplorerContextMenuContext.Provider>
   );

@@ -234,6 +234,7 @@ const REQUIRED_DYNAMIC_FACADES = [
   // Explorer loads on first show, off the Agent startup path.
   "src/features/files/ExplorerSurface.tsx",
   "src/features/files/FileSurface.tsx",
+  "src/features/files/ImageFileSurface.tsx",
   // Harness sign-in status loads when the desktop picker has harnesses.
   "src/features/harness/HarnessSignInMenu.tsx",
   "src/services/acpHarnessAuthResponse.ts",

@@ -67,6 +67,26 @@ export function useWorkbenchKeys({
       }
       if (
         windowMode === "editor" &&
+        (matchesPlatformChord(keymapBinding("searchFiles"), event, apple) ||
+          matchesPlatformChord(keymapBinding("replaceInFiles"), event, apple))
+      ) {
+        const replace = matchesPlatformChord(
+          keymapBinding("replaceInFiles"),
+          event,
+          apple,
+        );
+        event.preventDefault();
+        useWorkbenchStore.getState().setSidebarView("search");
+        queueMicrotask(() =>
+          window.dispatchEvent(
+            new CustomEvent("sage:focus-workspace-search", {
+              detail: { replace },
+            }),
+          ),
+        );
+      }
+      if (
+        windowMode === "editor" &&
         matchesPlatformChord(keymapBinding("saveAll"), event, apple)
       ) {
         event.preventDefault();

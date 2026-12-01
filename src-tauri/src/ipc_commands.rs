@@ -77,6 +77,7 @@ pub(crate) fn handle_main_invoke(invoke: tauri::ipc::Invoke) -> bool {
         repository_pull_commands::pull_git_repository,
         resource_commands::list_directory,
         resource_commands::read_text_file,
+        resource_commands::read_workspace_image_preview,
         resource_commands::open_editor_document,
         resource_commands::snapshot_editor_buffer,
         resource_commands::rebase_editor_buffer,

@@ -33,6 +33,9 @@ export function FileSurfaceResourceState({
   path: string;
   identity: string;
 }) {
+  const isBinary =
+    error !== undefined &&
+    /binary files cannot be opened in the editor/i.test(error);
   return (
     <section
       className="file-surface resource-document"
@@ -40,6 +43,12 @@ export function FileSurfaceResourceState({
     >
       {error === undefined ? (
         <ResourceStateNotice state="loading" title={`Loading ${path}…`} />
+      ) : isBinary ? (
+        <ResourceStateNotice
+          state="idle"
+          title={`${path} is a binary file`}
+          detail="Binary files cannot be displayed in the text editor."
+        />
       ) : (
         <Notice
           identity={`file-load:${identity}`}

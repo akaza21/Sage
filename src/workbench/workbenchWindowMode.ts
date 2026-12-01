@@ -111,6 +111,19 @@ export interface AgentChatReturnAnchor {
 
 let modeSetter: ((mode: WorkbenchWindowMode) => void) | null = null;
 let returnAnchor: AgentChatReturnAnchor | null = null;
+let settingsOpenPending = false;
+
+export function markSettingsOpenPending() {
+  settingsOpenPending = true;
+}
+
+export function isSettingsOpenPending() {
+  return settingsOpenPending;
+}
+
+export function clearSettingsOpenPending() {
+  settingsOpenPending = false;
+}
 
 export function agentChatMessageList(chatId: string): HTMLElement | null {
   if (typeof document === "undefined") return null;

@@ -850,4 +850,80 @@ describe("Workspace Search view", () => {
       await screen.findByRole("button", { name: "Continue search" }),
     ).toBeVisible();
   });
+
+  it("includes a submit button so Enter submits even when include/exclude filters are expanded", () => {
+    render(
+      <WorkspaceSearchView
+        projectId="project-a"
+        transitionEpoch={4}
+        indexGeneration={0}
+        gateway={{ search: vi.fn() }}
+        onOpenMatch={vi.fn()}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show Search filters" }),
+    );
+    const form = screen
+      .getByRole("searchbox", { name: "Search text" })
+      .closest("form");
+    expect(form?.querySelector('button[type="submit"]')).not.toBeNull();
+  });
+
+  it("runs a debounced live search automatically after typing or toggling options", async () => {
+    vi.useFakeTimers();
+    const search = vi.fn().mockResolvedValue({
+      requestId: "request-live",
+      projectId: "project-a",
+      transitionEpoch: 4,
+      indexGeneration: 0,
+      query: "needle",
+      matches: [],
+      roots: [
+        {
+          rootId: "root-a",
+          rootName: "Sage",
+          state: "complete" as const,
+          filesScanned: 1,
+          bytesScanned: 1,
+          entriesVisited: 1,
+          skippedFiles: 0,
+          errorCount: 0,
+          message: null,
+        },
+      ],
+      truncated: false,
+      continuationToken: null,
+      limitReasons: [],
+      elapsedMs: 1,
+    });
+    try {
+      render(
+        <WorkspaceSearchView
+          projectId="project-a"
+          transitionEpoch={4}
+          indexGeneration={0}
+          gateway={{ search }}
+          onOpenMatch={vi.fn()}
+        />,
+      );
+      fireEvent.change(screen.getByRole("searchbox", { name: "Search text" }), {
+        target: { value: "needle" },
+      });
+      expect(search).not.toHaveBeenCalled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(250);
+      });
+      expect(search).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole("button", { name: "Match case" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(250);
+      });
+      expect(search).toHaveBeenCalledTimes(2);
+      expect(search.mock.calls[1][0]).toMatchObject({ caseSensitive: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
