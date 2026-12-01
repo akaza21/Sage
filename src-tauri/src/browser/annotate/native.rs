@@ -100,6 +100,27 @@ impl InspectOverlay for NativeOverlay<'_> {
         })
     }
 
+    fn pick_selection(&self, label: &str, freeze: &dyn Fn()) -> Result<Option<Selection>, String> {
+        let webview = self.webview(label)?;
+        let url = self
+            .0
+            .tabs
+            .lock()
+            .map_err(|_| "browser unavailable")?
+            .openable_url(label)?;
+        let Some(node) = devtools::pick_text_selection(&webview)? else {
+            return Ok(None);
+        };
+        let picked = element::pick(&node.page, &node.role, &node.name, label, &url)?;
+        freeze();
+        webview.hide().map_err(unavailable)?;
+        Ok(Some(Selection {
+            picked,
+            viewport: node.page.viewport,
+            frame: node.frame,
+        }))
+    }
+
     fn release(&self, label: &str, reveal: bool, resume: bool) -> Result<(), String> {
         let webview = self.webview(label)?;
         let shown = if reveal {

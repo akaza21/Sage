@@ -16,7 +16,7 @@ use webview2_com::{
         ICoreWebView2, ICoreWebView2_2, ICoreWebView2Deferral,
         ICoreWebView2NewWindowRequestedEventArgs,
     },
-    NewWindowRequestedEventHandler,
+    NewWindowRequestedEventHandler, WindowCloseRequestedEventHandler,
 };
 use windows_core::{Interface, PWSTR};
 
@@ -48,6 +48,8 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                 let core = unsafe { platform.controller().CoreWebView2() }
                     .map_err(|error| error.to_string())?;
                 let mut token = 0;
+                let close_app = app.clone();
+                let close_label = opener.clone();
                 unsafe {
                     core.add_NewWindowRequested(
                         &NewWindowRequestedEventHandler::create(Box::new(move |sender, args| {
@@ -57,6 +59,22 @@ pub(crate) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                             Ok(())
                         })),
                         &mut token,
+                    )
+                }
+                .map_err(|error| error.to_string())?;
+                let mut close_token = 0;
+                unsafe {
+                    core.add_WindowCloseRequested(
+                        &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                            let app = close_app.clone();
+                            let tab_id = close_label.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let state = app.state::<BrowserState>();
+                                let _ = lifecycle::close_browser_tab(&app, &state, tab_id).await;
+                            });
+                            Ok(())
+                        })),
+                        &mut close_token,
                     )
                 }
                 .map_err(|error| error.to_string())

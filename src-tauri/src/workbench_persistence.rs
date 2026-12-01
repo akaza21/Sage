@@ -59,15 +59,27 @@ pub(crate) fn persist_layout_in(
             tab.title.clone()
         };
         crate::workbench_diff_ref::validate_diff_ref_for_persist(&request.project_id, tab)?;
-        let metadata = match (&tab.resource, &tab.repository, &tab.diff_ref) {
-            (Some(resource), Some(repository), None) => {
+        let browser_url = if tab.kind == "browser" {
+            tab.browser_url
+                .as_deref()
+                .filter(|url| url.len() <= 2048 && crate::browser::admit_url(url).is_ok())
+        } else if tab.browser_url.is_some() {
+            return Err(AppError::InvalidRequest(
+                "only Browser tabs may carry a persisted browser URL.".into(),
+            ));
+        } else {
+            None
+        };
+        let metadata = match (&tab.resource, &tab.repository, &tab.diff_ref, browser_url) {
+            (Some(resource), Some(repository), None, None) => {
                 json!({ "resource": resource, "repository": repository })
             }
-            (Some(resource), None, Some(diff_ref)) => {
+            (Some(resource), None, Some(diff_ref), None) => {
                 json!({ "resource": resource, "diffRef": diff_ref })
             }
-            (Some(resource), None, None) => json!({ "resource": resource }),
-            (None, None, None) => json!({}),
+            (Some(resource), None, None, None) => json!({ "resource": resource }),
+            (None, None, None, Some(url)) => json!({ "browserUrl": url }),
+            (None, None, None, None) => json!({}),
             _ => {
                 return Err(AppError::InvalidRequest(
                     "snapshot Diff tabs require their exact resource and no Git repository.".into(),

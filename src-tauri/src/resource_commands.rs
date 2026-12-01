@@ -436,6 +436,7 @@ mod tests {
                 }),
                 repository: None,
                 diff_ref: None,
+                browser_url: None,
             });
         }
         snapshot.recovered_buffers = vec![
@@ -481,6 +482,7 @@ mod tests {
                 resource: None,
                 repository: None,
                 diff_ref: None,
+                browser_url: None,
             });
         }
         snapshot.recovered_buffers = vec![recovered(&root_id, "orphan.txt", 1)];
@@ -522,6 +524,7 @@ mod tests {
                 }),
                 repository: None,
                 diff_ref: None,
+                browser_url: None,
             });
         }
         database

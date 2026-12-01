@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{OptionalExtension, params};
 use sage_db::error::SqliteResultExt;
 
+mod tab_projection;
 mod tab_repository;
 use sage_core::error::{AppError, AppResult};
 
@@ -10,6 +11,7 @@ use crate::project_registry::RootRecord;
 use sage_domain::{chat::WorkbenchTab, repository::RepositoryRef, resource::ResourceRef};
 use sage_workspace::{Workspace, validate_contract_path};
 
+pub use tab_projection::{tab_projection_bytes, validate_tab_projection};
 pub use tab_repository::{
     validate_layout_tab_repository, validate_root_membership, validate_tab_repository,
 };
@@ -302,11 +304,8 @@ fn load_tabs(
                         "only persisted File and Diff tabs may carry a resource".into(),
                     ));
                 }
-                let restored_status = if kind == "browser" {
-                    Some("closed".into())
-                } else {
-                    status
-                };
+                let browser_url = tab_projection::restored_browser_url(&kind, object);
+                let restored_status = (kind == "browser").then(|| "closed".into()).or(status);
                 Ok(WorkbenchTab {
                     id,
                     kind,
@@ -320,6 +319,7 @@ fn load_tabs(
                     resource,
                     repository,
                     diff_ref,
+                    browser_url,
                 })
             },
         )
@@ -328,70 +328,8 @@ fn load_tabs(
     Ok(tabs)
 }
 
-pub fn validate_tab_projection(tabs: &[WorkbenchTab]) -> AppResult<()> {
-    if tabs.len() > MAX_RESTORED_TABS {
-        return Err(AppError::ResourceLimit(format!(
-            "project exceeds its {MAX_RESTORED_TABS}-tab restore limit"
-        )));
-    }
-    let resource_count = tabs
-        .iter()
-        .filter(|tab| tab.kind == "file" || tab.kind == "diff")
-        .count();
-    if resource_count > MAX_RESOURCE_TABS {
-        return Err(AppError::ResourceLimit(format!(
-            "project exceeds its {MAX_RESOURCE_TABS}-resource-tab restore limit"
-        )));
-    }
-    let mut ids = HashSet::new();
-    let mut positions = HashSet::new();
-    let mut bytes = 0_i64;
-    for tab in tabs {
-        if !ids.insert(tab.id.as_str()) || !positions.insert(tab.position) {
-            return Err(AppError::InvalidRequest(
-                "tab projection contains duplicate identity or position".into(),
-            ));
-        }
-        bytes = bytes.saturating_add(tab_projection_bytes(tab));
-    }
-    if bytes > MAX_RESTORED_TAB_BYTES {
-        return Err(AppError::ResourceLimit(
-            "tab projection exceeds its metadata byte limit".into(),
-        ));
-    }
-    Ok(())
-}
-
 fn admit_tab_updated_at(value: Option<i64>) -> Option<i64> {
     value.filter(|stamp| *stamp > 0)
-}
-
-pub fn tab_projection_bytes(tab: &WorkbenchTab) -> i64 {
-    let resource_bytes = tab.resource.as_ref().map_or(0, |resource| {
-        resource
-            .root_id
-            .len()
-            .saturating_add(resource.relative_path.len())
-    });
-    let repository_bytes = tab.repository.as_ref().map_or(0, |repository| {
-        repository
-            .root_id
-            .len()
-            .saturating_add(repository.relative_path.len())
-    });
-    let diff_ref_bytes = tab
-        .diff_ref
-        .as_ref()
-        .map(crate::workbench_diff_ref::diff_ref_projection_bytes)
-        .unwrap_or(0) as usize;
-    tab.id
-        .len()
-        .saturating_add(tab.kind.len())
-        .saturating_add(tab.title.len())
-        .saturating_add(tab.status.as_deref().map_or(0, str::len))
-        .saturating_add(resource_bytes)
-        .saturating_add(repository_bytes)
-        .saturating_add(diff_ref_bytes) as i64
 }
 
 fn validate_resource_metadata(root: &RootRecord, resource: &ResourceRef) -> AppResult<()> {
@@ -576,6 +514,7 @@ mod tests {
             resource: Some(resource.clone()),
             repository: None,
             diff_ref: None,
+            browser_url: None,
         });
         assert!(
             fixture
@@ -614,6 +553,7 @@ mod tests {
                 relative_path: "vendor/nested".into(),
             }),
             diff_ref: None,
+            browser_url: None,
         });
         fixture
             .database
@@ -684,6 +624,7 @@ mod tests {
                 relative_path: "vendor/nested".into(),
             }),
             diff_ref: None,
+            browser_url: None,
         }
     }
 

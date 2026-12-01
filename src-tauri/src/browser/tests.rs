@@ -94,6 +94,7 @@ fn startup_label_skips_a_browser_owned_by_another_project() {
         resource: None,
         repository: None,
         diff_ref: None,
+        browser_url: None,
     });
     database
         .persist_project_layout(&ProjectLayoutRequest {
@@ -128,6 +129,7 @@ fn startup_label_skips_a_browser_owned_by_another_project() {
         resource: None,
         repository: None,
         diff_ref: None,
+        browser_url: None,
     });
     database
         .persist_project_layout(&ProjectLayoutRequest {
@@ -422,6 +424,11 @@ fn only_bounded_http_urls_without_credentials_are_admitted() {
     ] {
         assert!(admit_url(input).is_err(), "admitted {input:?}");
     }
+    let oauth_redirect = format!(
+        "https://accounts.google.com/v3/signin/identifier?continue={}",
+        "a".repeat(3000)
+    );
+    assert!(admit_url(&oauth_redirect).is_ok());
     assert!(
         admit_url(&format!(
             "https://example.com/{}",

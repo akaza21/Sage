@@ -334,6 +334,7 @@ fn populated_pair_and_durable_diff_ref_reopen_without_git_or_disk_fallback() {
                     }),
                     repository: None,
                     diff_ref: Some(before_ref.clone()),
+                    browser_url: None,
                 },
             ]
             .into(),

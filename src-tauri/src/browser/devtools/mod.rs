@@ -39,6 +39,8 @@ pub(crate) use native::clear_annotate_outline;
 #[cfg(windows)]
 pub(crate) use native::pick_element;
 #[cfg(windows)]
+pub(crate) use native::pick_text_selection;
+#[cfg(windows)]
 pub(crate) use native::set_annotate;
 #[cfg(windows)]
 mod picks;

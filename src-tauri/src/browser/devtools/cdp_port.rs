@@ -21,6 +21,7 @@ pub(super) mod outcome;
 pub(super) mod page_context;
 mod screenshot;
 pub(super) mod select;
+mod text_selection;
 mod world;
 use outcome::{navigation_failure, navigation_matches};
 

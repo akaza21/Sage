@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 pub(super) const MAX_VISITS: i64 = 10_000;
 /// Visits older than this are pruned on write, as Chrome keeps 90 days.
 pub(super) const RETENTION_MS: i64 = 90 * 24 * 60 * 60 * 1000;
-pub(super) const MAX_URL_BYTES: usize = super::super::admission::MAX_BROWSER_URL_BYTES;
+/// SQLite `browser_visits.url` enforces `length(url) <= 2048`; longer OAuth/SSO
+/// redirect URLs still navigate in-browser without bloating history.
+pub(super) const MAX_URL_BYTES: usize = 2048;
 pub(super) const MAX_TITLE_CHARS: usize = 256;
 pub(crate) const MAX_PAGE: u32 = 100;
 pub(crate) const MAX_SEARCH_CHARS: usize = 256;

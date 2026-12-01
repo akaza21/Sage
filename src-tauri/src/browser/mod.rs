@@ -56,7 +56,7 @@ mod visibility;
 
 #[cfg(test)]
 use admission::MAX_BROWSER_URL_BYTES;
-use admission::admit_url;
+pub(crate) use admission::admit_url;
 use history::BrowserHistory;
 #[cfg(test)]
 use history::MAX_BROWSER_HISTORY;

@@ -35,7 +35,7 @@ pub(crate) struct SelectionView {
 }
 
 impl Selection {
-    fn view(&self) -> SelectionView {
+    pub(super) fn view(&self) -> SelectionView {
         SelectionView {
             label: label(&self.picked.role, &self.picked.name),
             bounds: self.picked.outline,
@@ -134,11 +134,16 @@ impl AnnotateMode {
         if self.tab.as_deref() != Some(label) || self.pending.take().is_none() {
             return (Vec::new(), Ok(()));
         }
-        let released = overlay.release(label, !covered, true);
+        let was_selection = std::mem::replace(&mut self.from_selection, false);
+        let released = overlay.release(label, !covered, !was_selection);
         // The page takes focus back, as in Codex, so the next Escape
         // reaches it and leaves Annotate.
         if !covered {
             let _ = overlay.focus(label, true);
+        }
+        if was_selection {
+            self.tab = None;
+            return (vec![change(label.to_owned(), false)], released);
         }
         (vec![self.resumed(label, &released)], released)
     }

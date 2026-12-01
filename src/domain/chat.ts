@@ -37,6 +37,7 @@ export interface WorkbenchTab {
   resource?: ResourceRef;
   repository?: RepositoryRef;
   diffRef?: AgentDiffRef;
+  browserUrl?: string;
 }
 
 export interface RenameChatRequest {

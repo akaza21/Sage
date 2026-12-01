@@ -65,7 +65,7 @@ export function BrowserSurface({ tab }: { tab: WorkbenchTab }) {
   if (tab.status === "closed")
     return (
       <Suspense fallback={null}>
-        <ClosedBrowserSurface tabId={tab.id} />
+        <ClosedBrowserSurface tab={tab} />
       </Suspense>
     );
   return <LiveBrowserSurface tab={tab} />;

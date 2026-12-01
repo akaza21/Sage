@@ -175,6 +175,7 @@ impl ChatArchiveStore for Database {
                 resource: None,
                 repository: None,
                 diff_ref: None,
+                browser_url: None,
             });
             next_layout.active_tab_id = Some(request.chat_id.clone());
             validate_tab_projection(&next_layout.tabs)?;

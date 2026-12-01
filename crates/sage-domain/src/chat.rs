@@ -25,6 +25,10 @@ pub struct WorkbenchTab {
     pub repository: Option<RepositoryRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_ref: Option<DiffRef>,
+    /// Last admitted HTTP(S) URL for a persisted browser tab so it restores
+    /// lazily after restart/update without spawning a WebView at startup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

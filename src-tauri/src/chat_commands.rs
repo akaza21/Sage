@@ -371,6 +371,7 @@ mod tests {
                 resource: Some(selected_resource.clone()),
                 repository: None,
                 diff_ref: None,
+                browser_url: None,
             };
             let current_layout = ProjectLayoutRequest {
                 project_id: layout.project_id.clone(),

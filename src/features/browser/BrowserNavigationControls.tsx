@@ -190,7 +190,7 @@ export function BrowserNavigationControls({
           aria-label="Address or search"
           placeholder="Search or enter a URL"
           type="text"
-          maxLength={2048}
+          maxLength={32768}
           value={addressText}
           onFocus={() => setEditing(true)}
           onBlur={() => setEditing(false)}

@@ -59,6 +59,7 @@ fn browser_layout_persists_and_restores_without_poisoning_chat_projection() {
         resource: None,
         repository: None,
         diff_ref: None,
+        browser_url: Some("https://claude.ai/docs/audit".into()),
     });
     database
         .persist_project_layout(&ProjectLayoutRequest {
@@ -75,7 +76,10 @@ fn browser_layout_persists_and_restores_without_poisoning_chat_projection() {
     let snapshot = reopened.bootstrap_snapshot().unwrap();
     assert_eq!(snapshot.active_tab_id.as_deref(), Some("browser-1"));
     assert!(snapshot.tabs.iter().any(|tab| {
-        tab.kind == "browser" && tab.id == "browser-1" && tab.status.as_deref() == Some("closed")
+        tab.kind == "browser"
+            && tab.id == "browser-1"
+            && tab.status.as_deref() == Some("closed")
+            && tab.browser_url.as_deref() == Some("https://claude.ai/docs/audit")
     }));
     assert_eq!(snapshot.session_id, None);
     assert_eq!(snapshot.messages.len(), 2);

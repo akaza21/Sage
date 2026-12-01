@@ -162,6 +162,7 @@ mod tests {
             }),
             repository: None,
             diff_ref: Some(valid_ref(project_id, root_id)),
+            browser_url: None,
         }
     }
 

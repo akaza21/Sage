@@ -7,6 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { pinAgentChatOwner } from "../../app/agentChatOwner";
 import { BrowserAttachmentControls } from "./BrowserAttachmentControls";
 
 const { attach, detach, status } = vi.hoisted(() => ({
@@ -80,4 +81,27 @@ it("only attaches a settled tab to the chat the user chose and can detach it", a
   await waitFor(() =>
     expect(detach).toHaveBeenCalledWith("project-1", "chat-2"),
   );
+});
+
+it("defaults the chat selector to the currently focused chat instead of the oldest chat", () => {
+  pinAgentChatOwner("chat-2");
+  try {
+    render(
+      <BrowserAttachmentControls
+        projectId="project-1"
+        tabId="browser-7"
+        ready
+        onError={vi.fn()}
+        chats={[
+          { id: "chat-1", title: "New project" },
+          { id: "chat-2", title: "Run a sec audit on our" },
+        ]}
+      />,
+    );
+    expect(
+      screen.getByRole("combobox", { name: "Chat for browser tab" }),
+    ).toHaveValue("chat-2");
+  } finally {
+    pinAgentChatOwner(null);
+  }
 });

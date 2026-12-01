@@ -463,8 +463,8 @@
       },
       {
         "entry": "src/features/diff/DiffSurface.tsx",
-        "maxGzipBytes": 2129,
-        "reason": "Per-file Diff resource surface; loads only when a Diff is opened in either workbench mode."
+        "maxGzipBytes": 2145,
+        "reason": "Per-file Diff resource surface; loads only when a Diff is opened in either workbench mode. Measured 2133 B after browser lazy-restore chunk export-alias shift."
       },
       {
         "entry": "src/features/files/FileGoToLineBar.tsx",

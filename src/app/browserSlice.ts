@@ -107,6 +107,7 @@ export const createBrowserSlice: StateCreator<
     tabs: WorkbenchState["tabs"],
     id: string,
     title: string,
+    url?: string,
   ): WorkbenchState["tabs"] => [
     ...tabs,
     {
@@ -116,6 +117,7 @@ export const createBrowserSlice: StateCreator<
       position: tabs.length,
       pinned: false,
       dirty: false,
+      browserUrl: url && url.length <= 2048 ? url : undefined,
     },
   ];
   if (nativeRuntime) {
@@ -175,14 +177,9 @@ export const createBrowserSlice: StateCreator<
               } catch (error) {
                 flush = Promise.reject(error);
               }
-              let title = "New tab";
-              try {
-                title = new URL(url).host.slice(0, 48);
-              } catch {
-                // Retain the default title when the native URL is unreadable.
-              }
+              const title = browserTabTitle(url) ?? "New tab";
               set((state) => ({
-                tabs: withBrowserTab(state.tabs, tabId, title),
+                tabs: withBrowserTab(state.tabs, tabId, title, url),
                 activeTabId: tabId,
                 error: null,
               }));
@@ -242,15 +239,25 @@ export const createBrowserSlice: StateCreator<
       }
     }
   });
+  const advanceRevision = (
+    revisions: Map<string, bigint>,
+    tabId: string,
+    revision: string,
+  ) => {
+    if (!/^(0|[1-9]\d{0,19})$/.test(revision)) return false;
+    const incoming = BigInt(revision);
+    if (
+      incoming <= (revisions.get(tabId) ?? -1n) ||
+      !get().tabs.some((tab) => tab.id === tabId && tab.kind === "browser")
+    )
+      return false;
+    revisions.set(tabId, incoming);
+    return true;
+  };
   return {
     userOpenedBrowserTabId: null,
     updateBrowserTabFavicon: (tabId, dataUrl, revision) => {
-      if (!/^(0|[1-9]\d{0,19})$/.test(revision)) return;
-      const incoming = BigInt(revision);
-      if (incoming <= (faviconRevisions.get(tabId) ?? -1n)) return;
-      if (!get().tabs.some((tab) => tab.id === tabId && tab.kind === "browser"))
-        return;
-      faviconRevisions.set(tabId, incoming);
+      if (!advanceRevision(faviconRevisions, tabId, revision)) return;
       const favicon = browserFaviconDataUrl(dataUrl) ?? undefined;
       set((state) => ({
         tabs: state.tabs.map((tab) =>
@@ -261,18 +268,16 @@ export const createBrowserSlice: StateCreator<
       }));
     },
     updateBrowserTabTitle: (tabId, url, documentTitle, revision) => {
-      if (!get().tabs.some((tab) => tab.id === tabId && tab.kind === "browser"))
-        return;
-      if (!/^(0|[1-9]\d{0,19})$/.test(revision)) return;
-      const incoming = BigInt(revision);
-      if (incoming <= (titleRevisions.get(tabId) ?? -1n)) return;
-      titleRevisions.set(tabId, incoming);
+      if (!advanceRevision(titleRevisions, tabId, revision)) return;
       const title = browserTabTitle(url, documentTitle);
       if (!title) return;
+      const browserUrl = url.length <= 2048 ? url : undefined;
       set((state) => ({
         tabs: state.tabs.map((tab) =>
-          tab.id === tabId && tab.kind === "browser" && tab.title !== title
-            ? { ...tab, title }
+          tab.id === tabId &&
+          tab.kind === "browser" &&
+          (tab.title !== title || (browserUrl && tab.browserUrl !== browserUrl))
+            ? { ...tab, title, browserUrl: browserUrl ?? tab.browserUrl }
             : tab,
         ),
       }));
@@ -295,6 +300,7 @@ export const createBrowserSlice: StateCreator<
             state.tabs,
             id,
             url ? (browserTabTitle(url) ?? "New tab") : "New tab",
+            url,
           ),
           activeTabId: id,
           userOpenedBrowserTabId: id,

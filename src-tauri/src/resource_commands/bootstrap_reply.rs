@@ -140,6 +140,7 @@ pub(super) fn merge_recovered_file_tabs(snapshot: &mut BootstrapSnapshot) {
             resource: Some(recovered.resource.clone()),
             repository: None,
             diff_ref: None,
+            browser_url: None,
         };
         let tab_bytes = tab_projection_bytes(&tab);
         if projection_bytes.saturating_add(tab_bytes) > MAX_RESTORED_TAB_BYTES {

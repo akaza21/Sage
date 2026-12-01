@@ -189,6 +189,7 @@ function useBrowserAttachmentControls({
    */
   onError: (message: string | null) => void;
 }) {
+  const focusedChatId = usePinnedAgentChatOwner();
   const [pagePending, setPagePending] = useState(false);
   const [chatId, setChatId] = useState("");
   const [attachedChat, setAttachedChat] = useState<string | null>(null);
@@ -196,7 +197,9 @@ function useBrowserAttachmentControls({
   const attachmentRevision = useRef(0);
   const chosen = chats.some((chat) => chat.id === chatId)
     ? chatId
-    : (chats[0]?.id ?? "");
+    : chats.some((chat) => chat.id === focusedChatId)
+      ? focusedChatId!
+      : (chats[0]?.id ?? "");
 
   useEffect(() => {
     if (!visible || !projectId || !chosen) return;

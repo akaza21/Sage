@@ -93,6 +93,7 @@ impl Fixture {
             }),
             repository: None,
             diff_ref: None,
+            browser_url: None,
         }
     }
 

@@ -318,6 +318,7 @@ fn restore_rejects_the_plus_one_tab_without_mutation() {
             resource: None,
             repository: None,
             diff_ref: None,
+            browser_url: None,
         });
     }
     database.persist_project_layout(&full_layout).unwrap();

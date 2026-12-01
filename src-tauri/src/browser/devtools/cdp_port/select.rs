@@ -9,8 +9,8 @@ use crate::{
 
 use super::{CdpPort, CdpTransport, inspect::HIDE_OUTLINE, world::left};
 
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
-const ELEMENT_BYTES: usize = 65_536;
+pub(super) const READ_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const ELEMENT_BYTES: usize = 65_536;
 const FRAME_BYTES: usize = 8_000_000;
 
 /// Steps use `:nth-child(k of tag)` because `tag:pseudo` would read as a URL
@@ -171,7 +171,7 @@ impl<T: CdpTransport> CdpPort<T> {
 
     /// No clip, so no CSS px to device px conversion can apply page zoom,
     /// display scaling or pinch zoom twice.
-    fn capture_frame(&self) -> Result<Frame, BrowserFailure> {
+    pub(super) fn capture_frame(&self) -> Result<Frame, BrowserFailure> {
         let deadline = Instant::now() + READ_TIMEOUT;
         for quality in [85, 60, 40] {
             let params = json!({

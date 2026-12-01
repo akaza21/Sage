@@ -77,6 +77,15 @@ pub(crate) trait InspectOverlay {
         backend_node_id: u64,
         freeze: &dyn Fn(),
     ) -> Result<Selection, String>;
+    /// Captures the page's currently highlighted text selection when present,
+    /// freezing the page directly without entering element-hover mode.
+    fn pick_selection(
+        &self,
+        _label: &str,
+        _freeze: &dyn Fn(),
+    ) -> Result<Option<Selection>, String> {
+        Ok(None)
+    }
     fn release(&self, label: &str, reveal: bool, resume: bool) -> Result<(), String>;
     /// Focuses the page when `page`, else Sage's webview, whose comment box
     /// takes the typing.
@@ -185,9 +194,46 @@ fn tab_number(label: &str) -> Option<u64> {
 struct AnnotateMode {
     tab: Option<String>,
     pending: Option<Selection>,
+    from_selection: bool,
 }
 
 impl AnnotateMode {
+    /// Starts Annotate on `label`: if the user already highlighted text on the
+    /// page, opens the comment popover directly for that highlight; otherwise
+    /// enters element-hover inspect mode.
+    fn start_with_selection(
+        &mut self,
+        overlay: &impl InspectOverlay,
+        label: &str,
+        freeze: &dyn Fn(),
+    ) -> (Vec<AnnotateChange>, Result<(), String>) {
+        if let Ok(Some(selection)) = overlay.pick_selection(label, freeze) {
+            let mut changes = Vec::new();
+            if let Some(previous) = self.tab.take() {
+                let had_pending = self.pending.take().is_some();
+                let was_selection = std::mem::replace(&mut self.from_selection, false);
+                if had_pending {
+                    let _ = overlay.release(&previous, true, false);
+                }
+                if previous != label {
+                    if !was_selection {
+                        let _ = overlay.stop(&previous, false);
+                    }
+                    changes.push(change(previous, false));
+                }
+            }
+            let mut announced = change(label.to_owned(), true);
+            announced.selection = Some(selection.view());
+            self.tab = Some(label.to_owned());
+            self.pending = Some(selection);
+            self.from_selection = true;
+            let _ = overlay.focus(label, false);
+            changes.push(announced);
+            return (changes, Ok(()));
+        }
+        self.start(overlay, label)
+    }
+
     /// Starting the tab that is already on restarts its overlay, so a remounted
     /// chrome or a page whose overlay an Agent highlight took over recovers.
     fn start(
@@ -197,17 +243,21 @@ impl AnnotateMode {
     ) -> (Vec<AnnotateChange>, Result<(), String>) {
         let mut changes = Vec::new();
         if let Some(previous) = self.tab.take() {
+            let was_selection = std::mem::replace(&mut self.from_selection, false);
             if self.pending.take().is_some() {
                 let _ = overlay.release(&previous, true, false);
             }
             if previous != label {
-                let _ = overlay.stop(&previous, false);
+                if !was_selection {
+                    let _ = overlay.stop(&previous, false);
+                }
                 changes.push(change(previous, false));
             }
         }
         let started = overlay.start(label);
         if started.is_ok() {
             self.tab = Some(label.to_owned());
+            self.from_selection = false;
             changes.push(change(label.to_owned(), true));
         }
         (changes, started)
@@ -225,11 +275,16 @@ impl AnnotateMode {
             return (Vec::new(), Ok(()));
         }
         self.tab = None;
+        let was_selection = std::mem::replace(&mut self.from_selection, false);
         let released = match self.pending.take() {
             Some(_) if exit != Exit::Closed => overlay.release(label, exit == Exit::Reveal, false),
             _ => Ok(()),
         };
-        let stopped = overlay.stop(label, exit == Exit::Closed);
+        let stopped = if was_selection {
+            Ok(())
+        } else {
+            overlay.stop(label, exit == Exit::Closed)
+        };
         (vec![change(label.to_owned(), false)], stopped.and(released))
     }
 }
@@ -275,7 +330,9 @@ pub(crate) async fn set(
                     .map_err(|_| "browser unavailable".to_owned())
                     .and_then(|tabs| target(&tabs, &tab_id));
                 match admitted {
-                    Ok(_) => mode.start(&overlay, &tab_id),
+                    Ok(_) => mode.start_with_selection(&overlay, &tab_id, &|| {
+                        state.annotate.freeze(&tab_id)
+                    }),
                     Err(error) => (Vec::new(), Err(error)),
                 }
             }),

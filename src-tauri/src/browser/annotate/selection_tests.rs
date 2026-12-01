@@ -629,3 +629,58 @@ fn a_put_off_show_is_dropped_when_the_page_hides_again() {
         .unwrap();
     assert!(!annotate.take_deferred_show("browser-4"));
 }
+
+#[test]
+fn highlighted_text_opens_popover_directly_and_exits_cleanly_on_cancel() {
+    struct SelectionOverlay {
+        resumed: std::sync::atomic::AtomicBool,
+    }
+    impl InspectOverlay for SelectionOverlay {
+        fn start(&self, _: &str) -> Result<(), String> {
+            panic!("element-hover overlay must not start when text is already highlighted");
+        }
+        fn stop(&self, _: &str, _: bool) -> Result<(), String> {
+            Ok(())
+        }
+        fn pick(&self, _: &str, _: u64, _: &dyn Fn()) -> Result<Selection, String> {
+            Err("unused".into())
+        }
+        fn pick_selection(
+            &self,
+            label: &str,
+            freeze: &dyn Fn(),
+        ) -> Result<Option<Selection>, String> {
+            freeze();
+            Ok(Some(selection(label)))
+        }
+        fn release(&self, _: &str, _: bool, resume: bool) -> Result<(), String> {
+            self.resumed
+                .store(resume, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+        fn focus(&self, _: &str, _: bool) -> Result<(), String> {
+            Ok(())
+        }
+        fn clear_outline(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    let overlay = SelectionOverlay {
+        resumed: std::sync::atomic::AtomicBool::new(true),
+    };
+    let mut mode = AnnotateMode::default();
+    let (changes, result) = mode.start_with_selection(&overlay, "browser-5", &|| ());
+    assert!(result.is_ok());
+    assert_eq!(changes.len(), 1);
+    assert!(changes[0].active);
+    assert!(changes[0].selection.is_some());
+
+    let (_, confirmed) = mode.confirm("browser-5", 1, "Fix this sentence");
+    assert_eq!(confirmed.unwrap().comment, "Fix this sentence");
+
+    let (cancel_changes, cancel_result) = mode.cancel(&overlay, "browser-5", false);
+    assert!(cancel_result.is_ok());
+    assert!(!overlay.resumed.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(cancel_changes, vec![off("browser-5")]);
+}

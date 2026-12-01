@@ -134,40 +134,74 @@ const tab: WorkbenchTab = {
   dirty: false,
 };
 
-it("shows a closed placeholder for a restored browser without contacting native state", async () => {
-  render(<BrowserSurface tab={{ ...tab, status: "closed" }} />);
-  expect(
-    await screen.findByText(/browser session closed when Sage restarted/i),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByRole("button", { name: "Open new browser" }),
-  ).toBeInTheDocument();
-  expect(browserStatus).not.toHaveBeenCalled();
+it("lazily restores a persisted closed browser tab to its saved URL when viewed", async () => {
+  const previous = useWorkbenchStore.getState();
+  const closedTab: WorkbenchTab = {
+    ...tab,
+    status: "closed",
+    browserUrl: "https://claude.ai/docs/audit",
+  };
+  useWorkbenchStore.setState({
+    project: {
+      id: "project-1",
+      name: "Sage",
+      roots: [],
+    },
+    projectTransitioning: false,
+    tabs: [closedTab],
+    activeTabId: closedTab.id,
+  });
+  try {
+    render(<BrowserSurface tab={closedTab} />);
+    await waitFor(() =>
+      expect(openBrowser).toHaveBeenCalledWith("https://claude.ai/docs/audit"),
+    );
+    await waitFor(() => {
+      const state = useWorkbenchStore.getState();
+      expect(state.activeTabId).toBe("browser-new");
+      expect(state.tabs).toEqual([
+        {
+          ...tab,
+          id: "browser-new",
+          browserUrl: "https://claude.ai/docs/audit",
+        },
+      ]);
+    });
+    expect(browserStatus).not.toHaveBeenCalled();
+  } finally {
+    useWorkbenchStore.setState(previous, true);
+  }
 });
 
-it("shows a restored page creation failure locally and clears it on the next attempt", async () => {
+it("shows a restored page creation failure locally and clears it on retry", async () => {
   const previous = useWorkbenchStore.getState();
+  const closedTab: WorkbenchTab = { ...tab, status: "closed" };
+  openBrowser.mockRejectedValueOnce(new Error("native failure"));
   useWorkbenchStore.setState({
-    openBrowser: async () => "Could not open the browser tab. Try again.",
+    project: {
+      id: "project-1",
+      name: "Sage",
+      roots: [],
+    },
+    projectTransitioning: false,
+    tabs: [closedTab],
+    activeTabId: closedTab.id,
     error: "Existing composer feedback",
   });
   try {
-    render(<BrowserSurface tab={{ ...tab, status: "closed" }} />);
-    const open = await screen.findByRole("button", {
-      name: "Open new browser",
-    });
-    fireEvent.click(open);
+    render(<BrowserSurface tab={closedTab} />);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not open the browser tab. Try again.",
+      "Could not restore the browser tab. Try again.",
     );
     expect(useWorkbenchStore.getState().error).toBe(
       "Existing composer feedback",
     );
-    act(() =>
-      useWorkbenchStore.setState({ openBrowser: async () => undefined }),
-    );
-    fireEvent.click(open);
+    const retry = screen.getByRole("button", { name: "Restore browser tab" });
+    fireEvent.click(retry);
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await waitFor(() =>
+      expect(useWorkbenchStore.getState().activeTabId).toBe("browser-new"),
+    );
   } finally {
     useWorkbenchStore.setState(previous, true);
   }

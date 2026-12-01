@@ -120,6 +120,20 @@ pub(crate) fn pick_element(webview: &Webview, backend_node_id: u64) -> Result<Pi
     })
 }
 
+pub(crate) fn pick_text_selection(webview: &Webview) -> Result<Option<PickedNode>, String> {
+    NativePort::new(NativeTransport {
+        developer: None,
+        webview: webview.clone(),
+        permit: None,
+        issued: Arc::new(AtomicBool::new(false)),
+    })
+    .pick_text_selection()
+    .map_err(|error| match error {
+        BrowserFailure::StaleHandle => "browser page changed; highlight the text again".into(),
+        _ => "browser text selection unavailable".into(),
+    })
+}
+
 pub(super) mod capture_scale;
 mod dispatch;
 

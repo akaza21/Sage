@@ -1,6 +1,6 @@
 use url::Url;
 
-pub(super) const MAX_BROWSER_URL_BYTES: usize = 2048;
+pub(super) const MAX_BROWSER_URL_BYTES: usize = 32_768;
 
 pub(super) fn admit_url(input: &str) -> Result<Url, &'static str> {
     if input.is_empty()

@@ -1,4 +1,4 @@
-const MAX_ADDRESS_LENGTH = 2048;
+const MAX_ADDRESS_LENGTH = 32_768;
 
 function containsControl(text: string): boolean {
   for (const character of text) {
