@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import type { HarnessDefinition } from "../../domain/harness";
 import { Notice } from "../../ui/Notice";
 import type { NoticeSeverity } from "../../ui/Notice";
+import { useVoiceStatusStore } from "./voice/voiceStatusStore";
 
 export type ComposerStatusNoticeProps = Partial<
   Pick<ChatComposerRegionProps, "workbenchError" | "chatError" | "chatAuth">
@@ -37,6 +38,7 @@ export function ComposerNoticeFrame(
     workbenchError,
     chatError,
     imageStatus,
+    useVoiceStatusStore((s) => s.clipboardNotice),
   ]);
   return problems.length || children || before || after ? (
     <div

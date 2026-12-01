@@ -13,6 +13,7 @@ import {
   browserControl,
   type BrowserAnnotateSelection,
 } from "../../ports/nativeBrowserPort";
+import { LazyFieldMic } from "../chat/voice/LazyFieldMic";
 
 const pct = (value: number, total: number) => `${(value / total) * 100}%`;
 
@@ -34,6 +35,7 @@ export function BrowserAnnotatePopover({
   onCancel: () => void;
 }) {
   const [comment, setComment] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
   const { box, viewport } = selection;
   const left = box.x - viewport.x;
   const top = box.y - viewport.y;
@@ -103,12 +105,22 @@ export function BrowserAnnotatePopover({
             disabled
           />
           <input
+            ref={inputRef}
             className="browser-annotate__comment"
             aria-label="Comment"
             placeholder="Add a comment…"
             value={comment}
             autoFocus
             onChange={(event) => setComment(event.target.value)}
+          />
+          <LazyFieldMic
+            text={comment}
+            onTextChange={setComment}
+            scope="browser-annotate"
+            suspended={Boolean(blocked)}
+            inputRef={inputRef}
+            maxBytes={4096}
+            singleLine
           />
           <button
             type="submit"

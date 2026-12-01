@@ -1,178 +1,129 @@
-//! Native composer dictation. One shared seam (commands, the `voice-input`
-//! event, the transcript cap, one active session) over a small per-platform
-//! engine: Windows speech on Windows, the Speech framework on macOS.
-// Elsewhere only the unsupported path is live; the shared seam stays compiled
-// so its tests run on every platform.
-#![cfg_attr(
-    not(any(windows, target_os = "macos")),
-    expect(dead_code, reason = "only Windows and macOS capture voice")
-)]
+//! Offline local voice dictation powered by NVIDIA Parakeet TDT 0.6B v3 INT8.
+//! Manages model/ORT download state, out-of-process `--voice-worker` lifecycle,
+//! idle unloading, microphone enumeration/testing, and non-concealed clipboard fallback.
 
-#[cfg(any(windows, target_os = "macos"))]
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use std::collections::VecDeque;
-
+use sage_voice::{
+    PARAKEET_TDT_V3_DISPLAY_NAME, PARAKEET_TDT_V3_MODEL_ID, VoiceInputDevice, VoicePaths,
+    current_ort_runtime_spec, list_input_devices, total_disk_bytes, total_download_bytes,
+};
 use serde::Serialize;
-use tauri::AppHandle;
-#[cfg(any(windows, target_os = "macos"))]
-use tauri::{Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, State};
 
-#[cfg(target_os = "macos")]
-mod mac_speech;
-#[cfg(windows)]
-mod win_speech;
+use crate::settings_store::VoicePreferences;
+use crate::state::AppState;
 
-#[cfg(target_os = "macos")]
-use mac_speech as engine;
-#[cfg(windows)]
-use win_speech as engine;
+mod clipboard;
+mod download;
+mod download_http;
+mod supervisor;
+mod supervisor_events;
 
-#[cfg(any(windows, target_os = "macos"))]
-const EVENT: &str = "voice-input";
-pub(crate) const MAX_TRANSCRIPT_CHARS: usize = 4096;
-const MAX_MESSAGE_CHARS: usize = 240;
-#[cfg(not(any(windows, target_os = "macos")))]
-const UNSUPPORTED: &str = "Native dictation is available on Windows and macOS only.";
+pub use download::VoiceDownloadProgress;
+pub use supervisor::WorkerRuntimeInfo;
 
-/// What an engine reports. Engines never touch Tauri; the seam turns these
-/// into bounded `voice-input` events.
-pub(crate) enum Signal {
-    Partial(String),
-    Final(String),
-    Error(String),
-    /// The engine stopped on its own; the seam releases the session.
-    Completed,
+const VOICE_DOWNLOAD_EVENT: &str = "voice-download";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceStatusSnapshot {
+    pub supported: bool,
+    pub model_id: &'static str,
+    pub model_display_name: &'static str,
+    pub ready: bool,
+    pub downloading: bool,
+    pub download_progress: Option<VoiceDownloadProgress>,
+    pub download_bytes: u64,
+    pub disk_bytes: u64,
+    pub installed_bytes: u64,
+    pub storage_dir: String,
+    pub preferences: VoicePreferences,
+    pub runtime: WorkerRuntimeInfo,
 }
 
-#[cfg(any(windows, target_os = "macos"))]
-pub(crate) type Sink = Arc<dyn Fn(Signal) + Send + Sync>;
-
-#[cfg(any(windows, target_os = "macos"))]
-#[derive(Default)]
-pub struct VoiceInputState(Mutex<VoiceSlot<engine::Active>>);
-
-#[cfg(not(any(windows, target_os = "macos")))]
-#[derive(Default)]
-pub struct VoiceInputState;
-
-/// Stopped ids kept so a start whose worker runs late can be refused.
-const STOPPED_IDS: usize = 8;
-
-struct VoiceSlot<T> {
-    active: Option<(String, T)>,
-    /// Recently stopped ids that held no session: starts whose worker has not
-    /// run yet. Starts never wait, so a few suffice; ids are validated first.
-    stopped: VecDeque<String>,
+struct DownloadSlot {
+    active: bool,
+    cancel: Arc<AtomicBool>,
+    last_progress: Option<VoiceDownloadProgress>,
 }
 
-impl<T> Default for VoiceSlot<T> {
+impl Default for DownloadSlot {
     fn default() -> Self {
         Self {
-            active: None,
-            stopped: VecDeque::new(),
+            active: false,
+            cancel: Arc::new(AtomicBool::new(false)),
+            last_progress: None,
         }
     }
 }
 
-impl<T> VoiceSlot<T> {
-    fn replace(&mut self, id: String, value: T) -> Option<(String, T)> {
-        self.active.replace((id, value))
-    }
-
-    fn take_if(&mut self, id: &str) -> Option<T> {
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|(current, _)| current == id)
-        {
-            self.active.take().map(|(_, value)| value)
-        } else {
-            None
-        }
-    }
-
-    fn complete(&mut self, id: &str) -> bool {
-        self.take_if(id).is_some()
-    }
-
-    fn stop(&mut self, id: &str) -> Option<T> {
-        let active = self.take_if(id);
-        if active.is_none() && !self.is_stopped(id) {
-            if self.stopped.len() == STOPPED_IDS {
-                self.stopped.pop_front();
-            }
-            self.stopped.push_back(id.to_owned());
-        }
-        active
-    }
-
-    /// A stopped id never opens the microphone, whenever its start runs.
-    fn is_stopped(&self, id: &str) -> bool {
-        self.stopped.iter().any(|stopped| stopped == id)
-    }
+pub struct VoiceInputState {
+    paths: VoicePaths,
+    supervisor: supervisor::WorkerSupervisor,
+    download: Arc<Mutex<DownloadSlot>>,
 }
 
-/// Orders an engine's callbacks against shutdown: deliveries run one at a time,
-/// none run after `close`, and `close` waits for one in flight.
-#[cfg(any(target_os = "macos", test))]
-#[derive(Default)]
-pub(crate) struct Gate(std::sync::Mutex<bool>);
-
-#[cfg(any(target_os = "macos", test))]
-impl Gate {
-    fn closed(&self) -> std::sync::MutexGuard<'_, bool> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Runs `deliver` unless closed; it returns true when the engine finished,
-    /// which closes the gate.
-    pub(crate) fn deliver(&self, deliver: impl FnOnce() -> bool) {
-        let mut closed = self.closed();
-        if !*closed && deliver() {
-            *closed = true;
-        }
-    }
-
-    /// Closes the gate; false when it was already closed.
-    pub(crate) fn close(&self) -> bool {
-        !std::mem::replace(&mut *self.closed(), true)
-    }
-}
-
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct VoiceEvent<'a> {
-    id: &'a str,
-    kind: &'a str,
-    text: Option<String>,
-    message: Option<String>,
-}
-
-fn bounded(value: &str, cap: usize) -> String {
-    value.chars().take(cap).collect()
-}
-
-impl<'a> VoiceEvent<'a> {
-    fn new(id: &'a str, kind: &'a str, text: Option<&str>, message: Option<&str>) -> Self {
+impl VoiceInputState {
+    pub fn new(voice_root: PathBuf) -> Self {
         Self {
-            id,
-            kind,
-            text: text.map(|value| bounded(value, MAX_TRANSCRIPT_CHARS)),
-            message: message.map(|value| bounded(value, MAX_MESSAGE_CHARS)),
+            paths: VoicePaths::new(voice_root),
+            supervisor: supervisor::WorkerSupervisor::default(),
+            download: Arc::new(Mutex::new(DownloadSlot::default())),
         }
     }
 
-    /// `None` for `Completed`: the seam settles the slot before it emits `ended`.
-    fn from_signal(id: &'a str, signal: &Signal) -> Option<Self> {
-        Some(match signal {
-            Signal::Partial(text) => Self::new(id, "partial", Some(text), None),
-            Signal::Final(text) => Self::new(id, "final", Some(text), None),
-            Signal::Error(message) => Self::new(id, "error", None, Some(message)),
-            Signal::Completed => return None,
-        })
+    pub(crate) fn status(&self, preferences: VoicePreferences) -> VoiceStatusSnapshot {
+        let ort = current_ort_runtime_spec();
+        let supported = ort.is_some();
+        let ready = ort.is_some_and(|spec| self.paths.is_ready_fast(spec));
+        let installed_bytes = ort.map_or(0, |spec| self.paths.installed_bytes(spec));
+        let dl = self
+            .download
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        VoiceStatusSnapshot {
+            supported,
+            model_id: PARAKEET_TDT_V3_MODEL_ID,
+            model_display_name: PARAKEET_TDT_V3_DISPLAY_NAME,
+            ready,
+            downloading: dl.active,
+            download_progress: dl.last_progress.clone(),
+            download_bytes: total_download_bytes(ort),
+            disk_bytes: total_disk_bytes(ort),
+            installed_bytes,
+            storage_dir: self.paths.root().display().to_string(),
+            preferences,
+            runtime: self.supervisor.runtime_info(),
+        }
+    }
+
+    pub(crate) fn sweep_idle(&self, app: &AppHandle) {
+        let timeout = app
+            .try_state::<AppState>()
+            .and_then(|state| state.settings.voice_preferences().ok())
+            .map_or(VoicePreferences::default().idle_unload_secs, |p| {
+                p.idle_unload_secs
+            });
+        self.sweep_idle_with_timeout(timeout);
+    }
+
+    pub(crate) fn sweep_idle_with_timeout(&self, idle_unload_secs: Option<u32>) {
+        if self.supervisor.sweep_idle(idle_unload_secs) {
+            tracing::info!("unloaded idle offline voice worker");
+        }
+    }
+
+    pub(crate) fn shutdown(&self) {
+        let dl = self
+            .download
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        dl.cancel.store(true, Ordering::Relaxed);
+        drop(dl);
+        self.supervisor.unload_now();
     }
 }
 
@@ -184,38 +135,160 @@ fn valid_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
-#[cfg(any(windows, target_os = "macos"))]
-fn emit(app: &AppHandle, event: VoiceEvent<'_>) {
-    let _ = app.emit_to("main", EVENT, event);
+#[tauri::command]
+pub async fn get_voice_status(
+    voice: State<'_, VoiceInputState>,
+    app_state: State<'_, AppState>,
+) -> Result<VoiceStatusSnapshot, String> {
+    let prefs = app_state
+        .settings
+        .voice_preferences()
+        .map_err(|err| err.to_string())?;
+    Ok(voice.status(prefs))
 }
 
-#[cfg(any(windows, target_os = "macos"))]
-fn ended(app: &AppHandle, id: &str) {
-    emit(app, VoiceEvent::new(id, "ended", None, None));
+#[tauri::command]
+pub async fn list_voice_input_devices() -> Result<Vec<VoiceInputDevice>, String> {
+    tauri::async_runtime::spawn_blocking(list_input_devices)
+        .await
+        .map_err(|_| "Failed to enumerate microphones.".to_owned())?
 }
 
-#[cfg(any(windows, target_os = "macos"))]
-fn sink(app: &AppHandle, id: &str) -> Sink {
-    let app = app.clone();
-    let id = id.to_owned();
-    Arc::new(move |signal| {
-        if let Some(event) = VoiceEvent::from_signal(&id, &signal) {
-            emit(&app, event);
-            return;
-        }
-        let app = app.clone();
-        let id = id.clone();
-        drop(tauri::async_runtime::spawn_blocking(move || {
-            let settled = app
-                .state::<VoiceInputState>()
-                .0
-                .lock()
-                .is_ok_and(|mut slot| slot.complete(&id));
-            if settled {
-                ended(&app, &id);
-            }
-        }));
+#[tauri::command]
+pub async fn start_voice_mic_test(app: AppHandle, device_id: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let voice = app.state::<VoiceInputState>();
+        let device = device_id.or_else(|| {
+            app.try_state::<AppState>()
+                .and_then(|s| s.settings.voice_preferences().ok())
+                .and_then(|p| p.input_device_id)
+        });
+        voice.supervisor.start_mic_test(&app, device)
     })
+    .await
+    .map_err(|_| "Could not start microphone test.".to_owned())?
+}
+
+#[tauri::command]
+pub async fn stop_voice_mic_test(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<VoiceInputState>().supervisor.stop_mic_test();
+    })
+    .await
+    .map_err(|_| "Could not stop microphone test.".to_owned())
+}
+
+#[tauri::command]
+pub async fn start_voice_model_download(app: AppHandle) -> Result<(), String> {
+    let ort = current_ort_runtime_spec()
+        .ok_or_else(|| "Offline voice dictation is not supported on this platform.".to_owned())?;
+    let voice = app.state::<VoiceInputState>();
+    let paths = voice.paths.clone();
+    let download_slot = Arc::clone(&voice.download);
+
+    let cancel = {
+        let mut slot = download_slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if slot.active {
+            return Ok(());
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        slot.active = true;
+        slot.cancel = Arc::clone(&cancel);
+        slot.last_progress = Some(VoiceDownloadProgress {
+            stage: "downloading".into(),
+            bytes_downloaded: 0,
+            total_bytes: sage_voice::total_download_bytes(Some(ort)),
+            current_file: None,
+            message: Some("Starting offline voice model download…".into()),
+        });
+        cancel
+    };
+
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let emit_progress = |progress: VoiceDownloadProgress| {
+            {
+                let mut slot = download_slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                slot.last_progress = Some(progress.clone());
+            }
+            let _ = app_handle.emit_to("main", VOICE_DOWNLOAD_EVENT, progress);
+        };
+        let mut emit = emit_progress;
+        let result = download::download_all_artifacts(&paths, ort, &cancel, &mut emit);
+        let final_progress = match result {
+            Ok(()) => None,
+            Err(message) => {
+                let stage = if cancel.load(Ordering::Relaxed) {
+                    "cancelled"
+                } else {
+                    "error"
+                };
+                Some(VoiceDownloadProgress {
+                    stage: stage.into(),
+                    bytes_downloaded: 0,
+                    total_bytes: sage_voice::total_download_bytes(Some(ort)),
+                    current_file: None,
+                    message: Some(message),
+                })
+            }
+        };
+        {
+            let mut slot = download_slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slot.active = false;
+            if let Some(progress) = final_progress.clone() {
+                slot.last_progress = Some(progress);
+            }
+        }
+        if let Some(progress) = final_progress {
+            let _ = app_handle.emit_to("main", VOICE_DOWNLOAD_EVENT, progress);
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cancel_voice_model_download(voice: State<'_, VoiceInputState>) -> Result<(), String> {
+    let slot = voice
+        .download
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    slot.cancel.store(true, Ordering::Relaxed);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_voice_model(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let voice = app.state::<VoiceInputState>();
+        {
+            let mut slot = voice
+                .download
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slot.cancel.store(true, Ordering::Relaxed);
+            slot.last_progress = None;
+        }
+        voice.supervisor.unload_now();
+        download::delete_all_artifacts(&voice.paths)
+            .map_err(|err| format!("Failed to delete voice model files: {err}"))
+    })
+    .await
+    .map_err(|_| "Could not delete voice model.".to_owned())?
+}
+
+#[tauri::command]
+pub async fn unload_voice_worker(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<VoiceInputState>().supervisor.unload_now();
+    })
+    .await
+    .map_err(|_| "Could not unload voice worker.".to_owned())
 }
 
 #[tauri::command]
@@ -223,9 +296,32 @@ pub async fn start_voice_input(app: AppHandle, id: String) -> Result<(), String>
     if !valid_id(&id) {
         return Err("Invalid voice-input identity.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || start_inner(&app, id))
-        .await
-        .map_err(|_| "Voice input could not start.".to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let voice = app.state::<VoiceInputState>();
+        let device_id = app
+            .try_state::<AppState>()
+            .and_then(|s| s.settings.voice_preferences().ok())
+            .and_then(|p| p.input_device_id);
+        voice
+            .supervisor
+            .start_session(&app, &voice.paths, id, device_id)
+    })
+    .await
+    .map_err(|_| "Voice input could not start.".to_owned())?
+}
+
+#[tauri::command]
+pub async fn seal_voice_utterance(app: AppHandle, id: String) -> Result<(), String> {
+    if !valid_id(&id) {
+        return Err("Invalid voice-input identity.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<VoiceInputState>()
+            .supervisor
+            .seal_utterance(&id)
+    })
+    .await
+    .map_err(|_| "Could not seal active voice utterance.".to_owned())?
 }
 
 #[tauri::command]
@@ -233,49 +329,28 @@ pub async fn stop_voice_input(app: AppHandle, id: String, cancel: bool) -> Resul
     if !valid_id(&id) {
         return Err("Invalid voice-input identity.".into());
     }
-    tauri::async_runtime::spawn_blocking(move || stop_inner(&app, &id, cancel))
+    tauri::async_runtime::spawn_blocking(move || {
+        let voice = app.state::<VoiceInputState>();
+        let idle_unload_secs = app
+            .try_state::<AppState>()
+            .and_then(|s| s.settings.voice_preferences().ok())
+            .map_or(VoicePreferences::default().idle_unload_secs, |p| {
+                p.idle_unload_secs
+            });
+        // Zero-loss invariant: even on cancel (Escape/dismiss/blur), flush buffered
+        // speech so the frontend can commit or fall back to the system clipboard.
+        let flush = !cancel;
+        voice.supervisor.stop_session(&id, flush, idle_unload_secs)
+    })
+    .await
+    .map_err(|_| "Voice input could not stop.".to_owned())?
+}
+
+#[tauri::command]
+pub async fn write_voice_clipboard_fallback(app: AppHandle, text: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || clipboard::write_plain_text(&app, &text))
         .await
-        .map_err(|_| "Voice input could not stop.".to_string())?
-}
-
-#[cfg(not(any(windows, target_os = "macos")))]
-fn start_inner(_app: &AppHandle, _id: String) -> Result<(), String> {
-    Err(UNSUPPORTED.into())
-}
-
-#[cfg(not(any(windows, target_os = "macos")))]
-fn stop_inner(_app: &AppHandle, _id: &str, _cancel: bool) -> Result<(), String> {
-    Ok(())
-}
-
-#[cfg(any(windows, target_os = "macos"))]
-fn start_inner(app: &AppHandle, id: String) -> Result<(), String> {
-    let state = app.state::<VoiceInputState>();
-    let mut guard = state.0.lock().map_err(|_| "Voice input is unavailable.")?;
-    if guard.is_stopped(&id) {
-        return Ok(());
-    }
-    // Never waits on a permission prompt, so holding the lock stays short.
-    engine::authorize()?;
-    if let Some((previous_id, previous)) = guard.active.take() {
-        let _ = engine::close(previous, true);
-        ended(app, &previous_id);
-    }
-    let active = engine::open(sink(app, &id))?;
-    guard.replace(id, active);
-    Ok(())
-}
-
-#[cfg(any(windows, target_os = "macos"))]
-fn stop_inner(app: &AppHandle, id: &str, cancel: bool) -> Result<(), String> {
-    let state = app.state::<VoiceInputState>();
-    let mut guard = state.0.lock().map_err(|_| "Voice input is unavailable.")?;
-    let Some(active) = guard.stop(id) else {
-        return Ok(());
-    };
-    let result = engine::close(active, cancel);
-    ended(app, id);
-    result.map_err(|()| engine::STOP_ERROR.to_string())
+        .map_err(|_| "Clipboard fallback could not complete.".to_owned())?
 }
 
 #[cfg(test)]

@@ -39,6 +39,10 @@ const reviewedSpawnModules = new Map([
     "Bounded workspace search helper",
   ],
   [
+    "src-tauri/src/voice_input/supervisor.rs",
+    "Out-of-process offline Parakeet voice worker",
+  ],
+  [
     "src-tauri/src/codex_helper_boundary/caller.rs",
     "Provisioning helper caller",
   ],

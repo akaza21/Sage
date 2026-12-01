@@ -14,6 +14,7 @@ export const KEYMAP_DESCRIPTIONS: Readonly<Record<string, string>> = {
   chatSearch: "Focuses the title bar chat search.",
   "chat.findInChat": "Search the visible chat's messages.",
   focusComposer: "Moves the caret into the message composer.",
+  "voice.toggleDictation": "Toggle voice dictation in the focused input.",
   sendMessage: "Sends the composer contents to the agent.",
   newline: "Adds a new line in the composer instead of sending.",
   save: "Writes the active editor buffer to disk.",

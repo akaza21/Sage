@@ -290,6 +290,7 @@ it("lists only Agent sections; editor settings and keybindings live in the Edito
     "Appearance",
     "Harnesses",
     "Chats",
+    "Voice",
     "Browser",
     "Passwords",
     "Archived chats",

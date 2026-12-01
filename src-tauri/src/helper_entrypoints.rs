@@ -6,3 +6,7 @@ pub fn run_browser_mcp_helper_if_requested() {
     #[cfg(windows)]
     crate::acp::browser::mcp::transport::run_stdio_helper_if_requested();
 }
+
+pub fn run_voice_worker_if_requested() {
+    sage_voice::run_stdio_worker_if_requested();
+}

@@ -32,6 +32,7 @@ const loadBrowserSettings = () =>
   import("./AgentBrowserSettings").then(({ AgentBrowserSettings }) => ({
     default: AgentBrowserSettings,
   }));
+const loadVoiceSettings = () => import("./AgentVoiceSettings");
 
 // The Harnesses page loads on demand, and Settings keeps the current page
 // on screen until it is ready rather than flashing a loading line. It is
@@ -68,6 +69,7 @@ const pages: Readonly<Record<AgentSettingsPage, string>> = {
     "How the Agent window looks. Code font, tab size and keybindings are Editor settings.",
   Harnesses: "Installed harnesses, sign-in and versions.",
   Chats: "Chat defaults and history.",
+  Voice: "Offline speech-to-text model, microphone and idle unload.",
   Browser: "The in-app browser used for previews.",
   Passwords: "Saved sign-ins for the in-app browser.",
   "Archived chats": "Chats you archived.",
@@ -261,6 +263,13 @@ export function AgentSettingsSurface({
               ) : null}
               {shownPage === "Chats" ? (
                 <AgentChatSettings presentation={SettingsHarnessNotices} />
+              ) : null}
+              {shownPage === "Voice" ? (
+                <LazyModuleBoundary
+                  label="Voice settings"
+                  load={loadVoiceSettings}
+                  render={(AgentVoiceSettings) => <AgentVoiceSettings />}
+                />
               ) : null}
               {shownPage === "Browser" ? (
                 <LazyModuleBoundary

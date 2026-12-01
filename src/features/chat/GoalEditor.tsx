@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { LazyFieldMic } from "./voice/LazyFieldMic";
 
 export function GoalEditor({
   objective,
@@ -12,6 +13,7 @@ export function GoalEditor({
   onClose: () => void;
 }) {
   const [text, setText] = useState(objective);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const valid =
     text.trim().length > 0 && [...text].length <= 4000 && !text.includes("\0");
   return (
@@ -19,6 +21,7 @@ export function GoalEditor({
       <label>
         Goal objective
         <textarea
+          ref={inputRef}
           autoFocus
           aria-label="Goal objective"
           value={text}
@@ -30,6 +33,14 @@ export function GoalEditor({
         />
       </label>
       <span>{[...text].length.toLocaleString()} / 4,000</span>
+      <LazyFieldMic
+        text={text}
+        onTextChange={(next) => setText([...next].slice(0, 4000).join(""))}
+        scope="goal-editor"
+        suspended={disabled}
+        inputRef={inputRef}
+        maxBytes={8000}
+      />
       <button
         type="button"
         disabled={disabled || !valid}

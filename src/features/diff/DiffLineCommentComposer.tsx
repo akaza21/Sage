@@ -8,6 +8,7 @@ import {
 } from "../../domain/attachedContext";
 import type { AgentDiffRef } from "../../domain/agentDiff";
 import { utf8ByteLength } from "../../domain/text";
+import { LazyFieldMic } from "../chat/voice/LazyFieldMic";
 
 export function DiffLineCommentComposer({
   diffRef,
@@ -23,6 +24,7 @@ export function DiffLineCommentComposer({
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const labelId = useId();
   const lineLabel = `${side === "old" ? "old" : "new"} line ${line}`;
 
@@ -63,6 +65,7 @@ export function DiffLineCommentComposer({
         Comment on {lineLabel}
       </label>
       <input
+        ref={inputRef}
         id={`${labelId}-input`}
         aria-labelledby={labelId}
         value={note}
@@ -77,6 +80,14 @@ export function DiffLineCommentComposer({
         }}
       />
       <div className="diff-comment-composer__actions">
+        <LazyFieldMic
+          text={note}
+          onTextChange={setNote}
+          scope={`diff-${side}-${line}`}
+          inputRef={inputRef}
+          maxBytes={MAX_ATTACHED_CONTEXT_NOTE_BYTES}
+          singleLine
+        />
         <button
           className="button button--compact"
           type="button"

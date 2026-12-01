@@ -8,7 +8,6 @@ import {
 } from "react";
 import { useStore } from "zustand";
 import {
-  ArrowUp,
   FileDiff,
   Globe2,
   MessageSquare,
@@ -364,48 +363,5 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
         openEntries={false}
       />
     </section>
-  );
-}
-
-export function AgentPaneAskPill({
-  chatId,
-  onRestore,
-}: {
-  chatId: string;
-  onRestore: () => void;
-}) {
-  const [text, setText] = useState("");
-  const send = async (event: FormEvent) => {
-    event.preventDefault();
-    const prompt = text.trim();
-    if (!prompt) return;
-    await useWorkbenchStore.getState().activateTab(chatId);
-    const state = useWorkbenchStore.getState();
-    const intent = state.captureChatOwnership(chatId);
-    if (!intent || !state.setChatComposer(intent, prompt)) return;
-    setText("");
-    onRestore();
-    const sel = `.agent-chat-pane[data-chat-id="${CSS.escape(chatId)}"] form.composer`;
-    for (let i = 0; i < 120; i += 1) {
-      await new Promise(requestAnimationFrame);
-      const field = document
-        .querySelector<HTMLFormElement>(sel)
-        ?.querySelector("textarea");
-      if (!field || field.value === prompt) break;
-    }
-    document.querySelector<HTMLFormElement>(sel)?.requestSubmit();
-  };
-  return (
-    <form className="agent-pane-ask" onSubmit={(event) => void send(event)}>
-      <input
-        aria-label="Ask anything"
-        placeholder="Ask anything"
-        value={text}
-        onChange={(event) => setText(event.currentTarget.value)}
-      />
-      <button type="submit" aria-label="Send message" disabled={!text.trim()}>
-        <ArrowUp size={16} aria-hidden="true" />
-      </button>
-    </form>
   );
 }

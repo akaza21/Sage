@@ -1,6 +1,8 @@
-import { useState, type FormEvent, type RefObject } from "react";
+import { useRef, useState, type FormEvent, type RefObject } from "react";
+import { MAX_CHAT_COMPOSER_BYTES } from "../../domain/chatOwnership";
 import { utf8ByteLength } from "../../domain/text";
 import { Check, Copy, MessageSquarePlus } from "../../ui/leanIcons";
+import { LazyFieldMic } from "../chat/voice/LazyFieldMic";
 import { copyArtifactText } from "./artifactActions";
 import { MAX_ARTIFACT_ANNOTATION_COMMENT_BYTES } from "./types";
 
@@ -82,6 +84,8 @@ export function ArtifactSelectionPopover({
   const [commentText, setCommentText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const ask = panel === "ask";
 
   const closeWithClear = () => {
     window.getSelection()?.removeAllRanges();
@@ -98,7 +102,6 @@ export function ArtifactSelectionPopover({
     closeWithClear();
   };
 
-  const ask = panel === "ask";
   const openPanel = (next: "comment" | "ask") => {
     setCommentText("");
     setError(null);
@@ -203,6 +206,7 @@ export function ArtifactSelectionPopover({
             {selection.quote}
           </blockquote>
           <textarea
+            ref={inputRef}
             aria-label={ask ? "Ask AI instruction" : "Annotation comment"}
             className="artifact-comment-form__input"
             placeholder={
@@ -224,6 +228,21 @@ export function ArtifactSelectionPopover({
             </p>
           ) : null}
           <div className="artifact-comment-form__actions">
+            <LazyFieldMic
+              text={commentText}
+              onTextChange={(next) => {
+                setCommentText(next);
+                if (error) setError(null);
+              }}
+              scope={`artifact-${panel}`}
+              suspended={saving}
+              inputRef={inputRef}
+              maxBytes={
+                ask
+                  ? MAX_CHAT_COMPOSER_BYTES
+                  : MAX_ARTIFACT_ANNOTATION_COMMENT_BYTES
+              }
+            />
             <button
               type="button"
               className="artifact-surface__btn"

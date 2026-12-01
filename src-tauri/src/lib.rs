@@ -286,8 +286,16 @@ pub fn run() {
             let state = AppState::try_new_desktop(database, settings, app.handle().clone())?;
             app.manage(state);
             notifications::start(app.handle());
-            #[cfg_attr(not(windows), allow(clippy::default_constructed_unit_structs))]
-            app.manage(voice_input::VoiceInputState::default());
+            let voice_root = profile
+                .disposable_root()
+                .map(|root| root.join("voice"))
+                .unwrap_or_else(|| {
+                    app.path()
+                        .app_local_data_dir()
+                        .unwrap_or_else(|_| profile.durable_dir().to_owned())
+                        .join("voice")
+                });
+            app.manage(voice_input::VoiceInputState::new(voice_root));
             launch_trace::mark(launch_trace::LaunchMilestone::BackendReady);
             let main_window_config = app
                 .config()
@@ -384,5 +392,6 @@ pub fn run() {
 }
 
 pub use helper_entrypoints::{
-    run_browser_mcp_helper_if_requested, run_workspace_search_helper_if_requested,
+    run_browser_mcp_helper_if_requested, run_voice_worker_if_requested,
+    run_workspace_search_helper_if_requested,
 };

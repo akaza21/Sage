@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { AcpItem, PermissionDecision } from "../../../domain/acp";
 import { approvalHold, resolveApproval } from "../useApprovalSlot";
+import { LazyFieldMic } from "../voice/LazyFieldMic";
 import { ApprovalCard, runCardArrival, useCardKeyGuard } from "./approvalCard";
 import { leavePlanAccess } from "./leavePlanAccess";
 
@@ -256,16 +257,30 @@ export function PermissionPrompt({
       </div>
       {writeIn ? (
         // The refusal's reason: typing in it picks No.
-        <textarea
-          ref={reasonRef}
-          className="acp-permission-prompt__write-in"
-          aria-label="What the agent should do instead"
-          placeholder="(tell the agent what to do instead)"
-          rows={1}
-          maxLength={2000}
-          disabled={pending}
-          onFocus={() => setPicked(choices.length - 1)}
-        />
+        <div className="acp-permission-prompt__write-in-wrap">
+          <textarea
+            ref={reasonRef}
+            className="acp-permission-prompt__write-in"
+            aria-label="What the agent should do instead"
+            placeholder="(tell the agent what to do instead)"
+            rows={1}
+            maxLength={2000}
+            disabled={pending}
+            onFocus={() => setPicked(choices.length - 1)}
+          />
+          <LazyFieldMic
+            text=""
+            onTextChange={(next) => {
+              if (reasonRef.current)
+                reasonRef.current.value = next.slice(0, 2000);
+              setPicked(choices.length - 1);
+            }}
+            scope={`perm-${item.id}`}
+            suspended={pending}
+            inputRef={reasonRef}
+            maxBytes={2000}
+          />
+        </div>
       ) : null}
     </ApprovalCard>
   );

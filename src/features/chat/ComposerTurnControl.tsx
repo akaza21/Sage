@@ -1,6 +1,6 @@
-import { useRef } from "react";
 import type { useComposerDictation } from "./composerChrome";
-import { ArrowUp, Square, Mic } from "../../ui/leanIcons";
+import { ArrowUp, Square } from "../../ui/leanIcons";
+import { DictationMicButton } from "./voice/DictationMicButton";
 
 export function ComposerTurnControl({
   dictation,
@@ -20,52 +20,10 @@ export function ComposerTurnControl({
   disabledReason?: string | null;
   disabledReasonId?: string;
 }) {
-  // A press that began on Stop only ever stops, even if recording ended
-  // on its own before the click landed. Key repeats keep the first press;
-  // a press that ends without a click forgets it. Only pointerdown, Enter and
-  // Space activate the button; any other key leaves the press unrecorded.
-  const pressedStop = useRef(false);
-  const notePress = (event: { type: string; key?: string; repeat?: boolean }) =>
-    event.repeat ||
-    (event.type === "keydown" && event.key !== " " && event.key !== "Enter") ||
-    (pressedStop.current = dictation.listening);
-  const forgetPress = () => (pressedStop.current = false);
   const reason = (sendDisabled && disabledReason) || undefined;
   return (
     <>
-      <button
-        type="button"
-        className="pill-button composer__mic"
-        aria-label={
-          dictation.listening
-            ? "Stop dictation"
-            : dictation.supported
-              ? "Start dictation"
-              : "Voice input unavailable"
-        }
-        data-error={dictation.error ? "true" : undefined}
-        data-tooltip={
-          dictation.error ??
-          (dictation.supported
-            ? "May use an online service"
-            : "Voice input is unavailable in this WebView")
-        }
-        disabled={dictation.disabled}
-        aria-pressed={dictation.listening}
-        onPointerDown={notePress}
-        onKeyDown={notePress}
-        onMouseLeave={forgetPress}
-        onPointerCancel={forgetPress}
-        onBlur={forgetPress}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => {
-          if (pressedStop.current || dictation.listening) dictation.stop();
-          else void dictation.start();
-          forgetPress();
-        }}
-      >
-        <Mic aria-hidden="true" />
-      </button>
+      <DictationMicButton dictation={dictation} />
       {/* Muted until there is something to send; a running turn queues it. */}
       <button
         type="submit"
@@ -99,11 +57,6 @@ export function ComposerTurnControl({
         >
           <Square aria-hidden="true" />
         </button>
-      ) : null}
-      {dictation.error ? (
-        <span className="sr-only" role="alert">
-          {dictation.error}
-        </span>
       ) : null}
     </>
   );

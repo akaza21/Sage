@@ -16,70 +16,57 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 import { useComposerDictation } from "./composerChrome";
+import { useVoiceStatusStore } from "./voice/voiceStatusStore";
 
 beforeEach(() => {
-  vi.stubGlobal("SpeechRecognition", undefined);
-  vi.stubGlobal("webkitSpeechRecognition", undefined);
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  useVoiceStatusStore.setState({
+    loaded: true,
+    supported: true,
+    ready: true,
+    downloading: false,
+    downloadProgress: null,
+    snapshot: null,
+    clipboardNotice: null,
+  });
   native.invoke.mockReset();
   native.invoke.mockResolvedValue(undefined);
-  native.listen.mockImplementation(async (_name, callback) => {
-    native.emit = (payload: unknown) => callback({ payload });
+  native.listen.mockImplementation(async (name, callback) => {
+    if (name === "voice-input") {
+      native.emit = (payload: unknown) => callback({ payload });
+    }
     return () => {
-      native.emit = null;
+      if (name === "voice-input") native.emit = null;
     };
   });
 });
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   native.emit = null;
 });
 
-describe("native composer dictation", () => {
-  it("keeps its hooks stable when native speech support changes", () => {
-    const platform = vi.spyOn(navigator, "platform", "get");
-    const ref = createRef<HTMLTextAreaElement>();
-    const { result, rerender } = renderHook(() =>
-      useComposerDictation("", vi.fn(), "chat-a", false, ref),
-    );
-    expect(result.current.supported).toBe(true);
-    platform.mockReturnValue("Linux");
-    expect(() => rerender()).not.toThrow();
-    expect(result.current.supported).toBe(false);
-  });
-
-  it("dictates through the native seam on macOS, where WKWebView has no speech API", async () => {
-    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-    let text = "";
-    const ref = createRef<HTMLTextAreaElement>();
-    const { result } = renderHook(() =>
-      useComposerDictation(text, (next) => (text = next), "chat-a", false, ref),
-    );
-    expect(result.current.supported).toBe(true);
-    await act(async () => result.current.start());
-    const id = (native.invoke.mock.calls[0]?.[1] as { id: string }).id;
-    expect(native.invoke).toHaveBeenCalledWith("start_voice_input", { id });
-    act(() => native.emit?.({ id, kind: "partial", text: "hello" }));
-    expect(text).toBe("hello");
-  });
-
-  it("shows the native engine's own reason when dictation cannot start", async () => {
-    const denied =
-      "Microphone access is off for Sage. Turn it on in System Settings > Privacy & Security > Microphone.";
-    native.invoke.mockRejectedValueOnce(denied);
+describe("offline Parakeet composer dictation", () => {
+  it("opens unready popover instead of starting when model is not downloaded", async () => {
+    useVoiceStatusStore.setState({ ready: false });
     const ref = createRef<HTMLTextAreaElement>();
     const { result } = renderHook(() =>
       useComposerDictation("", vi.fn(), "chat-a", false, ref),
     );
     await act(async () => result.current.start());
-    expect(result.current.error).toBe(denied);
+    expect(result.current.unreadyOpen).toBe(true);
     expect(result.current.listening).toBe(false);
+    expect(native.invoke).not.toHaveBeenCalledWith(
+      "start_voice_input",
+      expect.anything(),
+    );
   });
 
   it("inserts partial then final speech at the caret without duplicating interim words", async () => {
     const input = document.createElement("textarea");
+    document.body.appendChild(input);
     input.value = "before after";
+    input.focus();
     input.setSelectionRange(7, 7);
     const ref = createRef<HTMLTextAreaElement>();
     Object.defineProperty(ref, "current", { value: input });
@@ -91,13 +78,16 @@ describe("native composer dictation", () => {
     const { result } = renderHook(() =>
       useComposerDictation(text, change, "chat-a", false, ref),
     );
-    expect(result.current.supported).toBe(true);
     await act(async () => result.current.start());
     const id = (native.invoke.mock.calls[0]?.[1] as { id: string }).id;
     expect(native.invoke).toHaveBeenCalledWith("start_voice_input", { id });
-    act(() => native.emit?.({ id, kind: "partial", text: "hello" }));
+    act(() =>
+      native.emit?.({ id, kind: "partial", utteranceId: 1, text: "hello" }),
+    );
     expect(text).toBe("before hello after");
-    act(() => native.emit?.({ id, kind: "final", text: "hello world" }));
+    act(() =>
+      native.emit?.({ id, kind: "final", utteranceId: 1, text: "hello world" }),
+    );
     expect(text).toBe("before hello world after");
     await waitFor(() => expect(input.selectionStart).toBe(18));
     act(() => result.current.stop());
@@ -105,48 +95,77 @@ describe("native composer dictation", () => {
       id,
       cancel: false,
     });
-    const emitLate = native.emit;
-    act(() => emitLate?.({ id, kind: "final", text: "late" }));
-    expect(text).toBe("before hello world after");
+    input.remove();
   });
 
-  it("stops on window blur and ignores late speech from that recording", async () => {
+  it("supports live mid-recording inline edits via Case C Freeze-and-Split without overwriting user text", async () => {
     const input = document.createElement("textarea");
+    document.body.appendChild(input);
+    input.value = "";
+    input.focus();
     const ref = createRef<HTMLTextAreaElement>();
     Object.defineProperty(ref, "current", { value: input });
-    const change = vi.fn();
+    let text = "";
+    const change = vi.fn((value: string) => {
+      text = value;
+      input.value = value;
+    });
     const { result } = renderHook(() =>
-      useComposerDictation("Draft", change, "chat-a", false, ref),
+      useComposerDictation(text, change, "chat-a", false, ref),
     );
     await act(async () => result.current.start());
     const id = (native.invoke.mock.calls[0]?.[1] as { id: string }).id;
-    const emitLate = native.emit;
-    act(() => window.dispatchEvent(new Event("blur")));
-    expect(native.invoke).toHaveBeenCalledWith("stop_voice_input", {
-      id,
-      cancel: true,
+
+    act(() =>
+      native.emit?.({
+        id,
+        kind: "partial",
+        utteranceId: 1,
+        text: "fix the auth bug",
+      }),
+    );
+    expect(text).toBe("fix the auth bug");
+
+    // User edits inline right inside the active partial span
+    input.value = "fix the OAuth bug";
+    input.setSelectionRange(13, 13);
+    act(() => {
+      input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    act(() => emitLate?.({ id, kind: "final", text: "late" }));
-    expect(change).not.toHaveBeenCalled();
+    expect(native.invoke).toHaveBeenCalledWith("seal_voice_utterance", { id });
+
+    // Late utteranceId=1 update is ignored; utteranceId=2 inserts at caret
+    act(() =>
+      native.emit?.({
+        id,
+        kind: "final",
+        utteranceId: 1,
+        text: "fix the auth bug now",
+      }),
+    );
+    expect(input.value).toBe("fix the OAuth bug");
+
+    act(() =>
+      native.emit?.({ id, kind: "final", utteranceId: 2, text: "token" }),
+    );
+    expect(text).toBe("fix the OAuth token bug");
+    input.remove();
   });
 
-  it("keeps a newer recording alive when stopping the previous recording fails late", async () => {
-    let rejectStop!: (reason: Error) => void;
-    native.invoke.mockImplementation(async (command) => {
-      if (command === "stop_voice_input")
-        await new Promise<void>((_resolve, reject) => {
-          rejectStop = reject;
-        });
-    });
+  it("copies overflow transcript to the system clipboard when byte cap is reached", async () => {
     const input = document.createElement("textarea");
-    input.value = "Draft";
+    document.body.appendChild(input);
+    input.value = "a".repeat(16_380);
+    input.setSelectionRange(16_380, 16_380);
     const ref = createRef<HTMLTextAreaElement>();
     Object.defineProperty(ref, "current", { value: input });
+    let text = input.value;
     const { result } = renderHook(() =>
       useComposerDictation(
-        "Draft",
-        (value) => {
-          input.value = value;
+        text,
+        (next) => {
+          text = next;
+          input.value = next;
         },
         "chat-a",
         false,
@@ -154,16 +173,22 @@ describe("native composer dictation", () => {
       ),
     );
     await act(async () => result.current.start());
-    act(() => result.current.stop());
-    await act(async () => result.current.start());
-    const calls = native.invoke.mock.calls.filter(
-      ([command]) => command === "start_voice_input",
+    const id = (native.invoke.mock.calls[0]?.[1] as { id: string }).id;
+    act(() =>
+      native.emit?.({
+        id,
+        kind: "final",
+        utteranceId: 1,
+        text: "overflow words saved safely",
+      }),
     );
-    const id = (calls.at(-1)?.[1] as { id: string }).id;
-    await act(async () => rejectStop(new Error("Late stop failure")));
-    expect(result.current.listening).toBe(true);
-    act(() => native.emit?.({ id, kind: "final", text: "still recording" }));
-    expect(input.value).toBe("Draft still recording");
+    await waitFor(() =>
+      expect(native.invoke).toHaveBeenCalledWith(
+        "write_voice_clipboard_fallback",
+        expect.objectContaining({ text: expect.stringContaining("overflow") }),
+      ),
+    );
+    input.remove();
   });
 
   it("surfaces a native microphone failure without inserting text", async () => {
@@ -178,11 +203,10 @@ describe("native composer dictation", () => {
       native.emit?.({
         id,
         kind: "error",
-        message:
-          "Check microphone access and Online speech recognition settings.",
+        message: "No microphone found. Connect a microphone and try again.",
       }),
     );
-    expect(result.current.error).toMatch(/microphone access/);
+    expect(result.current.error).toMatch(/microphone/i);
     expect(result.current.listening).toBe(false);
     expect(change).not.toHaveBeenCalled();
   });

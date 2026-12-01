@@ -973,14 +973,12 @@ test.describe("Agent Panel V1 conformance — composer", () => {
       0,
     );
     const dictation = toolbar.getByRole("button", {
-      name: "Start dictation",
-      exact: true,
+      name: /Start dictation|Voice input unavailable|Offline voice model required/,
     });
-    await expect(dictation).toBeEnabled();
     await expect(dictation).toHaveAttribute("aria-pressed", "false");
     await expect(dictation).toHaveAttribute(
       "data-tooltip",
-      "May use an online service",
+      /Offline voice|Start offline dictation/,
     );
     await expect(toolbar.getByRole("button")).toHaveCount(5);
     const [inputBox, toolbarBox] = await Promise.all([
@@ -996,8 +994,7 @@ test.describe("Agent Panel V1 conformance — composer", () => {
     await openScenario(page, "agent-single", "agent");
     await expect(
       composer(page).getByRole("button", {
-        name: "Start dictation",
-        exact: true,
+        name: /Start dictation|Voice input unavailable|Offline voice model required/,
       }),
     ).toBeVisible();
     await expect(

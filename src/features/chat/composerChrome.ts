@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useCallback,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
+import { useEffect, type RefObject } from "react";
 
 import {
   keymapBinding,
@@ -13,12 +7,8 @@ import {
 } from "../../domain/keymapRegistry";
 import type { AcpConfigOption } from "../../domain/acpSessionConfig";
 import { selectedConfigChoice } from "../../domain/acpSessionConfigControls";
-import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
-import type {
-  createDictation,
-  BrowserRecognition,
-} from "./composerDictationRuntime";
 import { shortcutLabel } from "../../ui/shortcutLabel";
+import { useFieldDictation } from "./voice/useFieldDictation";
 
 export { shortcutLabel, usesMetaModifier } from "../../ui/shortcutLabel";
 
@@ -28,14 +18,6 @@ export const COMPOSER_PROMPT_PLACEHOLDER_DISABLED =
   "Choose an available harness before starting a session";
 export const COMPOSER_WORKSPACE_NAME_CAP = 48;
 
-function browserRecognition() {
-  const speech = window as Window & {
-    SpeechRecognition?: new () => BrowserRecognition;
-    webkitSpeechRecognition?: new () => BrowserRecognition;
-  };
-  return speech.SpeechRecognition ?? speech.webkitSpeechRecognition;
-}
-
 export function useComposerDictation(
   text: string,
   onTextChange: (value: string) => void,
@@ -43,87 +25,13 @@ export function useComposerDictation(
   suspended: boolean,
   inputRef: RefObject<HTMLTextAreaElement | null>,
 ) {
-  const [listeningState, setListening] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const recording = useRef<ReturnType<typeof createDictation> | null>(null);
-  const generation = useRef(0);
-  const change = useRef(onTextChange);
-  useEffect(() => {
-    change.current = onTextChange;
-  }, [onTextChange]);
-  const cancel = useCallback(() => {
-    ++generation.current;
-    recording.current?.cancel();
-    recording.current = null;
-    setListening(false);
-  }, []);
-  useEffect(() => () => cancel(), [cancel, scope]);
-  useEffect(() => {
-    if (suspended) return queueMicrotask(cancel);
-    window.addEventListener("blur", cancel);
-    return () => window.removeEventListener("blur", cancel);
-  }, [cancel, suspended]);
-  const nativeSupported =
-    isTauriRuntime() && /win|mac/i.test(navigator.platform);
-  const supported = nativeSupported || Boolean(browserRecognition());
-  const disabled = !supported || suspended;
-  const start = async () => {
-    if (disabled) return;
-    cancel();
-    const request = generation.current;
-    setError(null);
-    try {
-      const runtime = await import("./composerDictationRuntime");
-      if (generation.current !== request) return;
-      const current = runtime.createDictation({
-        sequence: request,
-        text,
-        input: inputRef.current,
-        getText: () => inputRef.current?.value ?? text,
-        invoke: invokeNative,
-        onText: (next) => change.current(next),
-        onError: (message) => {
-          setError(message);
-          cancel();
-        },
-        onEnded: () => {
-          recording.current = null;
-          setListening(false);
-        },
-      });
-      recording.current = current;
-      const active = await current.start(
-        nativeSupported ? null : browserRecognition(),
-      );
-      if (recording.current === current) setListening(active);
-    } catch (cause) {
-      if (generation.current !== request) return;
-      cancel();
-      // Native start rejects with the engine's own message string.
-      setError(
-        typeof cause === "string"
-          ? cause
-          : "Dictation could not start. Check microphone access.",
-      );
-    }
-  };
-  const stop = () => {
-    const epoch = ++generation.current;
-    recording.current?.stop((message) => {
-      if (generation.current === epoch) setError(message);
-    });
-    recording.current = null;
-    setListening(false);
-  };
-  return {
-    supported,
-    disabled,
-    listening: listeningState && !suspended,
-    error,
-    start,
-    stop,
-    cancel,
-  };
+  return useFieldDictation({
+    text,
+    onTextChange,
+    scope,
+    suspended,
+    inputRef,
+  });
 }
 
 export function composerOptionLabel(

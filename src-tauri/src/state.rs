@@ -71,6 +71,9 @@ impl AppState {
                 let app = app.clone();
                 let swept = tauri::async_runtime::spawn_blocking(move || {
                     let now = std::time::Instant::now();
+                    if let Some(voice) = app.try_state::<crate::voice_input::VoiceInputState>() {
+                        voice.sweep_idle(&app);
+                    }
                     app.state::<AppState>().acp.release_idle_runtimes(now)
                 })
                 .await;

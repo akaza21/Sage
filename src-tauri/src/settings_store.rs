@@ -28,6 +28,7 @@ mod new_chat_defaults;
 mod side_chat;
 mod starred_models;
 mod terminal_dock;
+mod voice_preferences;
 mod workbench_layout;
 pub use access::SessionAccessModes;
 pub use agent_rail_view::AgentRailView;
@@ -47,6 +48,7 @@ pub use editor_settings::{EditorSettings, EditorValue};
 pub use harness_overrides::HarnessOverride;
 pub use new_chat_defaults::NewChatDefaults;
 use sage_core::error::{AppError, AppResult};
+pub use voice_preferences::VoicePreferences;
 pub use workbench_layout::WorkbenchLayout;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,6 +156,7 @@ impl SettingsStore {
             browser_download_folder::migrate(&migration)?;
             browser_site_permissions::migrate(&migration)?;
             terminal_dock::migrate(&migration)?;
+            voice_preferences::migrate(&migration)?;
             workbench_layout::migrate(&migration)?;
             new_chat_defaults::migrate(&migration)?;
             custom_acp_agents::migrate(&migration).db()?;

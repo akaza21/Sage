@@ -83,6 +83,9 @@ pub(crate) fn handle_run_event(app_handle: &AppHandle, event: RunEvent) {
         app_handle
             .state::<crate::browser::passwords::PasswordsState>()
             .clear_clipboard_on_exit();
+        if let Some(voice) = app_handle.try_state::<crate::voice_input::VoiceInputState>() {
+            voice.shutdown();
+        }
     }
     if let RunEvent::ExitRequested { api, code, .. } = event {
         info!("Sage host ExitRequested shutdown start");

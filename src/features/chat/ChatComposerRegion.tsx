@@ -12,8 +12,10 @@ import {
   useComposerDictation,
   usesMetaModifier,
 } from "./composerChrome";
-import { ComposerStatusNotices } from "./ComposerStatusNotices";
-import { composerProblem } from "./ComposerStatusNotices";
+import {
+  ComposerStatusNotices,
+  composerProblem,
+} from "./ComposerStatusNotices";
 import { ComposerTurnControl } from "./ComposerTurnControl";
 import { composerAvailability } from "./ComposerAvailabilityNotice";
 import { SIGN_IN_PHASES } from "./composerDisabledReason";
@@ -135,7 +137,7 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
     text,
     onTextChange,
     dictationScope,
-    hidden || composerDisabled || activeTurn,
+    hidden || composerDisabled || (activeTurn && !queueAvailable),
     composerRef,
   );
   const [describedReason, notices] = composerAvailability({
@@ -198,7 +200,7 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
             onPaste={imageInput.onPaste}
             onSubmit={(event) => {
               if (dispatchBlocked) return event.preventDefault();
-              dictation.cancel();
+              dictation.stop();
               onSubmit(event, paste.revision);
               composerRef.current?.focus();
             }}
@@ -290,7 +292,7 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
                     ? paste.field
                     : { onChange: (e) => onTextChange(e.target.value) })}
                   onFocus={() => setSlashArmed(true)}
-                  onBlur={dictation.cancel}
+                  onBlur={() => dictation.stop()}
                   onKeyDown={(event) => {
                     // An IME composition owns its keys, Enter included.
                     if (isImeComposing(event)) return;
@@ -303,13 +305,11 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
                       !event.shiftKey &&
                       /^\/\S*$/u.test(text)
                     ) {
-                      event.preventDefault();
-                      return;
+                      return event.preventDefault();
                     }
                     if (event.key === "Escape" && dictation.listening) {
                       event.preventDefault();
-                      dictation.cancel();
-                      return;
+                      return dictation.stop();
                     }
                     if (
                       enabled &&

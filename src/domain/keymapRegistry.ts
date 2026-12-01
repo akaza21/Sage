@@ -93,6 +93,13 @@ export const KEYMAP_BINDINGS: readonly KeymapBinding[] = Object.freeze([
   keymapChord("chatSearch", "Search chats", "Agent", "k", "rff"),
   keymapChord("chat.findInChat", "Find in chat", "Agent chat", "f", "rff"),
   keymapChord("focusComposer", "Focus composer", "Agent", "l", "rff"),
+  keymapChord(
+    "voice.toggleDictation",
+    "Toggle voice dictation",
+    "Agent",
+    "d",
+    "rrf",
+  ),
   keymapChord("sendMessage", "Send message", "Agent", "enter", "aff"),
   keymapChord("newline", "Insert a line break", "Agent", "enter", "frf"),
   keymapChord("save", "Save file", "Editor", "s", "raf"),

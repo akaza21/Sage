@@ -27,8 +27,8 @@ const pathLimits = Object.fromEntries(
   Object.keys(WEB_BUNDLE_PATH_ROOTS).map((name) => [name, 1000]),
 );
 
-test("lazy feature catalog admits 125 distinct entries and rejects 126", () => {
-  const features = Array.from({ length: 125 }, (_, index) => ({
+test("lazy feature catalog admits 127 distinct entries and rejects 128", () => {
+  const features = Array.from({ length: 127 }, (_, index) => ({
     entry: `src/features/Deferred${index}.tsx`,
     maxGzipBytes: 1000,
     reason: "Explicitly opened deferred surface.",

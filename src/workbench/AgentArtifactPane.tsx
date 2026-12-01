@@ -52,7 +52,6 @@ const PreviewPart = lazyParts(
   () => import("../features/preview/AgentPreviewSurface"),
 );
 const TabsPart = lazyParts(() => import("./AgentArtifactTabStrip"));
-// The launcher and Ask pill share the Overview card chunk.
 const OverviewPart = lazyParts<typeof OverviewChunk>(
   () => import("./AgentResourcesPopover"),
 );

@@ -4,6 +4,7 @@ export type AgentSettingsPage =
   | "Appearance"
   | "Harnesses"
   | "Chats"
+  | "Voice"
   | "Browser"
   | "Passwords"
   | "Archived chats"

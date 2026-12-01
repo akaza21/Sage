@@ -1,0 +1,173 @@
+import type { ComponentType, RefObject } from "react";
+import { invokeNative, isTauriRuntime } from "../../../ports/nativeInvoke";
+import type {
+  DictationController,
+  DictationInputElement,
+  DictationOptions,
+} from "../composerDictationRuntime";
+import { registerDictationElement } from "./dictationRegistry";
+import { useVoiceStatusStore } from "./voiceStatusStore";
+import VoiceUnreadyPopover from "./VoiceUnreadyPopover";
+
+export interface FieldDictationDeps {
+  createDictation: (options: DictationOptions) => DictationController;
+  refreshVoiceStatus: (invoke: typeof invokeNative) => Promise<unknown>;
+}
+
+export interface FieldDictationOpts {
+  text: string;
+  onTextChange: (value: string) => void;
+  scope: string;
+  suspended: boolean;
+  inputRef: RefObject<DictationInputElement | null>;
+  maxBytes?: number;
+  singleLine?: boolean;
+  copyOnDismiss?: boolean;
+}
+
+export interface FieldDictationUiState {
+  listening: boolean;
+  error: string | null;
+  unreadyOpen: boolean;
+  Popover: ComponentType<{ onClose: () => void }> | null;
+  closeUnready: () => void;
+}
+
+export interface FieldDictationHandle {
+  sync: (opts: FieldDictationOpts) => void;
+  start: () => Promise<void>;
+  stop: () => void;
+  cancel: (copy?: boolean) => void;
+  toggle: () => void;
+  closeUnready: () => void;
+  dispose: () => void;
+}
+
+export function createFieldDictationHandle(
+  initialOpts: FieldDictationOpts,
+  setUi: (next: Partial<FieldDictationUiState>) => void,
+  deps: FieldDictationDeps,
+): FieldDictationHandle {
+  const { createDictation, refreshVoiceStatus } = deps;
+  let opts = initialOpts;
+  let ui: Partial<FieldDictationUiState> = {};
+  const onUi = (patch: Partial<FieldDictationUiState>) => {
+    ui = { ...ui, ...patch };
+    setUi(ui);
+  };
+  let rec: DictationController | null = null;
+  let gen = 0;
+  let listening = false;
+  let disposed = false;
+  let unregister: (() => void) | undefined;
+
+  const setListening = (next: boolean) => {
+    listening = next;
+    onUi({ listening: next });
+  };
+
+  const end = (copy = false) => {
+    const epoch = ++gen;
+    const cur = rec;
+    rec = null;
+    setListening(false);
+    if (!cur) return;
+    if (copy) cur.cancel({ copyToClipboardIfDismissed: true });
+    else cur.stop((m) => gen === epoch && onUi({ error: m }));
+  };
+
+  const start = async () => {
+    const store = useVoiceStatusStore.getState();
+    if (!store.supported || opts.suspended || disposed) return;
+    if (!store.ready) {
+      void refreshVoiceStatus(invokeNative);
+      onUi({
+        unreadyOpen: true,
+        Popover: VoiceUnreadyPopover,
+        closeUnready: () => onUi({ unreadyOpen: false }),
+      });
+      return;
+    }
+    end(false);
+    const req = gen;
+    onUi({ error: null, unreadyOpen: false });
+    try {
+      const cur = createDictation({
+        sequence: req,
+        text: opts.text,
+        input: opts.inputRef.current,
+        getText: () => opts.inputRef.current?.value ?? opts.text,
+        maxBytes: opts.maxBytes,
+        singleLine: opts.singleLine,
+        invoke: invokeNative,
+        onText: (v) => opts.onTextChange(v),
+        onError: (m) => {
+          rec = null;
+          setListening(false);
+          onUi({ error: m });
+        },
+        onEnded: () => {
+          rec = null;
+          setListening(false);
+        },
+      });
+      rec = cur;
+      if ((await cur.start()) && gen === req && !disposed) {
+        setListening(true);
+      }
+    } catch (e) {
+      if (gen !== req || disposed) return;
+      rec = null;
+      setListening(false);
+      onUi({
+        error: typeof e === "string" ? e : "Offline dictation could not start.",
+      });
+    }
+  };
+
+  const toggle = () => {
+    if (rec || listening) end(false);
+    else void start();
+  };
+
+  const bindElement = () => {
+    unregister?.();
+    unregister = undefined;
+    if (!opts.suspended && !disposed) {
+      if (!useVoiceStatusStore.getState().loaded && isTauriRuntime()) {
+        void refreshVoiceStatus(invokeNative);
+      }
+      unregister = registerDictationElement(opts.inputRef.current, {
+        isListening: () => Boolean(rec),
+        toggle,
+      });
+    }
+  };
+
+  bindElement();
+
+  return {
+    sync(next) {
+      const prevScope = opts.scope;
+      const prevSuspended = opts.suspended;
+      opts = next;
+      if (prevScope !== next.scope || (!prevSuspended && next.suspended)) {
+        end(Boolean(next.copyOnDismiss));
+      }
+      if (prevSuspended !== next.suspended) {
+        bindElement();
+      }
+    },
+    start,
+    stop: () => end(false),
+    cancel: (copy = Boolean(opts.copyOnDismiss)) => end(copy),
+    toggle,
+    closeUnready: () => onUi({ unreadyOpen: false }),
+    dispose() {
+      disposed = true;
+      unregister?.();
+      unregister = undefined;
+      end(Boolean(opts.copyOnDismiss));
+    },
+  };
+}

@@ -7,6 +7,7 @@ import { utf8ByteLength } from "../../domain/text";
 import { quoteRange, SELECTABLE_ANSWER } from "./transcriptSelection";
 import { annotationFieldBox } from "./annotationGeometry";
 import { Check } from "../../ui/leanIcons";
+import { LazyFieldMic } from "./voice/LazyFieldMic";
 
 const FIELD_HEIGHT = 44;
 
@@ -100,6 +101,20 @@ export function AnnotationComment({
           setComment(event.target.value);
           setError("");
         }}
+      />
+      <LazyFieldMic
+        text={comment}
+        onTextChange={(next) => {
+          if (utf8ByteLength(next) > MAX_TRANSCRIPT_QUOTE_BYTES)
+            return setError("Comments are limited to 4096 bytes");
+          setComment(next);
+          setError("");
+        }}
+        scope="annotation-comment"
+        suspended={!active}
+        inputRef={input}
+        maxBytes={MAX_TRANSCRIPT_QUOTE_BYTES}
+        singleLine
       />
       <button type="submit" aria-label="Save annotation">
         <Check size={12} strokeWidth={2.625} aria-hidden="true" />

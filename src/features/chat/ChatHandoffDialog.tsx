@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
+import { LazyFieldMic } from "./voice/LazyFieldMic";
 
 import { useWorkbenchStore } from "../../app/store";
 import {
@@ -72,6 +73,7 @@ export function ChatHandoffDialog({
     restoreFocus();
   };
   const locked = saving || projectTransitioning;
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   return (
     <ModalDialog
@@ -105,6 +107,7 @@ export function ChatHandoffDialog({
         <label className="handoff-dialog__field">
           <span>Handoff prompt</span>
           <textarea
+            ref={inputRef}
             autoFocus
             disabled={locked}
             maxLength={MAX_HANDOFF_DRAFT_BYTES}
@@ -113,6 +116,14 @@ export function ChatHandoffDialog({
             onChange={(event) =>
               onIntentChange({ ...intent, draft: event.target.value })
             }
+          />
+          <LazyFieldMic
+            text={intent.draft}
+            onTextChange={(draft) => onIntentChange({ ...intent, draft })}
+            scope={`handoff-${intent.targetChatId}`}
+            suspended={locked}
+            inputRef={inputRef}
+            maxBytes={MAX_HANDOFF_DRAFT_BYTES}
           />
         </label>
         {error ? (

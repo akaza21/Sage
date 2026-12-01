@@ -1,7 +1,8 @@
-import { useState, type ElementType } from "react";
+import { useRef, useState, type ElementType } from "react";
 import type { UserInputQuestion } from "../../../domain/acp";
 import { USER_INPUT_TEXT_BYTES } from "../../../domain/acpPermission";
 import { utf8ByteLength } from "../../../domain/text";
+import { LazyFieldMic } from "../voice/LazyFieldMic";
 
 export type TextState =
   "empty" | "ok" | "tooLong" | "notNumber" | "badLength" | "outOfRange";
@@ -166,39 +167,62 @@ export function UserInputField({
       picked: question.multiSelect || !on ? field.picked : [],
     });
   const multiline = question.kind === "multiline";
+  const localInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(
+    null,
+  );
+  const dictationAllowed =
+    textAllowed &&
+    !question.secret &&
+    question.kind !== "number" &&
+    question.kind !== "integer";
+  const applyText = (v: string) =>
+    onChange({
+      ...field,
+      text: textState(question, v),
+      other: field.other || (!!question.options && v !== ""),
+      picked:
+        question.options && v !== "" && !question.multiSelect
+          ? []
+          : field.picked,
+    });
   const Field = (multiline ? "textarea" : "input") as ElementType;
   const textField = textAllowed ? (
-    <Field
-      ref={textRef}
-      className="acp-user-input__text"
-      aria-label={`${question.options ? "Other answer" : "Answer"}: ${label}`}
-      autoComplete="off"
-      spellCheck={false}
-      defaultValue={question.initialText}
-      disabled={pending}
-      aria-invalid={textIssue ? true : undefined}
-      aria-describedby={textIssue ? problemId : undefined}
-      rows={multiline ? 6 : undefined}
-      type={multiline ? undefined : question.secret ? "password" : "text"}
-      inputMode={multiline ? undefined : INPUT_MODES[question.kind]}
-      // Focus alone (Tab passing through) never changes the answer; a click
-      // in the field or typed text chooses "Other".
-      onClick={() => {
-        if (question.options && !field.other) chooseOther(true);
-      }}
-      onInput={(event: { currentTarget: { value: string } }) => {
-        const { value } = event.currentTarget;
-        onChange({
-          ...field,
-          text: textState(question, value),
-          other: field.other || (!!question.options && value !== ""),
-          picked:
-            question.options && value !== "" && !question.multiSelect
-              ? []
-              : field.picked,
-        });
-      }}
-    />
+    <>
+      <Field
+        ref={(n: HTMLInputElement | HTMLTextAreaElement | null) => {
+          localInputRef.current = n;
+          textRef(n);
+        }}
+        className="acp-user-input__text"
+        aria-label={`${question.options ? "Other answer" : "Answer"}: ${label}`}
+        autoComplete="off"
+        spellCheck={false}
+        defaultValue={question.initialText}
+        disabled={pending}
+        aria-invalid={textIssue ? true : undefined}
+        aria-describedby={textIssue ? problemId : undefined}
+        rows={multiline ? 6 : undefined}
+        type={multiline ? undefined : question.secret ? "password" : "text"}
+        inputMode={multiline ? undefined : INPUT_MODES[question.kind]}
+        onClick={() => question.options && !field.other && chooseOther(true)}
+        onInput={(e: { currentTarget: { value: string } }) =>
+          applyText(e.currentTarget.value)
+        }
+      />
+      {dictationAllowed && (
+        <LazyFieldMic
+          text={question.initialText ?? ""}
+          onTextChange={(v) => {
+            if (localInputRef.current) localInputRef.current.value = v;
+            applyText(v);
+          }}
+          scope={`ui-${index}`}
+          suspended={pending}
+          inputRef={localInputRef}
+          singleLine={!multiline}
+        />
+      )}
+    </>
   ) : null;
   const choiceType = question.multiSelect ? "checkbox" : "radio";
   const choiceRow = (

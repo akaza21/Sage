@@ -5905,300 +5905,76 @@ describe("ChatSurface attached context", () => {
 });
 
 describe("ChatSurface composer context", () => {
-  it("keeps the composer hook order when speech support disappears", () => {
+  it("keeps the composer hook order when offline voice readiness changes", async () => {
+    const { useVoiceStatusStore } = await import("./voice/voiceStatusStore");
     setTurnState("completed");
     useWorkbenchStore.setState({ composerText: "" });
-    class FakeRecognition {}
-    vi.stubGlobal("webkitSpeechRecognition", FakeRecognition);
+    useVoiceStatusStore.setState({
+      loaded: true,
+      supported: true,
+      ready: true,
+    });
     const view = render(<ChatSurface chatId="chat-a" />);
     expect(
       screen.getByRole("button", { name: "Start dictation" }),
     ).toBeVisible();
-    vi.stubGlobal("webkitSpeechRecognition", undefined);
+    act(() =>
+      useVoiceStatusStore.setState({
+        loaded: true,
+        supported: false,
+        ready: false,
+      }),
+    );
     expect(() => view.rerender(<ChatSurface chatId="chat-a" />)).not.toThrow();
     expect(
       screen.getByRole("button", { name: "Voice input unavailable" }),
     ).toBeDisabled();
   });
 
-  it("keeps the microphone affordance visible when speech recognition is unavailable", () => {
+  it("keeps the microphone affordance visible when offline voice is unavailable", async () => {
+    const { useVoiceStatusStore } = await import("./voice/voiceStatusStore");
     setTurnState("completed");
     useWorkbenchStore.setState({ composerText: "" });
-    vi.stubGlobal("SpeechRecognition", undefined);
-    vi.stubGlobal("webkitSpeechRecognition", undefined);
+    useVoiceStatusStore.setState({
+      loaded: true,
+      supported: false,
+      ready: false,
+    });
     render(<ChatSurface chatId="chat-a" />);
     expect(
       screen.getByRole("button", { name: "Voice input unavailable" }),
     ).toBeDisabled();
   });
-  it("cancels active dictation on a chat switch and ignores late speech", async () => {
-    useWorkbenchStore.setState({
-      harnesses: [
-        {
-          id: "sage-simulator",
-          name: "Simulator",
-          description: "Development",
-          installState: "available",
-          source: "development",
-          accountModelDiscovery: false,
-          transport: "legacySimulator",
-          bindingId: null,
-        },
-      ],
-      selectedHarnessId: "sage-simulator",
-      composerText: "",
-      tabs: [
-        {
-          id: "chat-a",
-          kind: "chat",
-          title: "A",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-        {
-          id: "chat-b",
-          kind: "chat",
-          title: "B",
-          position: 1,
-          pinned: false,
-          dirty: false,
-        },
-      ],
-      activeTabId: "chat-a",
-    });
-    class FakeRecognition {
-      static current: FakeRecognition;
-      onresult: ((event: unknown) => void) | null = null;
-      onerror: ((event: unknown) => void) | null = null;
-      onend: (() => void) | null = null;
-      start = vi.fn();
-      stop = vi.fn();
-      abort = vi.fn();
-      constructor() {
-        FakeRecognition.current = this;
-      }
-    }
-    vi.stubGlobal("webkitSpeechRecognition", FakeRecognition);
-    render(<ChatSurface />);
-    fireEvent.click(screen.getByRole("button", { name: "Start dictation" }));
-    await screen.findByRole("button", { name: "Stop dictation" });
-    const listening = FakeRecognition.current;
-    expect(listening.start).toHaveBeenCalledOnce();
-    act(() =>
-      useWorkbenchStore.setState({
-        activeTabId: "chat-b",
-        composerText: "Second draft",
-      }),
-    );
-    expect(listening.abort).toHaveBeenCalledOnce();
-    act(() =>
-      listening.onresult?.({
-        resultIndex: 0,
-        results: [{ isFinal: true, 0: { transcript: " late speech" } }],
-      }),
-    );
-    expect(useWorkbenchStore.getState().composerText).toBe("Second draft");
-  });
 
-  it("aborts active dictation on unmount and ignores late speech", async () => {
-    useWorkbenchStore.setState({
-      harnesses: [
-        {
-          id: "sage-simulator",
-          name: "Simulator",
-          description: "Development",
-          installState: "available",
-          source: "development",
-          accountModelDiscovery: false,
-          transport: "legacySimulator",
-          bindingId: null,
-        },
-      ],
-      selectedHarnessId: "sage-simulator",
-      composerText: "",
+  it("keeps the mic visually unready and opens the offline model setup popover before download", async () => {
+    const { useVoiceStatusStore } = await import("./voice/voiceStatusStore");
+    setTurnState("completed");
+    useWorkbenchStore.setState({ composerText: "" });
+    useVoiceStatusStore.setState({
+      loaded: true,
+      supported: true,
+      ready: false,
+      downloading: false,
     });
-    class FakeRecognition {
-      static current: FakeRecognition;
-      onresult: ((event: unknown) => void) | null = null;
-      onerror: ((event: unknown) => void) | null = null;
-      onend: (() => void) | null = null;
-      start = vi.fn();
-      stop = vi.fn();
-      abort = vi.fn();
-      constructor() {
-        FakeRecognition.current = this;
-      }
-    }
-    vi.stubGlobal("webkitSpeechRecognition", FakeRecognition);
-    const view = render(<ChatSurface />);
-    fireEvent.click(screen.getByRole("button", { name: "Start dictation" }));
-    await screen.findByRole("button", { name: "Stop dictation" });
-    const listening = FakeRecognition.current;
-    expect(listening.start).toHaveBeenCalledOnce();
-    act(() => useWorkbenchStore.setState({ composerText: "Draft" }));
-    view.unmount();
-    expect(listening.abort).toHaveBeenCalledOnce();
-    act(() =>
-      listening.onresult?.({
-        resultIndex: 0,
-        results: [{ isFinal: true, 0: { transcript: " late speech" } }],
-      }),
-    );
-    expect(useWorkbenchStore.getState().composerText).toBe("Draft");
-  });
-
-  it("shows dictation only when supported and adds final speech to the draft", async () => {
-    useWorkbenchStore.setState({
-      harnesses: [
-        {
-          id: "sage-simulator",
-          name: "Simulator",
-          description: "Development",
-          installState: "available",
-          source: "development",
-          accountModelDiscovery: false,
-          transport: "legacySimulator",
-          bindingId: null,
-        },
-      ],
-      selectedHarnessId: "sage-simulator",
-      composerText: "",
-      tabs: [
-        {
-          id: "chat-a",
-          kind: "chat",
-          title: "Chat",
-          position: 0,
-          pinned: false,
-          dirty: false,
-        },
-      ],
-      activeTabId: "chat-a",
+    render(<ChatSurface chatId="chat-a" />);
+    const mic = screen.getByRole("button", {
+      name: "Offline voice model required",
     });
-    const view = render(<ChatSurface />);
-    expect(
-      screen.queryByRole("button", { name: "Start dictation" }),
-    ).toBeNull();
-
-    class FakeRecognition {
-      static current: FakeRecognition;
-      onresult: ((event: unknown) => void) | null = null;
-      onerror: ((event: unknown) => void) | null = null;
-      onend: (() => void) | null = null;
-      start = vi.fn();
-      stop = vi.fn();
-      abort = vi.fn();
-      constructor() {
-        FakeRecognition.current = this;
-      }
-    }
-    vi.stubGlobal("webkitSpeechRecognition", FakeRecognition);
-    view.rerender(<ChatSurface />);
-    const mic = screen.getByRole("button", { name: "Start dictation" });
     const mouseDown = createEvent.mouseDown(mic);
     fireEvent(mic, mouseDown);
     expect(mouseDown.defaultPrevented).toBe(true);
+    expect(mic).toHaveAttribute("data-voice-ready", "false");
+    expect(mic).toHaveAttribute("aria-disabled", "true");
     expect(mic).toHaveAttribute(
       "data-tooltip",
-      expect.stringMatching(/online service/i),
+      expect.stringMatching(/offline voice model required/i),
     );
     fireEvent.click(mic);
-    await screen.findByRole("button", { name: "Stop dictation" });
-    expect(FakeRecognition.current.start).toHaveBeenCalledOnce();
-    fireEvent.change(screen.getByRole("combobox", { name: "Message agent" }), {
-      target: { value: "Start" },
-    });
-    act(() =>
-      FakeRecognition.current.onresult?.({
-        resultIndex: 0,
-        results: [{ isFinal: true, 0: { transcript: " hello world" } }],
-      }),
-    );
-    expect(useWorkbenchStore.getState().composerText).toBe("Start hello world");
     expect(
-      screen.getByRole("button", { name: "Stop dictation" }),
+      await screen.findByRole("dialog", {
+        name: "Offline voice model required",
+      }),
     ).toBeVisible();
-    expect(mic).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Stop dictation" }));
-    expect(FakeRecognition.current.stop).toHaveBeenCalledOnce();
-    expect(useWorkbenchStore.getState().composerText).toBe("Start hello world");
-    expect(screen.getByRole("button", { name: "Send message" })).toBeVisible();
-    fireEvent.change(screen.getByRole("combobox", { name: "Message agent" }), {
-      target: { value: "" },
-    });
-    expect(
-      screen.getByRole("button", { name: "Start dictation" }),
-    ).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Start dictation" }));
-    await screen.findByRole("button", { name: "Stop dictation" });
-    fireEvent.change(screen.getByRole("combobox", { name: "Message agent" }), {
-      target: { value: "Start hello world" },
-    });
-    const disabling = FakeRecognition.current;
-    useWorkbenchStore.setState({ projectTransitioning: true });
-    view.rerender(<ChatSurface />);
-    await waitFor(() => expect(disabling.abort).toHaveBeenCalledOnce());
-    act(() =>
-      disabling.onresult?.({
-        resultIndex: 0,
-        results: [{ isFinal: true, 0: { transcript: " ignored" } }],
-      }),
-    );
-    expect(useWorkbenchStore.getState().composerText).toBe("Start hello world");
-    useWorkbenchStore.setState({
-      projectTransitioning: false,
-      composerText: "",
-    });
-    view.rerender(<ChatSurface />);
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Start dictation" }),
-      ).toBeVisible(),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Start dictation" }));
-    await screen.findByRole("button", { name: "Stop dictation" });
-    fireEvent.change(screen.getByRole("combobox", { name: "Message agent" }), {
-      target: { value: "Start hello world" },
-    });
-    const previous = FakeRecognition.current;
-    act(() =>
-      previous.onresult?.({
-        resultIndex: 0,
-        results: [{ isFinal: true, 0: { transcript: "😀".repeat(5000) } }],
-      }),
-    );
-    expect(useWorkbenchStore.getState().composerText).toBe("Start hello world");
-    expect(screen.getByRole("alert")).toHaveTextContent(/too long/i);
-    view.rerender(<ChatSurface chatId="chat-b" />);
-    expect(previous.abort).toHaveBeenCalledOnce();
-    act(() =>
-      previous.onresult?.({
-        resultIndex: 0,
-        results: [{ isFinal: true, 0: { transcript: " late" } }],
-      }),
-    );
-    expect(useWorkbenchStore.getState().composerText).toBe("Start hello world");
-    act(() => useWorkbenchStore.setState({ composerText: "" }));
-    view.rerender(<ChatSurface />);
-    fireEvent.click(screen.getByRole("button", { name: "Start dictation" }));
-    await screen.findByRole("button", { name: "Stop dictation" });
-    fireEvent.change(screen.getByRole("combobox", { name: "Message agent" }), {
-      target: { value: "Start hello world" },
-    });
-    const sending = FakeRecognition.current;
-    fireEvent.submit(
-      screen.getByRole("button", { name: "Stop dictation" }).closest("form")!,
-    );
-    expect(sending.abort).toHaveBeenCalledOnce();
-    const sentDraft = useWorkbenchStore.getState().composerText;
-    act(() =>
-      sending.onresult?.({
-        resultIndex: 0,
-        results: [{ isFinal: true, 0: { transcript: " stale" } }],
-      }),
-    );
-    expect(useWorkbenchStore.getState().composerText).toBe(sentDraft);
   });
   it("omits an inert plus action when no context chips are attached", async () => {
     const chatId = "chat-empty-context";

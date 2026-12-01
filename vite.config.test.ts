@@ -123,6 +123,7 @@ const REQUEST_ONLY_DYNAMIC_FACADES = [
   "src/features/chat/ComposerUsageContext.tsx",
   "src/features/chat/ComposerUsageLimits.tsx",
   "src/features/chat/composerDictationRuntime.ts",
+  "src/features/chat/voice/FieldDictationMic.tsx",
   "src/workbench/DirtyTabDialog.tsx",
   "src/ports/editorWatchSession.ts",
   "src/features/files/newFileResult.ts",
@@ -274,6 +275,7 @@ const REQUIRED_DYNAMIC_FACADES = [
   "src/features/settings/AgentNotificationSettings.tsx",
   "src/features/settings/AgentSettingsExecution.tsx",
   "src/features/settings/AgentSettingsSurface.tsx",
+  "src/features/settings/AgentVoiceSettings.tsx",
   "src/features/settings/openEditorSettings.ts",
   "src/workbench/ActiveEditorCanvas.tsx",
   // The sidebar options menu loads on its first open.

@@ -240,7 +240,7 @@ export function NewChatDraftSurface({
         <ChatComposerRegion
           composerRef={composerRef}
           fieldId="new-chat-prompt"
-          dictationScope=""
+          dictationScope="new-chat-draft"
           descriptionId="new-chat-description"
           disabledReasonId="new-chat-disabled"
           text={draft.text}

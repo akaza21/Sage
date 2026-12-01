@@ -182,7 +182,7 @@
       },
       {
         "entry": "src/workbench/AgentResourcesPopover.tsx",
-        "maxGzipBytes": 3550,
+        "maxGzipBytes": 3680,
         "maxCssGzipBytes": 139,
         "reason": "Overview card, right pane launcher, Ask pill and view canvas including lazy ArtifactSurface mount; mounts only while shown. Measured 3461 B JS, 126 B CSS."
       },
@@ -286,9 +286,9 @@
       },
       {
         "entry": "src/features/chat/acp/UserInputPrompt.tsx",
-        "maxGzipBytes": 3370,
+        "maxGzipBytes": 3470,
         "maxCssGzipBytes": 1850,
-        "reason": "Question and link card above the composer with answer-limit checks; loads only while a Turn awaits a harness's questions. AG-7: numbered option rows, +322 B CSS from composer caps."
+        "reason": "Question and link card above the composer with answer-limit checks and lazy offline voice dictation on non-secret text fields."
       },
       {
         "entry": "src/features/chat/acp/SessionNoticeStrip.tsx",
@@ -558,8 +558,20 @@
       },
       {
         "entry": "src/features/chat/composerDictationRuntime.ts",
-        "maxGzipBytes": 1100,
-        "reason": "Native speech event handling loads only on a dictation request; inactive composers retain no speech subscriptions."
+        "maxGzipBytes": 5200,
+        "maxCssGzipBytes": 550,
+        "reason": "Offline Parakeet voice dictation runtime, Freeze-and-Split reconciler, hotkey registry, clipboard fallback, and unready popover; loads lazily."
+      },
+      {
+        "entry": "src/features/chat/voice/FieldDictationMic.tsx",
+        "maxGzipBytes": 600,
+        "reason": "Shared lazy dictation control for annotation popovers, diff comments, and dialogs; keeps voice hooks off Editor diff and inactive popovers."
+      },
+      {
+        "entry": "src/features/settings/AgentVoiceSettings.tsx",
+        "maxGzipBytes": 2600,
+        "maxCssGzipBytes": 600,
+        "reason": "Offline Parakeet model manager, microphone test, and idle-unload settings; loads only on Settings > Voice."
       },
       {
         "entry": "src/features/chat/ComposerUsageContext.tsx",

@@ -126,21 +126,79 @@ for (const theme of ["dark", "light"] as const) {
 
 async function dictateDraft(page: Page, keyboard = false) {
   await page.addInitScript(() => {
-    type Result = (event: unknown) => void;
-    class FakeRecognition {
-      continuous = false;
-      interimResults = false;
-      lang = "";
-      onresult: Result | null = null;
-      onerror: (() => void) | null = null;
-      onend: (() => void) | null = null;
-      start() {
-        Object.assign(window, { fakeRecognition: this });
-      }
-      stop() {}
-      abort() {}
-    }
-    Object.assign(window, { SpeechRecognition: FakeRecognition });
+    const listeners = new Map<
+      string,
+      Set<(event: { payload: unknown }) => void>
+    >();
+    let activeId = "";
+    let cbSeq = 1;
+    const callbacks = new Map<number, (event: { payload: unknown }) => void>();
+    const emit = (name: string, payload: unknown) => {
+      for (const fn of listeners.get(name) ?? []) fn({ payload });
+    };
+    Object.assign(window, {
+      __TAURI_EVENT_PLUGIN_INTERNALS__: {
+        unregisterListener(name: string, id: number) {
+          const fn = callbacks.get(id);
+          if (fn) listeners.get(name)?.delete(fn);
+          callbacks.delete(id);
+        },
+      },
+      __voiceEmit: (payload: Record<string, unknown>) =>
+        emit("voice-input", { id: activeId, ...payload }),
+    });
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      configurable: true,
+      value: {
+        transformCallback(fn: (event: { payload: unknown }) => void) {
+          const id = cbSeq++;
+          callbacks.set(id, fn);
+          return id;
+        },
+        invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
+          if (cmd === "plugin:event|listen") {
+            const event = String(args.event ?? "");
+            const handler = callbacks.get(Number(args.handler));
+            if (handler) {
+              const set = listeners.get(event) ?? new Set();
+              set.add(handler);
+              listeners.set(event, set);
+            }
+            return Number(args.handler);
+          }
+          if (cmd === "get_voice_status") {
+            return {
+              supported: true,
+              modelId: "parakeet-tdt-0.6b-v3",
+              modelDisplayName: "Parakeet TDT 0.6B v3 (Multilingual, INT8)",
+              ready: true,
+              downloading: false,
+              downloadProgress: null,
+              downloadBytes: 676_000_000,
+              diskBytes: 685_000_000,
+              installedBytes: 685_000_000,
+              storageDir: "",
+              preferences: {
+                selectedModel: "parakeet-tdt-0.6b-v3",
+                inputDeviceId: null,
+                idleUnloadSecs: 300,
+              },
+              runtime: {
+                workerRunning: false,
+                modelLoaded: false,
+                workerPid: null,
+                idleSeconds: null,
+              },
+            };
+          }
+          if (cmd === "start_voice_input") {
+            activeId = String(args.id ?? "");
+            return undefined;
+          }
+          return undefined;
+        },
+      },
+    });
     let submits = 0;
     document.addEventListener("submit", () => (submits += 1), true);
     Object.defineProperty(window, "submits", { get: () => submits });
@@ -148,6 +206,7 @@ async function dictateDraft(page: Page, keyboard = false) {
   const dock = await openComposer(page);
   const prompt = dock.getByRole("combobox", { name: "Message agent" });
   const start = dock.getByRole("button", { name: "Start dictation" });
+  await expect(start).toBeVisible();
   if (keyboard) {
     await start.focus();
     await page.keyboard.press("Enter");
@@ -157,13 +216,14 @@ async function dictateDraft(page: Page, keyboard = false) {
   const stop = dock.getByRole("button", { name: "Stop dictation" });
   await expect(stop).toHaveAttribute("aria-pressed", "true");
   await page.evaluate(() => {
-    const result = Object.assign([{ transcript: "Review the composer" }], {
-      isFinal: true,
-    });
-    const { fakeRecognition } = window as unknown as {
-      fakeRecognition: { onresult: (event: unknown) => void };
+    const win = window as unknown as {
+      __voiceEmit: (payload: Record<string, unknown>) => void;
     };
-    fakeRecognition.onresult({ resultIndex: 0, results: [result] });
+    win.__voiceEmit({
+      kind: "final",
+      utteranceId: 1,
+      text: "Review the composer",
+    });
   });
   await expect(prompt).toHaveValue("Review the composer");
   return {
@@ -172,10 +232,10 @@ async function dictateDraft(page: Page, keyboard = false) {
     send: dock.getByRole("button", { name: "Send message", exact: true }),
     endRecognition: () =>
       page.evaluate(() => {
-        const { fakeRecognition } = window as unknown as {
-          fakeRecognition: { onend: () => void };
+        const win = window as unknown as {
+          __voiceEmit: (payload: Record<string, unknown>) => void;
         };
-        fakeRecognition.onend();
+        win.__voiceEmit({ kind: "ended", reason: "stopped" });
       }),
     submits: () =>
       page.evaluate(() => (window as unknown as { submits: number }).submits),

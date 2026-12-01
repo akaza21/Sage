@@ -16,7 +16,8 @@ import {
 } from "./AgentPaneLauncher";
 import type { TaskChange } from "./taskResourceProjection";
 
-export { AgentPaneLauncher, AgentPaneAskPill } from "./AgentPaneLauncher";
+export { AgentPaneLauncher } from "./AgentPaneLauncher";
+export { AgentPaneAskPill } from "./AgentPaneAskPill";
 export { AgentPaneViewCanvas } from "./AgentPaneViewCanvas";
 
 const MAX_INLINE_CHANGES = 8;

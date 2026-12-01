@@ -284,7 +284,13 @@ fn open_marker(path: &Path) -> io::Result<File> {
 }
 
 fn require_profile_inventory(root: &Path) -> io::Result<()> {
-    let allowed = [PROFILE_MARKER_NAME, "durable", "webview", "browser"];
+    let allowed = [
+        PROFILE_MARKER_NAME,
+        "durable",
+        "webview",
+        "browser",
+        "voice",
+    ];
     let mut count = 0;
     for entry in fs::read_dir(root)? {
         let entry = entry?;
