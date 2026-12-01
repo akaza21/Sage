@@ -287,11 +287,15 @@
 
 .acp-cmd {
   display: grid;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  border: var(--border-width) solid var(--color-hairline);
+  gap: 2px;
+  padding: 2px var(--space-2);
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  background: transparent;
+}
+
+.acp-cmd:hover {
+  background: var(--color-fill-hover);
 }
 
 .acp-cmd > header {
@@ -305,8 +309,8 @@
 .acp-cmd > header::before {
   content: "";
   flex: none;
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: var(--radius-pill);
   background: var(--color-text-muted);
 }
@@ -323,32 +327,40 @@
   animation: sage-spin var(--motion-duration-spin) linear infinite;
 }
 
-.acp-cmd > header > span:first-of-type {
+.acp-cmd > header > span:first-of-type,
+.acp-cmd > header > .acp-tool-command--line {
+  order: 1;
   flex: 1 1 auto;
   min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
   overflow: hidden;
-  color: var(--color-text-primary);
+  color: var(--color-text-secondary);
   font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-normal);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.acp-cmd > header > span:first-of-type {
+  font-weight: var(--font-weight-regular);
+}
+
+.acp-cmd > header > .acp-tool-command--line:focus-visible {
+  max-height: 10rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
 .acp-cmd > header .acp-tool-command__outcome {
+  order: 2;
   margin-left: auto;
   flex: none;
   padding: 0;
   white-space: nowrap;
 }
 
-.acp-cmd > .acp-tool-command--line {
-  padding: 2px var(--space-2);
-  border: var(--border-width) solid var(--color-hairline);
-  border-radius: var(--radius-xs);
-  color: var(--color-text-secondary);
-}
-
-.acp-cmd > pre,
 .acp-cmd > details pre,
 .acp-tool-compact > pre {
   max-width: 100%;
@@ -365,25 +377,34 @@
   word-break: break-word;
 }
 
-.acp-cmd > pre,
 .acp-tool-compact > pre {
   border: var(--border-width) solid var(--color-hairline);
 }
 
 .acp-cmd > details {
+  margin-left: calc(6px + var(--space-2));
+  border: 0;
+  border-radius: var(--radius-xs);
+}
+
+.acp-cmd > details[open] {
   border: var(--border-width) solid var(--color-hairline);
-  border-radius: var(--radius-transcript-output);
+  background: var(--color-surface);
 }
 
 .acp-cmd > details > summary {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  padding: var(--space-1) var(--space-2);
-  color: var(--color-text-secondary);
+  gap: var(--space-1);
+  padding: 2px var(--space-1);
+  color: var(--color-text-muted);
   font-size: var(--font-size-xs);
   list-style: none;
   cursor: pointer;
+}
+
+.acp-cmd > details > summary:hover {
+  color: var(--color-text-secondary);
 }
 
 .acp-cmd > details > summary:focus:not(:focus-visible) {

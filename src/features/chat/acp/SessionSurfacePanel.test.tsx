@@ -77,6 +77,14 @@ it("summarises background tasks on one line and stops a running one", () => {
             progress: null,
             stoppable: false,
           },
+          {
+            key: KEY.replace("0", "d"),
+            kind: "subagent",
+            label: "Running ACP sweep",
+            state: "running",
+            progress: "Using Bash",
+            stoppable: true,
+          },
         ],
       }}
     />,
@@ -86,6 +94,7 @@ it("summarises background tasks on one line and stops a running one", () => {
   expect(screen.getByText("Lint")).toBeVisible();
   expect(screen.getByText("Done")).toBeVisible();
   expect(screen.queryByText(/Hook format/)).toBeNull();
+  expect(screen.queryByText(/Running ACP sweep/)).toBeNull();
   const stops = screen.getAllByRole("button", { name: "Stop" });
   expect(stops).toHaveLength(1);
   fireEvent.click(stops[0]);

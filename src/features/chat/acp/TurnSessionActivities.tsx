@@ -19,7 +19,11 @@ export function TurnSessionActivities({
 }: {
   activities?: readonly TurnSessionActivity[];
 }) {
-  const shown = activities?.filter((a) => a.kind !== "backgroundTask");
+  // Background tasks live in Overview / SessionSurfacePanel, and subagents
+  // already render in CollaborationItem + Overview without duplicating here.
+  const shown = activities?.filter(
+    (a) => a.kind !== "backgroundTask" && a.kind !== "subagent",
+  );
   if (!shown?.length) return null;
   return (
     <WorkRow>

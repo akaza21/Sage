@@ -475,6 +475,9 @@ it.each(["completed", "failed"] as const)(
       <ToolItem compact item={parityTool("execute", 1, state)} />,
     );
     const step = container.querySelector(".acp-cmd")!;
+    expect(
+      step.querySelector("header [aria-label='Command line']"),
+    ).not.toBeNull();
     expect(step.querySelector("header [role='status']")).toHaveTextContent(
       state === "completed" ? "✓ Success" : "Failed",
     );

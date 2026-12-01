@@ -36,23 +36,34 @@ export function ToolCommandFrame({
     <div className={flat ? "acp-cmd" : "acp-tool-command-frame"}>
       {flat ? (
         <header>
-          {!commandLine && <span>{stepTitle || label}</span>}
+          {!commandLine ? <span>{stepTitle || label}</span> : null}
           {status}
+          {commandLine ? (
+            <pre
+              className="acp-tool-command acp-tool-command--line"
+              aria-label="Command line"
+              tabIndex={0}
+            >
+              {commandLine}
+            </pre>
+          ) : null}
         </header>
       ) : (
-        <p className="acp-tool-command__disclosure" role="note">
-          {label}
-        </p>
+        <>
+          <p className="acp-tool-command__disclosure" role="note">
+            {label}
+          </p>
+          {commandLine ? (
+            <pre
+              className="acp-tool-command acp-tool-command--line"
+              aria-label="Command line"
+              tabIndex={0}
+            >
+              {commandLine}
+            </pre>
+          ) : null}
+        </>
       )}
-      {commandLine ? (
-        <pre
-          className="acp-tool-command acp-tool-command--line"
-          aria-label="Command line"
-          tabIndex={0}
-        >
-          {commandLine}
-        </pre>
-      ) : null}
       {outputNode ? (
         flat ? (
           <details>

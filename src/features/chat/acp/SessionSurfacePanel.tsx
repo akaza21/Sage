@@ -15,14 +15,18 @@ const STATE_LABEL = {
 } as const;
 
 // `backgroundTask` is the protocol's kind for a harness process that
-// outlives its turn. A running background subagent joins them while it can be
-// stopped; Subagents lists it too, without a Stop. Hooks, retries and
-// compaction show in their Turn instead.
-const backgroundTasks = (surface: unknown) =>
+// outlives its turn. Overview's BackgroundProcesses also includes stoppable
+// running subagents so users can stop them from one place, while the inline
+// transcript SessionSurfacePanel lists only true backgroundTask processes so
+// subagents are never duplicated right below CollaborationItem.
+const backgroundTasks = (surface: unknown, includeSubagents = true) =>
   decodeSessionSurface(surface)?.activities.filter(
     ({ kind, state, stoppable }) =>
       kind === "backgroundTask" ||
-      (kind === "subagent" && state === "running" && stoppable),
+      (includeSubagents &&
+        kind === "subagent" &&
+        state === "running" &&
+        stoppable),
   ) ?? [];
 
 function SessionStatus({
@@ -47,13 +51,15 @@ const MAX_COLLAPSED_BG_TASKS = 3;
 export function BackgroundProcesses({
   surface,
   chatId,
+  includeSubagents = true,
 }: {
   surface: unknown;
   chatId: string;
+  includeSubagents?: boolean;
 }) {
   const { status, run } = useSessionControl(chatId || undefined);
   const [showAll, setShowAll] = useState(false);
-  const tasks = backgroundTasks(surface);
+  const tasks = backgroundTasks(surface, includeSubagents);
   // Only a harness whose task output Sage can read gets an Output view.
   const readable = useStore(acpProjectionStoreFor(chatId), ({ page }) =>
     page?.sessions.some(
@@ -155,7 +161,7 @@ export function SessionSurfacePanel({
   // Each confirm asks the native side again for what the undo would restore.
   const [asked, setAsked] = useState(0);
   const decoded = decodeSessionSurface(surface);
-  const tasks = backgroundTasks(surface);
+  const tasks = backgroundTasks(surface, false);
   const keepsFiles = decoded?.undoKeepsFiles === true;
   const undoTurn = hideUndo ? undefined : decoded?.undoTurn;
   // Only a session whose rewinds preview files is asked for one; any other
@@ -185,7 +191,11 @@ export function SessionSurfacePanel({
   return (
     <section className="acp-session-surface" aria-label="Session activity">
       {tasks.length ? (
-        <BackgroundProcesses surface={surface} chatId={chatId} />
+        <BackgroundProcesses
+          surface={surface}
+          chatId={chatId}
+          includeSubagents={false}
+        />
       ) : null}
       {undoTurn ? (
         <div
