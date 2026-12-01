@@ -852,4 +852,43 @@ describe("ToolItem", async () => {
       document.querySelector(".file-kind-icon--typescript"),
     ).not.toBeNull();
   });
+
+  it("preserves interactive browser open and non-interactive guard on compact fetch items", () => {
+    const fetchItem = tool({
+      kind: "fetch",
+      url: null,
+      label: "Browse preview",
+      summary: "Opened http://127.0.0.1:5173/compact",
+    });
+    const { rerender } = render(<ToolItem compact item={fetchItem} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open in Sage browser" }),
+    );
+    expect(browseSessionForOwner(previewOwner)?.href).toBe(
+      "http://127.0.0.1:5173/compact",
+    );
+
+    rerender(<ToolItem compact allowBrowse={false} item={fetchItem} />);
+    expect(
+      screen.queryByRole("button", { name: "Open in Sage browser" }),
+    ).toBeNull();
+  });
+
+  it("does not repeat search querySummary when it matches the label", () => {
+    const searchItem = tool({
+      kind: "search",
+      label: "Search image|binary",
+      querySummary: "Search image|binary",
+      resources: [],
+      matchCount: null,
+      truncated: false,
+    });
+    searchItem.payload.inputSummary = null;
+    searchItem.payload.outputSummary = "No matches found";
+    render(<ToolItem item={searchItem} />);
+    expect(screen.getAllByText("Search image|binary")).toHaveLength(1);
+    expect(screen.getByLabelText("Tool output")).toHaveTextContent(
+      "No matches found",
+    );
+  });
 });

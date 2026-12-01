@@ -95,7 +95,11 @@
 .acp-activity > summary:focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-ring-offset);
-  box-shadow: var(--highlight-focus-halo-shadow);
+}
+
+.acp-activity > summary:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
 }
 
 .acp-activity strong {

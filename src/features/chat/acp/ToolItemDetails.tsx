@@ -1,7 +1,10 @@
 import { useAgentArtifactFollowStore } from "../../../app/agentArtifactFollowStore";
 import type { SafeResourceLocation } from "../../../domain/acp";
-import { harnessBrowseOwner } from "../../preview/harnessBrowse";
-import type { HarnessBrowseUrl } from "../../preview/harnessBrowse";
+import {
+  extractAdmittedBrowseUrl,
+  harnessBrowseOwner,
+  type HarnessBrowseUrl,
+} from "../../preview/harnessBrowse";
 import { ChatFileChip } from "./FileChip";
 import { chatFileChipBasename } from "./chatFileChip";
 import { CURATED_BROWSE_TOOL_NAME, invokeBrowseTool } from "./toolHost";
@@ -84,14 +87,65 @@ function ResourceLocations({
   );
 }
 
+const COMPACT_SUMMARY_CHARS = 160;
+
+function distinctText(
+  candidate: string | null | undefined,
+  first?: string | null,
+  second?: string | null,
+): string | null {
+  const trimmed = candidate?.trim();
+  return trimmed && trimmed !== first?.trim() && trimmed !== second?.trim()
+    ? trimmed
+    : null;
+}
+
+function compactDetailTail(
+  item: ToolItemProps["item"],
+  first: string | null | undefined,
+  second: string | null | undefined,
+  allowInput: boolean,
+  emptyText?: string | null,
+) {
+  if (item.toolState === "failed") return <ToolResult item={item} />;
+  const { inputSummary, outputSummary } = item.payload;
+  const text =
+    distinctText(outputSummary, first, second) ??
+    emptyText ??
+    (allowInput ? distinctText(inputSummary, first, second) : null);
+  if (!text) return null;
+  if (!text.includes("\n") && text.length <= COMPACT_SUMMARY_CHARS) {
+    return <p>{text}</p>;
+  }
+  return (
+    <pre aria-label="Tool output" tabIndex={0}>
+      {text}
+    </pre>
+  );
+}
+
+function openBrowseUrl(item: ToolItemProps["item"], browse: HarnessBrowseUrl) {
+  const owner = harnessBrowseOwner();
+  if (
+    !owner ||
+    owner.projectId !== item.projectId ||
+    owner.chatId !== item.chatId ||
+    owner.sessionId !== item.sessionId ||
+    owner.runtimeEpoch !== item.runtimeEpoch
+  ) {
+    return;
+  }
+  if (invokeBrowseTool(CURATED_BROWSE_TOOL_NAME, { owner, url: browse.href })) {
+    useAgentArtifactFollowStore.getState().pin(owner, { kind: "preview" });
+  }
+}
+
 export function ToolItemDetails({
   item,
-  browse,
+  compact = false,
   allowBrowse,
   onOpenResource,
-}: Pick<ToolItemProps, "item" | "allowBrowse" | "onOpenResource"> & {
-  browse: HarnessBrowseUrl | null;
-}) {
+}: Pick<ToolItemProps, "item" | "compact" | "allowBrowse" | "onOpenResource">) {
   const presentation = item.payload.presentation;
   switch (presentation.kind) {
     case "execute":
@@ -100,20 +154,50 @@ export function ToolItemDetails({
     case "delete":
     case "move":
     case "imageView":
-    case "search":
+    case "search": {
+      let distinctQuery =
+        presentation.kind === "search"
+          ? distinctText(presentation.querySummary, presentation.label)
+          : null;
+      if (
+        distinctQuery &&
+        compact &&
+        presentation.label.trim().endsWith(` ${distinctQuery}`)
+      ) {
+        distinctQuery = null;
+      }
+      const resources = presentation.resources ?? [];
+      const media =
+        presentation.kind === "search" || presentation.kind === "imageView";
+      const matches =
+        presentation.kind === "search" ? presentation.matchCount : null;
+      const emptyMatch =
+        matches !== null && !distinctQuery && resources.length === 0
+          ? matches === 0
+            ? "No matches found"
+            : `${matches} ${matches === 1 ? "match" : "matches"}`
+          : null;
       return (
         <>
-          {presentation.kind === "search" && <p>{presentation.querySummary}</p>}
+          {distinctQuery ? <p>{distinctQuery}</p> : null}
           <ResourceLocations
-            locations={presentation.resources}
+            locations={resources}
             target="file"
             onOpenResource={onOpenResource}
           />
-          {item.toolState === "failed" &&
-            (presentation.kind === "search" ||
-              presentation.kind === "imageView") && <ToolResult item={item} />}
+          {media &&
+            (compact
+              ? compactDetailTail(
+                  item,
+                  presentation.label,
+                  distinctQuery,
+                  !distinctQuery && resources.length === 0,
+                  emptyMatch,
+                )
+              : item.toolState === "failed" && <ToolResult item={item} />)}
         </>
       );
+    }
     case "webSearch":
       return (
         <ToolResult
@@ -129,57 +213,55 @@ export function ToolItemDetails({
       return <ToolResult item={item} />;
     case "subagent":
       return <p>Harness-owned activity</p>;
-    case "fetch": {
+    case "fetch":
+    case "think":
+    case "switchMode":
+    case "other": {
+      const fetch = presentation.kind === "fetch";
+      const summary = distinctText(
+        presentation.kind === "switchMode"
+          ? presentation.modeLabel
+          : presentation.summary,
+        presentation.label,
+      );
+      const rawKind =
+        presentation.kind === "other"
+          ? distinctText(presentation.rawKind, presentation.label)
+          : null;
+      const browse =
+        fetch && allowBrowse !== false
+          ? (extractAdmittedBrowseUrl(presentation.url ?? "") ??
+            extractAdmittedBrowseUrl(presentation.summary ?? "") ??
+            extractAdmittedBrowseUrl(item.payload.inputSummary ?? "") ??
+            extractAdmittedBrowseUrl(item.payload.outputSummary ?? ""))
+          : null;
       return (
         <>
-          {presentation.summary ? <p>{presentation.summary}</p> : null}
-          {browse && allowBrowse !== false ? (
+          {rawKind ? (
+            <span className="acp-tool-card__raw-kind">{rawKind}</span>
+          ) : null}
+          {summary ? <p>{summary}</p> : null}
+          {browse ? (
             <button
               type="button"
               className="acp-resource-action"
-              onClick={() => {
-                const owner = harnessBrowseOwner();
-                if (
-                  !owner ||
-                  owner.projectId !== item.projectId ||
-                  owner.chatId !== item.chatId ||
-                  owner.sessionId !== item.sessionId ||
-                  owner.runtimeEpoch !== item.runtimeEpoch
-                ) {
-                  return;
-                }
-                const opened = invokeBrowseTool(CURATED_BROWSE_TOOL_NAME, {
-                  owner,
-                  url: browse.href,
-                });
-                if (opened) {
-                  useAgentArtifactFollowStore
-                    .getState()
-                    .pin(owner, { kind: "preview" });
-                }
-              }}
+              onClick={() => openBrowseUrl(item, browse)}
             >
               Open in Sage browser
             </button>
           ) : null}
+          {compact &&
+            compactDetailTail(
+              item,
+              presentation.label,
+              summary,
+              !summary && !browse,
+              fetch && !summary && !browse
+                ? distinctText(presentation.url, presentation.label)
+                : null,
+            )}
         </>
       );
     }
-    case "think":
-      return presentation.summary ? <p>{presentation.summary}</p> : null;
-    case "switchMode":
-      return presentation.modeLabel ? <p>{presentation.modeLabel}</p> : null;
-    case "other":
-      return (
-        <>
-          {presentation.rawKind &&
-          presentation.rawKind.trim() !== presentation.label.trim() ? (
-            <span className="acp-tool-card__raw-kind">
-              {presentation.rawKind}
-            </span>
-          ) : null}
-          {presentation.summary ? <p>{presentation.summary}</p> : null}
-        </>
-      );
   }
 }

@@ -2,7 +2,6 @@ import { useId } from "react";
 import { type AcpItem } from "../../../domain/acp";
 import { type ResourceRef } from "../../../domain/workbench";
 import type { AgentArtifactOpenIntent } from "../../../domain/agentArtifact";
-import { extractAdmittedBrowseUrl } from "../../preview/harnessBrowse";
 import { CompactToolItem } from "./CompactToolItem";
 import { terminalToolStates, toolStateLabels } from "./statusSemantics";
 import { liveToolProgress, toolDurationLabel } from "./toolActivityRollup";
@@ -29,9 +28,17 @@ export function ToolItem({
   onOpenResource,
 }: ToolItemProps) {
   const descriptionId = useId();
-  const { commandLine, output: outputSummary } = toolCommandContent(item);
   const { inputSummary, presentation } = item.payload;
   const kind = presentation.kind;
+  if (compact && compactToolLabels[kind] !== undefined)
+    return (
+      <CompactToolItem
+        item={item}
+        allowBrowse={allowBrowse}
+        onOpenResource={onOpenResource}
+      />
+    );
+  const { commandLine, output: outputSummary } = toolCommandContent(item);
   const detail =
     kind === "mcp" || kind === "webSearch"
       ? null
@@ -56,15 +63,6 @@ export function ToolItem({
   const duration = terminal
     ? toolDurationLabel(item.createdAt, item.terminalAt ?? null)
     : null;
-  const browse =
-    kind === "fetch"
-      ? (extractAdmittedBrowseUrl(presentation.url ?? "") ??
-        extractAdmittedBrowseUrl(presentation.summary ?? "") ??
-        extractAdmittedBrowseUrl(inputSummary ?? "") ??
-        extractAdmittedBrowseUrl(outputSummary ?? ""))
-      : null;
-  if (compact && compactToolLabels[kind] !== undefined)
-    return <CompactToolItem item={item} onOpenResource={onOpenResource} />;
   return (
     <article
       className={`acp-activity${compact ? "" : " acp-activity-card"} acp-tool-card acp-tool-card--${visualState}`}
@@ -110,7 +108,6 @@ export function ToolItem({
       ) : null}
       <ToolItemDetails
         item={item}
-        browse={browse}
         allowBrowse={allowBrowse}
         onOpenResource={onOpenResource}
       />

@@ -43,6 +43,20 @@ it("removes dead partial chrome and turns the always-visible row chevron when op
   expect(detailCss).toMatch(
     /\.acp-tool-rollup\[open\]\s*> summary\s+\.acp-tool-rollup__chevron/,
   );
+  expect(detailCss).not.toMatch(
+    /\.acp-tool-rollup__items\s*\{[^}]*(?:max-height:\s*220px|overflow:\s*auto)/s,
+  );
+  expect(detailCss).not.toMatch(
+    /\.acp-tool-rollup\[open\]\s*> summary\s*\{[^}]*background\s*:/s,
+  );
+  const cardCss = await readFile(
+    "src/features/chat/acp/acp-activity-cards.css",
+    "utf8",
+  );
+  expect(cardCss).not.toMatch(/highlight-focus-halo-shadow/);
+  expect(cardCss).toMatch(
+    /\.acp-activity\s*>\s*summary:focus:not\(:focus-visible\)/,
+  );
 });
 
 it("shows no rows under a collapsed Worked and reveals its groups collapsed", async () => {

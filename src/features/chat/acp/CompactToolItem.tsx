@@ -4,20 +4,17 @@ import { ToolCommandFrame } from "./ToolCommandFrame";
 import type { ToolItemProps } from "./ToolItem";
 import { ToolItemDetails } from "./ToolItemDetails";
 
-export function CompactToolItem({ item, onOpenResource }: ToolItemProps) {
+export function CompactToolItem({
+  item,
+  allowBrowse,
+  onOpenResource,
+}: ToolItemProps) {
   const presentation = item.payload.presentation;
   const kind = presentation.kind;
   const label = compactToolLabels[kind];
   if (label === undefined) return null;
-  const { commandLine, output } = toolCommandContent(item);
   const execute = kind === "execute";
-  // A failure reads as a quiet grey fact, as in the Worked-for row.
-  const outcome =
-    execute && presentation.exitCode
-      ? `Exited with code ${presentation.exitCode}`
-      : item.toolState === "completed"
-        ? "✓ Success"
-        : toolStateLabels[item.toolState];
+  const command = label ? toolCommandContent(item) : null;
 
   return (
     <article
@@ -28,20 +25,30 @@ export function CompactToolItem({ item, onOpenResource }: ToolItemProps) {
       role="group"
       aria-label={presentation.label}
     >
-      {label ? (
+      {label && command ? (
         <ToolCommandFrame
           label={label}
           commandLine={
-            execute && commandLine ? `$ ${commandLine}` : commandLine
+            execute && command.commandLine
+              ? `$ ${command.commandLine}`
+              : command.commandLine
           }
-          output={output}
-          outcome={outcome}
+          output={command.output}
+          // A failure reads as a quiet grey fact, as in the Worked-for row.
+          outcome={
+            execute && presentation.exitCode
+              ? `Exited with code ${presentation.exitCode}`
+              : item.toolState === "completed"
+                ? "✓ Success"
+                : toolStateLabels[item.toolState]
+          }
           stepTitle={execute ? presentation.label : undefined}
         />
       ) : null}
       <ToolItemDetails
         item={item}
-        browse={null}
+        compact
+        allowBrowse={allowBrowse}
         onOpenResource={onOpenResource}
       />
     </article>

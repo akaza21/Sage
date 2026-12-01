@@ -1,12 +1,9 @@
 .acp-tool-rollup__items {
   display: grid;
   gap: var(--space-1);
-  max-height: 220px;
+  min-width: 0;
   margin-top: calc(var(--space-1) / 2);
   padding-left: var(--space-3);
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 
 .acp-tool-rollup__row {
@@ -39,14 +36,18 @@
 }
 
 .acp-tool-rollup > summary:hover,
-.acp-tool-rollup > summary:focus-visible,
-.acp-tool-rollup[open] > summary {
+.acp-tool-rollup > summary:focus-visible {
   color: var(--color-text-secondary);
   background: var(--color-fill-hover);
 }
 
+.acp-tool-rollup[open] > summary {
+  color: var(--color-text-secondary);
+}
+
 .acp-tool-rollup__items .acp-tool-rollup > summary {
   min-height: var(--control-height-compact);
+  font-size: var(--font-size-sm);
 }
 
 .acp-thought-summary {
@@ -176,6 +177,25 @@
   transform: rotate(90deg);
 }
 
+.acp-tool-compact {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.acp-tool-compact > p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-normal);
+}
+
+.acp-tool-compact .acp-resource-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+}
+
 .acp-tool-compact .acp-tool-command-frame {
   margin-top: 0;
 }
@@ -201,6 +221,7 @@
 
 .acp-tool-rollup__items .acp-tool-command {
   max-height: 120px;
+  padding: var(--space-1) var(--space-2);
   font-size: var(--font-size-xs);
   line-height: 18px;
 }
@@ -328,7 +349,8 @@
 }
 
 .acp-cmd > pre,
-.acp-cmd > details pre {
+.acp-cmd > details pre,
+.acp-tool-compact > pre {
   max-width: 100%;
   max-height: 14rem;
   margin: 0;
@@ -343,7 +365,8 @@
   word-break: break-word;
 }
 
-.acp-cmd > pre {
+.acp-cmd > pre,
+.acp-tool-compact > pre {
   border: var(--border-width) solid var(--color-hairline);
 }
 
@@ -361,6 +384,11 @@
   font-size: var(--font-size-xs);
   list-style: none;
   cursor: pointer;
+}
+
+.acp-cmd > details > summary:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
 }
 
 .acp-cmd > details > summary::-webkit-details-marker {

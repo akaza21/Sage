@@ -107,7 +107,10 @@ function tool(
   commandActivity: ToolRollup["commandActivity"] = "ordinary",
 ): ToolItem {
   const presentation =
-    kind === "read" || kind === "edit" || kind === "delete"
+    kind === "read" ||
+    kind === "edit" ||
+    kind === "delete" ||
+    kind === "imageView"
       ? { kind, label: `${kind} activity`, resources }
       : kind === "move"
         ? {
@@ -1596,3 +1599,238 @@ it.each([
     ).toBe(outcome);
   },
 );
+
+describe("compact search, media, fetch, switchMode, think and other rollups", () => {
+  it("expands Explored files -> Search without duplicating the title, badges, or Tool output sub-card", () => {
+    const searchItem: ToolItem = {
+      ...tool("search-image-binary", "search"),
+      payload: {
+        presentation: {
+          kind: "search",
+          label: "Search image|binary",
+          querySummary: "Search image|binary",
+          resources: [],
+          matchCount: null,
+          truncated: false,
+        },
+        inputSummary: null,
+        outputSummary: "No matches found",
+      },
+    };
+    const { container } = render(
+      <ToolActivityRollup
+        rollup={{
+          kind: "search",
+          commandActivity: "ordinary",
+          items: [searchItem],
+        }}
+        interactive
+      />,
+    );
+
+    const outer =
+      container.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
+    expect(outer.querySelector("summary")).toHaveTextContent("Explored files");
+    outer.open = true;
+    fireEvent(outer, new Event("toggle"));
+
+    const inner = outer.querySelector<HTMLDetailsElement>(
+      ".acp-tool-rollup__items > .acp-tool-rollup__row > .acp-tool-rollup",
+    )!;
+    expect(inner.querySelector("summary")).toHaveTextContent(
+      "Search image|binary",
+    );
+    inner.open = true;
+    fireEvent(inner, new Event("toggle"));
+
+    expect(screen.getAllByText("Search image|binary")).toHaveLength(1);
+    expect(inner.querySelector(".acp-tool-card")).toBeNull();
+    expect(inner.querySelector(".acp-tool-card__header")).toBeNull();
+    expect(inner.querySelector(".acp-tool-card__duration")).toBeNull();
+    expect(inner.querySelector(".acp-state")).toBeNull();
+    expect(inner.querySelector(".acp-tool-output")).toBeNull();
+    expect(screen.queryByText("Tool output")).toBeNull();
+    expect(screen.queryByText("Completed")).toBeNull();
+    expect(inner.querySelector(".acp-tool-compact > p")).toHaveTextContent(
+      "No matches found",
+    );
+  });
+
+  it("suppresses embedded query suffixes and shows inline file chips on compact search rows", () => {
+    const onOpen = () => {};
+    const searchItem: ToolItem = {
+      ...tool("search-files", "search", [mainFile, otherFile]),
+      payload: {
+        presentation: {
+          kind: "search",
+          label: "Search image|binary",
+          querySummary: "image|binary",
+          resources: [mainFile, otherFile],
+          matchCount: 2,
+          truncated: false,
+        },
+        inputSummary: null,
+        outputSummary: "Found 2 files",
+      },
+    };
+    const { container } = render(
+      <ToolActivityRollup
+        rollup={{
+          kind: "search",
+          commandActivity: "ordinary",
+          items: [searchItem],
+        }}
+        interactive
+        onOpenResource={onOpen}
+      />,
+    );
+
+    const outer =
+      container.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
+    outer.open = true;
+    fireEvent(outer, new Event("toggle"));
+    const inner = outer.querySelector<HTMLDetailsElement>(
+      ".acp-tool-rollup__items > .acp-tool-rollup__row > .acp-tool-rollup",
+    )!;
+    inner.open = true;
+    fireEvent(inner, new Event("toggle"));
+
+    expect(screen.getAllByText("Search image|binary")).toHaveLength(1);
+    expect(screen.queryByText("image|binary")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Open file src/main.ts" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Open file src/other.ts" }),
+    ).toBeVisible();
+    expect(inner.querySelector(".acp-tool-compact > p")).toHaveTextContent(
+      "Found 2 files",
+    );
+  });
+
+  it.each([
+    [
+      "imageView",
+      {
+        kind: "imageView",
+        label: "View diagram.png",
+        resources: [mainFile],
+      },
+      "main.ts",
+    ],
+    [
+      "fetch",
+      {
+        kind: "fetch",
+        label: "Fetch docs",
+        url: "https://example.test/docs",
+        summary: "200 OK",
+      },
+      "200 OK",
+    ],
+    [
+      "switchMode",
+      {
+        kind: "switchMode",
+        label: "Switch mode",
+        modeId: "plan",
+        modeLabel: "Plan mode",
+      },
+      "Plan mode",
+    ],
+    [
+      "think",
+      {
+        kind: "think",
+        label: "Think",
+        summary: "Comparing layouts",
+      },
+      "Comparing layouts",
+    ],
+    [
+      "other",
+      {
+        kind: "other",
+        label: "Inspect cache",
+        rawKind: "cache_inspect",
+        summary: "Warm cache ready",
+      },
+      "Warm cache ready",
+    ],
+  ] as const)(
+    "renders %s inside a rollup as a compact row without header/duration/Tool output chrome",
+    (kind, presentation, expectedText) => {
+      const item: ToolItem = {
+        ...tool(`compact-${kind}`, kind),
+        payload: { presentation, inputSummary: null, outputSummary: null },
+      };
+      const { container } = render(
+        <ToolActivityRollup
+          rollup={{ kind, commandActivity: "ordinary", items: [item] }}
+          interactive
+        />,
+      );
+
+      const outer =
+        container.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
+      outer.open = true;
+      fireEvent(outer, new Event("toggle"));
+      const nested = outer.querySelector<HTMLDetailsElement>(
+        ".acp-tool-rollup__items > .acp-tool-rollup__row > .acp-tool-rollup",
+      );
+      if (nested) {
+        nested.open = true;
+        fireEvent(nested, new Event("toggle"));
+      }
+
+      expect(outer.querySelector(".acp-tool-compact")).not.toBeNull();
+      expect(outer.querySelector(".acp-tool-card")).toBeNull();
+      expect(outer.querySelector(".acp-tool-card__header")).toBeNull();
+      expect(outer.querySelector(".acp-tool-card__duration")).toBeNull();
+      expect(outer.querySelector(".acp-tool-output")).toBeNull();
+      expect(screen.getByText(expectedText)).toBeVisible();
+    },
+  );
+
+  it.each([
+    "search",
+    "imageView",
+    "fetch",
+    "switchMode",
+    "think",
+    "other",
+  ] as const)("preserves failure output alert on compact %s rows", (kind) => {
+    const base = tool(`fail-${kind}`, kind, [mainFile]);
+    const item: ToolItem = {
+      ...base,
+      toolState: "failed",
+      lifecycle: "failed",
+      payload: {
+        ...base.payload,
+        outputSummary: `${kind} execution failed`,
+      },
+    };
+    const { container } = render(
+      <ToolActivityRollup
+        rollup={{ kind, commandActivity: "ordinary", items: [item] }}
+        interactive
+      />,
+    );
+
+    const outer =
+      container.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
+    outer.open = true;
+    fireEvent(outer, new Event("toggle"));
+    const nested = outer.querySelector<HTMLDetailsElement>(
+      ".acp-tool-rollup__items > .acp-tool-rollup__row > .acp-tool-rollup",
+    );
+    if (nested) {
+      nested.open = true;
+      fireEvent(nested, new Event("toggle"));
+    }
+
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveClass("acp-tool-error");
+    expect(alert).toHaveTextContent(`${kind} execution failed`);
+  });
+});
