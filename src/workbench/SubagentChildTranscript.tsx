@@ -189,7 +189,9 @@ export function SubagentReadableTranscript({
       {promptItems.length === 0 && promptText ? (
         <PromptBubble text={promptText} />
       ) : null}
-      {state === "loading" ? <p>Loading child transcript…</p> : null}
+      {state === "loading" ? (
+        <p className="load-delay">Loading child transcript…</p>
+      ) : null}
       {state === "error" ? (
         <p>Child transcript is unavailable. Try reopening this view.</p>
       ) : null}

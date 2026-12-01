@@ -120,7 +120,11 @@ export function LazyModuleBoundary<Props extends object>({
   load,
   label,
   render,
-  fallback = <p role="status">Loading {label}…</p>,
+  fallback = (
+    <p role="status" className="load-delay">
+      Loading {label}…
+    </p>
+  ),
 }: {
   load: () => Promise<Module<Props>>;
   label: string;

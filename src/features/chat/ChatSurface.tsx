@@ -165,10 +165,21 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
   );
   useRendererRecreationFocus(surfaceRef, focused ? acpPage : null);
   useComposerFocusHotkey(composerRef, composerHotkeyEnabled);
+  const pendingFirstSend = useWorkbenchStore((state) =>
+    chatId && state.pendingFirstSend?.chatId === chatId
+      ? state.pendingFirstSend
+      : null,
+  );
+  const firstSendPending = Boolean(pendingFirstSend);
+  const optimisticPrompt =
+    acpActions.pendingPrompt ??
+    (pendingFirstSend && "text" in pendingFirstSend
+      ? pendingFirstSend.text.trim() || null
+      : null);
   const { showJumpToLatest, updateFollowEnd, jumpToLatest } = useFollowEnd({
     ownerKey: chatId ?? "primary",
-    revision: `${messages.length}:${acpPage?.projectionRevision ?? ""}`,
-    running: Boolean(activeAcpTurn),
+    revision: `${messages.length}:${acpPage?.projectionRevision ?? ""}:${optimisticPrompt ? 1 : 0}`,
+    running: Boolean(activeAcpTurn) || Boolean(optimisticPrompt),
     transcriptRef: messageListRef,
     contentRef: transcriptContentRef,
     endRef,
@@ -202,9 +213,6 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
     surfaceRef,
     composerRef,
   });
-  const firstSendPending = useWorkbenchStore((state) =>
-    Boolean(chatId && state.pendingFirstSend?.chatId === chatId),
-  );
   const newChat = isNewProjectChat({
     useNativeAcp,
     page: acpPage,
@@ -277,6 +285,7 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         onReviewChanges={sessionAction("reviewChanges")}
         showJumpToLatest={showJumpToLatest}
         onJumpToLatest={jumpToLatest}
+        pendingPrompt={activeAcpTurn ? null : optimisticPrompt}
       />
 
       <ChatComposerRegion
@@ -289,7 +298,7 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         sessionId={acpPage?.currentSessionId ?? null}
         descriptionId={`${composerFieldId}-description`}
         disabledReasonId={`${composerFieldId}-disabled-reason`}
-        text={composerText}
+        text={acpActions.pendingPrompt ? "" : composerText}
         attachedContext={attachedContext}
         pasteSession={selectedSession}
         imagePreviews={imagePreviews}

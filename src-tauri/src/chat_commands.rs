@@ -9,7 +9,7 @@ use crate::project_registry::ProjectRegistryStore;
 use crate::workbench_persistence::store::WorkbenchStore;
 use crate::{
     preview_lifecycle::on_committed_project_transition_epoch,
-    resource_commands::build_bootstrap_snapshot, state::AppState,
+    resource_commands::build_lightweight_bootstrap_snapshot, state::AppState,
 };
 use sage_db::database::Database;
 use sage_domain::{
@@ -235,7 +235,7 @@ pub(crate) async fn execute_chat_transition(
         .await;
     }
     on_committed_project_transition_epoch(*transition_epoch);
-    match build_bootstrap_snapshot(state, *transition_epoch).await {
+    match build_lightweight_bootstrap_snapshot(state, *transition_epoch).await {
         Ok(snapshot) => ProjectTransitionResult {
             committed: true,
             transition_epoch: *transition_epoch,

@@ -1128,6 +1128,30 @@ describe("AcpChatProjection", () => {
     ).toBeTruthy();
   });
 
+  it("renders image-only user prompt attachments above the assistant turn", async () => {
+    const next = page("completed");
+    const image = activityItem("prompt-image-only", "activity", {
+      origin: "primary",
+      activityId: null,
+      ordinal: 1,
+      kind: "image",
+      toolState: null,
+      payload: {
+        mediaType: "image/png",
+        source: "user",
+        dataUrl:
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+      },
+    });
+    next.turns[0].items = [image, { ...textItem(), ordinal: 2 }];
+    const { container } = await renderProjection(
+      <AcpChatProjection page={next} active />,
+    );
+    const attachment = container.querySelector(".acp-image");
+    expect(attachment).not.toBeNull();
+    expect(attachment?.closest(".acp-turn__attachments")).not.toBeNull();
+  });
+
   it("keeps an agent image before assistant text in the agent flow", async () => {
     const next = page("completed");
     const user = {

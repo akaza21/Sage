@@ -1279,6 +1279,42 @@ describe("safeAcpMutationResponse", () => {
     });
     expect(safeAcpMutationResponse(admitted)).toEqual(admitted);
 
+    const userAttached = mutation({
+      turns: [
+        turn({
+          items: [
+            item(0, {
+              kind: "image",
+              payload: {
+                mediaType: "image/png",
+                dataUrl: `data:image/png;base64,${png}`,
+                source: "user",
+              },
+            }),
+          ],
+        }),
+      ],
+    });
+    expect(safeAcpMutationResponse(userAttached)).toEqual(userAttached);
+
+    const unknownSource = mutation({
+      turns: [
+        turn({
+          items: [
+            item(0, {
+              kind: "image",
+              payload: {
+                mediaType: "image/png",
+                dataUrl: `data:image/png;base64,${png}`,
+                source: "bogus",
+              },
+            }),
+          ],
+        }),
+      ],
+    });
+    expect(safeAcpMutationResponse(unknownSource)).toEqual(admitted);
+
     for (const payload of [
       {
         mediaType: "image/svg+xml",

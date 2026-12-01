@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useStore } from "zustand";
 
 import { acpProjectionStoreFor } from "../../../app/acpProjectionRegistry";
@@ -68,6 +68,7 @@ function ownershipIntent(context: AcpActionContext): ChatOwnershipIntent {
 export const autoFilled = new Map<string, string>();
 
 export function useAcpChatActions(boundChatId?: string | null) {
+  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
   const store = acpProjectionStoreFor(boundChatId);
   const page = useStore(store, (projection) => projection.page);
   const chatUi = (state: WorkbenchState) =>
@@ -121,6 +122,9 @@ export function useAcpChatActions(boundChatId?: string | null) {
             .applyAuthoritativePage(scope, authoritativePage);
         },
         onStateChange: (state: AcpActionState) => {
+          if (state.origin === "chat") {
+            setPendingPrompt(state.busy ? (state.pendingPrompt ?? null) : null);
+          }
           if (
             !state.scope ||
             state.ownershipEpoch === null ||
@@ -182,6 +186,7 @@ export function useAcpChatActions(boundChatId?: string | null) {
 
   return {
     busy: sending,
+    pendingPrompt,
     error: chatError,
     errorKind,
     errorUnavailableReason,
@@ -198,6 +203,7 @@ export function useAcpChatActions(boundChatId?: string | null) {
     setSessionConfigOption: controller.setSessionConfigOption,
   } satisfies {
     busy: boolean;
+    pendingPrompt: string | null;
     error: string | null;
     errorKind: AcpCommandFailure["kind"] | null;
     errorUnavailableReason:

@@ -350,7 +350,13 @@ export function AgentArtifactPane({
             <AgentBrowserPaneStatus />
             {changes.surface}
             {subagentSelected && focusedPage && subagentTarget ? (
-              <Suspense fallback={<p role="status">Loading subagent view…</p>}>
+              <Suspense
+                fallback={
+                  <p role="status" className="load-delay">
+                    Loading subagent view…
+                  </p>
+                }
+              >
                 <SubagentSurface
                   page={focusedPage}
                   projectGeneration={String(nativeTransitionEpoch)}

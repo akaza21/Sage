@@ -68,7 +68,10 @@ export async function runCreateChat(
     return { status: "not-created" };
   }
 
-  set({ projectTransitioning: true, error: null });
+  const quietCreate = Boolean(initial && !foreign && projectId !== null);
+  set(
+    quietCreate ? { error: null } : { projectTransitioning: true, error: null },
+  );
   const expectedTransitionEpoch = get().nativeTransitionEpoch;
   try {
     await get().flushActiveEditor();

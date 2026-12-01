@@ -2,9 +2,9 @@ use sage_core::error::{AppError, AppResult};
 
 use sage_workspace::Workspace;
 
-pub(crate) const MAX_LOCAL_BRANCHES: usize = 64;
+pub(crate) const MAX_LOCAL_BRANCHES: usize = 500;
 pub(crate) const MAX_BRANCH_NAME_BYTES: usize = 255;
-const MAX_BRANCH_LIST_BYTES: usize = 16 * 1024;
+const MAX_BRANCH_LIST_BYTES: usize = 128 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LocalBranchList {
@@ -205,16 +205,16 @@ mod tests {
     }
 
     #[test]
-    fn caps_the_list_at_sixty_four_names() {
+    fn caps_the_list_at_five_hundred_names() {
         let mut bytes = Vec::new();
-        for index in 0..65 {
-            bytes.extend_from_slice(format!("b{index:02}").as_bytes());
+        for index in 0..501 {
+            bytes.extend_from_slice(format!("b{index:03}").as_bytes());
             bytes.push(0);
         }
         let listed = parse_local_branches(&bytes, false).unwrap();
-        assert_eq!(listed.names.len(), 64);
-        assert_eq!(listed.names[0], "b00");
-        assert_eq!(listed.names[63], "b63");
+        assert_eq!(listed.names.len(), 500);
+        assert_eq!(listed.names[0], "b000");
+        assert_eq!(listed.names[499], "b499");
         assert!(listed.truncated);
     }
 

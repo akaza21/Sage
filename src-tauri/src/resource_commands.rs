@@ -47,6 +47,20 @@ pub(crate) async fn build_bootstrap_snapshot(
     build_bootstrap_snapshot_with_repository_status(state, transition_epoch).await
 }
 
+pub(crate) async fn build_lightweight_bootstrap_snapshot(
+    state: &AppState,
+    transition_epoch: u64,
+) -> sage_core::error::AppResult<BootstrapSnapshot> {
+    let database = state.database.clone();
+    let harnesses = state.harnesses.clone();
+    let notice = state.startup_recovery_notice.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        build_initial_bootstrap_snapshot(&database, &harnesses, notice.as_deref(), transition_epoch)
+    })
+    .await
+    .map_err(|error| sage_core::error::AppError::InvalidRequest(error.to_string()))?
+}
+
 fn finalize_bootstrap_snapshot(
     database: &sage_db::database::Database,
     snapshot: &mut BootstrapSnapshot,

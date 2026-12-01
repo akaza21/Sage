@@ -250,7 +250,13 @@ export function FileSurface({
   if (editor.phase === "error") {
     if (editor.kind === "mixedLineEndings")
       return (
-        <Suspense fallback={<p role="status">Loading file viewer...</p>}>
+        <Suspense
+          fallback={
+            <p role="status" className="load-delay">
+              Loading file viewer...
+            </p>
+          }
+        >
           <MixedEolFileView key={activeResourceKey} resource={resource} />
         </Suspense>
       );

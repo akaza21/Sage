@@ -1,4 +1,4 @@
-export const MAX_LOCAL_BRANCHES = 64;
+export const MAX_LOCAL_BRANCHES = 500;
 export const MAX_BRANCH_NAME_BYTES = 255;
 
 export function admitLocalBranchName(name: string): string | null {
@@ -27,16 +27,11 @@ export function admitLocalBranchName(name: string): string | null {
 export function canCreateLocalBranch(
   name: string,
   branches: readonly string[] | undefined,
-  truncated = false,
+  _truncated = false,
 ): boolean {
   const admitted = admitLocalBranchName(name);
   const listed = branches ?? [];
-  return (
-    admitted !== null &&
-    !truncated &&
-    listed.length < MAX_LOCAL_BRANCHES &&
-    !listed.includes(admitted)
-  );
+  return admitted !== null && !listed.includes(admitted);
 }
 
 export function currentLocalBranchName(

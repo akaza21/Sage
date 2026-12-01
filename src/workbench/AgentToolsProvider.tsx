@@ -135,7 +135,11 @@ export function AgentToolsProvider({
           part="AgentToolHost"
           key={launched.seq}
           launch={launched}
-          fallback={<p role="status">Loading chat resources…</p>}
+          fallback={
+            <p role="status" className="load-delay">
+              Loading chat resources…
+            </p>
+          }
         />
       ) : null}
     </AgentToolsContext>

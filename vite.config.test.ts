@@ -366,15 +366,18 @@ const DEFERRED_JS_FOLDED_FACADES = [
   "src/app/agentWorkingDiffRepository.ts",
   "src/app/browserPopupNative.ts",
   "src/app/editorConflictActions.ts",
+  "src/app/openFileRelease.ts",
   "src/app/workspaceNotifyLifecycle.ts",
   "src/features/browser/BrowserFindControls.tsx",
   "src/features/browser/ClosedBrowserSurface.tsx",
   "src/features/browser/attachBrowserPageContext.ts",
   "src/features/browser/browserClipboard.ts",
+  "src/features/browser/browserSuggestions.ts",
   "src/features/chat/ChatQueueRuntime.tsx",
   "src/features/files/FileConflictCompare.tsx",
   "src/features/files/FileMarkdownPreview.tsx",
   "src/features/files/editorNoticeState.ts",
+  "src/features/files/fileRenameResult.ts",
   "src/features/files/newFileResult.ts",
   "src/features/files/resourceTrashContract.ts",
   "src/features/files/workspaceNotifyRefreshes.ts",
@@ -385,6 +388,7 @@ const DEFERRED_JS_FOLDED_FACADES = [
   "src/workbench/ArchivedChatList.tsx",
   "src/workbench/ChatRowErrorNotice.tsx",
   "src/workbench/DirtyTabDialog.tsx",
+  "src/workbench/terminalDockCommands.tsx",
 ];
 
 const DEFERRED_CHAT_GROUPS: Record<string, readonly string[]> = {

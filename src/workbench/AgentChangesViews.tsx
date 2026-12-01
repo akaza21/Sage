@@ -13,7 +13,13 @@ const ChangesTab = lazy(() =>
 
 export function AgentChangesView({ chatId }: { chatId: string | null }) {
   return (
-    <Suspense fallback={<p role="status">Loading changes…</p>}>
+    <Suspense
+      fallback={
+        <p role="status" className="load-delay">
+          Loading changes…
+        </p>
+      }
+    >
       <ChangesSurface chatId={chatId} />
     </Suspense>
   );

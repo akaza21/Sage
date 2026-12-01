@@ -160,7 +160,10 @@ export function safeItem(value: unknown): AcpItem | null {
     }
     case "image": {
       const image = admittedImageDataUrl(payload.mediaType, payload.dataUrl);
-      return image ? out(kind, image) : null;
+      const source = isOneOf(payload.source, ["user", "agent"] as const)
+        ? payload.source
+        : undefined;
+      return image ? out(kind, source ? { ...image, source } : image) : null;
     }
     case "permissionRequest": {
       const requestId = safeIdentifier(payload.requestId);

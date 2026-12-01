@@ -38,10 +38,10 @@ describe("localBranches", () => {
     ).toBe(true);
   });
 
-  it("admits an unlisted valid name and refuses listed or unsafe names", () => {
+  it("admits an unlisted valid name even on truncated or large lists and refuses listed or unsafe names", () => {
     expect(canCreateLocalBranch("topic", ["main"], false)).toBe(true);
     expect(canCreateLocalBranch("main", ["main"], false)).toBe(false);
-    expect(canCreateLocalBranch("topic", ["main"], true)).toBe(false);
+    expect(canCreateLocalBranch("topic", ["main"], true)).toBe(true);
     expect(canCreateLocalBranch("-bad", ["main"], false)).toBe(false);
     expect(canCreateLocalBranch("has space", ["main"], false)).toBe(false);
     expect(canCreateLocalBranch("a..b", ["main"], false)).toBe(false);
@@ -50,10 +50,10 @@ describe("localBranches", () => {
     expect(
       canCreateLocalBranch(
         "ok",
-        Array.from({ length: 64 }, (_, index) => `b${index}`),
+        Array.from({ length: 500 }, (_, index) => `b${index}`),
         false,
       ),
-    ).toBe(false);
+    ).toBe(true);
   });
 
   it("allows delete only for a listed non-current name on a complete list", () => {

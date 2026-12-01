@@ -63,6 +63,7 @@ export function ChatTranscript({
   onReviewChanges,
   showJumpToLatest,
   onJumpToLatest,
+  pendingPrompt = null,
 }: {
   editSummaryContainer?: HTMLDivElement | null;
   transcriptRef: RefObject<HTMLDivElement | null>;
@@ -101,6 +102,7 @@ export function ChatTranscript({
   /** "activity": follow is paused and a running turn grew below. */
   showJumpToLatest: boolean | "activity";
   onJumpToLatest: () => void;
+  pendingPrompt?: string | null;
 }) {
   const copySequence = useRef(0);
   const focusedRef = useRef(focused);
@@ -154,16 +156,20 @@ export function ChatTranscript({
     showJumpToLatest === "activity"
       ? "New activity below. Jump to latest"
       : "Jump to latest";
-  const showHome = isNewProjectChat({
-    useNativeAcp,
-    page,
-    project,
-    projectTransitioning,
-    loadingEarlier,
-    historyError,
-    hasEarlier,
-    retentionIncomplete,
-  });
+  const pending = pendingPrompt?.trim() || "";
+  const showPendingTurn = Boolean(pending);
+  const showHome =
+    !showPendingTurn &&
+    isNewProjectChat({
+      useNativeAcp,
+      page,
+      project,
+      projectTransitioning,
+      loadingEarlier,
+      historyError,
+      hasEarlier,
+      retentionIncomplete,
+    });
   const historyFailure = historyError ?? firstPageError;
   const noticeFailure = projectTransitioning ? null : historyFailure;
   const historyNotice = (
@@ -200,54 +206,75 @@ export function ChatTranscript({
             {projectTransitioning ||
             (useNativeAcp &&
               !page &&
+              !showPendingTurn &&
               (historyLoading || historyFailure || pageExpected)) ? (
               // A native chat never falls through to the legacy transcript
               // while its first page is on the way.
               historyNotice
-            ) : useNativeAcp && page ? (
+            ) : useNativeAcp && (page || showPendingTurn) ? (
               <>
-                {page.forkedFrom || page.sessionNotices?.length ? (
+                {page?.forkedFrom || page?.sessionNotices?.length ? (
                   <NoticePart
                     part="SessionStrip"
                     page={page}
                     hasEarlier={hasEarlier}
                   />
                 ) : null}
-                <AcpChatProjection
-                  page={page}
-                  editSummaryContainer={editSummaryContainer}
-                  active
-                  focused={focused}
-                  projectRoots={projectRoots}
-                  retentionIncomplete={retentionIncomplete}
-                  onOpenResource={onOpenResource}
-                  hasEarlier={hasEarlier}
-                  loadingEarlier={loadingEarlier}
-                  historyError={historyError}
-                  onLoadEarlier={onLoadEarlier}
-                  onRetry={retryAction}
-                  onReviewChanges={onReviewChanges}
-                  feedback={feedback}
-                  onFeedbackQueued={forgetCopyFeedback}
-                  emptyState={
-                    showHome ? (
-                      isSideChatId(page.chatId) ? (
-                        <TranscriptPart part="SideChatHome" />
-                      ) : (
-                        <ChatHome projectName={projectName} />
-                      )
-                    ) : !hasEarlier &&
-                      page.nextCursor === null &&
-                      !retentionIncomplete &&
-                      historyError ? (
-                      historyNotice
-                    ) : undefined
-                  }
-                />
-                {page.sessionSurface ? (
+                {page && (page.turns.length > 0 || !showPendingTurn) ? (
+                  <AcpChatProjection
+                    page={page}
+                    editSummaryContainer={editSummaryContainer}
+                    active
+                    focused={focused}
+                    projectRoots={projectRoots}
+                    retentionIncomplete={retentionIncomplete}
+                    onOpenResource={onOpenResource}
+                    hasEarlier={hasEarlier}
+                    loadingEarlier={loadingEarlier}
+                    historyError={historyError}
+                    onLoadEarlier={onLoadEarlier}
+                    onRetry={retryAction}
+                    onReviewChanges={onReviewChanges}
+                    feedback={feedback}
+                    onFeedbackQueued={forgetCopyFeedback}
+                    emptyState={
+                      showHome ? (
+                        isSideChatId(page.chatId) ? (
+                          <TranscriptPart part="SideChatHome" />
+                        ) : (
+                          <ChatHome projectName={projectName} />
+                        )
+                      ) : !hasEarlier &&
+                        page.nextCursor === null &&
+                        !retentionIncomplete &&
+                        historyError ? (
+                        historyNotice
+                      ) : undefined
+                    }
+                  />
+                ) : null}
+                {page?.sessionSurface ? (
                   // After the turns: Undo and background tasks belong to the
                   // latest one, not above the first prompt.
                   <NoticePart part="SessionStrip" page={page} active />
+                ) : null}
+                {showPendingTurn ? (
+                  <section
+                    className="acp-turn acp-turn--pending"
+                    aria-label="Sending message"
+                  >
+                    <div className="acp-turn__items">
+                      <article className="acp-message acp-message--user">
+                        <div className="acp-message__body">{pending}</div>
+                      </article>
+                      <p
+                        className="acp-thought acp-live-shimmer"
+                        data-activity-kind="thought"
+                      >
+                        Thinking
+                      </p>
+                    </div>
+                  </section>
                 ) : null}
               </>
             ) : (
@@ -257,7 +284,7 @@ export function ChatTranscript({
                 developmentSimulator={developmentSimulator}
               />
             )}
-            {useNativeAcp && page ? null : (
+            {useNativeAcp && (page || showPendingTurn) ? null : (
               <ChatTranscriptFooter key={scope} messages={messages} />
             )}
             {focused && (!useNativeAcp || !page) ? (

@@ -39,6 +39,10 @@
   grid-template: "header" var(--terminal-dock-header-height) / minmax(0, 1fr);
 }
 
+.terminal-dock--collapsed .terminal-dock__actions > :last-child svg {
+  transform: rotate(180deg);
+}
+
 .terminal-dock__header {
   grid-area: header;
   display: flex;

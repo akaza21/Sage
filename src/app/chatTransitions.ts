@@ -97,26 +97,51 @@ export function createChatTransitionContext(
     const s = get();
     if (s.projectGeneration !== generation) return;
     const projectId = snapshot.project?.id ?? null;
+    const sameProject = Boolean(projectId && s.project?.id === projectId);
+    const projected = snapshotProjection(snapshot);
+    const sameHarness = projected.selectedHarnessId === s.selectedHarnessId;
     set({
-      ...snapshotProjection(snapshot),
+      ...projected,
+      ...(sameProject && {
+        repositories: snapshot.repositories.roots.length
+          ? snapshot.repositories
+          : s.repositories,
+        directoryListings: s.directoryListings,
+        expandedDirectories: s.expandedDirectories,
+        diffs: s.diffs,
+        activeEditor: s.activeEditor,
+        ...(sameHarness && {
+          harnessDiscoveryPhase: s.harnessDiscoveryPhase,
+          ...(s.models.length && { models: s.models }),
+        }),
+      }),
       ...projectNewChatDraft(s, projectId, snapshot.activeTabId),
       ...projectChatOwnership(s, snapshot, true),
       projectGeneration: generation,
-      repositoryRequestGeneration: nextProjectGeneration(
-        s.repositoryRequestGeneration,
-      ),
-      harnessRequestGeneration: nextProjectGeneration(
-        s.harnessRequestGeneration,
-      ),
-      projectTransitioning: true,
+      ...(sameProject
+        ? { projectTransitioning: false }
+        : {
+            repositoryRequestGeneration: nextProjectGeneration(
+              s.repositoryRequestGeneration,
+            ),
+            harnessRequestGeneration: nextProjectGeneration(
+              s.harnessRequestGeneration,
+            ),
+            projectTransitioning: true,
+          }),
     });
     const cur = get();
-    const projectionLoads =
-      snapshot.project?.roots
-        .filter((root) => root.availability === "available")
-        .map((root) => cur.loadDirectory(childResource(root.id))) ?? [];
+    const projectionLoads = sameProject
+      ? []
+      : (snapshot.project?.roots
+          .filter((root) => root.availability === "available")
+          .map((root) => cur.loadDirectory(childResource(root.id))) ?? []);
     const modelDiscovery =
-      projectId && snapshot.selectedHarnessId
+      projectId &&
+      snapshot.selectedHarnessId &&
+      (!sameProject ||
+        projected.selectedHarnessId !== s.selectedHarnessId ||
+        s.models.length === 0)
         ? cur.loadHarnessModelsForProjection(
             snapshot.selectedHarnessId,
             snapshot.selectedModelId,
@@ -124,9 +149,9 @@ export function createChatTransitionContext(
             projectId,
           )
         : null;
-    await Promise.all(projectionLoads);
+    if (projectionLoads.length > 0) await Promise.all(projectionLoads);
     if (!projectId || matchesProjectIntent(get(), generation, projectId)) {
-      set({ projectTransitioning: false });
+      if (!sameProject) set({ projectTransitioning: false });
       try {
         // The watcher loads with the first Project, off the startup path.
         const { bindWorkspaceNotifyFromState } =
@@ -174,7 +199,8 @@ export function createChatTransitionContext(
     invoke: () => Promise<ProjectTransitionResult>;
     classify: (snapshot: BootstrapSnapshot) => ProjectionOutcome;
   }): Promise<ProjectionOutcome | null> => {
-    set({ projectTransitioning: true, error: null });
+    const quiet = options.action === "activation";
+    set(quiet ? { error: null } : { projectTransitioning: true, error: null });
     // Preparation failures happen before any native mutation. Keep the live
     // projection so an editor whose flush failed retains its unsaved buffer.
     try {

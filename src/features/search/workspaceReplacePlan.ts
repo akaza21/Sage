@@ -44,12 +44,7 @@ export function problemFrom(
 
 // What Rust's `str::trim` removes, Unicode White_Space, which Search's
 // preview is trimmed by; `String.prototype.trim` differs (U+0085, U+FEFF).
-const RUST_WHITESPACE =
-  "\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
-const RUST_TRIM = new RegExp(
-  `^[${RUST_WHITESPACE}]+|[${RUST_WHITESPACE}]+$`,
-  "gu",
-);
+const RUST_TRIM = /^\p{White_Space}+|\p{White_Space}+$/gu;
 
 /** Search trims a line's preview and cuts a long one short with an ellipsis. */
 export function sameLine(line: string, preview: string): boolean {

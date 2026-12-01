@@ -1,10 +1,7 @@
 use sage_core::error::{AppError, AppResult};
 
 use crate::{
-    branches::{
-        LocalBranchList, MAX_BRANCH_NAME_BYTES, MAX_LOCAL_BRANCHES, list_local_branches,
-        valid_branch_name,
-    },
+    branches::{LocalBranchList, MAX_BRANCH_NAME_BYTES, list_local_branches, valid_branch_name},
     budget,
 };
 use sage_workspace::Workspace;
@@ -21,16 +18,6 @@ pub(crate) fn admit_unlisted_local_branch_create<'a>(
     {
         return Err(AppError::InvalidRequest(
             "Git create branch identity exceeds its bounded contract".into(),
-        ));
-    }
-    if listed.truncated {
-        return Err(AppError::InvalidRequest(
-            "Git create branch requires a complete local branch list".into(),
-        ));
-    }
-    if listed.names.len() >= MAX_LOCAL_BRANCHES {
-        return Err(AppError::InvalidRequest(
-            "Git create branch is capped at 64 local names".into(),
         ));
     }
     if listed.names.iter().any(|name| name == requested) {
@@ -83,6 +70,20 @@ pub(crate) async fn create_unlisted_local_branch_with_policy(
     }
     let listed = list_local_branches(workspace).await?;
     let admitted = admit_unlisted_local_branch_create(&listed, requested)?;
+    if listed.truncated {
+        let ref_name = format!("refs/heads/{admitted}");
+        let exists = crate::workspace::run_git(
+            workspace,
+            &["show-ref", "--verify", "--quiet", "--", &ref_name],
+            1,
+        )
+        .await?;
+        if exists.status.success() {
+            return Err(AppError::InvalidRequest(
+                "Git create branch requires an unlisted local name".into(),
+            ));
+        }
+    }
     let output = crate::cli::run_git_with_policy(
         workspace.root(),
         &["branch", "--", admitted],
@@ -115,9 +116,20 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_truncated_list() {
-        let listed = parse_local_branches(b"main\0top", true).unwrap();
-        assert!(admit_unlisted_local_branch_create(&listed, "feature").is_err());
+    fn admits_new_branch_even_when_list_is_truncated_or_at_cap() {
+        let truncated = parse_local_branches(b"main\0top", true).unwrap();
+        assert_eq!(
+            admit_unlisted_local_branch_create(&truncated, "feature").unwrap(),
+            "feature"
+        );
+        let full = LocalBranchList {
+            names: (0..500).map(|index| format!("b{index}")).collect(),
+            truncated: false,
+        };
+        assert_eq!(
+            admit_unlisted_local_branch_create(&full, "ok").unwrap(),
+            "ok"
+        );
     }
 
     #[test]
@@ -128,15 +140,6 @@ mod tests {
         assert!(admit_unlisted_local_branch_create(&listed, "has space").is_err());
         assert!(admit_unlisted_local_branch_create(&listed, "a..b").is_err());
         assert!(admit_unlisted_local_branch_create(&listed, &"m".repeat(256)).is_err());
-    }
-
-    #[test]
-    fn rejects_a_full_64_name_list() {
-        let listed = LocalBranchList {
-            names: (0..64).map(|index| format!("b{index}")).collect(),
-            truncated: false,
-        };
-        assert!(admit_unlisted_local_branch_create(&listed, "ok").is_err());
     }
 
     fn fixture_repository() -> (std::path::PathBuf, Workspace) {

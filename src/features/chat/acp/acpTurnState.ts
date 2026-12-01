@@ -31,8 +31,7 @@ export function promptAttachmentItems(
     (item): item is Extract<AcpItem, { kind: "image" }> =>
       item.kind === "image" &&
       item.payload.source === "user" &&
-      !!prompt &&
-      item.ordinal > prompt.ordinal &&
+      (!prompt || item.ordinal > prompt.ordinal) &&
       item.ordinal < (answer?.ordinal ?? Infinity),
   );
 }

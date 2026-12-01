@@ -50,6 +50,7 @@ export interface AcpActionState {
   origin: AcpActionOrigin;
   configOwner: { sessionId: string; runtimeEpoch: string } | null;
   busy: boolean;
+  pendingPrompt?: string | null;
   cancellingTurnId: SageTurnId | null;
   error: AcpDesktopError | null;
 }
@@ -96,7 +97,7 @@ export type AcpActionOutcome =
   "applied" | "ignoredStale" | "rejected" | "outcomeUnknown";
 type AcpActionPresentation = Pick<
   AcpActionState,
-  "busy" | "cancellingTurnId" | "error" | "bindingId"
+  "busy" | "pendingPrompt" | "cancellingTurnId" | "error" | "bindingId"
 >;
 
 function configOwner(page: AcpChatPage): {
@@ -176,6 +177,7 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
     action: (
       updateState: (next: Partial<AcpActionPresentation>) => void,
     ) => Promise<AcpActionOutcome>,
+    initialPendingPrompt: string | null = null,
   ): Promise<AcpActionOutcome> => {
     const key = scopeKey(captured);
     const scopeBusy = activeScopes.has(key);
@@ -199,6 +201,7 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
       busy: true,
       cancellingTurnId: null,
       error: null,
+      ...(initialPendingPrompt ? { pendingPrompt: initialPendingPrompt } : {}),
     };
     const updateState = (next: Partial<AcpActionPresentation>) => {
       presentation = { ...presentation, ...next };
@@ -214,7 +217,7 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
     });
     return result.finally(() => {
       activeScopes.delete(key);
-      updateState({ busy: false });
+      updateState({ busy: false, pendingPrompt: null });
     });
   };
 
@@ -257,118 +260,131 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
       return refuse(
         "Wait for the current turn to finish before sending a follow-up.",
       );
-    return enqueue(captured, "chat", async (updateState) => {
-      let page = dependencies.getContext()?.page ?? captured.page;
-      let promptCallStarted = false;
-      try {
-        if (dependencies.settleAccessMode) {
-          const settled = await dependencies.settleAccessMode();
-          if (!settled) {
-            throw localFailure(
-              "The permission mode could not be confirmed, so nothing was sent.",
-            );
+    const initialPendingPrompt =
+      normalizedPrompt && !normalizedPrompt.startsWith("/")
+        ? normalizedPrompt
+        : null;
+    return enqueue(
+      captured,
+      "chat",
+      async (updateState) => {
+        let page = dependencies.getContext()?.page ?? captured.page;
+        let promptCallStarted = false;
+        try {
+          if (dependencies.settleAccessMode) {
+            const settled = await dependencies.settleAccessMode();
+            if (!settled) {
+              throw localFailure(
+                "The permission mode could not be confirmed, so nothing was sent.",
+              );
+            }
           }
-        }
-        const baseRequest = () => ({
-          ...captured.scope,
-          projectGeneration: captured.commandProjectGeneration,
-          expectedProjectionRevision: page.projectionRevision,
-          clientIntentId: nextIntentId(),
-        });
-        const advanceSession = (result: Parameters<typeof apply>[1]) => {
-          const applied = apply(captured, result);
-          if (!applied) return null;
-          page = applied;
-          return requireSelectedSession(page, bindingId, modelId);
-        };
-        let session = currentSession(page);
-        if (
-          session &&
-          (session.bindingId !== bindingId || session.modelId !== modelId)
-        ) {
-          session = null;
-        }
-        if (!session) {
-          const started = await commands.startSession({
-            ...baseRequest(),
-            bindingId,
-            modelId,
-            ...chatAccessDraftPort.effort?.(captured.scope, bindingId, modelId),
+          const baseRequest = () => ({
+            ...captured.scope,
+            projectGeneration: captured.commandProjectGeneration,
+            expectedProjectionRevision: page.projectionRevision,
+            clientIntentId: nextIntentId(),
           });
-          chatAccessDraftPort.spendEffort?.(captured.scope.chatId);
-          const next = advanceSession(started);
-          if (!next) return "ignoredStale";
-          session = next;
-          // Access chosen before the session existed is given to it first.
-          await chatAccessDraftPort.spend?.(captured.scope.chatId, session);
-        }
-
-        if (session.residency === "cold") {
-          if (!session.nextRuntimeEpoch) {
-            throw localFailure("The session cannot be activated.");
+          const advanceSession = (result: Parameters<typeof apply>[1]) => {
+            const applied = apply(captured, result);
+            if (!applied) return null;
+            page = applied;
+            return requireSelectedSession(page, bindingId, modelId);
+          };
+          let session = currentSession(page);
+          if (
+            session &&
+            (session.bindingId !== bindingId || session.modelId !== modelId)
+          ) {
+            session = null;
           }
-          const activated = await commands.activateSession({
+          if (!session) {
+            const started = await commands.startSession({
+              ...baseRequest(),
+              bindingId,
+              modelId,
+              ...chatAccessDraftPort.effort?.(
+                captured.scope,
+                bindingId,
+                modelId,
+              ),
+            });
+            chatAccessDraftPort.spendEffort?.(captured.scope.chatId);
+            const next = advanceSession(started);
+            if (!next) return "ignoredStale";
+            session = next;
+            // Access chosen before the session existed is given to it first.
+            await chatAccessDraftPort.spend?.(captured.scope.chatId, session);
+          }
+
+          if (session.residency === "cold") {
+            if (!session.nextRuntimeEpoch) {
+              throw localFailure("The session cannot be activated.");
+            }
+            const activated = await commands.activateSession({
+              ...baseRequest(),
+              sessionId: session.id,
+              runtimeEpoch: session.nextRuntimeEpoch,
+            });
+            const next = advanceSession(activated);
+            if (!next) return "ignoredStale";
+            session = next;
+          }
+
+          // Every path above already checked the session against the selection.
+          if (!session.runtimeEpoch || !session.capabilities.prompt) {
+            throw new AcpDesktopError({
+              kind: "unavailable",
+              reason: "capabilityUnavailable",
+              message: "This session cannot accept a prompt.",
+            });
+          }
+          const request: SendAcpTurnRequest = {
             ...baseRequest(),
+            target: "session",
             sessionId: session.id,
-            runtimeEpoch: session.nextRuntimeEpoch,
-          });
-          const next = advanceSession(activated);
-          if (!next) return "ignoredStale";
-          session = next;
-        }
-
-        // Every path above already checked the session against the selection.
-        if (!session.runtimeEpoch || !session.capabilities.prompt) {
-          throw new AcpDesktopError({
-            kind: "unavailable",
-            reason: "capabilityUnavailable",
-            message: "This session cannot accept a prompt.",
-          });
-        }
-        const request: SendAcpTurnRequest = {
-          ...baseRequest(),
-          target: "session",
-          sessionId: session.id,
-          runtimeEpoch: session.runtimeEpoch,
-          prompt: normalizedPrompt || IDLE_ATTACHMENT_PROMPT,
-          ...(boundedContext.length > 0
-            ? { attachedContext: boundedContext }
-            : {}),
-          ...(staged ? { staged } : {}),
-        };
-        const runCommand = normalizedPrompt.startsWith("/")
-          ? await (
-              await import("../ComposerSlashController")
-            ).slashCommandTurn(
-              request,
-              nextIntentId,
-              dependencies.slashCommands,
-              firstCommand,
-            )
-          : null;
-        // The composer took a terminal-only command; nothing is sent.
-        if (runCommand === false) return "applied";
-        dependencies.clearComposer?.(
-          captured,
-          normalizedPrompt,
-          boundedContext,
-        );
-        promptCallStarted = true;
-        const sent = await (runCommand?.() ?? commands.sendTurn(request));
-        return apply(captured, sent) ? "applied" : "ignoredStale";
-      } catch (value) {
-        const error = typedError(value);
-        updateState({ error, bindingId });
-        if (!promptCallStarted || definitePromptNonDispatch(error)) {
-          dependencies.restoreComposer?.(
+            runtimeEpoch: session.runtimeEpoch,
+            prompt: normalizedPrompt || IDLE_ATTACHMENT_PROMPT,
+            ...(boundedContext.length > 0
+              ? { attachedContext: boundedContext }
+              : {}),
+            ...(staged ? { staged } : {}),
+          };
+          const runCommand = normalizedPrompt.startsWith("/")
+            ? await (
+                await import("../ComposerSlashController")
+              ).slashCommandTurn(
+                request,
+                nextIntentId,
+                dependencies.slashCommands,
+                firstCommand,
+              )
+            : null;
+          // The composer took a terminal-only command; nothing is sent.
+          if (runCommand === false) return "applied";
+          dependencies.clearComposer?.(
             captured,
             normalizedPrompt,
             boundedContext,
           );
+          promptCallStarted = true;
+          const sent = await (runCommand?.() ?? commands.sendTurn(request));
+          return apply(captured, sent) ? "applied" : "ignoredStale";
+        } catch (value) {
+          const error = typedError(value);
+          updateState({ error, bindingId });
+          if (!promptCallStarted || definitePromptNonDispatch(error)) {
+            dependencies.restoreComposer?.(
+              captured,
+              normalizedPrompt,
+              boundedContext,
+            );
+          }
+          return "rejected";
         }
-        return "rejected";
-      }
-    });
+      },
+      initialPendingPrompt,
+    );
   };
 
   const { steer, cancel, close, end, setSessionMode, setSessionConfigOption } =

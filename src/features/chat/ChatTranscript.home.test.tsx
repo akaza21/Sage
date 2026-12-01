@@ -596,3 +596,21 @@ it("allows the home project action with an idle Chat focused while an unfocused 
     ],
   });
 });
+
+it("immediately renders an optimistic user turn and Thinking shimmer while sending", () => {
+  const props = transcriptProps();
+  const { rerender, container } = render(
+    <ChatTranscript {...props} pendingPrompt="Explain why this failed" />,
+  );
+  expect(screen.queryByRole("region", { name: "New chat" })).toBeNull();
+  const pending = screen.getByRole("region", { name: "Sending message" });
+  expect(pending).toHaveTextContent("Explain why this failed");
+  expect(within(pending).getByText("Thinking")).toHaveClass("acp-live-shimmer");
+  expect(container.querySelector(".acp-turn--pending")).not.toBeNull();
+
+  // Clears cleanly once the authoritative live turn takes over.
+  rerender(
+    <ChatTranscript {...props} page={page("running")} pendingPrompt={null} />,
+  );
+  expect(container.querySelector(".acp-turn--pending")).toBeNull();
+});

@@ -148,7 +148,8 @@ pub async fn close_side_chat(
     )?;
     *epoch += 1;
     crate::preview_lifecycle::on_committed_project_transition_epoch(*epoch);
-    let snapshot = crate::resource_commands::build_bootstrap_snapshot(&state, *epoch).await;
+    let snapshot =
+        crate::resource_commands::build_lightweight_bootstrap_snapshot(&state, *epoch).await;
     Ok(ProjectTransitionResult {
         committed: true,
         transition_epoch: *epoch,

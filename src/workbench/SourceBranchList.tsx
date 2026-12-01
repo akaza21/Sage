@@ -62,10 +62,6 @@ export function SourceBranchList({
       {
         id: "create",
         label: "Create new branch…",
-        disabledReason:
-          repository.branchesTruncated || names.length >= MAX_LOCAL_BRANCHES
-            ? "Branch list must be complete and below 64 names."
-            : undefined,
       },
       ...names.map((name) => ({
         id: `branch:${name}`,
@@ -84,7 +80,7 @@ export function SourceBranchList({
           ]
         : []),
     ],
-    [names, repository.branch, repository.branchesTruncated, manageBranches],
+    [names, repository.branch, manageBranches],
   );
   const switchBranch = async (name: string) => {
     if (disabled || !canCheckoutLocalBranch(name, repository.branch, names))
@@ -125,7 +121,7 @@ export function SourceBranchList({
         searchPlaceholder="Select a branch"
         footer={
           repository.branchesTruncated
-            ? "Branch list capped at 64 names."
+            ? `Branch list capped at ${MAX_LOCAL_BRANCHES} names.`
             : undefined
         }
         onSelect={async (choice) => {

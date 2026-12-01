@@ -149,8 +149,7 @@ export default function TerminalDock({
             const code = (error as { code?: unknown } | null)?.code;
             if (code !== "busy" || stopped || Date.now() >= deadline) {
               pendingInput = "";
-              sessionEnded = code === "ended";
-              fail(error, sessionEnded);
+              fail(error, (sessionEnded = code === "ended"));
               break;
             }
             await sleep(d);
@@ -163,14 +162,13 @@ export default function TerminalDock({
     // The terminal owns its event emitters and disposes their listeners with it.
     terminal.onData((data) => {
       if (stopped || sessionEnded || !showing || !data) return;
-      const nextInput = pendingInput + data;
-      if (utf8ByteLength(nextInput) > TERMINAL_INPUT_BYTES) {
+      if (utf8ByteLength(pendingInput + data) > TERMINAL_INPUT_BYTES) {
         reportStatus(
           "Input was not sent: terminal input buffer limit reached.",
         );
         return;
       }
-      pendingInput = nextInput;
+      pendingInput += data;
       if (!inputSending) void drainInput();
     });
     const refreshDimensions = () => {
@@ -211,8 +209,7 @@ export default function TerminalDock({
       const s = getComputedStyle(document.documentElement);
       const t = (k: string) => s.getPropertyValue(`--${k}`).trim() || undefined;
       const fg = t("color-text-primary");
-      const font = t("font-family-mono");
-      if (font) opts.fontFamily = font;
+      opts.fontFamily = t("font-family-mono") ?? opts.fontFamily;
       opts.fontSize =
         useEditorSettingsStore.getState().settings["terminal.fontSize"];
       opts.theme = {
@@ -226,8 +223,7 @@ export default function TerminalDock({
     const observer = new ResizeObserver(refreshDimensions);
     const unsubscribeSettings = useEditorSettingsStore.subscribe(followTheme);
     const setShow = (show: boolean) => {
-      showing = show;
-      opts.cursorBlink = show;
+      showing = opts.cursorBlink = show;
       const ev = show ? "addEventListener" : "removeEventListener";
       palette?.[ev]("change", followTheme);
       window[ev]("resize", refreshDimensions);
@@ -252,9 +248,10 @@ export default function TerminalDock({
     };
   }, [ended, scope, session]);
 
-  useEffect(() => {
-    displayRef.current?.(visible);
-  }, [visible, ended, scope, session]);
+  useEffect(
+    () => displayRef.current?.(visible),
+    [visible, ended, scope, session],
+  );
 
   return (
     <div className="terminal-dock__viewport" hidden={!visible}>
