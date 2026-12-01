@@ -28,6 +28,7 @@ mod new_chat_defaults;
 mod side_chat;
 mod starred_models;
 mod terminal_dock;
+mod title_preferences;
 mod voice_preferences;
 mod workbench_layout;
 pub use access::SessionAccessModes;
@@ -48,6 +49,7 @@ pub use editor_settings::{EditorSettings, EditorValue};
 pub use harness_overrides::HarnessOverride;
 pub use new_chat_defaults::NewChatDefaults;
 use sage_core::error::{AppError, AppResult};
+pub use title_preferences::TitlePreferences;
 pub use voice_preferences::VoicePreferences;
 pub use workbench_layout::WorkbenchLayout;
 
@@ -156,6 +158,7 @@ impl SettingsStore {
             browser_download_folder::migrate(&migration)?;
             browser_site_permissions::migrate(&migration)?;
             terminal_dock::migrate(&migration)?;
+            title_preferences::migrate(&migration)?;
             voice_preferences::migrate(&migration)?;
             workbench_layout::migrate(&migration)?;
             new_chat_defaults::migrate(&migration)?;

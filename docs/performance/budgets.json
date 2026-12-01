@@ -371,8 +371,8 @@
       },
       {
         "entry": "src/workbench/AgentRailArchiveNotice.tsx",
-        "maxGzipBytes": 434,
-        "reason": "Archive Undo notice; deferred until archive. Includes observed manual-restore cleanup so an expired or already-restored action cannot remain visible."
+        "maxGzipBytes": 470,
+        "reason": "Archive Undo bottom-pinned toast; deferred until archive. Includes truncated title, inline Undo action, manual-restore cleanup, and explicit dismiss button. Measured 454 B JS."
       },
       {
         "entry": "src/features/outline/OutlineSurface.tsx",

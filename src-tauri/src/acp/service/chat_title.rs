@@ -44,6 +44,8 @@ pub(crate) struct TitleScheduler {
     publisher: Arc<dyn ProjectionPublisher>,
     capability: TitleCapability,
     admission: Arc<TitleAdmission>,
+    settings: Option<crate::settings_store::SettingsStore>,
+    binding_id: String,
     active: Option<Active>,
     considered: bool,
 }
@@ -63,9 +65,21 @@ impl TitleScheduler {
             publisher,
             capability,
             admission,
+            settings: None,
+            binding_id: String::new(),
             active: None,
             considered: false,
         }
+    }
+
+    pub(crate) fn with_preferences(
+        mut self,
+        settings: Option<crate::settings_store::SettingsStore>,
+        binding_id: String,
+    ) -> Self {
+        self.settings = settings;
+        self.binding_id = binding_id;
+        self
     }
 
     pub(crate) fn completed(&mut self, intent: &PumpIntent, adapter: &mut dyn HarnessAdapter) {
@@ -93,6 +107,15 @@ impl TitleScheduler {
         completed_turn: sage_acp_protocol::contract::SageTurnId,
         adapter: &mut dyn HarnessAdapter,
     ) {
+        let preferences = self
+            .settings
+            .as_ref()
+            .and_then(|store| store.title_preferences().ok())
+            .unwrap_or_default();
+        if !preferences.enabled {
+            self.considered = true;
+            return;
+        }
         let admission = if adapter.config_pending() || adapter.native_rpc_pending() {
             None
         } else {
@@ -123,6 +146,11 @@ impl TitleScheduler {
         let Some((lease, foreground)) = admission else {
             return;
         };
+        adapter.set_title_model_override(
+            preferences
+                .model_for_binding(&self.binding_id)
+                .map(str::to_owned),
+        );
         self.launch(attempt, lease, foreground, adapter);
     }
 

@@ -66,6 +66,7 @@ pub(crate) struct CodexRuntime {
     rate_limits: super::incoming::rate_limits::RateLimits,
     title: Option<title_request::TitleRequest>,
     title_settings: Option<serde_json::Value>,
+    title_model_override: Option<String>,
     refusal_detail: Option<crate::acp::bindings::adapter::RefusalDetail>,
     last_rejection_note: Option<&'static str>,
 }

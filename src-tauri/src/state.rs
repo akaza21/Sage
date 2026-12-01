@@ -176,6 +176,7 @@ impl AppState {
                 "bounded ACP restart recovery failed; durable history was preserved".into(),
             )
         })?;
+        acp.set_title_settings(settings.clone());
         #[cfg(windows)]
         if !fixture_isolation {
             acp.set_browser_app(app.clone());

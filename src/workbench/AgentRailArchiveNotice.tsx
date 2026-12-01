@@ -22,24 +22,33 @@ export function AgentRailArchiveNotice() {
       setAgentRailArchiveUndo(null, undo);
   }, [archived, transitioning, undo]);
   if (!undo) return null;
+  const clear = () => setAgentRailArchiveUndo(null, undo);
   return (
-    <div role="status" className="project-empty-copy">
-      Archived {undo.title}
+    <div role="status" className="rail-undo">
+      <span title={undo.title}>Archived {undo.title}</span>
       <button
         type="button"
-        className="button"
+        className="rail-undo__btn"
         disabled={transitioning || saving}
         aria-label="Undo archive"
         onClick={() => {
           setSaving(true);
           void restoreChat(undo.chatId, undo.projectId)
             .then((committed) => {
-              if (committed) setAgentRailArchiveUndo(null, undo);
+              if (committed) clear();
             })
             .finally(() => setSaving(false));
         }}
       >
         Undo
+      </button>
+      <button
+        type="button"
+        className="rail-undo__x"
+        aria-label="Dismiss archive notice"
+        onClick={clear}
+      >
+        ×
       </button>
     </div>
   );

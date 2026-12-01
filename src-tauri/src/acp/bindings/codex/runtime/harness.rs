@@ -18,6 +18,9 @@ impl HarnessAdapter for CodexRuntime {
         self.inner.command_catalog_path(frame.as_bytes())
     }
 
+    fn set_title_model_override(&mut self, model_id: Option<String>) {
+        self.title_model_override = model_id;
+    }
     fn start_title(&mut self, input: &str) -> Result<(), AdapterRuntimeError> {
         self.begin_title(input)
     }

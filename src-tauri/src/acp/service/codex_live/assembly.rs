@@ -65,6 +65,7 @@ impl Lane<'_> {
         }
         // The tree's own cap covers the deadlines a slow launch moves on.
         spec.absolute_cleanup_deadline = Some(cleanup_deadline + super::LAUNCH_ALLOWANCE);
+        prepared.runtime.capture_title_environment(&spec);
         let shared::AcquiredCodexPipes {
             session_lease,
             mut stdin,
@@ -117,7 +118,7 @@ impl Lane<'_> {
             .runtime
             .observe_usage(crate::acp::service::usage::quota_observer(
                 self.database.clone(),
-                binding_id,
+                binding_id.clone(),
             ));
         prepared.runtime.attach_catalog_capabilities(
             super::super::catalog_capabilities::CatalogCapabilities::new(
@@ -135,7 +136,8 @@ impl Lane<'_> {
             Arc::clone(&self.publisher),
             title_capability,
             Arc::clone(&self.title_admission),
-        );
+        )
+        .with_preferences(self.title_settings(), binding_id);
         prepared.runtime.attach_titles(titles);
         let pump = match ActivationPump::new_retained(
             prepared.runtime,

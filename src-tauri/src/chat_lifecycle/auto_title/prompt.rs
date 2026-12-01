@@ -13,7 +13,9 @@ const FILLERS: &[&str] = &[
 ];
 const CONNECTORS: &[&str] = &[
     "and", "or", "to", "for", "with", "in", "on", "at", "of", "from", "by", "a", "an", "the",
-    "before",
+    "before", "our", "my", "your", "their", "its", "his", "her", "this", "that", "these", "those",
+    "can", "could", "would", "will", "should", "is", "are", "was", "were", "do", "does", "did",
+    "please", "just",
 ];
 
 fn trailing_punctuation(value: char) -> bool {
@@ -114,7 +116,9 @@ pub(in crate::chat_lifecycle) fn prompt_title(text: &str) -> Option<String> {
             .iter()
             .any(|connector| last.eq_ignore_ascii_case(connector))
     {
-        title = title[..title.len() - last.len()].trim_end();
+        title = title[..title.len() - last.len()]
+            .trim_end()
+            .trim_end_matches(trailing_punctuation);
     }
     super::super::canonical_chat_title(title).ok()
 }
@@ -242,6 +246,14 @@ mod tests {
         assert_eq!(
             prompt_title(&format!("\nTurn logging on\n{}", "x".repeat(4096))),
             Some("Chat: Turn logging on".into())
+        );
+        assert_eq!(
+            prompt_title("Can you run a sec audit on our Sage App right now?"),
+            Some("Chat: Run a sec audit".into())
+        );
+        assert_eq!(
+            prompt_title("Is this a bug btw? Can you quickly check why?"),
+            Some("Chat: Is this a bug btw".into())
         );
         assert_eq!(
             prompt_title(&format!("{}é\nFix Sage", " ".repeat(4095))),

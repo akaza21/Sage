@@ -8,6 +8,7 @@ import { SettingsSelectRow } from "./AgentAppearanceSettings";
 import type { HarnessNoticePresentation } from "../chat/harnessNoticePresentation";
 
 // Native-only and below the fold, so it stays out of the Settings chunk.
+const loadTitleSettings = () => import("./AgentTitleSettings");
 const loadNotificationSettings = () => import("./AgentNotificationSettings");
 const loadArtifactSettings = () => import("./AgentArtifactSettings");
 
@@ -16,6 +17,7 @@ export function AgentChatSettings({
 }: {
   presentation: HarnessNoticePresentation;
 }) {
+  const titlesHeading = useId();
   const notificationsHeading = useId();
   const artifactsHeading = useId();
   const harnesses = useWorkbenchStore((state) => state.harnesses);
@@ -113,6 +115,17 @@ export function AgentChatSettings({
       {!project ? (
         <p role="status">Open a project to select a harness and model.</p>
       ) : null}
+      <section
+        className="settings-surface__group"
+        aria-labelledby={titlesHeading}
+      >
+        <h3 id={titlesHeading}>Thread titles</h3>
+        <LazyModuleBoundary
+          label="Thread title settings"
+          load={loadTitleSettings}
+          render={(TitleSettings) => <TitleSettings />}
+        />
+      </section>
       <section
         className="settings-surface__group"
         aria-labelledby={notificationsHeading}

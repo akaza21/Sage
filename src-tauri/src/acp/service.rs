@@ -139,6 +139,7 @@ pub(crate) struct AcpService {
     browser_app: Mutex<Option<tauri::AppHandle>>,
     registry: Arc<BindingRegistry>,
     title_admission: Arc<chat_title::TitleAdmission>,
+    title_settings: Mutex<Option<crate::settings_store::SettingsStore>>,
     codex_gate: Arc<codex_operation::CodexOperationGate>,
     codex_discovery: Arc<CodexDiscoveryManager>,
     codex_auth: Arc<CodexAuthManager>,

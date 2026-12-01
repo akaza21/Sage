@@ -17,7 +17,7 @@ use crate::acp::{
             ResourceMapper,
         },
         claude::wire::decode_frame_with_catalog,
-        runtime::{LaunchableRuntime, NativeRuntime, RuntimeFactory},
+        runtime::LaunchableRuntime,
     },
     process::LaunchSpec,
     runtime::ActivationMode,
@@ -27,57 +27,12 @@ use crate::acp::{
 pub(super) use config_mgmt::{
     ActiveSdkSession, ActiveTurn, DeliveryUnknown, InflightEgress, InflightOutcome,
 };
+pub(crate) use factory::ClaudeSdkRuntimeFactory;
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId, SageServerRequestId},
     intent::{CapabilitySnapshotV1, ExternalId},
     session_config::{ConfigIntent, SessionConfig},
 };
-
-pub(crate) struct ClaudeSdkRuntimeFactory {
-    pub(crate) binding: Arc<AdmittedClaudeSdkBinding>,
-    pub(crate) root: crate::project_registry::ProjectRootAuthority,
-    pub(crate) mcp: crate::acp::mcp::McpAdmission,
-}
-
-impl RuntimeFactory for ClaudeSdkRuntimeFactory {
-    fn construct(
-        self: Box<Self>,
-        runtime_epoch: RuntimeEpoch,
-        session_id: SageAgentSessionId,
-    ) -> Result<NativeRuntime, AdapterRuntimeError> {
-        self.binding
-            .revalidate()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        Ok(NativeRuntime::new(ClaudeSdkRuntime {
-            bridge: None,
-            translator: SdkTranslator::default(),
-            capabilities: None,
-            active: None,
-            denials: BTreeMap::new(),
-            next_denial_sequence: 0,
-            next_egress_id: 0,
-            next_turn_seq: 0,
-            pending_session_open: None,
-            pending_config: false,
-            selected_mode: None,
-            refusal_detail: None,
-            deferred: Vec::new(),
-            delivery_unknown: None,
-            native: None,
-            usage: Arc::default(),
-            sent: Vec::new(),
-            steering: Steering::default(),
-            started: None,
-            launch: None,
-            binding: self.binding,
-            root: Some(self.root),
-            mcp: self.mcp,
-            cwd: None,
-            epoch: runtime_epoch,
-            session_id,
-        }))
-    }
-}
 
 struct ClaudeSdkRuntime {
     bridge: Option<SdkBridge>,
@@ -107,6 +62,7 @@ struct ClaudeSdkRuntime {
     mcp: crate::acp::mcp::McpAdmission,
     /// Where Claude Code runs: it may name the files it rewinds relative to it.
     cwd: Option<std::path::PathBuf>,
+    titles: super::title_request::ClaudeTitleState,
     epoch: RuntimeEpoch,
     session_id: SageAgentSessionId,
 }
@@ -206,9 +162,34 @@ impl LaunchableRuntime for ClaudeSdkRuntime {
         self.binding
             .launch_spec(self.epoch.get(), root, launch, &self.mcp)
     }
+
+    fn capture_title_environment(&mut self, spec: &LaunchSpec) {
+        self.titles.capture(spec);
+    }
 }
 
 impl HarnessAdapter for ClaudeSdkRuntime {
+    fn set_title_model_override(&mut self, model_id: Option<String>) {
+        self.titles.set_model_override(model_id);
+    }
+    fn start_title(&mut self, input: &str) -> Result<(), AdapterRuntimeError> {
+        self.titles
+            .start(&self.binding, self.has_open_turn(), input)
+    }
+    fn poll_title(&mut self) -> Option<AdapterEgress> {
+        self.titles.poll();
+        None
+    }
+    fn cancel_title(&mut self) {
+        self.titles.cancel();
+    }
+    fn title_pending(&self) -> bool {
+        self.titles.pending()
+    }
+    fn take_title_result(&mut self) -> Option<Option<String>> {
+        self.titles.take_result()
+    }
+
     fn command_catalog_path(&self, frame: &Frame) -> crate::acp::transport::CommandWirePath {
         self.bridge
             .as_ref()
@@ -440,6 +421,8 @@ mod commands;
 mod config_mgmt;
 #[path = "runtime_delivery.rs"]
 mod delivery;
+#[path = "runtime_factory.rs"]
+mod factory;
 #[path = "runtime_inbound.rs"]
 mod inbound;
 use inbound::settling;

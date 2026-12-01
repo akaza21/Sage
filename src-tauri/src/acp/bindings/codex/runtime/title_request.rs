@@ -93,18 +93,17 @@ impl CodexRuntime {
             .clone()
             .ok_or(AdapterRuntimeError::Operation)?;
         let model = self
-            .selected_model_id
-            .as_ref()
-            .map(|m| m.as_str())
+            .title_model_override
+            .as_deref()
+            .filter(|m| !m.trim().is_empty() && m.len() <= 128)
+            .or_else(|| {
+                (settings["modelProvider"] == "openai"
+                    && self.model_catalog.find("gpt-5.6-luna").is_some())
+                .then_some("gpt-5.6-luna")
+            })
+            .or_else(|| self.selected_model_id.as_ref().map(|m| m.as_str()))
             .or_else(|| settings["model"].as_str())
             .ok_or(AdapterRuntimeError::Operation)?;
-        let model = if settings["modelProvider"] == "openai"
-            && self.model_catalog.find("gpt-5.6-luna").is_some()
-        {
-            "gpt-5.6-luna"
-        } else {
-            model
-        };
         let effort = self.model_catalog.find(model).and_then(|model| {
             model
                 .supported_efforts

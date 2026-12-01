@@ -14,6 +14,20 @@ use sage_db::database::Database;
 use super::{AcpService, CodexAuthManager, CodexDiscoveryManager, ServiceConfiguration};
 
 impl AcpService {
+    pub(crate) fn set_title_settings(&self, settings: crate::settings_store::SettingsStore) {
+        *self
+            .title_settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(settings);
+    }
+
+    pub(super) fn title_settings(&self) -> Option<crate::settings_store::SettingsStore> {
+        self.title_settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     pub(super) fn build(
         database: Database,
         publisher: Arc<dyn ProjectionPublisher>,
@@ -97,6 +111,7 @@ impl AcpService {
             page_reads: super::PageReadAdmission::default(),
             registry: configuration.registry,
             title_admission: Arc::default(),
+            title_settings: std::sync::Mutex::new(None),
             codex_gate,
             codex_discovery,
             codex_auth,

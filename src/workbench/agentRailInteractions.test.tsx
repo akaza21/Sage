@@ -56,3 +56,20 @@ it("removes archive Undo after a manual restore is observed", () => {
   expect(screen.queryByRole("button", { name: "Undo archive" })).toBeNull();
   useWorkbenchStore.setState(initial, true);
 });
+
+it("dismisses archive Undo toast when dismiss button is clicked", () => {
+  const initial = useWorkbenchStore.getState();
+  useWorkbenchStore.setState({
+    project: { id: "p", name: "P", roots: [] },
+    projectTransitioning: false,
+    archivedChats: [{ id: "c", title: "Audit chat" }] as never,
+  });
+  setAgentRailArchiveUndo({ projectId: "p", chatId: "c", title: "Audit chat" });
+  render(<AgentRailArchiveNotice />);
+  const dismiss = screen.getByRole("button", {
+    name: "Dismiss archive notice",
+  });
+  act(() => dismiss.click());
+  expect(screen.queryByRole("status")).toBeNull();
+  useWorkbenchStore.setState(initial, true);
+});

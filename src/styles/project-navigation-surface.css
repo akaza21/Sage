@@ -324,6 +324,68 @@ button.agent-task-header__resource-row:hover {
   line-height: 1.4;
 }
 
+.rail-undo {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2);
+  padding: 6px 8px 6px 10px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-elevated, var(--color-surface));
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.3;
+  box-shadow: var(--elevation-popover);
+}
+
+.rail-undo > span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-undo__btn {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-primary);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.rail-undo__btn:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+}
+
+.rail-undo__x {
+  display: grid;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--font-size-md);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.rail-undo__x:hover {
+  color: var(--color-text-primary);
+  background: var(--color-surface-hover);
+}
+
 .archived-chats {
   display: grid;
   gap: var(--space-1);

@@ -109,6 +109,7 @@ pub(crate) struct PiRuntime {
     pub(super) title_launch: Option<super::title_launch::TitleLaunch>,
     pub(super) title_request: Option<super::title_request::TitleRequest>,
     pub(super) title_result: Option<Option<String>>,
+    pub(super) title_model_override: Option<String>,
     pub(super) artifact_capability:
         Option<std::sync::Arc<dyn crate::acp::artifacts::ArtifactCapability>>,
     #[cfg(test)]
@@ -138,6 +139,9 @@ impl HarnessAdapter for PiRuntime {
         self.questions.cancel();
         self.questions.reply_pending = true;
         true
+    }
+    fn set_title_model_override(&mut self, model_id: Option<String>) {
+        self.title_model_override = model_id;
     }
     fn start_title(&mut self, input: &str) -> Result<(), AdapterRuntimeError> {
         self.begin_title_request(input)

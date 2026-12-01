@@ -286,6 +286,8 @@ pub(crate) fn handle_main_invoke(invoke: tauri::ipc::Invoke) -> bool {
         settings_commands::new_chat_defaults::set_new_chat_defaults,
         settings_commands::artifact_preferences::get_artifact_preferences,
         settings_commands::artifact_preferences::set_artifact_preferences,
+        settings_commands::title_preferences::get_title_preferences,
+        settings_commands::title_preferences::set_title_preferences,
         settings_commands::local_host::get_local_host_info,
         settings_commands::starred_models::get_starred_models,
         settings_commands::starred_models::set_model_starred,

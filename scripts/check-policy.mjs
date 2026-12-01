@@ -65,6 +65,10 @@ const reviewedSpawnModules = new Map([
     "Bounded no-session Pi title process with tree cleanup",
   ],
   [
+    "src-tauri/src/acp/bindings/claude/sdk/title_request.rs",
+    "Bounded no-session Claude Code title process with tree cleanup",
+  ],
+  [
     "src-tauri/src/acp/fixture/process_ops.rs",
     "Feature-gated adversarial process fixture",
   ],

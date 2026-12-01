@@ -217,10 +217,10 @@ export function LeftSidebar({
           switchProject={switchProject}
           onShowMore={requestChatSearchInFolder}
         />
-        {interactions.undo ? (
-          <ArchiveNoticePart part="AgentRailArchiveNotice" />
-        ) : null}
       </div>
+      {interactions.undo ? (
+        <ArchiveNoticePart part="AgentRailArchiveNotice" />
+      ) : null}
     </>
   );
 

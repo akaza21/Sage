@@ -11,12 +11,19 @@ impl PiRuntime {
             .ok_or(AdapterRuntimeError::LaunchUnavailable)?
             .revalidate_title()?;
         let model = self
-            .current_model
-            .as_ref()
-            .and_then(|current| {
-                self.available_models
-                    .iter()
-                    .find(|model| format!("{}:{}", model.provider, model.id) == *current)
+            .title_model_override
+            .as_deref()
+            .and_then(|preferred| {
+                self.available_models.iter().find(|model| {
+                    format!("{}:{}", model.provider, model.id) == preferred || model.id == preferred
+                })
+            })
+            .or_else(|| {
+                self.current_model.as_ref().and_then(|current| {
+                    self.available_models
+                        .iter()
+                        .find(|model| format!("{}:{}", model.provider, model.id) == *current)
+                })
             })
             .ok_or(AdapterRuntimeError::Operation)?;
         if self.title_request.is_some() || self.active_turn.is_some() || input.len() > 4096 {

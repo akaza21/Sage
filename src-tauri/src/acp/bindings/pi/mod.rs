@@ -20,7 +20,7 @@ mod protocol;
 mod runtime;
 mod title_launch;
 mod title_reply;
-mod title_request;
+pub(in crate::acp::bindings) mod title_request;
 mod translator;
 
 #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]

@@ -12,36 +12,36 @@ use std::{
 };
 use tokio::process::Child;
 
-pub(super) struct OwnedTree {
+pub(in crate::acp::bindings) struct OwnedTree {
     tree: TitleTree,
     stopped: AtomicBool,
 }
 impl OwnedTree {
-    pub(super) fn new(tree: TitleTree) -> Self {
+    pub(in crate::acp::bindings) fn new(tree: TitleTree) -> Self {
         Self {
             tree,
             stopped: AtomicBool::new(false),
         }
     }
-    pub(super) fn terminate(&self) {
+    pub(in crate::acp::bindings) fn terminate(&self) {
         if !self.stopped.swap(true, Ordering::AcqRel) {
             self.tree.terminate();
         }
     }
-    pub(super) fn is_empty(&self) -> bool {
+    pub(in crate::acp::bindings) fn is_empty(&self) -> bool {
         self.tree.is_empty()
     }
 }
-pub(super) struct Process {
-    pub(super) child: Child,
-    pub(super) tree: Arc<OwnedTree>,
+pub(in crate::acp::bindings) struct Process {
+    pub(in crate::acp::bindings) child: Child,
+    pub(in crate::acp::bindings) tree: Arc<OwnedTree>,
 }
 impl Drop for Process {
     fn drop(&mut self) {
         self.tree.terminate();
     }
 }
-pub(super) fn isolate(command: &mut Command) {
+pub(in crate::acp::bindings) fn isolate(command: &mut Command) {
     #[cfg(unix)]
     sage_process::process_group::isolate(command);
     #[cfg(windows)]
@@ -54,19 +54,19 @@ pub(super) fn isolate(command: &mut Command) {
     }
 }
 #[cfg(windows)]
-pub(super) fn contain(child: &Child) -> std::io::Result<TitleTree> {
+pub(in crate::acp::bindings) fn contain(child: &Child) -> std::io::Result<TitleTree> {
     TitleTree::contain(child)
 }
 #[cfg(unix)]
-pub(super) fn contain(child: &Child) -> std::io::Result<TitleTree> {
+pub(in crate::acp::bindings) fn contain(child: &Child) -> std::io::Result<TitleTree> {
     TitleTree::led_by(
         child
             .id()
-            .ok_or_else(|| std::io::Error::other("Pi already exited"))?,
+            .ok_or_else(|| std::io::Error::other("Title helper already exited"))?,
     )
 }
 #[cfg(windows)]
-pub(super) fn exit_code(child: &Child) -> Option<i32> {
+pub(in crate::acp::bindings) fn exit_code(child: &Child) -> Option<i32> {
     use windows_sys::Win32::System::Threading::GetExitCodeProcess;
     let mut code = 259;
     // SAFETY: the unreaped child owns this live process handle.
@@ -74,7 +74,7 @@ pub(super) fn exit_code(child: &Child) -> Option<i32> {
     (read != 0 && code != 259).then_some(code as i32)
 }
 #[cfg(unix)]
-pub(super) fn exit_code(child: &Child) -> Option<i32> {
+pub(in crate::acp::bindings) fn exit_code(child: &Child) -> Option<i32> {
     // SAFETY: siginfo_t has a valid all-zero representation.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
     // SAFETY: valid output storage; WNOWAIT preserves ownership of our child.

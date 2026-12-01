@@ -10,7 +10,7 @@ use tokio::{
     sync::{Semaphore, oneshot},
 };
 
-mod platform;
+pub(in crate::acp::bindings) mod platform;
 use platform::{OwnedTree, Process, exit_code};
 
 // Retained until cleanup ends, including when the owning chat is dropped.

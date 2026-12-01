@@ -12,6 +12,7 @@ mod launch;
 mod probe;
 mod runtime;
 mod runtime_translate;
+mod title_request;
 mod tools;
 mod transcript;
 pub(crate) use transcript::{TranscriptError, resolve_undo};

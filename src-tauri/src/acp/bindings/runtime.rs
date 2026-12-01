@@ -34,6 +34,7 @@ pub(crate) trait LaunchableRuntime: HarnessAdapter + Send {
     /// one (Codex's thinking level on a new thread) starts with the stored
     /// value; any other gets its choices from the restore once it reports.
     fn bind_launch_choices(&mut self, _choices: &[ConfigMutation]) {}
+    fn capture_title_environment(&mut self, _spec: &LaunchSpec) {}
     fn launch_spec(&mut self) -> Result<LaunchSpec, AdapterRuntimeError>;
 }
 
@@ -80,6 +81,10 @@ impl NativeRuntime {
     pub(crate) fn launch_spec(&mut self) -> Result<LaunchSpec, AdapterRuntimeError> {
         self.0.launch_spec()
     }
+
+    pub(crate) fn capture_title_environment(&mut self, spec: &LaunchSpec) {
+        self.0.capture_title_environment(spec);
+    }
 }
 
 impl HarnessAdapter for NativeRuntime {
@@ -89,6 +94,9 @@ impl HarnessAdapter for NativeRuntime {
 
     fn foreground_turn(&self) -> Option<crate::acp::service::chat_title::ForegroundLease> {
         self.5.as_ref().map(|titles| titles.foreground_turn())
+    }
+    fn set_title_model_override(&mut self, model_id: Option<String>) {
+        self.0.set_title_model_override(model_id);
     }
     fn start_title(&mut self, input: &str) -> Result<(), AdapterRuntimeError> {
         self.0.start_title(input)
