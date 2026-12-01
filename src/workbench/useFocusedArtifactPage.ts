@@ -63,19 +63,20 @@ export function useFocusedArtifactPage() {
   const focusedProjectionStore = acpProjectionStoreFor(focusedChatId);
   const focusedPage = useStore(focusedProjectionStore, (state) => state.page);
   const focusedScope = useStore(focusedProjectionStore, (state) => state.scope);
-  const focusedPageValid = validFocusedSubagentPage(
+  const validPage = validFocusedSubagentPage(
     focusedPage,
     focusedScope,
     project?.id ?? null,
     focusedChatId,
     projectGeneration,
     projectTransitioning,
-  );
+  )
+    ? focusedPage
+    : null;
   const focusedOwner = useMemo<AgentArtifactOwner | null>(
-    () => ownerFromFocusedPage(focusedPage, focusedPageValid),
-    [focusedPage, focusedPageValid],
+    () => ownerFromFocusedPage(validPage, validPage !== null),
+    [validPage],
   );
-  const validPage = focusedPageValid ? focusedPage : null;
   const openSubagentTabs = useMemo(
     () => subagentTabsForPage(subagentTabs, validPage),
     [subagentTabs, validPage],
@@ -84,19 +85,12 @@ export function useFocusedArtifactPage() {
   const activeSubagentTab =
     openSubagentTabs.find((tab) => sameSubagentTarget(tab, selectedSubagent)) ??
     null;
-  const subagentTarget = activeSubagentTab
-    ? {
-        owner: activeSubagentTab.owner,
-        itemId: activeSubagentTab.itemId,
-        agentKey: activeSubagentTab.agentKey,
-      }
-    : selectedSubagent;
+  const subagentTarget = activeSubagentTab ?? selectedSubagent;
   const collapsedSubagent = useMemo(
     () => latestSubagentForPage(validPage),
     [validPage],
   );
   return {
-    subagentOpen,
     subagentSelectedState,
     subagentOpenSeq,
     project,
@@ -107,11 +101,10 @@ export function useFocusedArtifactPage() {
     chatArtifacts,
     focusedPage,
     focusedScope,
-    focusedPageValid,
+    validPage,
     focusedOwner,
     openSubagentTabs,
     activeSubagentTab,
-    selectedSubagent,
     subagentTarget,
     subagentItemId:
       openSubagentTabs[0]?.itemId ??

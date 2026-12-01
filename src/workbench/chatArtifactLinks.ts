@@ -5,7 +5,7 @@ import type {
 } from "../features/files/markdownPreview";
 import { openAgentPaneView } from "./agentPaneViewOpen";
 
-const BAD_INLINE_CH = /[\s\\?#<>*`"'=()[\]]/;
+const BAD_INLINE_CH = /[\s?#<>*`"'=()[\]]/;
 
 export function inlineCandidatesFor(
   formats: MarkdownPreviewDocument["formats"],
@@ -25,12 +25,15 @@ export function inlineCandidatesFor(
           t.length <= 256 &&
           !out.includes(t) &&
           !BAD_INLINE_CH.test(t) &&
-          !t.startsWith("/") &&
+          !t.startsWith("\\\\") &&
+          !t.startsWith("//") &&
           !t.includes("..") &&
           !t.includes("://") &&
           !t.includes("node_modules") &&
           !t.startsWith(".git") &&
-          (t.includes("/") || /\.[A-Za-z\d]{1,8}(?::\d+)*$/.test(t))
+          (t.includes("/") ||
+            t.includes("\\") ||
+            /\.[A-Za-z\d]{1,8}(?::\d+)*$/.test(t))
         )
           out.push(t);
       } else {

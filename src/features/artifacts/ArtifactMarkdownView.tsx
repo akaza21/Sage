@@ -4,7 +4,6 @@ import { isArtifactAnnotation } from "../../domain/artifactAnnotationContext";
 import { truncateUtf8 } from "../../domain/text";
 import type { ResourceRef } from "../../domain/workbench";
 import { acpDesktop } from "../../services/acpDesktop";
-import { AlertTriangle, Info, ShieldCheck, Sparkles } from "../../ui/leanIcons";
 import { useChatArtifacts } from "../../workbench/chatArtifactsStore";
 import { openAgentPaneView } from "../../workbench/agentPaneViewOpen";
 import { MarkdownBlocks } from "../files/MarkdownBlocks";
@@ -23,24 +22,19 @@ import {
   computeSelectionAnchor,
   findQuoteRange,
   registerArtifactHighlights,
-  resolveAlertBlock,
   sliceAlertDocument,
   sliceMarkdownDocument,
-  type AlertKind,
 } from "./artifactAnchor";
+import {
+  ALERT_ICONS,
+  partitionMarkdownSections,
+  renderArtifactWebLink,
+} from "./artifactMarkdownHelpers";
 import {
   MAX_ARTIFACT_ANNOTATION_QUOTE_BYTES,
   type ArtifactAnnotation,
   type ArtifactRecord,
 } from "./types";
-
-const ALERT_ICONS: Record<AlertKind, typeof Info> = {
-  note: Info,
-  tip: Sparkles,
-  important: ShieldCheck,
-  warning: AlertTriangle,
-  caution: AlertTriangle,
-};
 
 interface ArtifactMarkdownViewProps {
   artifact: ArtifactRecord;
@@ -257,49 +251,10 @@ export function ArtifactMarkdownView({
     target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
   }, []);
 
-  const sections = useMemo(() => {
-    const out: {
-      key: string;
-      alert: ReturnType<typeof resolveAlertBlock>;
-      alertIndex: number;
-      blocks: MarkdownPreviewBlock[];
-      indices: number[];
-    }[] = [];
-    let batchBlocks: MarkdownPreviewBlock[] = [];
-    let batchIndices: number[] = [];
-
-    const flush = () => {
-      if (batchBlocks.length === 0) return;
-      out.push({
-        key: `slice-${batchIndices[0]}`,
-        alert: null,
-        alertIndex: -1,
-        blocks: batchBlocks,
-        indices: batchIndices,
-      });
-      batchBlocks = [];
-      batchIndices = [];
-    };
-
-    parsedDoc.blocks.forEach((block, index) => {
-      const alert = resolveAlertBlock(block);
-      if (alert) {
-        flush();
-        out.push({
-          key: `alert-${index}`,
-          alert,
-          alertIndex: index,
-          blocks: [],
-          indices: [index],
-        });
-      } else {
-        batchBlocks.push(block);
-        batchIndices.push(index);
-      }
-    });
-    flush();
-    return out;
-  }, [parsedDoc.blocks]);
+  const sections = useMemo(
+    () => partitionMarkdownSections(parsedDoc.blocks),
+    [parsedDoc.blocks],
+  );
 
   const renderMarkdownCode = useCallback(
     (block: Extract<MarkdownPreviewBlock, { kind: "code" }>) =>
@@ -356,6 +311,7 @@ export function ArtifactMarkdownView({
                 <MarkdownBlocks
                   document={alertDoc}
                   renderLink={renderLink}
+                  renderWebLink={renderArtifactWebLink}
                   renderCode={renderMarkdownCode}
                 />
               </aside>
@@ -372,6 +328,7 @@ export function ArtifactMarkdownView({
               key={section.key}
               document={subDoc}
               renderLink={renderLink}
+              renderWebLink={renderArtifactWebLink}
               renderCode={renderMarkdownCode}
             />
           );

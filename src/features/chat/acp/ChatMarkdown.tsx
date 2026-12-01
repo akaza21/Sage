@@ -1,6 +1,15 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 
-import { renderMarkdownPreview } from "../../files/markdownPreview";
+import {
+  admitHttpWebUrl,
+  renderMarkdownPreview,
+} from "../../files/markdownPreview";
 import {
   renderMarkdownStream,
   type MarkdownStream,
@@ -16,8 +25,9 @@ import {
   openAgentArtifact,
   openAgentFolderInEditor,
 } from "../../../app/openAgentArtifact";
-import { FileText, Folder } from "../../../ui/leanIcons";
+import { FileText, Folder, Globe2 } from "../../../ui/leanIcons";
 import { useWorkbenchStore } from "../../../app/store";
+import { openPaneBrowser } from "../../../workbench/AgentArtifactPaneControls";
 import {
   findMatchingChatArtifact,
   inlineCandidatesFor,
@@ -149,9 +159,15 @@ export function ChatMarkdown({
         Promise.all(
           inlineCandidates.map(async (raw) => {
             try {
-              const hit = raw.endsWith("/") ? null : await resolveFile(raw);
+              const normalized =
+                raw.includes("\\") && !/^[A-Za-z]:\\/.test(raw)
+                  ? raw.replaceAll("\\", "/")
+                  : raw;
+              const hit = normalized.endsWith("/")
+                ? null
+                : await resolveFile(normalized);
               if (hit) return [raw, { kind: "file" as const, ...hit }] as const;
-              const rel = raw.replace(/\/+$/, "");
+              const rel = normalized.replace(/\/+$/, "");
               const wb = useWorkbenchStore.getState();
               const root =
                 wb.project?.id === projectId ? wb.project.roots[0] : null;
@@ -289,50 +305,76 @@ export function ChatMarkdown({
         )
       : rawLink.label;
   };
-  const renderInlineCode =
-    inlineRefs?.size || chatArtifacts.length > 0
-      ? (raw: string) => {
-          const inlineChip = (
-            kind: "artifact" | "file" | "folder",
-            label: string,
-            onClick: () => void,
-          ) => {
-            const Icon = kind === "folder" ? Folder : FileText;
-            return (
-              <button
-                type="button"
-                className={`acp-inline-ref acp-inline-ref--${kind}`}
-                aria-label={label}
-                onClick={onClick}
-              >
-                <Icon size={12} aria-hidden="true" />
-                <code>{raw}</code>
-              </button>
-            );
-          };
-          const ref = inlineRefs?.get(raw);
-          if (!ref && chatId) {
-            const artifactMatch = findMatchingChatArtifact(chatArtifacts, raw);
-            if (artifactMatch)
-              return inlineChip(
-                "artifact",
-                `Open artifact ${artifactMatch.title}`,
-                () => openChatArtifactView(chatId, artifactMatch),
-              );
-          }
-          if (!ref) return null;
-          const isFolder = ref.kind === "folder";
-          return inlineChip(
-            ref.kind,
-            `Open ${isFolder ? "folder " : ""}${ref.resource.relativePath}`,
-            () =>
-              isFolder
-                ? fileReferenceOwner &&
-                  openAgentFolderInEditor(fileReferenceOwner, ref.resource)
-                : openFileRef(ref.resource, ref.lineNumber),
-          );
-        }
-      : undefined;
+  const renderWebLink = (href: string, children: ReactNode): ReactNode => {
+    const url = admitHttpWebUrl(href);
+    return url ? (
+      <button
+        type="button"
+        className="markdown-web-link markdown-web-link--interactive"
+        title={url}
+        onClick={() => openPaneBrowser(url)}
+      >
+        {children}
+      </button>
+    ) : (
+      <span className="markdown-web-link" title={href}>
+        {children}
+      </span>
+    );
+  };
+  const renderInlineCode = (raw: string) => {
+    const inlineChip = (
+      kind: "artifact" | "file" | "folder" | "web",
+      label: string,
+      onClick: () => void,
+      title?: string,
+    ) => {
+      const Icon =
+        kind === "folder" ? Folder : kind === "web" ? Globe2 : FileText;
+      return (
+        <button
+          type="button"
+          className={`acp-inline-ref acp-inline-ref--${kind}`}
+          aria-label={label}
+          title={title}
+          onClick={onClick}
+        >
+          <Icon size={12} aria-hidden="true" />
+          <code>{raw}</code>
+        </button>
+      );
+    };
+    const webUrl = admitHttpWebUrl(raw);
+    if (webUrl) {
+      return inlineChip(
+        "web",
+        `Open ${webUrl} in browser`,
+        () => openPaneBrowser(webUrl),
+        webUrl,
+      );
+    }
+    const ref = inlineRefs?.get(raw);
+    if (!ref && chatId) {
+      const artifactMatch = findMatchingChatArtifact(chatArtifacts, raw);
+      if (artifactMatch)
+        return inlineChip(
+          "artifact",
+          `Open artifact ${artifactMatch.title}`,
+          () => openChatArtifactView(chatId, artifactMatch),
+        );
+    }
+    if (!ref) return null;
+    const isFolder = ref.kind === "folder";
+    return inlineChip(
+      ref.kind,
+      `Open ${isFolder ? "folder " : ""}${ref.resource.relativePath}`,
+      () =>
+        isFolder
+          ? fileReferenceOwner &&
+            openAgentFolderInEditor(fileReferenceOwner, ref.resource)
+          : openFileRef(ref.resource, ref.lineNumber),
+    );
+  };
   return (
     <div
       ref={settleMountedStream}
@@ -345,6 +387,7 @@ export function ChatMarkdown({
         document={document}
         streamRuns={streamRuns}
         renderLink={renderLink}
+        renderWebLink={renderWebLink}
         renderInlineCode={renderInlineCode}
         renderCode={(block) => {
           const isMermaid = block.language.toLowerCase() === "mermaid";

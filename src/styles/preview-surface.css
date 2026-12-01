@@ -43,3 +43,22 @@ ul > .markdown-task > input[type="checkbox"] {
   text-decoration: underline dotted;
   cursor: help;
 }
+
+button.markdown-web-link--interactive {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  line-height: inherit;
+  text-align: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+button.markdown-web-link--interactive:hover,
+button.markdown-web-link--interactive:focus-visible {
+  text-decoration-thickness: 2px;
+}

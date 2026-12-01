@@ -9,12 +9,14 @@ import { MermaidFigureBoundary } from "../chat/acp/MermaidFigureBoundary";
 export function MarkdownBlocks({
   document,
   renderLink = (index) => document.fileLinks[index].label,
+  renderWebLink,
   renderCode,
   renderInlineCode,
   streamRuns,
 }: {
   document: MarkdownPreviewDocument;
   renderLink?: (index: number) => ReactNode;
+  renderWebLink?: (href: string, children: ReactNode) => ReactNode;
   renderCode?: (
     block: Extract<MarkdownPreviewBlock, { kind: "code" }>,
   ) => ReactNode;
@@ -78,16 +80,22 @@ export function MarkdownBlocks({
           : "link" in format
             ? createElement(Fragment, { key: index }, renderLink(format.link))
             : format.tag === "a"
-              ? // Not followed in the app; the address shows on hover.
-                createElement(
-                  "span",
-                  {
-                    key: index,
-                    className: "markdown-web-link",
-                    title: format.href,
-                  },
-                  render(format.children),
-                )
+              ? renderWebLink
+                ? createElement(
+                    Fragment,
+                    { key: index },
+                    renderWebLink(format.href, render(format.children)),
+                  )
+                : // Not followed unless the host surface wires renderWebLink; the address shows on hover.
+                  createElement(
+                    "span",
+                    {
+                      key: index,
+                      className: "markdown-web-link",
+                      title: format.href,
+                    },
+                    render(format.children),
+                  )
               : format.tag === "code" &&
                   renderInlineCode &&
                   format.children.length === 1 &&

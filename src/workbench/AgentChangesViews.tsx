@@ -1,15 +1,10 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { lazyParts } from "../features/chat/lazyParts";
 
-const ChangesSurface = lazy(() =>
-  import("../features/diff/ChangesSurface").then((module) => ({
-    default: module.ChangesSurface,
-  })),
+const ChangesSurfacePart = lazyParts(
+  () => import("../features/diff/ChangesSurface"),
 );
-const ChangesTab = lazy(() =>
-  import("../features/diff/ChangesTab").then((module) => ({
-    default: module.ChangesTab,
-  })),
-);
+const ChangesTabPart = lazyParts(() => import("../features/diff/ChangesTab"));
 
 export function AgentChangesView({ chatId }: { chatId: string | null }) {
   return (
@@ -20,7 +15,7 @@ export function AgentChangesView({ chatId }: { chatId: string | null }) {
         </p>
       }
     >
-      <ChangesSurface chatId={chatId} />
+      <ChangesSurfacePart part="ChangesSurface" chatId={chatId} />
     </Suspense>
   );
 }
@@ -30,9 +25,5 @@ export function AgentChangesTab(props: {
   select: () => void;
   close: () => void;
 }) {
-  return (
-    <Suspense fallback={null}>
-      <ChangesTab {...props} />
-    </Suspense>
-  );
+  return <ChangesTabPart part="ChangesTab" {...props} />;
 }

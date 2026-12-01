@@ -8,20 +8,15 @@ const useBrowserPaneError = create(() => ({
   error: null as { projectId: string; message: string } | null,
 }));
 
-// Mirrors the native registry; native admission remains authoritative.
-const MAX_BROWSER_TABS = 8;
 const BROWSER_TAB_LIMIT_MESSAGE =
   "Browser tab limit reached. Close a browser tab to open another.";
-function browserTabCapacity(tabs: readonly WorkbenchTab[]) {
-  return (
-    tabs.filter((tab) => tab.kind === "browser" && tab.status !== "closed")
-      .length < MAX_BROWSER_TABS
-  );
-}
+const browserTabCapacity = (tabs: readonly WorkbenchTab[]) =>
+  tabs.filter((tab) => tab.kind === "browser" && tab.status !== "closed")
+    .length < 8;
 
-function useBrowserMessage() {
+export function AgentBrowserPaneStatus() {
   const error = useBrowserPaneError((state) => state.error);
-  return useWorkbenchStore((state) => {
+  const message = useWorkbenchStore((state) => {
     if (!state.project || state.projectTransitioning) return null;
     if (!browserTabCapacity(state.tabs)) return BROWSER_TAB_LIMIT_MESSAGE;
     return error?.projectId === state.project.id &&
@@ -29,10 +24,6 @@ function useBrowserMessage() {
       ? error.message
       : null;
   });
-}
-
-export function AgentBrowserPaneStatus() {
-  const message = useBrowserMessage();
   return message ? <p role="status">{message}</p> : null;
 }
 
@@ -49,15 +40,13 @@ export function useBrowserPaneDisabled() {
 
 /** Opens a browser tab in the pane; a refusal shows in the pane status. */
 export function openPaneBrowser(url?: string) {
-  const projectId = useWorkbenchStore.getState().project?.id;
+  const wb = useWorkbenchStore.getState();
+  const projectId = wb.project?.id;
   useBrowserPaneError.setState({ error: null });
-  void useWorkbenchStore
-    .getState()
-    .openBrowser(url)
-    .then((message) => {
-      if (message && projectId)
-        useBrowserPaneError.setState({ error: { projectId, message } });
-    });
+  void wb.openBrowser(url).then((message) => {
+    if (message && projectId)
+      useBrowserPaneError.setState({ error: { projectId, message } });
+  });
 }
 
 export function AgentArtifactPaneControls({
@@ -75,12 +64,11 @@ export function AgentArtifactPaneControls({
   onNewTab: () => void;
   onCollapse: () => void;
 }) {
+  const cls = "pill-button agent-artifact-pane__collapse";
   return (
     <>
       <button
-        className={`pill-button agent-artifact-pane__collapse agent-artifact-pane__new-tab${
-          launcherOpen ? " agent-artifact-pane__new-tab--open" : ""
-        }`}
+        className={`${cls} agent-artifact-pane__new-tab${launcherOpen ? " agent-artifact-pane__new-tab--open" : ""}`}
         type="button"
         aria-label="New tab"
         aria-pressed={launcherOpen}
@@ -91,7 +79,7 @@ export function AgentArtifactPaneControls({
         <Plus size={16} aria-hidden="true" />
       </button>
       <button
-        className="pill-button agent-artifact-pane__collapse"
+        className={cls}
         type="button"
         aria-label={
           maximized ? "Restore resource pane" : "Expand resource pane"
@@ -103,7 +91,7 @@ export function AgentArtifactPaneControls({
         <Maximize2 size={14} aria-hidden="true" />
       </button>
       <button
-        className="pill-button agent-artifact-pane__collapse"
+        className={cls}
         type="button"
         aria-label="Collapse files, changes, and preview"
         data-tooltip="Collapse resources"

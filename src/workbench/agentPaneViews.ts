@@ -43,11 +43,13 @@ export const useAgentPaneViews = create<PaneViews>(() => ({
   opened: 0,
 }));
 
+export function clearPaneOverlays() {
+  useAgentChangesState.getState().select(false);
+  useSubagentPaneStore.getState().select(false);
+}
+
 export function selectAgentPaneView(id: string | null) {
-  if (id) {
-    useAgentChangesState.getState().select(false);
-    useSubagentPaneStore.getState().select(false);
-  }
+  if (id) clearPaneOverlays();
   useAgentPaneViews.setState({
     selected: id,
     tab: useWorkbenchStore.getState().activeTabId,

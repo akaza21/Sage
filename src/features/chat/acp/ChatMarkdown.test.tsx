@@ -695,4 +695,68 @@ describe("ChatMarkdown inline code file and folder chips", () => {
     ]);
     useChatArtifactsStore.setState({ artifactsByChat: {} });
   });
+
+  it("resolves Windows backslash and absolute drive inline file paths and routes them to Editor", async () => {
+    const resolve = vi
+      .spyOn(acpDesktop, "resolveChatFileReference")
+      .mockImplementation(async (_projectId, dest) => {
+        if (dest === "src/app/store.ts:18") {
+          return {
+            resource: {
+              rootId: "root-inline",
+              relativePath: "src/app/store.ts",
+            },
+            lineNumber: 18,
+          };
+        }
+        if (dest === "D:\\Sage\\package.json") {
+          return {
+            resource: {
+              rootId: "root-inline",
+              relativePath: "package.json",
+            },
+            lineNumber: null,
+          };
+        }
+        return null;
+      });
+
+    render(
+      <ChatMarkdown
+        text={
+          "Check `src\\app\\store.ts:18`, `D:\\Sage\\package.json`, and `\\\\server\\share\\secret.txt`."
+        }
+        fileReferenceOwner={owner}
+      />,
+    );
+
+    const relChip = await screen.findByRole("button", {
+      name: "Open src/app/store.ts",
+    });
+    const absChip = await screen.findByRole("button", {
+      name: "Open package.json",
+    });
+    expect(resolve).not.toHaveBeenCalledWith(
+      "project-inline",
+      "\\\\server\\share\\secret.txt",
+    );
+
+    fireEvent.click(relChip);
+    await waitFor(() =>
+      expect(openAgentArtifact).toHaveBeenCalledWith({
+        owner,
+        target: "file",
+        resource: { rootId: "root-inline", relativePath: "src/app/store.ts" },
+      }),
+    );
+
+    fireEvent.click(absChip);
+    await waitFor(() =>
+      expect(openAgentArtifact).toHaveBeenCalledWith({
+        owner,
+        target: "file",
+        resource: { rootId: "root-inline", relativePath: "package.json" },
+      }),
+    );
+  });
 });

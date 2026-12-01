@@ -95,8 +95,8 @@ function outline(root: Element, lines: string[] = []): string[] {
     if (node.matches("[hidden],[aria-hidden='true'],time")) continue;
     const role =
       node.getAttribute("role") ??
-      implicitRoles[node.tagName] ??
-      (node.matches(".markdown-web-link") ? "web link" : null);
+      (node.matches(".markdown-web-link") ? "web link" : null) ??
+      implicitRoles[node.tagName];
     if (role) {
       const name = node.getAttribute("aria-label");
       const target = node.getAttribute("href") ?? node.getAttribute("title");

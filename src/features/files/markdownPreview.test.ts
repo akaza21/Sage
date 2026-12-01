@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  admitHttpWebUrl,
   MAX_MARKDOWN_PREVIEW_BLOCKS,
   MAX_MARKDOWN_PREVIEW_BLOCK_CHARS,
   MAX_MARKDOWN_PREVIEW_SOURCE_BYTES,
@@ -583,6 +584,48 @@ describe("renderMarkdownPreview", () => {
       "",
     ]);
     expect(document.fileLinks).toEqual([]);
+  });
+
+  it("parses bare HTTP(S) URLs and autolinks while trimming trailing punctuation", () => {
+    const document = renderMarkdownPreview(
+      "See https://claude.ai/artifact/abc123. Also (https://example.com/docs), <https://docs.rs/tauri>, and https://en.wikipedia.org/wiki/Rust_(programming_language)!",
+    );
+    expect(document.formats[0].spans).toEqual([
+      "See ",
+      {
+        tag: "a",
+        href: "https://claude.ai/artifact/abc123",
+        children: ["https://claude.ai/artifact/abc123"],
+      },
+      ".",
+      " Also (",
+      {
+        tag: "a",
+        href: "https://example.com/docs",
+        children: ["https://example.com/docs"],
+      },
+      "),",
+      " ",
+      {
+        tag: "a",
+        href: "https://docs.rs/tauri",
+        children: ["https://docs.rs/tauri"],
+      },
+      ", and ",
+      {
+        tag: "a",
+        href: "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+        children: ["https://en.wikipedia.org/wiki/Rust_(programming_language)"],
+      },
+      "!",
+      "",
+    ]);
+    expect(admitHttpWebUrl("https://claude.ai/artifact/abc123")).toBe(
+      "https://claude.ai/artifact/abc123",
+    );
+    expect(admitHttpWebUrl("mailto:a@example.test")).toBeNull();
+    expect(admitHttpWebUrl("javascript:alert(1)")).toBeNull();
+    expect(admitHttpWebUrl("https://user:pass@example.test/")).toBeNull();
   });
 
   it("retains fenced code languages for mermaid projection", () => {

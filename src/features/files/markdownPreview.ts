@@ -47,7 +47,7 @@ export interface MarkdownPreviewDocument {
 }
 
 const inlinePattern =
-  /`([^`]+)`|(!?)\[([^\]]{1,128})\]\(([^)\n]+)\)|(\*{1,2}|_{1,2})/gu;
+  /`([^`]+)`|(!?)\[([^\]]{1,128})\]\(([^)\n]+)\)|(\*{1,2}|_{1,2})|(<)?(https?:\/\/[^\s<>\p{Cc}\p{Cf}]+)(>)?/gu;
 
 function delimiterFlanks(value: string, index: number, marker: string) {
   const characterClass = (character: string) =>
@@ -141,7 +141,6 @@ export function renderMarkdownPreview(
         const from = text.length;
         if (match[3] !== undefined) {
           const label = append(match[3]);
-          // A web link keeps its address for display; it is never followed.
           const href = !match[2] && webLink(match[4]);
           if (
             !match[2] &&
@@ -160,6 +159,23 @@ export function renderMarkdownPreview(
             });
           } else
             spans.push(href ? { tag: "a", href, children: [label] } : label);
+        } else if (match[7] !== undefined) {
+          const auto = Boolean(match[6] && match[8]);
+          const trimmed = auto ? match[7] : trimBareUrl(match[7]);
+          const tail = auto ? "" : match[7].slice(trimmed.length);
+          const href =
+            formatCount < MAX_MARKDOWN_INLINE_FORMATS
+              ? admitHttpWebUrl(trimmed)
+              : null;
+          if (href) {
+            formatCount++;
+            if (!auto && match[6]) spans.push(append(match[6]));
+            spans.push({ tag: "a", href, children: [append(trimmed)] });
+            if (tail) spans.push(append(tail));
+            if (!auto && match[8]) spans.push(append(match[8]));
+          } else {
+            spans.push(append(match[0]));
+          }
         } else if (depth < 8 && formatCount < MAX_MARKDOWN_INLINE_FORMATS) {
           formatCount++;
           const tag = marker ? (marker.length === 2 ? "strong" : "em") : "code";
@@ -218,6 +234,33 @@ export function renderMarkdownPreview(
     sourceOffset,
   );
   return document;
+}
+
+export function admitHttpWebUrl(destination: string): string | null {
+  const url = webLink(destination);
+  if (!url || !/^https?:/i.test(url) || utf8Bytes(url).length > 4096)
+    return null;
+  try {
+    const p = new URL(url);
+    return p.hostname && !p.username && !p.password ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+function trimBareUrl(raw: string): string {
+  let end = raw.length;
+  while (end > 0) {
+    const ch = raw[end - 1];
+    if (/[.,;:!?'"]/.test(ch)) end--;
+    else if (ch === ")" || ch === "]" || ch === "}") {
+      const open = ch === ")" ? "(" : ch === "]" ? "[" : "{";
+      const s = raw.slice(0, end);
+      if (s.split(ch).length > s.split(open).length) end--;
+      else break;
+    } else break;
+  }
+  return raw.slice(0, end);
 }
 
 function webLink(destination: string): string | null {

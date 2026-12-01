@@ -1,4 +1,4 @@
-import { lazy, Suspense, useId, useMemo, useRef, useState } from "react";
+import { Suspense, useId, useMemo, useRef, useState } from "react";
 import type * as OverviewChunk from "./AgentResourcesPopover";
 import type { PreviewTargetRef } from "../domain/previewProjection";
 
@@ -15,7 +15,6 @@ import { RetainedActivity } from "../ui/RetainedActivity";
 import { useRetainedElement } from "../ui/useRetainedElement";
 import { agentArtifactAdmitted } from "./agentArtifactAdmission";
 import { AgentArtifactCollapsedPane } from "./AgentArtifactCollapsedPane";
-import { AgentArtifactFocusGuard } from "./AgentArtifactFocusGuard";
 import {
   AgentArtifactPaneControls,
   AgentBrowserPaneStatus,
@@ -31,9 +30,7 @@ import {
 } from "./surfaceRegistry";
 import {
   useAgentArtifactFollowLifecycle,
-  useExpandOnNewArtifact,
   useFocusedBrowse,
-  useSelectOpenedBrowserTab,
 } from "./useAgentArtifactFollowLifecycle";
 import { useAgentArtifactPaneFocus } from "./useAgentArtifactPaneFocus";
 import {
@@ -41,13 +38,8 @@ import {
   visibleAgentArtifacts,
 } from "./useFocusedArtifactPage";
 import { useAgentChangesPane, useChangesOnExpand } from "./useAgentChangesPane";
-import { useSubagentPaneExpansion } from "./useSubagentPaneExpansion";
 
-const SubagentSurface = lazy(() =>
-  loadSubagentSurface().then((module) => ({
-    default: module.SubagentSurface,
-  })),
-);
+const SubagentPart = lazyParts(loadSubagentSurface);
 const PreviewPart = lazyParts(
   () => import("../features/preview/AgentPreviewSurface"),
 );
@@ -127,7 +119,7 @@ export function AgentArtifactPane({
     chatArtifacts,
     focusedPage,
     focusedScope,
-    focusedPageValid,
+    validPage,
     focusedOwner,
     openSubagentTabs,
     activeSubagentTab,
@@ -141,7 +133,7 @@ export function AgentArtifactPane({
     onExpandedChange,
     projectTransitioning ? null : (project?.id ?? null),
     focusedChatId,
-    focusedPageValid && focusedPage?.currentSessionId === null,
+    validPage?.currentSessionId === null,
   );
   const paneViews = useAgentPaneViewsFor(
     focusedChatId,
@@ -152,12 +144,6 @@ export function AgentArtifactPane({
   const subagentSelected =
     !changes.selected && subagentTarget !== null && subagentSelectedState;
   const otherSelected = changes.selected || subagentSelected || viewSelected;
-  useSubagentPaneExpansion({
-    expanded,
-    selected: subagentSelected,
-    openSeq: subagentOpenSeq,
-    onExpandedChange,
-  });
   const artifacts = useMemo(
     () => visibleAgentArtifacts(tabs, admissions, focusedOwner, focusedPage),
     [admissions, focusedOwner, focusedPage, tabs],
@@ -177,14 +163,13 @@ export function AgentArtifactPane({
   const activeWorkbenchArtifact = artifacts.find(
     ({ id }) => id === activeTabId,
   );
-  const latestArtifact = artifacts.at(-1);
-  const defaultTarget: AgentArtifactTarget | null = activeWorkbenchArtifact
-    ? { kind: "tab", tabId: activeWorkbenchArtifact.id }
+  const fallbackTab =
+    activeWorkbenchArtifact ?? (previewOpen ? null : artifacts.at(-1));
+  const defaultTarget: AgentArtifactTarget | null = fallbackTab
+    ? { kind: "tab", tabId: fallbackTab.id }
     : previewOpen
       ? { kind: "preview" }
-      : latestArtifact
-        ? { kind: "tab", tabId: latestArtifact.id }
-        : null;
+      : null;
   const selectedTarget = record
     ? (availableTargets.find((target) =>
         sameAgentArtifactTarget(target, record.selected),
@@ -223,9 +208,8 @@ export function AgentArtifactPane({
     sameAgentArtifactTarget(target, selectedTarget),
   );
   const stepArtifact = (direction: -1 | 1) => {
-    if (!focusedOwner || selectedPosition < 0) return;
     const target = availableTargets[selectedPosition + direction];
-    if (!target) return;
+    if (!focusedOwner || selectedPosition < 0 || !target) return;
     useAgentArtifactFollowStore.getState().pin(focusedOwner, target);
     if (target.kind === "tab") void activateTab(target.tabId);
   };
@@ -236,33 +220,36 @@ export function AgentArtifactPane({
 
   useAgentArtifactFollowLifecycle({
     availableTargets,
-    browseSession,
-    browseOwnerChatId: browseOwner?.chatId ?? null,
-    focusedOwner,
-  });
-  useSelectOpenedBrowserTab({
     artifacts,
     activeTabId,
     userOpenedBrowserTabId,
-    focusedOwner,
-  });
-
-  const hasResources =
-    changes.open ||
-    artifacts.length > 0 ||
-    previewOpen ||
-    openSubagentTabs.length > 0 ||
-    paneViews.views.length > 0 ||
-    chatArtifacts.length > 0;
-  useChangesOnExpand(expanded, !hasResources, changes.owner, projectGeneration);
-  useExpandOnNewArtifact({
-    artifacts,
-    previewOpen,
-    browseRevision: browseSession?.revision ?? 0,
+    browseSession,
+    browseOwnerChatId: browseOwner?.chatId ?? null,
     focusedOwner,
     expanded,
     onExpandedChange,
+    subagentSelected,
+    subagentOpenSeq,
   });
+  const focusGuard = focusOnExpand ? (
+    <span
+      className="agent-artifact-pane__focus-guard"
+      data-artifact-focus-guard
+      tabIndex={0}
+      aria-hidden="true"
+      onFocus={() => paneRef.current?.focus()}
+    />
+  ) : null;
+
+  const hasResources = Boolean(
+    changes.open ||
+    artifacts.length ||
+    previewOpen ||
+    openSubagentTabs.length ||
+    paneViews.views.length ||
+    chatArtifacts.length,
+  );
+  useChangesOnExpand(expanded, !hasResources, changes.owner, projectGeneration);
 
   return (
     <div className="agent-artifact-surface" onKeyDown={onPaneKeyDown}>
@@ -286,9 +273,7 @@ export function AgentArtifactPane({
           ref={paneRef}
           role={focusOnExpand ? "dialog" : undefined}
           aria-modal={modal || undefined}
-          className={`agent-artifact-pane surface surface--card${
-            hasResources ? "" : " agent-artifact-pane--empty"
-          }${activeArtifact && activeArtifact.kind !== "browser" ? " agent-artifact-pane--with-header" : ""}${maximized ? " agent-artifact-pane--maximized" : ""}`}
+          className={`agent-artifact-pane surface surface--card${hasResources ? "" : " agent-artifact-pane--empty"}${activeArtifact && activeArtifact.kind !== "browser" ? " agent-artifact-pane--with-header" : ""}${maximized ? " agent-artifact-pane--maximized" : ""}`}
           aria-label="Agent artifacts"
           data-owner-project-id={focusedOwner?.projectId}
           data-owner-chat-id={focusedOwner?.chatId}
@@ -296,7 +281,7 @@ export function AgentArtifactPane({
           data-owner-runtime-epoch={focusedRuntimeEpoch ?? undefined}
           tabIndex={focusOnExpand ? -1 : undefined}
         >
-          <AgentArtifactFocusGuard active={focusOnExpand} paneRef={paneRef} />
+          {focusGuard}
           <header className="agent-artifact-pane__header">
             {hasResources ? (
               <TabsPart
@@ -356,7 +341,8 @@ export function AgentArtifactPane({
                   </p>
                 }
               >
-                <SubagentSurface
+                <SubagentPart
+                  part="SubagentSurface"
                   page={focusedPage}
                   projectGeneration={String(nativeTransitionEpoch)}
                   itemId={subagentTarget.itemId}
@@ -392,7 +378,7 @@ export function AgentArtifactPane({
               onRestore={() => setMaximized(false)}
             />
           ) : null}
-          <AgentArtifactFocusGuard active={focusOnExpand} paneRef={paneRef} />
+          {focusGuard}
         </aside>
       </RetainedActivity>
       {previewController}

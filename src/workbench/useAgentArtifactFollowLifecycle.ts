@@ -4,6 +4,8 @@ import {
   useAgentArtifactFollowStore,
   type AgentArtifactTarget,
 } from "../app/agentArtifactFollowStore";
+import { useAgentChangesState } from "./agentChangesState";
+import { clearPaneOverlays, selectAgentPaneView } from "./agentPaneViews";
 import {
   agentArtifactOwnerKey,
   type AgentArtifactOwner,
@@ -15,6 +17,8 @@ import {
   useHarnessBrowseSession,
 } from "../features/preview/useHarnessBrowseSession";
 
+const follow = useAgentArtifactFollowStore.getState;
+
 export function useFocusedBrowse(focusedOwner: AgentArtifactOwner | null) {
   const browseOwner = useHarnessBrowseOwner();
   const session = useHarnessBrowseSession(browseOwner);
@@ -24,14 +28,28 @@ export function useFocusedBrowse(focusedOwner: AgentArtifactOwner | null) {
 
 export function useAgentArtifactFollowLifecycle({
   availableTargets,
+  artifacts,
+  activeTabId,
+  userOpenedBrowserTabId,
   browseSession,
   browseOwnerChatId = null,
   focusedOwner,
+  expanded,
+  onExpandedChange,
+  subagentSelected,
+  subagentOpenSeq,
 }: {
   availableTargets: AgentArtifactTarget[];
+  artifacts: readonly WorkbenchTab[];
+  activeTabId: string | null;
+  userOpenedBrowserTabId: string | null;
   browseSession: HarnessBrowseSession | null;
   browseOwnerChatId?: string | null;
   focusedOwner: AgentArtifactOwner | null;
+  expanded: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
+  subagentSelected: boolean;
+  subagentOpenSeq: number;
 }) {
   // While the harness Preview still belongs to the previously focused Chat
   // (the next Chat's projection is loading), it says nothing about this
@@ -40,32 +58,16 @@ export function useAgentArtifactFollowLifecycle({
     browseOwnerChatId === null || browseOwnerChatId === focusedOwner?.chatId;
   useEffect(() => {
     if (!focusedOwner || !browseSession || !browseSettled) return;
-    useAgentArtifactFollowStore
-      .getState()
-      .observe(focusedOwner, { kind: "preview" }, browseSession.revision);
+    follow().observe(focusedOwner, { kind: "preview" }, browseSession.revision);
   }, [browseSession, browseSettled, focusedOwner]);
 
   useEffect(() => {
     if (!focusedOwner || !browseSettled) return;
-    useAgentArtifactFollowStore
-      .getState()
-      .reconcile(focusedOwner, availableTargets);
+    follow().reconcile(focusedOwner, availableTargets);
   }, [availableTargets, browseSettled, focusedOwner]);
-}
 
-/** Only user-opened tabs auto-pin; agent-created tabs preserve Chat
- * follow/notification state. */
-export function useSelectOpenedBrowserTab({
-  artifacts,
-  activeTabId,
-  userOpenedBrowserTabId,
-  focusedOwner,
-}: {
-  artifacts: readonly WorkbenchTab[];
-  activeTabId: string | null;
-  userOpenedBrowserTabId: string | null;
-  focusedOwner: AgentArtifactOwner | null;
-}): void {
+  // Only user-opened browser tabs auto-pin; agent-created tabs preserve Chat
+  // follow/notification state.
   const knownBrowserTabs = useRef<ReadonlySet<string> | null>(null);
   const browserTabs = useMemo(
     () =>
@@ -79,51 +81,43 @@ export function useSelectOpenedBrowserTab({
     knownBrowserTabs.current = browserTabs;
     if (
       !previous ||
-      !focusedOwner ||
       !activeTabId ||
       activeTabId !== userOpenedBrowserTabId ||
       previous.has(activeTabId) ||
       !browserTabs.has(activeTabId)
     )
       return;
-    useAgentArtifactFollowStore
-      .getState()
-      .pin(focusedOwner, { kind: "tab", tabId: activeTabId });
+    clearPaneOverlays();
+    if (focusedOwner)
+      follow().pin(focusedOwner, { kind: "tab", tabId: activeTabId });
   }, [activeTabId, browserTabs, focusedOwner, userOpenedBrowserTabId]);
-}
 
-export function useExpandOnNewArtifact({
-  artifacts,
-  previewOpen,
-  browseRevision,
-  focusedOwner,
-  expanded,
-  onExpandedChange,
-}: {
-  artifacts: readonly WorkbenchTab[];
-  previewOpen: boolean;
-  browseRevision: number;
-  focusedOwner: AgentArtifactOwner | null;
-  expanded: boolean;
-  onExpandedChange?: (expanded: boolean) => void;
-}): void {
-  const availableResourceKeys = useRef(new Set<string>());
-  const resourceKeys = useMemo(
+  const known = useRef(new Set<string>());
+  const previewOpen = browseSession !== null;
+  const browseRevision = browseSession?.revision ?? 0;
+  const keys = useMemo(
     () =>
       new Set([
-        ...artifacts.map((tab) => tab.id),
+        ...artifacts.map((t) => t.id),
         ...(previewOpen
           ? [`preview:${agentArtifactOwnerKey(focusedOwner)}:${browseRevision}`]
           : []),
       ]),
     [artifacts, browseRevision, focusedOwner, previewOpen],
   );
-
   useEffect(() => {
-    const added = [...resourceKeys].some(
-      (resourceKey) => !availableResourceKeys.current.has(resourceKey),
-    );
-    availableResourceKeys.current = resourceKeys;
+    const added = [...keys].some((k) => !known.current.has(k));
+    known.current = keys;
     if (!expanded && added) onExpandedChange?.(true);
-  }, [expanded, onExpandedChange, resourceKeys]);
+  }, [expanded, onExpandedChange, keys]);
+
+  const prevSeq = useRef(subagentOpenSeq);
+  useEffect(() => {
+    const prev = prevSeq.current;
+    prevSeq.current = subagentOpenSeq;
+    if (subagentOpenSeq <= 0 || prev === subagentOpenSeq) return;
+    useAgentChangesState.getState().select(false);
+    selectAgentPaneView(null);
+    if (subagentSelected && !expanded) onExpandedChange?.(true);
+  }, [expanded, onExpandedChange, subagentOpenSeq, subagentSelected]);
 }
