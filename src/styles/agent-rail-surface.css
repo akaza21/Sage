@@ -2,7 +2,7 @@
 
 .workbench--agent .project-sidebar {
   grid-template-columns: var(--agent-icon-rail-width) minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   background: var(--agent-shell-sidebar);
   border-right: 0;
 }
@@ -16,7 +16,7 @@
 .workbench--agent .project-sidebar__icon-rail {
   display: flex;
   grid-column: 1;
-  grid-row: 1 / 3;
+  grid-row: 1 / -1;
   flex-direction: column;
   align-items: center;
   gap: var(--space-1);
@@ -49,8 +49,13 @@
 }
 
 .workbench--agent .project-sidebar__actions,
-.workbench--agent .project-sidebar__scroll {
+.workbench--agent .project-sidebar__scroll,
+.workbench--agent .rail-undo {
   grid-column: 2;
+}
+
+.workbench--agent .rail-undo {
+  grid-row: 3;
 }
 
 /* The gutter is always reserved, so rows keep one box (and the "…" trigger
