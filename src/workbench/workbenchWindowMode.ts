@@ -31,32 +31,22 @@ export function agentCenterNeedsDraft(
   tabs: ReadonlyArray<AgentCenterScanTab>,
   _activeTabId: string | null,
 ): boolean {
-  const scanLimit = Math.min(tabs.length, AGENT_CENTER_CHAT_SCAN_LIMIT);
-  for (let index = 0; index < scanLimit; index += 1) {
-    if (tabs[index]?.kind === "chat") return false;
-  }
-  return true;
+  return !firstChatTabId(tabs);
 }
 
 export function firstChatTabId(
   tabs: ReadonlyArray<AgentCenterScanTab>,
 ): string | null {
-  const ids = collectChatTabIds(tabs);
-  return ids[0] ?? null;
+  return collectChatTabIds(tabs)[0] ?? null;
 }
 
 export function collectChatTabIds(
   tabs: ReadonlyArray<AgentCenterScanTab>,
 ): string[] {
-  const ids: string[] = [];
-  const scanLimit = Math.min(tabs.length, AGENT_CENTER_CHAT_SCAN_LIMIT);
-  for (let index = 0; index < scanLimit; index += 1) {
-    const tab = tabs[index];
-    if (tab?.kind === "chat") {
-      ids.push(tab.id);
-    }
-  }
-  return ids;
+  return tabs
+    .slice(0, AGENT_CENTER_CHAT_SCAN_LIMIT)
+    .filter((tab) => tab.kind === "chat")
+    .map((tab) => tab.id);
 }
 
 export function focusedAgentChatId(
@@ -75,23 +65,12 @@ export function lastArtifactTabId(
   tabs: ReadonlyArray<AgentCenterScanTab>,
   preferredId: string | null,
 ): string | null {
-  const scanLimit = Math.min(tabs.length, AGENT_CENTER_CHAT_SCAN_LIMIT);
-  if (preferredId) {
-    for (let index = 0; index < scanLimit; index += 1) {
-      const tab = tabs[index];
-      if (tab?.id === preferredId && isAgentArtifactTabKind(tab.kind)) {
-        return preferredId;
-      }
-    }
-  }
-  let found: string | null = null;
-  for (let index = 0; index < scanLimit; index += 1) {
-    const tab = tabs[index];
-    if (tab && isAgentArtifactTabKind(tab.kind)) {
-      found = tab.id;
-    }
-  }
-  return found;
+  const slice = tabs
+    .slice(0, AGENT_CENTER_CHAT_SCAN_LIMIT)
+    .filter((tab) => isAgentArtifactTabKind(tab.kind));
+  if (preferredId && slice.some((tab) => tab.id === preferredId))
+    return preferredId;
+  return slice.at(-1)?.id ?? null;
 }
 
 export function isCompactDrawerOpen(
@@ -111,6 +90,12 @@ export interface AgentChatReturnAnchor {
 
 let modeSetter: ((mode: WorkbenchWindowMode) => void) | null = null;
 let returnAnchor: AgentChatReturnAnchor | null = null;
+let settingsOpenPending = false;
+
+export function pendingSettingsOpen(next?: boolean) {
+  if (next !== undefined) settingsOpenPending = next;
+  return settingsOpenPending;
+}
 
 export function agentChatMessageList(chatId: string): HTMLElement | null {
   if (typeof document === "undefined") return null;

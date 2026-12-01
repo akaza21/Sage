@@ -47,6 +47,7 @@ export default function TerminalDock({
 }: TerminalDockProps) {
   const screenRef = useRef<HTMLDivElement>(null);
   const reportStatus = useEffectEvent(onStatus);
+  const isEnded = useEffectEvent(() => ended);
   const displayRef = useRef<((visible: boolean) => void) | null>(null);
 
   useEffect(() => {
@@ -54,7 +55,7 @@ export default function TerminalDock({
     if (!element) return;
     let stopped = false;
     let showing = false;
-    let sessionEnded = ended;
+    let sessionEnded = isEnded();
     let pendingInput = "";
     let inputSending = false;
     let resizeActive = false;
@@ -71,7 +72,6 @@ export default function TerminalDock({
     };
     const terminal = new Terminal({
       scrollback: 1_000,
-      fontSize: useEditorSettingsStore.getState().settings["terminal.fontSize"],
       lineHeight: 1.3,
     });
     const opts = terminal.options;
@@ -163,10 +163,9 @@ export default function TerminalDock({
     terminal.onData((data) => {
       if (stopped || sessionEnded || !showing || !data) return;
       if (utf8ByteLength(pendingInput + data) > TERMINAL_INPUT_BYTES) {
-        reportStatus(
+        return reportStatus(
           "Input was not sent: terminal input buffer limit reached.",
         );
-        return;
       }
       pendingInput += data;
       if (!inputSending) void drainInput();
@@ -186,7 +185,7 @@ export default function TerminalDock({
         element.querySelector(".scrollbar.vertical")?.getBoundingClientRect()
           .width ?? 0;
       const fit = (px: number, step: number, min: number, max: number) =>
-        Math.max(min, Math.min(max, Math.floor((px * dpr) / step)));
+        Math.max(min, Math.min(max, ((px * dpr) / step) | 0));
       const next: Dimensions = [
         fit(w - scrollbarWidth, cw, 2, TERMINAL_MAX_COLUMNS),
         fit(h, ch, 1, TERMINAL_MAX_ROWS),
@@ -202,7 +201,7 @@ export default function TerminalDock({
         if (!resizeActive) void drainResizes();
       }
     };
-    const palette = window.matchMedia?.("(forced-colors: active)");
+    const palette = matchMedia?.("(forced-colors: active)");
     const followTheme = () => {
       if (!showing) return;
       fitRequired = true;
@@ -226,17 +225,17 @@ export default function TerminalDock({
       showing = opts.cursorBlink = show;
       const ev = show ? "addEventListener" : "removeEventListener";
       palette?.[ev]("change", followTheme);
-      window[ev]("resize", refreshDimensions);
-      if (!show) {
+      self[ev]("resize", refreshDimensions);
+      if (show) {
+        observer.observe(element);
+        fitRequired = true;
+        sync?.();
+        followTheme();
+        terminal.focus();
+      } else {
         observer.disconnect();
         latestResize = null;
-        return;
       }
-      observer.observe(element);
-      fitRequired = true;
-      sync?.();
-      followTheme();
-      terminal.focus();
     };
     displayRef.current = setShow;
     return () => {
@@ -246,12 +245,11 @@ export default function TerminalDock({
       setShow(false);
       terminal.dispose();
     };
-  }, [ended, scope, session]);
+  }, [scope, session]);
 
-  useEffect(
-    () => displayRef.current?.(visible),
-    [visible, ended, scope, session],
-  );
+  useEffect(() => {
+    displayRef.current?.(visible);
+  }, [visible, scope, session]);
 
   return (
     <div className="terminal-dock__viewport" hidden={!visible}>

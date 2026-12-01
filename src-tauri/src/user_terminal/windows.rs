@@ -35,7 +35,7 @@ use environment::environment_block;
 #[cfg(test)]
 use environment::environment_block_from;
 
-const DESCENDANT_LIMIT: u32 = 32;
+const DESCENDANT_LIMIT: u32 = 128;
 const SETTLE_DEADLINE: Duration = Duration::from_secs(3);
 pub(super) struct ConPtyFactory;
 

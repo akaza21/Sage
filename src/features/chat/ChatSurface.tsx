@@ -173,13 +173,14 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
   const firstSendPending = Boolean(pendingFirstSend);
   const optimisticPrompt =
     acpActions.pendingPrompt ??
-    (pendingFirstSend && "text" in pendingFirstSend
-      ? pendingFirstSend.text.trim() || null
-      : null);
+    ((pendingFirstSend && "text" in pendingFirstSend
+      ? pendingFirstSend.text.trim()
+      : "") ||
+      null);
   const { showJumpToLatest, updateFollowEnd, jumpToLatest } = useFollowEnd({
     ownerKey: chatId ?? "primary",
-    revision: `${messages.length}:${acpPage?.projectionRevision ?? ""}:${optimisticPrompt ? 1 : 0}`,
-    running: Boolean(activeAcpTurn) || Boolean(optimisticPrompt),
+    revision: `${messages.length}:${acpPage?.projectionRevision ?? ""}${optimisticPrompt ? ":1" : ""}`,
+    running: Boolean(activeAcpTurn || optimisticPrompt),
     transcriptRef: messageListRef,
     contentRef: transcriptContentRef,
     endRef,
@@ -343,10 +344,10 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         selectedHarnessId={selectedHarnessId}
         selectedModelId={selectedModelId}
         sessionPromptUnavailable={sessionPromptUnavailable}
-        modelChangeDuringTurn={
-          !!boundSession?.runtimeEpoch &&
-          boundSession.capabilities.modelChangeDuringTurn === true
-        }
+        modelChangeDuringTurn={Boolean(
+          boundSession?.runtimeEpoch &&
+          boundSession.capabilities.modelChangeDuringTurn,
+        )}
         sessionConfig={withSessionConfigNotice(
           acpPage?.sessionConfig ??
             restoredSessionConfigView(

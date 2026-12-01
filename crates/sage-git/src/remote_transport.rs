@@ -49,7 +49,7 @@ pub(crate) async fn push_listed_remote_with_policy(
     let refspec = exact_branch_refspec(&branch);
     let output = crate::cli::run_git_with_policy(
         workspace.root(),
-        &["push", "-q", "--", &admitted, &refspec],
+        &["push", "-q", "-u", "--", &admitted, &refspec],
         MAX_GIT_MUTATION_OUTPUT_BYTES,
         process_policy,
     )

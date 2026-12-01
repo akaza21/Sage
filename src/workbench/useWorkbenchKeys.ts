@@ -41,56 +41,60 @@ export function useWorkbenchKeys({
       if (resourceModal) return;
       // Platform modifier only: Control+N on macOS is the editor's next line.
       const apple = usesMetaModifier();
-      if (matchesPlatformChord(keymapBinding("toggleSidebar"), event, apple)) {
+      const hit = (id: Parameters<typeof keymapBinding>[0]) =>
+        matchesPlatformChord(keymapBinding(id), event, apple);
+      const store = useWorkbenchStore.getState;
+      if (hit("toggleSidebar")) {
         event.preventDefault();
         if (windowMode === "agent") toggleAgentNavigation();
-        else useWorkbenchStore.getState().toggleSidebar();
+        else store().toggleSidebar();
       }
-      if (matchesPlatformChord(keymapBinding("openSettings"), event, apple)) {
+      if (hit("openSettings")) {
         event.preventDefault();
         if (windowMode === "agent") useAgentSettingsState.getState().open();
-        else void useWorkbenchStore.getState().openSettings();
+        else void store().openSettings();
       }
-      if (
-        windowMode === "editor" &&
-        matchesPlatformChord(keymapBinding("quickOpen"), event, apple)
-      ) {
-        event.preventDefault();
-        openQuickOpen();
-      }
-      if (
-        windowMode === "editor" &&
-        matchesPlatformChord(keymapBinding("commandPalette"), event, apple)
-      ) {
-        event.preventDefault();
-        openCommandPalette();
-      }
-      if (
-        windowMode === "editor" &&
-        matchesPlatformChord(keymapBinding("saveAll"), event, apple)
-      ) {
-        event.preventDefault();
-        void import("../app/editorConflictActions")
-          .then((actions) => actions.saveAllEditors())
-          .catch((error: unknown) =>
-            useWorkbenchStore.setState({ error: errorMessage(error) }),
+      if (windowMode === "editor") {
+        if (hit("quickOpen")) {
+          event.preventDefault();
+          openQuickOpen();
+        }
+        if (hit("commandPalette")) {
+          event.preventDefault();
+          openCommandPalette();
+        }
+        const replace = hit("replaceInFiles");
+        if (hit("searchFiles") || replace) {
+          event.preventDefault();
+          store().setSidebarView("search");
+          queueMicrotask(() =>
+            window.dispatchEvent(
+              new CustomEvent("sage:focus-workspace-search", {
+                detail: { replace },
+              }),
+            ),
           );
+        }
+        if (hit("saveAll")) {
+          event.preventDefault();
+          void import("../app/editorConflictActions")
+            .then((actions) => actions.saveAllEditors())
+            .catch((error: unknown) =>
+              useWorkbenchStore.setState({ error: errorMessage(error) }),
+            );
+        }
+        // A terminal keeps Ctrl+W as its own delete-word: xterm consumes it
+        // before it bubbles here. Cmd+W on macOS reaches here, as in VS Code.
+        if (!event.defaultPrevented && hit("closeEditor")) {
+          event.preventDefault();
+          closeActiveEditor();
+        }
       }
-      // A terminal keeps Ctrl+W as its own delete-word: xterm consumes it
-      // before it bubbles here. Cmd+W on macOS reaches here, as in VS Code.
-      if (
-        windowMode === "editor" &&
-        !event.defaultPrevented &&
-        matchesPlatformChord(keymapBinding("closeEditor"), event, apple)
-      ) {
-        event.preventDefault();
-        closeActiveEditor();
-      }
-      if (matchesPlatformChord(keymapBinding("newTask"), event, apple)) {
+      if (hit("newTask")) {
         event.preventDefault();
         useAgentSettingsState.getState().close();
         setWindowMode("agent");
-        void useWorkbenchStore.getState().openNewChatDraft(null);
+        void store().openNewChatDraft(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);

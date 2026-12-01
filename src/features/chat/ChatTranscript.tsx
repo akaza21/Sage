@@ -157,9 +157,8 @@ export function ChatTranscript({
       ? "New activity below. Jump to latest"
       : "Jump to latest";
   const pending = pendingPrompt?.trim() || "";
-  const showPendingTurn = Boolean(pending);
   const showHome =
-    !showPendingTurn &&
+    !pending &&
     isNewProjectChat({
       useNativeAcp,
       page,
@@ -206,12 +205,12 @@ export function ChatTranscript({
             {projectTransitioning ||
             (useNativeAcp &&
               !page &&
-              !showPendingTurn &&
+              !pending &&
               (historyLoading || historyFailure || pageExpected)) ? (
               // A native chat never falls through to the legacy transcript
               // while its first page is on the way.
               historyNotice
-            ) : useNativeAcp && (page || showPendingTurn) ? (
+            ) : useNativeAcp && (page || pending) ? (
               <>
                 {page?.forkedFrom || page?.sessionNotices?.length ? (
                   <NoticePart
@@ -220,7 +219,7 @@ export function ChatTranscript({
                     hasEarlier={hasEarlier}
                   />
                 ) : null}
-                {page && (page.turns.length > 0 || !showPendingTurn) ? (
+                {page && (page.turns.length > 0 || !pending) ? (
                   <AcpChatProjection
                     page={page}
                     editSummaryContainer={editSummaryContainer}
@@ -258,7 +257,7 @@ export function ChatTranscript({
                   // latest one, not above the first prompt.
                   <NoticePart part="SessionStrip" page={page} active />
                 ) : null}
-                {showPendingTurn ? (
+                {pending ? (
                   <section
                     className="acp-turn acp-turn--pending"
                     aria-label="Sending message"
@@ -284,7 +283,7 @@ export function ChatTranscript({
                 developmentSimulator={developmentSimulator}
               />
             )}
-            {useNativeAcp && (page || showPendingTurn) ? null : (
+            {useNativeAcp && (page || pending) ? null : (
               <ChatTranscriptFooter key={scope} messages={messages} />
             )}
             {focused && (!useNativeAcp || !page) ? (

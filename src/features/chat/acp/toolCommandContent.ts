@@ -29,16 +29,6 @@ export const compactToolLabels: Partial<
   edit: "Edit",
   delete: "Delete",
   move: "Move",
-  // Compact details render bare inside rollups without a repeated card header
-  // or nested Shell frame.
-  search: "",
-  imageView: "",
-  fetch: "",
-  think: "",
-  switchMode: "",
-  other: "",
-  mcp: "",
-  webSearch: "",
 };
 
 export function toolCommandContent(

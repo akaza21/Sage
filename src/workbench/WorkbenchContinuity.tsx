@@ -8,6 +8,7 @@ import {
   agentCenterNeedsDraft,
   isAgentArtifactTabKind,
   lastArtifactTabId,
+  pendingSettingsOpen,
   type WorkbenchWindowMode,
 } from "./workbenchWindowMode";
 
@@ -38,8 +39,9 @@ export function EditorContinuityKeeper({
     const active =
       state.tabs.find((tab) => tab.id === state.activeTabId) ?? null;
     if (
-      active &&
-      (isAgentArtifactTabKind(active.kind) || active.kind === "settings")
+      pendingSettingsOpen() ||
+      (active &&
+        (isAgentArtifactTabKind(active.kind) || active.kind === "settings"))
     )
       return;
     const continuity = lastArtifactTabId(state.tabs, lastArtifactId.current);
@@ -56,6 +58,13 @@ export function EditorContinuityKeeper({
 // it the center falls back to a chat-less surface no harness can serve.
 const NO_PROJECT = "";
 
+const needsAgentDraft = (
+  state: ReturnType<typeof useWorkbenchStore.getState>,
+) =>
+  !state.projectTransitioning &&
+  state.agentCenter !== "draft" &&
+  agentCenterNeedsDraft(state.tabs, state.activeTabId);
+
 export function AgentCenterKeeper({
   windowMode,
 }: {
@@ -67,9 +76,7 @@ export function AgentCenterKeeper({
   const projectId = useWorkbenchStore((state) =>
     windowMode === "agent" &&
     (state.project || state.phase === "ready") &&
-    !state.projectTransitioning &&
-    state.agentCenter !== "draft" &&
-    agentCenterNeedsDraft(state.tabs, state.activeTabId)
+    needsAgentDraft(state)
       ? (state.project?.id ?? NO_PROJECT)
       : null,
   );
@@ -78,9 +85,7 @@ export function AgentCenterKeeper({
     if (
       projectId !== null &&
       (state.project?.id ?? NO_PROJECT) === projectId &&
-      !state.projectTransitioning &&
-      state.agentCenter !== "draft" &&
-      agentCenterNeedsDraft(state.tabs, state.activeTabId) &&
+      needsAgentDraft(state) &&
       !state.newChatDraftOpening &&
       state.newChatDraftOpenOutcome !== "failed"
     )

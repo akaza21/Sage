@@ -22,6 +22,8 @@ export const KEYMAP_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "Closes the active editor tab, asking first if it has unsaved changes.",
   find: "Opens the find bar for the active file.",
   replace: "Opens the find bar with its replace row.",
+  searchFiles: "Opens workspace Search and focuses the query field.",
+  replaceInFiles: "Opens workspace Search with Replace expanded.",
   findNext: "Moves to the next match of the find bar's text.",
   findPrevious: "Moves to the previous match of the find bar's text.",
   goToLine: "Jumps to a line number in the active file.",

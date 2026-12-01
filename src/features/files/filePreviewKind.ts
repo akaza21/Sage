@@ -8,3 +8,7 @@ export function canPreviewMarkdown(path: string): boolean {
 export function canPreviewDiagram(path: string): boolean {
   return /\.(?:mmd|mermaid)$/iu.test(path);
 }
+
+export function canPreviewBinaryImage(path: string): boolean {
+  return /\.(?:png|jpe?g|gif|webp|ico|bmp|avif)$/iu.test(path);
+}

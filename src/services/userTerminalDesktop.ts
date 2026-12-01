@@ -57,10 +57,6 @@ export interface UserTerminalPushChunk extends UserTerminalPage {
   cursor: string;
 }
 
-export function terminalErrorCode(error: unknown): unknown {
-  return (error as { code?: unknown } | null)?.code;
-}
-
 const detached = "Terminal detached.";
 
 const ERROR_LABELS: Readonly<Record<string, string>> = {
@@ -73,7 +69,8 @@ const ERROR_LABELS: Readonly<Record<string, string>> = {
 };
 
 export function terminalErrorLabel(error: unknown): string {
-  return ERROR_LABELS[String(terminalErrorCode(error))] ?? "Terminal failed.";
+  const code = (error as { code?: unknown } | null)?.code;
+  return ERROR_LABELS[String(code)] ?? "Terminal failed.";
 }
 
 const handlePattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
@@ -135,7 +132,7 @@ export async function writeUserTerminal(
   text: string,
 ): Promise<void> {
   if (!text || utf8ByteLength(text) > TERMINAL_INPUT_BYTES) {
-    throw new Error("Input > 4096 bytes");
+    bad("input");
   }
   return send<void>("write", scope, handle, { text });
 }

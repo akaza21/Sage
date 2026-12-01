@@ -1,5 +1,6 @@
 import { HighlightStyle, defaultHighlightStyle } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
+import { tags } from "@lezer/highlight";
 
 /*
  * Same order as the default highlight table's specs; null keeps a spec without
@@ -27,8 +28,8 @@ const DOCUMENT_SYNTAX_TOKENS_BY_SPEC_INDEX: readonly (string | null)[] = [
   "var(--doc-syntax-invalid)",
 ];
 
-export const documentSyntaxHighlightStyle = HighlightStyle.define(
-  defaultHighlightStyle.specs.map((spec, index) => {
+export const documentSyntaxHighlightStyle = HighlightStyle.define([
+  ...defaultHighlightStyle.specs.map((spec, index) => {
     const token = DOCUMENT_SYNTAX_TOKENS_BY_SPEC_INDEX[index];
     if (token == null) {
       return spec;
@@ -37,7 +38,15 @@ export const documentSyntaxHighlightStyle = HighlightStyle.define(
     void _replacedDefaultColor;
     return { ...rest, color: token };
   }),
-);
+  // Differentiate JSON keys/object properties, function calls, operators, and Markdown inline code.
+  { tag: tags.propertyName, color: "var(--doc-syntax-variable-special)" },
+  {
+    tag: [tags.function(tags.variableName), tags.function(tags.propertyName)],
+    color: "var(--doc-syntax-variable-definition)",
+  },
+  { tag: tags.monospace, color: "var(--doc-syntax-literal)" },
+  { tag: tags.operator, color: "var(--doc-syntax-variable-special)" },
+]);
 
 /** Through CodeMirror's theme so the colors outrank its base theme. */
 export const documentSelectionTheme = EditorView.theme({

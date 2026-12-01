@@ -47,7 +47,6 @@ export function resourceTabUpdate(
       selectedResource: resource,
       selectedRootId: resource.rootId,
       sidebarOpen: true,
-      sidebarView: "explorer",
     };
   }
 
@@ -108,6 +107,5 @@ export function resourceTabUpdate(
     selectedResource: resource,
     selectedRootId: resource.rootId,
     sidebarOpen: true,
-    sidebarView: "explorer",
   };
 }

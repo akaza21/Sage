@@ -11,8 +11,8 @@ export function CompactToolItem({
 }: ToolItemProps) {
   const presentation = item.payload.presentation;
   const kind = presentation.kind;
+  if (kind === "subagent") return null;
   const label = compactToolLabels[kind];
-  if (label === undefined) return null;
   const execute = kind === "execute";
   const command = label ? toolCommandContent(item) : null;
 

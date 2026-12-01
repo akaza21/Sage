@@ -6,7 +6,13 @@ const ChevronsUpDown = /* @__PURE__ */ lucideIcon("chevrons-up-down", [
   "m7 9 5-5 5 5",
 ]);
 
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 
 import { useWorkbenchStore } from "../../app/store";
 import {
@@ -24,7 +30,10 @@ import type {
 } from "./workspaceSearchDomain";
 import { WORKSPACE_SEARCH_LIMITS } from "./workspaceSearchLimits";
 import { workspaceSearchDesktop } from "./workspaceSearchDesktop";
-import { useWorkspaceSearch } from "./useWorkspaceSearch";
+import {
+  useWorkspaceSearch,
+  type WorkspaceSearchState,
+} from "./useWorkspaceSearch";
 import { WorkspaceSearchCommandBar } from "./WorkspaceSearchCommandBar";
 import { WorkspaceSearchResults } from "./WorkspaceSearchResults";
 import type { WorkspaceReplaceGateway } from "./workspaceReplace";
@@ -43,6 +52,8 @@ interface WorkspaceSearchViewProps {
   onOpenMatch: (request: WorkspaceSearchNavigationRequest) => void;
   gateway?: WorkspaceSearchGateway;
   replaceGateway?: WorkspaceReplaceGateway;
+  restoredState?: WorkspaceSearchState;
+  onStateSnapshot?: (state: WorkspaceSearchState) => void;
 }
 
 const limitMessages: Record<WorkspaceSearchLimitReason, string> = {
@@ -62,6 +73,8 @@ export function WorkspaceSearchView({
   onOpenMatch,
   gateway = workspaceSearchDesktop,
   replaceGateway,
+  restoredState,
+  onStateSnapshot,
 }: WorkspaceSearchViewProps) {
   const {
     state,
@@ -80,7 +93,10 @@ export function WorkspaceSearchView({
     transitionEpoch,
     indexGeneration,
     gateway,
+    restoredState,
+    onStateSnapshot,
   });
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const [collapsedPaths, setCollapsedPaths] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -95,6 +111,18 @@ export function WorkspaceSearchView({
     if (open && !parts)
       loadReplace().then(setParts, () => setReplaceOpen(false));
   }
+
+  useEffect(() => {
+    const onFocusRequest = (event: Event) => {
+      const detail = (event as CustomEvent<{ replace?: boolean }>).detail;
+      if (detail?.replace && projectId) toggleReplace(true);
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    };
+    window.addEventListener("sage:focus-workspace-search", onFocusRequest);
+    return () =>
+      window.removeEventListener("sage:focus-workspace-search", onFocusRequest);
+  });
 
   function openMatch(match: WorkspaceSearchMatch) {
     const response = state.response;
@@ -119,13 +147,17 @@ export function WorkspaceSearchView({
     openMatch(match);
   }
 
-  const matches = state.pages
-    .flatMap((page) => page.matches)
-    .slice(
-      0,
-      WORKSPACE_SEARCH_LIMITS.results *
-        WORKSPACE_SEARCH_LIMITS.continuationPages,
-    );
+  const matches = useMemo(
+    () =>
+      state.pages
+        .flatMap((page) => page.matches)
+        .slice(
+          0,
+          WORKSPACE_SEARCH_LIMITS.results *
+            WORKSPACE_SEARCH_LIMITS.continuationPages,
+        ),
+    [state.pages],
+  );
   const lastPage = state.pages.at(-1);
   const rootNames = new Map(
     state.response?.roots.map((root) => [root.rootId, root.rootName]) ?? [],
@@ -138,7 +170,9 @@ export function WorkspaceSearchView({
     const result = new Map<string, WorkspaceSearchMatch[]>();
     for (const match of matches) {
       const key = `${match.resource.rootId}\0${match.resource.relativePath}`;
-      result.set(key, [...(result.get(key) ?? []), match]);
+      const bucket = result.get(key);
+      if (bucket) bucket.push(match);
+      else result.set(key, [match]);
     }
     return [...result.entries()];
   }, [matches]);
@@ -234,6 +268,7 @@ export function WorkspaceSearchView({
         useRegex={state.useRegex}
         includePatternText={state.includePatternText}
         excludePatternText={state.excludePatternText}
+        inputRef={inputRef}
         onQueryChange={setQuery}
         onCaseSensitiveChange={setCaseSensitive}
         onWholeWordChange={setWholeWord}
@@ -282,7 +317,9 @@ export function WorkspaceSearchView({
             </div>
             {state.response.limitReasons.map((reason) => (
               <p className="workspace-search__notice" key={reason}>
-                {limitMessages[reason]}
+                {reason === "resultLimit" && state.pages.length > 1
+                  ? `Only the first ${matches.length} matches are shown.`
+                  : limitMessages[reason]}
               </p>
             ))}
             {rootIssues.map((root) => (
@@ -292,7 +329,11 @@ export function WorkspaceSearchView({
             ))}
             {state.pages.length < WORKSPACE_SEARCH_LIMITS.continuationPages &&
             lastPage?.continuationToken ? (
-              <button type="button" onClick={() => void continueSearch()}>
+              <button
+                type="button"
+                className="workspace-search__continue"
+                onClick={() => void continueSearch()}
+              >
                 Continue search
               </button>
             ) : null}

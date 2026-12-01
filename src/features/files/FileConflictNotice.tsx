@@ -197,7 +197,7 @@ export default function FileConflictNotice({
           label="Compare"
           render={(FileConflictCompare) => (
             <FileConflictCompare
-              key={`${compare}\0${ready.revision}`}
+              key={compare}
               resource={ready.resource}
               text={contentText(ready.content)}
             />

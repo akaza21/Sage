@@ -5,7 +5,7 @@ import type { AgentArtifactOpenIntent } from "../../../domain/agentArtifact";
 import { CompactToolItem } from "./CompactToolItem";
 import { terminalToolStates, toolStateLabels } from "./statusSemantics";
 import { liveToolProgress, toolDurationLabel } from "./toolActivityRollup";
-import { compactToolLabels, toolCommandContent } from "./toolCommandContent";
+import { toolCommandContent } from "./toolCommandContent";
 import { ToolCommandFrame } from "./ToolCommandFrame";
 import { ToolItemDetails } from "./ToolItemDetails";
 import { ToolRunningIndicator } from "./ToolRunningIndicator";
@@ -30,7 +30,7 @@ export function ToolItem({
   const descriptionId = useId();
   const { inputSummary, presentation } = item.payload;
   const kind = presentation.kind;
-  if (compact && compactToolLabels[kind] !== undefined)
+  if (compact && kind !== "subagent")
     return (
       <CompactToolItem
         item={item}

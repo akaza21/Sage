@@ -52,6 +52,7 @@ import {
   DEFAULT_WORKBENCH_WINDOW_MODE,
   EDITOR_CANVAS_KINDS,
   isCompactDrawerOpen,
+  pendingSettingsOpen,
   type WorkbenchWindowMode,
 } from "./workbenchWindowMode";
 
@@ -88,7 +89,7 @@ export function Workbench() {
   const pendingClose = useWorkbenchStore((state) => state.pendingCloseTabId);
   const hasEditorTabs = useWorkbenchStore((state) =>
     state.tabs.some((tab) =>
-      EDITOR_CANVAS_KINDS.some((kind) => kind === tab.kind),
+      (EDITOR_CANVAS_KINDS as readonly string[]).includes(tab.kind),
     ),
   );
   const compact = useCompactWorkbenchLayout();
@@ -233,11 +234,7 @@ export function Workbench() {
     ],
   );
   const editorToolMode = compact ? "overlay" : "docked";
-  const drawerOpen = isCompactDrawerOpen(
-    editorToolMode === "overlay",
-    sidebarOpen,
-    windowMode,
-  );
+  const drawerOpen = isCompactDrawerOpen(compact, sidebarOpen, windowMode);
   const editorCenterVisible = !drawerOpen;
   // The retained terminal session follows the region hosting its portal, not
   // the persisted open preference.
@@ -306,6 +303,7 @@ export function Workbench() {
             <AgentSettingsSurface
               chatRuntimeOwned={agentVisited}
               onOpenEditorSettings={() => {
+                pendingSettingsOpen(true);
                 useAgentSettingsState.getState().close();
                 setWindowMode("editor");
                 void useWorkbenchStore.getState().openSettings();

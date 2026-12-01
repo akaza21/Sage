@@ -51,10 +51,7 @@ export function ToolActivityRollup({
       data-activity-kind={rollup.kind}
       data-activity-state={state}
       open={expanded}
-      onToggle={(event) => {
-        if (event.currentTarget.open !== expanded)
-          setExpanded(event.currentTarget.open);
-      }}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
       <summary
         aria-label={[

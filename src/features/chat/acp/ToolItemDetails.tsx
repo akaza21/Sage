@@ -155,27 +155,24 @@ export function ToolItemDetails({
     case "move":
     case "imageView":
     case "search": {
-      let distinctQuery =
+      const rawQuery =
         presentation.kind === "search"
           ? distinctText(presentation.querySummary, presentation.label)
           : null;
-      if (
-        distinctQuery &&
+      const distinctQuery =
+        rawQuery &&
         compact &&
-        presentation.label.trim().endsWith(` ${distinctQuery}`)
-      ) {
-        distinctQuery = null;
-      }
+        presentation.label.trim().endsWith(` ${rawQuery}`)
+          ? null
+          : rawQuery;
       const resources = presentation.resources ?? [];
-      const media =
-        presentation.kind === "search" || presentation.kind === "imageView";
       const matches =
         presentation.kind === "search" ? presentation.matchCount : null;
       const emptyMatch =
-        matches !== null && !distinctQuery && resources.length === 0
-          ? matches === 0
-            ? "No matches found"
-            : `${matches} ${matches === 1 ? "match" : "matches"}`
+        matches !== null && !distinctQuery && !resources.length
+          ? matches
+            ? `${matches} ${matches === 1 ? "match" : "matches"}`
+            : "No matches found"
           : null;
       return (
         <>
@@ -185,13 +182,14 @@ export function ToolItemDetails({
             target="file"
             onOpenResource={onOpenResource}
           />
-          {media &&
+          {(presentation.kind === "search" ||
+            presentation.kind === "imageView") &&
             (compact
               ? compactDetailTail(
                   item,
                   presentation.label,
                   distinctQuery,
-                  !distinctQuery && resources.length === 0,
+                  !distinctQuery && !resources.length,
                   emptyMatch,
                 )
               : item.toolState === "failed" && <ToolResult item={item} />)}
@@ -230,10 +228,15 @@ export function ToolItemDetails({
           : null;
       const browse =
         fetch && allowBrowse !== false
-          ? (extractAdmittedBrowseUrl(presentation.url ?? "") ??
-            extractAdmittedBrowseUrl(presentation.summary ?? "") ??
-            extractAdmittedBrowseUrl(item.payload.inputSummary ?? "") ??
-            extractAdmittedBrowseUrl(item.payload.outputSummary ?? ""))
+          ? [
+              presentation.url,
+              presentation.summary,
+              item.payload.inputSummary,
+              item.payload.outputSummary,
+            ].reduce<HarnessBrowseUrl | null>(
+              (found, text) => found ?? extractAdmittedBrowseUrl(text ?? ""),
+              null,
+            )
           : null;
       return (
         <>

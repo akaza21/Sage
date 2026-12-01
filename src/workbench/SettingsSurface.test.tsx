@@ -483,4 +483,12 @@ describe("SettingsSurface", () => {
     );
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
+
+  it("matches settings by their canonical setting ID such as editor.wordWrap", () => {
+    render(<SettingsSurface />);
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "editor.wordWrap" },
+    });
+    expect(screen.getByLabelText("Word wrap")).toBeInTheDocument();
+  });
 });

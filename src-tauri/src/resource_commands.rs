@@ -18,6 +18,7 @@ use sage_domain::{
 use sage_workspace::Workspace;
 
 mod bootstrap_reply;
+pub mod image_preview;
 use bootstrap_reply::{BootstrapReply, append_startup_recovery_notice, merge_recovered_file_tabs};
 
 #[tauri::command]

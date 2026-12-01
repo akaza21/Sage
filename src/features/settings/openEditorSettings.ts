@@ -1,5 +1,6 @@
 import type { SettingsPageId } from "../../domain/settingsNavigation";
 import { requestSettingsPage } from "../../app/settingsPageRequest";
+import { pendingSettingsOpen } from "../../workbench/workbenchWindowMode";
 import type { StoreApi } from "zustand";
 import type { WorkbenchState } from "../../app/store";
 import { errorMessage } from "../../domain/errors";
@@ -18,12 +19,16 @@ export default async function openEditorSettings(
     current.projectGeneration === source.projectGeneration &&
     current.project?.id === source.project?.id &&
     current.activeTabId === source.activeTabId;
-  if (!isCurrent()) return;
+  if (!isCurrent()) {
+    pendingSettingsOpen(false);
+    return;
+  }
   const activating = sourceTab?.id !== id;
   if (activating) {
     try {
       await source.flushActiveEditor();
     } catch (error) {
+      pendingSettingsOpen(false);
       if (isCurrent()) set({ error: errorMessage(error) });
       return;
     }
@@ -33,8 +38,10 @@ export default async function openEditorSettings(
       current.projectTransitioning ||
       current.fileRenameInFlight ||
       current.resourceTrashInFlight
-    )
+    ) {
+      pendingSettingsOpen(false);
       return;
+    }
     rememberReturnTab(
       sourceTab?.kind === "file" || sourceTab?.kind === "diff"
         ? sourceTab.id
@@ -61,6 +68,7 @@ export default async function openEditorSettings(
   const navigation = editorNavigationUpdate();
   if (navigation) set(navigation);
   requestSettingsPage(page);
+  pendingSettingsOpen(false);
   if (activating)
     void get()
       .persistLayout()

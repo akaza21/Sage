@@ -275,10 +275,20 @@
   background: var(--color-warning-muted);
 }
 
-.composer__dictation-error {
-  grid-column: 1 / -1;
-  color: var(--color-danger);
-  font-size: var(--font-size-xs);
+.composer__mic[data-error="true"] {
+  position: relative;
+}
+
+.composer__mic[data-error="true"]::after {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-warning);
+  pointer-events: none;
+  content: "";
 }
 
 @media (forced-colors: active) {

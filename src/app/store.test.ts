@@ -2191,7 +2191,7 @@ describe("workbench resource and project navigation", () => {
     },
   );
 
-  it("opens a changed resource as a diff and focuses Explorer", async () => {
+  it("opens a changed resource as a diff and keeps the active sidebar view", async () => {
     const target = resource("src/app/store.ts");
     await useWorkbenchStore.getState().openDiff(target);
     const state = useWorkbenchStore.getState();
@@ -2200,7 +2200,33 @@ describe("workbench resource and project navigation", () => {
     );
     expect(state.selectedResource).toEqual(target);
     expect(state.sidebarOpen).toBe(true);
-    expect(state.sidebarView).toBe("explorer");
+    expect(state.sidebarView).toBe("sourceControl");
+  });
+
+  it("keeps Source Control and Search active in the sidebar when opening diffs or files", async () => {
+    const diffTarget = resource("src/app/store.ts");
+    useWorkbenchStore.setState({
+      sidebarOpen: true,
+      sidebarView: "sourceControl",
+    });
+    await useWorkbenchStore.getState().openDiff(diffTarget);
+    expect(useWorkbenchStore.getState().sidebarView).toBe("sourceControl");
+    expect(useWorkbenchStore.getState().selectedResource).toEqual(diffTarget);
+    // Re-clicking an already-open diff also preserves Source Control.
+    await useWorkbenchStore.getState().openDiff(diffTarget);
+    expect(useWorkbenchStore.getState().sidebarView).toBe("sourceControl");
+
+    const fileTarget = resource("src/features/search/SearchSurface.tsx");
+    vi.spyOn(editorPort, "openEditorDocument").mockResolvedValue(
+      document(fileTarget, "export function SearchSurface() {}\n", 0, false),
+    );
+    useWorkbenchStore.setState({
+      sidebarOpen: true,
+      sidebarView: "search",
+    });
+    await useWorkbenchStore.getState().openFile(fileTarget);
+    expect(useWorkbenchStore.getState().sidebarView).toBe("search");
+    expect(useWorkbenchStore.getState().selectedResource).toEqual(fileTarget);
   });
 
   it("never evicts dirty tabs at the resource-tab cap", async () => {

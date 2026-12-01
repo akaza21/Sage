@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { errorMessage } from "../../domain/errors";
 import { resourceKey } from "../../domain/resourceIdentity";
@@ -12,6 +12,11 @@ import {
   snapshotFileDiff,
 } from "../diff/snapshotDiff";
 
+type DiskReadState =
+  | { phase: "loading" }
+  | { phase: "ready"; disk: string }
+  | { phase: "error"; message: string };
+
 type CompareState =
   | { phase: "loading" }
   | { phase: "ready"; diff: FileDiff }
@@ -24,29 +29,40 @@ export function FileConflictCompare({
   resource: ResourceRef;
   text: string;
 }) {
-  const [state, setState] = useState<CompareState>({ phase: "loading" });
+  const [diskState, setDiskState] = useState<DiskReadState>({
+    phase: "loading",
+  });
   useEffect(() => {
     let cancelled = false;
     getWorkbenchPorts()
       .editor.readTextFile(resource)
-      .then((file) => {
-        const disk = file.content.replace(/\r\n?/gu, "\n");
-        return {
-          phase: "ready",
-          diff: snapshotFileDiff(resource, disk, text),
-        } as const;
-      })
+      .then((file) => ({
+        phase: "ready" as const,
+        disk: file.content.replace(/\r\n?/gu, "\n"),
+      }))
       .catch((error: unknown) => ({
         phase: "error" as const,
         message: errorMessage(error),
       }))
       .then((next) => {
-        if (!cancelled) setState(next);
+        if (!cancelled) setDiskState(next);
       });
     return () => {
       cancelled = true;
     };
-  }, [resource, text]);
+  }, [resource]);
+
+  const state = useMemo<CompareState>(() => {
+    if (diskState.phase !== "ready") return diskState;
+    try {
+      return {
+        phase: "ready",
+        diff: snapshotFileDiff(resource, diskState.disk, text),
+      };
+    } catch (error: unknown) {
+      return { phase: "error", message: errorMessage(error) };
+    }
+  }, [diskState, resource, text]);
 
   return (
     <section

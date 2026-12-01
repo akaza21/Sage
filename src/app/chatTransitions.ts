@@ -118,30 +118,21 @@ export function createChatTransitionContext(
       ...projectNewChatDraft(s, projectId, snapshot.activeTabId),
       ...projectChatOwnership(s, snapshot, true),
       projectGeneration: generation,
-      ...(sameProject
-        ? { projectTransitioning: false }
-        : {
-            repositoryRequestGeneration: nextProjectGeneration(
-              s.repositoryRequestGeneration,
-            ),
-            harnessRequestGeneration: nextProjectGeneration(
-              s.harnessRequestGeneration,
-            ),
-            projectTransitioning: true,
-          }),
+      projectTransitioning: !sameProject,
+      ...(!sameProject && {
+        repositoryRequestGeneration: nextProjectGeneration(
+          s.repositoryRequestGeneration,
+        ),
+        harnessRequestGeneration: nextProjectGeneration(
+          s.harnessRequestGeneration,
+        ),
+      }),
     });
     const cur = get();
-    const projectionLoads = sameProject
-      ? []
-      : (snapshot.project?.roots
-          .filter((root) => root.availability === "available")
-          .map((root) => cur.loadDirectory(childResource(root.id))) ?? []);
     const modelDiscovery =
       projectId &&
       snapshot.selectedHarnessId &&
-      (!sameProject ||
-        projected.selectedHarnessId !== s.selectedHarnessId ||
-        s.models.length === 0)
+      (!sameProject || !sameHarness || s.models.length === 0)
         ? cur.loadHarnessModelsForProjection(
             snapshot.selectedHarnessId,
             snapshot.selectedModelId,
@@ -149,7 +140,13 @@ export function createChatTransitionContext(
             projectId,
           )
         : null;
-    if (projectionLoads.length > 0) await Promise.all(projectionLoads);
+    if (!sameProject && snapshot.project) {
+      await Promise.all(
+        snapshot.project.roots
+          .filter((root) => root.availability === "available")
+          .map((root) => cur.loadDirectory(childResource(root.id))),
+      );
+    }
     if (!projectId || matchesProjectIntent(get(), generation, projectId)) {
       if (!sameProject) set({ projectTransitioning: false });
       try {

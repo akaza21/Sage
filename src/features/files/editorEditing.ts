@@ -7,8 +7,14 @@ import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import {
   addCursorAbove,
   addCursorBelow,
+  copyLineDown,
+  copyLineUp,
+  deleteLine,
   indentLess,
   indentMore,
+  insertTab,
+  moveLineDown,
+  moveLineUp,
   toggleBlockComment,
   toggleComment,
 } from "@codemirror/commands";
@@ -19,6 +25,7 @@ import {
   foldCode,
   foldedRanges,
   foldEffect,
+  indentOnInput,
   language,
   syntaxTree,
   unfoldCode,
@@ -27,6 +34,7 @@ import {
 import {
   highlightSelectionMatches,
   selectNextOccurrence,
+  selectSelectionMatches,
 } from "@codemirror/search";
 import {
   Compartment,
@@ -39,12 +47,17 @@ import {
   type StateEffectType,
 } from "@codemirror/state";
 import {
+  crosshairCursor,
   Decoration,
   drawSelection,
+  dropCursor,
   EditorView,
   gutter,
   GutterMarker,
+  highlightSpecialChars,
   keymap,
+  rectangularSelection,
+  scrollPastEnd,
   ViewPlugin,
   type DecorationSet,
   type KeyBinding,
@@ -55,57 +68,52 @@ import { useEditorSettingsStore } from "../../app/editorSettingsStore";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 import type { EditorEditing } from "./editorAppearance";
 
+/** Inserts indentation at collapsed carets and indents lines when text is selected. */
+function indentOrInsertTab(view: EditorView): boolean {
+  if (view.state.readOnly) return false;
+  const hasSelection = view.state.selection.ranges.some(
+    (range) => !range.empty,
+  );
+  return hasSelection ? indentMore(view) : insertTab(view);
+}
+
+const editingKey = (
+  id: string,
+  key: string,
+  run: KeyBinding["run"],
+  extra?: Partial<KeyBinding>,
+): KeyBinding & { id: string; key: string } => ({
+  id,
+  key,
+  run,
+  preventDefault: true,
+  ...extra,
+});
+
 /** A test keeps these chords equal to `EDITOR_EDITING_BINDINGS`. */
 export const EDITING_KEYS: readonly (KeyBinding & {
   id: string;
   key: string;
 })[] = [
-  {
-    id: "editor.indent",
-    key: "Tab",
-    run: indentMore,
-    shift: indentLess,
-  },
-  {
-    id: "editor.selectNextOccurrence",
-    key: "Mod-d",
-    run: selectNextOccurrence,
-  },
-  {
-    id: "editor.addCursorAbove",
-    key: "Mod-Alt-ArrowUp",
-    run: addCursorAbove,
-  },
-  {
-    id: "editor.addCursorBelow",
-    key: "Mod-Alt-ArrowDown",
-    run: addCursorBelow,
-  },
-  {
-    id: "editor.toggleLineComment",
-    key: "Mod-/",
-    run: toggleComment,
-  },
-  {
-    id: "editor.toggleBlockComment",
-    key: "Shift-Alt-a",
-    run: toggleBlockComment,
-  },
-  {
-    id: "editor.fold",
-    key: "Mod-Shift-[",
-    mac: "Mod-Alt-[",
-    run: foldCode,
-  },
-  {
-    id: "editor.unfold",
-    key: "Mod-Shift-]",
-    mac: "Mod-Alt-]",
-    run: unfoldCode,
-  },
-  // Browser shortcuts such as Ctrl+D stay off even when a command does nothing,
-  // and Tab too, so it does not leave the editor while a save briefly locks it.
-].map((binding) => ({ ...binding, preventDefault: true }));
+  editingKey("editor.indent", "Tab", indentOrInsertTab, { shift: indentLess }),
+  editingKey("editor.selectNextOccurrence", "Mod-d", selectNextOccurrence),
+  editingKey(
+    "editor.selectAllOccurrences",
+    "Mod-Shift-l",
+    selectSelectionMatches,
+  ),
+  editingKey("editor.addCursorAbove", "Mod-Alt-ArrowUp", addCursorAbove),
+  editingKey("editor.addCursorBelow", "Mod-Alt-ArrowDown", addCursorBelow),
+  editingKey("editor.moveLineUp", "Alt-ArrowUp", moveLineUp),
+  editingKey("editor.moveLineDown", "Alt-ArrowDown", moveLineDown),
+  editingKey("editor.copyLineUp", "Shift-Alt-ArrowUp", copyLineUp),
+  editingKey("editor.copyLineDown", "Shift-Alt-ArrowDown", copyLineDown),
+  editingKey("editor.deleteLine", "Mod-Shift-k", deleteLine),
+  editingKey("editor.toggleLineComment", "Mod-/", toggleComment),
+  editingKey("editor.toggleBlockComment", "Shift-Alt-a", toggleBlockComment),
+  editingKey("editor.fold", "Mod-Shift-[", foldCode, { mac: "Mod-Alt-[" }),
+  editingKey("editor.unfold", "Mod-Shift-]", unfoldCode, { mac: "Mod-Alt-]" }),
+];
 
 /**
  * On macOS Shift+Option+A types "Å", and CodeMirror matches Option chords by
@@ -361,6 +369,12 @@ export function editingExtensions(editing: EditorEditing): Extension {
     EditorState.allowMultipleSelections.of(true),
     cursorDrawing.of([]),
     drawCursorsWhenSeveral,
+    indentOnInput(),
+    rectangularSelection(),
+    crosshairCursor(),
+    dropCursor(),
+    highlightSpecialChars(),
+    scrollPastEnd(),
     EditorView.clickAddsSelectionRange.of((event) =>
       modifier === "alt"
         ? event.altKey

@@ -38,7 +38,11 @@ interface UseWorkspaceSearchOptions {
   transitionEpoch: number;
   indexGeneration: number;
   gateway: WorkspaceSearchGateway;
+  restoredState?: WorkspaceSearchState;
+  onStateSnapshot?: (state: WorkspaceSearchState) => void;
 }
+
+const LIVE_SEARCH_DEBOUNCE_MS = 250;
 
 const initialState = (): WorkspaceSearchState => ({
   phase: "idle",
@@ -91,12 +95,16 @@ function expandBraces(
  * leading `./` anchors to the root. A piece that names a path is unchanged.
  */
 function expandFilterPiece(piece: string): string[] {
-  const pattern = piece.replace(/^(?:\.\/)+/, "");
-  const anchored = pattern !== piece;
+  const normalized = piece.replaceAll("\\", "/");
+  const pattern = normalized.replace(/^(?:\.\/)+/, "");
+  const anchored = pattern !== normalized;
   const folder = pattern.replace(/\/+$/, "");
   if (folder !== pattern) return folder ? [`${folder}/**`] : [];
   if (!pattern) return [];
-  if (pattern.includes("/") || pattern === "**") return [pattern];
+  if (pattern === "**") return [pattern];
+  if (pattern.includes("/")) {
+    return /[*?]/.test(pattern) ? [pattern] : [pattern, `${pattern}/**`];
+  }
   const prefixed = anchored ? pattern : `**/${pattern}`;
   return /[*?]/.test(pattern) ? [prefixed] : [prefixed, `${prefixed}/**`];
 }
@@ -148,8 +156,12 @@ export function useWorkspaceSearch({
   transitionEpoch,
   indexGeneration,
   gateway,
+  restoredState,
+  onStateSnapshot,
 }: UseWorkspaceSearchOptions) {
-  const [state, setState] = useState<WorkspaceSearchState>(initialState);
+  const [state, setState] = useState<WorkspaceSearchState>(
+    () => restoredState ?? initialState(),
+  );
   const useIgnoreFiles = useEditorSettingsStore(
     (store) => store.settings["search.useIgnoreFiles"],
   );
@@ -158,28 +170,49 @@ export function useWorkspaceSearch({
   );
   const active = useRef<AbortController | null>(null);
   const generation = useRef(0);
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingLiveSearch = useRef(false);
+  const contextKey = `${projectId ?? ""}\0${transitionEpoch}\0${indexGeneration}`;
+  const lastContextKey = useRef(contextKey);
+
+  const clearDebounce = useCallback(() => {
+    if (debounceTimer.current !== null) {
+      clearTimeout(debounceTimer.current);
+      debounceTimer.current = null;
+    }
+  }, []);
 
   // Retire the previous context before the input can accept events. A passive
   // reset can erase typing on a freshly revealed lazy surface.
   useLayoutEffect(() => {
-    generation.current += 1;
-    active.current?.abort();
-    active.current = null;
-    setState(initialState());
-    return () => active.current?.abort();
-  }, [indexGeneration, projectId, transitionEpoch]);
+    if (lastContextKey.current !== contextKey) {
+      lastContextKey.current = contextKey;
+      clearDebounce();
+      pendingLiveSearch.current = false;
+      generation.current += 1;
+      active.current?.abort();
+      active.current = null;
+      setState(initialState());
+    }
+    return () => {
+      clearDebounce();
+      active.current?.abort();
+    };
+  }, [clearDebounce, contextKey]);
 
   const retireCriteria = useCallback(() => {
+    clearDebounce();
     generation.current += 1;
     active.current?.abort();
     active.current = null;
-  }, []);
+  }, [clearDebounce]);
 
   useEffect(
     () =>
       useEditorSettingsStore.subscribe((store, previous) => {
         if (sameSearchSettings(store.settings, previous.settings)) return;
         retireCriteria();
+        pendingLiveSearch.current = false;
         setState((current) => ({ ...current, ...clearedResults }));
       }),
     [retireCriteria],
@@ -188,6 +221,7 @@ export function useWorkspaceSearch({
   const setCriterion = useCallback(
     <K extends CriterionKey>(key: K, value: WorkspaceSearchState[K]) => {
       retireCriteria();
+      pendingLiveSearch.current = true;
       setState((current) => ({ ...current, ...clearedResults, [key]: value }));
     },
     [retireCriteria],
@@ -207,14 +241,18 @@ export function useWorkspaceSearch({
   );
 
   const cancel = useCallback(() => {
+    clearDebounce();
+    pendingLiveSearch.current = false;
     generation.current += 1;
     active.current?.abort();
     active.current = null;
     setState((current) => ({ ...current, ...clearedResults }));
-  }, []);
+  }, [clearDebounce]);
 
   const runSearch = useCallback(
     async (more: boolean) => {
+      clearDebounce();
+      pendingLiveSearch.current = false;
       const query = state.query.trim();
       const token = more ? state.pages.at(-1)?.continuationToken : null;
       if (more) {
@@ -319,6 +357,7 @@ export function useWorkspaceSearch({
       }
     },
     [
+      clearDebounce,
       gateway,
       indexGeneration,
       projectId,
@@ -345,6 +384,31 @@ export function useWorkspaceSearch({
   submitRef.current = submit;
   const stateRef = useRef(state);
   stateRef.current = state;
+
+  useEffect(() => {
+    onStateSnapshot?.(state);
+  }, [onStateSnapshot, state]);
+
+  useEffect(() => {
+    if (!pendingLiveSearch.current || !projectId || !state.query.trim()) return;
+    clearDebounce();
+    debounceTimer.current = setTimeout(() => {
+      debounceTimer.current = null;
+      if (pendingLiveSearch.current && stateRef.current.query.trim()) {
+        void submitRef.current();
+      }
+    }, LIVE_SEARCH_DEBOUNCE_MS);
+    return clearDebounce;
+  }, [
+    clearDebounce,
+    projectId,
+    state.caseSensitive,
+    state.excludePatternText,
+    state.includePatternText,
+    state.query,
+    state.useRegex,
+    state.wholeWord,
+  ]);
 
   useEffect(() => {
     return subscribeWorkspaceNotifySearch((notice) => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { usePortalHost } from "../ui/usePortalHost";
 
@@ -21,10 +21,11 @@ function selectedScope(
     projectGeneration: String(state.nativeTransitionEpoch),
   };
   if (windowMode !== "editor") {
+    const chats = state.tabs.filter((tab) => tab.kind === "chat");
     const chatId =
       [state.activeTabId, preferredChatId, pinnedChatId].find((id) =>
-        state.tabs.some((tab) => tab.kind === "chat" && tab.id === id),
-      ) ?? state.tabs.find((tab) => tab.kind === "chat")?.id;
+        chats.some((tab) => tab.id === id),
+      ) ?? chats[0]?.id;
     if (chatId) next.chatId = chatId;
   }
   return [next, state.projectGeneration];
@@ -48,7 +49,8 @@ export default function TerminalDockForWorkbench({
   visible,
   open,
 }: WorkbenchDockProps & { container: HTMLElement | null }) {
-  const onClose = useCallback(() => setOpen(false), [setOpen]);
+  const { portal } = usePortalHost(container);
+  const onClose = () => setOpen(false);
   // The dock takes its chat or workspace scope when shown (below), and again
   // after a project, chat, or window-mode change releases it.
   const [owner, setOwner] = useState<
@@ -67,11 +69,11 @@ export default function TerminalDockForWorkbench({
       const next = selectedScope(windowMode, pinnedChatId, owner[0].chatId);
       if (!next || !forScope(next[0], owner[0]) || next[1] !== owner[1]) {
         setOwner(null);
-        onClose();
+        setOpen(false);
       }
     });
-  }, [owner, onClose, pinnedChatId, windowMode]);
-  return usePortalHost(container).portal(
+  }, [owner, setOpen, pinnedChatId, windowMode]);
+  return portal(
     owner ? (
       <TerminalDockPanel
         key={owner[0].chatId ?? "workspace"}

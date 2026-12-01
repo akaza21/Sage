@@ -290,3 +290,40 @@ it("keeps Send for typed text while an uncancellable turn runs and queues it", (
   );
   expect(screen.getByRole("button", { name: "Cancel turn" })).toBeDisabled();
 });
+
+it("shows dictation errors as a mic indicator and hover tooltip without shifting the footer", async () => {
+  native.enabled = true;
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  function Composer() {
+    const input = useRef<HTMLTextAreaElement>(null);
+    const [text, setText] = useState("");
+    const dictation = useComposerDictation(text, setText, "chat", false, input);
+    return (
+      <ComposerTurnControl
+        dictation={dictation}
+        activeTurn={false}
+        hasContent={false}
+        sendDisabled
+      />
+    );
+  }
+  render(<Composer />);
+  const mic = screen.getByRole("button", { name: "Start dictation" });
+  expect(mic).not.toHaveAttribute("data-error");
+  fireEvent.click(mic);
+  await screen.findByRole("button", { name: "Stop dictation" });
+  const errorText =
+    "Turn on Online speech recognition in Windows Settings (Privacy & security > Speech), then try dictation again.";
+  act(() =>
+    native.emit?.({
+      id: native.id,
+      kind: "error",
+      message: errorText,
+    }),
+  );
+  expect(mic).toHaveAttribute("data-error", "true");
+  expect(mic).toHaveAttribute("data-tooltip", errorText);
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent(errorText);
+  expect(alert).toHaveClass("sr-only");
+});

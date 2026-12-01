@@ -43,10 +43,12 @@ export function ComposerTurnControl({
               ? "Start dictation"
               : "Voice input unavailable"
         }
+        data-error={dictation.error ? "true" : undefined}
         data-tooltip={
-          dictation.supported
+          dictation.error ??
+          (dictation.supported
             ? "May use an online service"
-            : "Voice input is unavailable in this WebView"
+            : "Voice input is unavailable in this WebView")
         }
         disabled={dictation.disabled}
         aria-pressed={dictation.listening}
@@ -99,7 +101,7 @@ export function ComposerTurnControl({
         </button>
       ) : null}
       {dictation.error ? (
-        <span className="composer__dictation-error" role="alert">
+        <span className="sr-only" role="alert">
           {dictation.error}
         </span>
       ) : null}

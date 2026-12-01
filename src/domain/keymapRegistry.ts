@@ -104,6 +104,8 @@ export const KEYMAP_BINDINGS: readonly KeymapBinding[] = Object.freeze([
   keymapChord("replace", "Replace in file", "Editor", "h", "rff", {
     apple: { key: "f", shift: "forbidden", alt: "required" },
   }),
+  keymapChord("searchFiles", "Search in files", "Editor", "f", "rrf"),
+  keymapChord("replaceInFiles", "Replace in files", "Editor", "h", "rrf"),
   keymapChord("findNext", "Find next", "Editor", "f3", "fff", {
     apple: {
       key: "g",

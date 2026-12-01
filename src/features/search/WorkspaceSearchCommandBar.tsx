@@ -7,7 +7,12 @@ import {
   X,
 } from "../../ui/leanIcons";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import {
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 interface WorkspaceSearchCommandBarProps {
   projectId: string | null;
@@ -18,6 +23,7 @@ interface WorkspaceSearchCommandBarProps {
   useRegex: boolean;
   includePatternText: string;
   excludePatternText: string;
+  inputRef?: RefObject<HTMLInputElement | null>;
   onQueryChange: (value: string) => void;
   onCaseSensitiveChange: (value: boolean) => void;
   onWholeWordChange: (value: boolean) => void;
@@ -38,6 +44,7 @@ export function WorkspaceSearchCommandBar({
   useRegex,
   includePatternText,
   excludePatternText,
+  inputRef,
   onQueryChange,
   onCaseSensitiveChange,
   onWholeWordChange,
@@ -57,6 +64,13 @@ export function WorkspaceSearchCommandBar({
 
   return (
     <form className="workspace-search__form" onSubmit={handleSubmit}>
+      {/* Keeps HTML implicit Enter submission active when filter or Replace inputs are open. */}
+      <button
+        type="submit"
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+      />
       <div className="workspace-search__query-row">
         <button
           className="workspace-search__details-toggle"
@@ -76,6 +90,7 @@ export function WorkspaceSearchCommandBar({
         </button>
         <div className="workspace-search__input">
           <input
+            ref={inputRef}
             type="search"
             aria-label="Search text"
             maxLength={512}

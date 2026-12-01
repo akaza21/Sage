@@ -293,8 +293,8 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
           };
           let session = currentSession(page);
           if (
-            session &&
-            (session.bindingId !== bindingId || session.modelId !== modelId)
+            session?.bindingId !== bindingId ||
+            session?.modelId !== modelId
           ) {
             session = null;
           }
@@ -387,8 +387,16 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
     );
   };
 
-  const { steer, cancel, close, end, setSessionMode, setSessionConfigOption } =
-    createAcpSessionActions({
+  return {
+    submit,
+    runSessionAction: createSessionActionRunner({
+      getContext: dependencies.getContext,
+      enqueue,
+      apply,
+      nextIntentId,
+      run: commands.runSessionAction ?? acpDesktop.runSessionAction,
+    }),
+    ...createAcpSessionActions({
       ...commands,
       steerTurn: commands.steerTurn ?? acpDesktop.steerTurn,
       getContext: dependencies.getContext,
@@ -396,24 +404,6 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
       apply,
       sameScope,
       nextIntentId,
-    });
-
-  const runSessionAction = createSessionActionRunner({
-    getContext: dependencies.getContext,
-    enqueue,
-    apply,
-    nextIntentId,
-    run: commands.runSessionAction ?? acpDesktop.runSessionAction,
-  });
-
-  return {
-    submit,
-    runSessionAction,
-    steer,
-    cancel,
-    close,
-    end,
-    setSessionMode,
-    setSessionConfigOption,
+    }),
   };
 }
