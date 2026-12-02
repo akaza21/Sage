@@ -97,7 +97,6 @@ export function AgentIconRail({
           part="AgentRailTelemetry"
           onHost={setHostName}
           onQuotas={setQuotas}
-          fallback={null}
         />
       ) : null}
       {RAIL_PROVIDERS.map(([key, name]) => {

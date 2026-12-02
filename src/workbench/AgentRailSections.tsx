@@ -121,17 +121,17 @@ function ProjectEntry({
   const hidden =
     group.chats.length > MAX_AGENT_RAIL_PROJECT_PREVIEW_CHATS && !showAll;
   const totalCount = group.totalChatCount ?? group.chats.length;
-  const more = hidden
-    ? { label: `See all (${totalCount})`, onClick: () => setShowAll(true) }
-    : group.truncated
+  const more =
+    hidden || group.truncated
       ? {
           label: `See all (${totalCount})`,
-          onClick: () => onShowAll(group.id),
+          onClick: () => (hidden ? setShowAll(true) : onShowAll(group.id)),
         }
       : showAll
         ? { label: "Show less", onClick: () => setShowAll(false) }
         : undefined;
   const FolderIcon = expanded && group.chats.length > 0 ? FolderOpen : Folder;
+  const newChat = () => void createChat(group.id);
   return (
     <div className="project-entry">
       <div className="project-entry__header">
@@ -163,7 +163,7 @@ function ProjectEntry({
               part="AgentProjectMenu"
               projectId={group.id}
               name={group.name}
-              onCreateChat={() => void createChat(group.id)}
+              onCreateChat={newChat}
               onOpenProject={() => void switchProject(group.id)}
             />
             <button
@@ -171,7 +171,7 @@ function ProjectEntry({
               type="button"
               aria-label={`New chat in ${group.name}`}
               data-tooltip=""
-              onClick={() => void createChat(group.id)}
+              onClick={newChat}
             >
               <SquarePen size={14} aria-hidden="true" />
             </button>
@@ -226,23 +226,20 @@ export function AgentRailSections({
 }) {
   const activeArchived = useWorkbenchStore((state) => state.archivedChats);
   const readMarks = useChatReadMarks();
-  const filterChats = (chats: (typeof projects)[number]["chats"]) =>
-    prefs.chatFilter === "all"
-      ? chats
-      : chats.filter((chat) =>
-          matchesAgentRailFilter(chat, prefs.chatFilter, readMarks),
-        );
+  const allFilter = prefs.chatFilter === "all";
   const sortedProjects = orderAgentRailProjects(
-    prefs.chatFilter === "all"
+    allFilter
       ? projects
       : projects.map((group) => ({
           ...group,
-          chats: filterChats(group.chats),
+          chats: group.chats.filter((chat) =>
+            matchesAgentRailFilter(chat, prefs.chatFilter, readMarks),
+          ),
         })),
     prefs.projectSort,
   );
   const filterItems = (items: ReadonlyArray<AgentRailChatItem>) =>
-    prefs.chatFilter === "all"
+    allFilter
       ? items
       : items.filter((item) =>
           matchesAgentRailFilter(item.chat, prefs.chatFilter, readMarks),

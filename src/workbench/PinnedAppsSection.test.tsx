@@ -468,7 +468,7 @@ describe("Browser Tab Pinning Paths (Hover Pin, Right-Click Menu, Pointer Drag-t
     });
     renderTabStripWithRail(tab);
 
-    const pinBtn = screen.getByRole("button", { name: "Pin to Spaces" });
+    const pinBtn = await screen.findByRole("button", { name: "Pin to Spaces" });
     const closeBtn = screen.getByRole("button", { name: "Close GitHub" });
     expect(pinBtn.nextElementSibling).toBe(closeBtn);
 
@@ -498,6 +498,7 @@ describe("Browser Tab Pinning Paths (Hover Pin, Right-Click Menu, Pointer Drag-t
     });
     renderTabStripWithRail(tab, closeTab);
 
+    await screen.findByRole("button", { name: "Pin to Spaces" });
     const tabButton = screen.getByRole("tab", { name: /Browser/ });
     fireEvent.contextMenu(tabButton.parentElement!);
 

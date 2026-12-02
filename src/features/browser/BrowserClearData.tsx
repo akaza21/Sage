@@ -4,6 +4,7 @@ import { listenNative } from "../../ports/desktopRuntime";
 import { useWorkbenchStore } from "../../app/store";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { useClearProgress } from "./browserClearProgress";
+import { browserErrorMessage } from "./browserTabEvents";
 import { reconcileNativeClosedBrowserTabs } from "../../app/tabClosing";
 import {
   browserClearData,
@@ -44,7 +45,8 @@ export function BrowserClearData({
       unlisten?.();
       unlisten = undefined;
       syncClearState(
-        outcome.error,
+        outcome.error ??
+          (outcome.cleared ? null : "Browser data could not be cleared."),
         outcome.cleared ? "Browsing data cleared." : null,
         false,
       );
@@ -69,19 +71,10 @@ export function BrowserClearData({
         if (completion) finish(completion);
         return;
       }
-      unlisten();
-      unlisten = undefined;
-      if (!result.cleared) {
-        syncClearState(
-          result.error ?? "Browser data could not be cleared.",
-          null,
-        );
-      } else {
-        syncClearState(null, "Browsing data cleared.");
-      }
+      finish(result);
     } catch (cause) {
       unlisten?.();
-      syncClearState(String(cause).slice(0, 512), null);
+      syncClearState(browserErrorMessage(cause), null);
     } finally {
       if (!pending) useClearProgress.setState({ busy: false });
     }

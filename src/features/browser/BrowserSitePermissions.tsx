@@ -9,7 +9,10 @@ import {
 } from "../../ports/nativeBrowserPort";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { SettingsRow } from "../settings/SettingsRow";
-import { subscribeLatestBrowserTab } from "./browserTabEvents";
+import {
+  browserErrorMessage,
+  subscribeLatestBrowserTab,
+} from "./browserTabEvents";
 
 const labels: Record<BrowserPermissionKind, string> = {
   camera: "camera",
@@ -59,7 +62,7 @@ export function BrowserSitePermissions({
           : current,
       );
     } catch (cause) {
-      setError(String(cause).slice(0, 512));
+      setError(browserErrorMessage(cause));
     } finally {
       setBusy(null);
     }
@@ -72,7 +75,7 @@ export function BrowserSitePermissions({
       // Rust sends every tab's fresh snapshot once the reset is saved.
       await browserSiteSettingReset(origin, kind);
     } catch (cause) {
-      setError(String(cause).slice(0, 512));
+      setError(browserErrorMessage(cause));
     } finally {
       setRevokeBusy(null);
     }
@@ -88,27 +91,30 @@ export function BrowserSitePermissions({
     return null;
   return (
     <aside className="browser-site-permissions" aria-label="Site permissions">
-      {snapshot?.pending.map((prompt) => (
-        <div className="browser-site-permissions__prompt" key={prompt.id}>
-          <span>
-            {prompt.origin} wants to use your {labels[prompt.kind]}.
-          </span>
-          <button
-            type="button"
-            disabled={busy !== null}
-            onClick={() => void decide(prompt.id, false)}
-          >
-            Block {labels[prompt.kind]}
-          </button>
-          <button
-            type="button"
-            disabled={busy !== null}
-            onClick={() => void decide(prompt.id, true)}
-          >
-            Allow {labels[prompt.kind]}
-          </button>
-        </div>
-      ))}
+      {snapshot?.pending.map((prompt) => {
+        const label = labels[prompt.kind];
+        return (
+          <div className="browser-site-permissions__prompt" key={prompt.id}>
+            <span>
+              {prompt.origin} wants to use your {label}.
+            </span>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void decide(prompt.id, false)}
+            >
+              Block {label}
+            </button>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void decide(prompt.id, true)}
+            >
+              Allow {label}
+            </button>
+          </div>
+        );
+      })}
       {snapshot?.decisions.length ? (
         <>
           <button
@@ -122,24 +128,27 @@ export function BrowserSitePermissions({
             <>
               <p>Saved for this site. Revoking an Allow reloads the site.</p>
               <ul>
-                {snapshot.decisions.map((decision) => (
-                  <li key={`${decision.origin}:${decision.kind}`}>
-                    <span>
-                      {decision.origin} — {labels[decision.kind]}:{" "}
-                      {decision.decision === "allow" ? "Allowed" : "Blocked"}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={`Revoke ${labels[decision.kind]} for ${decision.origin}`}
-                      disabled={revokeBusy !== null}
-                      onClick={() =>
-                        void revoke(decision.origin, decision.kind)
-                      }
-                    >
-                      Revoke
-                    </button>
-                  </li>
-                ))}
+                {snapshot.decisions.map((decision) => {
+                  const label = labels[decision.kind];
+                  return (
+                    <li key={`${decision.origin}:${decision.kind}`}>
+                      <span>
+                        {decision.origin} — {label}:{" "}
+                        {decision.decision === "allow" ? "Allowed" : "Blocked"}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Revoke ${label} for ${decision.origin}`}
+                        disabled={revokeBusy !== null}
+                        onClick={() =>
+                          void revoke(decision.origin, decision.kind)
+                        }
+                      >
+                        Revoke
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             </>
           ) : null}

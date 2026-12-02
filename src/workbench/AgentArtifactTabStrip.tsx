@@ -7,10 +7,9 @@ import type {
   SubagentPaneTab,
   SubagentPaneTarget,
 } from "../app/subagentPaneStore";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { SpacesPart } from "../features/chat/lazyParts";
 import { useResourceTabStrip } from "./useResourceTabStrip";
-import type { PopoverPoint } from "../ui/pointerPopoverPosition";
 
 import {
   agentArtifactPendingTargets,
@@ -75,33 +74,16 @@ export function AgentArtifactTabStrip({
   selectedViewId = null,
 }: AgentArtifactTabStripProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const contextAnchorRef = useRef<HTMLElement | null>(null);
-  const [tabMenu, setTabMenu] = useState<{
-    tab: WorkbenchTab;
-    point: PopoverPoint;
-  } | null>(null);
   const onTabKeyDown = useResourceTabStrip(scrollRef);
   const chatArtifacts = useChatArtifacts(
     focusedOwner?.chatId ?? views[0]?.chatId,
   );
   const pendingTargets = agentArtifactPendingTargets(record);
-  const latestPendingTarget = pendingTargets.at(-1) ?? null;
-  const following = record?.mode !== "pinned";
   const previewPending = pendingTargets.some(
     (target) => target.kind === "preview",
   );
-  const fileOrDiffPending = pendingTargets.some(
-    (target) => target.kind === "tab",
-  );
-  const pendingLabel = pendingTargets.length > 0 ? "New" : null;
   const descriptionIdForTab = (index: number) =>
     `agent-artifact-pending-${index}`;
-  const modeLabel = following ? "Following latest" : "Pinned";
-  const followTitle = following
-    ? "Following the newest resource from this chat"
-    : latestPendingTarget
-      ? "A newer resource arrived. Select to follow it."
-      : "Pinned to this resource. Select to follow the newest resource.";
   const clearPane = () => {
     clearPaneOverlays();
     selectAgentPaneView(null);
@@ -137,12 +119,9 @@ export function AgentArtifactTabStrip({
               focusedOwner ? focusedPage : null,
             );
             const [fullPath, basename, directory] = artifactTabParts(tab);
+            const isBrowser = tab.kind === "browser";
             const kindLabel =
-              tab.kind === "file"
-                ? "File"
-                : tab.kind === "browser"
-                  ? "Browser"
-                  : "Diff";
+              tab.kind === "file" ? "File" : isBrowser ? "Browser" : "Diff";
             const accessibleName = `${kindLabel} ${fullPath}`;
             const pending = pendingTargets.some((target) =>
               sameAgentArtifactTarget(target, {
@@ -156,21 +135,7 @@ export function AgentArtifactTabStrip({
                 key={tab.id}
                 role="presentation"
                 data-resource-kind={tab.kind}
-                data-browser-tab-id={
-                  tab.kind === "browser" ? tab.id : undefined
-                }
-                onContextMenu={
-                  tab.kind === "browser"
-                    ? (event) => {
-                        event.preventDefault();
-                        contextAnchorRef.current = event.currentTarget;
-                        setTabMenu({
-                          tab,
-                          point: { x: event.clientX, y: event.clientY },
-                        });
-                      }
-                    : undefined
-                }
+                data-browser-tab-id={isBrowser ? tab.id : undefined}
               >
                 <button
                   className="tab__activate"
@@ -200,7 +165,7 @@ export function AgentArtifactTabStrip({
                       path={tab.resource?.relativePath ?? tab.title}
                       size={16}
                     />
-                  ) : tab.kind === "browser" ? (
+                  ) : isBrowser ? (
                     <BrowserFavicon
                       key={tab.favicon ?? ""}
                       value={tab.favicon}
@@ -239,13 +204,12 @@ export function AgentArtifactTabStrip({
                   ) : null}
                   {pendingMark(pending, descriptionIdForTab(index))}
                 </button>
-                {tab.kind === "browser" ? (
+                {isBrowser ? (
                   <SpacesPart
                     part="BrowserTabPinButton"
-                    tabId={tab.id}
-                    url={tab.browserUrl}
-                    title={tab.title}
+                    tab={tab}
                     projectId={focusedOwner?.projectId ?? null}
+                    onCloseTab={closeTab}
                   />
                 ) : null}
                 <button
@@ -332,28 +296,11 @@ export function AgentArtifactTabStrip({
           />
         </div>
       </nav>
-      {tabMenu ? (
-        <SpacesPart
-          part="BrowserTabContextMenu"
-          tab={tabMenu.tab}
-          point={tabMenu.point}
-          anchorRef={contextAnchorRef}
-          projectId={focusedOwner?.projectId ?? null}
-          onCloseTab={closeTab}
-          onDismiss={() => setTabMenu(null)}
-        />
-      ) : null}
       <AgentArtifactFollowButton
         focusedOwner={focusedOwner}
         record={record}
         availableCount={availableTargets.length}
-        following={following}
-        latestPendingTarget={latestPendingTarget}
-        previewPending={previewPending}
-        fileOrDiffPending={fileOrDiffPending}
-        pendingLabel={pendingLabel}
-        modeLabel={modeLabel}
-        followTitle={followTitle}
+        pendingTargets={pendingTargets}
         scrollRef={scrollRef}
         clearPane={clearPane}
       />

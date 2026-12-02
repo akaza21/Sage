@@ -1,7 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pin } from "../ui/leanIconNodesLazy";
+import type { PopoverPoint } from "../ui/pointerPopoverPosition";
+import type { WorkbenchTab } from "../domain/workbench";
 import { usePinnedAppsStore } from "../app/pinnedAppsStore";
 import { useWorkbenchStore } from "../app/store";
+import { BrowserTabContextMenu } from "./BrowserTabContextMenu";
 import {
   canPinBrowserUrl,
   findSpaceForTab,
@@ -9,33 +12,63 @@ import {
 } from "./spacesDrag";
 
 export function BrowserTabPinButton({
-  tabId,
-  url,
-  title,
+  tab,
   projectId,
+  onCloseTab,
 }: {
-  tabId: string;
-  url?: string | null;
-  title: string;
+  tab: WorkbenchTab;
   projectId: string | null;
+  onCloseTab: (tabId: string) => void;
 }) {
+  const pinRef = useRef<HTMLButtonElement | null>(null);
+  const tabElRef = useRef<HTMLElement | null>(null);
+  const [menuPoint, setMenuPoint] = useState<PopoverPoint | null>(null);
   const apps = usePinnedAppsStore((s) => s.apps);
-  const pinnedSpace = findSpaceForTab(apps, tabId, url);
-  const pinnable = canPinBrowserUrl(url);
+  const pinnedSpace = findSpaceForTab(apps, tab.id, tab.browserUrl);
+  const pinnable = canPinBrowserUrl(tab.browserUrl);
+
+  useEffect(() => {
+    const tabEl = pinRef.current?.closest<HTMLElement>("[data-browser-tab-id]");
+    if (!tabEl) return;
+    tabElRef.current = tabEl;
+    const onContextMenu = (event: MouseEvent) => {
+      event.preventDefault();
+      setMenuPoint({ x: event.clientX, y: event.clientY });
+    };
+    tabEl.addEventListener("contextmenu", onContextMenu);
+    return () => tabEl.removeEventListener("contextmenu", onContextMenu);
+  }, []);
+
   return (
-    <button
-      className={`tab__pin${pinnedSpace ? " tab__pin--pinned" : ""}`}
-      type="button"
-      aria-label={pinnedSpace ? "Unpin from Spaces" : "Pin to Spaces"}
-      aria-pressed={Boolean(pinnedSpace)}
-      title={pinnedSpace ? "Unpin from Spaces" : "Pin to Spaces"}
-      disabled={!pinnedSpace && !pinnable}
-      onClick={() =>
-        void toggleTabPinToSpaces({ id: tabId, url, title }, projectId)
-      }
-    >
-      <Pin size={12} aria-hidden="true" />
-    </button>
+    <>
+      <button
+        ref={pinRef}
+        className={`tab__pin${pinnedSpace ? " tab__pin--pinned" : ""}`}
+        type="button"
+        aria-label={pinnedSpace ? "Unpin from Spaces" : "Pin to Spaces"}
+        aria-pressed={Boolean(pinnedSpace)}
+        title={pinnedSpace ? "Unpin from Spaces" : "Pin to Spaces"}
+        disabled={!pinnedSpace && !pinnable}
+        onClick={() =>
+          void toggleTabPinToSpaces(
+            { id: tab.id, url: tab.browserUrl, title: tab.title },
+            projectId,
+          )
+        }
+      >
+        <Pin size={12} aria-hidden="true" />
+      </button>
+      {menuPoint ? (
+        <BrowserTabContextMenu
+          tab={tab}
+          point={menuPoint}
+          anchorRef={tabElRef}
+          projectId={projectId}
+          onCloseTab={onCloseTab}
+          onDismiss={() => setMenuPoint(null)}
+        />
+      ) : null}
+    </>
   );
 }
 

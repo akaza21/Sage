@@ -12,34 +12,31 @@ export function AgentArtifactFollowButton({
   focusedOwner,
   record,
   availableCount,
-  following,
-  latestPendingTarget,
-  previewPending,
-  fileOrDiffPending,
-  pendingLabel,
-  modeLabel,
-  followTitle,
+  pendingTargets,
   scrollRef,
   clearPane,
 }: {
   focusedOwner: AgentArtifactOwner | null;
   record: AgentArtifactFollowRecord | null;
   availableCount: number;
-  following: boolean;
-  latestPendingTarget: AgentArtifactTarget | null;
-  previewPending: boolean;
-  fileOrDiffPending: boolean;
-  pendingLabel: string | null;
-  modeLabel: string;
-  followTitle: string;
+  pendingTargets: readonly AgentArtifactTarget[];
   scrollRef: RefObject<HTMLDivElement | null>;
   clearPane: () => void;
 }) {
   if (!focusedOwner || !record || availableCount <= 1) return null;
+  const following = record.mode !== "pinned";
+  const latestPending = pendingTargets.at(-1) ?? null;
+  const previewPending = pendingTargets.some((t) => t.kind === "preview");
+  const fileOrDiffPending = pendingTargets.some((t) => t.kind === "tab");
+  const followTitle = following
+    ? "Following the newest resource from this chat"
+    : latestPending
+      ? "A newer resource arrived. Select to follow it."
+      : "Pinned to this resource. Select to follow the newest resource.";
   return (
     <button
       className={`agent-artifact-pane__follow agent-artifact-pane__follow--${record.mode}${
-        latestPendingTarget ? " agent-artifact-pane__follow--pending" : ""
+        latestPending ? " agent-artifact-pane__follow--pending" : ""
       }`}
       type="button"
       aria-label={
@@ -70,10 +67,10 @@ export function AgentArtifactFollowButton({
       ) : (
         <Pin size={14} strokeWidth={1.9} aria-hidden="true" />
       )}
-      <span>{modeLabel}</span>
-      {pendingLabel ? (
+      <span>{following ? "Following latest" : "Pinned"}</span>
+      {pendingTargets.length > 0 ? (
         <span className="agent-artifact-pane__follow-new" aria-hidden="true">
-          {pendingLabel}
+          New
         </span>
       ) : null}
     </button>
