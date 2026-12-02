@@ -71,7 +71,11 @@ export function BrowserAnnotateControl({
         className="browser-surface__annotate"
         aria-pressed={active}
         disabled={!navigation || Boolean(reason)}
-        title={reason ?? "Annotate highlighted text or pick a page element"}
+        title={
+          reason ??
+          "Annotate highlighted text (Ctrl+Shift+A) or pick a page element"
+        }
+        onMouseDown={(event) => event.preventDefault()}
         onClick={() => set(!active)}
         onKeyDown={(event) => {
           if (event.key !== "Escape" || !active) return;

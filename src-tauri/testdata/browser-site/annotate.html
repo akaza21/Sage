@@ -30,6 +30,33 @@
       <span style="position: absolute; left: -9999px">CANARY-AWAY-8d14b6</span>
     </div>
     <button id="press" type="button">Press me</button>
+    <div id="editable-doc" contenteditable="true" style="margin-top: 16px">
+      <h2 id="doc-heading">Architecture Overview</h2>
+      <p id="doc-para">Keep Rust and SQLite as durable truth.</p>
+      <ul id="doc-list">
+        <li id="doc-bullet">Stream workspace walks cleanly</li>
+        <li>Cap WebView lists</li>
+      </ul>
+      <table id="doc-table">
+        <tr>
+          <td id="doc-cell">Latency budget</td>
+          <td>120ms</td>
+        </tr>
+      </table>
+      <input id="doc-password" type="password" value="CANARY-DOC-PW-9a1b2c" />
+      <span id="doc-card" autocomplete="cc-number">CANARY-CARD-4111</span>
+    </div>
+    <iframe
+      id="doc-frame"
+      style="
+        display: block;
+        margin-top: 16px;
+        border: 4px solid #333;
+        width: 400px;
+        height: 120px;
+      "
+      srcdoc="<!doctype html><html><body style='margin: 12px'><div id='iframe-doc' contenteditable='true'><p id='iframe-para'>Nested iframe editable paragraph</p></div></body></html>"
+    ></iframe>
     <div style="height: 3000px"></div>
   </body>
 </html>

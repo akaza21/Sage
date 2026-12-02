@@ -8,6 +8,7 @@ export const MAX_BROWSER_PAGE_TEXT_BYTES = 4 * 1024;
 // Contract browser-element-context-v1 §2.1: at most 8 contexts per prompt
 // and the 4 KiB attached-context note.
 const MAX_ELEMENT_ORDINAL = 8;
+const MAX_ELEMENT_TEXT_BYTES = 4 * 1024;
 const MAX_ELEMENT_COMMENT_BYTES = 4 * 1024;
 
 export function unsafeDisplayCharacter(character: string): boolean {
@@ -119,7 +120,7 @@ export function parseBrowserElementContext(
     value.selector !== "" &&
     /^[A-Za-z][A-Za-z0-9-]{0,63}$/.test(String(value.role)) &&
     boundedText(value.name, 256) &&
-    boundedText(value.text, 1024, "\n") &&
+    boundedText(value.text, MAX_ELEMENT_TEXT_BYTES, "\n") &&
     boundedText(value.comment, MAX_ELEMENT_COMMENT_BYTES, "\n\t") &&
     isRecord(box) &&
     Object.keys(box).sort().join() === "height,width,x,y" &&

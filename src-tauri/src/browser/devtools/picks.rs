@@ -1,4 +1,10 @@
-use std::{cell::RefCell, collections::HashMap, sync::mpsc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+    sync::mpsc,
+    time::Duration,
+};
 
 use tauri::{AppHandle, Webview};
 use webview2_com::{
@@ -14,7 +20,7 @@ use windows_core::{PCWSTR, PWSTR};
 use crate::acp::browser::BrowserFailure;
 
 use super::cdp_port::{
-    inspect::{HIDE_OUTLINE, box_model_params, hovered_node, outline_params},
+    inspect::{HIDE_OUTLINE, box_model_params, hovered_node, outline_params, quads_outline_params},
     select::inspected_node,
 };
 
@@ -39,8 +45,11 @@ pub(crate) fn watch_picks(
             }
         })?;
         let controller = controller.clone();
+        let hover_seq = Rc::new(Cell::new(0u64));
         let hover = listen(core, HOVER, move |core, payload| {
-            outline(core, payload, page_zoom(&controller));
+            let seq = hover_seq.get().wrapping_add(1);
+            hover_seq.set(seq);
+            outline(core, payload, page_zoom(&controller), seq, &hover_seq);
         })
         .inspect_err(|_| unregister(pick.clone()))?;
         let previous = PICKS.with(|picks| picks.borrow_mut().insert(label, [pick, hover]));
@@ -88,25 +97,69 @@ fn listen(
 }
 
 /// Leaving or pausing inspect mode removes the outline one round trip after
-/// hovering ends, so this outline always lands first.
-fn outline(core: Option<&ICoreWebView2>, payload: &str, zoom: f64) {
-    let (Some(core), Some(node)) = (core, hovered_node(payload)) else {
+/// hovering ends, so this outline always lands first. A monotonic sequence
+/// drops stale `DOM.getBoxModel` completions so fast pointer movement from a
+/// toolbar into the document body never reverts the outline to the toolbar.
+fn outline(
+    core: Option<&ICoreWebView2>,
+    payload: &str,
+    zoom: f64,
+    seq: u64,
+    latest: &Rc<Cell<u64>>,
+) {
+    let Some(core) = core else {
         return;
     };
+    let Some(node) = hovered_node(payload) else {
+        let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+        call(core, HIDE_OUTLINE.0, HIDE_OUTLINE.1, &done);
+        return;
+    };
+    let params = box_model_params(node);
     let drawer = core.clone();
+    let quads_params = params.clone();
+    let latest_box = latest.clone();
     let measured =
         CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |outcome, model| {
-            let hinge = outcome.ok().and_then(|()| outline_params(&model, zoom));
-            let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+            if latest_box.get() != seq {
+                return Ok(());
+            }
+            if let Some(hinge) = outcome.ok().and_then(|()| outline_params(&model, zoom)) {
+                let done =
+                    CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+                call(&drawer, HIDE_OUTLINE.0, &hinge, &done);
+                return Ok(());
+            }
+            let quad_drawer = drawer.clone();
+            let latest_quads = latest_box.clone();
+            let measured_quads = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                move |quad_outcome, quads| {
+                    if latest_quads.get() != seq {
+                        return Ok(());
+                    }
+                    let hinge = quad_outcome
+                        .ok()
+                        .and_then(|()| quads_outline_params(&quads, zoom));
+                    let done =
+                        CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+                    call(
+                        &quad_drawer,
+                        HIDE_OUTLINE.0,
+                        hinge.as_deref().unwrap_or(HIDE_OUTLINE.1),
+                        &done,
+                    );
+                    Ok(())
+                },
+            ));
             call(
                 &drawer,
-                HIDE_OUTLINE.0,
-                hinge.as_deref().unwrap_or(HIDE_OUTLINE.1),
-                &done,
+                "DOM.getContentQuads",
+                &quads_params,
+                &measured_quads,
             );
             Ok(())
         }));
-    call(core, "DOM.getBoxModel", &box_model_params(node), &measured);
+    call(core, "DOM.getBoxModel", &params, &measured);
 }
 
 /// The page zoom WebView2 applies (1.0 at 100%), read when the pointer

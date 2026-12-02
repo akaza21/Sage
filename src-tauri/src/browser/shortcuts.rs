@@ -19,6 +19,7 @@ pub(super) enum BrowserShortcut {
     CloseTab,
     History,
     Stop,
+    Annotate,
     LeaveAnnotate,
 }
 
@@ -33,8 +34,12 @@ pub(super) struct KeyChord {
 }
 
 pub(super) fn shortcut_for(chord: KeyChord) -> Option<BrowserShortcut> {
-    if chord.ctrl && chord.shift && !chord.alt && chord.key == 0xBB {
-        return Some(BrowserShortcut::ZoomIn);
+    if chord.ctrl && chord.shift && !chord.alt {
+        return match chord.key {
+            0xBB => Some(BrowserShortcut::ZoomIn),
+            0x41 => Some(BrowserShortcut::Annotate),
+            _ => None,
+        };
     }
     if chord.ctrl && !chord.alt && !chord.shift {
         return match chord.key {
@@ -134,6 +139,10 @@ pub(super) async fn register_native(app: AppHandle, webview: Webview) -> Result<
                             }
                             if action == BrowserShortcut::LeaveAnnotate {
                                 super::annotate::selection::escape(&app, &label);
+                                return Ok(());
+                            }
+                            if action == BrowserShortcut::Annotate {
+                                super::annotate::selection::trigger(&app, &label);
                                 return Ok(());
                             }
                             let _ = app.emit_to(
@@ -329,6 +338,46 @@ mod tests {
                 ..annotating
             }),
             Some(BrowserShortcut::Reload)
+        );
+    }
+
+    #[test]
+    fn ctrl_shift_a_triggers_annotate_without_capturing_select_all_or_typing() {
+        let annotate = KeyChord {
+            ctrl: true,
+            shift: true,
+            ..chord(0x41)
+        };
+        assert_eq!(shortcut_for(annotate), Some(BrowserShortcut::Annotate));
+        assert_eq!(
+            shortcut_for(KeyChord {
+                annotating: true,
+                ..annotate
+            }),
+            Some(BrowserShortcut::Annotate)
+        );
+        assert_eq!(
+            shortcut_for(KeyChord {
+                ctrl: true,
+                ..chord(0x41)
+            }),
+            None,
+            "Ctrl+A must pass through as Select All"
+        );
+        assert_eq!(
+            shortcut_for(KeyChord {
+                alt: true,
+                ..annotate
+            }),
+            None
+        );
+        assert_eq!(
+            shortcut_for(KeyChord {
+                ctrl: false,
+                shift: true,
+                ..chord(0x41)
+            }),
+            None
         );
     }
 

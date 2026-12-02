@@ -42,6 +42,7 @@ describe("browser chrome shortcuts", () => {
       [{ key: "w", ctrlKey: true }, "closeTab"],
       [{ key: "h", ctrlKey: true }, "history"],
       [{ key: "Escape" }, "stop"],
+      [{ key: "A", ctrlKey: true, shiftKey: true }, "annotate"],
     ] as const) {
       const event = press(root, init.key === "Escape" ? root : address, init);
       expect(event.defaultPrevented).toBe(true);
@@ -57,6 +58,13 @@ describe("browser chrome shortcuts", () => {
     const dispatch = vi.fn();
     const events = [
       press(root, address, { key: "l" }),
+      press(root, address, { key: "a", ctrlKey: true }),
+      press(root, address, {
+        key: "A",
+        ctrlKey: true,
+        altKey: true,
+        shiftKey: true,
+      }),
       press(root, address, { key: "Escape" }),
       press(root, composer, { key: "l", ctrlKey: true }),
       press(root, address, { key: "t", ctrlKey: true, shiftKey: true }),

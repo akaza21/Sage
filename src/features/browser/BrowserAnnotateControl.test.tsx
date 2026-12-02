@@ -141,6 +141,11 @@ it("asks Rust to turn Annotate on and shows it pressed only once Rust confirms",
   const button = await renderControl();
   expect(button).toBeEnabled();
   expect(button).toHaveAttribute("aria-pressed", "false");
+  expect(button).toHaveAttribute(
+    "title",
+    "Annotate highlighted text (Ctrl+Shift+A) or pick a page element",
+  );
+  expect(fireEvent.mouseDown(button)).toBe(false);
   fireEvent.click(button);
   expect(onControl).toHaveBeenCalledWith("annotateOn");
   expect(button).toHaveAttribute("aria-pressed", "false");

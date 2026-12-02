@@ -684,3 +684,26 @@ fn highlighted_text_opens_popover_directly_and_exits_cleanly_on_cancel() {
     assert!(!overlay.resumed.load(std::sync::atomic::Ordering::SeqCst));
     assert_eq!(cancel_changes, vec![off("browser-5")]);
 }
+
+#[test]
+fn trigger_toggles_element_hover_and_preserves_open_comment_popover() {
+    let overlay = Overlay::default();
+    let mut mode = AnnotateMode::default();
+    assert_eq!(
+        mode.trigger(&overlay, "browser-1", &|| ()),
+        (vec![on("browser-1")], Ok(()))
+    );
+    // Triggering again while in hover mode exits cleanly.
+    assert_eq!(
+        mode.trigger(&overlay, "browser-1", &|| ()),
+        (vec![off("browser-1")], Ok(()))
+    );
+    // Triggering while a comment popover is already open keeps it untouched.
+    mode.start(&overlay, "browser-1").1.unwrap();
+    mode.pick(&overlay, "browser-1", 7, &|| ()).1.unwrap();
+    assert_eq!(
+        mode.trigger(&overlay, "browser-1", &|| ()),
+        (vec![], Ok(()))
+    );
+    assert!(mode.pending.is_some());
+}

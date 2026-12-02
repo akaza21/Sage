@@ -48,7 +48,7 @@ impl<T: CdpTransport> CdpPort<T> {
         let started = [
             ("DOM.enable", "{}"),
             ("Overlay.enable", "{}"),
-            ("DOM.getDocument", r#"{"depth":0}"#),
+            ("DOM.getDocument", r#"{"depth":0,"pierce":true}"#),
         ]
         .into_iter()
         .try_for_each(|(method, params)| self.inspect_step(method, params))
@@ -130,11 +130,42 @@ pub(crate) fn box_model_params(node_id: u64) -> String {
 /// the hinge is drawn in unzoomed px, so the rectangle is scaled by the page
 /// `zoom` (1.0 at 100%).
 pub(crate) fn outline_params(box_model: &str, zoom: f64) -> Option<String> {
-    if box_model.len() > BOX_MODEL_BYTES || !zoom.is_finite() || !(0.25..=5.0).contains(&zoom) {
+    if box_model.len() > BOX_MODEL_BYTES || !valid_zoom(zoom) {
         return None;
     }
     let model = serde_json::from_str::<Value>(box_model).ok()?;
-    let points = model["model"]["border"]
+    let bounds = quad_bounds(&model["model"]["border"])
+        .or_else(|| quad_bounds(&model["model"]["content"]))?;
+    hinge_rect(bounds, zoom)
+}
+
+/// Fallback for nodes where `DOM.getBoxModel` fails (such as `display: contents`
+/// wrappers or fragmented inline spans): bounds the union of `DOM.getContentQuads`.
+pub(crate) fn quads_outline_params(quads_json: &str, zoom: f64) -> Option<String> {
+    if quads_json.len() > BOX_MODEL_BYTES || !valid_zoom(zoom) {
+        return None;
+    }
+    let value = serde_json::from_str::<Value>(quads_json).ok()?;
+    let quads = value["quads"].as_array()?;
+    let mut bounds: Option<(f64, f64, f64, f64)> = None;
+    for quad in quads {
+        let Some((left, top, right, bottom)) = quad_bounds(quad) else {
+            continue;
+        };
+        bounds = Some(match bounds {
+            Some((l, t, r, b)) => (l.min(left), t.min(top), r.max(right), b.max(bottom)),
+            None => (left, top, right, bottom),
+        });
+    }
+    hinge_rect(bounds?, zoom)
+}
+
+fn valid_zoom(zoom: f64) -> bool {
+    zoom.is_finite() && (0.25..=5.0).contains(&zoom)
+}
+
+fn quad_bounds(quad: &Value) -> Option<(f64, f64, f64, f64)> {
+    let points = quad
         .as_array()?
         .iter()
         .map(Value::as_f64)
@@ -150,9 +181,10 @@ pub(crate) fn outline_params(box_model: &str, zoom: f64) -> Option<String> {
             })
     };
     let ((left, right), (top, bottom)) = (span(0), span(1));
-    if right <= left || bottom <= top {
-        return None;
-    }
+    (right > left && bottom > top).then_some((left, top, right, bottom))
+}
+
+fn hinge_rect((left, top, right, bottom): (f64, f64, f64, f64), zoom: f64) -> Option<String> {
     Some(
         json!({"hingeConfig": {
             "rect": {
@@ -261,7 +293,7 @@ mod tests {
         );
         let calls = port.transport.calls.lock().unwrap();
         assert!(calls.iter().all(|(_, _, permitted)| !permitted));
-        assert_eq!(calls[2].1, r#"{"depth":0}"#);
+        assert_eq!(calls[2].1, r#"{"depth":0,"pierce":true}"#);
         let params: Value = serde_json::from_str(&calls[3].1).unwrap();
         assert_eq!(params["mode"], "searchForNode");
         let config = &params["highlightConfig"];
@@ -368,6 +400,27 @@ mod tests {
             hinge["hingeConfig"]["rect"],
             json!({"x": 15.0, "y": 30.0, "width": 150.0, "height": 45.0})
         );
+    }
+
+    #[test]
+    fn outline_params_fall_back_to_content_box_and_quads_union_bounds_fragments() {
+        let content_only = r#"{"model":{"content":[12,22,108,22,108,48,12,48]}}"#;
+        let hinge: Value =
+            serde_json::from_str(&outline_params(content_only, 1.0).unwrap()).unwrap();
+        assert_eq!(
+            hinge["hingeConfig"]["rect"],
+            json!({"x": 12.0, "y": 22.0, "width": 96.0, "height": 26.0})
+        );
+
+        let quads = r#"{"quads":[[10,20,100,20,100,40,10,40],[4,40,120,40,120,65,4,65]]}"#;
+        let hinge: Value =
+            serde_json::from_str(&quads_outline_params(quads, 1.5).unwrap()).unwrap();
+        assert_eq!(
+            hinge["hingeConfig"]["rect"],
+            json!({"x": 6.0, "y": 30.0, "width": 174.0, "height": 67.5})
+        );
+        assert_eq!(quads_outline_params(r#"{"quads":[]}"#, 1.0), None);
+        assert_eq!(quads_outline_params("bad", 1.0), None);
     }
 
     #[test]

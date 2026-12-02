@@ -27,7 +27,9 @@ export function dispatchBrowserChromeShortcut(
 interface BrowserShortcutActions {
   address: HTMLInputElement | null;
   find: () => HTMLInputElement | null;
-  control: (action: "back" | "forward" | "reload" | "stop") => void;
+  control: (
+    action: "back" | "forward" | "reload" | "stop" | "annotateOn",
+  ) => void;
   findOpen: () => void;
   zoom: (delta: number) => void;
   zoomPercent: number;
@@ -72,6 +74,9 @@ export function performBrowserShortcut(
       break;
     case "history":
       actions.history();
+      break;
+    case "annotate":
+      actions.control("annotateOn");
       break;
   }
 }

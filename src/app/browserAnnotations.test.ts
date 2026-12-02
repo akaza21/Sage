@@ -36,7 +36,7 @@ it("admits each field at its limit and rejects one byte more", () => {
     ["title", 256],
     ["selector", 512],
     ["name", 256],
-    ["text", 1024],
+    ["text", 4096],
     ["comment", 4096],
   ] as const) {
     const base = { ...item, comment: "" };
@@ -97,8 +97,8 @@ it("rejects a whole entry over 8 KiB", () => {
     title: "c".repeat(256),
     selector: "d".repeat(512),
     name: "b".repeat(256),
-    text: "a".repeat(1024),
-    comment: "e".repeat(4096),
+    text: "a".repeat(4096),
+    comment: "e".repeat(2048),
   };
   expect(parseBrowserElement(full)).not.toBeNull();
   rejects({ ...full, url: `https://example.com/${"f/".repeat(1000)}` });

@@ -296,3 +296,108 @@ fn the_outline_lands_on_the_element_in_the_frozen_frame() {
         }
     }
 }
+
+#[test]
+fn contenteditable_documents_preserve_text_and_names_while_redacting_sensitive_fields() {
+    let mut lane = Lane::open("/annotate.html");
+    let (heading_page, _, heading_item) = item_of(&mut lane, "#doc-heading");
+    assert!(!heading_page.controls);
+    assert!(!heading_page.sensitive);
+    assert_eq!(heading_item.text, "Architecture Overview");
+    assert_eq!(heading_item.name, "Architecture Overview");
+
+    let (para_page, _, para_item) = item_of(&mut lane, "#doc-para");
+    assert!(!para_page.controls);
+    assert_eq!(para_item.text, "Keep Rust and SQLite as durable truth.");
+
+    let (bullet_page, _, bullet_item) = item_of(&mut lane, "#doc-bullet");
+    assert!(!bullet_page.controls);
+    assert_eq!(bullet_item.text, "Stream workspace walks cleanly");
+
+    let (table_page, _, table_item) = item_of(&mut lane, "#doc-table");
+    assert!(!table_page.controls);
+    assert_eq!(table_item.text, "Latency budget 120ms");
+
+    let (pw_page, _, pw_item) = item_of(&mut lane, "#doc-password");
+    assert!(pw_page.sensitive);
+    assert_eq!(pw_item.text, "");
+    assert_eq!(pw_item.name, "");
+
+    let (card_page, _, card_item) = item_of(&mut lane, "#doc-card");
+    assert!(card_page.sensitive);
+    assert_eq!(card_item.text, "");
+    assert_eq!(card_item.name, "");
+    assert!(
+        !serde_json::to_string(&card_item)
+            .unwrap()
+            .contains("CANARY-CARD-4111")
+    );
+    assert!(
+        !serde_json::to_string(&pw_item)
+            .unwrap()
+            .contains("CANARY-DOC-PW-9a1b2c")
+    );
+}
+
+#[test]
+fn text_selection_captures_contenteditable_blocks_and_same_origin_iframes_with_offset() {
+    let mut lane = Lane::open("/annotate.html");
+    lane.evaluate(
+        r#"(() => {
+            const range = document.createRange();
+            range.setStartBefore(document.getElementById('doc-heading'));
+            range.setEndAfter(document.getElementById('doc-para'));
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            return true;
+        })()"#,
+    );
+    let picked = lane
+        .capability
+        .port_mut()
+        .pick_text_selection()
+        .expect("selection read")
+        .expect("selection present");
+    assert!(picked.page.text.contains("Architecture Overview"));
+    assert!(
+        picked
+            .page
+            .text
+            .contains("Keep Rust and SQLite as durable truth.")
+    );
+    assert!(picked.page.text.contains('\n'));
+    assert!(!picked.page.sensitive);
+
+    // Clear top selection and select text inside the same-origin iframe.
+    let frame_top: f64 = lane
+        .evaluate(
+            r#"(() => {
+                window.getSelection().removeAllRanges();
+                const frame = document.getElementById('doc-frame');
+                const fdoc = frame.contentDocument;
+                const para = fdoc.getElementById('iframe-para');
+                const range = fdoc.createRange();
+                range.selectNodeContents(para);
+                const sel = frame.contentWindow.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(range);
+                return frame.getBoundingClientRect().top + window.scrollY;
+            })()"#,
+        )
+        .as_f64()
+        .expect("iframe top");
+    let iframe_picked = lane
+        .capability
+        .port_mut()
+        .pick_text_selection()
+        .expect("iframe selection read")
+        .expect("iframe selection present");
+    assert_eq!(iframe_picked.page.text, "Nested iframe editable paragraph");
+    assert!(
+        iframe_picked.page.rect.y >= frame_top + 4.0,
+        "iframe selection rect y={} should include iframe offset >= {}",
+        iframe_picked.page.rect.y,
+        frame_top + 4.0
+    );
+}

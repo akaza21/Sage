@@ -20,6 +20,7 @@ it("covers every native browser shortcut action and its native-only aliases", ()
     NewTab: "New browser tab",
     CloseTab: "Close browser tab",
     Stop: "Stop loading browser page",
+    Annotate: "Annotate page",
     LeaveAnnotate: "Leave browser annotation",
   };
   const nativeActions = [
@@ -61,6 +62,7 @@ it("lists every implemented browser shortcut with its browser-only scope", () =>
     ["Browser zoom out", "Ctrl+-"],
     ["Reset browser zoom", "Ctrl+0"],
     ["Stop loading browser page", "Esc"],
+    ["Annotate page", "Ctrl+Shift+A"],
     ["Native page zoom in", "Ctrl+="],
     ["Native page zoom out", "Ctrl+Subtract"],
     ["Leave browser annotation", "Esc"],

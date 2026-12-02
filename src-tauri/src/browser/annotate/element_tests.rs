@@ -149,12 +149,25 @@ fn an_unusable_role_becomes_generic_and_controls_and_bidi_are_dropped() {
 #[test]
 fn long_text_is_cut_between_words_and_settles_under_redaction() {
     let mut page = page();
-    page.text = format!("{} token=abcdefghij", "word ".repeat(203));
+    // Multi-paragraph excerpts up to 4096 bytes are preserved intact.
+    page.text = format!(
+        "Section 1\n\n{}\n\nSection 2\n\n{}",
+        "paragraph ".repeat(120),
+        "details ".repeat(120)
+    );
+    let multi = pick(&page, "text", "Section 1", "browser-1", "https://e.com/").unwrap();
+    assert!(multi.text.len() > 1024);
+    assert!(multi.text.contains("Section 2"));
+
+    page.text = format!("{} token=abcdefghij", "word ".repeat(TEXT_BYTES / 5 - 2));
     let picked = pick(&page, "button", "", "browser-1", "https://e.com/").unwrap();
     assert!(picked.text.len() <= TEXT_BYTES);
     assert!(!picked.text.contains("abcdefghij"));
     assert_eq!(redact_console(&picked.text), picked.text);
-    page.text = format!("{}token=abcdefghijklmnopqrstuvwxyz", "w ".repeat(505));
+    page.text = format!(
+        "{}token=abcdefghijklmnopqrstuvwxyz",
+        "w ".repeat(TEXT_BYTES / 2 - 7)
+    );
     let picked = pick(&page, "button", "", "browser-1", "https://e.com/").unwrap();
     assert!(picked.text.len() <= TEXT_BYTES);
     assert_eq!(redact_console(&picked.text), picked.text);
@@ -373,13 +386,23 @@ fn a_whole_entry_over_eight_kib_is_rejected() {
     element.name = "b".repeat(NAME_BYTES);
     element.title = "c".repeat(TITLE_BYTES);
     element.selector = "d".repeat(SELECTOR_BYTES);
-    element.comment = "e".repeat(ATTACHED_CONTEXT_NOTE_BYTES);
+    element.comment = "e".repeat(2048);
     assert_eq!(validate(&element), Ok(()));
     element.url = format!("https://example.com/{}", "f/".repeat(1000));
     assert_eq!(
         validate(&element),
         Err("browser element entry rejected".into())
     );
+}
+
+#[test]
+fn pick_shrinks_heavily_escaped_text_to_fit_entry_budget() {
+    let mut page = page();
+    page.text = "\"\n".repeat(TEXT_BYTES / 2);
+    let long_url = format!("https://example.com/{}", "a/".repeat(950));
+    let picked = pick(&page, "text", "Excerpt", "browser-1", &long_url).unwrap();
+    let confirmed = confirm(&picked, 1, "").unwrap();
+    assert!(serde_json::to_vec(&confirmed).unwrap().len() <= ENTRY_BYTES);
 }
 
 #[test]

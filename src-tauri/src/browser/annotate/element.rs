@@ -19,7 +19,7 @@ const TITLE_BYTES: usize = 256;
 const SELECTOR_BYTES: usize = 512;
 const ROLE_BYTES: usize = BROWSER_LIMITS.node_role_bytes;
 const NAME_BYTES: usize = 256;
-const TEXT_BYTES: usize = 1024;
+const TEXT_BYTES: usize = 4096;
 const ENTRY_BYTES: usize = 8 * 1024;
 const COORDINATE_MAX: i64 = 10_000_000;
 const EXTENT_MAX: i64 = 100_000;
@@ -203,7 +203,7 @@ pub(crate) fn pick(
     tab_id: &str,
     url: &str,
 ) -> Result<Picked, String> {
-    let picked = Picked {
+    let mut picked = Picked {
         tab_id: tab_id.to_owned(),
         url: redact_url(url),
         title: settled(&page.title, TITLE_BYTES, false),
@@ -220,6 +220,12 @@ pub(crate) fn pick(
         bounds: element_box(page.rect)?,
         outline: outline(page.rect)?,
     };
+    while confirm(&picked, 1, "") == Err("browser element entry rejected".into())
+        && !picked.text.is_empty()
+    {
+        let next_limit = picked.text.len() / 2;
+        picked.text = settled(&picked.text, next_limit, true);
+    }
     confirm(&picked, 1, "")?;
     Ok(picked)
 }

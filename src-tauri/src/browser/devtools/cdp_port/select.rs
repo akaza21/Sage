@@ -16,12 +16,16 @@ const FRAME_BYTES: usize = 8_000_000;
 /// Steps use `:nth-child(k of tag)` because `tag:pseudo` would read as a URL
 /// scheme to `redact_console` and fail the send-time check. It never reads a
 /// form control's value, and `controls` says when the accessible name may
-/// embed one. Text the user cannot see is skipped, and password, hidden, card
-/// and one-time-code fields are `sensitive`. The viewport is the visual one,
-/// so a pinch-zoomed page frames what it shows.
+/// embed one. Rich `[contenteditable]` documents remain readable while
+/// `<input>`, `<textarea>`, `<select>`, and password, hidden, card, and
+/// one-time-code fields stay skipped/redacted. Text the user cannot see is
+/// skipped, and elements inside same-origin iframes shift their boxes into
+/// top-page coordinates.
 const READ_ELEMENT: &str = r#"function () {
   const root = this;
-  if (!(root instanceof Element)) return null;
+  if (!root || root.nodeType !== 1) return null;
+  const doc = root.ownerDocument || document;
+  const win = doc.defaultView || window;
   const step = (node) => {
     const tag = CSS.escape(node.localName);
     if (!node.parentElement) return tag;
@@ -30,53 +34,80 @@ const READ_ELEMENT: &str = r#"function () {
   };
   const anchored = [], positional = [];
   let anchor = false;
-  for (let node = root; node && positional.length < 16; node = node.parentElement) {
+  for (let node = root; node && positional.length < 16; ) {
     positional.unshift(step(node));
-    if (anchor) continue;
-    if (/^[A-Za-z][\w-]{0,63}$/.test(node.id) && document.querySelectorAll(`#${node.id}`).length === 1) {
-      anchored.unshift(`#${node.id}`);
-      anchor = true;
-    } else anchored.unshift(step(node));
+    if (!anchor) {
+      const scope = node.getRootNode ? node.getRootNode() : doc;
+      if (/^[A-Za-z][\w-]{0,63}$/.test(node.id) && scope.querySelectorAll && scope.querySelectorAll(`#${node.id}`).length === 1) {
+        anchored.unshift(`#${node.id}`);
+        anchor = true;
+      } else anchored.unshift(step(node));
+    }
+    node = node.parentElement || (node.getRootNode && node.getRootNode().host) || null;
   }
-  const editable = '[contenteditable]:not([contenteditable="false"])';
-  const control = `input, textarea, select, ${editable}`;
+  const control = 'input, textarea, select';
   const skip = `${control}, option, script, style, noscript, template, [aria-hidden="true"]`;
-  const labels = [...(root.labels || []), ...(root.getAttribute('aria-labelledby') || '').split(/\s+/).map((id) => id && document.getElementById(id))];
-  const controls = root.matches(editable) || !!root.querySelector(control)
+  const sensitiveAutocomplete = (el) =>
+    /(^|\s)(cc-|one-time-code|current-password|new-password)/.test((el.getAttribute('autocomplete') || '').toLowerCase());
+  const isSensitiveNode = (el) =>
+    (el.localName === 'input' && (el.type === 'password' || el.type === 'hidden')) || sensitiveAutocomplete(el);
+  const hasSensitiveAncestor = (el) => {
+    for (let cur = el; cur; cur = cur.parentElement) {
+      if (isSensitiveNode(cur)) return true;
+    }
+    return false;
+  };
+  const labels = [...(root.labels || []), ...(root.getAttribute('aria-labelledby') || '').split(/\s+/).map((id) => id && doc.getElementById(id))];
+  const controls = !!root.querySelector(control)
     || labels.some((label) => label && [label, ...label.querySelectorAll(control)].some((node) => node !== root && node.matches(control)));
-  const vv = visualViewport;
+  const sensitive = hasSensitiveAncestor(root);
+  const vv = win.visualViewport;
   const seen = { left: vv.offsetLeft, top: vv.offsetTop, right: vv.offsetLeft + vv.width, bottom: vv.offsetTop + vv.height };
   const rect = root.getBoundingClientRect();
   const meets = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   const alpha = (color) => color === 'transparent' ? 0 : parseFloat((color.match(/^rgba\(.*,\s*([\d.]+)\)$|\/\s*([\d.]+)\)$/) || []).slice(1).find(Boolean) ?? '1');
-  const range = document.createRange();
+  const range = doc.createRange();
   const pieces = [];
   let length = 0;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node && length < 2048; node = walker.nextNode()) {
-    const parent = node.parentElement;
-    if (!parent || parent.closest(skip)) continue;
-    if (!parent.checkVisibility({ visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true })) continue;
-    const style = getComputedStyle(parent);
-    if (parseFloat(style.fontSize) < 2 || alpha(style.color) < 0.1 || alpha(style.webkitTextFillColor) < 0.1) continue;
-    range.selectNodeContents(node);
-    const box = range.getBoundingClientRect();
-    if (box.width === 0 || box.height === 0 || !meets(box, seen) || !meets(box, rect)) continue;
-    const text = node.data.replace(/\s+/g, ' ').trim();
-    if (text) { pieces.push(text); length += text.length + 1; }
+  if (!sensitive) {
+    const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node && length < 4096; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (!parent || parent.closest(skip) || hasSensitiveAncestor(parent)) continue;
+      if (!parent.checkVisibility({ visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true })) continue;
+      const style = win.getComputedStyle(parent);
+      if (parseFloat(style.fontSize) < 2 || alpha(style.color) < 0.1 || alpha(style.webkitTextFillColor) < 0.1) continue;
+      range.selectNodeContents(node);
+      const box = range.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0 || !meets(box, seen) || !meets(box, rect)) continue;
+      const text = node.data.replace(/\s+/g, ' ').trim();
+      if (text) { pieces.push(text); length += text.length + 1; }
+    }
   }
-  const autocomplete = (root.getAttribute('autocomplete') || '').toLowerCase();
-  const sensitive = (root instanceof HTMLInputElement && (root.type === 'password' || root.type === 'hidden'))
-    || /(^|\s)(cc-|one-time-code|current-password|new-password)/.test(autocomplete);
+  let topWin = win;
+  let offsetX = 0;
+  let offsetY = 0;
+  try {
+    while (topWin !== topWin.parent && topWin.frameElement) {
+      const frameEl = topWin.frameElement;
+      const frameRect = frameEl.getBoundingClientRect();
+      const frameStyle = topWin.parent.getComputedStyle(frameEl);
+      offsetX += frameRect.left + (parseFloat(frameStyle.borderLeftWidth) || 0) + (parseFloat(frameStyle.paddingLeft) || 0);
+      offsetY += frameRect.top + (parseFloat(frameStyle.borderTopWidth) || 0) + (parseFloat(frameStyle.paddingTop) || 0);
+      topWin = topWin.parent;
+    }
+  } catch {}
+  const topVv = topWin.visualViewport;
+  const topDoc = topWin.document;
   return {
     selector: anchored.join(' > '),
     positional: positional.join(' > '),
-    text: pieces.join(' ').slice(0, 2048),
+    text: pieces.join(' ').slice(0, 4096),
     sensitive,
     controls,
-    title: document.title.slice(0, 1024),
-    rect: { x: rect.left + scrollX, y: rect.top + scrollY, width: rect.width, height: rect.height },
-    viewport: { x: vv.pageLeft, y: vv.pageTop, width: innerWidth / vv.scale, height: innerHeight / vv.scale, clientWidth: vv.width, clientHeight: vv.height, scale: devicePixelRatio * vv.scale },
+    title: (topDoc.title || '').slice(0, 1024),
+    rect: { x: rect.left + offsetX + topWin.scrollX, y: rect.top + offsetY + topWin.scrollY, width: rect.width, height: rect.height },
+    viewport: { x: topVv.pageLeft, y: topVv.pageTop, width: topWin.innerWidth / topVv.scale, height: topWin.innerHeight / topVv.scale, clientWidth: topVv.width, clientHeight: topVv.height, scale: topWin.devicePixelRatio * topVv.scale },
   };
 }"#;
 
@@ -116,27 +147,15 @@ impl<T: CdpTransport> CdpPort<T> {
         navigation: u64,
     ) -> Result<(PageElement, String, String), BrowserFailure> {
         let deadline = Instant::now() + READ_TIMEOUT;
-        let value = self.in_agent_world(Some(navigation), true, deadline, |context, _| {
-            let resolved = self.read(
-                "DOM.resolveNode",
-                json!({"backendNodeId": backend_node_id, "executionContextId": context}),
-                deadline,
-            )?;
-            let object = resolved["object"]["objectId"]
-                .as_str()
-                .ok_or(BrowserFailure::StaleHandle)?;
-            let result = self.read(
-                "Runtime.callFunctionOn",
-                json!({"objectId": object, "functionDeclaration": READ_ELEMENT, "returnByValue": true}),
-                deadline,
-            );
-            let _ = self.read(
-                "Runtime.releaseObject",
-                json!({"objectId": object}),
-                deadline,
-            );
-            result
-        })?;
+        let value = match self.in_agent_world(Some(navigation), true, deadline, |context, _| {
+            self.resolve_and_read_element(backend_node_id, context, deadline)
+        }) {
+            Ok(value) => value,
+            Err(BrowserFailure::Unavailable) => {
+                self.resolve_in_child_frames(backend_node_id, deadline)?
+            }
+            Err(error) => return Err(error),
+        };
         if value.get("exceptionDetails").is_some() {
             return Err(BrowserFailure::Unavailable);
         }
@@ -145,14 +164,65 @@ impl<T: CdpTransport> CdpPort<T> {
         if !page.viewport.admitted() {
             return Err(BrowserFailure::Unavailable);
         }
-        let tree = self.read(
+        let (role, name) = match self.read(
             "Accessibility.getPartialAXTree",
             json!({"backendNodeId": backend_node_id, "fetchRelatives": false}),
             deadline,
+        ) {
+            Ok(tree) => {
+                let node = &tree["nodes"][0];
+                let text = |field: &str| node[field]["value"].as_str().unwrap_or("").to_owned();
+                (text("role"), text("name"))
+            }
+            Err(_) => (String::new(), String::new()),
+        };
+        Ok((page, role, name))
+    }
+
+    fn resolve_and_read_element(
+        &self,
+        backend_node_id: u64,
+        context: u64,
+        deadline: Instant,
+    ) -> Result<Value, BrowserFailure> {
+        let resolved = self.read(
+            "DOM.resolveNode",
+            json!({"backendNodeId": backend_node_id, "executionContextId": context}),
+            deadline,
         )?;
-        let node = &tree["nodes"][0];
-        let text = |field: &str| node[field]["value"].as_str().unwrap_or("").to_owned();
-        Ok((page, text("role"), text("name")))
+        let object = resolved["object"]["objectId"]
+            .as_str()
+            .ok_or(BrowserFailure::StaleHandle)?;
+        let result = self.read(
+            "Runtime.callFunctionOn",
+            json!({"objectId": object, "functionDeclaration": READ_ELEMENT, "returnByValue": true}),
+            deadline,
+        );
+        let _ = self.read(
+            "Runtime.releaseObject",
+            json!({"objectId": object}),
+            deadline,
+        );
+        result
+    }
+
+    fn resolve_in_child_frames(
+        &self,
+        backend_node_id: u64,
+        deadline: Instant,
+    ) -> Result<Value, BrowserFailure> {
+        for frame_id in self.child_frame_ids(deadline)? {
+            let Ok(context) = self.create_isolated_world_for_frame(&frame_id, deadline) else {
+                continue;
+            };
+            if let Ok(value) = self.resolve_and_read_element(backend_node_id, context, deadline)
+                && value.get("exceptionDetails").is_none()
+                && !value["result"]["value"].is_null()
+            {
+                return Ok(value);
+            }
+        }
+        Err(BrowserFailure::Unavailable)
     }
 
     /// DOM and the overlay stay enabled so `start_inspect` resumes hovering. The
@@ -252,6 +322,133 @@ fn jpeg_size(data: &str) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_element_allows_contenteditable_while_skipping_form_controls() {
+        assert!(READ_ELEMENT.contains("const control = 'input, textarea, select';"));
+        assert!(!READ_ELEMENT.contains("contenteditable"));
+        assert!(READ_ELEMENT.contains("one-time-code|current-password|new-password"));
+    }
+
+    #[test]
+    fn pick_element_resolves_child_frame_nodes_in_isolated_world() {
+        use crate::browser::devtools::{snapshot::DocumentStamp, transport::Settled};
+        use std::sync::Mutex;
+
+        struct IframeTransport {
+            calls: Mutex<Vec<String>>,
+        }
+
+        impl CdpTransport for IframeTransport {
+            fn call(
+                &self,
+                _: &str,
+                _: &str,
+                _: usize,
+                _: Duration,
+            ) -> Result<String, BrowserFailure> {
+                unreachable!("element pick must stay permitless")
+            }
+
+            fn observe(
+                &self,
+                method: &str,
+                params: &str,
+                _: usize,
+                _: Duration,
+            ) -> Result<String, BrowserFailure> {
+                self.calls.lock().unwrap().push(method.to_owned());
+                let params: Value = serde_json::from_str(params).unwrap();
+                match method {
+                    "Target.getTargetInfo" => {
+                        Ok(json!({"targetInfo": {"targetId": "main"}}).to_string())
+                    }
+                    "Page.createIsolatedWorld" => {
+                        let id = if params["frameId"] == "main" { 10 } else { 20 };
+                        Ok(json!({"executionContextId": id}).to_string())
+                    }
+                    "Page.getFrameTree" => Ok(json!({
+                        "frameTree": {
+                            "frame": {"id": "main"},
+                            "childFrames": [{"frame": {"id": "iframe-1"}}]
+                        }
+                    })
+                    .to_string()),
+                    "DOM.resolveNode" if params["executionContextId"] == 10 => {
+                        Err(BrowserFailure::Unavailable)
+                    }
+                    "DOM.resolveNode" if params["executionContextId"] == 20 => {
+                        Ok(json!({"object": {"objectId": "obj-child"}}).to_string())
+                    }
+                    "Runtime.evaluate" => Ok(r#"{"result":{"value":0}}"#.into()),
+                    "Runtime.callFunctionOn" => Ok(json!({
+                        "result": {
+                            "value": {
+                                "selector": "#doc > h2",
+                                "positional": "html > body > div > h2",
+                                "text": "Editable Heading",
+                                "sensitive": false,
+                                "controls": false,
+                                "title": "Parent Doc",
+                                "rect": {"x": 120.0, "y": 240.0, "width": 300.0, "height": 32.0},
+                                "viewport": {
+                                    "x": 0.0, "y": 0.0,
+                                    "width": 1200.0, "height": 800.0,
+                                    "clientWidth": 1200.0, "clientHeight": 800.0,
+                                    "scale": 1.0
+                                }
+                            }
+                        }
+                    })
+                    .to_string()),
+                    "Runtime.releaseObject" => Ok("{}".into()),
+                    "Accessibility.getPartialAXTree" => Ok(json!({
+                        "nodes": [{
+                            "role": {"value": "heading"},
+                            "name": {"value": "Editable Heading"}
+                        }]
+                    })
+                    .to_string()),
+                    "Overlay.setInspectMode" | "Overlay.hideHighlight" | "Overlay.setShowHinge" => {
+                        Ok("{}".into())
+                    }
+                    "Page.captureScreenshot" => {
+                        use base64::{Engine, engine::general_purpose::STANDARD};
+                        let jpeg = [
+                            0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x03, 0x20, 0x04, 0xB0, 0x03,
+                        ];
+                        Ok(json!({"data": STANDARD.encode(jpeg)}).to_string())
+                    }
+                    other => panic!("unexpected CDP method: {other}"),
+                }
+            }
+
+            fn stamp(&self) -> Result<DocumentStamp, BrowserFailure> {
+                Ok(DocumentStamp {
+                    navigation_id: 1,
+                    generation: 1,
+                })
+            }
+
+            fn issued(&self) -> bool {
+                false
+            }
+
+            fn settled(&self, _: DocumentStamp) -> Result<Option<Settled>, BrowserFailure> {
+                Ok(None)
+            }
+        }
+
+        let port = CdpPort::new(IframeTransport {
+            calls: Mutex::new(Vec::new()),
+        });
+        let picked = port.pick_element(99).expect("child frame pick succeeds");
+        assert_eq!(picked.page.text, "Editable Heading");
+        assert_eq!(picked.role, "heading");
+        assert_eq!(picked.name, "Editable Heading");
+        assert_eq!(picked.page.rect.x, 120.0);
+        assert_eq!(picked.page.rect.y, 240.0);
+    }
 
     #[test]
     fn a_click_report_names_one_positive_backend_node() {

@@ -16,6 +16,7 @@ const labels: Record<BrowserShortcut, string> = {
   zoomOut: "Browser zoom out",
   zoomReset: "Reset browser zoom",
   stop: "Stop loading browser page",
+  annotate: "Annotate page",
 };
 
 /** The in-app browser's own shortcuts, listed under the Keyboard page. */
@@ -29,9 +30,9 @@ export function SettingsBrowserShortcuts() {
       <p className="settings-surface__group-note">
         Only while focus is inside the browser pane. Esc stops a loading page.
         On a native page Esc leaves annotation mode first, even while idle;
-        press Esc again to stop a page that is still loading. These browser
-        chords use Control, not Command, on every platform; zoom in also accepts
-        the numeric keypad Add key.
+        press Esc again to stop loading. These browser chords use Control, not
+        Command, on every platform; zoom in also accepts the numeric keypad Add
+        key.
       </p>
       <table className="settings-surface__keymap">
         <tbody>

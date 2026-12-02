@@ -10,7 +10,8 @@ export type BrowserShortcut =
   | "newTab"
   | "closeTab"
   | "history"
-  | "stop";
+  | "stop"
+  | "annotate";
 
 interface BrowserShortcutBinding {
   action: BrowserShortcut;
@@ -18,7 +19,7 @@ interface BrowserShortcutBinding {
   keys: readonly string[];
   ctrl?: true;
   alt?: true;
-  shift?: "allowed";
+  shift?: true | "allowed";
   shiftedCode?: string;
   loadingOnly?: true;
 }
@@ -44,6 +45,13 @@ export const BROWSER_SHORTCUT_BINDINGS: readonly BrowserShortcutBinding[] = [
   { action: "zoomOut", chord: "Ctrl+-", keys: ["-"], ctrl: true },
   { action: "zoomReset", chord: "Ctrl+0", keys: ["0"], ctrl: true },
   { action: "stop", chord: "Esc", keys: ["escape"], loadingOnly: true },
+  {
+    action: "annotate",
+    chord: "Ctrl+Shift+A",
+    keys: ["a"],
+    ctrl: true,
+    shift: true,
+  },
 ];
 
 export function browserShortcutFor(
@@ -56,7 +64,8 @@ export function browserShortcutFor(
     (binding) =>
       event.ctrlKey === Boolean(binding.ctrl) &&
       event.altKey === Boolean(binding.alt) &&
-      (!event.shiftKey || binding.shift === "allowed") &&
+      (binding.shift === "allowed" ||
+        event.shiftKey === Boolean(binding.shift)) &&
       (!binding.loadingOnly || loading) &&
       (binding.keys.includes(key) || binding.shiftedCode === event.code),
   )?.action;

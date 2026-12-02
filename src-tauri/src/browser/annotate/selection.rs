@@ -89,7 +89,54 @@ pub(crate) fn escape(app: &AppHandle, label: &str) {
     });
 }
 
+/// Focus-safe Annotate trigger from a native WebView2 accelerator (`Ctrl+Shift+A`).
+/// Runs on its own thread so WebView2's main thread stays free for CDP calls
+/// while focus (and any active ProseMirror/editor selection) remains intact.
+#[cfg_attr(
+    not(windows),
+    expect(dead_code, reason = "only the Windows build uses it")
+)]
+pub(crate) fn trigger(app: &AppHandle, label: &str) {
+    let app = app.clone();
+    let label = label.to_owned();
+    std::thread::spawn(move || {
+        let state = app.state::<BrowserState>();
+        let overlay = NativeOverlay(&state, &app);
+        let _ = state.annotate.run(
+            |change| emit(&app, change),
+            |mode| {
+                if mode.tab.as_deref() == Some(&label) {
+                    return mode.trigger(&overlay, &label, &|| state.annotate.freeze(&label));
+                }
+                let admitted = state
+                    .tabs
+                    .lock()
+                    .map_err(|_| "browser unavailable".to_owned())
+                    .and_then(|tabs| super::target(&tabs, &label));
+                match admitted {
+                    Ok(_) => mode.trigger(&overlay, &label, &|| state.annotate.freeze(&label)),
+                    Err(error) => (Vec::new(), Err(error)),
+                }
+            },
+        );
+    });
+}
+
 impl AnnotateMode {
+    pub(super) fn trigger(
+        &mut self,
+        overlay: &impl InspectOverlay,
+        label: &str,
+        freeze: &dyn Fn(),
+    ) -> (Vec<AnnotateChange>, Result<(), String>) {
+        if self.tab.as_deref() == Some(label) {
+            if self.pending.is_some() {
+                return (Vec::new(), Ok(()));
+            }
+            return self.leave(overlay, label, Exit::Reveal);
+        }
+        self.start_with_selection(overlay, label, freeze)
+    }
     pub(super) fn escape(
         &mut self,
         overlay: &impl InspectOverlay,
