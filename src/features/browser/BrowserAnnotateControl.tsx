@@ -8,6 +8,7 @@ import {
 } from "../../ports/nativeBrowserPort";
 import { registerBrowserElementSink } from "../../app/browserAnnotations";
 import { browserElementChatSink } from "../../app/browserElementChatSink";
+import { consumeEscape } from "./browserPopover";
 import { subscribeBrowserTab } from "./browserTabEvents";
 const BrowserAnnotateComment = lazy(() => import("./BrowserAnnotatePopover"));
 
@@ -78,9 +79,7 @@ export function BrowserAnnotateControl({
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => set(!active)}
         onKeyDown={(event) => {
-          if (event.key !== "Escape" || !active) return;
-          event.preventDefault();
-          event.stopPropagation();
+          if (!active || !consumeEscape(event)) return;
           if (selection) onControl("annotateCancel");
           else set(false);
         }}

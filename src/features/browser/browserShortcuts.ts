@@ -1,11 +1,11 @@
 import { useEffect, useRef, type RefObject } from "react";
-import { listenNative } from "../../ports/desktopRuntime";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { isEditableTextTarget } from "../../ui/editableTextTarget";
 import {
   browserShortcutFor,
   type BrowserShortcut,
 } from "./browserShortcutRegistry";
+import { subscribeBrowserTab } from "./browserTabEvents";
 
 export type { BrowserShortcut } from "./browserShortcutRegistry";
 
@@ -81,11 +81,6 @@ export function performBrowserShortcut(
   }
 }
 
-interface BrowserShortcutIntent {
-  tabId: string;
-  action: BrowserShortcut;
-}
-
 export function useBrowserShortcuts(
   root: RefObject<HTMLElement | null>,
   tabId: string,
@@ -114,21 +109,8 @@ export function useBrowserShortcuts(
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    let active = true;
-    let unlisten: (() => void) | undefined;
-    void listenNative<BrowserShortcutIntent>("browser:shortcut", (event) => {
-      if (active && event.payload.tabId === tabId) {
-        latest.current.onAction(event.payload.action);
-      }
-    })
-      .then((dispose) => {
-        if (active) unlisten = dispose;
-        else dispose();
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-      unlisten?.();
-    };
+    return subscribeBrowserTab("browser:shortcut", tabId, (payload) =>
+      latest.current.onAction(payload.action),
+    );
   }, [tabId]);
 }

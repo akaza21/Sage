@@ -3,6 +3,7 @@ import type { RailProviderQuotas } from "../features/chat/AgentRailFooter";
 import {
   CommandPanelPart,
   HarnessNoticePart,
+  SpacesPart,
 } from "../features/chat/lazyParts";
 import { useAgentSettingsState } from "../features/settings/agentSettingsState";
 import {
@@ -60,7 +61,11 @@ export function AgentIconRail({
   const hostLabel = `${hostName} · Running locally`;
 
   return (
-    <nav className="project-sidebar__icon-rail" aria-label="Sidebar sections">
+    <nav
+      className="project-sidebar__icon-rail"
+      aria-label="Sidebar sections"
+      data-spaces-drop-zone=""
+    >
       {RAIL_ITEMS.map(([target, label, Icon]) => (
         <button
           key={target}
@@ -84,6 +89,8 @@ export function AgentIconRail({
           <Icon size={18} aria-hidden="true" />
         </button>
       ))}
+      <span className="project-sidebar__rail-divider" aria-hidden="true" />
+      {!inert ? <SpacesPart part="AgentRailSpacesDock" /> : null}
       <span className="project-sidebar__rail-gap" />
       {!inert ? (
         <HarnessNoticePart

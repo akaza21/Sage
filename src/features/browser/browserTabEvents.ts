@@ -4,6 +4,10 @@ import type {
   BrowserPermissionSnapshot,
 } from "../../ports/nativeBrowserPort";
 import type { BrowserDownload } from "../../ports/nativeBrowserDownloadsPort";
+import type { BrowserShortcut } from "./browserShortcutRegistry";
+
+export const browserErrorMessage = (cause: unknown): string =>
+  String(cause).slice(0, 512);
 
 interface BrowserTabEvents {
   "browser:navigation": BrowserNavigation;
@@ -11,6 +15,7 @@ interface BrowserTabEvents {
   "browser:permissions": BrowserPermissionSnapshot;
   "browser:downloads": { tabId: string; downloads: BrowserDownload[] };
   "browser:annotate": BrowserAnnotateChange;
+  "browser:shortcut": { tabId: string; action: BrowserShortcut };
 }
 
 /** Owns a tab listener, including registration that finishes after disposal. */
@@ -34,10 +39,36 @@ export function subscribeBrowserTab<Event extends keyof BrowserTabEvents>(
     const initial = await read?.();
     if (active && initial) accept(initial, true);
   })().catch((cause) => {
-    if (active) onError?.(String(cause).slice(0, 512));
+    if (active) onError?.(browserErrorMessage(cause));
   });
   return () => {
     active = false;
     remove?.();
   };
+}
+
+/** Subscribes and drops a stale initial read if an event arrived first. */
+export function subscribeLatestBrowserTab<Event extends keyof BrowserTabEvents>(
+  name: Event,
+  tabId: string,
+  accept: (payload: BrowserTabEvents[Event]) => void,
+  read: () => Promise<BrowserTabEvents[Event]>,
+  onError?: (message: string) => void,
+): () => void {
+  let events = 0;
+  let readEpoch = 0;
+  return subscribeBrowserTab(
+    name,
+    tabId,
+    (payload, initial) => {
+      if (initial && readEpoch !== events) return;
+      if (!initial) events += 1;
+      accept(payload);
+    },
+    () => {
+      readEpoch = events;
+      return read();
+    },
+    onError,
+  );
 }

@@ -57,7 +57,45 @@ const detachBrowserTab = vi.fn(
   async (_projectId: string, _chatId: string) => undefined,
 );
 const stopBrowserTab = vi.fn(async (_tabId: string) => undefined);
+const pinnedAppsList: Array<Record<string, unknown>> = [];
+const pinBrowserApp = vi.fn(
+  async (input: { tabId?: string; url?: string; title?: string }) => {
+    const created = {
+      id: `app_${pinnedAppsList.length + 1}`,
+      title: input.title ?? "Example",
+      url: input.url ?? "https://example.com/",
+      allowedOrigin: "https://example.com",
+      iconKind: "monogram",
+      iconValue: "E",
+      scope: "global",
+      projectId: null,
+      agentAccess: "readOnly",
+      keepAlive: false,
+      sortOrder: pinnedAppsList.length,
+      lastActiveAt: 1,
+      createdAt: 1,
+      lifecycleState: "active",
+      boundTabId: input.tabId ?? null,
+      agentActive: false,
+    };
+    pinnedAppsList.push(created);
+    return created;
+  },
+);
+const unpinBrowserApp = vi.fn(async (appId: string) => {
+  const index = pinnedAppsList.findIndex((item) => item.id === appId);
+  if (index >= 0) pinnedAppsList.splice(index, 1);
+});
 vi.mock("../../ports/nativeInvoke", () => ({ isTauriRuntime: () => true }));
+vi.mock("../../ports/nativePinnedAppsPort", () => ({
+  listPinnedApps: vi.fn(async () => [...pinnedAppsList]),
+  pinBrowserApp: (input: { tabId?: string; url?: string; title?: string }) =>
+    pinBrowserApp(input),
+  updatePinnedApp: vi.fn(async () => null),
+  reorderPinnedApps: vi.fn(async () => [...pinnedAppsList]),
+  unpinBrowserApp: (appId: string) => unpinBrowserApp(appId),
+  openPinnedApp: vi.fn(async () => null),
+}));
 vi.mock("../../ports/nativeBrowserPort", () => ({
   openBrowser: (url?: string) => openBrowser(url),
   closeBrowser: vi.fn(async () => undefined),
@@ -131,6 +169,9 @@ it("shows an inert new tab with Sage tools and suggested sites", async () => {
   fireEvent.click(screen.getByRole("button", { name: "More options" }));
   expect(
     screen.getByRole("menuitem", { name: "Take a screenshot" }),
+  ).toBeDisabled();
+  expect(
+    screen.getByRole("menuitem", { name: "Pin to Spaces" }),
   ).toBeDisabled();
   expect(screen.getByRole("menuitem", { name: "Find in page" })).toBeDisabled();
   expect(screen.getByRole("menuitem", { name: "Print" })).toBeDisabled();
@@ -807,6 +848,9 @@ it("does not share a provisional URL while the page is loading", async () => {
   expect(
     screen.getByRole("menuitem", { name: "Take a screenshot" }),
   ).toBeDisabled();
+  expect(
+    screen.getByRole("menuitem", { name: "Pin to Spaces" }),
+  ).toBeDisabled();
 });
 it("shows a failed history retry without offering a mismatched origin", async () => {
   browserStatus.mockResolvedValueOnce({
@@ -873,4 +917,46 @@ it("discards a closed History page's pending result and reopens with fresh nativ
   ).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Close history" }));
   expect(screen.queryByRole("region", { name: "History" })).toBeNull();
+});
+
+it("pins and unpins the current page via the More options menu (Pin to Spaces)", async () => {
+  pinnedAppsList.length = 0;
+  pinBrowserApp.mockClear();
+  unpinBrowserApp.mockClear();
+  browserStatus.mockResolvedValue({
+    tabId: tab.id,
+    url: "https://example.com/docs",
+    title: "Example Docs",
+    revision: "2",
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+    zoomPercent: 100,
+  });
+  render(<BrowserSurface tab={tab} />);
+  await screen.findByLabelText("Secure connection");
+
+  fireEvent.click(screen.getByRole("button", { name: "More options" }));
+  const pinItem = screen.getByRole("menuitem", { name: "Pin to Spaces" });
+  expect(pinItem).toBeEnabled();
+  fireEvent.click(pinItem);
+
+  await waitFor(() =>
+    expect(pinBrowserApp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tabId: tab.id,
+        url: "https://example.com/docs",
+        title: "Example Docs",
+      }),
+    ),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "More options" }));
+  const unpinItem = await screen.findByRole("menuitem", {
+    name: "Unpin from Spaces",
+  });
+  expect(unpinItem).toBeEnabled();
+  fireEvent.click(unpinItem);
+
+  await waitFor(() => expect(unpinBrowserApp).toHaveBeenCalledWith("app_1"));
 });

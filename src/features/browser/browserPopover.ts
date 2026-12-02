@@ -35,15 +35,20 @@ export function useDismissOnOutsidePointer(
   }, [open]);
 }
 
+export function consumeEscape(event: KeyboardEvent): boolean {
+  if (event.key !== "Escape") return false;
+  event.preventDefault();
+  event.stopPropagation();
+  return true;
+}
+
 export function browserMenuKeyDown(
   event: KeyboardEvent<HTMLDivElement>,
   menu: HTMLElement | null,
   dismiss: () => void,
 ) {
-  if (event.key === "Escape") {
+  if (consumeEscape(event)) {
     // The menu is the innermost layer: Escape must not reach the pane.
-    event.preventDefault();
-    event.stopPropagation();
     dismiss();
     return;
   }

@@ -4,7 +4,7 @@ import {
   type BrowserDownload,
 } from "../../ports/nativeBrowserDownloadsPort";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
-import { subscribeBrowserTab } from "./browserTabEvents";
+import { subscribeLatestBrowserTab } from "./browserTabEvents";
 
 export function isActiveDownload(download: BrowserDownload): boolean {
   return (
@@ -23,20 +23,11 @@ export function useBrowserDownloads(tabId: string): BrowserDownload[] {
   } | null>(null);
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    let events = 0;
-    let readEpoch = 0;
-    return subscribeBrowserTab(
+    return subscribeLatestBrowserTab(
       "browser:downloads",
       tabId,
-      (payload, initial) => {
-        if (initial && readEpoch !== events) return;
-        if (!initial) events += 1;
-        setReported(payload);
-      },
-      async () => {
-        readEpoch = events;
-        return { tabId, downloads: await browserDownloads(tabId) };
-      },
+      setReported,
+      async () => ({ tabId, downloads: await browserDownloads(tabId) }),
     );
   }, [tabId]);
   return reported?.tabId === tabId ? reported.downloads : NONE;

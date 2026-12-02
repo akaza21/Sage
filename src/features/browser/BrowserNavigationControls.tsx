@@ -16,16 +16,20 @@ import type {
   BrowserControlAction,
   BrowserNavigation,
 } from "../../ports/nativeBrowserPort";
+import type { WorkbenchTab } from "../../domain/workbench";
+import { BrowserMenuPinControl } from "../chat/lazyParts";
 import { useAddressText, type BrowserPageIdentity } from "./browserAddressText";
 import { BrowserAnnotateControl } from "./BrowserAnnotateControl";
 import {
   browserMenuKeyDown,
+  consumeEscape,
   useDismissOnOutsidePointer,
 } from "./browserPopover";
 import { useBrowserToolbarOverflow } from "./useBrowserToolbarOverflow";
 import { useNativePageLayer } from "../../ui/nativePageLayers";
 
 export interface BrowserNavigationProps {
+  tab?: WorkbenchTab;
   navigation: BrowserNavigation | null;
   page: BrowserPageIdentity | null;
   address: string;
@@ -53,6 +57,7 @@ export interface BrowserNavigationProps {
 }
 
 export function BrowserNavigationControls({
+  tab,
   navigation,
   page,
   address,
@@ -80,6 +85,8 @@ export function BrowserNavigationControls({
 }: BrowserNavigationProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
+  const loading = Boolean(navigation?.loading);
+  const zoom = navigation?.zoomPercent ?? 100;
   const addressText = useAddressText(editing, page, address);
   const overflow = useBrowserToolbarOverflow(menuOpen, pageControls);
   useLayoutEffect(() => {
@@ -134,6 +141,22 @@ export function BrowserNavigationControls({
       {label}
     </button>
   );
+  const zoomButton = (
+    label: string,
+    text: string,
+    disabled: boolean,
+    onClick: () => void,
+  ) => (
+    <button
+      type="button"
+      role="menuitem"
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {text}
+    </button>
+  );
   const onMenuClickCapture = (event: MouseEvent<HTMLDivElement>) => {
     if (
       event.target instanceof Element &&
@@ -155,10 +178,10 @@ export function BrowserNavigationControls({
           ArrowRight,
         )}
         {navigationButton(
-          navigation?.loading ? "Stop loading" : "Reload",
-          navigation?.loading ? "stop" : "reload",
-          !navigation?.url && !navigation?.loading,
-          navigation?.loading ? X : RotateCw,
+          loading ? "Stop loading" : "Reload",
+          loading ? "stop" : "reload",
+          !navigation?.url && !loading,
+          loading ? X : RotateCw,
         )}
       </div>
       <BrowserAnnotateControl
@@ -196,9 +219,7 @@ export function BrowserNavigationControls({
           onBlur={() => setEditing(false)}
           onChange={(event) => onAddressChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
-            event.preventDefault();
-            event.stopPropagation();
+            if (!consumeEscape(event)) return;
             onAddressChange(navigation?.url ?? "");
             event.currentTarget.blur();
           }}
@@ -237,36 +258,25 @@ export function BrowserNavigationControls({
                 : "Open a page to print",
             )}
             {menuItem("Take a screenshot", onScreenshot, !page)}
+            {tab && (
+              <BrowserMenuPinControl
+                tab={tab}
+                page={page}
+                navigation={navigation}
+                menuOpen={menuOpen}
+                onRun={run}
+              />
+            )}
             <div className="browser-surface__menu-zoom">
               <span>Zoom</span>
-              <button
-                type="button"
-                role="menuitem"
-                aria-label="Zoom out"
-                disabled={!page || (navigation?.zoomPercent ?? 100) <= 50}
-                onClick={() => onZoom(-25)}
-              >
-                −
-              </button>
-              <span>{navigation?.zoomPercent ?? 100}%</span>
-              <button
-                type="button"
-                role="menuitem"
-                aria-label="Zoom in"
-                disabled={!page || (navigation?.zoomPercent ?? 100) >= 300}
-                onClick={() => onZoom(25)}
-              >
-                +
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                aria-label="Reset zoom"
-                disabled={!page}
-                onClick={onZoomReset}
-              >
-                ↺
-              </button>
+              {zoomButton("Zoom out", "−", !page || zoom <= 50, () =>
+                onZoom(-25),
+              )}
+              <span>{zoom}%</span>
+              {zoomButton("Zoom in", "+", !page || zoom >= 300, () =>
+                onZoom(25),
+              )}
+              {zoomButton("Reset zoom", "↺", !page, onZoomReset)}
             </div>
             {menuItem(
               deviceOpen ? "Hide device toolbar" : "Show device toolbar",
