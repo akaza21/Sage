@@ -254,7 +254,7 @@ fn malformed_tool_call_returns_invalid_params_and_keeps_the_session() {
     assert_eq!(value["error"]["code"], -32602);
     let listed = server.handle(&rpc("tools/list", json!({}))).unwrap();
     let value: Value = serde_json::from_slice(&listed).unwrap();
-    assert_eq!(value["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(value["result"]["tools"].as_array().unwrap().len(), 9);
 }
 
 #[test]
@@ -478,6 +478,7 @@ fn tools_list_is_exactly_the_eight_typed_browser_commands() {
     assert_eq!(
         names,
         [
+            "listSurfaces",
             "openTab",
             "navigate",
             "snapshotPage",
@@ -490,7 +491,7 @@ fn tools_list_is_exactly_the_eight_typed_browser_commands() {
     );
     for tool in tools {
         assert_eq!(tool["inputSchema"]["type"], "object");
-        if tool["name"] != "openTab" {
+        if tool["name"] != "openTab" && tool["name"] != "listSurfaces" {
             assert_eq!(
                 tool["inputSchema"]["properties"]["scope"]["additionalProperties"],
                 false
@@ -510,33 +511,33 @@ fn tools_list_is_exactly_the_eight_typed_browser_commands() {
         assert_eq!(tool["inputSchema"]["additionalProperties"], false);
     }
     assert_eq!(
-        tools[0]["inputSchema"]["properties"]["url"]["maxLength"],
+        tools[1]["inputSchema"]["properties"]["url"]["maxLength"],
         BROWSER_LIMITS.url_bytes
     );
-    assert_eq!(tools[2]["inputSchema"]["required"], json!([]));
+    assert_eq!(tools[3]["inputSchema"]["required"], json!([]));
     assert_eq!(
-        tools[3]["inputSchema"]["properties"]["action"]["oneOf"]
+        tools[4]["inputSchema"]["properties"]["action"]["oneOf"]
             .as_array()
             .unwrap()
             .len(),
         4
     );
     assert_eq!(
-        tools[4]["inputSchema"]["properties"]["condition"]["oneOf"]
+        tools[5]["inputSchema"]["properties"]["condition"]["oneOf"]
             .as_array()
             .unwrap()
             .len(),
         2
     );
     assert_eq!(
-        tools[4]["inputSchema"]["properties"]["timeoutMs"]["maximum"],
+        tools[5]["inputSchema"]["properties"]["timeoutMs"]["maximum"],
         BROWSER_LIMITS.wait_timeout_ms
     );
     assert_eq!(
-        tools[5]["inputSchema"]["properties"]["region"]["properties"]["width"]["maximum"],
+        tools[6]["inputSchema"]["properties"]["region"]["properties"]["width"]["maximum"],
         BROWSER_LIMITS.screenshot_width
     );
-    for tool in &tools[6..] {
+    for tool in &tools[7..] {
         assert_eq!(
             tool["inputSchema"]["properties"]["limit"]["maximum"],
             BROWSER_LIMITS.diagnostic_entries
@@ -555,7 +556,7 @@ fn tools_list_accepts_standard_cursor_and_request_metadata() {
     ] {
         let bytes = server.handle(&rpc("tools/list", params)).unwrap();
         let value: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(value["result"]["tools"].as_array().map(Vec::len), Some(8));
+        assert_eq!(value["result"]["tools"].as_array().map(Vec::len), Some(9));
     }
     let invalid = server
         .handle(&rpc("tools/list", json!({"unexpected":true})))
@@ -750,4 +751,172 @@ fn artifact_capability_extends_tools_list_and_accepts_large_payload_while_boundi
         refused["result"]["content"][0]["text"],
         "The browser operation exceeded a configured limit."
     );
+}
+
+#[test]
+fn initialize_returns_instructions_and_pinned_app_tools_work_with_guardrails() {
+    use crate::acp::browser::{BrowserCommand, PinnedAppCallError};
+
+    struct PinnedPort {
+        seen_app: Option<String>,
+    }
+    impl BrowserCapability for PinnedPort {
+        fn list_surfaces(
+            &self,
+            _include_chat_tabs: bool,
+            include_pinned_apps: bool,
+        ) -> Result<Value, BrowserFailure> {
+            Ok(json!({
+                "surfaces": if include_pinned_apps {
+                    vec![json!({
+                        "surfaceKind": "pinnedApp",
+                        "appId": "app_jira",
+                        "title": "Jira",
+                        "origin": "https://acme.atlassian.net",
+                        "agentAccess": "readOnly",
+                        "lifecycleState": "cold"
+                    })]
+                } else {
+                    vec![]
+                }
+            }))
+        }
+
+        fn perform_pinned_app(
+            &mut self,
+            app_id: &str,
+            command: &BrowserCommand,
+        ) -> Result<BrowserResult, PinnedAppCallError> {
+            self.seen_app = Some(app_id.to_owned());
+            match command {
+                BrowserCommand::SnapshotPage {} if app_id == "app_jira" => {
+                    Ok(BrowserResult::SnapshotPage {
+                        navigation_epoch: 1,
+                        text: "Sprint board".into(),
+                        nodes: vec![],
+                    })
+                }
+                BrowserCommand::SnapshotPage {} if app_id == "app_sso" => {
+                    Err(PinnedAppCallError::OriginMismatch)
+                }
+                BrowserCommand::Act { .. } => Err(PinnedAppCallError::ReadOnlyBlocked),
+                BrowserCommand::Cdp { .. } => Err(PinnedAppCallError::CdpDisallowed),
+                _ => Err(PinnedAppCallError::Failure(BrowserFailure::Denied)),
+            }
+        }
+
+        fn perform(&mut self, _request: &BrowserRequest) -> Result<BrowserResult, BrowserFailure> {
+            Err(BrowserFailure::NoAttachment)
+        }
+    }
+
+    let (mut server, token) = BrowserMcpServer::issue_for_session(
+        PinnedPort { seen_app: None },
+        "session-pinned".into(),
+        1_000,
+    );
+    server.connect(&token, "session-pinned", 1_001).unwrap();
+
+    let init: Value =
+        serde_json::from_slice(&server.handle(&rpc("initialize", json!({}))).unwrap()).unwrap();
+    let instructions = init["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("listSurfaces"));
+    assert!(instructions.contains("appId"));
+
+    let list: Value =
+        serde_json::from_slice(&server.handle(&rpc("tools/list", json!({}))).unwrap()).unwrap();
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert!(tools.iter().any(|t| t["name"] == "listSurfaces"));
+    let snap_tool = tools.iter().find(|t| t["name"] == "snapshotPage").unwrap();
+    assert!(
+        snap_tool["inputSchema"]["properties"]["scope"]["properties"]
+            .get("appId")
+            .is_some()
+    );
+
+    let surfaces: Value = serde_json::from_slice(
+        &server
+            .handle(&rpc(
+                "tools/call",
+                json!({"name":"listSurfaces","arguments":{}}),
+            ))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(surfaces["result"]["isError"], false);
+    assert!(
+        surfaces["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("app_jira")
+    );
+
+    let snap: Value = serde_json::from_slice(
+        &server
+            .handle(&rpc(
+                "tools/call",
+                json!({"name":"snapshotPage","arguments":{"scope":{"appId":"app_jira"}}}),
+            ))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(snap["result"]["isError"], false);
+    assert!(
+        snap["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Sprint board")
+    );
+
+    let blocked_act: Value = serde_json::from_slice(
+        &server
+            .handle(&rpc(
+                "tools/call",
+                json!({
+                    "name":"act",
+                    "arguments":{
+                        "scope":{"appId":"app_jira"},
+                        "action":{"kind":"click","handle":"h1"}
+                    }
+                }),
+            ))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(blocked_act["result"]["isError"], true);
+    assert!(
+        blocked_act["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Read-only")
+    );
+
+    let sso: Value = serde_json::from_slice(
+        &server
+            .handle(&rpc(
+                "tools/call",
+                json!({"name":"snapshotPage","arguments":{"scope":{"appId":"app_sso"}}}),
+            ))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sso["result"]["isError"], true);
+    assert!(
+        sso["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("sign in manually")
+    );
+
+    // Mutually exclusive tabId + appId must be rejected.
+    let both: Value = serde_json::from_slice(
+        &server
+            .handle(&rpc(
+                "tools/call",
+                json!({"name":"snapshotPage","arguments":{"scope":{"tabId":1,"appId":"app_jira"}}}),
+            ))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(both.get("error").is_some());
 }

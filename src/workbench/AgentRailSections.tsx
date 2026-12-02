@@ -47,14 +47,10 @@ const RecentChatsPart = lazyParts<typeof RecentChatsChunk>(
 const ProjectMenuPart = lazyParts<typeof ProjectMenuChunk>(
   () => import("./AgentProjectMenu"),
 );
-
-interface AgentRailSectionProps {
-  id: string;
-  label: string;
-  collapsible?: boolean;
-  actions?: ReactNode;
-  children: ReactNode;
-}
+import type * as AppsSectionChunk from "./pinnedAppsLazy";
+const AppsSectionPart = lazyParts<typeof AppsSectionChunk>(
+  () => import("./pinnedAppsLazy"),
+);
 
 function AgentRailSection({
   id,
@@ -62,7 +58,13 @@ function AgentRailSection({
   collapsible = true,
   actions,
   children,
-}: AgentRailSectionProps) {
+}: {
+  id: string;
+  label: string;
+  collapsible?: boolean;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
   const collapsed = collapsible && agentRailSectionCollapsed(id);
   return (
     <section className="agent-rail-section" aria-label={label}>
@@ -195,32 +197,6 @@ function ProjectEntry({
   );
 }
 
-function FlatChatList({
-  items,
-  currentProjectId,
-}: {
-  items: ReadonlyArray<AgentRailChatItem>;
-  currentProjectId: string | null;
-}) {
-  return (
-    <div className="agent-rail-flat-list">
-      {items.map((item) => (
-        <NavigationPart
-          part="ProjectChatNavigation"
-          key={`${item.projectId}:${item.chat.id}`}
-          projectId={item.projectId}
-          chats={[item.chat]}
-          selected={item.projectId === currentProjectId}
-          hideArchived
-          flat
-          projectChatCount={item.projectChatCount}
-          allowArchiveLast={item.isInternal}
-        />
-      ))}
-    </div>
-  );
-}
-
 export function AgentRailSections({
   view = "home",
   pinned,
@@ -298,7 +274,21 @@ export function AgentRailSections({
   const pinnedSection =
     pinned.length > 0 ? (
       <AgentRailSection id="pinned" label="Pinned">
-        <FlatChatList items={pinned} currentProjectId={currentProjectId} />
+        <div className="agent-rail-flat-list">
+          {pinned.map((item) => (
+            <NavigationPart
+              part="ProjectChatNavigation"
+              key={`${item.projectId}:${item.chat.id}`}
+              projectId={item.projectId}
+              chats={[item.chat]}
+              selected={item.projectId === currentProjectId}
+              hideArchived
+              flat
+              projectChatCount={item.projectChatCount}
+              allowArchiveLast={item.isInternal}
+            />
+          ))}
+        </div>
       </AgentRailSection>
     ) : null;
 
@@ -350,10 +340,14 @@ export function AgentRailSections({
   );
   if (view === "projects") return projectsSection;
 
-  if (prefs.organize === "list") {
-    return (
-      <>
-        {pinnedSection}
+  return (
+    <>
+      <AppsSectionPart
+        part="AgentRailAppsSection"
+        currentProjectId={currentProjectId}
+      />
+      {pinnedSection}
+      {prefs.organize === "list" ? (
         <AgentRailSection
           id="recent"
           label="Conversations"
@@ -368,38 +362,35 @@ export function AgentRailSections({
             onSearchMore={onSearchMore}
           />
         </AgentRailSection>
-      </>
-    );
-  }
-
-  return (
-    <>
-      {pinnedSection}
-      {projectsSection}
-      {visibleRecent.length === 0 && archived.length === 0 ? null : (
-        <AgentRailSection
-          id="recent"
-          label="Conversations"
-          collapsible={false}
-          actions={
-            <button
-              type="button"
-              aria-label="New conversation"
-              data-tooltip=""
-              onClick={() => void createChat()}
+      ) : (
+        <>
+          {projectsSection}
+          {visibleRecent.length === 0 && archived.length === 0 ? null : (
+            <AgentRailSection
+              id="recent"
+              label="Conversations"
+              collapsible={false}
+              actions={
+                <button
+                  type="button"
+                  aria-label="New conversation"
+                  data-tooltip=""
+                  onClick={() => void createChat()}
+                >
+                  <Plus size={14} aria-hidden="true" />
+                </button>
+              }
             >
-              <Plus size={14} aria-hidden="true" />
-            </button>
-          }
-        >
-          <RecentChatsPart
-            part="AgentRecentChats"
-            items={visibleRecent}
-            groups={archived}
-            currentProjectId={currentProjectId}
-            recent
-          />
-        </AgentRailSection>
+              <RecentChatsPart
+                part="AgentRecentChats"
+                items={visibleRecent}
+                groups={archived}
+                currentProjectId={currentProjectId}
+                recent
+              />
+            </AgentRailSection>
+          )}
+        </>
       )}
     </>
   );

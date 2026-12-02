@@ -20,6 +20,9 @@ pub(crate) async fn close_browser_tab(
         if let Ok(mut popups) = state.popups.lock() {
             popups.forget_child(&tab_id);
         }
+        if state.pinned_apps.unbind_tab(&tab_id).is_some() {
+            let _ = app.emit_to("main", "browser:pinned-apps-changed", ());
+        }
         finish_browser_tab_close(&state.downloads, &state.permissions, &tab_id, |id| {
             app.state::<crate::state::AppState>()
                 .acp

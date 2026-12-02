@@ -67,7 +67,12 @@ pub(super) fn begin_clear<T>(
     if clearing_data.swap(true, Ordering::AcqRel) {
         return Err("browser data clearing is already in progress".into());
     }
-    Ok(tabs.entries.keys().cloned().collect())
+    Ok(tabs
+        .entries
+        .keys()
+        .chain(tabs.hibernated.keys())
+        .cloned()
+        .collect())
 }
 
 #[cfg(windows)]
@@ -184,6 +189,9 @@ pub(crate) async fn browser_clear_data(
             Ok(()) => result.closed_tab_ids.push(tab_id),
             Err(error) => result.error = Some(error),
         }
+    }
+    if let Err(error) = super::session_anchor::close_if_live(&app, &state).await {
+        result.error = Some(error);
     }
     // Every tab is closed, so no visit can follow this; visits queued
     // before it are removed with the rest. A history failure is reported

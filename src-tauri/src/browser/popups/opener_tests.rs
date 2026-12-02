@@ -64,8 +64,9 @@ fn native_popup_admission_counts_against_the_tab_cap() {
     }
     assert!(native_popup_target(&tabs, "browser-1", "about:blank").is_none());
     assert!(native_popup_target(&tabs, "browser-1", "https://example.com/").is_none());
-    tabs.entries.remove("browser-8");
-    tabs.opening.insert("browser-9".into());
+    tabs.entries.remove(&format!("browser-{MAX_BROWSER_TABS}"));
+    tabs.opening
+        .insert(format!("browser-{}", MAX_BROWSER_TABS + 1));
     assert!(native_popup_target(&tabs, "browser-1", "https://example.com/").is_none());
 }
 

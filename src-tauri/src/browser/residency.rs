@@ -15,9 +15,9 @@ use super::{
     platform::{self, BrowserPlatformBridge},
 };
 
-pub(crate) const FREEZE_AFTER: Duration = Duration::from_secs(120);
-pub(crate) const HIBERNATE_AFTER: Duration = Duration::from_secs(900);
-const SWEEP_INTERVAL: Duration = Duration::from_secs(30);
+pub(crate) const FREEZE_AFTER: Duration = Duration::from_secs(45);
+pub(crate) const HIBERNATE_AFTER: Duration = Duration::from_secs(180);
+const SWEEP_INTERVAL: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ResidencyTier {
@@ -34,6 +34,7 @@ pub(crate) struct ResidencyHold {
     pub(crate) pending_permissions: usize,
     pub(crate) loading: bool,
     pub(crate) covered: bool,
+    pub(crate) keep_alive: bool,
 }
 
 impl ResidencyHold {
@@ -44,6 +45,7 @@ impl ResidencyHold {
             || self.pending_permissions > 0
             || self.loading
             || self.covered
+            || self.keep_alive
     }
 }
 
@@ -92,6 +94,7 @@ pub(super) struct HibernatedTab {
     pub(super) history: BrowserHistory,
     pub(super) cover_snapshot: Option<String>,
     pub(super) agent: bool,
+    pub(super) keep_alive: bool,
 }
 
 impl<T> BrowserTabs<T> {
@@ -112,6 +115,7 @@ impl<T> BrowserTabs<T> {
             return false;
         };
         tab.covered = false;
+        tab.last_active_at = Instant::now();
         let was_frozen = matches!(tab.residency, ResidencyTier::Frozen { .. });
         tab.residency = ResidencyTier::Active;
         was_frozen
@@ -163,6 +167,8 @@ impl<T> BrowserTabs<T> {
                 last_error: None,
                 evidence: super::navigation::NavigationEvidence::default(),
                 residency: ResidencyTier::Active,
+                last_active_at: Instant::now(),
+                keep_alive: saved.keep_alive,
                 covered: false,
                 cover_snapshot: saved.cover_snapshot,
                 agent: saved.agent,
@@ -191,6 +197,7 @@ impl<T> BrowserTabs<T> {
                 history: tab.history,
                 cover_snapshot: tab.cover_snapshot,
                 agent: tab.agent,
+                keep_alive: tab.keep_alive,
             },
         );
         Some(tab.handle)
@@ -231,31 +238,48 @@ pub(crate) async fn ensure_live_tab(
     state: &BrowserState,
     tab_id: &str,
 ) -> Result<Webview, String> {
-    let existing = {
-        let mut tabs = state.tabs.lock().map_err(|error| error.to_string())?;
-        tabs.handle(tab_id).cloned().map(|webview| {
-            let was_frozen = tabs.mark_active(tab_id);
-            (webview, was_frozen)
-        })
-    };
-    if let Some((webview, was_frozen)) = existing {
-        if was_frozen {
-            let resume_view = webview.clone();
-            let _ = tauri::async_runtime::spawn_blocking(move || {
-                let _ = platform::bridge().set_web_lifecycle_state(&resume_view, false);
-            })
-            .await;
+    let mut wake_waits = 0u8;
+    let saved = loop {
+        enum Lookup {
+            Live(Webview, bool),
+            Wake(HibernatedTab),
+            WaitOpening,
+            Missing,
         }
-        return Ok(webview);
-    }
-
-    let saved = state
-        .tabs
-        .lock()
-        .map_err(|error| error.to_string())?
-        .take_for_wake(tab_id)?;
-    let Some(saved) = saved else {
-        return Err("browser tab unavailable".into());
+        let lookup = {
+            let mut tabs = state.tabs.lock().map_err(|error| error.to_string())?;
+            if let Some(webview) = tabs.handle(tab_id).cloned() {
+                let was_frozen = tabs.mark_active(tab_id);
+                Lookup::Live(webview, was_frozen)
+            } else if tabs.opening.contains(tab_id) {
+                Lookup::WaitOpening
+            } else if let Some(saved) = tabs.take_for_wake(tab_id)? {
+                Lookup::Wake(saved)
+            } else {
+                Lookup::Missing
+            }
+        };
+        match lookup {
+            Lookup::Live(webview, was_frozen) => {
+                if was_frozen {
+                    super::memory_target::resume(&webview);
+                    let resume_view = webview.clone();
+                    let _ = tauri::async_runtime::spawn_blocking(move || {
+                        let _ = platform::bridge().set_web_lifecycle_state(&resume_view, false);
+                    })
+                    .await;
+                }
+                return Ok(webview);
+            }
+            Lookup::Wake(saved) => break saved,
+            Lookup::WaitOpening if wake_waits < 80 => {
+                wake_waits += 1;
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            Lookup::WaitOpening | Lookup::Missing => {
+                return Err("browser tab unavailable".into());
+            }
+        }
     };
     let window = app.get_window("main").ok_or("main window unavailable")?;
     let target = saved.url.as_deref().and_then(|url| admit_url(url).ok());
@@ -301,6 +325,7 @@ pub(crate) async fn ensure_live_tab(
         "browser:residency",
         serde_json::json!({ "tabId": tab_id, "tier": "active" }),
     );
+    super::virtual_pool::evict_lru_excess(app, state, Some(tab_id)).await;
     Ok(webview)
 }
 
@@ -333,6 +358,7 @@ pub(crate) async fn sweep_once(app: &AppHandle, state: &BrowserState) {
                     .map_or(0, |perms| perms.pending(&label).len()),
                 loading: tab.loading,
                 covered: tab.covered,
+                keep_alive: tab.keep_alive,
             };
             let step =
                 evaluate_transition(&tab.residency, hold, now, FREEZE_AFTER, HIBERNATE_AFTER);
@@ -365,30 +391,21 @@ pub(crate) async fn sweep_once(app: &AppHandle, state: &BrowserState) {
     }
 
     for (_label, webview) in to_freeze {
+        super::memory_target::try_suspend(&webview);
         let _ = tauri::async_runtime::spawn_blocking(move || {
             let _ = platform::bridge().set_web_lifecycle_state(&webview, true);
         })
         .await;
     }
     for (_label, webview) in to_unfreeze {
+        super::memory_target::resume(&webview);
         let _ = tauri::async_runtime::spawn_blocking(move || {
             let _ = platform::bridge().set_web_lifecycle_state(&webview, false);
         })
         .await;
     }
-    for (label, webview) in to_hibernate {
-        #[cfg(windows)]
-        let _ = super::devtools::detach(&webview);
-        let closed =
-            lifecycle::close_webview_on_main_thread(app, &state.tabs, webview.clone(), false).await;
-        if let Ok(mut tabs) = state.tabs.lock() {
-            if closed.is_ok() {
-                tabs.hibernating.remove(&label);
-            } else {
-                tabs.rollback_hibernate(&label, webview);
-            }
-        }
-    }
+    super::virtual_pool::hibernate_webviews(app, state, to_hibernate).await;
+    super::virtual_pool::evict_lru_excess(app, state, None).await;
 }
 
 #[cfg(test)]
@@ -414,7 +431,7 @@ mod tests {
             evaluate_transition(
                 &hidden,
                 hold,
-                t0 + Duration::from_secs(60),
+                t0 + FREEZE_AFTER / 2,
                 FREEZE_AFTER,
                 HIBERNATE_AFTER
             ),
@@ -514,5 +531,31 @@ mod tests {
         let snap = tabs.snapshot("browser-1").unwrap();
         assert_eq!(snap.zoom_percent, 125);
         assert_eq!(snap.title.as_deref(), Some("Docs"));
+    }
+
+    #[test]
+    fn lru_eviction_caps_live_webviews_and_respects_active_and_keep_alive_tabs() {
+        let mut tabs = BrowserTabs::<usize>::new();
+        let t0 = Instant::now();
+        for index in 1..=6 {
+            let label = format!("browser-{index}");
+            tabs.insert(label.clone(), index, false);
+            if let Some(tab) = tabs.entries.get_mut(&label) {
+                tab.last_active_at = t0 + Duration::from_secs(index as u64);
+                tab.residency = ResidencyTier::Hidden { since: t0 };
+            }
+        }
+        // Keep browser-1 active (never evict) and browser-2 keep_alive (never evict).
+        tabs.entries.get_mut("browser-1").unwrap().residency = ResidencyTier::Active;
+        tabs.set_keep_alive("browser-2", true);
+        let evicted =
+            tabs.select_lru_evictions(4, Some("browser-6"), |_label, tab| ResidencyHold {
+                keep_alive: tab.keep_alive,
+                ..Default::default()
+            });
+        assert_eq!(
+            evicted,
+            vec!["browser-3".to_owned(), "browser-4".to_owned()]
+        );
     }
 }

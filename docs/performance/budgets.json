@@ -5,13 +5,13 @@
     "webInitialStaticClosureGzipBytes": 97452,
     "webPathJsGzipBytes": {
       "initial": 97452,
-      "agentOneChat": 207500,
+      "agentOneChat": 207700,
       "editorShell": 187377,
       "editorDiff": 190521,
       "editorSearch": 193112,
       "editorFile": 289989
     },
-    "webTotalJsGzipBytes": 460850,
+    "webTotalJsGzipBytes": 461200,
     "webTerminalLazyJsGzipBytes": 89516,
     "webSubagentLazyJsGzipBytes": 5580,
     "lazyFeatureChunks": [
@@ -444,6 +444,12 @@
         "maxGzipBytes": 826,
         "maxCssGzipBytes": 500,
         "reason": "Browser download rows, transfer actions and their CSS; loads only while the downloads panel is open."
+      },
+      {
+        "entry": "src/workbench/pinnedAppsLazy.ts",
+        "maxGzipBytes": 5400,
+        "maxCssGzipBytes": 1500,
+        "reason": "Pinned browser apps sidebar section, pin popover, and Zustand store; loads lazily in Agent mode and for active browser tabs."
       },
       {
         "entry": "src/features/browser/BrowserSurface.tsx",

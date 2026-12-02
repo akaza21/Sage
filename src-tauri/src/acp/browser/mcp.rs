@@ -14,6 +14,7 @@ use std::sync::Arc;
 mod artifacts;
 mod auth;
 mod developer;
+mod pinned;
 mod schema;
 pub(super) use artifacts::read_bounded_line;
 use artifacts::{call_artifact, json_rpc_error, valid_tools_list_params};
@@ -81,6 +82,8 @@ struct CallParams {
 struct ToolScope {
     #[serde(default)]
     tab_id: Option<u64>,
+    #[serde(default)]
+    app_id: Option<String>,
     #[serde(default)]
     session_id: Option<String>,
 }
@@ -177,7 +180,8 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
                 }
                 json!({
                     "protocolVersion":"2025-06-18","capabilities":{"tools":{}},
-                    "serverInfo":{"name":"sage-browser","version":env!("CARGO_PKG_VERSION")}
+                    "serverInfo":{"name":"sage-browser","version":env!("CARGO_PKG_VERSION")},
+                    "instructions":pinned::SERVER_INSTRUCTIONS
                 })
             }
             "tools/list" => {
@@ -272,6 +276,9 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
     ) -> Result<Value, BrowserMcpError> {
         let call: CallParams =
             serde_json::from_value(params).map_err(|_| BrowserMcpError::InvalidRequest)?;
+        if call.name == "listSurfaces" {
+            return pinned::dispatch_list_surfaces(&self.port, &call.arguments);
+        }
         let kind = match call.name.as_str() {
             "openTab" | "navigate" | "snapshotPage" | "act" | "waitFor" | "screenshot"
             | "readConsole" | "readNetwork" | "cdp" => call.name,
@@ -291,6 +298,17 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
             .is_some_and(|supplied| supplied != self.session_id)
         {
             return Err(BrowserMcpError::Unauthorized);
+        }
+        if let Some(app_id) = supplied_scope.app_id {
+            let req = pinned::PinnedDispatch {
+                session_id: &self.session_id,
+                fixed_scope: self.fixed_scope.is_some(),
+                tab_id_supplied: supplied_scope.tab_id.is_some(),
+                app_id: &app_id,
+                kind,
+                arguments,
+            };
+            return pinned::dispatch_pinned_scope(&mut self.port, req, dispatched);
         }
         let tab_id = if kind == "openTab" {
             if supplied_scope.tab_id.is_some() {

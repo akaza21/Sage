@@ -354,7 +354,9 @@ pub fn run() {
                 main_window.initialization_script(window_frame::initialization_script())
             };
             let main_window = match profile.webview_dir() {
-                Some(directory) => main_window.data_directory(directory.to_owned()),
+                Some(directory) => {
+                    main_window.data_directory(browser::profile::win32_webview_path(directory))
+                }
                 None => main_window,
             };
             main_window.build()?;

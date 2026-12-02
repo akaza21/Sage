@@ -52,6 +52,24 @@ pub(super) fn emit_snapshot(app: AppHandle, webview: Webview) {
             })
         {
             let _ = app.emit_to("main", "browser:navigation", state);
+            if !snapshot.loading
+                && snapshot.error.is_none()
+                && let Some(app_id) = app
+                    .state::<BrowserState>()
+                    .pinned_apps
+                    .bound_app_for_tab(webview.label())
+            {
+                let _ = app
+                    .state::<BrowserState>()
+                    .pinned_apps
+                    .store()
+                    .touch_active(
+                        &app_id,
+                        snapshot.committed_url.as_deref(),
+                        snapshot.favicon.as_deref(),
+                    );
+                let _ = app.emit_to("main", "browser:pinned-apps-changed", ());
+            }
         }
     });
 }

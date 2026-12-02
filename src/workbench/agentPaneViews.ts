@@ -48,12 +48,13 @@ export function clearPaneOverlays() {
   useSubagentPaneStore.getState().select(false);
 }
 
-export function selectAgentPaneView(id: string | null) {
+export function selectAgentPaneView(id: string | null, expand?: boolean) {
   if (id) clearPaneOverlays();
-  useAgentPaneViews.setState({
+  useAgentPaneViews.setState((s) => ({
     selected: id,
     tab: useWorkbenchStore.getState().activeTabId,
-  });
+    opened: expand ? s.opened + 1 : s.opened,
+  }));
 }
 
 export function showAgentPaneLauncher(chatId: string) {
@@ -92,9 +93,9 @@ export function useAgentPaneViewsFor(
     (!other && views.find((view) => view.id === selectedId)) || null;
   const seen = useRef(opened);
   useEffect(() => {
-    if (opened === seen.current) return;
+    if (opened > seen.current && !expanded && (selected || !selectedId))
+      onExpandedChange?.(true);
     seen.current = opened;
-    if (!expanded && selected) onExpandedChange?.(true);
-  }, [expanded, onExpandedChange, opened, selected]);
+  }, [expanded, onExpandedChange, opened, selected, selectedId]);
   return { views, selected, launcher };
 }

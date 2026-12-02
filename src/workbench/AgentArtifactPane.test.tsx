@@ -119,7 +119,7 @@ function mountArtifactHeader() {
 it("disables browser creation at capacity and explains it inside the pane", async () => {
   vi.stubGlobal("__TAURI_INTERNALS__", {});
   useWorkbenchStore.setState({
-    tabs: Array.from({ length: 8 }, (_, position) => ({
+    tabs: Array.from({ length: 64 }, (_, position) => ({
       id: `browser-${position}`,
       kind: "browser",
       title: `Page ${position}`,
