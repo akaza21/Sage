@@ -122,6 +122,7 @@ export function ApprovalCard({
   keyGuard,
   onKeyDown,
   kind,
+  headerIcon,
   title,
   count,
   headerExtra,
@@ -146,7 +147,8 @@ export function ApprovalCard({
   keyGuard: ReturnType<typeof useCardKeyGuard>;
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => void;
   kind: ComponentProps<typeof ToolKindIcon>["kind"];
-  title: string;
+  headerIcon?: ReactNode;
+  title: ReactNode;
   count: number;
   headerExtra?: ReactNode;
   headerEnd?: ReactNode;
@@ -179,7 +181,7 @@ export function ApprovalCard({
       onKeyDown={onKeyDown}
     >
       <header className="acp-permission-prompt__kind">
-        <ToolKindIcon kind={kind} />
+        {headerIcon ?? <ToolKindIcon kind={kind} />}
         <p className="acp-permission-prompt__question">{title}</p>
         {headerExtra}
         {count > 1 ? <span>1 of {count}</span> : null}

@@ -1,8 +1,23 @@
-import { useRef, useState, type ElementType } from "react";
+import { useRef, useState, type ElementType, type ReactNode } from "react";
 import type { UserInputQuestion } from "../../../domain/acp";
 import { USER_INPUT_TEXT_BYTES } from "../../../domain/acpPermission";
 import { utf8ByteLength } from "../../../domain/text";
 import { LazyFieldMic } from "../voice/LazyFieldMic";
+
+/** Renders backtick-delimited spans as inline code pills without markdown overhead. */
+export function renderInlineCode(text: string): ReactNode {
+  if (!text.includes("`")) return text;
+  const parts = text.split(/(`[^`\n]+`)/g);
+  return parts.map((part, at) =>
+    part.length > 2 && part.startsWith("`") && part.endsWith("`") ? (
+      <code key={at} className="acp-user-input__code">
+        {part.slice(1, -1)}
+      </code>
+    ) : (
+      part
+    ),
+  );
+}
 
 export type TextState =
   "empty" | "ok" | "tooLong" | "notNumber" | "badLength" | "outOfRange";
@@ -126,6 +141,8 @@ export function UserInputField({
   name,
   field,
   pending,
+  active = true,
+  headerShown = false,
   textRef,
   onChange,
 }: {
@@ -134,6 +151,8 @@ export function UserInputField({
   name: string;
   field: FieldState;
   pending: boolean;
+  active?: boolean;
+  headerShown?: boolean;
   textRef: (input: HTMLInputElement | HTMLTextAreaElement | null) => void;
   onChange: (next: FieldState) => void;
 }) {
@@ -187,14 +206,31 @@ export function UserInputField({
     });
   const Field = (multiline ? "textarea" : "input") as ElementType;
   const textField = textAllowed ? (
-    <>
+    <div
+      className={
+        question.options
+          ? "acp-user-input__other-input"
+          : "acp-user-input__text-wrap"
+      }
+    >
       <Field
         ref={(n: HTMLInputElement | HTMLTextAreaElement | null) => {
           localInputRef.current = n;
           textRef(n);
         }}
-        className="acp-user-input__text"
+        className={
+          question.options
+            ? "acp-user-input__text acp-user-input__text--inline"
+            : "acp-user-input__text"
+        }
         aria-label={`${question.options ? "Other answer" : "Answer"}: ${label}`}
+        placeholder={
+          question.options
+            ? "Other (write your answer)"
+            : question.secret
+              ? "Enter value"
+              : "Write your answer"
+        }
         autoComplete="off"
         spellCheck={false}
         defaultValue={question.initialText}
@@ -222,7 +258,7 @@ export function UserInputField({
           singleLine={!multiline}
         />
       )}
-    </>
+    </div>
   ) : null;
   const choiceType = question.multiSelect ? "checkbox" : "radio";
   const choiceRow = (
@@ -244,19 +280,26 @@ export function UserInputField({
         onChange={onSelect}
       />
       <span>
-        <b title={title}>{text}</b>
-        {description ? <span>{description}</span> : null}
+        <b title={title}>{renderInlineCode(text)}</b>
+        {description ? <span>{renderInlineCode(description)}</span> : null}
       </span>
     </label>
   );
   const filterText = filter.toLocaleLowerCase();
   return (
-    <fieldset className="acp-user-input__question" disabled={pending}>
-      <legend>
+    <fieldset
+      className="acp-user-input__question"
+      disabled={pending}
+      hidden={!active}
+      data-question-active={active ? "true" : undefined}
+    >
+      <legend className={headerShown ? "sr-only" : undefined}>
         {question.header || `Question ${index + 1}`}
         {question.optional ? <span> (optional)</span> : null}
       </legend>
-      {question.question ? <p>{question.question}</p> : null}
+      {!headerShown && question.question ? (
+        <p>{renderInlineCode(question.question)}</p>
+      ) : null}
       {question.options && question.options.length > 8 ? (
         <input
           type="search"
@@ -277,9 +320,7 @@ export function UserInputField({
               ? choiceRow(
                   field.picked.includes(at),
                   () => choose(at),
-                  option.label.length > 96
-                    ? `${option.label.slice(0, 95)}…`
-                    : option.label,
+                  option.label,
                   option.label,
                   option.description,
                   option.label,
@@ -287,14 +328,23 @@ export function UserInputField({
               : null,
           )}
           {textField ? (
-            <>
-              {choiceRow(
-                field.other,
-                () => chooseOther(question.multiSelect ? !field.other : true),
-                "Other",
-              )}
+            <div
+              className="acp-user-input__option acp-user-input__other-row acp-permission-prompt__option"
+              data-other-row="true"
+            >
+              <input
+                type={choiceType}
+                name={name}
+                aria-label="Other"
+                checked={field.other}
+                onChange={() => {
+                  const next = question.multiSelect ? !field.other : true;
+                  chooseOther(next);
+                  if (next) localInputRef.current?.focus();
+                }}
+              />
               {textField}
-            </>
+            </div>
           ) : null}
         </div>
       ) : (

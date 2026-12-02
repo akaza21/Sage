@@ -95,6 +95,7 @@ const questions: UserInputRequest = {
 };
 
 const submit = () => screen.getByRole("button", { name: /Submit/ });
+const nextStep = () => screen.getByRole("button", { name: /Continue/ });
 
 function QuestionCard({
   items,
@@ -219,14 +220,18 @@ describe("UserInputPrompt forms and links", () => {
     );
     fireEvent.click(screen.getByRole("checkbox", { name: "Lint" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Tests" }));
+    fireEvent.click(nextStep());
     fireEvent.click(screen.getByRole("radio", { name: "Yes" }));
+    fireEvent.click(nextStep());
     const count = screen.getByLabelText("Answer: Count");
     fireEvent.input(count, { target: { value: "2.5" } });
     expect(count).toHaveAccessibleDescription("Enter a number.");
-    expect(submit()).toBeDisabled();
+    expect(nextStep()).toBeDisabled();
     fireEvent.input(count, { target: { value: "3" } });
+    fireEvent.click(nextStep());
     const notes = screen.getByLabelText("Answer: Notes");
     expect(notes.tagName).toBe("TEXTAREA");
+    fireEvent.click(nextStep());
     expect(submit()).toBeEnabled();
 
     fireEvent.click(submit());
@@ -268,13 +273,16 @@ describe("UserInputPrompt forms and links", () => {
     const name = screen.getByLabelText("Answer: Name");
     fireEvent.input(name, { target: { value: "abcd" } });
     expect(name).toHaveAccessibleDescription("Enter from 2 to 3 characters.");
+    expect(nextStep()).toBeDisabled();
     fireEvent.input(name, { target: { value: "ab" } });
+    fireEvent.click(nextStep());
     const count = screen.getByLabelText("Answer: Count");
     fireEvent.input(count, { target: { value: "9" } });
     expect(count).toHaveAccessibleDescription("Enter a number from 1 to 5.");
     fireEvent.input(count, { target: { value: "0x2" } });
     expect(count).toHaveAccessibleDescription("Enter a number.");
     fireEvent.input(count, { target: { value: "+2" } });
+    fireEvent.click(nextStep());
     fireEvent.click(screen.getByRole("checkbox", { name: "x" }));
     expect(screen.getByRole("group", { name: "Tags" })).toHaveTextContent(
       "Choose at least 2 options.",
@@ -356,11 +364,15 @@ describe("UserInputPrompt", () => {
     const card = screen.getByRole("group", { name: "Agent question" });
     expect(card).toHaveTextContent("Which files should I change?");
     expect(card).toHaveTextContent("Leave production code alone.");
-    expect(card).toHaveTextContent("Paste the deploy token.");
+    expect(card).toHaveTextContent("1/2");
     expect(card).not.toHaveTextContent("Allow");
-    expect(submit()).toBeDisabled();
+    expect(nextStep()).toBeDisabled();
 
     fireEvent.click(screen.getByRole("radio", { name: /Only tests/ }));
+    expect(nextStep()).toBeEnabled();
+    fireEvent.click(nextStep());
+    expect(card).toHaveTextContent("Paste the deploy token.");
+    expect(card).toHaveTextContent("2/2");
     expect(submit()).toBeDisabled();
     const secret = screen.getByLabelText("Answer: Token");
     expect(secret).toHaveAttribute("type", "password");
@@ -540,6 +552,7 @@ describe("UserInputPrompt", () => {
 
   it("lets a key held inside the card repeat in its fields, but not one held from outside", () => {
     render(<QuestionCard items={[questionRequest(questions)]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Next question" }));
     const field = screen.getByLabelText("Answer: Token");
     expect(fireEvent.keyDown(field, { key: "ArrowLeft", repeat: true })).toBe(
       false,
@@ -548,5 +561,93 @@ describe("UserInputPrompt", () => {
     expect(fireEvent.keyDown(field, { key: "Backspace", repeat: true })).toBe(
       true,
     );
+  });
+
+  it("steps across multi-question cards with arrows, 1-9 hotkeys, inline code, and inline Other input", () => {
+    const answer = vi.spyOn(acpDesktop, "answerUserInput").mockResolvedValue({
+      ...identity,
+      decision: "answer",
+      state: "allowPending",
+    });
+    const multi: UserInputRequest = {
+      questions: [
+        {
+          id: "q1",
+          header: "Screenshots",
+          question:
+            "Which screenshots in `docs/screenshots/` should be committed?",
+          options: [
+            {
+              label:
+                "(Recommended) Commit only `agent-mode.png` and `editor-mode.png` (leave out `agent.png` and `editor.png`)",
+              description: "",
+            },
+            { label: "Commit all four screenshots", description: "" },
+          ],
+          allowsOther: true,
+          secret: false,
+          kind: "text",
+          multiSelect: false,
+          optional: false,
+        },
+        {
+          id: "q2",
+          header: "Confirm",
+          question: "Ship to `main` after checks?",
+          options: [
+            { label: "Yes", description: "" },
+            { label: "No", description: "" },
+          ],
+          allowsOther: true,
+          secret: false,
+          kind: "text",
+          multiSelect: false,
+          optional: false,
+        },
+      ],
+    };
+    const { container } = render(
+      <QuestionCard items={[questionRequest(multi)]} />,
+    );
+    const card = screen.getByRole("group", { name: "Agent question" });
+    expect(screen.getByText("1/2")).toBeVisible();
+    expect(container.querySelector("header code")?.textContent).toBe(
+      "docs/screenshots/",
+    );
+    const firstOther = screen.getByLabelText("Other answer: Screenshots");
+    expect(firstOther).toBeVisible();
+    expect(firstOther).toHaveAttribute(
+      "placeholder",
+      "Other (write your answer)",
+    );
+    // Long option wraps without 96-character truncation.
+    expect(card).toHaveTextContent("leave out agent.png and editor.png");
+    // Number key selects option 1 even on a multi-question request.
+    fireEvent.keyDown(card, { key: "1" });
+    expect(nextStep()).toBeEnabled();
+    fireEvent.click(nextStep());
+    expect(screen.getByText("2/2")).toBeVisible();
+    // Pressing key 3 selects the inline Other row on step 2.
+    fireEvent.keyDown(card, { key: "3" });
+    const otherInput = screen.getByLabelText("Other answer: Confirm");
+    fireEvent.input(otherInput, { target: { value: "After review" } });
+    // Previous/Next arrows preserve both steps' answers.
+    fireEvent.click(screen.getByRole("button", { name: "Previous question" }));
+    expect(screen.getByText("1/2")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Next question" }));
+    expect(screen.getByText("2/2")).toBeVisible();
+    expect(submit()).toBeEnabled();
+    fireEvent.click(submit());
+    expect(answer).toHaveBeenCalledWith({
+      ...identity,
+      answers: [
+        {
+          questionId: "q1",
+          selectedOption:
+            "(Recommended) Commit only `agent-mode.png` and `editor-mode.png` (leave out `agent.png` and `editor.png`)",
+        },
+        { questionId: "q2", text: "After review" },
+      ],
+    });
   });
 });

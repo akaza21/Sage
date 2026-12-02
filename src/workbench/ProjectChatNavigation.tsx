@@ -7,7 +7,10 @@ import type { AgentRailChat, ArchivedChatSummary } from "../domain/workbench";
 import { useWorkbenchStore } from "../app/store";
 import { usePinnedAgentChatOwner } from "../app/agentChatOwner";
 import { chatDisplayTitle } from "../domain/chatTitle";
-import { useChatsAwaitingApproval } from "../features/chat/acp/awaitingApproval";
+import {
+  useChatsAwaitingApproval,
+  useChatsAwaitingInput,
+} from "../features/chat/acp/awaitingApproval";
 import {
   markChatRead,
   markChatUnread,
@@ -117,6 +120,7 @@ export function ProjectChatNavigation({
   const chatTabs = chats.filter((chat) => !isSideChatId(chat.id));
   const hoverChat = chatTabs.find((tab) => tab.id === hoverCard.card?.chatId);
   const awaitingApprovalIds = useChatsAwaitingApproval();
+  const awaitingInputIds = useChatsAwaitingInput();
   const readMarks = useChatReadMarks();
   useEffect(() => {
     if (renamingChatId !== null || pendingFocusChatId.current === null) return;
@@ -224,10 +228,12 @@ export function ProjectChatNavigation({
               });
           });
         };
-        const approvalLabel = sessionRailPill(
-          awaitingApprovalIds.has(tab.id),
-          attention,
-        );
+        const needsInput =
+          attention === "input" || awaitingInputIds.has(tab.id);
+        const approvalLabel = needsInput
+          ? "Needs input"
+          : sessionRailPill(awaitingApprovalIds.has(tab.id), attention);
+        const inlinePill = needsInput ? "" : approvalLabel;
         return (
           <Fragment key={tab.id}>
             <div
@@ -271,9 +277,9 @@ export function ProjectChatNavigation({
                         aria-hidden="true"
                       />
                     ) : null}
-                    {approvalLabel ? (
+                    {inlinePill ? (
                       <span className="rail-pill rail-pill--approval">
-                        {approvalLabel}
+                        {inlinePill}
                       </span>
                     ) : null}
                   </span>
@@ -281,7 +287,8 @@ export function ProjectChatNavigation({
               </button>
               <div className="project-chat__trailing">
                 <ProjectChatTrailingState
-                  awaitingApproval={Boolean(approvalLabel)}
+                  awaitingApproval={Boolean(inlinePill)}
+                  needsInput={needsInput}
                   focused={focused}
                   state={trailingState}
                   updatedAt={tab.updatedAt}

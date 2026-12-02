@@ -286,8 +286,8 @@
       },
       {
         "entry": "src/features/chat/acp/UserInputPrompt.tsx",
-        "maxGzipBytes": 3470,
-        "maxCssGzipBytes": 1850,
+        "maxGzipBytes": 4300,
+        "maxCssGzipBytes": 2400,
         "reason": "Question and link card above the composer with answer-limit checks and lazy offline voice dictation on non-secret text fields."
       },
       {

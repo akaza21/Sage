@@ -6,29 +6,7 @@
 }
 
 .acp-activity-card {
-  padding: var(--space-2) 0 var(--space-2) var(--space-3);
-  border-left: 1px solid var(--color-border-strong);
-}
-
-.acp-activity-card[data-activity-state="inProgress"] {
-  border-left-color: var(--color-accent);
-}
-
-.acp-activity-card[data-activity-state="waitingForApproval"] {
-  border-left-color: var(--color-warning);
-}
-
-.acp-activity-card[data-activity-state="completed"] {
-  border-left-color: var(--color-success);
-}
-
-/* Refused, stopped and failed work stays quiet grey, never red. */
-.acp-activity-card:is(
-  [data-activity-state="declined"],
-  [data-activity-state="cancelled"],
-  [data-activity-state="failed"]
-) {
-  border-left-color: var(--color-hairline);
+  padding: var(--space-1) 0;
 }
 
 .acp-activity-card > header,
@@ -235,7 +213,7 @@ li[data-plan-state="inProgress"] > .acp-plan__dot {
 
 @media (max-width: 640px) {
   .acp-activity-card {
-    padding: var(--space-2) 0 var(--space-2) var(--space-2);
+    padding: var(--space-1) 0;
   }
 
   .acp-activity-card > header,
@@ -246,9 +224,6 @@ li[data-plan-state="inProgress"] > .acp-plan__dot {
 
 @media (forced-colors: active) {
   .acp-activity-card {
-    border-color: CanvasText;
-    border-left-color: CanvasText;
-    border-left-style: solid;
     background: Canvas;
   }
 

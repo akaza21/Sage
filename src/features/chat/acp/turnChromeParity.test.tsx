@@ -54,6 +54,7 @@ it("removes dead partial chrome and turns the always-visible row chevron when op
     "utf8",
   );
   expect(cardCss).not.toMatch(/highlight-focus-halo-shadow/);
+  expect(cardCss).not.toMatch(/border-left(?:-color)?\s*:/);
   expect(cardCss).toMatch(
     /\.acp-activity\s*>\s*summary:focus:not\(:focus-visible\)/,
   );

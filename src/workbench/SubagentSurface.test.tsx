@@ -162,10 +162,17 @@ describe("SubagentSurface chrome and transcript", () => {
     expect(container.querySelector("ol, li, small")).toBeNull();
     const toggle = screen.getByRole("button", { name: /Worked for 8s/ });
     expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(container.querySelector(".acp-activity-card")).toBeNull();
+    const rollup =
+      container.querySelector<HTMLDetailsElement>(".acp-tool-rollup")!;
+    expect(rollup).not.toBeNull();
+    expect(screen.getByText("Explored files")).toBeVisible();
+    rollup.open = true;
+    fireEvent(rollup, new Event("toggle"));
     expect(screen.getByText("Read src/App.tsx")).toBeVisible();
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("Read src/App.tsx")).toBeNull();
+    expect(screen.queryByText("Explored files")).toBeNull();
   });
 });
 
@@ -548,7 +555,15 @@ describe("SubagentSurface", () => {
       "plan",
     );
     expect(screen.getByText("Inspect child output")).toBeVisible();
-    expect(screen.getByText("Check files")).toBeVisible();
+    const rollup = document.querySelector<HTMLDetailsElement>(
+      '.acp-tool-rollup[data-activity-kind="execute"]',
+    )!;
+    expect(rollup).not.toBeNull();
+    expect(document.querySelector(".acp-activity-card")).toBeNull();
+    rollup.open = true;
+    fireEvent(rollup, new Event("toggle"));
+    expect(screen.getByRole("group", { name: "Check files" })).toBeVisible();
+    expect(screen.getByText("$ rg TODO")).toBeVisible();
     expect(screen.getByText("Updated file")).toBeVisible();
     expect(document.querySelector('[data-item-id="file"]')).toBeInTheDocument();
     expect(document.querySelector('[data-acp-item-id="file"]')).toBeNull();
@@ -781,9 +796,8 @@ describe("SubagentSurface", () => {
       ],
     } as unknown as AcpChatPage;
     render(<SubagentSurface page={page} itemId="spawn" agentKey="secret" />);
-    expect(
-      screen.getByRole("status", { name: "Review files: Completed" }),
-    ).toBeVisible();
+    expect(screen.getByLabelText("Review files, Completed")).toBeVisible();
+    expect(document.querySelector(".acp-activity-card")).toBeNull();
     expect(screen.queryByText(/^Working for/)).toBeNull();
     expect(screen.getByText("Review files")).toBeVisible();
     expect(screen.getByText("Done")).toBeVisible();
@@ -999,7 +1013,19 @@ describe("SubagentSurface", () => {
     expect(screen.getByText("Done")).toBeVisible();
     const prompt = screen.getByText("Audit error notices across harnesses");
     expect(prompt.closest(".acp-message--user")).not.toBeNull();
-    expect(screen.getByText("Search notices")).toBeVisible();
+    expect(document.querySelector(".acp-activity-card")).toBeNull();
+    const rollup = document.querySelector<HTMLDetailsElement>(
+      '.acp-tool-rollup[data-activity-kind="execute"]',
+    )!;
+    expect(rollup).not.toBeNull();
+    expect(screen.getByText("Ran rg Notice")).toBeVisible();
+    rollup.open = true;
+    fireEvent(rollup, new Event("toggle"));
+    const outputDisclosure =
+      rollup.querySelector<HTMLDetailsElement>(".acp-cmd > details")!;
+    expect(outputDisclosure).not.toBeNull();
+    outputDisclosure.open = true;
+    fireEvent(outputDisclosure, new Event("toggle"));
     expect(screen.getByText("Found 3 notices")).toBeVisible();
     expect(
       screen.getByText("All three harnesses surface errors consistently."),

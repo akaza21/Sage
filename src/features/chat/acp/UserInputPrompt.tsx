@@ -8,7 +8,14 @@ import type {
 } from "../../../domain/acp";
 import { USER_INPUT_MAX_QUESTIONS } from "../../../domain/acpPermission";
 import { acpDesktop } from "../../../services/acpDesktop";
-import { ChevronDown, ChevronUp, X } from "../../../ui/leanIcons";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  X,
+} from "../../../ui/leanIcons";
+import { QuestionBadgeIcon } from "../../../ui/QuestionBadgeIcon";
 import { approvalHold, resolveApproval } from "../useApprovalSlot";
 import { ApprovalCard, runCardArrival, useCardKeyGuard } from "./approvalCard";
 import {
@@ -17,6 +24,7 @@ import {
   initialField,
   isAnswered,
   isSendable,
+  renderInlineCode,
 } from "./UserInputField";
 import "./user-input-prompt.css";
 
@@ -90,6 +98,7 @@ export function UserInputPrompt({
     [],
   );
   const [fields, setFields] = useState(() => questions.map(initialField));
+  const [activeIndex, setActiveIndex] = useState(0);
   const [announce, setAnnounce] = useState(false);
   // Collapsed keeps the fields mounted (typed text survives) and shows the
   // header only.
@@ -104,6 +113,12 @@ export function UserInputPrompt({
           : Date.now()) + userInput.autoResolutionMs,
   );
   const secondsLeft = useSecondsLeft(deadline);
+  const safeIndex =
+    questions.length > 0 ? Math.min(activeIndex, questions.length - 1) : 0;
+  const activeQuestion = questions[safeIndex];
+  const activeField = fields[safeIndex];
+  const paged = !confirm && !link && questions.length > 1;
+  const hasNextStep = paged && safeIndex < questions.length - 1;
   useEffect(() => {
     // A Deny pressed on the loading fallback carries into the card.
     const card = sectionRef.current;
@@ -116,7 +131,7 @@ export function UserInputPrompt({
       () =>
         card
           ?.querySelector<HTMLElement>(
-            "input:not(:disabled), textarea:not(:disabled), button[type=submit]",
+            '[data-question-active="true"] input:not(:disabled), [data-question-active="true"] textarea:not(:disabled), input:not(:disabled), textarea:not(:disabled), button[type=submit]',
           )
           ?.focus(),
       () => setAnnounce(true),
@@ -132,6 +147,11 @@ export function UserInputPrompt({
         isSendable(question, fields[index]!) &&
         (question.optional || isAnswered(question, fields[index]!)),
     );
+  const stepReady =
+    !activeQuestion ||
+    !activeField ||
+    (isSendable(activeQuestion, activeField) &&
+      (activeQuestion.optional || isAnswered(activeQuestion, activeField)));
   const decide = (send: () => Promise<unknown>) => {
     if (pending) return;
     approvalHold.at = Date.now();
@@ -139,7 +159,12 @@ export function UserInputPrompt({
     void send().catch(() => setSent(false));
   };
   const decline = () => decide(() => resolveApproval(item, "deny"));
-  const submit = () => {
+  const advanceOrSubmit = () => {
+    if (hasNextStep) {
+      if (!stepReady) return;
+      setActiveIndex((index) => Math.min(questions.length - 1, index + 1));
+      return;
+    }
     if (!complete) return;
     if (confirm) {
       decide(() => resolveApproval(item, "allowOnce"));
@@ -162,9 +187,13 @@ export function UserInputPrompt({
       }),
     );
   };
-  const title = link
+  const fallbackTitle = link
     ? "The agent asks you to open a link"
     : `The agent has ${questions.length > 1 ? "questions" : "a question"}`;
+  const headingText = link
+    ? fallbackTitle
+    : activeQuestion?.question || activeQuestion?.header || fallbackTitle;
+  const headerShown = !link && Boolean(activeQuestion);
   return (
     <ApprovalCard
       cardRef={sectionRef}
@@ -179,18 +208,32 @@ export function UserInputPrompt({
           decline();
           return;
         }
-        // With one question, 1 to 4 pick its options, as on the approval card.
-        const digit = Number(event.key);
         const target = event.target as HTMLElement;
+        const inTextField = target.matches(
+          "textarea, input:not([type=radio], [type=checkbox])",
+        );
+        if (collapsed || inTextField) return;
         if (
-          collapsed ||
-          questions.length !== 1 ||
-          !(digit >= 1 && digit <= 4) ||
-          target.matches("textarea, input:not([type=radio], [type=checkbox])")
-        )
+          paged &&
+          (event.key === "ArrowLeft" || event.key === "ArrowRight")
+        ) {
+          event.preventDefault();
+          setActiveIndex((index) =>
+            event.key === "ArrowLeft"
+              ? Math.max(0, index - 1)
+              : Math.min(questions.length - 1, index + 1),
+          );
           return;
-        const option = sectionRef.current?.querySelectorAll<HTMLInputElement>(
-          ".acp-user-input__option input",
+        }
+        // Digits 1 to 9 pick options in the currently visible question.
+        const digit = Number(event.key);
+        if (!(digit >= 1 && digit <= 9)) return;
+        const activeRoot =
+          sectionRef.current?.querySelector<HTMLElement>(
+            '[data-question-active="true"]',
+          ) ?? sectionRef.current;
+        const option = activeRoot?.querySelectorAll<HTMLInputElement>(
+          ".acp-user-input__option > input",
         )[digit - 1];
         if (!option || option.disabled) return;
         event.preventDefault();
@@ -198,10 +241,53 @@ export function UserInputPrompt({
         option.click();
       }}
       kind="other"
-      title={title}
+      headerIcon={
+        link ? undefined : (
+          <QuestionBadgeIcon className="acp-user-input__icon" size={17} />
+        )
+      }
+      title={
+        <>
+          {renderInlineCode(headingText)}
+          {!link && activeQuestion?.optional ? (
+            <span className="acp-user-input__optional"> (optional)</span>
+          ) : null}
+        </>
+      }
       count={items.length}
       headerEnd={
         <div className="acp-user-input__head-actions">
+          {paged ? (
+            <div
+              className="acp-user-input__pager"
+              role="group"
+              aria-label="Question navigation"
+            >
+              <button
+                type="button"
+                className="pill-button pill-button--inline"
+                aria-label="Previous question"
+                disabled={safeIndex <= 0}
+                onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
+              >
+                <ArrowLeft size={13} aria-hidden="true" />
+              </button>
+              <span className="acp-user-input__page-count" aria-live="polite">
+                {`${safeIndex + 1}/${questions.length}`}
+              </span>
+              <button
+                type="button"
+                className="pill-button pill-button--inline"
+                aria-label="Next question"
+                disabled={safeIndex >= questions.length - 1}
+                onClick={() =>
+                  setActiveIndex((i) => Math.min(questions.length - 1, i + 1))
+                }
+              >
+                <ArrowRight size={13} aria-hidden="true" />
+              </button>
+            </div>
+          ) : null}
           {(
             [
               [
@@ -239,12 +325,26 @@ export function UserInputPrompt({
       }
       failed={sent === false}
       failedNoun="answer"
-      announcement={announce ? `Question from the agent: ${title}` : null}
+      announcement={announce ? `Question from the agent: ${headingText}` : null}
       canSkip
       pending={pending}
       onSkip={decline}
-      submitLabel={link ? "Open link" : confirm ? "Allow once" : "Submit"}
-      submitDisabled={pending || !complete}
+      submitLabel={
+        link ? (
+          "Open link"
+        ) : confirm ? (
+          "Allow once"
+        ) : hasNextStep ? (
+          <>
+            Continue <span aria-hidden="true">↵</span>
+          </>
+        ) : (
+          <>
+            Submit <span aria-hidden="true">↵</span>
+          </>
+        )
+      }
+      submitDisabled={pending || (hasNextStep ? !stepReady : !complete)}
       form={formId}
     >
       {item.payload.reason ? (
@@ -261,7 +361,7 @@ export function UserInputPrompt({
         className="acp-user-input__questions"
         onSubmit={(event) => {
           event.preventDefault();
-          submit();
+          advanceOrSubmit();
         }}
       >
         {questions.map((question, index) => (
@@ -272,6 +372,8 @@ export function UserInputPrompt({
             name={`${formId}-${index}`}
             field={fields[index]!}
             pending={pending}
+            active={!paged || index === safeIndex}
+            headerShown={headerShown}
             textRef={(input) => {
               textRefs.current[index] = input;
             }}

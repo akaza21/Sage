@@ -762,6 +762,13 @@
   content: "";
 }
 
+.workbench--agent .project-chat__state--input {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-secondary);
+}
+
 .workbench--agent .project-chat__approval-spinner .spinner {
   width: 7px;
   height: 7px;

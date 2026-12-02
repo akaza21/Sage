@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { QuestionBadgeIcon } from "../ui/QuestionBadgeIcon";
 import { agentRailHoverAge } from "./agentRailHoverAge";
 import type { AgentRailTrailingState } from "./agentRailStatusView";
 import { ProjectChatRailGlyph } from "./ProjectChatRailGlyph";
@@ -23,20 +24,33 @@ function subscribeMinute(listener: () => void) {
   };
 }
 
-/** A chat row's right slot: its age ("3m"), a spinner while running, a dot
- *  when it needs you, or a status chip on the focused row. */
+/** A chat row's right slot: its age ("3m"), a question badge when waiting on
+ *  user input, a spinner while running, a dot when it needs you, or a status chip. */
 export function ProjectChatTrailingState({
   awaitingApproval,
+  needsInput = false,
   focused,
   state,
   updatedAt,
 }: {
   awaitingApproval: boolean;
+  needsInput?: boolean;
   focused: boolean;
   state: AgentRailTrailingState | null;
   updatedAt?: number;
 }) {
   const now = useSyncExternalStore(subscribeMinute, () => minuteNow);
+  if (needsInput)
+    return (
+      <span
+        className="project-chat__state project-chat__state--input"
+        role="img"
+        aria-label="Needs input"
+        data-tooltip="Needs input"
+      >
+        <QuestionBadgeIcon size={16} />
+      </span>
+    );
   if (!awaitingApproval && !state) {
     const age = agentRailHoverAge(updatedAt, now);
     return age ? (

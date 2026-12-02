@@ -16,7 +16,10 @@ import type {
 import { acpDesktop } from "../../services/acpDesktop";
 import { awaitingPermission } from "./acp/statusSemantics";
 import { Notice } from "../../ui/Notice";
-import { setChatAwaitingApproval } from "./acp/awaitingApproval";
+import {
+  setChatAwaitingApproval,
+  setChatAwaitingInput,
+} from "./acp/awaitingApproval";
 import { ApprovalPart, QuestionPart } from "./lazyParts";
 
 type PermissionItem = Extract<AcpItem, { kind: "permissionRequest" }>;
@@ -181,11 +184,17 @@ export function useApprovalSlot(
     },
     [composerRef],
   );
+  const awaitingInput = Boolean(first?.payload.userInput);
+  const awaitingApproval = awaiting && !awaitingInput;
   useEffect(() => {
     if (!chatId) return;
-    setChatAwaitingApproval(chatId, awaiting);
-    return () => setChatAwaitingApproval(chatId, false);
-  }, [chatId, awaiting]);
+    setChatAwaitingApproval(chatId, awaitingApproval);
+    setChatAwaitingInput(chatId, awaitingInput);
+    return () => {
+      setChatAwaitingApproval(chatId, false);
+      setChatAwaitingInput(chatId, false);
+    };
+  }, [chatId, awaitingApproval, awaitingInput]);
   const holdsSlot = awaiting && !failed;
   useEffect(() => {
     if (

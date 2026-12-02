@@ -15,7 +15,14 @@ import {
   markChatUnread,
   resetChatReadMarks,
 } from "../features/chat/acp/chatReadMarks";
-import { setChatAwaitingApproval } from "../features/chat/acp/awaitingApproval";
+import {
+  setChatAwaitingApproval,
+  setChatAwaitingInput,
+} from "../features/chat/acp/awaitingApproval";
+import {
+  resetAgentRailInteractions,
+  setAgentRailAttention,
+} from "./agentRailInteractions";
 import { ProjectChatNavigation } from "./ProjectChatNavigation";
 import { useSideChatState } from "./sideChatState";
 import { resetAgentRailViewPrefs } from "./agentRailViewPrefs";
@@ -25,6 +32,7 @@ const initialState = useWorkbenchStore.getState();
 afterEach(() => {
   cleanup();
   resetChatReadMarks();
+  resetAgentRailInteractions();
   resetAgentRailViewPrefs();
   useSideChatState.setState({ sides: [] });
   vi.restoreAllMocks();
@@ -120,6 +128,42 @@ it("shows a green Awaiting approval pill only for a chat whose surface awaits ap
   act(() => setChatAwaitingApproval("chat:b", false));
   expect(screen.queryByText("Awaiting approval")).toBeNull();
   expect(document.querySelector(".project-chat__approval-spinner")).toBeNull();
+});
+
+it("shows a trailing question badge icon without an inline pill when a chat awaits user input", () => {
+  seedChats();
+  render(
+    <ProjectChatNavigation
+      projectId="project-a"
+      chats={currentChats()}
+      selected
+    />,
+  );
+  act(() => setAgentRailAttention("chat:a", "input"));
+  expect(screen.queryByText("Needs input")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: /^Open chat Alpha(?:,|$)/ }),
+  ).toHaveAccessibleName("Open chat Alpha, Needs input");
+  const badge = screen.getByRole("img", { name: "Needs input" });
+  expect(badge).toHaveClass(
+    "project-chat__state",
+    "project-chat__state--input",
+  );
+  expect(badge.querySelector("svg")).not.toBeNull();
+  act(() => setAgentRailAttention("chat:a", undefined));
+  expect(screen.queryByRole("img", { name: "Needs input" })).toBeNull();
+  act(() => setChatAwaitingInput("chat:b", true));
+  expect(screen.queryByText("Awaiting approval")).toBeNull();
+  expect(screen.queryByText("Needs input")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: /^Open chat Beta(?:,|$)/ }),
+  ).toHaveAccessibleName("Open chat Beta, Needs input");
+  expect(screen.getByRole("img", { name: "Needs input" })).toHaveClass(
+    "project-chat__state",
+    "project-chat__state--input",
+  );
+  act(() => setChatAwaitingInput("chat:b", false));
+  expect(screen.queryByRole("img", { name: "Needs input" })).toBeNull();
 });
 
 it("keeps the parent row selected while its side chat has focus (Codex s2/f0244)", () => {

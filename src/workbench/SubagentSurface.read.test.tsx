@@ -404,7 +404,7 @@ it("refreshes an open live child on each invalidation epoch without losing or du
       agentKey="child"
     />,
   );
-  expect(await screen.findByText("Step A")).toBeVisible();
+  await waitFor(() => expect(screen.getByText("Step A")).toBeVisible());
   expect(screen.getByText("Count the README lines")).toBeVisible();
   view.rerender(
     <SubagentSurface
@@ -703,7 +703,7 @@ it("a child-only notice re-reads the open child without a parent page change", a
     childRead([{ status: "inProgress", items: [text("b", "Step B")] }]),
   );
   render(live("7"));
-  expect(await screen.findByText("Step A")).toBeVisible();
+  await waitFor(() => expect(screen.getByText("Step A")).toBeVisible());
   await waitFor(() => expect(childNotices.has("project/chat")).toBe(true));
   act(() => childNotices.get("project/chat")!(1_000));
   expect(
@@ -723,7 +723,7 @@ it("the first child read waits until child notices are subscribed", async () => 
   await act(async () => {});
   expect(readChild).not.toHaveBeenCalled();
   await act(async () => open());
-  expect(await screen.findByText("Step A")).toBeVisible();
+  await waitFor(() => expect(screen.getByText("Step A")).toBeVisible());
   expect(childNotices.has("project/chat")).toBe(true);
   expect(readChild).toHaveBeenCalledTimes(1);
 });
@@ -878,10 +878,18 @@ it("collapses intermediate tool steps behind Worked for Ns toggle above the fina
   expect(await screen.findByText("Root Layout")).toBeVisible();
   const toggle = screen.getByRole("button", { name: "Worked for 25s" });
   expect(toggle).toHaveAttribute("aria-expanded", "false");
-  expect(screen.queryByText("Check files")).toBeNull();
+  expect(screen.queryByText("Ran rg App")).toBeNull();
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByText("Check files")).toBeVisible();
+  expect(document.querySelector(".acp-activity-card")).toBeNull();
+  expect(screen.getByText("Ran rg App")).toBeVisible();
+  const rollup = document.querySelector<HTMLDetailsElement>(
+    '.acp-tool-rollup[data-activity-kind="execute"]',
+  )!;
+  rollup.open = true;
+  fireEvent(rollup, new Event("toggle"));
+  expect(screen.getByRole("group", { name: "Check files" })).toBeVisible();
+  expect(screen.getByText("$ rg App")).toBeVisible();
 });
 
 it("keeps initial user prompt bubble above collapsible work and answer actions below", async () => {

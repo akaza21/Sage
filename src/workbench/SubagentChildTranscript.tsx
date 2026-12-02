@@ -1,141 +1,104 @@
-import type { AcpItem, ToolPresentation } from "../domain/acp";
+import type { AcpItem } from "../domain/acp";
+import { PrimaryActivities } from "../features/chat/acp/PrimaryActivities";
 import { ItemView } from "../features/chat/acp/TurnActivityItem";
+import { WorkedTurnTerminal } from "../features/chat/acp/WorkedTurnTerminal";
 import { AnswerActions } from "../features/chat/AnswerActions";
-import type { ChildTranscript } from "../services/acpChildTranscript";
 import { ChevronDown, ChevronRight } from "../ui/leanIcons";
+import {
+  MAX_VISIBLE_CHILD_ITEMS,
+  normalizeChildItem,
+  splitTranscriptParts,
+  type SubagentReadValue,
+} from "./subagentTranscriptParts";
 
-export const MAX_VISIBLE_CHILD_ITEMS = 256;
-
-export type ChildRead = Extract<ChildTranscript, { turns: unknown }>;
-export type SubagentReadValue = ChildTranscript | "error" | "loading";
-
-export function childRows(read: ChildRead | undefined) {
-  const seen = new Set<string>();
-  const rows: AcpItem[] = [];
-  for (const childTurn of read?.turns ?? [])
-    for (const child of childTurn.items) {
-      if (seen.has(child.id)) continue;
-      seen.add(child.id);
-      rows.push(child);
-    }
-  return rows;
-}
-
-const WORK_KINDS = new Set<AcpItem["kind"]>([
-  "toolCall",
-  "thoughtSummary",
-  "plan",
-  "collaboration",
-]);
-
-function normalizeChildItem(item: AcpItem): AcpItem {
-  if (item.kind !== "toolCall") return item;
-  const raw = item.payload.presentation as Partial<ToolPresentation> & {
-    summary?: string | null;
-  };
-  const kind = raw.kind;
-  const lifecycle = (item as { lifecycle?: string }).lifecycle;
-  const toolState =
-    item.toolState ??
-    (lifecycle === "completed"
-      ? "completed"
-      : lifecycle === "failed" || lifecycle === "cancelled"
-        ? "failed"
-        : "running");
-  let presentation: ToolPresentation;
-  if (!kind) {
-    presentation = {
-      kind: "other",
-      rawKind: null,
-      label: raw.label ?? "Tool call",
-      summary: raw.summary ?? null,
-    };
-  } else if (
-    kind === "read" ||
-    kind === "edit" ||
-    kind === "delete" ||
-    kind === "imageView" ||
-    kind === "execute" ||
-    kind === "search"
-  ) {
-    presentation = {
-      ...raw,
-      kind,
-      resources: raw.resources ?? [],
-    } as ToolPresentation;
-  } else if (kind === "move") {
-    presentation = {
-      ...raw,
-      kind,
-      resources: raw.resources ?? [],
-      originalResources:
-        (raw as Extract<ToolPresentation, { kind: "move" }>)
-          .originalResources ?? [],
-    } as ToolPresentation;
-  } else {
-    presentation = raw as ToolPresentation;
-  }
-  return {
-    ...item,
-    toolState,
-    payload: { ...item.payload, presentation },
-  };
-}
-
-function splitTranscriptParts(visible: readonly AcpItem[], settled: boolean) {
-  const promptItems: AcpItem[] = [];
-  const rest: AcpItem[] = [];
-  for (const entry of visible) {
-    if (
-      rest.length === 0 &&
-      entry.kind === "text" &&
-      entry.payload.role === "user"
-    ) {
-      promptItems.push(entry);
-    } else {
-      rest.push(entry);
-    }
-  }
-  let finalAnswerIndex = -1;
-  for (let i = rest.length - 1; i >= 0; i -= 1) {
-    const c = rest[i];
-    if (
-      c.kind === "text" &&
-      c.payload.role === "assistant" &&
-      c.payload.text.trim().length > 0
-    ) {
-      finalAnswerIndex = i;
-      break;
-    }
-  }
-  const hasCollapsibleWork =
-    finalAnswerIndex > 0 &&
-    settled &&
-    rest.slice(0, finalAnswerIndex).some((e) => WORK_KINDS.has(e.kind));
-  if (!hasCollapsibleWork) {
-    return {
-      promptItems,
-      workItems: [] as AcpItem[],
-      remainderItems: rest,
-    };
-  }
-  const workItems: AcpItem[] = [];
-  const remainderItems: AcpItem[] = [];
-  for (const [index, entry] of rest.entries()) {
-    if (index < finalAnswerIndex && WORK_KINDS.has(entry.kind)) {
-      workItems.push(entry);
-    } else {
-      remainderItems.push(entry);
-    }
-  }
-  return { promptItems, workItems, remainderItems };
-}
+export {
+  childRows,
+  MAX_VISIBLE_CHILD_ITEMS,
+  type ChildRead,
+  type SubagentReadValue,
+} from "./subagentTranscriptParts";
 
 function PromptBubble({ text }: { text: string }) {
   return (
     <article className="acp-message acp-message--user subagent-surface__prompt">
       <p className="acp-user-prompt">{text}</p>
     </article>
+  );
+}
+
+function renderChildItem(child: AcpItem) {
+  return <ItemView key={child.id} item={child} interactive={false} />;
+}
+
+function ChildActivityList({
+  items,
+  settled,
+  live,
+  className,
+  ariaLabel,
+}: {
+  items: readonly AcpItem[];
+  settled: boolean;
+  live: boolean;
+  className: string;
+  ariaLabel?: string;
+}) {
+  return (
+    <div className={className} aria-label={ariaLabel}>
+      <WorkedTurnTerminal.Provider value={settled}>
+        <PrimaryActivities
+          items={items.map(normalizeChildItem)}
+          running={live}
+          interactive={false}
+          renderItem={renderChildItem}
+        />
+      </WorkedTurnTerminal.Provider>
+    </div>
+  );
+}
+
+function SubagentWorkDisclosure({
+  items,
+  label,
+  ariaLabel,
+  settled,
+  live,
+  expanded,
+  onToggle,
+}: {
+  items: readonly AcpItem[];
+  label: string;
+  ariaLabel: string;
+  settled: boolean;
+  live: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <div className="chat-transcript-work subagent-surface__work">
+      <button
+        type="button"
+        className={`chat-transcript-work__toggle subagent-surface__duration${live ? " acp-live-shimmer" : ""}`}
+        aria-expanded={expanded}
+        onClick={onToggle}
+      >
+        <span>{label}</span>
+        {expanded ? (
+          <ChevronDown size={14} aria-hidden="true" />
+        ) : (
+          <ChevronRight size={14} aria-hidden="true" />
+        )}
+      </button>
+      {expanded ? (
+        <ChildActivityList
+          items={items}
+          settled={settled}
+          live={live}
+          className="acp-turn__items chat-transcript-work__groups"
+          ariaLabel={ariaLabel}
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -219,35 +182,15 @@ export function SubagentReadableTranscript({
                 <ItemView key={child.id} item={child} interactive={false} />
               ))}
               {workItems.length > 0 ? (
-                <div className="chat-transcript-work subagent-surface__work">
-                  <button
-                    type="button"
-                    className={`chat-transcript-work__toggle subagent-surface__duration${live ? " acp-live-shimmer" : ""}`}
-                    aria-expanded={effectiveExpanded}
-                    onClick={onToggleWork}
-                  >
-                    <span>{duration ?? (live ? "Working" : "Worked")}</span>
-                    {effectiveExpanded ? (
-                      <ChevronDown size={14} aria-hidden="true" />
-                    ) : (
-                      <ChevronRight size={14} aria-hidden="true" />
-                    )}
-                  </button>
-                  {effectiveExpanded ? (
-                    <div
-                      className="acp-turn__items chat-transcript-work__groups"
-                      aria-label="Child transcript"
-                    >
-                      {workItems.map((child) => (
-                        <ItemView
-                          key={child.id}
-                          item={child}
-                          interactive={false}
-                        />
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
+                <SubagentWorkDisclosure
+                  items={workItems}
+                  label={duration ?? (live ? "Working" : "Worked")}
+                  ariaLabel="Child transcript"
+                  settled={settled}
+                  live={live}
+                  expanded={effectiveExpanded}
+                  onToggle={onToggleWork}
+                />
               ) : duration ? (
                 <div
                   className={`subagent-surface__duration subagent-surface__duration--row${live ? " acp-live-shimmer" : ""}`}
@@ -257,18 +200,17 @@ export function SubagentReadableTranscript({
                 </div>
               ) : null}
               {remainderItems.length > 0 ? (
-                <div
+                <ChildActivityList
+                  items={remainderItems}
+                  settled={settled}
+                  live={live}
                   className="acp-turn__items"
-                  aria-label={
+                  ariaLabel={
                     workItems.length === 0 && promptItems.length === 0
                       ? "Child transcript"
                       : undefined
                   }
-                >
-                  {remainderItems.map((child) => (
-                    <ItemView key={child.id} item={child} interactive={false} />
-                  ))}
-                </div>
+                />
               ) : null}
             </>
           )}
@@ -342,44 +284,23 @@ export function SubagentCapturedTranscript({
       ) : (
         <>
           {workRows.length > 0 ? (
-            <div className="chat-transcript-work subagent-surface__work">
-              <button
-                type="button"
-                className={`chat-transcript-work__toggle subagent-surface__duration${live ? " acp-live-shimmer" : ""}`}
-                aria-expanded={workExpanded}
-                onClick={onToggleWork}
-              >
-                <span>
-                  {duration ?? (live ? "Working" : "Captured child activity")}
-                </span>
-                {workExpanded ? (
-                  <ChevronDown size={14} aria-hidden="true" />
-                ) : (
-                  <ChevronRight size={14} aria-hidden="true" />
-                )}
-              </button>
-              {workExpanded ? (
-                <div
-                  className="acp-turn__items chat-transcript-work__groups"
-                  aria-label="Captured child activity"
-                >
-                  {workRows.map((child) => (
-                    <ItemView
-                      key={child.id}
-                      item={normalizeChildItem(child)}
-                      interactive={false}
-                    />
-                  ))}
-                </div>
-              ) : null}
-            </div>
+            <SubagentWorkDisclosure
+              items={workRows}
+              label={duration ?? (live ? "Working" : "Captured child activity")}
+              ariaLabel="Captured child activity"
+              settled={!live}
+              live={live}
+              expanded={workExpanded}
+              onToggle={onToggleWork}
+            />
           ) : null}
           {answerRows.length > 0 ? (
-            <div className="acp-turn__items">
-              {answerRows.map((child) => (
-                <ItemView key={child.id} item={child} interactive={false} />
-              ))}
-            </div>
+            <ChildActivityList
+              items={answerRows}
+              settled={!live}
+              live={live}
+              className="acp-turn__items"
+            />
           ) : null}
           {answer ? <AnswerActions text={answer} /> : null}
         </>
