@@ -94,6 +94,7 @@ impl Fixture {
             repository: None,
             diff_ref: None,
             browser_url: None,
+            owner_chat_id: None,
         }
     }
 

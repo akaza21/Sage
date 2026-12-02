@@ -45,9 +45,16 @@ export function agentArtifactVisible(input: {
   kind: string;
   admissions: readonly AgentArtifactAdmission[];
   focusedOwner: AgentArtifactOwner | null;
+  focusedChatId?: string | null;
+  ownerChatId?: string | null;
   hasFocusedChatStats: boolean;
 }): boolean {
-  if (input.kind === "browser") return true;
+  if (input.kind === "browser") {
+    return (
+      !input.ownerChatId ||
+      input.ownerChatId === (input.focusedChatId ?? input.focusedOwner?.chatId)
+    );
+  }
   if (input.kind !== "file" && input.kind !== "diff") return false;
   return (
     agentArtifactAdmitted(input.admissions, input.focusedOwner, input.tabId) ||

@@ -419,6 +419,7 @@ mod tests {
                 repository: None,
                 diff_ref: None,
                 browser_url: None,
+                owner_chat_id: None,
             });
         }
         snapshot.recovered_buffers = vec![
@@ -465,6 +466,7 @@ mod tests {
                 repository: None,
                 diff_ref: None,
                 browser_url: None,
+                owner_chat_id: None,
             });
         }
         snapshot.recovered_buffers = vec![recovered(&root_id, "orphan.txt", 1)];
@@ -507,6 +509,7 @@ mod tests {
                 repository: None,
                 diff_ref: None,
                 browser_url: None,
+                owner_chat_id: None,
             });
         }
         database

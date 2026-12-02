@@ -17,7 +17,11 @@ export function archiveChatLayout(
   const nextChat = chats[index + 1] ?? chats[index - 1];
   if (!nextChat && !allowEmpty)
     throw new Error("the last attached chat cannot be archived");
-  const tabs = current.tabs.filter((tab) => tab.id !== chatId);
+  const tabs = current.tabs.filter(
+    (tab) =>
+      tab.id !== chatId &&
+      (tab.kind !== "browser" || tab.ownerChatId !== chatId),
+  );
   // Native restore_layout falls back to the first remaining tab by position.
   const firstRemaining = tabs.reduce<WorkbenchTab | undefined>(
     (first, tab) => (!first || tab.position < first.position ? tab : first),
@@ -27,9 +31,10 @@ export function archiveChatLayout(
     ...current,
     tabs,
     activeTabId:
-      current.activeTabId === chatId
-        ? (nextChat?.id ?? firstRemaining?.id ?? null)
-        : current.activeTabId,
+      current.activeTabId === null ||
+      tabs.some((tab) => tab.id === current.activeTabId)
+        ? current.activeTabId
+        : (nextChat?.id ?? firstRemaining?.id ?? null),
   };
 }
 

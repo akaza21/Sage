@@ -140,6 +140,7 @@ it("lazily restores a persisted closed browser tab to its saved URL when viewed"
     ...tab,
     status: "closed",
     browserUrl: "https://claude.ai/docs/audit",
+    ownerChatId: "chat-audit",
   };
   useWorkbenchStore.setState({
     project: {
@@ -164,6 +165,7 @@ it("lazily restores a persisted closed browser tab to its saved URL when viewed"
           ...tab,
           id: "browser-new",
           browserUrl: "https://claude.ai/docs/audit",
+          ownerChatId: "chat-audit",
         },
       ]);
     });

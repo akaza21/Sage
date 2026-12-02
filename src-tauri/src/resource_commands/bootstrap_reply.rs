@@ -141,6 +141,7 @@ pub(super) fn merge_recovered_file_tabs(snapshot: &mut BootstrapSnapshot) {
             repository: None,
             diff_ref: None,
             browser_url: None,
+            owner_chat_id: None,
         };
         let tab_bytes = tab_projection_bytes(&tab);
         if projection_bytes.saturating_add(tab_bytes) > MAX_RESTORED_TAB_BYTES {

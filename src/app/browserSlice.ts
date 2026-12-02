@@ -1,6 +1,7 @@
 import type { StateCreator } from "zustand";
 
 import { browserTabTitle } from "../domain/browserTabTitle";
+import { isShortId } from "../domain/guards";
 
 import type { BrowserOperationProjection } from "../domain/browserOperation";
 import { browserFaviconDataUrl } from "../features/browser/browserFavicon";
@@ -13,6 +14,7 @@ import {
   type BrowserPopupIntent,
 } from "../ports/nativeBrowserPort";
 import { isTauriRuntime } from "../ports/nativeInvoke";
+import { agentChatFocus } from "./agentChatOwner";
 import {
   clearBrowserAgentPresence,
   recordBrowserAgentOperation,
@@ -22,13 +24,17 @@ import type { WorkbenchState } from "./store";
 import {
   BROWSER_CLOSE_ERROR,
   consumeBrowserAlreadyClosed,
+  forgetTabStores,
   isBrowserCloseInFlight,
   reconcileNativeClosedBrowserTabs,
 } from "./tabClosing";
 
 export interface BrowserSlice {
   userOpenedBrowserTabId: string | null;
-  openBrowser: (url?: string) => Promise<void | string>;
+  openBrowser: (
+    url?: string,
+    ownerChatId?: string | null,
+  ) => Promise<void | string>;
   updateBrowserTabTitle: (
     tabId: string,
     url: string,
@@ -41,6 +47,23 @@ export interface BrowserSlice {
     revision: string,
   ) => void;
 }
+
+function resolveOwnerChatId(
+  state: WorkbenchState,
+  explicit?: string | null,
+): string | undefined {
+  const active = state.tabs.find((tab) => tab.id === state.activeTabId);
+  const id =
+    explicit ||
+    agentChatFocus() ||
+    (active?.kind === "chat" ? active.id : active?.ownerChatId);
+  return isShortId(id) ? id : undefined;
+}
+
+const ownerMatchesFocus = (ownerChatId?: string) => {
+  const focused = agentChatFocus();
+  return !focused || !ownerChatId || ownerChatId === focused;
+};
 
 export const createBrowserSlice: StateCreator<
   WorkbenchState,
@@ -102,12 +125,14 @@ export const createBrowserSlice: StateCreator<
     titleRevisions.delete(tabId);
     faviconRevisions.delete(tabId);
     clearBrowserAgentPresence(tabId);
+    forgetTabStores(tabId);
   };
   const withBrowserTab = (
     tabs: WorkbenchState["tabs"],
     id: string,
     title: string,
     url?: string,
+    ownerChatId?: string,
   ): WorkbenchState["tabs"] => [
     ...tabs,
     {
@@ -118,6 +143,7 @@ export const createBrowserSlice: StateCreator<
       pinned: false,
       dirty: false,
       browserUrl: url && url.length <= 2048 ? url : undefined,
+      ...(ownerChatId ? { ownerChatId } : {}),
     },
   ];
   if (nativeRuntime) {
@@ -164,25 +190,33 @@ export const createBrowserSlice: StateCreator<
                 status.revision,
               );
           });
-          await on<{ projectId: string; tabId: string; url: string }>(
-            "browser:agent-opened",
-            ({ projectId, tabId, url }) => {
-              const s = get();
-              const generation = s.projectGeneration;
-              if (!matchesProjectIntent(s, generation, projectId)) return;
-              if (s.tabs.some((tab) => tab.id === tabId)) return;
-              let flush: Promise<void>;
+          await on<{
+            projectId: string;
+            chatId?: string;
+            tabId: string;
+            url: string;
+          }>("browser:agent-opened", ({ projectId, chatId, tabId, url }) => {
+            const s = get();
+            const generation = s.projectGeneration;
+            if (!matchesProjectIntent(s, generation, projectId)) return;
+            if (s.tabs.some((tab) => tab.id === tabId)) return;
+            const ownerChatId = resolveOwnerChatId(s, chatId);
+            const matchesFocused = ownerMatchesFocus(ownerChatId);
+            let flush: Promise<void> | null = null;
+            if (matchesFocused) {
               try {
                 flush = s.flushActiveEditor();
               } catch (error) {
                 flush = Promise.reject(error);
               }
-              const title = browserTabTitle(url) ?? "New tab";
-              set((state) => ({
-                tabs: withBrowserTab(state.tabs, tabId, title, url),
-                activeTabId: tabId,
-                error: null,
-              }));
+            }
+            const title = browserTabTitle(url) ?? "New tab";
+            set((state) => ({
+              tabs: withBrowserTab(state.tabs, tabId, title, url, ownerChatId),
+              ...(matchesFocused ? { activeTabId: tabId } : {}),
+              error: null,
+            }));
+            if (flush) {
               void flush
                 .then(() => {
                   const now = get();
@@ -195,8 +229,8 @@ export const createBrowserSlice: StateCreator<
                 .catch(() =>
                   set({ error: "Could not save the editor. Try again." }),
                 );
-            },
-          );
+            }
+          });
         } catch {
           dispose();
         }
@@ -282,11 +316,12 @@ export const createBrowserSlice: StateCreator<
         ),
       }));
     },
-    openBrowser: async (url) => {
+    openBrowser: async (url, explicitOwnerChatId) => {
       const projectId = get().project?.id;
       if (!projectId || get().projectTransitioning) return;
       if (!isTauriRuntime()) return "Requires the desktop app.";
       const generation = get().projectGeneration;
+      const ownerChatId = resolveOwnerChatId(get(), explicitOwnerChatId);
       try {
         await get().flushActiveEditor();
         if (!matchesProjectIntent(get(), generation, projectId)) return;
@@ -295,16 +330,22 @@ export const createBrowserSlice: StateCreator<
           await closeBrowser(id);
           return;
         }
+        const matchesFocused = ownerMatchesFocus(ownerChatId);
         set((state) => ({
           tabs: withBrowserTab(
             state.tabs,
             id,
             url ? (browserTabTitle(url) ?? "New tab") : "New tab",
             url,
+            ownerChatId,
           ),
-          activeTabId: id,
-          userOpenedBrowserTabId: id,
-          activeEditor: null,
+          ...(matchesFocused
+            ? {
+                activeTabId: id,
+                userOpenedBrowserTabId: id,
+                activeEditor: null,
+              }
+            : {}),
         }));
       } catch {
         if (matchesProjectIntent(get(), generation, projectId))

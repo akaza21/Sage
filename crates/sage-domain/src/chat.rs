@@ -29,6 +29,10 @@ pub struct WorkbenchTab {
     /// lazily after restart/update without spawning a WebView at startup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_url: Option<String>,
+    /// Originating Chat ID for a thread-scoped browser tab so switching chats
+    /// keeps normal browser tabs scoped to their thread across restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_chat_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

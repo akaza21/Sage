@@ -216,7 +216,7 @@ export function AgentOverviewEntries({
           {overviewRowButton(
             "Browser",
             <Globe2 size={16} aria-hidden="true" />,
-            () => finish(openPaneBrowser),
+            () => finish(() => openPaneBrowser(undefined, chatId)),
             { disabled: browserDisabled },
           )}
           {terminalAvailable
@@ -292,7 +292,7 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
   const artifacts = useChatArtifacts(chatId);
   const done = () => selectAgentPaneView(null);
   const browse = (url?: string) => {
-    openPaneBrowser(url);
+    openPaneBrowser(url, chatId);
     done();
   };
   const submit = async (event: FormEvent<HTMLFormElement>) => {

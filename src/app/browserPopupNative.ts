@@ -115,6 +115,7 @@ export async function adoptPopup(
       }
       set((state) => {
         const tabs = [...state.tabs];
+        const opener = tabs[openerIndex];
         tabs.splice(openerIndex + 1, 0, {
           id: opened.tabId,
           kind: "browser",
@@ -123,6 +124,7 @@ export async function adoptPopup(
           pinned: false,
           dirty: false,
           openerTabId: opened.openerTabId,
+          ...(opener?.ownerChatId ? { ownerChatId: opener.ownerChatId } : {}),
         });
         return {
           tabs: tabs.map(positionTab),

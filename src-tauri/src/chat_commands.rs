@@ -372,6 +372,7 @@ mod tests {
                 repository: None,
                 diff_ref: None,
                 browser_url: None,
+                owner_chat_id: None,
             };
             let current_layout = ProjectLayoutRequest {
                 project_id: layout.project_id.clone(),

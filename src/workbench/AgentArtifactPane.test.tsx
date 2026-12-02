@@ -2451,7 +2451,7 @@ describe("Agent artifact file chips", () => {
     expect(screen.queryByRole("region", { name: "New tab" })).toBeNull();
   });
 
-  it("keeps a project browser selected when switching between Chats", () => {
+  it("keeps an unowned pinned/legacy browser tab available when switching between Chats", () => {
     pinAcpProjectionIds(["chat-focused", "chat-second"]);
     const secondStore = acpProjectionStoreFor("chat-second");
     const secondScope = {
@@ -2507,6 +2507,244 @@ describe("Agent artifact file chips", () => {
     });
     expect(browserTab).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("region", { name: "New tab" })).toBeNull();
+  });
+
+  it("scopes normal browser tabs to their originating Chat across switches and restores them on return", async () => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    nativeBrowser.open
+      .mockResolvedValueOnce("browser:chat-a")
+      .mockResolvedValueOnce("browser:chat-b");
+    pinAcpProjectionIds(["chat-focused", "chat-second"]);
+    const secondStore = acpProjectionStoreFor("chat-second");
+    const secondScope = {
+      projectId: "project-a" as SageProjectId,
+      projectGeneration: "0" as ProjectGeneration,
+      chatId: "chat-second" as SageChatId,
+    };
+    secondStore.getState().activateScope(secondScope);
+    expect(
+      secondStore.getState().applyAuthoritativePage(secondScope, {
+        projectId: "project-a",
+        chatId: "chat-second",
+        title: "Second",
+        projectionRevision: "1",
+        currentSessionId: "session-b",
+        sessions: [{ id: "session-b", ordinal: 1 }],
+        turns: [],
+        nextCursor: null,
+      } as unknown as AcpChatPage),
+    ).toBe("accepted");
+    useWorkbenchStore.setState((state) => ({
+      tabs: [
+        ...state.tabs,
+        {
+          id: "chat-second",
+          kind: "chat",
+          title: "Second",
+          position: 3,
+          pinned: false,
+          dirty: false,
+        },
+      ],
+      activeTabId: "chat-focused",
+    }));
+
+    render(<AgentArtifactPane />);
+
+    // Open a browser tab in Chat A via the "+" launcher
+    fireEvent.click(await launcherBrowser());
+    const tabA = await screen.findByRole("tab", { name: "Browser New tab" });
+    expect(tabA).toHaveAttribute("aria-selected", "true");
+    expect(
+      useWorkbenchStore.getState().tabs.find((t) => t.id === "browser:chat-a")
+        ?.ownerChatId,
+    ).toBe("chat-focused");
+
+    // Rename so we can distinguish Chat A's tab from Chat B's tab
+    act(() => {
+      useWorkbenchStore.setState((state) => ({
+        tabs: state.tabs.map((tab) =>
+          tab.id === "browser:chat-a"
+            ? { ...tab, title: "Docs A", browserUrl: "https://a.example.com" }
+            : tab,
+        ),
+      }));
+    });
+    expect(screen.getByRole("tab", { name: "Browser Docs A" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    // Switch to Chat B -> Chat A's normal browser tab must NOT carry over
+    act(() => {
+      pinAgentChatOwner("chat-second");
+      useWorkbenchStore.setState({ activeTabId: "chat-second" });
+    });
+    expect(screen.queryByRole("tab", { name: "Browser Docs A" })).toBeNull();
+    expect(
+      await screen.findByRole("region", { name: "New tab" }),
+    ).toBeInTheDocument();
+
+    // Open a browser tab in Chat B -> scoped to Chat B only
+    fireEvent.click(await launcherBrowser());
+    await screen.findByRole("tab", { name: "Browser New tab" });
+    act(() => {
+      useWorkbenchStore.setState((state) => ({
+        tabs: state.tabs.map((tab) =>
+          tab.id === "browser:chat-b"
+            ? { ...tab, title: "Docs B", browserUrl: "https://b.example.com" }
+            : tab,
+        ),
+      }));
+    });
+    expect(screen.getByRole("tab", { name: "Browser Docs B" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.queryByRole("tab", { name: "Browser Docs A" })).toBeNull();
+
+    // Switch back to Chat A -> Chat A's tab reappears and Chat B's tab hides
+    act(() => {
+      pinAgentChatOwner("chat-focused");
+      useWorkbenchStore.setState({ activeTabId: "chat-focused" });
+    });
+    expect(screen.getByRole("tab", { name: "Browser Docs A" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.queryByRole("tab", { name: "Browser Docs B" })).toBeNull();
+  });
+
+  it("keeps a background agent-opened browser tab scoped to its originating Chat", async () => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    browserEvents.listen.mockReset().mockResolvedValue(() => undefined);
+    createBrowserSlice(useWorkbenchStore.setState, useWorkbenchStore.getState, {
+      subscribe: () => () => undefined,
+    } as never);
+    let onAgentOpened: (event: {
+      payload: {
+        projectId: string;
+        chatId?: string;
+        tabId: string;
+        url: string;
+      };
+    }) => void;
+    await waitFor(() => {
+      onAgentOpened = browserEvents.listen.mock.calls.find(
+        ([name]) => name === "browser:agent-opened",
+      )?.[1];
+      if (!onAgentOpened) throw new Error("Agent browser listener not ready");
+    });
+    pinAcpProjectionIds(["chat-focused", "chat-second"]);
+    const secondStore = acpProjectionStoreFor("chat-second");
+    const secondScope = {
+      projectId: "project-a" as SageProjectId,
+      projectGeneration: "0" as ProjectGeneration,
+      chatId: "chat-second" as SageChatId,
+    };
+    secondStore.getState().activateScope(secondScope);
+    secondStore.getState().applyAuthoritativePage(secondScope, {
+      projectId: "project-a",
+      chatId: "chat-second",
+      title: "Second",
+      projectionRevision: "1",
+      currentSessionId: "session-b",
+      sessions: [{ id: "session-b", ordinal: 1 }],
+      turns: [],
+      nextCursor: null,
+    } as unknown as AcpChatPage);
+    useWorkbenchStore.setState((state) => ({
+      tabs: [
+        ...state.tabs,
+        {
+          id: "chat-second",
+          kind: "chat",
+          title: "Second",
+          position: 3,
+          pinned: false,
+          dirty: false,
+        },
+      ],
+      activeTabId: "chat-focused",
+    }));
+
+    const onExpandedChange = vi.fn();
+    render(<AgentArtifactPane expanded onExpandedChange={onExpandedChange} />);
+
+    // Background agent in chat-second opens a browser tab while chat-focused is active
+    act(() => {
+      onAgentOpened({
+        payload: {
+          projectId: "project-a",
+          chatId: "chat-second",
+          tabId: "browser:bg-agent",
+          url: "https://bg.example.com/report",
+        },
+      });
+    });
+
+    expect(
+      screen.queryByRole("tab", { name: "Browser bg.example.com" }),
+    ).toBeNull();
+    expect(useWorkbenchStore.getState().activeTabId).toBe("chat-focused");
+
+    // Switching to chat-second reveals its agent-opened browser tab
+    act(() => {
+      pinAgentChatOwner("chat-second");
+      useWorkbenchStore.setState({ activeTabId: "chat-second" });
+    });
+    expect(
+      screen.getByRole("tab", { name: "Browser bg.example.com" }),
+    ).toBeInTheDocument();
+  });
+
+  it("does not auto-expand a collapsed pane when switching back to a Chat with existing browser tabs", () => {
+    pinAcpProjectionIds(["chat-focused", "chat-second"]);
+    useWorkbenchStore.setState((state) => ({
+      tabs: [
+        ...state.tabs,
+        {
+          id: "chat-second",
+          kind: "chat",
+          title: "Second",
+          position: 3,
+          pinned: false,
+          dirty: false,
+        },
+        {
+          id: "browser:chat-a",
+          kind: "browser",
+          title: "Docs A",
+          position: 4,
+          pinned: false,
+          dirty: false,
+          ownerChatId: "chat-focused",
+        },
+      ],
+      activeTabId: "chat-focused",
+    }));
+    const onExpandedChange = vi.fn();
+    const { rerender } = render(
+      <AgentArtifactPane expanded onExpandedChange={onExpandedChange} />,
+    );
+    rerender(
+      <AgentArtifactPane
+        expanded={false}
+        onExpandedChange={onExpandedChange}
+      />,
+    );
+    onExpandedChange.mockClear();
+
+    act(() => {
+      pinAgentChatOwner("chat-second");
+      useWorkbenchStore.setState({ activeTabId: "chat-second" });
+    });
+    act(() => {
+      pinAgentChatOwner("chat-focused");
+      useWorkbenchStore.setState({ activeTabId: "chat-focused" });
+    });
+
+    expect(onExpandedChange).not.toHaveBeenCalled();
   });
 
   it("exposes full paths in accessible tab names with basename-visible middle ellipsis", () => {
@@ -2979,7 +3217,10 @@ describe("Agent pane launcher, diagram views and Ask pill", () => {
     fireEvent.change(address, { target: { value: "example.com/docs" } });
     fireEvent.submit(address);
     await waitFor(() =>
-      expect(openBrowser).toHaveBeenCalledWith("https://example.com/docs"),
+      expect(openBrowser).toHaveBeenCalledWith(
+        "https://example.com/docs",
+        "chat-focused",
+      ),
     );
     expect(screen.queryByRole("region", { name: "New tab" })).toBeNull();
   });

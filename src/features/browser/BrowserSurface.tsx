@@ -232,7 +232,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
   }
 
   const openNewTab = () =>
-    void openBrowser().then((message) => {
+    void openBrowser(undefined, tab.ownerChatId).then((message) => {
       if (message) setError(message);
     });
   // While History shows, Escape closes it rather than stopping the page.

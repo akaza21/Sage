@@ -119,7 +119,7 @@ impl ChatArchiveStore for Database {
                     "the last attached chat cannot be archived".into(),
                 ));
             }
-            let next_layout = archived_layout(&request.current_layout, &request.chat_id)?;
+            let next_layout = delete::archived_layout(&request.current_layout, &request.chat_id)?;
             persist_layout_in(&transaction, &next_layout)?;
         } else {
             archive_foreign_chat(&transaction, &request.project_id, &request.chat_id)?;
@@ -176,6 +176,7 @@ impl ChatArchiveStore for Database {
                 repository: None,
                 diff_ref: None,
                 browser_url: None,
+                owner_chat_id: None,
             });
             next_layout.active_tab_id = Some(request.chat_id.clone());
             validate_tab_projection(&next_layout.tabs)?;
@@ -328,8 +329,8 @@ fn archive_foreign_chat(
         .db()?;
     transaction
         .execute(
-            "DELETE FROM workbench_tabs WHERE project_id=?1 AND id=?2 AND kind='chat'",
-            params![project_id, tab_id],
+            "DELETE FROM workbench_tabs WHERE project_id=?1 AND ((id=?2 AND kind='chat') OR (kind='browser' AND json_extract(metadata_json,'$.ownerChatId')=?3))",
+            params![project_id, tab_id, chat_id],
         )
         .db()?;
     let source_next: Option<String> = transaction
@@ -345,7 +346,7 @@ fn archive_foreign_chat(
     transaction
         .execute(
             "UPDATE project_layouts SET active_tab_id=?2, updated_at=?3
-         WHERE project_id=?1 AND active_tab_id=?4",
+         WHERE project_id=?1 AND (active_tab_id=?4 OR (active_tab_id IS NOT NULL AND active_tab_id NOT IN (SELECT id FROM workbench_tabs WHERE project_id=?1)))",
             params![project_id, source_next, now, chat_id],
         )
         .db()?;
@@ -385,32 +386,6 @@ fn require_exact_attached_chats(
         ));
     }
     Ok(durable)
-}
-
-fn archived_layout(
-    current: &ProjectLayoutRequest,
-    chat_id: &str,
-) -> AppResult<ProjectLayoutRequest> {
-    let mut chats = current
-        .tabs
-        .iter()
-        .filter(|tab| tab.kind == "chat")
-        .collect::<Vec<_>>();
-    chats.sort_by_key(|tab| tab.position);
-    let index = chats
-        .iter()
-        .position(|tab| tab.id == chat_id)
-        .ok_or_else(|| AppError::InvalidRequest("archive target is not a Chat tab".into()))?;
-    let next_chat_id = chats
-        .get(index + 1)
-        .or_else(|| index.checked_sub(1).and_then(|prior| chats.get(prior)))
-        .map(|tab| tab.id.clone());
-    let mut next = current.clone();
-    next.tabs.retain(|tab| tab.id != chat_id);
-    if next.active_tab_id.as_deref() == Some(chat_id) {
-        next.active_tab_id = next_chat_id;
-    }
-    Ok(next)
 }
 
 pub(crate) mod delete;

@@ -5,7 +5,7 @@ use sage_db::error::SqliteResultExt;
 use crate::chat_purge::ChatPurgeStore;
 use crate::{acp::service::ChatRuntimeRelease, chat_lifecycle::validate_chat_identifier};
 use sage_db::database::Database;
-use sage_domain::chat::ChatDeleteRequest;
+use sage_domain::chat::{ChatDeleteRequest, ProjectLayoutRequest};
 
 pub(crate) trait ArchivedChatDeleteStore {
     fn delete_archived_chat(&self, request: &ChatDeleteRequest) -> AppResult<()>;
@@ -93,6 +93,39 @@ fn admit_archived(connection: &Connection, project: &str, chat: &str) -> AppResu
         Some([false, false, false, false]) => return Ok(()),
     };
     Err(AppError::InvalidRequest(refusal))
+}
+
+pub(super) fn archived_layout(
+    current: &ProjectLayoutRequest,
+    chat_id: &str,
+) -> AppResult<ProjectLayoutRequest> {
+    let mut chats = current
+        .tabs
+        .iter()
+        .filter(|tab| tab.kind == "chat")
+        .collect::<Vec<_>>();
+    chats.sort_by_key(|tab| tab.position);
+    let index = chats
+        .iter()
+        .position(|tab| tab.id == chat_id)
+        .ok_or_else(|| AppError::InvalidRequest("archive target is not a Chat tab".into()))?;
+    let next_chat_id = chats
+        .get(index + 1)
+        .or_else(|| index.checked_sub(1).and_then(|prior| chats.get(prior)))
+        .map(|tab| tab.id.clone());
+    let mut next = current.clone();
+    next.tabs.retain(|tab| {
+        tab.id != chat_id
+            && !(tab.kind == "browser" && tab.owner_chat_id.as_deref() == Some(chat_id))
+    });
+    if next
+        .active_tab_id
+        .as_deref()
+        .is_some_and(|id| !next.tabs.iter().any(|tab| tab.id == id))
+    {
+        next.active_tab_id = next_chat_id;
+    }
+    Ok(next)
 }
 
 #[cfg(test)]

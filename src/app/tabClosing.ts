@@ -25,7 +25,7 @@ export function isBrowserCloseInFlight(tabId: string): boolean {
   return browserClosesInFlight.has(tabId);
 }
 
-function forgetTabStores(tabId: string) {
+export function forgetTabStores(tabId: string) {
   useAgentArtifactAdmissionStore.getState().forget(tabId);
   useAgentArtifactFollowStore.getState().forgetTab(tabId);
 }

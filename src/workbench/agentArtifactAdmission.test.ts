@@ -69,15 +69,59 @@ describe("agent artifact admission", () => {
   });
 
   it("shows a tab only when Agent admitted it or the focused chat has stats", () => {
+    // Unowned browser tabs (Pinned Apps and legacy persisted tabs) stay visible across threads.
     expect(
       agentArtifactVisible({
-        tabId: "browser:a",
+        tabId: "browser:pinned",
         kind: "browser",
         admissions: [],
         focusedOwner: ownerA,
         hasFocusedChatStats: false,
       }),
     ).toBe(true);
+    // Thread-scoped normal browser tabs stay scoped to their originating chat.
+    expect(
+      agentArtifactVisible({
+        tabId: "browser:a",
+        kind: "browser",
+        admissions: [],
+        focusedOwner: ownerA,
+        ownerChatId: ownerA.chatId,
+        hasFocusedChatStats: false,
+      }),
+    ).toBe(true);
+    expect(
+      agentArtifactVisible({
+        tabId: "browser:a",
+        kind: "browser",
+        admissions: [],
+        focusedOwner: ownerB,
+        ownerChatId: ownerA.chatId,
+        hasFocusedChatStats: false,
+      }),
+    ).toBe(false);
+    expect(
+      agentArtifactVisible({
+        tabId: "browser:a",
+        kind: "browser",
+        admissions: [],
+        focusedOwner: null,
+        focusedChatId: ownerA.chatId,
+        ownerChatId: ownerA.chatId,
+        hasFocusedChatStats: false,
+      }),
+    ).toBe(true);
+    expect(
+      agentArtifactVisible({
+        tabId: "browser:a",
+        kind: "browser",
+        admissions: [],
+        focusedOwner: null,
+        focusedChatId: null,
+        ownerChatId: ownerA.chatId,
+        hasFocusedChatStats: false,
+      }),
+    ).toBe(false);
     expect(
       agentArtifactVisible({
         tabId: "file:editor",

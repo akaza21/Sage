@@ -34,6 +34,7 @@ export function useAgentArtifactFollowLifecycle({
   browseSession,
   browseOwnerChatId = null,
   focusedOwner,
+  focusedChatId = null,
   expanded,
   onExpandedChange,
   subagentSelected,
@@ -46,6 +47,7 @@ export function useAgentArtifactFollowLifecycle({
   browseSession: HarnessBrowseSession | null;
   browseOwnerChatId?: string | null;
   focusedOwner: AgentArtifactOwner | null;
+  focusedChatId?: string | null;
   expanded: boolean;
   onExpandedChange?: (expanded: boolean) => void;
   subagentSelected: boolean;
@@ -93,6 +95,7 @@ export function useAgentArtifactFollowLifecycle({
   }, [activeTabId, browserTabs, focusedOwner, userOpenedBrowserTabId]);
 
   const known = useRef(new Set<string>());
+  const prevChatId = useRef(focusedChatId);
   const previewOpen = browseSession !== null;
   const browseRevision = browseSession?.revision ?? 0;
   const keys = useMemo(
@@ -106,10 +109,13 @@ export function useAgentArtifactFollowLifecycle({
     [artifacts, browseRevision, focusedOwner, previewOpen],
   );
   useEffect(() => {
-    const added = [...keys].some((k) => !known.current.has(k));
+    const switched =
+      prevChatId.current !== null && prevChatId.current !== focusedChatId;
+    prevChatId.current = focusedChatId;
+    if (!switched && !expanded && [...keys].some((k) => !known.current.has(k)))
+      onExpandedChange?.(true);
     known.current = keys;
-    if (!expanded && added) onExpandedChange?.(true);
-  }, [expanded, onExpandedChange, keys]);
+  }, [expanded, focusedChatId, onExpandedChange, keys]);
 
   const prevSeq = useRef(subagentOpenSeq);
   useEffect(() => {

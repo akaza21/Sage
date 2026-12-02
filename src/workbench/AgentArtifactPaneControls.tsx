@@ -39,11 +39,11 @@ export function useBrowserPaneDisabled() {
 }
 
 /** Opens a browser tab in the pane; a refusal shows in the pane status. */
-export function openPaneBrowser(url?: string) {
+export function openPaneBrowser(url?: string, ownerChatId?: string | null) {
   const wb = useWorkbenchStore.getState();
   const projectId = wb.project?.id;
   useBrowserPaneError.setState({ error: null });
-  void wb.openBrowser(url).then((message) => {
+  void wb.openBrowser(url, ownerChatId).then((message) => {
     if (message && projectId)
       useBrowserPaneError.setState({ error: { projectId, message } });
   });

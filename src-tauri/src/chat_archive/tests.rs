@@ -319,6 +319,7 @@ fn restore_rejects_the_plus_one_tab_without_mutation() {
             repository: None,
             diff_ref: None,
             browser_url: None,
+            owner_chat_id: None,
         });
     }
     database.persist_project_layout(&full_layout).unwrap();
@@ -602,5 +603,63 @@ fn untouched_chat_keeps_first_prompt_title_after_archive_restore_and_reopen() {
         "Chat: Restored work"
     );
     drop(database);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn archiving_a_chat_removes_its_owned_browser_tabs_and_preserves_others() {
+    let root = std::env::temp_dir().join(format!("sage-chat-archive-browser-{}", Uuid::new_v4()));
+    fs::create_dir_all(&root).unwrap();
+    let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
+    let project = database.create_project_with_chat(&root).unwrap();
+    let first = database.bootstrap_snapshot().unwrap();
+    let chat_a = first.active_tab_id.clone().unwrap();
+    let chat_b = database
+        .create_chat(&request(&project.id, &chat_a, &first).current_layout)
+        .unwrap();
+    let mut with_browsers = database.bootstrap_snapshot().unwrap();
+    let base_pos = with_browsers.tabs.len() as i64;
+    for (offset, (id, owner)) in [
+        ("browser-a", Some(chat_a.clone())),
+        ("browser-b", Some(chat_b.clone())),
+        ("browser-pinned", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        with_browsers.tabs.push(WorkbenchTab {
+            id: id.into(),
+            kind: "browser".into(),
+            title: id.into(),
+            position: base_pos + offset as i64,
+            pinned: false,
+            dirty: false,
+            status: None,
+            updated_at: None,
+            finished_at: None,
+            resource: None,
+            repository: None,
+            diff_ref: None,
+            browser_url: Some("https://example.com".into()),
+            owner_chat_id: owner,
+        });
+    }
+    with_browsers.active_tab_id = Some("browser-a".into());
+    database
+        .archive_chat(&request(&project.id, &chat_a, &with_browsers))
+        .unwrap();
+
+    let after = database.bootstrap_snapshot().unwrap();
+    assert_eq!(after.active_tab_id.as_deref(), Some(chat_b.as_str()));
+    assert!(!after.tabs.iter().any(|tab| tab.id == "browser-a"));
+    assert!(after.tabs.iter().any(|tab| {
+        tab.id == "browser-b" && tab.owner_chat_id.as_deref() == Some(chat_b.as_str())
+    }));
+    assert!(
+        after
+            .tabs
+            .iter()
+            .any(|tab| tab.id == "browser-pinned" && tab.owner_chat_id.is_none())
+    );
     fs::remove_dir_all(root).unwrap();
 }
