@@ -169,6 +169,9 @@ where
                 error: error.into(),
             }));
         }
+        if observation == SendObservation::CompleteBytes {
+            self.turn.driver.title_started();
+        }
         Ok(self)
     }
 
@@ -192,6 +195,9 @@ where
                 state: self,
                 error: error.into(),
             }));
+        }
+        if observation == SendObservation::CompleteBytes {
+            self.turn.driver.title_started();
         }
         Ok(self)
     }

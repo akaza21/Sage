@@ -10,12 +10,19 @@ use sage_acp_protocol::{contract::SageTurnId, scheduler::RuntimeOwner};
 use super::{StoreError, facts};
 
 const CLAIM: &str = "chatTitleAttempt";
+const LIVE_TURN_STATES: &str = "'queued','sending','running','waitingModel','waitingTool','waitingApproval','waitingUser','completed'";
 // Every title marker is anchored to the first exchange. This lookup seeks
 // idx_session_facts_turn rather than scanning the whole Chat fact history.
 pub(super) const LATEST_SQL: &str =
     "SELECT session_id,json_extract(payload_json,'$.state'),json_extract(payload_json,'$.token'),
          COALESCE(json_extract(payload_json,'$.tries'),3) FROM session_facts
          WHERE session_id=?1 AND turn_id=?2 AND kind=?3 ORDER BY sequence DESC LIMIT 1";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClaimTiming {
+    TurnStarted,
+    TurnCompleted,
+}
 
 pub(crate) struct TitleAttempt {
     pub(crate) owner: RuntimeOwner,
@@ -26,6 +33,13 @@ pub(crate) struct TitleAttempt {
     title: String,
     source: String,
     tries: u8,
+    requires_completed: bool,
+}
+
+impl TitleAttempt {
+    pub(crate) fn requires_completed(&self) -> bool {
+        self.requires_completed
+    }
 }
 
 pub(crate) enum TitleClaim {
@@ -34,11 +48,42 @@ pub(crate) enum TitleClaim {
     Started(Box<TitleAttempt>),
 }
 
+pub(crate) fn claim_started(
+    connection: &mut Connection,
+    owner: RuntimeOwner,
+    started_turn: SageTurnId,
+    admitted: bool,
+) -> Result<TitleClaim, StoreError> {
+    claim_with_timing(
+        connection,
+        owner,
+        started_turn,
+        admitted,
+        ClaimTiming::TurnStarted,
+    )
+}
+
 pub(crate) fn claim(
     connection: &mut Connection,
     owner: RuntimeOwner,
     completed_turn: SageTurnId,
     admitted: bool,
+) -> Result<TitleClaim, StoreError> {
+    claim_with_timing(
+        connection,
+        owner,
+        completed_turn,
+        admitted,
+        ClaimTiming::TurnCompleted,
+    )
+}
+
+fn claim_with_timing(
+    connection: &mut Connection,
+    owner: RuntimeOwner,
+    turn_id: SageTurnId,
+    admitted: bool,
+    timing: ClaimTiming,
 ) -> Result<TitleClaim, StoreError> {
     let transaction =
         connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -54,14 +99,25 @@ pub(crate) fn claim(
     let Some((title, source)) = row else {
         return Ok(TitleClaim::Stopped);
     };
+    let first_sql = match timing {
+        ClaimTiming::TurnStarted => format!(
+            "SELECT t.id FROM turns t WHERE t.project_id=?1 AND t.chat_id=?2
+          AND t.state IN ({LIVE_TURN_STATES}) AND {} AND {}
+          ORDER BY t.created_at,t.ordinal,t.id LIMIT 1",
+            super::turn_undo::visible_turn!("t.session_id", "t.id"),
+            super::prompted_turn!("t.session_id", "t.id"),
+        ),
+        ClaimTiming::TurnCompleted => concat!(
+            "SELECT t.id FROM turns t WHERE t.project_id=?1 AND t.chat_id=?2
+          AND t.state='completed' AND ",
+            super::prompted_turn!("t.session_id", "t.id"),
+            " ORDER BY t.created_at,t.ordinal,t.id LIMIT 1"
+        )
+        .to_owned(),
+    };
     let first: Option<String> = transaction
         .query_row(
-            concat!(
-                "SELECT t.id FROM turns t WHERE t.project_id=?1 AND t.chat_id=?2
-          AND t.state='completed' AND ",
-                super::prompted_turn!("t.session_id", "t.id"),
-                " ORDER BY t.created_at,t.ordinal,t.id LIMIT 1"
-            ),
+            &first_sql,
             params![owner.project_id.as_str(), owner.chat_id.as_str()],
             |row| row.get(0),
         )
@@ -70,6 +126,16 @@ pub(crate) fn claim(
         return Ok(TitleClaim::Stopped);
     };
     let previous = latest(&transaction, &owner, &first)?;
+    if timing == ClaimTiming::TurnStarted && turn_id.as_str() != first {
+        let retryable = previous.as_ref().is_some_and(|previous| {
+            previous.session == owner.session_id.as_str() && previous.pending && previous.tries < 3
+        });
+        return Ok(if retryable {
+            TitleClaim::Pending
+        } else {
+            TitleClaim::Stopped
+        });
+    }
     let tries = match &previous {
         Some(previous) => {
             if previous.session != owner.session_id.as_str()
@@ -86,19 +152,20 @@ pub(crate) fn claim(
         }
         None => 0,
     };
-    if previous.is_none() && completed_turn.as_str() != first {
+    if previous.is_none() && turn_id.as_str() != first {
         return Ok(TitleClaim::Stopped);
     }
     let anchor = SageTurnId::parse(first).map_err(|_| StoreError::Corrupt("title anchor"))?;
     let attempt = TitleAttempt {
         owner,
-        completed_turn,
+        completed_turn: turn_id,
         anchor,
         token: uuid::Uuid::new_v4().to_string(),
         input: String::new(),
         title,
         source,
         tries: tries + u8::from(admitted),
+        requires_completed: timing == ClaimTiming::TurnCompleted,
     };
     if !anchor_valid(&transaction, &attempt)? {
         return Ok(TitleClaim::Stopped);
@@ -119,16 +186,23 @@ pub(crate) fn claim(
             .optional()?
             .flatten())
     };
-    let (Some(user), Some(assistant)) = (text("ordinal=0", "ASC")?, text("ordinal>0", "DESC")?)
-    else {
+    let Some(user) = text("ordinal=0", "ASC")? else {
         return Ok(TitleClaim::Stopped);
     };
+    if user.trim().is_empty() {
+        return Ok(TitleClaim::Stopped);
+    }
+    let assistant = text("ordinal>0", "DESC")?;
     let mut attempt = attempt;
-    attempt.input = format!(
-        "User:\n{}\nAssistant:\n{}",
-        prefix(&user, 2000),
-        prefix(&assistant, 2000)
-    );
+    attempt.input = match (timing, assistant) {
+        (_, Some(assistant)) => format!(
+            "User:\n{}\nAssistant:\n{}",
+            prefix(&user, 2000),
+            prefix(&assistant, 2000)
+        ),
+        (ClaimTiming::TurnStarted, None) => format!("User:\n{}", prefix(&user, 2000)),
+        (ClaimTiming::TurnCompleted, None) => return Ok(TitleClaim::Stopped),
+    };
     append_state(
         &transaction,
         &attempt,
@@ -218,11 +292,18 @@ pub(crate) fn next_completion(
     connection: &Connection,
     attempt: &TitleAttempt,
 ) -> Result<Option<SageTurnId>, StoreError> {
+    let sql = if attempt.requires_completed {
+        "SELECT id FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND state='completed'
+         AND ordinal > (SELECT ordinal FROM turns WHERE id=?3)
+         ORDER BY ordinal DESC LIMIT 1"
+    } else {
+        "SELECT id FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND state='completed'
+         AND ordinal >= (SELECT ordinal FROM turns WHERE id=?3)
+         ORDER BY ordinal DESC LIMIT 1"
+    };
     let next: Option<String> = connection
         .query_row(
-            "SELECT id FROM turns WHERE session_id=?1 AND runtime_epoch=?2 AND state='completed'
-         AND ordinal > (SELECT ordinal FROM turns WHERE id=?3)
-         ORDER BY ordinal DESC LIMIT 1",
+            sql,
             params![
                 attempt.owner.session_id.as_str(),
                 attempt.owner.runtime_epoch.get() as i64,
@@ -246,20 +327,25 @@ pub(crate) fn prefix(text: &str, bytes: usize) -> &str {
 // Runtime ownership belongs to the running epoch. The first exchange belongs
 // to the session history and remains eligible after a park and reactivation.
 fn anchor_valid(connection: &Connection, attempt: &TitleAttempt) -> Result<bool, StoreError> {
-    Ok(connection.query_row(
-        concat!(
-            "SELECT EXISTS(SELECT 1 FROM chats c
+    let state_predicate = if attempt.requires_completed {
+        "t.state='completed'".to_owned()
+    } else {
+        format!("t.state IN ({LIVE_TURN_STATES})")
+    };
+    let sql = format!(
+        "SELECT EXISTS(SELECT 1 FROM chats c
          JOIN chat_session_heads h ON h.project_id=c.project_id AND h.chat_id=c.id
          JOIN agent_sessions s ON s.id=h.session_id
          JOIN session_runtime_epochs e ON e.session_id=s.id
          JOIN turns t ON t.session_id=s.id
          WHERE c.project_id=?1 AND c.id=?2 AND s.id=?3 AND e.runtime_epoch=?4
          AND s.state IN ('ready','active') AND e.state='running'
-         AND t.id=?5 AND t.state='completed' AND ",
-            super::turn_undo::visible_turn!("t.session_id", "t.id"),
-            " AND c.title=?6 AND c.title_source=?7
-         AND EXISTS(SELECT 1 FROM chat_tabs WHERE project_id=c.project_id AND chat_id=c.id))"
-        ),
+         AND t.id=?5 AND {state_predicate} AND {} AND c.title=?6 AND c.title_source=?7
+         AND EXISTS(SELECT 1 FROM chat_tabs WHERE project_id=c.project_id AND chat_id=c.id))",
+        super::turn_undo::visible_turn!("t.session_id", "t.id")
+    );
+    Ok(connection.query_row(
+        &sql,
         params![
             attempt.owner.project_id.as_str(),
             attempt.owner.chat_id.as_str(),

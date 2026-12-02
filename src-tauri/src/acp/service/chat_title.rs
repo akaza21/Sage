@@ -23,6 +23,7 @@ struct Active {
     attempt: Box<TitleAttempt>,
     deadline: Instant,
     foreground: u64,
+    preempt_on_foreground: bool,
     _lease: Lease,
     cancelled: bool,
     retry: bool,
@@ -82,7 +83,20 @@ impl TitleScheduler {
         self
     }
 
+    pub(crate) fn started(&mut self, intent: &PumpIntent, adapter: &mut dyn HarnessAdapter) {
+        self.trigger(intent, adapter, title_attempt::ClaimTiming::TurnStarted);
+    }
+
     pub(crate) fn completed(&mut self, intent: &PumpIntent, adapter: &mut dyn HarnessAdapter) {
+        self.trigger(intent, adapter, title_attempt::ClaimTiming::TurnCompleted);
+    }
+
+    fn trigger(
+        &mut self,
+        intent: &PumpIntent,
+        adapter: &mut dyn HarnessAdapter,
+        timing: title_attempt::ClaimTiming,
+    ) {
         if self.considered
             || self.active.is_some()
             || !matches!(
@@ -98,14 +112,15 @@ impl TitleScheduler {
             session_id: intent.session_id.clone(),
             runtime_epoch: intent.runtime_epoch,
         };
-        self.start(owner, intent.active_turn.turn_id.clone(), adapter);
+        self.start_with_timing(owner, intent.active_turn.turn_id.clone(), adapter, timing);
     }
 
-    fn start(
+    fn start_with_timing(
         &mut self,
         owner: sage_acp_protocol::scheduler::RuntimeOwner,
-        completed_turn: sage_acp_protocol::contract::SageTurnId,
+        turn_id: sage_acp_protocol::contract::SageTurnId,
         adapter: &mut dyn HarnessAdapter,
+        timing: title_attempt::ClaimTiming,
     ) {
         let preferences = self
             .settings
@@ -116,8 +131,11 @@ impl TitleScheduler {
             self.considered = true;
             return;
         }
+        let parallel = timing == title_attempt::ClaimTiming::TurnStarted;
         let admission = if adapter.config_pending() || adapter.native_rpc_pending() {
             None
+        } else if parallel {
+            self.admission.acquire_parallel()
         } else {
             self.admission.acquire()
         };
@@ -125,24 +143,27 @@ impl TitleScheduler {
             self.considered = true;
             return;
         };
-        let attempt =
-            match title_attempt::claim(&mut connection, owner, completed_turn, admission.is_some())
-            {
-                Ok(TitleClaim::Started(attempt)) => attempt,
-                Ok(TitleClaim::Stopped) => {
-                    self.considered = true;
-                    return;
-                }
-                Ok(TitleClaim::Pending) => return,
-                Err(error) => {
-                    tracing::info!(?error, "Auxiliary chat title claim failed");
-                    self.considered = true;
-                    return;
-                }
-            };
+        let claim = if parallel {
+            title_attempt::claim_started(&mut connection, owner, turn_id, admission.is_some())
+        } else {
+            title_attempt::claim(&mut connection, owner, turn_id, admission.is_some())
+        };
+        let attempt = match claim {
+            Ok(TitleClaim::Started(attempt)) => attempt,
+            Ok(TitleClaim::Stopped) => {
+                self.considered = true;
+                return;
+            }
+            Ok(TitleClaim::Pending) => return,
+            Err(error) => {
+                tracing::info!(?error, "Auxiliary chat title claim failed");
+                self.considered = true;
+                return;
+            }
+        };
         self.considered = true;
         drop(connection);
-        tracing::info!("Auxiliary chat title attempt claimed");
+        tracing::info!(parallel, "Auxiliary chat title attempt claimed");
         let Some((lease, foreground)) = admission else {
             return;
         };
@@ -151,7 +172,7 @@ impl TitleScheduler {
                 .model_for_binding(&self.binding_id)
                 .map(str::to_owned),
         );
-        self.launch(attempt, lease, foreground, adapter);
+        self.launch(attempt, lease, foreground, !parallel, adapter);
     }
 
     fn launch(
@@ -159,11 +180,18 @@ impl TitleScheduler {
         mut attempt: Box<TitleAttempt>,
         lease: Lease,
         foreground: u64,
+        preempt_on_foreground: bool,
         adapter: &mut dyn HarnessAdapter,
     ) {
         let deadline = Instant::now() + Duration::from_secs(15);
         if let Err(error) = adapter.start_title(&attempt.input) {
             tracing::info!(?error, "Auxiliary chat title unavailable");
+            if !preempt_on_foreground
+                && let Ok(mut connection) = self.database.write_connection()
+                && title_attempt::preempt(&mut connection, &attempt).unwrap_or(false)
+            {
+                self.considered = false;
+            }
             return;
         }
         attempt.input = String::new();
@@ -171,6 +199,7 @@ impl TitleScheduler {
             attempt,
             deadline,
             foreground,
+            preempt_on_foreground,
             _lease: lease,
             cancelled: false,
             retry: false,
@@ -210,13 +239,17 @@ impl TitleScheduler {
             active.cancelled = true;
             adapter.cancel_title();
         }
-        if !active.cancelled && active.foreground != self.admission.generation() {
+        if !active.cancelled
+            && active.preempt_on_foreground
+            && active.foreground != self.admission.generation()
+        {
             active.cancelled = true;
             active.retry = !failed_result(self.capability, &prior_result);
             adapter.cancel_title();
         }
         let egress = adapter.poll_title();
         let result = prior_result.or_else(|| adapter.take_title_result());
+        let had_result = result.is_some();
         if failed_result(self.capability, &result) {
             active.retry = false;
         }
@@ -243,6 +276,13 @@ impl TitleScheduler {
         }
         let mut followup = None;
         if !adapter.title_pending() {
+            if !active.cancelled
+                && !had_result
+                && self.capability == TitleCapability::ReadExisting
+                && !active.attempt.requires_completed()
+            {
+                active.retry = true;
+            }
             if active.retry
                 && !adapter.title_requires_teardown()
                 && let Ok(mut connection) = self.database.write_connection()
@@ -257,7 +297,12 @@ impl TitleScheduler {
             self.active = None;
         }
         if let Some((owner, turn)) = followup {
-            self.start(owner, turn, adapter);
+            self.start_with_timing(
+                owner,
+                turn,
+                adapter,
+                title_attempt::ClaimTiming::TurnCompleted,
+            );
         }
         egress
     }

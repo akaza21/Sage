@@ -29,8 +29,17 @@ impl TitleAdmission {
         self.state().foreground
     }
     pub(super) fn acquire(self: &Arc<Self>) -> Option<(Lease, u64)> {
+        self.acquire_with_active_turns(false)
+    }
+    pub(super) fn acquire_parallel(self: &Arc<Self>) -> Option<(Lease, u64)> {
+        self.acquire_with_active_turns(true)
+    }
+    fn acquire_with_active_turns(
+        self: &Arc<Self>,
+        allow_active_turns: bool,
+    ) -> Option<(Lease, u64)> {
         let mut state = self.state();
-        if state.busy || state.active_turns != 0 {
+        if state.busy || (!allow_active_turns && state.active_turns != 0) {
             return None;
         }
         state.busy = true;

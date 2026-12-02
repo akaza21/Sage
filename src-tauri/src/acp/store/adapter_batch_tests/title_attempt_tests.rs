@@ -2,8 +2,8 @@ use super::*;
 use crate::acp::store::title_attempt::{self, TitleAttempt};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
-fn completed() -> Fixture {
-    let mut fixture = migrated_fixture();
+fn running_turn() -> Fixture {
+    let fixture = migrated_fixture();
     fixture
         .connection
         .execute_batch(
@@ -11,9 +11,14 @@ fn completed() -> Fixture {
            VALUES('title-tab','project-one','chat','Chat: Prompt fallback',0,1,1);
          INSERT INTO chat_tabs(project_id,chat_id,tab_id,attached_at)
            VALUES('project-one','chat-one','title-tab',1);
-         UPDATE chats SET title='Chat: Prompt fallback',title_source='prompt';",
+         UPDATE chats SET title='Chat: Prompt fallback',title_source='prompt',projection_revision=1;",
         )
         .unwrap();
+    fixture
+}
+
+fn completed() -> Fixture {
+    let mut fixture = running_turn();
     let reply = item(&fixture.owner, "final-answer");
     apply_adapter_inbound_batch(
         &mut fixture.connection,
@@ -34,9 +39,9 @@ fn completed() -> Fixture {
 }
 
 #[cfg(feature = "acp-fixture")]
-pub(crate) fn scheduler_fixture() -> (sage_db::database::Database, crate::acp::runtime::PumpIntent)
-{
-    let fixture = completed();
+fn database_from_fixture(
+    fixture: Fixture,
+) -> (sage_db::database::Database, crate::acp::runtime::PumpIntent) {
     let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
     rusqlite::backup::Backup::new(&fixture.connection, &mut database.connection())
         .unwrap()
@@ -53,6 +58,18 @@ pub(crate) fn scheduler_fixture() -> (sage_db::database::Database, crate::acp::r
         active_turn: crate::acp::runtime::ActiveTurnIntent::store_minted(owner.turn_id).unwrap(),
     };
     (database, intent)
+}
+
+#[cfg(feature = "acp-fixture")]
+pub(crate) fn scheduler_fixture() -> (sage_db::database::Database, crate::acp::runtime::PumpIntent)
+{
+    database_from_fixture(completed())
+}
+
+#[cfg(feature = "acp-fixture")]
+pub(crate) fn running_scheduler_fixture()
+-> (sage_db::database::Database, crate::acp::runtime::PumpIntent) {
+    database_from_fixture(running_turn())
 }
 
 /// A session whose activation is still under way, in a database: its owner,
@@ -510,5 +527,97 @@ fn latest_title_marker_uses_the_turn_kind_index_among_unrelated_history() {
             "Chat: Investigate empty sidebar chats".into(),
             "harness".into()
         )
+    );
+}
+
+#[test]
+fn turn_start_claim_runs_while_turn_one_is_active_and_blocks_duplicate_completion_or_rename_overwrite()
+ {
+    let mut fixture = running_turn();
+    let owner = RuntimeOwner {
+        project_id: fixture.owner.project_id.clone(),
+        chat_id: fixture.owner.chat_id.clone(),
+        session_id: fixture.owner.session_id.clone(),
+        runtime_epoch: fixture.owner.runtime_epoch,
+    };
+    let title_attempt::TitleClaim::Started(attempt) = title_attempt::claim_started(
+        &mut fixture.connection,
+        owner.clone(),
+        fixture.owner.turn_id.clone(),
+        true,
+    )
+    .unwrap() else {
+        panic!("running turn 1 should claim immediately");
+    };
+    assert_eq!(attempt.input, "User:\nprompt");
+    fixture
+        .connection
+        .execute("UPDATE turns SET state='waitingTool'", [])
+        .unwrap();
+    assert!(title_attempt::valid(&fixture.connection, &attempt).unwrap());
+    assert!(
+        title_attempt::apply(
+            &mut fixture.connection,
+            &attempt,
+            "Chat title: Create parallel title swarm",
+        )
+        .unwrap()
+        .is_some()
+    );
+    assert_eq!(
+        shown(&fixture),
+        ("Chat: Create parallel title swarm".into(), "harness".into())
+    );
+    fixture
+        .connection
+        .execute("UPDATE turns SET state='completed',terminal_at=10", [])
+        .unwrap();
+    assert!(matches!(
+        title_attempt::claim(
+            &mut fixture.connection,
+            owner,
+            fixture.owner.turn_id.clone(),
+            true
+        )
+        .unwrap(),
+        title_attempt::TitleClaim::Stopped
+    ));
+
+    let mut renamed = running_turn();
+    let renamed_owner = RuntimeOwner {
+        project_id: renamed.owner.project_id.clone(),
+        chat_id: renamed.owner.chat_id.clone(),
+        session_id: renamed.owner.session_id.clone(),
+        runtime_epoch: renamed.owner.runtime_epoch,
+    };
+    let title_attempt::TitleClaim::Started(in_flight) = title_attempt::claim_started(
+        &mut renamed.connection,
+        renamed_owner,
+        renamed.owner.turn_id.clone(),
+        true,
+    )
+    .unwrap() else {
+        panic!("running turn 1 should claim immediately");
+    };
+    renamed
+        .connection
+        .execute(
+            "UPDATE chats SET title='Chat: User custom title',title_source='user'",
+            [],
+        )
+        .unwrap();
+    assert!(!title_attempt::valid(&renamed.connection, &in_flight).unwrap());
+    assert!(
+        title_attempt::apply(
+            &mut renamed.connection,
+            &in_flight,
+            "Create parallel title swarm",
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert_eq!(
+        shown(&renamed),
+        ("Chat: User custom title".into(), "user".into())
     );
 }

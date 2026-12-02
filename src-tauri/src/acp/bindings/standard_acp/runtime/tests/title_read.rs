@@ -268,3 +268,69 @@ fn partially_written_title_read_blocks_foreground_commands() {
             .is_err()
     );
 }
+
+#[test]
+fn title_read_starts_during_an_active_turn_and_absorbs_session_list_without_disrupting_prompt() {
+    let mut fixture = running("mid-turn-title");
+    let prompt_egress = fixture
+        .runtime
+        .command(AdapterCommand::Prompt {
+            prompt: Prompt::new("prompt", "Can we inspect the sidebar layout?").unwrap(),
+            client_message_id: RequiredText::new("client", "turn-1").unwrap(),
+            access_mode: SessionAccessMode::ReadOnly,
+        })
+        .unwrap();
+    let prompt_req = written(&mut fixture.runtime, prompt_egress);
+
+    fixture.runtime.start_title("User:\nprompt").unwrap();
+    assert!(fixture.runtime.title_pending());
+    // Mid-turn read waits briefly so the harness has time to generate its title.
+    assert!(fixture.runtime.poll_title().is_none());
+    std::thread::sleep(std::time::Duration::from_millis(2_050));
+    let list_egress = fixture.runtime.poll_title().expect("due mid-turn read");
+    let list_req = written(&mut fixture.runtime, list_egress);
+    assert_eq!(list_req["method"], "session/list");
+
+    let batch = fixture
+        .runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "id": list_req["id"],
+                "result": {
+                    "sessions": [{"sessionId": SESSION, "title": "Inspect sidebar layout"}]
+                }
+            })),
+            &Mapper,
+        )
+        .unwrap();
+    assert!(matches!(
+        batch.events(),
+        [crate::acp::bindings::adapter::AdapterEvent::Absorbed]
+    ));
+    assert_eq!(
+        fixture.runtime.take_title_result(),
+        Some(Some("Inspect sidebar layout".into()))
+    );
+    assert!(!fixture.runtime.title_pending());
+
+    // The active Turn 1 prompt still completes cleanly after the mid-turn title read.
+    let done = fixture
+        .runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "id": prompt_req["id"],
+                "result": {"stopReason": "end_turn"}
+            })),
+            &Mapper,
+        )
+        .unwrap();
+    assert!(done.events().iter().any(|event| matches!(
+        event,
+        AdapterEvent::Turn {
+            state: TurnState::Completed,
+            ..
+        }
+    )));
+}

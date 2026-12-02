@@ -154,6 +154,13 @@ fn title_lifecycle(scenario: Scenario) {
         let ControlMessage::Worker(envelope) = mailbox.wait_next_until(None,context.clock.as_ref()).unwrap().unwrap() else { panic!("prepare") };
         let mut state = FirstTurnWorkerState::Idle(Box::new(completed)).handle(&context,envelope).await;
         let WorkerReply::Prepared(turn_id) = prepare.recv().unwrap().unwrap() else { panic!("prepared") };
+        // Hold shared title capacity during Turn 1 so Turn 1 start defers to
+        // pending and completion exercises the post-completion fallback path.
+        let (other_db, other_intent) = crate::acp::store::title_fixture();
+        let mut blocker = TitleScheduler::new(other_db,fixture.publisher.clone(),TitleCapability::GenerateIsolated,Arc::clone(&admission));
+        let mut blocker_adapter = ready_runtime(&fixture.external_session);
+        blocker.completed(&other_intent, &mut blocker_adapter);
+        let mut busy_blocker = Some((blocker, blocker_adapter));
         for command in [WorkerCommand::DispatchPrompt {owner:fixture.owner.clone(),turn_id:turn_id.clone()},
             WorkerCommand::ObserveSend {owner:fixture.owner.clone(),turn_id,observation:crate::acp::store::SendObservation::CompleteBytes}] {
             let reply = mailbox.submit_worker(command).unwrap();
@@ -186,8 +193,9 @@ fn title_lifecycle(scenario: Scenario) {
         // This is the runner iteration between durable completion and its
         // accepted handoff. It must not cancel a newly scheduled operation.
         active.turn.driver.poll_title().unwrap();
-        let attempted:i64=fixture.database.connection().query_row("SELECT count(*) FROM session_facts WHERE kind='chatTitleAttempt'",[],|r|r.get(0)).unwrap();
-        assert_eq!(attempted,0);
+        let claimed:i64=fixture.database.connection().query_row("SELECT count(*) FROM session_facts WHERE kind='chatTitleAttempt' AND json_extract(payload_json,'$.state')='claimed'",[],|r|r.get(0)).unwrap();
+        assert_eq!(claimed,0);
+        drop(busy_blocker.take());
         let active=active.accept_terminal(&cursor).unwrap_or_else(|_|panic!("accept terminal"));
         let mut reusable=active.try_into_completed(mailbox.as_ref()).unwrap_or_else(|_|panic!("reusable"));
         let mut late_title_reply = None;

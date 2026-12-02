@@ -7,6 +7,10 @@ const FILLERS: &[&str] = &[
     "please",
     "can you",
     "could you",
+    "can we",
+    "could we",
+    "would we",
+    "should we",
     "help me",
     "I want you to",
     "let's",
@@ -145,6 +149,23 @@ mod tests {
             (
                 "I want you to help me check iOS ACP_v2 #443",
                 "Chat: Check iOS ACP_v2 #443",
+            ),
+            ("Can we create such a swarm?", "Chat: Create such a swarm"),
+            (
+                "Can we create such a swarm for instant titles?",
+                "Chat: Create such a swarm for instant",
+            ),
+            (
+                "Could we please fix the sidebar layout?",
+                "Chat: Fix the sidebar layout",
+            ),
+            (
+                "Would we benefit from local caching?",
+                "Chat: Benefit from local caching",
+            ),
+            (
+                "Should we refactor the title scheduler?",
+                "Chat: Refactor the title scheduler",
             ),
             ("Let's inspect foo::bar and", "Chat: Inspect foo::bar and"),
             ("Turn logging on", "Chat: Turn logging on"),

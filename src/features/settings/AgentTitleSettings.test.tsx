@@ -49,6 +49,9 @@ it("loads and saves thread title toggle and per-harness model override", async (
   });
   try {
     render(<AgentTitleSettings />);
+    expect(
+      screen.getByText(/as soon as a new chat starts/i),
+    ).toBeInTheDocument();
     const toggle = await screen.findByRole("switch", {
       name: "Auto-generate thread titles",
     });

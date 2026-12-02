@@ -225,6 +225,11 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         }
         result
     }
+    pub(crate) fn title_started(&mut self) {
+        if !self.teardown {
+            self.adapter.title_started(&self.intent);
+        }
+    }
     pub(crate) fn title_pending(&self) -> bool {
         self.adapter.title_pending()
     }
