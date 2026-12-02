@@ -1,2 +1,6 @@
-export { AgentRailAppsSection } from "./AgentRailAppsSection";
-export { default as BrowserPinControl } from "../features/browser/BrowserPinControl";
+export { AgentRailSpacesDock } from "./AgentRailSpacesDock";
+export { BrowserTabContextMenu } from "./BrowserTabContextMenu";
+export {
+  BrowserMenuPinItem,
+  BrowserTabPinButton,
+} from "./BrowserSpaceControls";

@@ -50,17 +50,39 @@
 .workbench--agent .agent-artifact-pane .tab button:focus-visible {
   outline-offset: calc(-1 * var(--focus-ring-offset));
 }
-.workbench--agent .agent-artifact-pane .tab__close {
+.workbench--agent .agent-artifact-pane .tab__close,
+.workbench--agent .agent-artifact-pane .tab__pin {
   display: none;
   width: var(--agent-pane-tab-close-width);
   min-width: var(--agent-pane-tab-close-width);
+  height: var(--agent-pane-tab-close-width);
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  color: var(--color-text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+.workbench--agent .agent-artifact-pane .tab__pin:hover:not(:disabled) {
+  color: var(--color-text-primary);
+  background: var(--color-surface-hover);
+}
+.workbench--agent .agent-artifact-pane .tab__pin:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.workbench--agent .agent-artifact-pane .tab__pin--pinned {
+  display: grid;
+  color: var(--color-accent);
+  opacity: 0.85;
 }
 .workbench--agent
   .agent-artifact-pane
   .tab:is(:hover, :focus-within)
-  .tab__close {
+  :is(.tab__close, .tab__pin) {
   display: grid;
-  border-radius: var(--radius-pill);
+  opacity: 1;
 }
 .workbench--agent .agent-artifact-pane .tab--active {
   min-width: var(--agent-pane-tab-min-width);

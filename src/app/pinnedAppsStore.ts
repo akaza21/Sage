@@ -13,7 +13,6 @@ import {
 } from "../ports/nativePinnedAppsPort";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { browserFaviconDataUrl } from "../features/browser/browserFavicon";
-import { SAGE_BROWSER_TAB_DRAG_MIME } from "../domain/pinnedBrowserApp";
 import { acpProjectionStoreFor } from "./acpProjectionRegistry";
 import { useAgentArtifactFollowStore } from "./agentArtifactFollowStore";
 import { agentChatFocus } from "./agentChatOwner";
@@ -24,7 +23,6 @@ import {
   selectAgentPaneView,
 } from "../workbench/agentPaneViews";
 
-export { SAGE_BROWSER_TAB_DRAG_MIME };
 export const MAX_SIDEBAR_PINNED_APPS = 32;
 
 function clearThreadOwner<T extends object>(tab: T): T {

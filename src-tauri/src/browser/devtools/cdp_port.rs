@@ -268,13 +268,27 @@ impl<T: CdpTransport> DevtoolsPort for CdpPort<T> {
     }
     fn snapshot(&mut self) -> Result<(DocumentStamp, Vec<NativeNode>), BrowserFailure> {
         let before = self.stamp()?;
-        let payload = self.call(
-            "Accessibility.getFullAXTree",
-            r#"{"depth":16}"#,
-            1_048_576,
-            Duration::from_secs(5),
-        )?;
-        let nodes = parse_ax_tree(&payload)?;
+        let mut nodes = None;
+        for depth in [BROWSER_LIMITS.snapshot_depth, 8, 4] {
+            let params = json!({"depth": depth}).to_string();
+            match self
+                .call(
+                    "Accessibility.getFullAXTree",
+                    &params,
+                    1_048_576,
+                    Duration::from_secs(5),
+                )
+                .and_then(|payload| parse_ax_tree(&payload))
+            {
+                Ok(parsed) => {
+                    nodes = Some(parsed);
+                    break;
+                }
+                Err(BrowserFailure::Capacity) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        let nodes = nodes.ok_or(BrowserFailure::Capacity)?;
         if self.stamp()? != before {
             return Err(BrowserFailure::StaleHandle);
         }

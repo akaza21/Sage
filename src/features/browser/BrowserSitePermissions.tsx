@@ -9,7 +9,7 @@ import {
 } from "../../ports/nativeBrowserPort";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { SettingsRow } from "../settings/SettingsRow";
-import { subscribeBrowserTab } from "./browserTabEvents";
+import { subscribeLatestBrowserTab } from "./browserTabEvents";
 
 const labels: Record<BrowserPermissionKind, string> = {
   camera: "camera",
@@ -36,20 +36,11 @@ export function BrowserSitePermissions({
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    let events = 0;
-    let readEpoch = 0;
-    return subscribeBrowserTab(
+    return subscribeLatestBrowserTab(
       "browser:permissions",
       tabId,
-      (payload, initial) => {
-        if (initial && readEpoch !== events) return;
-        if (!initial) events += 1;
-        setSnapshot(payload);
-      },
-      () => {
-        readEpoch = events;
-        return browserPermissionStatus(tabId);
-      },
+      setSnapshot,
+      () => browserPermissionStatus(tabId),
       setError,
     );
   }, [tabId]);

@@ -3,6 +3,7 @@ import {
   nativePageOverlapped,
   subscribeNativePageLayers,
 } from "../../ui/nativePageLayers";
+import { browserErrorMessage } from "./browserTabEvents";
 import {
   coverBrowser,
   hideBrowser,
@@ -37,7 +38,7 @@ export function useBrowserPlacement(
     let frameId = 0;
     let lastPlacement: string | undefined;
     const reportError = (cause: unknown) => {
-      if (active) onError(String(cause).slice(0, 512));
+      if (active) onError(browserErrorMessage(cause));
     };
     const update = (key: string, send: () => Promise<string | null | void>) => {
       if (lastPlacement === key) return;
@@ -78,26 +79,17 @@ export function useBrowserPlacement(
           : rect.top;
         const left = Math.max(rect.left, canvasRect.left);
         const top = Math.max(rect.top, canvasRect.top, toolbarBottom);
-        const right = Math.min(rect.right, canvasRect.right);
-        const bottom = Math.min(rect.bottom, canvasRect.bottom);
-        if (right - left < 1 || bottom - top < 1) {
+        const width = Math.min(rect.right, canvasRect.right) - left;
+        const height = Math.min(rect.bottom, canvasRect.bottom) - top;
+        if (width < 1 || height < 1) {
           update("hidden", () => hideBrowser(tabId));
           return;
         }
-        if (
-          nativePageOverlapped(
-            new DOMRect(left, top, right - left, bottom - top),
-          )
-        ) {
+        if (nativePageOverlapped(new DOMRect(left, top, width, height))) {
           update("covered", () => coverBrowser(tabId));
           return;
         }
-        const bounds = {
-          x: left,
-          y: top,
-          width: right - left,
-          height: bottom - top,
-        };
+        const bounds = { x: left, y: top, width, height };
         update(JSON.stringify([bounds, window.devicePixelRatio]), () =>
           positionBrowser(tabId, bounds),
         );

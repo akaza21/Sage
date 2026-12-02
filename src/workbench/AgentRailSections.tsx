@@ -47,10 +47,6 @@ const RecentChatsPart = lazyParts<typeof RecentChatsChunk>(
 const ProjectMenuPart = lazyParts<typeof ProjectMenuChunk>(
   () => import("./AgentProjectMenu"),
 );
-import type * as AppsSectionChunk from "./pinnedAppsLazy";
-const AppsSectionPart = lazyParts<typeof AppsSectionChunk>(
-  () => import("./pinnedAppsLazy"),
-);
 
 function AgentRailSection({
   id,
@@ -342,10 +338,6 @@ export function AgentRailSections({
 
   return (
     <>
-      <AppsSectionPart
-        part="AgentRailAppsSection"
-        currentProjectId={currentProjectId}
-      />
       {pinnedSection}
       {prefs.organize === "list" ? (
         <AgentRailSection

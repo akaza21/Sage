@@ -23,6 +23,31 @@
   padding: 6px 0 10px;
   border-right: 0;
   background: var(--agent-shell-rail);
+  transition:
+    background-color var(--motion-duration-fast) ease,
+    box-shadow var(--motion-duration-fast) ease;
+}
+
+.workbench--agent .project-sidebar__icon-rail[data-spaces-drop-active="ready"] {
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--color-accent) 45%, transparent);
+}
+
+.workbench--agent .project-sidebar__icon-rail[data-spaces-drop-active="hover"] {
+  background: color-mix(
+    in srgb,
+    var(--color-accent) 12%,
+    var(--agent-shell-rail)
+  );
+  box-shadow: inset 0 0 0 1.5px var(--color-accent);
+}
+
+.project-sidebar__rail-divider {
+  width: 22px;
+  height: 1px;
+  flex: none;
+  margin: 2px 0;
+  background: var(--color-hairline);
 }
 
 .workbench--agent .project-sidebar__icon-rail > :is(button, .account-avatar) {

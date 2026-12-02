@@ -6,7 +6,7 @@ import { useWorkbenchStore } from "../../app/store";
 import type { BrowserOperationProjection } from "../../domain/browserOperation";
 import { clearBrowserAgentPresence } from "../../app/browserAgentActivityStore";
 import { BrowserAgentPresence } from "./BrowserAgentPresence";
-import { subscribeBrowserTab } from "./browserTabEvents";
+import { browserErrorMessage, subscribeBrowserTab } from "./browserTabEvents";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
 import {
   attachBrowserTab,
@@ -114,7 +114,7 @@ export function BrowserToolbarPageActions({
     try {
       after(await command());
     } catch (cause) {
-      onError(String(cause).slice(0, 512));
+      onError(browserErrorMessage(cause));
     } finally {
       setBusy(false);
     }
@@ -216,8 +216,7 @@ function useBrowserAttachmentControls({
     };
   }, [projectId, chosen, tabId, visible, attachmentEpoch]);
 
-  async function changeAttachment(action: "attach" | "detach") {
-    const attaching = action === "attach";
+  async function changeAttachment(attaching: boolean) {
     const target = attaching ? chosen : attachedChat;
     if (!projectId || !target || (attaching && !ready) || busy) return;
     setBusy(true);
@@ -280,7 +279,7 @@ function useBrowserAttachmentControls({
         aria-label={attachmentLabel}
         data-overflow-control="attachment"
         title={attachmentLabel}
-        onClick={() => void changeAttachment(attached ? "detach" : "attach")}
+        onClick={() => void changeAttachment(!attached)}
         disabled={busy || (!attached && (!projectId || !chosen || !ready))}
       >
         <AttachmentIcon size={16} aria-hidden="true" />
@@ -316,7 +315,7 @@ function BrowserAskPageButton({
         await import("./attachBrowserPageContext");
       await attachBrowserPageContext(tabId, focusedChatId, intent);
     } catch (error) {
-      onError(String(error).slice(0, 512));
+      onError(browserErrorMessage(error));
     } finally {
       setPending(false);
     }

@@ -1,4 +1,12 @@
-import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentType,
+} from "react";
 import { AgentToolsContext } from "../../workbench/AgentToolsProvider";
 import { useWorkbenchStore } from "../../app/store";
 import { useBrowserAgentPresence } from "../../app/browserAgentActivityStore";
@@ -18,7 +26,7 @@ import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { browserPageIdentity, resolveBrowserAddress } from "./browserAddress";
 import type { BrowserSuggestedSites } from "./browserSuggestions";
 import { BrowserToolbarPageActions } from "./BrowserAttachmentControls";
-import { subscribeBrowserTab } from "./browserTabEvents";
+import { browserErrorMessage, subscribeBrowserTab } from "./browserTabEvents";
 import { BrowserDownloadsControl } from "./BrowserDownloadsControl";
 import { BrowserSitePermissions } from "./BrowserSitePermissions";
 import { useAgentSettingsState } from "../settings/agentSettingsState";
@@ -35,28 +43,22 @@ import { useBrowserScreenshot } from "./useBrowserScreenshot";
 import { projectBrowserTabStatus } from "./browserTabProjection";
 import "./browser.css";
 
+const lazyComponent = <P,>(load: () => Promise<ComponentType<P>>) =>
+  lazy(() => load().then((defaultExport) => ({ default: defaultExport })));
 const ClosedBrowserSurface = lazy(() => import("./ClosedBrowserSurface"));
-const BrowserFindControls = lazy(() =>
-  import("./BrowserFindControls").then((module) => ({
-    default: module.BrowserFindControls,
-  })),
+const BrowserFindControls = lazyComponent(() =>
+  import("./BrowserFindControls").then((m) => m.BrowserFindControls),
 );
 // The device toolbar's state, grips and styles load when it is first shown
 // or a tab restores an emulation; the surface keeps only whether it is open.
-const BrowserDeviceController = lazy(() =>
-  import("./BrowserDeviceController").then((module) => ({
-    default: module.BrowserDeviceController,
-  })),
+const BrowserDeviceController = lazyComponent(() =>
+  import("./BrowserDeviceController").then((m) => m.BrowserDeviceController),
 );
-const BrowserNewTab = lazy(() =>
-  import("./BrowserNewTab").then((module) => ({
-    default: module.BrowserNewTab,
-  })),
+const BrowserNewTab = lazyComponent(() =>
+  import("./BrowserNewTab").then((m) => m.BrowserNewTab),
 );
-const BrowserHistoryPage = lazy(() =>
-  import("./BrowserHistoryPage").then((module) => ({
-    default: module.BrowserHistoryPage,
-  })),
+const BrowserHistoryPage = lazyComponent(() =>
+  import("./BrowserHistoryPage").then((m) => m.BrowserHistoryPage),
 );
 
 export { resolveBrowserAddress } from "./browserAddress";
@@ -71,6 +73,7 @@ export function BrowserSurface({ tab }: { tab: WorkbenchTab }) {
   return <LiveBrowserSurface tab={tab} />;
 }
 function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
+  const tabId = tab.id;
   const tools = useContext(AgentToolsContext);
   const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
   const tabs = useWorkbenchStore((state) => state.tabs);
@@ -92,21 +95,19 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
     setStatus: setScreenshotStatus,
     epoch: screenshotEpoch,
     copy: copyScreenshot,
-  } = useBrowserScreenshot(tab.id, setError);
+  } = useBrowserScreenshot(tabId, setError);
   const [findOpen, setFindOpen] = useState(false);
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [findText, setFindText] = useState("");
   const [zoomPending, setZoomPending] = useState(false);
   const [attachmentEpoch, setAttachmentEpoch] = useState(0);
-  const agentPresence = useBrowserAgentPresence(projectId, tab.id);
-  const openBrowser = useWorkbenchStore((state) => state.openBrowser);
-  const closeTab = useWorkbenchStore((state) => state.closeTab);
+  const agentPresence = useBrowserAgentPresence(projectId, tabId);
   const ready = navigation?.loading === false;
   const page = ready ? browserPageIdentity(navigation.url) : null;
   const newTab = ready && navigation.url === "" && !navigation.error;
   const newTabVisible = newTab && !historyOpen;
-  const suggestionScope = `${projectId ?? ""}\0${tab.id}\0${navigation?.revision ?? ""}`;
+  const suggestionScope = `${projectId ?? ""}\0${tabId}\0${navigation?.revision ?? ""}`;
   const suggestions =
     suggestionResult?.scope === suggestionScope ? suggestionResult.sites : [];
   if (!newTabVisible && suggestionResult !== null) setSuggestionResult(null);
@@ -148,51 +149,50 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
       setError(next.error ?? null);
       if (bootstrap || document.activeElement !== addressField.current)
         setAddress(next.url);
-      projectBrowserTabStatus(tab.id, next);
+      projectBrowserTabStatus(tabId, next);
     };
     const stop = subscribeBrowserTab(
       "browser:navigation",
-      tab.id,
+      tabId,
       acceptNavigation,
-      () => browserStatus(tab.id),
+      () => browserStatus(tabId),
       setError,
     );
     return () => {
       screenshotEpoch.current += 1;
       stop();
     };
-  }, [tab.id, screenshotEpoch, setScreenshotStatus]);
+  }, [tabId, screenshotEpoch, setScreenshotStatus]);
   const coverSnapshot = useBrowserPlacement(
-    tab.id,
+    tabId,
     viewport,
     surface,
     setError,
     historyOpen,
   );
-  const status = navigation?.tabId === tab.id ? navigation : null;
-  const device = useBrowserDeviceTrigger(tab.id, status);
+  const status = navigation?.tabId === tabId ? navigation : null;
+  const device = useBrowserDeviceTrigger(tabId, status);
+  const patchNav = (patch: Partial<BrowserNavigation>) =>
+    setNavigation((c) => (c ? { ...c, ...patch } : c));
+  const runAction = (action: () => Promise<void>) => {
+    void pageAction(action);
+  };
   function navigate() {
     return pageAction(async () => {
       setHistoryOpen(false);
       setScreenshotStatus(null);
       screenshotEpoch.current += 1;
       const url = resolveBrowserAddress(address);
-      await browserNavigate(tab.id, url);
-      setNavigation((current) =>
-        current ? { ...current, loading: true } : current,
-      );
+      await browserNavigate(tabId, url);
+      patchNav({ loading: true });
       addressField.current?.blur();
     });
   }
   function control(action: BrowserControlAction) {
     return pageAction(async () => {
       if (action !== "stop") setHistoryOpen(false);
-      await browserControl(tab.id, action);
-      if (action === "stop") {
-        setNavigation((current) =>
-          current ? { ...current, loading: false } : current,
-        );
-      }
+      await browserControl(tabId, action);
+      if (action === "stop") patchNav({ loading: false });
     });
   }
   async function pageAction(action: () => Promise<void>) {
@@ -200,44 +200,43 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
       setError(null);
       await action();
     } catch (cause) {
-      setError(String(cause).slice(0, 512));
+      setError(browserErrorMessage(cause));
     }
   }
   function navigateTo(url: string) {
     setHistoryOpen(false);
-    void pageAction(() => browserNavigate(tab.id, url));
+    runAction(() => browserNavigate(tabId, url));
   }
   function changeZoom(delta: number) {
-    const percent = Math.max(
-      50,
-      Math.min(300, (navigation?.zoomPercent ?? 100) + delta),
+    setZoom(
+      Math.max(50, Math.min(300, (navigation?.zoomPercent ?? 100) + delta)),
     );
-    setZoom(percent);
   }
 
   function setZoom(percent: number) {
     if (zoomPending) return;
     setZoomPending(true);
     void pageAction(async () => {
-      await browserZoom(tab.id, percent);
-      setNavigation((current) =>
-        current ? { ...current, zoomPercent: percent } : current,
-      );
+      await browserZoom(tabId, percent);
+      patchNav({ zoomPercent: percent });
     }).finally(() => setZoomPending(false));
   }
 
   function closeFind() {
     setFindOpen(false);
-    void pageAction(() => browserFind(tab.id, "stop"));
+    runAction(() => browserFind(tabId, "stop"));
   }
 
   const openNewTab = () =>
-    void openBrowser(undefined, tab.ownerChatId).then((message) => {
-      if (message) setError(message);
-    });
+    void useWorkbenchStore
+      .getState()
+      .openBrowser(undefined, tab.ownerChatId)
+      .then((message) => {
+        if (message) setError(message);
+      });
   // While History shows, Escape closes it rather than stopping the page.
   const stoppable = Boolean(navigation?.loading) && !historyOpen;
-  useBrowserShortcuts(surface, tab.id, stoppable, (action) =>
+  useBrowserShortcuts(surface, tabId, stoppable, (action) =>
     performBrowserShortcut(action, {
       address: addressField.current,
       find: () => findField.current,
@@ -247,7 +246,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
       zoom: changeZoom,
       zoomPercent: navigation?.zoomPercent ?? 100,
       newTab: openNewTab,
-      closeTab: () => closeTab(tab.id),
+      closeTab: () => useWorkbenchStore.getState().closeTab(tabId),
     }),
   );
 
@@ -259,6 +258,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
     >
       <div className="browser-surface__toolbar">
         <BrowserNavigationControls
+          tab={tab}
           navigation={navigation}
           page={page}
           address={address}
@@ -268,7 +268,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
           onControl={control}
           onError={setError}
           onFind={() => setFindOpen(true)}
-          onPrint={() => void pageAction(() => browserPrint(tab.id))}
+          onPrint={() => runAction(() => browserPrint(tabId))}
           onScreenshot={() => void copyScreenshot(navigation?.revision)}
           onZoom={changeZoom}
           onZoomReset={() => setZoom(100)}
@@ -279,16 +279,16 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
           onSettings={(target) =>
             useAgentSettingsState
               .getState()
-              .open("Browser", tab.id, target === "site")
+              .open("Browser", tabId, target === "site")
           }
           onCopy={() =>
-            void pageAction(() => navigator.clipboard.writeText(page!.url))
+            runAction(() => navigator.clipboard.writeText(page!.url))
           }
-          onExternal={() => void pageAction(() => browserOpenExternal(tab.id))}
+          onExternal={() => runAction(() => browserOpenExternal(tabId))}
           clearDataControl={<BrowserClearData menuItem />}
           downloadsControl={
             <BrowserDownloadsControl
-              tabId={tab.id}
+              tabId={tabId}
               open={downloadsOpen}
               onOpenChange={setDownloadsOpen}
             />
@@ -297,7 +297,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
             <BrowserToolbarPageActions
               visible={visible}
               projectId={projectId}
-              tabId={tab.id}
+              tabId={tabId}
               ready={Boolean(page)}
               chats={chats}
               pageRevision={navigation?.revision ?? ""}
@@ -318,7 +318,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
           }
         >
           <BrowserDeviceController
-            tabId={tab.id}
+            tabId={tabId}
             open={device.open}
             restored={device.restored}
             frame={frame}
@@ -334,9 +334,9 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
             findText={findText}
             onFindTextChange={setFindText}
             onFind={(action) =>
-              void pageAction(() =>
+              runAction(() =>
                 browserFind(
-                  tab.id,
+                  tabId,
                   action,
                   action === "start" ? findText : undefined,
                 ),
@@ -349,7 +349,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
       {error ? (
         <div className="browser-surface__notice">
           <Notice
-            identity={`browser:${tab.id}:page`}
+            identity={`browser:${tabId}:page`}
             severity="warning"
             message={error}
           />
@@ -360,7 +360,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
           {screenshotStatus}
         </p>
       ) : null}
-      <BrowserSitePermissions tabId={tab.id} />
+      <BrowserSitePermissions tabId={tabId} />
       {historyOpen ? (
         <Suspense fallback={<p role="status">Loading history…</p>}>
           <BrowserHistoryPage

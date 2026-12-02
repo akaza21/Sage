@@ -1,17 +1,16 @@
 import { Eye, GitCompareArrows, Globe2, X } from "../ui/leanIcons";
-import { Pin } from "../ui/leanIconNodesLazy";
 import { useChatArtifacts } from "./chatArtifactsStore";
 import { AgentPaneViewTabs } from "./AgentPaneViewTabs";
+import { AgentArtifactFollowButton } from "./AgentArtifactFollowButton";
 
 import type {
   SubagentPaneTab,
   SubagentPaneTarget,
 } from "../app/subagentPaneStore";
-import { useRef, type ReactNode } from "react";
-import { lazyParts } from "../features/chat/lazyParts";
+import { useRef, useState, type ReactNode } from "react";
+import { SpacesPart } from "../features/chat/lazyParts";
 import { useResourceTabStrip } from "./useResourceTabStrip";
-
-const BrowserPinPart = lazyParts(() => import("./pinnedAppsLazy"));
+import type { PopoverPoint } from "../ui/pointerPopoverPosition";
 
 import {
   agentArtifactPendingTargets,
@@ -25,7 +24,6 @@ import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import type { WorkbenchTab } from "../domain/workbench";
 import { FileKindIcon } from "../features/files/FileKindIcon";
 import { BrowserFavicon } from "../features/browser/browserFavicon";
-import { SAGE_BROWSER_TAB_DRAG_MIME } from "../domain/pinnedBrowserApp";
 import { artifactChipStatsForTab } from "./artifactChipStats";
 import { artifactTabParts } from "./agentArtifactTabPresentation";
 import {
@@ -77,6 +75,11 @@ export function AgentArtifactTabStrip({
   selectedViewId = null,
 }: AgentArtifactTabStripProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const contextAnchorRef = useRef<HTMLElement | null>(null);
+  const [tabMenu, setTabMenu] = useState<{
+    tab: WorkbenchTab;
+    point: PopoverPoint;
+  } | null>(null);
   const onTabKeyDown = useResourceTabStrip(scrollRef);
   const chatArtifacts = useChatArtifacts(
     focusedOwner?.chatId ?? views[0]?.chatId,
@@ -103,12 +106,6 @@ export function AgentArtifactTabStrip({
     clearPaneOverlays();
     selectAgentPaneView(null);
   };
-  const activeBrowser =
-    selectedTarget?.kind === "tab"
-      ? artifacts.find(
-          (tab) => tab.id === selectedTarget.tabId && tab.kind === "browser",
-        )
-      : undefined;
   const pendingMark = (pending: boolean, id: string) =>
     pending ? (
       <span
@@ -159,19 +156,18 @@ export function AgentArtifactTabStrip({
                 key={tab.id}
                 role="presentation"
                 data-resource-kind={tab.kind}
-                draggable={tab.kind === "browser"}
-                onDragStart={
+                data-browser-tab-id={
+                  tab.kind === "browser" ? tab.id : undefined
+                }
+                onContextMenu={
                   tab.kind === "browser"
                     ? (event) => {
-                        event.dataTransfer.effectAllowed = "copy";
-                        event.dataTransfer.setData(
-                          SAGE_BROWSER_TAB_DRAG_MIME,
-                          JSON.stringify({
-                            tabId: tab.id,
-                            url: tab.browserUrl,
-                            title: tab.title,
-                          }),
-                        );
+                        event.preventDefault();
+                        contextAnchorRef.current = event.currentTarget;
+                        setTabMenu({
+                          tab,
+                          point: { x: event.clientX, y: event.clientY },
+                        });
                       }
                     : undefined
                 }
@@ -243,6 +239,15 @@ export function AgentArtifactTabStrip({
                   ) : null}
                   {pendingMark(pending, descriptionIdForTab(index))}
                 </button>
+                {tab.kind === "browser" ? (
+                  <SpacesPart
+                    part="BrowserTabPinButton"
+                    tabId={tab.id}
+                    url={tab.browserUrl}
+                    title={tab.title}
+                    projectId={focusedOwner?.projectId ?? null}
+                  />
+                ) : null}
                 <button
                   className="tab__close"
                   type="button"
@@ -327,62 +332,31 @@ export function AgentArtifactTabStrip({
           />
         </div>
       </nav>
-      {activeBrowser ? (
-        <BrowserPinPart
-          part="BrowserPinControl"
-          tabId={activeBrowser.id}
-          projectId={focusedOwner?.projectId}
-          url={activeBrowser.browserUrl}
-          title={activeBrowser.title}
+      {tabMenu ? (
+        <SpacesPart
+          part="BrowserTabContextMenu"
+          tab={tabMenu.tab}
+          point={tabMenu.point}
+          anchorRef={contextAnchorRef}
+          projectId={focusedOwner?.projectId ?? null}
+          onCloseTab={closeTab}
+          onDismiss={() => setTabMenu(null)}
         />
       ) : null}
-      {focusedOwner && record && availableTargets.length > 1 ? (
-        <button
-          className={`agent-artifact-pane__follow agent-artifact-pane__follow--${record.mode}${
-            latestPendingTarget ? " agent-artifact-pane__follow--pending" : ""
-          }`}
-          type="button"
-          aria-label={
-            following
-              ? "Following latest resource"
-              : previewPending && fileOrDiffPending
-                ? "Pinned resource, new file, diff, and preview available"
-                : previewPending
-                  ? "Pinned resource, new Preview available"
-                  : fileOrDiffPending
-                    ? "Pinned resource, new file or diff available"
-                    : "Pinned resource"
-          }
-          aria-pressed={following}
-          title={followTitle}
-          onClick={() => {
-            clearPane();
-            useAgentArtifactFollowStore.getState().followLatest(focusedOwner);
-            requestAnimationFrame(() => {
-              scrollRef.current
-                ?.querySelector<HTMLElement>(
-                  '[role="tab"][aria-selected="true"]',
-                )
-                ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-            });
-          }}
-        >
-          {following ? (
-            <Eye size={14} strokeWidth={1.9} aria-hidden="true" />
-          ) : (
-            <Pin size={14} strokeWidth={1.9} aria-hidden="true" />
-          )}
-          <span>{modeLabel}</span>
-          {pendingLabel ? (
-            <span
-              className="agent-artifact-pane__follow-new"
-              aria-hidden="true"
-            >
-              {pendingLabel}
-            </span>
-          ) : null}
-        </button>
-      ) : null}
+      <AgentArtifactFollowButton
+        focusedOwner={focusedOwner}
+        record={record}
+        availableCount={availableTargets.length}
+        following={following}
+        latestPendingTarget={latestPendingTarget}
+        previewPending={previewPending}
+        fileOrDiffPending={fileOrDiffPending}
+        pendingLabel={pendingLabel}
+        modeLabel={modeLabel}
+        followTitle={followTitle}
+        scrollRef={scrollRef}
+        clearPane={clearPane}
+      />
     </>
   );
 }

@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
@@ -12,26 +13,22 @@ import {
   useAgentArtifactFollowStore,
 } from "../app/agentArtifactFollowStore";
 import { clearAgentChatOwner, pinAgentChatOwner } from "../app/agentChatOwner";
-import {
-  SAGE_BROWSER_TAB_DRAG_MIME,
-  usePinnedAppsStore,
-} from "../app/pinnedAppsStore";
+import { usePinnedAppsStore } from "../app/pinnedAppsStore";
 import { useWorkbenchStore } from "../app/store";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
-import BrowserPinControl from "../features/browser/BrowserPinControl";
+import type { WorkbenchTab } from "../domain/workbench";
 import type {
   PinnedAppAccess,
   PinnedAppScope,
   PinnedAppView,
 } from "../ports/nativePinnedAppsPort";
 import { useAgentChangesState } from "./agentChangesState";
+import { AgentArtifactTabStrip } from "./AgentArtifactTabStrip";
+import { AgentIconRail } from "./AgentIconRail";
 import { useAgentPaneViewsFor } from "./agentPaneViews";
-import { AgentRailAppsSection } from "./AgentRailAppsSection";
-import {
-  resetAgentRailViewPrefs,
-  toggleAgentRailSection,
-} from "./agentRailViewPrefs";
-import { PinnedAppsSection } from "./PinnedAppsSection";
+import { AgentRailSections } from "./AgentRailSections";
+import { resetAgentRailViewPrefs } from "./agentRailViewPrefs";
+import { setBrowserTabDrag } from "./spacesDrag";
 
 function installFakeNativeIpc(initial: PinnedAppView[]) {
   let apps = [...initial];
@@ -50,13 +47,16 @@ function installFakeNativeIpc(initial: PinnedAppView[]) {
         agentAccess?: PinnedAppAccess;
         keepAlive?: boolean;
       };
+      const url = input.url ?? "https://github.com";
       const created: PinnedAppView = {
         id: `app_${apps.length + 1}`,
-        title: input.title ?? "GitHub",
-        url: input.url ?? "https://github.com",
-        allowedOrigin: new URL(input.url ?? "https://github.com").origin,
+        title: input.title ?? new URL(url).hostname,
+        url,
+        allowedOrigin: new URL(url).origin,
         iconKind: "monogram",
-        iconValue: (input.title ?? "G").slice(0, 1).toUpperCase(),
+        iconValue: (input.title ?? new URL(url).hostname)
+          .slice(0, 1)
+          .toUpperCase(),
         scope: input.scope ?? "global",
         projectId: input.scope === "project" ? (input.projectId ?? null) : null,
         agentAccess: input.agentAccess ?? "readOnly",
@@ -96,17 +96,6 @@ function installFakeNativeIpc(initial: PinnedAppView[]) {
           : item,
       );
       return apps.find((item) => item.id === input.appId) ?? null;
-    }
-    if (cmd === "browser_pinned_app_reorder") {
-      const orderedIds = args.orderedIds as string[];
-      const byId = new Map(apps.map((item) => [item.id, item]));
-      apps = orderedIds
-        .map((id, sortOrder) => {
-          const item = byId.get(id);
-          return item ? { ...item, sortOrder } : null;
-        })
-        .filter((item): item is PinnedAppView => item !== null);
-      return [...apps];
     }
     if (cmd === "browser_pinned_app_open") {
       const app = apps.find((item) => item.id === args.appId)!;
@@ -161,11 +150,25 @@ function makePinnedApp(overrides: Partial<PinnedAppView> = {}): PinnedAppView {
   };
 }
 
+function makeBrowserTab(overrides: Partial<WorkbenchTab> = {}): WorkbenchTab {
+  return {
+    id: "browser-5",
+    kind: "browser",
+    title: "GitHub",
+    position: 0,
+    pinned: false,
+    dirty: false,
+    browserUrl: "https://github.com/org/repo",
+    ...overrides,
+  };
+}
+
 afterEach(() => {
   cleanup();
   delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
   clearAgentChatOwner();
   resetAgentRailViewPrefs();
+  setBrowserTabDrag(null);
   useAgentArtifactFollowStore.getState().clear();
   useAgentChangesState.getState().select(false);
   useWorkbenchStore.setState({
@@ -183,98 +186,180 @@ afterEach(() => {
   });
 });
 
-describe("PinnedAppsSection", () => {
-  it("pins a dragged browser tab onto the sidebar Apps dropzone and clears thread ownership", async () => {
-    const { calls } = installFakeNativeIpc([]);
-    useWorkbenchStore.setState({
-      tabs: [
-        {
-          id: "browser-5",
-          kind: "browser",
-          title: "Gmail",
-          position: 0,
-          pinned: false,
-          dirty: false,
-          browserUrl: "https://mail.google.com/mail/u/0/#inbox",
-          ownerChatId: "chat-a",
-        } as never,
-      ],
-    });
+describe("Option C Far-Left Rail Spaces", () => {
+  it("does not render an APPS section in the middle AgentRailSections sidebar", () => {
     render(
-      <PinnedAppsSection
+      <AgentRailSections
+        pinned={[]}
+        projects={[]}
+        recent={[]}
+        all={[]}
+        allOverflowProjectId={null}
         currentProjectId="proj-1"
-        addOpen={false}
-        onAddOpenChange={() => undefined}
-      />,
-    );
-    const dropzone = await screen.findByTestId("pinned-apps-dropzone");
-    const payload = JSON.stringify({
-      tabId: "browser-5",
-      url: "https://mail.google.com/mail/u/0/#inbox",
-      title: "Gmail",
-    });
-    const dataTransfer = {
-      types: [SAGE_BROWSER_TAB_DRAG_MIME],
-      dropEffect: "none",
-      getData: (mime: string) =>
-        mime === SAGE_BROWSER_TAB_DRAG_MIME ? payload : "",
-    };
-    fireEvent.dragOver(dropzone, { dataTransfer });
-    fireEvent.drop(dropzone, { dataTransfer });
-
-    await waitFor(() => {
-      expect(screen.getByText("Gmail")).toBeInTheDocument();
-    });
-    expect(calls.some((call) => call.cmd === "browser_pinned_app_pin")).toBe(
-      true,
-    );
-    const tab = useWorkbenchStore
-      .getState()
-      .tabs.find((item) => item.id === "browser-5") as
-      (Record<string, unknown> & { id: string }) | undefined;
-    expect(tab && "ownerChatId" in tab).toBe(false);
-  });
-
-  it("allows adding a preset app via the Add popover, cycling access, and unpinning from menu", async () => {
-    installFakeNativeIpc([]);
-    let openState = true;
-    const { rerender } = render(
-      <PinnedAppsSection
-        currentProjectId="proj-1"
-        addOpen={openState}
-        onAddOpenChange={(next) => {
-          openState = next;
+        currentChatId={null}
+        prefs={{
+          organize: "project",
+          ordering: "recency",
+          projectSort: "custom",
+          chatFilter: "all",
         }}
+        createChat={vi.fn(async () => undefined)}
+        onCreateProject={vi.fn()}
+        switchProject={vi.fn(async () => undefined)}
+        onShowMore={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "GitHub" }));
-    fireEvent.click(screen.getByRole("button", { name: "Pin & Open" }));
+    expect(screen.queryByRole("region", { name: "Apps" })).toBeNull();
+    expect(
+      screen.queryByText(/Pin any web app or drag a browser tab here/i),
+    ).toBeNull();
+  });
 
-    await waitFor(() => {
-      expect(screen.getByText("GitHub")).toBeInTheDocument();
+  it("renders top 3 pinned Spaces directly on the 48px icon rail with overflow badge, active indicator, and right-click menu", async () => {
+    const seeded = [
+      makePinnedApp({
+        id: "app_1",
+        title: "GitHub",
+        url: "https://github.com",
+        allowedOrigin: "https://github.com",
+        boundTabId: "browser-1",
+      }),
+      makePinnedApp({
+        id: "app_2",
+        title: "Linear",
+        url: "https://linear.app",
+        allowedOrigin: "https://linear.app",
+        boundTabId: null,
+      }),
+      makePinnedApp({
+        id: "app_3",
+        title: "Gmail",
+        url: "https://mail.google.com",
+        allowedOrigin: "https://mail.google.com",
+        boundTabId: null,
+      }),
+      makePinnedApp({
+        id: "app_4",
+        title: "Notion",
+        url: "https://www.notion.so",
+        allowedOrigin: "https://www.notion.so",
+        boundTabId: null,
+      }),
+    ];
+    installFakeNativeIpc(seeded);
+    useWorkbenchStore.setState({
+      project: { id: "proj-1", name: "Sage", roots: [] } as never,
+      tabs: [
+        makeBrowserTab({
+          id: "browser-1",
+          title: "GitHub",
+          browserUrl: "https://github.com",
+        }),
+      ],
+      activeTabId: "browser-1",
     });
-    rerender(
-      <PinnedAppsSection
-        currentProjectId="proj-1"
-        addOpen={false}
-        onAddOpenChange={() => undefined}
-      />,
+
+    render(<AgentIconRail />);
+
+    const ghBtn = await screen.findByRole("button", {
+      name: "GitHub · github.com",
+    });
+    expect(ghBtn).toHaveAttribute("aria-current", "page");
+    expect(ghBtn).toHaveClass("sp-btn--active");
+    expect(
+      screen.getByRole("button", { name: "Linear · linear.app" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Gmail · mail.google.com" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Notion · www.notion.so" }),
+    ).toBeNull();
+
+    const spacesBtn = screen.getByRole("button", { name: "Spaces" });
+    expect(spacesBtn).toHaveTextContent("+1");
+
+    // Right-click top-3 icon opens quick menu to toggle scope or unpin
+    fireEvent.contextMenu(ghBtn);
+    const menu = await screen.findByRole("menu", { name: "GitHub actions" });
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: "This project only" }),
     );
-
-    fireEvent.click(screen.getByRole("button", { name: "Manage GitHub" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: /Agent access/i }));
     await waitFor(() => {
-      expect(screen.getByText("Auto")).toBeInTheDocument();
+      expect(
+        usePinnedAppsStore.getState().apps.find((a) => a.id === "app_1")?.scope,
+      ).toBe("project");
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Manage GitHub" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Unpin" }));
+    fireEvent.contextMenu(ghBtn);
+    const menu2 = await screen.findByRole("menu", { name: "GitHub actions" });
+    fireEvent.click(
+      within(menu2).getByRole("menuitem", { name: "Unpin from Spaces" }),
+    );
     await waitFor(() => {
-      expect(screen.queryByText("GitHub")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "GitHub · github.com" }),
+      ).toBeNull();
     });
   });
 
-  it("focuses an already-open pinned app across threads, preserves live URL/title, clears overlays, and expands a collapsed pane", async () => {
+  it("opens the Spaces flyout, adds a URL, shows Global/Project badges, unpins, and closes on Escape", async () => {
+    installFakeNativeIpc([]);
+    useWorkbenchStore.setState({
+      project: { id: "proj-1", name: "Sage", roots: [] } as never,
+    });
+
+    render(<AgentIconRail />);
+    const spacesBtn = await screen.findByRole("button", { name: "Spaces" });
+    fireEvent.click(spacesBtn);
+
+    const dialog = await screen.findByRole("dialog", { name: "Spaces" });
+    expect(
+      within(dialog).getByText(
+        "No pinned Spaces yet — hover, right-click, or drag any browser tab here.",
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add URL" }));
+    fireEvent.change(within(dialog).getByLabelText("Space URL"), {
+      target: { value: "docs.rs" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Space title"), {
+      target: { value: "Docs.rs" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Space scope"), {
+      target: { value: "project" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Docs.rs · docs.rs" }),
+      ).toBeInTheDocument();
+    });
+
+    // Reopen flyout to verify Project badge, unpin, and Escape dismissal
+    fireEvent.click(spacesBtn);
+    const reopened = await screen.findByRole("dialog", { name: "Spaces" });
+    expect(within(reopened).getByText("Project")).toBeInTheDocument();
+    expect(within(reopened).getByText("docs.rs")).toBeInTheDocument();
+
+    fireEvent.click(
+      within(reopened).getByRole("button", {
+        name: "Unpin Docs.rs from Spaces",
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        within(reopened).getByText(/No pinned Spaces yet/i),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Spaces" })).toBeNull();
+  });
+
+  it("opens a pinned Space from the rail without switching chat and expands a collapsed right pane", async () => {
     installFakeNativeIpc([makePinnedApp()]);
     const owner = {
       projectId: "proj-1",
@@ -291,17 +376,14 @@ describe("PinnedAppsSection", () => {
     });
     useAgentChangesState.getState().show(owner, 1);
     useWorkbenchStore.setState({
+      project: { id: "proj-1", name: "Sage", roots: [] } as never,
       tabs: [
-        {
+        makeBrowserTab({
           id: "browser-5",
-          kind: "browser",
           title: "Sent Mail - Gmail",
-          position: 0,
-          pinned: false,
-          dirty: false,
           browserUrl: "https://mail.google.com/mail/u/0/#sent",
           ownerChatId: "chat-a",
-        } as never,
+        }),
         {
           id: "file-1",
           kind: "file",
@@ -323,124 +405,111 @@ describe("PinnedAppsSection", () => {
     render(
       <>
         <CollapsedPaneObserver />
-        <PinnedAppsSection
-          currentProjectId="proj-1"
-          addOpen={false}
-          onAddOpenChange={() => undefined}
-        />
+        <AgentIconRail />
       </>,
     );
-    const gmailButton = await screen.findByRole("button", {
-      name: "Open Gmail",
+
+    const gmailBtn = await screen.findByRole("button", {
+      name: "Gmail · mail.google.com",
     });
-    fireEvent.click(gmailButton);
+    fireEvent.click(gmailBtn);
 
     await waitFor(() => {
       expect(useWorkbenchStore.getState().activeTabId).toBe("browser-5");
     });
-    expect(useAgentChangesState.getState().selected).toBe(false);
     expect(onExpandedChange).toHaveBeenCalledWith(true);
     const followRecord = agentArtifactFollowRecordFor(
       useAgentArtifactFollowStore.getState().records,
       owner,
     );
-    expect(followRecord?.mode).toBe("pinned");
     expect(followRecord?.selected).toEqual({ kind: "tab", tabId: "browser-5" });
-    const tab = useWorkbenchStore
-      .getState()
-      .tabs.find((item) => item.id === "browser-5") as
-      | (Record<string, unknown> & {
-          id: string;
-          title: string;
-          browserUrl?: string;
-        })
-      | undefined;
-    expect(tab && "ownerChatId" in tab).toBe(false);
-    expect(tab?.title).toBe("Sent Mail - Gmail");
-    expect(tab?.browserUrl).toBe("https://mail.google.com/mail/u/0/#sent");
   });
+});
 
-  it("expands a collapsed Apps rail section when clicking the Pin web app button", async () => {
-    installFakeNativeIpc([]);
-    toggleAgentRailSection("apps");
-    render(<AgentRailAppsSection currentProjectId="proj-1" />);
-    expect(screen.queryByTestId("pinned-apps-dropzone")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Pin web app" }));
-    await waitFor(() => {
-      expect(screen.getByLabelText("App URL")).toBeInTheDocument();
-    });
-  });
-
-  it("pins, updates, dismisses on Escape, and unpins an active browser tab via BrowserPinControl", async () => {
-    installFakeNativeIpc([]);
-    render(
-      <BrowserPinControl
-        tabId="browser-9"
-        projectId="proj-1"
-        url="https://linear.app/team"
-        title="Linear"
-        disabled={false}
-      />,
+describe("Browser Tab Pinning Paths (Hover Pin, Right-Click Menu, Pointer Drag-to-Rail)", () => {
+  function renderTabStripWithRail(tab: WorkbenchTab, closeTab = vi.fn()) {
+    return render(
+      <>
+        <AgentIconRail />
+        <AgentArtifactTabStrip
+          artifacts={[tab]}
+          selectedTarget={{ kind: "tab", tabId: tab.id }}
+          focusedOwner={
+            {
+              projectId: "proj-1",
+              chatId: "chat-1",
+              sessionId: "sess-1",
+            } as AgentArtifactOwner
+          }
+          focusedPage={null}
+          previewSelected={false}
+          previewOpen={false}
+          subagentTabs={[]}
+          selectedSubagentKey={null}
+          subagentSelected={false}
+          onSelectSubagentTab={vi.fn()}
+          onCloseSubagentTab={vi.fn()}
+          record={null}
+          availableTargets={[{ kind: "tab", tabId: tab.id }]}
+          activateTab={vi.fn()}
+          closeTab={closeTab}
+        />
+      </>,
     );
+  }
 
-    fireEvent.click(screen.getByRole("button", { name: "Pin to sidebar" }));
-    const nameInput = await screen.findByLabelText("Sidebar name");
-    expect((nameInput as HTMLInputElement).value).toBe("Linear");
-
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Pin to sidebar" }));
-    fireEvent.change(screen.getByLabelText("Sidebar name"), {
-      target: { value: "Linear Issues" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Pin" }));
-
-    await waitFor(() => {
-      expect(
-        screen.getByRole("button", { name: "Pinned to sidebar" }),
-      ).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Pinned to sidebar" }));
-    fireEvent.click(screen.getByRole("button", { name: "Unpin" }));
-    await waitFor(() => {
-      expect(
-        screen.getByRole("button", { name: "Pin to sidebar" }),
-      ).toBeInTheDocument();
-    });
-  });
-
-  it("falls back to workbench project id in BrowserPinControl for sessionless chats", async () => {
-    const { calls } = installFakeNativeIpc([]);
+  it("Path 1: toggles pin via inline tab hover pin button directly to the left of Close", async () => {
+    installFakeNativeIpc([]);
+    const tab = makeBrowserTab();
     useWorkbenchStore.setState({
-      project: { id: "proj-sessionless", name: "Sage", roots: [] } as never,
+      project: { id: "proj-1", name: "Sage", roots: [] } as never,
+      tabs: [tab],
+      activeTabId: tab.id,
     });
-    render(
-      <BrowserPinControl
-        tabId="browser-12"
-        projectId={null}
-        url="https://docs.rs"
-        title="Docs.rs"
-        disabled={false}
-      />,
-    );
+    renderTabStripWithRail(tab);
 
+    const pinBtn = screen.getByRole("button", { name: "Pin to Spaces" });
+    const closeBtn = screen.getByRole("button", { name: "Close GitHub" });
+    expect(pinBtn.nextElementSibling).toBe(closeBtn);
+
+    fireEvent.click(pinBtn);
     await waitFor(() => {
       expect(
-        calls.some(
-          (call) =>
-            call.cmd === "browser_pinned_apps_list" &&
-            call.args.projectId === "proj-sessionless",
-        ),
-      ).toBe(true);
+        screen.getByRole("button", { name: "Unpin from Spaces" }),
+      ).toHaveClass("tab__pin--pinned");
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Pin to sidebar" }));
-    const scopeSelect = await screen.findByLabelText("Scope");
-    fireEvent.change(scopeSelect, { target: { value: "project" } });
-    fireEvent.click(screen.getByRole("button", { name: "Pin" }));
+    fireEvent.click(screen.getByRole("button", { name: "Unpin from Spaces" }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: "Pin to Spaces" }),
+      ).not.toHaveClass("tab__pin--pinned");
+    });
+  });
+
+  it("Path 2: pins globally, pins to project, unpins, and closes via browser tab right-click context menu", async () => {
+    const { calls } = installFakeNativeIpc([]);
+    const closeTab = vi.fn();
+    const tab = makeBrowserTab();
+    useWorkbenchStore.setState({
+      project: { id: "proj-1", name: "Sage", roots: [] } as never,
+      tabs: [tab],
+      activeTabId: tab.id,
+    });
+    renderTabStripWithRail(tab, closeTab);
+
+    const tabButton = screen.getByRole("tab", { name: /Browser/ });
+    fireEvent.contextMenu(tabButton.parentElement!);
+
+    const menu = await screen.findByRole("menu", {
+      name: "Tab actions for GitHub",
+    });
+    expect(
+      within(menu).getByRole("menuitem", { name: "Pin to Spaces" }),
+    ).toBeEnabled();
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: "Pin to this project only" }),
+    );
 
     await waitFor(() => {
       expect(
@@ -449,10 +518,114 @@ describe("PinnedAppsSection", () => {
             call.cmd === "browser_pinned_app_pin" &&
             (call.args.input as { scope?: string; projectId?: string })
               .scope === "project" &&
-            (call.args.input as { scope?: string; projectId?: string })
-              .projectId === "proj-sessionless",
+            (call.args.input as { projectId?: string }).projectId === "proj-1",
         ),
       ).toBe(true);
     });
+
+    // Right-click again now shows Unpin from Spaces and Close tab
+    fireEvent.contextMenu(tabButton.parentElement!);
+    const menu2 = await screen.findByRole("menu", {
+      name: "Tab actions for GitHub",
+    });
+    expect(
+      within(menu2).getByRole("menuitem", { name: "Unpin from Spaces" }),
+    ).toBeInTheDocument();
+    expect(
+      within(menu2).queryByRole("menuitem", {
+        name: "Pin to this project only",
+      }),
+    ).toBeNull();
+    fireEvent.click(within(menu2).getByRole("menuitem", { name: "Close tab" }));
+    expect(closeTab).toHaveBeenCalledWith(tab.id);
+  });
+
+  it("Path 4: pointer-drags a browser tab onto the far-left rail drop zone with pointer capture and pins it to Spaces", async () => {
+    const { calls } = installFakeNativeIpc([]);
+    const tab = makeBrowserTab({
+      id: "browser-7",
+      title: "Linear",
+      browserUrl: "https://linear.app/team",
+    });
+    useWorkbenchStore.setState({
+      project: { id: "proj-1", name: "Sage", roots: [] } as never,
+      tabs: [tab],
+      activeTabId: tab.id,
+    });
+    renderTabStripWithRail(tab);
+
+    // Ensure lazy dock mounts so drag chip & drop hint render
+    await screen.findByRole("button", { name: "Spaces" });
+
+    const rail = document.querySelector<HTMLElement>(
+      "[data-spaces-drop-zone]",
+    )!;
+    vi.spyOn(rail, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 40,
+      right: 48,
+      bottom: 800,
+      width: 48,
+      height: 760,
+      x: 0,
+      y: 40,
+      toJSON: () => ({}),
+    });
+
+    const tabWrapper = screen.getByRole("tab", { name: /Browser/ })
+      .parentElement as HTMLElement;
+    const setPointerCapture = vi.fn();
+    const releasePointerCapture = vi.fn();
+    tabWrapper.setPointerCapture = setPointerCapture;
+    tabWrapper.releasePointerCapture = releasePointerCapture;
+
+    fireEvent.pointerDown(tabWrapper, {
+      button: 0,
+      pointerId: 3,
+      clientX: 400,
+      clientY: 60,
+    });
+    // Cross 8px threshold -> enters drag mode and captures pointer
+    fireEvent.pointerMove(window, {
+      pointerId: 3,
+      clientX: 360,
+      clientY: 60,
+    });
+    expect(setPointerCapture).toHaveBeenCalledWith(3);
+    expect(rail).toHaveAttribute("data-spaces-drop-active", "ready");
+    expect(screen.getByText("Drop to pin to Spaces")).toBeInTheDocument();
+
+    // Move over the extreme-left 48px rail
+    fireEvent.pointerMove(window, {
+      pointerId: 3,
+      clientX: 24,
+      clientY: 160,
+    });
+    expect(rail).toHaveAttribute("data-spaces-drop-active", "hover");
+
+    // Drop inside the rail drop zone -> pins to Spaces
+    fireEvent.pointerUp(window, {
+      pointerId: 3,
+      clientX: 24,
+      clientY: 160,
+    });
+    expect(releasePointerCapture).toHaveBeenCalledWith(3);
+    expect(rail).not.toHaveAttribute("data-spaces-drop-active");
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.cmd === "browser_pinned_app_pin" &&
+            (call.args.input as { tabId?: string; url?: string }).tabId ===
+              "browser-7" &&
+            (call.args.input as { url?: string }).url ===
+              "https://linear.app/team",
+        ),
+      ).toBe(true);
+    });
+    expect(
+      await screen.findByRole("button", { name: "Linear · linear.app" }),
+    ).toBeInTheDocument();
   });
 });

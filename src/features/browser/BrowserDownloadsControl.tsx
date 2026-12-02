@@ -8,7 +8,7 @@ import {
   type CSSProperties,
   type KeyboardEvent,
 } from "react";
-import { useDismissOnOutsidePointer } from "./browserPopover";
+import { consumeEscape, useDismissOnOutsidePointer } from "./browserPopover";
 import { useNativePageLayer } from "../../ui/nativePageLayers";
 import {
   activeDownloadProgress,
@@ -47,9 +47,7 @@ export function BrowserDownloadsControl({
     }
   }, [open]);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!open || event.key !== "Escape") return;
-    event.preventDefault();
-    event.stopPropagation();
+    if (!open || !consumeEscape(event)) return;
     onOpenChange(false);
     returnFocus.current?.focus();
   };

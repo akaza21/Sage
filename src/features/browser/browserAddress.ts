@@ -15,21 +15,20 @@ export function resolveBrowserAddress(input: string): string {
     throw new Error("Invalid browser address");
   }
   const text = input.trim();
+  const hasHttp = /^https?:\/\//iu.test(text);
   const explicitScheme = /^[a-z][a-z0-9+.-]*:/iu.test(text);
-  if (explicitScheme && !/^https?:\/\//iu.test(text)) {
+  if (explicitScheme && !hasHttp) {
     throw new Error("Browser addresses must use HTTP or HTTPS");
   }
+  const isLocalhost = /^localhost(?::\d+)?(?:\/|$)/iu.test(text);
   const looksLikeHost =
-    !/\s/u.test(text) &&
-    (/^https?:\/\//iu.test(text) ||
-      text.includes(".") ||
-      /^localhost(?::\d+)?(?:\/|$)/iu.test(text));
+    !/\s/u.test(text) && (hasHttp || text.includes(".") || isLocalhost);
   if (!looksLikeHost) {
     return `https://www.google.com/search?${new URLSearchParams({ q: text })}`;
   }
-  const candidate = /^https?:\/\//iu.test(text)
+  const candidate = hasHttp
     ? text
-    : /^localhost(?::\d+)?(?:\/|$)/iu.test(text)
+    : isLocalhost
       ? `http://${text}`
       : `https://${text}`;
   const url = new URL(candidate);
