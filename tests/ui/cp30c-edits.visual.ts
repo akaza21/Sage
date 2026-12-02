@@ -17,7 +17,7 @@ async function box(locator: Locator) {
 async function collapseArtifactPane(page: Page) {
   // The diff scenario may open with the artifact pane already collapsed.
   const collapse = page.getByRole("button", {
-    name: "Collapse files, changes, and preview",
+    name: "Hide files and preview",
   });
   const expand = page.getByRole("button", { name: /^Show files and preview/ });
   await expect(collapse.or(expand).first()).toBeVisible();

@@ -197,10 +197,13 @@ describe("compact Workbench project tools", () => {
       screen.getByRole("separator", { name: "Resize files and preview" }),
     ).toBeVisible();
     expect(
-      screen.getByRole("button", {
+      screen.getByRole("button", { name: "Hide files and preview" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", {
         name: "Collapse files, changes, and preview",
       }),
-    ).toBeVisible();
+    ).toBeNull();
   });
 
   it("folds navigation and opens narrow Agent resources over the whole Chat column", async () => {
@@ -278,9 +281,7 @@ describe("compact Workbench project tools", () => {
     );
     expect(screen.getByLabelText("Agent artifacts")).toBeVisible();
     fireEvent.click(
-      screen.getByRole("button", {
-        name: "Collapse files, changes, and preview",
-      }),
+      screen.getByRole("button", { name: "Hide files and preview" }),
     );
     expect(body.style.gridTemplateColumns).toBe("304px 8px minmax(0, 1fr)");
   });
@@ -457,9 +458,7 @@ describe("compact Workbench project tools", () => {
     expect(pane).toHaveFocus();
     fireEvent.keyDown(pane, { key: "Tab" });
     expect(
-      screen.getByRole("button", {
-        name: "Collapse files, changes, and preview",
-      }),
+      screen.getByRole("button", { name: "Expand resource pane" }),
     ).toBeVisible();
     expect(
       screen.queryByRole("button", {
@@ -1263,9 +1262,7 @@ describe("compact Workbench project tools", () => {
     expect(artifact).toHaveAttribute("aria-valuenow", "752");
     fireEvent.keyDown(artifact, { key: "End" });
     expect(artifact).toHaveAttribute("aria-valuenow", "992");
-    screen
-      .getByRole("button", { name: "Collapse files, changes, and preview" })
-      .focus();
+    screen.getByRole("button", { name: "Expand resource pane" }).focus();
 
     Object.defineProperty(window, "innerWidth", {
       configurable: true,

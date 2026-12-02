@@ -19,7 +19,7 @@ for (const command of ["title-bar toggle", "Ctrl+B"] as const) {
       page.getByRole("separator", { name: "Resize files and preview" }),
     ).toBeVisible();
     const resourceControl = pane.getByRole("button", {
-      name: "Collapse files, changes, and preview",
+      name: "Expand resource pane",
     });
     await resourceControl.focus();
     await expect(resourceControl).toBeFocused();

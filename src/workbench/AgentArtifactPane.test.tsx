@@ -3383,4 +3383,26 @@ describe("Agent pane launcher, diagram views and Ask pill", () => {
       chat.remove();
     }
   });
+
+  it("collapses automatically when switching to a chat with no open resources, and stays open when the target chat has resources", () => {
+    const onExpandedChange = vi.fn();
+    admit("file:app");
+    render(
+      <AgentArtifactPane
+        expanded
+        headerNode={mountArtifactHeader()}
+        onExpandedChange={onExpandedChange}
+      />,
+    );
+    expect(onExpandedChange).not.toHaveBeenCalled();
+
+    // Switching to chat-second with no resources collapses the pane.
+    act(() => pinAgentChatOwner("chat-second"));
+    expect(onExpandedChange).toHaveBeenCalledWith(false);
+    onExpandedChange.mockClear();
+
+    // Switching back to chat-focused (which owns file:app) keeps it open.
+    act(() => pinAgentChatOwner("chat-focused"));
+    expect(onExpandedChange).not.toHaveBeenCalled();
+  });
 });

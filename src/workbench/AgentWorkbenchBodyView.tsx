@@ -62,14 +62,14 @@ export default function AgentWorkbenchBodyView({
   const railRef = useNavigationFocusCarry(railDocked);
   useNavigationOverlayDismiss(navigationOverlay, onExpandNavigation);
   const draftShown = useDraftShown();
-  // Opening a draft dismisses an overlaid pane once; the toolbar toggle can
-  // still open it over the draft.
+  // Opening a new-chat draft hides the right pane once; the toolbar toggle or
+  // an explicit resource open can still show it afterward.
   const draftWasShown = useRef(draftShown);
   useEffect(() => {
     const opened = draftShown && !draftWasShown.current;
     draftWasShown.current = draftShown;
-    if (opened && layout.artifactOverlay) onArtifactExpandedChange(false);
-  }, [draftShown, layout.artifactOverlay, onArtifactExpandedChange]);
+    if (opened) onArtifactExpandedChange(false);
+  }, [draftShown, onArtifactExpandedChange]);
   const homeFocusPending = useRef(false);
   useEffect(() => {
     if (!homeFocusPending.current || drawerOpen) return;

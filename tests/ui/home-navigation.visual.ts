@@ -55,7 +55,7 @@ for (const collapsed of [false, true]) {
     await expect(
       page.locator('.project-chat[aria-current="page"]'),
     ).toHaveCount(0);
-    await expect(resources).toBeVisible();
+    await expect(resources).toBeHidden();
     expect(await savedChats(page)).toEqual(before);
   });
 

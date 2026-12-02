@@ -42,9 +42,7 @@ test("AP-A1/A2: resize, resource collapse, and a new Chat never add an unsolicit
     )
     .toBeLessThan(860);
   expect(await visibleIds()).toEqual(original);
-  await page
-    .getByRole("button", { name: "Collapse files, changes, and preview" })
-    .click();
+  await page.getByRole("button", { name: "Hide files and preview" }).click();
   await expect
     .poll(
       async () => (await page.locator(".center-region").boundingBox())!.width,

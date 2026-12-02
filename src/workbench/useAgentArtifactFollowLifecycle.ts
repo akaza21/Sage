@@ -35,6 +35,9 @@ export function useAgentArtifactFollowLifecycle({
   browseOwnerChatId = null,
   focusedOwner,
   focusedChatId = null,
+  hasResources = false,
+  projectGeneration = 0,
+  projectTransitioning = false,
   expanded,
   onExpandedChange,
   subagentSelected,
@@ -48,6 +51,9 @@ export function useAgentArtifactFollowLifecycle({
   browseOwnerChatId?: string | null;
   focusedOwner: AgentArtifactOwner | null;
   focusedChatId?: string | null;
+  hasResources?: boolean;
+  projectGeneration?: number;
+  projectTransitioning?: boolean;
   expanded: boolean;
   onExpandedChange?: (expanded: boolean) => void;
   subagentSelected: boolean;
@@ -96,6 +102,8 @@ export function useAgentArtifactFollowLifecycle({
 
   const known = useRef(new Set<string>());
   const prevChatId = useRef(focusedChatId);
+  const prevProjectGen = useRef(projectGeneration);
+  const autoCollapsed = useRef(false);
   const previewOpen = browseSession !== null;
   const browseRevision = browseSession?.revision ?? 0;
   const keys = useMemo(
@@ -109,13 +117,46 @@ export function useAgentArtifactFollowLifecycle({
     [artifacts, browseRevision, focusedOwner, previewOpen],
   );
   useEffect(() => {
+    if (projectTransitioning) return;
+    const chatChanged = prevChatId.current !== focusedChatId;
+    const projectChanged = prevProjectGen.current !== projectGeneration;
     const switched =
-      prevChatId.current !== null && prevChatId.current !== focusedChatId;
+      (prevChatId.current !== null && chatChanged) || projectChanged;
     prevChatId.current = focusedChatId;
-    if (!switched && !expanded && [...keys].some((k) => !known.current.has(k)))
+    prevProjectGen.current = projectGeneration;
+    if ((chatChanged || projectChanged) && expanded && !hasResources) {
+      autoCollapsed.current = !projectChanged;
+      onExpandedChange?.(false);
+    } else if (
+      chatChanged &&
+      !projectChanged &&
+      !expanded &&
+      hasResources &&
+      autoCollapsed.current
+    ) {
+      autoCollapsed.current = false;
       onExpandedChange?.(true);
+    } else {
+      if (expanded || projectChanged) autoCollapsed.current = false;
+      if (
+        !switched &&
+        !expanded &&
+        [...keys].some((k) => !known.current.has(k))
+      ) {
+        autoCollapsed.current = false;
+        onExpandedChange?.(true);
+      }
+    }
     known.current = keys;
-  }, [expanded, focusedChatId, onExpandedChange, keys]);
+  }, [
+    expanded,
+    focusedChatId,
+    hasResources,
+    onExpandedChange,
+    projectGeneration,
+    projectTransitioning,
+    keys,
+  ]);
 
   const prevSeq = useRef(subagentOpenSeq);
   useEffect(() => {

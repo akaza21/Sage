@@ -1,4 +1,4 @@
-import { Maximize2, PanelRightClose, Plus } from "../ui/leanIcons";
+import { Maximize2, Plus } from "../ui/leanIcons";
 import { useWorkbenchStore } from "../app/store";
 import type { WorkbenchTab } from "../domain/workbench";
 import { isTauriRuntime } from "../ports/nativeInvoke";
@@ -55,14 +55,12 @@ export function AgentArtifactPaneControls({
   disabled,
   launcherOpen = false,
   onNewTab,
-  onCollapse,
 }: {
   maximized: boolean;
   onMaximizedChange: (maximized: boolean) => void;
   disabled: boolean;
   launcherOpen?: boolean;
   onNewTab: () => void;
-  onCollapse: () => void;
 }) {
   const cls = "pill-button agent-artifact-pane__collapse";
   return (
@@ -89,15 +87,6 @@ export function AgentArtifactPaneControls({
         onClick={() => onMaximizedChange(!maximized)}
       >
         <Maximize2 size={14} aria-hidden="true" />
-      </button>
-      <button
-        className={cls}
-        type="button"
-        aria-label="Collapse files, changes, and preview"
-        data-tooltip="Collapse resources"
-        onClick={onCollapse}
-      >
-        <PanelRightClose size={16} aria-hidden="true" />
       </button>
     </>
   );

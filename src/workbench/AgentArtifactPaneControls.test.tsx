@@ -4,10 +4,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { AgentArtifactPaneControls } from "./AgentArtifactPaneControls";
 
 afterEach(cleanup);
-it("expands the actual resource pane, restores it, and opens the new tab launcher", () => {
+it("expands the actual resource pane, restores it, and opens the new tab launcher without a duplicate collapse button", () => {
   const paneRef = createRef<HTMLElement>();
   const onNewTab = vi.fn();
-  const onCollapse = vi.fn();
   function Pane() {
     const [maximized, setMaximized] = useState(false);
     return (
@@ -20,7 +19,6 @@ it("expands the actual resource pane, restores it, and opens the new tab launche
           onMaximizedChange={setMaximized}
           disabled={false}
           onNewTab={onNewTab}
-          onCollapse={onCollapse}
         />
       </aside>
     );
@@ -36,12 +34,11 @@ it("expands the actual resource pane, restores it, and opens the new tab launche
   expect(newTab).toHaveClass("agent-artifact-pane__new-tab");
   fireEvent.click(newTab);
   expect(onNewTab).toHaveBeenCalledOnce();
-  fireEvent.click(
-    screen.getByRole("button", {
+  expect(
+    screen.queryByRole("button", {
       name: "Collapse files, changes, and preview",
     }),
-  );
-  expect(onCollapse).toHaveBeenCalledOnce();
+  ).toBeNull();
 });
 
 it("makes the covered Chat and rail inert only while the pane is expanded", () => {
@@ -58,7 +55,6 @@ it("makes the covered Chat and rail inert only while the pane is expanded", () =
               onMaximizedChange={setMaximized}
               disabled={false}
               onNewTab={vi.fn()}
-              onCollapse={vi.fn()}
             />
           </aside>
         </div>
@@ -90,7 +86,6 @@ it("preserves React's inert ownership when maximize controls restore", () => {
           onMaximizedChange={setMaximized}
           disabled={false}
           onNewTab={() => undefined}
-          onCollapse={() => undefined}
         />
       </>
     );

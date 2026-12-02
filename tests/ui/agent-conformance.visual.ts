@@ -1284,12 +1284,15 @@ test.describe("Agent Panel V1 conformance — right tab region", () => {
       ).toMatch(/^(File |Diff |Preview$)/);
     }
 
-    // R7 — different: the region collapses rather than closing.
+    // R7 — different: the region collapses via the single title-bar toggle rather than a duplicate header button.
+    await expect(
+      page.getByRole("button", { name: "Hide files and preview" }),
+    ).toHaveCount(1);
     await expect(
       region.getByRole("button", {
         name: "Collapse files, changes, and preview",
       }),
-    ).toHaveCount(1);
+    ).toHaveCount(0);
 
     // R8.
     await expect(

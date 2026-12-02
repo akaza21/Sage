@@ -68,7 +68,7 @@ beforeEach(() => {
     activeTabId: "chat:b",
     sidebarOpen: true,
     activateTab: vi.fn(async (activeTabId) =>
-      useWorkbenchStore.setState({ activeTabId }),
+      useWorkbenchStore.setState({ activeTabId, agentCenter: "chat" }),
     ),
     createChat: vi.fn(async () => {
       useWorkbenchStore.setState({
@@ -205,10 +205,13 @@ it("starts a fresh profile in Agent, and never adds a chat when resources collap
     screen.getByRole("button", { name: /Show files and preview/ }),
   );
   resizeCenter(700);
-  fireEvent.click(
-    screen.getByRole("button", {
+  expect(
+    screen.queryByRole("button", {
       name: "Collapse files, changes, and preview",
     }),
+  ).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Hide files and preview" }),
   );
   resizeCenter(1200);
   expect(visibleChats()).toEqual(["chat:b"]);
@@ -338,4 +341,91 @@ it("collapses navigation to its icon rail, keeps header New chat usable, and res
   expect(
     container.querySelector(".agent-task-header button[aria-label='New chat']"),
   ).toBeNull();
+});
+
+it("keeps the right pane hidden on startup, new chats, and empty chat switches, while staying open for chats with resources", async () => {
+  localStorage.setItem(
+    "sage.workbench.layout.v1",
+    JSON.stringify({
+      editorToolRailWidth: 272,
+      windowMode: "agent",
+      agentPaneOpen: true,
+      agentPaneMaximized: true,
+    }),
+  );
+  const { container } = render(<Workbench />);
+  await settleLazyModules();
+  const toolbar = container.querySelector(".title-bar") as HTMLElement;
+  // Even if an earlier layout persisted agentPaneOpen, an empty chat starts collapsed.
+  expect(
+    within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+  ).toHaveAttribute("aria-expanded", "false");
+  expect(
+    screen.queryByRole("separator", { name: "Resize files and preview" }),
+  ).toBeNull();
+
+  // Explicit user open expands the pane and exposes only the title-bar Hide toggle.
+  fireEvent.click(
+    within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+  );
+  await settleLazyModules();
+  expect(
+    within(toolbar).getByRole("button", { name: "Hide files and preview" }),
+  ).toHaveAttribute("aria-expanded", "true");
+  expect(
+    screen.queryByRole("button", {
+      name: "Collapse files, changes, and preview",
+    }),
+  ).toBeNull();
+
+  // Clicking New chat collapses an inline expanded right pane too.
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+  await settleLazyModules();
+  expect(
+    within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+  ).toHaveAttribute("aria-expanded", "false");
+
+  // Re-open on chat:b, then switch to chat:a (no resources) -> auto-collapses.
+  fireEvent.click(screen.getByRole("button", { name: /Open chat Chat b/ }));
+  await settleLazyModules();
+  fireEvent.click(
+    within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+  );
+  await settleLazyModules();
+  expect(
+    within(toolbar).getByRole("button", { name: "Hide files and preview" }),
+  ).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(screen.getByRole("button", { name: /Open chat Chat a/ }));
+  await settleLazyModules();
+  expect(
+    within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+  ).toHaveAttribute("aria-expanded", "false");
+
+  // Switching to a chat that already owns an open browser tab keeps the pane open.
+  act(() => {
+    useWorkbenchStore.setState((state) => ({
+      tabs: [
+        ...state.tabs,
+        {
+          id: "browser:b",
+          kind: "browser",
+          title: "Docs",
+          position: state.tabs.length,
+          pinned: false,
+          dirty: false,
+          browserUrl: "https://example.com",
+          ownerChatId: "chat:b",
+        },
+      ],
+    }));
+  });
+  fireEvent.click(
+    within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+  );
+  await settleLazyModules();
+  fireEvent.click(screen.getByRole("button", { name: /Open chat Chat b/ }));
+  await settleLazyModules();
+  expect(
+    within(toolbar).getByRole("button", { name: "Hide files and preview" }),
+  ).toHaveAttribute("aria-expanded", "true");
 });

@@ -874,7 +874,7 @@ test.describe("V6a Agent right-resource state shell", () => {
     await settleTranscriptAtEnd(page);
     await expectSurfaceRendered(workbench);
     const collapse = page.getByRole("button", {
-      name: "Collapse files, changes, and preview",
+      name: "Hide files and preview",
     });
     await collapse.focus();
     await page.keyboard.press("Space");
@@ -892,9 +892,7 @@ test.describe("V6a Agent right-resource state shell", () => {
   }) => {
     await page.setViewportSize({ width: 1_380, height: 880 });
     const workbench = await openAgentScenario(page, "preview");
-    await page
-      .getByRole("button", { name: "Collapse files, changes, and preview" })
-      .click();
+    await page.getByRole("button", { name: "Hide files and preview" }).click();
     await expect(workbench).not.toHaveClass(/workbench--compact/);
     const toggle = page.getByRole("button", {
       name: "Show files and preview · Ready · 1 resource",
@@ -1450,8 +1448,8 @@ test.describe("AV-02 Preview pane sizing, keyboard, narrow and zoom", () => {
     const workbench = await openAgentScenario(page, "preview");
     const resources = page.getByLabel("Agent artifacts", { exact: true });
     const previewTab = resources.getByRole("tab", { name: "Preview" });
-    const collapse = resources.getByRole("button", {
-      name: "Collapse files, changes, and preview",
+    const expandPane = resources.getByRole("button", {
+      name: "Expand resource pane",
     });
     const controls = resources.locator(".harness-browser__controls");
     const reload = controls.getByRole("button", { name: "Reload preview" });
@@ -1472,24 +1470,12 @@ test.describe("AV-02 Preview pane sizing, keyboard, narrow and zoom", () => {
       name: "New browser tab",
     });
     await expect(newBrowser).toBeDisabled();
-    await expect(
-      resources.getByRole("button", { name: "Expand resource pane" }),
-    ).toBeEnabled();
-    await expect(
-      resources.getByRole("button", { name: "Expand resource pane" }),
-    ).toBeFocused();
-    await page.keyboard.press("Tab");
-    await expect(collapse).toBeFocused();
-    await expect(collapse).toBeEnabled();
-    await page.keyboard.press("Shift+Tab");
-    await expect(
-      resources.getByRole("button", { name: "Expand resource pane" }),
-    ).toBeFocused();
+    await expect(expandPane).toBeEnabled();
+    await expect(expandPane).toBeFocused();
     await page.keyboard.press("Shift+Tab");
     await expect(previewTab).toBeFocused();
     await page.keyboard.press("Tab");
-    await page.keyboard.press("Tab");
-    await expect(collapse).toBeFocused();
+    await expect(expandPane).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(reload).toBeFocused();
     await page.keyboard.press("Tab");

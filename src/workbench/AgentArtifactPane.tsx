@@ -225,6 +225,14 @@ export function AgentArtifactPane({
       (session) => session.id === focusedOwner?.sessionId,
     )?.runtimeEpoch ?? null;
 
+  const hasResources = Boolean(
+    changes.open ||
+    artifacts.length ||
+    previewOpen ||
+    openSubagentTabs.length ||
+    paneViews.views.length ||
+    chatArtifacts.length,
+  );
   useAgentArtifactFollowLifecycle({
     availableTargets,
     artifacts,
@@ -234,6 +242,9 @@ export function AgentArtifactPane({
     browseOwnerChatId: browseOwner?.chatId ?? null,
     focusedOwner,
     focusedChatId,
+    hasResources,
+    projectGeneration,
+    projectTransitioning,
     expanded,
     onExpandedChange,
     subagentSelected,
@@ -248,15 +259,6 @@ export function AgentArtifactPane({
       onFocus={() => paneRef.current?.focus()}
     />
   ) : null;
-
-  const hasResources = Boolean(
-    changes.open ||
-    artifacts.length ||
-    previewOpen ||
-    openSubagentTabs.length ||
-    paneViews.views.length ||
-    chatArtifacts.length,
-  );
   useChangesOnExpand(expanded, !hasResources, changes.owner, projectGeneration);
 
   return (
@@ -322,7 +324,6 @@ export function AgentArtifactPane({
               }
               maximized={maximized}
               onMaximizedChange={setMaximized}
-              onCollapse={collapse}
             />
           </header>
           {activeArtifact && activeArtifact.kind !== "browser" ? (

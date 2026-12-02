@@ -321,7 +321,7 @@ for (const viewport of [
       await expect(center).toBeHidden();
       await page
         .getByRole("button", {
-          name: "Collapse files, changes, and preview",
+          name: "Hide files and preview",
           exact: true,
         })
         .click();

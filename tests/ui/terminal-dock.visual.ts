@@ -281,7 +281,7 @@ for (const covering of [
       if (covering === "resource overlay")
         await page
           .getByRole("button", {
-            name: "Collapse files, changes, and preview",
+            name: "Hide files and preview",
             exact: true,
           })
           .click();

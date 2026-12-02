@@ -278,11 +278,17 @@ for (const geometry of geometries) {
             expect(bounds.y + bounds.height).toBe(nav.y + nav.height - 8);
             await expect(center).toHaveAttribute("inert", "");
           }
-          const close = pane.getByRole("button", {
-            name: "Collapse files, changes, and preview",
-          });
-          await expectHitTarget(close);
-          await close.click();
+          const modal = (await pane.getAttribute("aria-modal")) === "true";
+          if (modal) {
+            await pane.focus();
+            await page.keyboard.press("Escape");
+          } else {
+            const close = page.getByRole("button", {
+              name: "Hide files and preview",
+            });
+            await expectHitTarget(close);
+            await close.click();
+          }
           await expect(
             page.locator(".agent-artifact-pane__canvas"),
           ).toBeHidden();
@@ -364,8 +370,8 @@ for (const width of [720, 480]) {
       await page.mouse.click(16, 200);
       // Collapsed navigation leaves room for a nonmodal resource overlay.
       await expect(pane).toBeVisible();
-      await pane
-        .getByRole("button", { name: "Collapse files, changes, and preview" })
+      await page
+        .getByRole("button", { name: "Hide files and preview" })
         .click();
       await expect(pane).toBeHidden();
     }
