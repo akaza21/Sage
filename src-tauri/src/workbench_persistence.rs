@@ -70,16 +70,37 @@ pub(crate) fn persist_layout_in(
         } else {
             None
         };
-        let metadata = match (&tab.resource, &tab.repository, &tab.diff_ref, browser_url) {
-            (Some(resource), Some(repository), None, None) => {
+        let owner_chat_id = if tab.kind == "browser" {
+            tab.owner_chat_id.as_deref().filter(|id| {
+                crate::chat_lifecycle::validate_chat_identifier("Browser owner Chat ID", id).is_ok()
+            })
+        } else if tab.owner_chat_id.is_some() {
+            return Err(AppError::InvalidRequest(
+                "only Browser tabs may carry a persisted owner chat.".into(),
+            ));
+        } else {
+            None
+        };
+        let metadata = match (
+            &tab.resource,
+            &tab.repository,
+            &tab.diff_ref,
+            browser_url,
+            owner_chat_id,
+        ) {
+            (Some(resource), Some(repository), None, None, None) => {
                 json!({ "resource": resource, "repository": repository })
             }
-            (Some(resource), None, Some(diff_ref), None) => {
+            (Some(resource), None, Some(diff_ref), None, None) => {
                 json!({ "resource": resource, "diffRef": diff_ref })
             }
-            (Some(resource), None, None, None) => json!({ "resource": resource }),
-            (None, None, None, Some(url)) => json!({ "browserUrl": url }),
-            (None, None, None, None) => json!({}),
+            (Some(resource), None, None, None, None) => json!({ "resource": resource }),
+            (None, None, None, Some(url), Some(chat_id)) => {
+                json!({ "browserUrl": url, "ownerChatId": chat_id })
+            }
+            (None, None, None, Some(url), None) => json!({ "browserUrl": url }),
+            (None, None, None, None, Some(chat_id)) => json!({ "ownerChatId": chat_id }),
+            (None, None, None, None, None) => json!({}),
             _ => {
                 return Err(AppError::InvalidRequest(
                     "snapshot Diff tabs require their exact resource and no Git repository.".into(),

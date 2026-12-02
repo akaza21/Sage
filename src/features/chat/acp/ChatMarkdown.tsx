@@ -312,7 +312,7 @@ export function ChatMarkdown({
         type="button"
         className="markdown-web-link markdown-web-link--interactive"
         title={url}
-        onClick={() => openPaneBrowser(url)}
+        onClick={() => openPaneBrowser(url, chatId)}
       >
         {children}
       </button>
@@ -349,7 +349,7 @@ export function ChatMarkdown({
       return inlineChip(
         "web",
         `Open ${webUrl} in browser`,
-        () => openPaneBrowser(webUrl),
+        () => openPaneBrowser(webUrl, chatId),
         webUrl,
       );
     }

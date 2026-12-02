@@ -276,3 +276,89 @@ it("keeps title ordering when native close fails and restores the tab", async ()
   ).toBe("New title");
   useWorkbenchStore.setState({ tabs: original.tabs, error: original.error });
 });
+
+it("records the owning chat on openBrowser and does not hijack activeTabId after switching chats", async () => {
+  const { clearAgentChatOwner, pinAgentChatOwner } =
+    await import("./agentChatOwner");
+  const { archiveChatLayout } = await import("../domain/chatArchive");
+  const original = useWorkbenchStore.getState();
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  let resolveOpen!: (id: string) => void;
+  vi.mocked(openBrowser).mockImplementationOnce(
+    () =>
+      new Promise<string>((resolve) => {
+        resolveOpen = resolve;
+      }),
+  );
+  pinAgentChatOwner("chat-a");
+  useWorkbenchStore.setState({
+    project: { id: "project-1", name: "Project", roots: [] },
+    projectTransitioning: false,
+    tabs: [
+      {
+        id: "chat-a",
+        kind: "chat",
+        title: "Chat A",
+        position: 0,
+        pinned: false,
+        dirty: false,
+      },
+      {
+        id: "chat-b",
+        kind: "chat",
+        title: "Chat B",
+        position: 1,
+        pinned: false,
+        dirty: false,
+      },
+    ],
+    activeTabId: "chat-a",
+  });
+  try {
+    const opening = useWorkbenchStore
+      .getState()
+      .openBrowser("https://example.com/a", "chat-a");
+    await vi.waitFor(() => expect(resolveOpen).toBeDefined());
+    // User switches to Chat B before native browser_open finishes
+    pinAgentChatOwner("chat-b");
+    useWorkbenchStore.setState({ activeTabId: "chat-b" });
+    resolveOpen("browser-a");
+    await opening;
+
+    const state = useWorkbenchStore.getState();
+    const tabA = state.tabs.find((item) => item.id === "browser-a");
+    expect(tabA?.ownerChatId).toBe("chat-a");
+    expect(state.activeTabId).toBe("chat-b");
+
+    // Archiving Chat A drops Chat A's owned browser tab while keeping unowned tabs
+    const archived = archiveChatLayout(
+      {
+        projectId: "project-1",
+        tabs: [
+          ...state.tabs,
+          {
+            id: "browser-pinned",
+            kind: "browser",
+            title: "Pinned",
+            position: state.tabs.length,
+            pinned: false,
+            dirty: false,
+          },
+        ],
+        activeTabId: "browser-a",
+        selectedRootId: null,
+        selectedResource: null,
+      },
+      "chat-a",
+    );
+    expect(archived.tabs.map((t) => t.id)).toEqual([
+      "chat-b",
+      "browser-pinned",
+    ]);
+    expect(archived.activeTabId).toBe("chat-b");
+  } finally {
+    vi.unstubAllGlobals();
+    clearAgentChatOwner();
+    useWorkbenchStore.setState(original, true);
+  }
+});

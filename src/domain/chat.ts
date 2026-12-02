@@ -38,6 +38,7 @@ export interface WorkbenchTab {
   repository?: RepositoryRef;
   diffRef?: AgentDiffRef;
   browserUrl?: string;
+  ownerChatId?: string;
 }
 
 export interface RenameChatRequest {

@@ -192,7 +192,7 @@ fn delete_chat_rows(transaction: &Transaction<'_>, project: &str, chat: &str) ->
         .db()?;
     transaction
         .execute(
-            "DELETE FROM workbench_tabs WHERE project_id=?1 AND id=?2",
+            "DELETE FROM workbench_tabs WHERE project_id=?1 AND (id=?2 OR (kind='browser' AND json_extract(metadata_json,'$.ownerChatId')=?2))",
             params![project, chat],
         )
         .db()?;

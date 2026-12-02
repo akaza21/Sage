@@ -99,7 +99,15 @@ it("abandons the exact native popup when its Project changes before placement", 
     project: { id: "project", roots: [] },
     projectGeneration: 1,
     projectTransitioning: false,
-    tabs: [{ id: "browser-1", kind: "browser", title: "Opener", position: 0 }],
+    tabs: [
+      { id: "browser-1", kind: "browser", title: "Opener", position: 0 },
+    ] as Array<{
+      id: string;
+      kind: string;
+      title: string;
+      position: number;
+      ownerChatId?: string;
+    }>,
     activeTabId: "browser-1",
     flushActiveEditor: vi.fn().mockResolvedValue(undefined),
     error: null as string | null,
@@ -148,7 +156,15 @@ it("replays a popup received before Project bootstrap once the Project is ready"
     project: null as { id: string; roots: [] } | null,
     projectGeneration: 1,
     projectTransitioning: true,
-    tabs: [{ id: "browser-1", kind: "browser", title: "Opener", position: 0 }],
+    tabs: [
+      { id: "browser-1", kind: "browser", title: "Opener", position: 0 },
+    ] as Array<{
+      id: string;
+      kind: string;
+      title: string;
+      position: number;
+      ownerChatId?: string;
+    }>,
     activeTabId: "browser-1",
     flushActiveEditor: vi.fn().mockResolvedValue(undefined),
     error: null as string | null,
@@ -209,7 +225,15 @@ it("replays a completion event that races with an in-progress popup response", a
     project: { id: "project", roots: [] },
     projectGeneration: 1,
     projectTransitioning: false,
-    tabs: [{ id: "browser-1", kind: "browser", title: "Opener", position: 0 }],
+    tabs: [
+      { id: "browser-1", kind: "browser", title: "Opener", position: 0 },
+    ] as Array<{
+      id: string;
+      kind: string;
+      title: string;
+      position: number;
+      ownerChatId?: string;
+    }>,
     activeTabId: "browser-1",
     flushActiveEditor: vi.fn().mockResolvedValue(undefined),
     error: null as string | null,
@@ -254,7 +278,15 @@ it("abandons a native opener-linked child when no project can adopt it", async (
     project: { id: "project", roots: [] },
     projectGeneration: 1,
     projectTransitioning: true,
-    tabs: [{ id: "browser-1", kind: "browser", title: "Opener", position: 0 }],
+    tabs: [
+      { id: "browser-1", kind: "browser", title: "Opener", position: 0 },
+    ] as Array<{
+      id: string;
+      kind: string;
+      title: string;
+      position: number;
+      ownerChatId?: string;
+    }>,
     activeTabId: "browser-1",
     flushActiveEditor: vi.fn().mockResolvedValue(undefined),
   };
@@ -296,7 +328,15 @@ function mountWithOpener(overrides: object = {}) {
     project: { id: "project", roots: [] },
     projectGeneration: 1,
     projectTransitioning: false,
-    tabs: [{ id: "browser-1", kind: "browser", title: "Opener", position: 0 }],
+    tabs: [
+      { id: "browser-1", kind: "browser", title: "Opener", position: 0 },
+    ] as Array<{
+      id: string;
+      kind: string;
+      title: string;
+      position: number;
+      ownerChatId?: string;
+    }>,
     activeTabId: "browser-1",
     flushActiveEditor: vi.fn().mockResolvedValue(undefined),
     ...overrides,
@@ -543,4 +583,39 @@ it("abandons a native child when the Project changes during the editor flush", a
     ),
   );
   expect(native.browserOpenPopup).not.toHaveBeenCalled();
+});
+
+it("inherits ownerChatId from the opener browser tab when adopting a popup", async () => {
+  native.browserPopupPending.mockResolvedValue([]);
+  native.browserAgentControl.mockResolvedValue(null);
+  native.browserOpenPopup.mockResolvedValueOnce({
+    tabId: "browser-popup-owned",
+    openerTabId: "browser-1",
+    url: "https://oauth.example.com/authorize",
+  });
+  native.browserPopupAck.mockResolvedValueOnce(undefined);
+  const state = mountWithOpener({
+    tabs: [
+      {
+        id: "browser-1",
+        kind: "browser",
+        title: "Opener",
+        position: 0,
+        ownerChatId: "chat-oauth",
+      },
+    ],
+  });
+  const listener = await popupListener();
+  listener({
+    payload: {
+      id: 41,
+      openerTabId: "browser-1",
+      url: "https://oauth.example.com/authorize",
+    },
+  });
+  await vi.waitFor(() =>
+    expect(
+      state.tabs.find((tab) => tab.id === "browser-popup-owned")?.ownerChatId,
+    ).toBe("chat-oauth"),
+  );
 });

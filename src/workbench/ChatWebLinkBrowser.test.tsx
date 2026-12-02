@@ -45,6 +45,7 @@ import { ChatMarkdown } from "../features/chat/acp/ChatMarkdown";
 import { useAgentChangesState } from "./agentChangesState";
 import { AgentArtifactPane } from "./AgentArtifactPane";
 import { useAgentPaneViews } from "./agentPaneViews";
+import { registerCanvasSurface } from "./surfaceRegistry";
 
 const tauriGlobals = window as Window & { __TAURI_INTERNALS__?: unknown };
 const initialStore = useWorkbenchStore.getState();
@@ -107,6 +108,16 @@ function Harness({ text, owner }: { text: string; owner: AgentArtifactOwner }) {
 
 beforeEach(() => {
   tauriGlobals.__TAURI_INTERNALS__ = {};
+  if (typeof globalThis.ResizeObserver === "undefined") {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  }
   listenEdge.mockResolvedValue(() => undefined);
   useWorkbenchStore.setState(initialStore, true);
   useWorkbenchStore.setState({
@@ -187,6 +198,10 @@ describe("Chat web link clicks open multi-tab in-app browser in the right pane",
       },
     );
 
+    // Dynamically load and register the real browser surface so switching chats exercises native hideBrowser cleanup
+    const { BrowserSurface } =
+      await import("../features/browser/BrowserSurface");
+    registerCanvasSurface("browser", ({ tab }) => <BrowserSurface tab={tab} />);
     const owner: AgentArtifactOwner = {
       projectId: "project-web",
       chatId: "chat-web",
@@ -274,5 +289,36 @@ describe("Chat web link clicks open multi-tab in-app browser in the right pane",
       "browser-3",
       "browser-4",
     ]);
+    expect(browserTabs.every((tab) => tab.ownerChatId === "chat-web")).toBe(
+      true,
+    );
+
+    // Wait for browser-4's LiveBrowserSurface to mount and become selected
+    await waitFor(() =>
+      expect(
+        screen.getByRole("tab", { name: "Browser example.org" }),
+      ).toHaveAttribute("aria-selected", "true"),
+    );
+    expect(
+      screen.getByRole("region", { name: "Browser page" }),
+    ).toBeInTheDocument();
+
+    // Switching to another chat hides Chat A's web-link browser tabs cleanly,
+    // invokes native browser_hide so WebView2 does not leak over Chat B, and
+    // switching back restores them.
+    invokeEdge.mockClear();
+    pinAgentChatOwner("chat-other");
+    await waitFor(() =>
+      expect(screen.queryByRole("tab", { name: /Browser / })).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(invokeEdge).toHaveBeenCalledWith("browser_hide", {
+        tabId: "browser-4",
+      }),
+    );
+    pinAgentChatOwner("chat-web");
+    await waitFor(() =>
+      expect(screen.getAllByRole("tab", { name: /Browser / })).toHaveLength(4),
+    );
   });
 });

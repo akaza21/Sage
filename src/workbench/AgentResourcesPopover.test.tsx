@@ -552,6 +552,7 @@ it("shows live Overview trigger badge, inline changed files + View all, active b
   );
   expect(openBrowser).toHaveBeenCalledWith(
     "https://github.com/acme/sage/pull/42",
+    "chat-a",
   );
 });
 

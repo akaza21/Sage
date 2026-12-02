@@ -95,6 +95,7 @@ fn startup_label_skips_a_browser_owned_by_another_project() {
         repository: None,
         diff_ref: None,
         browser_url: None,
+        owner_chat_id: None,
     });
     database
         .persist_project_layout(&ProjectLayoutRequest {
@@ -130,6 +131,7 @@ fn startup_label_skips_a_browser_owned_by_another_project() {
         repository: None,
         diff_ref: None,
         browser_url: None,
+        owner_chat_id: None,
     });
     database
         .persist_project_layout(&ProjectLayoutRequest {

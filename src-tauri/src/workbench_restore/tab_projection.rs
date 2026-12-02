@@ -23,6 +23,22 @@ pub(super) fn restored_browser_url(
         .map(str::to_owned)
 }
 
+pub(super) fn restored_owner_chat_id(
+    kind: &str,
+    metadata: &serde_json::Map<String, serde_json::Value>,
+) -> Option<String> {
+    if kind != "browser" {
+        return None;
+    }
+    metadata
+        .get("ownerChatId")
+        .and_then(|value| value.as_str())
+        .filter(|id| {
+            crate::chat_lifecycle::validate_chat_identifier("Browser owner Chat ID", id).is_ok()
+        })
+        .map(str::to_owned)
+}
+
 pub fn validate_tab_projection(tabs: &[WorkbenchTab]) -> AppResult<()> {
     if tabs.len() > MAX_RESTORED_TABS {
         return Err(AppError::ResourceLimit(format!(
@@ -81,6 +97,7 @@ pub fn tab_projection_bytes(tab: &WorkbenchTab) -> i64 {
         .saturating_add(tab.title.len())
         .saturating_add(tab.status.as_deref().map_or(0, str::len))
         .saturating_add(tab.browser_url.as_deref().map_or(0, str::len))
+        .saturating_add(tab.owner_chat_id.as_deref().map_or(0, str::len))
         .saturating_add(resource_bytes)
         .saturating_add(repository_bytes)
         .saturating_add(diff_ref_bytes) as i64

@@ -174,7 +174,7 @@ export function AgentResourcesPopover({
               overviewRowButton(
                 pr.label,
                 <GitBranch size={15} aria-hidden="true" />,
-                () => finish(() => openPaneBrowser(pr.url)),
+                () => finish(() => openPaneBrowser(pr.url, chatId)),
                 {
                   key: pr.url,
                   ariaLabel: `Open PR ${pr.label}`,

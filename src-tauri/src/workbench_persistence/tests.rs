@@ -39,9 +39,10 @@ fn browser_layout_persists_and_restores_without_poisoning_chat_projection() {
     let database = crate::database::open_database(&path).unwrap();
     let project = database.create_project_with_chat(&root).unwrap();
     let initial = database.bootstrap_snapshot().unwrap();
+    let chat_id = initial.active_tab_id.clone().unwrap();
     let history = seed_closed_simulator_history(
         &database,
-        initial.active_tab_id.as_deref().unwrap(),
+        &chat_id,
         "chat beside browser",
         "preserved chat answer",
     );
@@ -60,6 +61,23 @@ fn browser_layout_persists_and_restores_without_poisoning_chat_projection() {
         repository: None,
         diff_ref: None,
         browser_url: Some("https://claude.ai/docs/audit".into()),
+        owner_chat_id: Some(chat_id.clone()),
+    });
+    tabs.push(sage_domain::chat::WorkbenchTab {
+        id: "browser-pinned".into(),
+        kind: "browser".into(),
+        title: "Pinned App".into(),
+        position: tabs.len() as i64,
+        pinned: false,
+        dirty: false,
+        status: None,
+        updated_at: None,
+        finished_at: None,
+        resource: None,
+        repository: None,
+        diff_ref: None,
+        browser_url: Some("https://github.com".into()),
+        owner_chat_id: None,
     });
     database
         .persist_project_layout(&ProjectLayoutRequest {
@@ -80,6 +98,14 @@ fn browser_layout_persists_and_restores_without_poisoning_chat_projection() {
             && tab.id == "browser-1"
             && tab.status.as_deref() == Some("closed")
             && tab.browser_url.as_deref() == Some("https://claude.ai/docs/audit")
+            && tab.owner_chat_id.as_deref() == Some(chat_id.as_str())
+    }));
+    assert!(snapshot.tabs.iter().any(|tab| {
+        tab.kind == "browser"
+            && tab.id == "browser-pinned"
+            && tab.status.as_deref() == Some("closed")
+            && tab.browser_url.as_deref() == Some("https://github.com")
+            && tab.owner_chat_id.is_none()
     }));
     assert_eq!(snapshot.session_id, None);
     assert_eq!(snapshot.messages.len(), 2);

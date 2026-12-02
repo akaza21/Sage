@@ -145,8 +145,15 @@ export function AgentArtifactPane({
     !changes.selected && subagentTarget !== null && subagentSelectedState;
   const otherSelected = changes.selected || subagentSelected || viewSelected;
   const artifacts = useMemo(
-    () => visibleAgentArtifacts(tabs, admissions, focusedOwner, focusedPage),
-    [admissions, focusedOwner, focusedPage, tabs],
+    () =>
+      visibleAgentArtifacts(
+        tabs,
+        admissions,
+        focusedOwner,
+        focusedPage,
+        focusedChatId,
+      ),
+    [admissions, focusedChatId, focusedOwner, focusedPage, tabs],
   );
   const { browseOwner, browseSession } = useFocusedBrowse(focusedOwner);
   const previewOpen = browseSession !== null;
@@ -226,6 +233,7 @@ export function AgentArtifactPane({
     browseSession,
     browseOwnerChatId: browseOwner?.chatId ?? null,
     focusedOwner,
+    focusedChatId,
     expanded,
     onExpandedChange,
     subagentSelected,

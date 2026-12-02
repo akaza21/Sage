@@ -25,6 +25,7 @@ export function visibleAgentArtifacts(
   admissions: Parameters<typeof agentArtifactVisible>[0]["admissions"],
   focusedOwner: AgentArtifactOwner | null,
   focusedPage: AcpChatPage | null,
+  focusedChatId: string | null = focusedOwner?.chatId ?? null,
 ): WorkbenchTab[] {
   return orderedTabs(tabs).filter((tab) =>
     agentArtifactVisible({
@@ -32,6 +33,8 @@ export function visibleAgentArtifacts(
       kind: tab.kind,
       admissions,
       focusedOwner,
+      focusedChatId,
+      ownerChatId: tab.ownerChatId,
       hasFocusedChatStats:
         artifactChipStatsForTab(tab, focusedOwner ? focusedPage : null) != null,
     }),

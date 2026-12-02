@@ -305,6 +305,7 @@ fn load_tabs(
                     ));
                 }
                 let browser_url = tab_projection::restored_browser_url(&kind, object);
+                let owner_chat_id = tab_projection::restored_owner_chat_id(&kind, object);
                 let restored_status = (kind == "browser").then(|| "closed".into()).or(status);
                 Ok(WorkbenchTab {
                     id,
@@ -320,6 +321,7 @@ fn load_tabs(
                     repository,
                     diff_ref,
                     browser_url,
+                    owner_chat_id,
                 })
             },
         )
@@ -515,6 +517,7 @@ mod tests {
             repository: None,
             diff_ref: None,
             browser_url: None,
+            owner_chat_id: None,
         });
         assert!(
             fixture
@@ -554,6 +557,7 @@ mod tests {
             }),
             diff_ref: None,
             browser_url: None,
+            owner_chat_id: None,
         });
         fixture
             .database
@@ -625,6 +629,7 @@ mod tests {
             }),
             diff_ref: None,
             browser_url: None,
+            owner_chat_id: None,
         }
     }
 
