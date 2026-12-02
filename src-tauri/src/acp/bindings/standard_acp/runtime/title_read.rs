@@ -10,6 +10,9 @@ pub(super) struct TitleRead {
     attempts: u8,
     waiting: Option<u64>,
     read_at: Instant,
+    max_reads: usize,
+    reread_interval: Duration,
+    during_turn: bool,
     pub(super) finished: bool,
     pub(super) result: Option<Option<String>>,
 }
@@ -37,8 +40,20 @@ impl StandardAcpRuntime {
     }
     pub(super) fn begin_title_read(&mut self) -> Result<(), AdapterRuntimeError> {
         let active = self.active.as_ref().ok_or(AdapterRuntimeError::Operation)?;
-        if active.turn.is_some()
-            || !self.pending.is_empty()
+        let during_turn = active.turn.is_some();
+        let pending_blocked = if during_turn {
+            self.pending.values().any(|request| {
+                !matches!(
+                    request,
+                    super::PendingRequest::Prompt | super::PendingRequest::SetMode
+                )
+            })
+        } else {
+            !self.pending.is_empty()
+        };
+        if self.delivery_unknown.is_some()
+            || self.close_pending
+            || pending_blocked
             || self
                 .title_read
                 .as_ref()
@@ -48,18 +63,26 @@ impl StandardAcpRuntime {
         }
         let previous = self.title_read.take();
         let attempts = previous.as_ref().map_or(1, |read| read.attempts + 1);
-        let mut retired_ids = Vec::with_capacity(4);
+        let mut retired_ids = Vec::with_capacity(8);
         if let Some(previous) = previous {
             retired_ids = previous.retired_ids;
             retired_ids.extend(previous.ids);
         }
+        let (initial_delay, max_reads, reread_interval) = if during_turn {
+            (Duration::from_secs(2), 5, Duration::from_secs(2))
+        } else {
+            (Duration::ZERO, 2, Duration::from_millis(500))
+        };
         self.title_read = Some(TitleRead {
             session: active.external_id.as_str().to_owned(),
-            ids: Vec::with_capacity(2),
+            ids: Vec::with_capacity(max_reads),
             retired_ids,
             attempts,
             waiting: None,
-            read_at: Instant::now(),
+            read_at: Instant::now() + initial_delay,
+            max_reads,
+            reread_interval,
+            during_turn,
             finished: false,
             result: None,
         });
@@ -116,8 +139,11 @@ impl StandardAcpRuntime {
                 read.result = Some(Some(title));
                 read.finished = true;
             }
-            Selection::Default if read.ids.len() == 1 => {
-                read.read_at = Instant::now() + Duration::from_millis(500);
+            Selection::Default if read.ids.len() < read.max_reads => {
+                read.read_at = Instant::now() + read.reread_interval;
+            }
+            Selection::Default if read.during_turn => {
+                read.finished = true;
             }
             Selection::Default | Selection::Rejected => {
                 read.result = Some(None);

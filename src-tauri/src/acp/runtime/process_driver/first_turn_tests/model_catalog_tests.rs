@@ -10,6 +10,9 @@ mod lifecycle;
 #[cfg(feature = "acp-fixture")]
 #[path = "model_catalog_tests/title_lifecycle.rs"]
 mod title_lifecycle;
+#[cfg(feature = "acp-fixture")]
+#[path = "model_catalog_tests/title_lifecycle_start_tests.rs"]
+mod title_lifecycle_start_tests;
 
 struct CatalogTransport {
     writes: Arc<Mutex<Vec<Value>>>,

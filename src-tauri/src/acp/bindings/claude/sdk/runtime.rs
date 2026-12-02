@@ -173,8 +173,7 @@ impl HarnessAdapter for ClaudeSdkRuntime {
         self.titles.set_model_override(model_id);
     }
     fn start_title(&mut self, input: &str) -> Result<(), AdapterRuntimeError> {
-        self.titles
-            .start(&self.binding, self.has_open_turn(), input)
+        self.titles.start(&self.binding, input)
     }
     fn poll_title(&mut self) -> Option<AdapterEgress> {
         self.titles.poll();

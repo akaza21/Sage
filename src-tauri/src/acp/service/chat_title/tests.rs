@@ -347,3 +347,65 @@ fn title_scheduler_saturation_timeout_exit_and_preemption_preserve_local_titles_
     finish(&mut titles, &mut live);
     assert_eq!(shown(&db), "Chat: Investigate empty sidebar chats");
 }
+
+#[test]
+fn turn_one_start_schedules_codex_title_immediately_while_foreground_turn_is_running() {
+    let admission = Arc::new(TitleAdmission::default());
+    let (db, intent) = crate::acp::store::running_title_fixture();
+    let mut titles = scheduler(&db, &admission);
+    let mut live = runtime();
+    let _foreground = titles.foreground_turn();
+    titles.started(&intent, &mut live);
+    assert!(
+        titles.pending(),
+        "Turn 1 start must launch title generation while Turn 1 holds the foreground lease"
+    );
+    // Starting another chat's foreground turn must not preempt Turn 1's parallel title.
+    let _other_foreground = titles.foreground_turn();
+    finish(&mut titles, &mut live);
+    assert_eq!(shown(&db), "Chat: Investigate empty sidebar chats");
+
+    // Completing Turn 1 afterward must be idempotent and never start a second attempt.
+    db.connection()
+        .execute("UPDATE turns SET state='completed',terminal_at=10", [])
+        .unwrap();
+    drop(_other_foreground);
+    drop(_foreground);
+    titles.completed(&intent, &mut live);
+    assert!(!titles.pending());
+    let attempts: i64 = db
+        .connection()
+        .query_row(
+            "SELECT count(*) FROM session_facts WHERE kind='chatTitleAttempt'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(attempts, 1);
+}
+
+#[test]
+fn turn_one_start_never_overwrites_a_manual_rename_and_completion_stays_idempotent() {
+    let admission = Arc::new(TitleAdmission::default());
+    let (db, intent) = crate::acp::store::running_title_fixture();
+    let mut titles = scheduler(&db, &admission);
+    let mut live = runtime();
+    let _foreground = titles.foreground_turn();
+    titles.started(&intent, &mut live);
+    assert!(titles.pending());
+    db.connection()
+        .execute(
+            "UPDATE chats SET title='Chat: Custom user title',title_source='user'",
+            [],
+        )
+        .unwrap();
+    finish(&mut titles, &mut live);
+    assert_eq!(shown(&db), "Chat: Custom user title");
+    drop(_foreground);
+    db.connection()
+        .execute("UPDATE turns SET state='completed',terminal_at=10", [])
+        .unwrap();
+    titles.completed(&intent, &mut live);
+    assert!(!titles.pending());
+    assert_eq!(shown(&db), "Chat: Custom user title");
+}

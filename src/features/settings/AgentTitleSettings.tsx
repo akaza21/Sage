@@ -116,7 +116,7 @@ export default function AgentTitleSettings() {
     <div className="agent-settings__card">
       <SettingsRow
         title="Auto-generate thread titles"
-        description="Summarize each new chat into a concise 3–6 word title after the first reply."
+        description="Summarize the first prompt into a concise 3–6 word title as soon as a new chat starts."
         notice={notice}
       >
         <input

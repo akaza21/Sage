@@ -108,6 +108,11 @@ impl HarnessAdapter for NativeRuntime {
         self.0.take_title_result()
     }
 
+    fn title_started(&mut self, intent: &crate::acp::runtime::PumpIntent) {
+        if let Some(titles) = &mut self.5 {
+            titles.started(intent, &mut *self.0);
+        }
+    }
     fn title_completed(&mut self, intent: &crate::acp::runtime::PumpIntent) {
         if let Some(titles) = &mut self.5 {
             titles.completed(intent, &mut *self.0);

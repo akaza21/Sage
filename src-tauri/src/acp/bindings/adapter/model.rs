@@ -117,6 +117,7 @@ pub(crate) trait HarnessAdapter {
         None
     }
     fn set_title_model_override(&mut self, _model_id: Option<String>) {}
+    fn title_started(&mut self, _intent: &crate::acp::runtime::PumpIntent) {}
     fn title_completed(&mut self, _intent: &crate::acp::runtime::PumpIntent) {}
     fn start_title(&mut self, _input: &str) -> Result<(), AdapterRuntimeError> {
         Err(AdapterRuntimeError::UnsupportedCommand)

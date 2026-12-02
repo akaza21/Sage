@@ -255,3 +255,58 @@ fn pi_real_failure_racing_foreground_preemption_stays_terminal_after_reopen() {
         assert_eq!(shown(&db), "Chat: Prompt fallback");
     }
 }
+
+#[test]
+fn pi_turn_one_start_runs_immediately_while_turn_is_open_and_completion_is_idempotent() {
+    let _process = crate::acp::bindings::pi::title_request::tests::PROCESS_LOCK
+        .lock()
+        .unwrap();
+    let directory = Directory::new();
+    let (db, intent) = crate::acp::store::running_title_fixture();
+    let admission = Arc::new(TitleAdmission::default());
+    let mut titles = scheduler(&db, &admission);
+    let mut runtime = directory.runtime("success", &intent);
+    let models = runtime.available_models.clone();
+    let model = runtime.current_model.clone();
+    ready(&mut runtime);
+    runtime.available_models = models;
+    runtime.current_model = model;
+    // Open Turn 1 on the Pi runtime so active_turn is Some while title generation runs.
+    let prompt_egress = runtime
+        .command(AdapterCommand::Prompt {
+            prompt: crate::acp::transcript_quote::Prompt::new("prompt", "Can we check titles")
+                .unwrap(),
+            client_message_id: RequiredText::new("client", "turn-1").unwrap(),
+            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        })
+        .unwrap();
+    deliver(&mut runtime, prompt_egress);
+    assert!(runtime.active_turn.is_some());
+
+    let _foreground = titles.foreground_turn();
+    titles.started(&intent, &mut runtime);
+    assert!(
+        titles.pending(),
+        "Pi isolated title must start immediately while Turn 1 is active"
+    );
+    finish(&mut titles, &mut runtime);
+    assert_eq!(shown(&db), "Chat: Check Sage chat titles");
+
+    let input = std::fs::read_to_string(directory.0.join("isolated-input.jsonl")).unwrap();
+    let prompts: Vec<Value> = input
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(prompts[0]["message"], "User:\nprompt");
+
+    // Completing Turn 1 afterward must not launch a second title process.
+    drop(_foreground);
+    db.connection()
+        .execute("UPDATE turns SET state='completed',terminal_at=10", [])
+        .unwrap();
+    titles.completed(&intent, &mut runtime);
+    assert!(!titles.pending());
+    let after = std::fs::read_to_string(directory.0.join("isolated-input.jsonl")).unwrap();
+    assert_eq!(after.lines().count(), 1);
+}

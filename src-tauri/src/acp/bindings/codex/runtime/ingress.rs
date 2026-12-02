@@ -242,6 +242,7 @@ impl CodexRuntime {
         resources: &dyn ResourceMapper,
     ) -> bool {
         if self.poisoned
+            || self.title.as_ref().is_some_and(|t| !t.finished)
             || self.inner.fork_pending().is_some()
             || self.inner.fork_release_pending().is_some()
             || self.inner.child_read_pending()

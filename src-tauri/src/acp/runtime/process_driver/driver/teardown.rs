@@ -67,6 +67,12 @@ where
         }
     }
 
+    pub(crate) fn title_started(&mut self) {
+        if matches!(self.state, DriverState::Running) {
+            self.pump.title_started();
+        }
+    }
+
     pub(crate) fn title_poll_deadline_millis(&self) -> Option<i64> {
         self.pump
             .title_pending()
@@ -76,7 +82,7 @@ where
     pub(crate) fn poll_title(&mut self) -> Result<(), DriverError> {
         self.ensure_running()?;
         self.pump
-            .poll_title(true, &mut self.transport)
+            .poll_title(false, &mut self.transport)
             .map(|_| ())
             .map_err(|error| {
                 self.latch(
