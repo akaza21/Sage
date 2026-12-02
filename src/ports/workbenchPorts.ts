@@ -165,13 +165,13 @@ export interface RepositoryPort {
     request: ResolveResourceRepositoryRequest,
   ): Promise<ResolveResourceRepositoryResult>;
   getRepositoryStatus(): Promise<ProjectRepositoryStatus>;
-  /** Changes when Git state may have changed outside Sage (EP-12). */
+  /** Changes when Git state may have changed outside Sage. */
   getRepositoryChangeStamp(): Promise<string>;
   getFileDiff(
     resource: ResourceRef,
     scope?: "staged" | "unstaged",
   ): Promise<FileDiff>;
-  /** The staged text the gutter compares against (EP-14). */
+  /** The staged text the gutter compares against. */
   getFileGitBase(
     resource: ResourceRef,
     knownOid: string | null,

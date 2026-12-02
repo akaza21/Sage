@@ -7,8 +7,6 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use sage_acp_protocol::contract::SafeText;
-#[cfg(test)]
-use sage_acp_protocol::intent::NormalizedPayload;
 
 #[cfg(test)]
 pub(crate) const CURATED_APPLY_FILE_TOOL_NAME: &str = "sage.apply_file";
@@ -136,21 +134,6 @@ pub(crate) fn browse_tool_summary(
     update: &Map<String, Value>,
 ) -> Option<SafeText<65536>> {
     admitted_browse_href_from_tool(update).and_then(|href| SafeText::new(field, href).ok())
-}
-
-#[cfg(test)]
-pub(crate) fn browse_tool_payload(
-    href: &str,
-) -> Result<NormalizedPayload, sage_acp_protocol::contract::ContractError> {
-    Ok(NormalizedPayload::ToolCall {
-        execution: Default::default(),
-        category: sage_acp_protocol::intent::ToolCategory::Fetch,
-        label: SafeText::new("toolLabel", CURATED_BROWSE_TOOL_NAME)?,
-        input_summary: Some(SafeText::new("toolInput", href)?),
-        output_summary: None,
-        locations: Default::default(),
-        command_activity: Default::default(),
-    })
 }
 
 #[cfg(test)]

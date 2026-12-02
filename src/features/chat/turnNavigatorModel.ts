@@ -1,10 +1,10 @@
 import type { TurnProjection } from "../../domain/acp";
 import { chatTurnText } from "./chatTurnText";
 
-export const MAX_TURN_DASHES = 60;
+const MAX_TURN_DASHES = 60;
 export const DASH_PITCH = 9;
-export const PROMPT_PREVIEW_CHARS = 120;
-export const ANSWER_PREVIEW_CHARS = 240;
+const PROMPT_PREVIEW_CHARS = 120;
+const ANSWER_PREVIEW_CHARS = 240;
 
 export function sampleTurnIndices(
   count: number,
@@ -34,7 +34,7 @@ export function sampleTurnIndices(
   return [...selected].sort((left, right) => left - right);
 }
 
-export function truncatePreview(value: string, limit: number) {
+function truncatePreview(value: string, limit: number) {
   return value.length <= limit ? value : value.slice(0, limit - 1) + "…";
 }
 

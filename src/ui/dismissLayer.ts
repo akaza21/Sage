@@ -85,7 +85,7 @@ function remove(layer: Layer) {
  * open layer sees Escape first. A handler inside the layer that wants Escape
  * calls `preventDefault()`, and the layer stays open.
  */
-export function dismissLayerKeyDown(
+function dismissLayerKeyDown(
   event: ReactKeyboardEvent,
   onEscape: (() => void) | undefined,
 ) {

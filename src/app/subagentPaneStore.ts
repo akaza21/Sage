@@ -25,7 +25,7 @@ export type SubagentPaneShowInput = SubagentPaneTarget & {
 const MAX_SUBAGENT_TABS_PER_OWNER = 8;
 const MAX_SUBAGENT_TABS = 32;
 
-export function subagentTabKey(
+function subagentTabKey(
   target: Pick<SubagentPaneTarget, "itemId" | "agentKey">,
 ): string {
   return `${target.itemId}\u0000${target.agentKey}`;
@@ -49,7 +49,7 @@ function cleanTabLabel(label: string | undefined): string {
   return trimmed && trimmed !== "Subagent" ? trimmed : "";
 }
 
-export function subagentLabelForTarget(
+function subagentLabelForTarget(
   page: AcpChatPage | null,
   target: SubagentPaneShowInput,
 ): string {

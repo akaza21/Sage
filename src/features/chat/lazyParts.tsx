@@ -178,13 +178,6 @@ export function LazyHarnessNotice(
   );
 }
 
-export const HarnessMenuPart = lazyParts<
-  Pick<
-    typeof HarnessSignInChunk,
-    "ComposerHarnessMenuExtras" | "AgentHarnessPanel"
-  >
->(() => import("../harness/HarnessSignInStatus"));
-
 export const ComposerOptionsPart = lazyParts<
   Pick<
     typeof ComposerOptionsChunk,

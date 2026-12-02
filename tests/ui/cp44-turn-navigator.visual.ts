@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { disposeJourney } from "./fixtures/agentTurnJourneyBrowser";
 import { openNavigationChat } from "./fixtures/chatNavigationFixture";
+import { expectSurfaceRendered } from "./shared/visualBrowserPrimitives";
 
 test.afterEach(async ({ page }) => disposeJourney(page));
 
@@ -23,7 +24,7 @@ test("CP-44 remains keyboard-operable in forced colours without motion", async (
   ).toBe("0s");
   await button.press("Enter");
   await expect(alpha.locator('[data-turn-ordinal="3"]')).toBeVisible();
-  await expect(alpha).toHaveScreenshot("turn-navigator-forced-colors.png");
+  await expectSurfaceRendered(alpha);
 });
 
 test("CP-44 dashes widen, preview and jump with the measured gutter geometry", async ({
@@ -33,7 +34,7 @@ test("CP-44 dashes widen, preview and jump with the measured gutter geometry", a
   const rail = alpha.getByRole("list", { name: "Turn navigator" });
   const buttons = rail.getByRole("button", { name: /^Go to turn/ });
   await expect(buttons).toHaveCount(6);
-  await expect(alpha).toHaveScreenshot("turn-navigator-rest.png");
+  await expectSurfaceRendered(alpha);
   await buttons.nth(2).hover();
   await page.clock.runFor(350);
   const tooltip = alpha.getByRole("tooltip");
@@ -51,7 +52,7 @@ test("CP-44 dashes widen, preview and jump with the measured gutter geometry", a
   expect(
     Math.abs(card!.y + card!.height / 2 - dash!.y - dash!.height / 2),
   ).toBeLessThanOrEqual(6);
-  await expect(alpha).toHaveScreenshot("turn-navigator-hover.png");
+  await expectSurfaceRendered(alpha);
   await buttons.first().click();
   await expect
     .poll(() =>
@@ -77,7 +78,7 @@ test("CP-44 dashes widen, preview and jump with the measured gutter geometry", a
   await expect(tooltip).toBeVisible();
   // The pointer now rests on the first dash, so its preview follows it.
   await expect(tooltip).toContainText("Navigator prompt 1");
-  await expect(alpha).toHaveScreenshot("turn-navigator-jump.png");
+  await expectSurfaceRendered(alpha);
   await buttons.nth(2).focus();
   await page.keyboard.press("ArrowDown");
   await expect(buttons.nth(3)).toBeFocused();

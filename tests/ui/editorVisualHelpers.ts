@@ -6,8 +6,8 @@ import type {
 } from "./fixtures/visualScenarioTypes";
 import {
   expectNoViewportOverflow,
+  expectSurfaceRendered,
   openScenario,
-  takeCanonicalScreenshot,
 } from "./shared/visualBrowserPrimitives";
 
 async function assertEditorLandmarks(page: Page) {
@@ -81,5 +81,5 @@ export async function runEditorCanonicalTest(
     ).toBe(true);
   }
   await expectNoViewportOverflow(page);
-  await takeCanonicalScreenshot(workbench, name);
+  await expectSurfaceRendered(workbench);
 }

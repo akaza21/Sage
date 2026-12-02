@@ -16,7 +16,6 @@ import {
   discoverSourceFilesWithCssBound,
 } from "./css-highlight-policy.mjs";
 import { workbenchTransportParityErrors } from "./workbench-transport-parity.mjs";
-import { q02SharedHelperPolicyErrors } from "./q02-shared-helpers-policy.mjs";
 import { packageResourcePolicyErrors } from "./package-resource-policy.mjs";
 
 const reviewedSpawnModules = new Map([
@@ -41,10 +40,6 @@ const reviewedSpawnModules = new Map([
   [
     "src-tauri/src/voice_input/supervisor.rs",
     "Out-of-process offline Parakeet voice worker",
-  ],
-  [
-    "src-tauri/src/codex_helper_boundary/caller.rs",
-    "Provisioning helper caller",
   ],
   ["src-tauri/src/commands/acp/claude_auth.rs", "Claude Code sign-in"],
   [
@@ -313,80 +308,6 @@ for (const error of await packageResourcePolicyErrors({
   windowsBundle,
 })) {
   fail(error);
-}
-
-const cargoBinBlocks =
-  packageCargoToml.match(
-    /\[\[bin\]\][\s\S]*?(?=\r?\n\[(?:\[bin\]|features|profile\.)|$)/g,
-  ) ?? [];
-const helperBinBlocks = cargoBinBlocks.filter((block) =>
-  /^name = "sage-codex-elevated-helper"$/m.test(block),
-);
-const cargoFeaturesBlock =
-  packageCargoToml.match(/\[features\][\s\S]*?(?=\r?\n\[|$)/)?.[0] ?? "";
-if (
-  helperBinBlocks.length !== 1 ||
-  !/^path = "src\/bin\/codex_provisioning_helper\.rs"$/m.test(
-    helperBinBlocks[0],
-  ) ||
-  !/^required-features = \["codex-provisioning-helper"\]$/m.test(
-    helperBinBlocks[0],
-  ) ||
-  !/^default = \[\]$/m.test(cargoFeaturesBlock) ||
-  !/^codex-provisioning-helper = \[\]$/m.test(cargoFeaturesBlock)
-) {
-  fail(
-    "The Codex elevated helper must remain one explicit feature-only binary outside the default production package.",
-  );
-}
-
-const helperBoundaryFiles = [
-  "src-tauri/src/codex_helper_boundary.rs",
-  ...(await filesBelow("src-tauri/src/codex_helper_boundary")).map(
-    canonicalRelative,
-  ),
-];
-const helperBoundarySource = (
-  await Promise.all(
-    helperBoundaryFiles.map((file) => readFile(path.join(root, file), "utf8")),
-  )
-).join("\n");
-for (const forbiddenReference of [
-  "ElevatedHelperProcess",
-  "acp::bindings::codex::provisioning",
-  "provisioning::helper",
-  "authenticate_helper_request",
-  "execute_authenticated_request",
-]) {
-  if (helperBoundarySource.includes(forbiddenReference)) {
-    fail(
-      `The Codex helper boundary must not bypass its narrow managed-publication adapter: ${forbiddenReference}`,
-    );
-  }
-}
-if (
-  !helperBoundarySource.includes(
-    "crate::acp::bindings::codex::execute_boundary_publication",
-  )
-) {
-  fail(
-    "The feature-only Codex helper must reach publication only through the narrow authenticated managed-publication adapter.",
-  );
-}
-
-const helperEntrypointSource = await readFile(
-  path.join(root, "src-tauri/src/bin/codex_provisioning_helper.rs"),
-  "utf8",
-);
-if (
-  !helperEntrypointSource.includes(
-    "sage_lib::codex_helper_boundary::run_helper_process",
-  ) ||
-  helperEntrypointSource.includes("#[path =")
-) {
-  fail(
-    "The feature-only Codex helper binary must use the library-owned boundary without copying source modules.",
-  );
 }
 
 for (const error of cargoFeaturePolicyErrors(packageCargoToml)) fail(error);
@@ -663,13 +584,6 @@ const productionLineExceptions = new Map([
       reason: "closed bounded adversarial fixture dispatch table",
     },
   ],
-  [
-    "src-tauri/src/acp/bindings/claude/translator.rs",
-    {
-      limit: 425,
-      reason: "closed protocol translation table",
-    },
-  ],
 ]);
 
 function productionLineCount(source) {
@@ -684,27 +598,10 @@ function productionLineCount(source) {
   }).length;
 }
 
-const p02LegacySymbols = [
-  "BoundedP02ResponseWriter",
-  "BlockingP02ResponseWriter",
-  "PhysicalWriteControl",
-];
 for (const file of productionFiles) {
   const source = await readFile(path.join(root, file), "utf8");
-  if (p02LegacySymbols.some((symbol) => source.includes(symbol))) {
-    fail(`${file} retains a forbidden legacy P-02 blocking delivery symbol.`);
-  }
   if (
-    file === "src-tauri/src/acp/read_text_file/terminal/delivery.rs" &&
-    source.includes("std::io::Write")
-  ) {
-    fail(
-      `${file} must use sealed asynchronous P-02 egress, not std::io::Write.`,
-    );
-  }
-  if (
-    (file.startsWith("src-tauri/src/acp/read_text_file/") ||
-      file.startsWith("src-tauri/src/acp/transport/")) &&
+    file.startsWith("src-tauri/src/acp/transport/") &&
     source.includes("#![allow(dead_code")
   ) {
     fail(`${file} must not use module-wide dead-code suppression.`);
@@ -747,9 +644,6 @@ for (const error of await workbenchTransportParityErrors(root)) {
   fail(error);
 }
 for (const error of await acpTransportParityErrors(root)) {
-  fail(error);
-}
-for (const error of await q02SharedHelperPolicyErrors(root)) {
   fail(error);
 }
 for (const error of await browserTestPolicyErrors(root)) {

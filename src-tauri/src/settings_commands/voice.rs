@@ -5,16 +5,6 @@ use tauri::{AppHandle, Manager, State};
 use crate::{settings_store::VoicePreferences, state::AppState, voice_input::VoiceInputState};
 
 #[tauri::command]
-pub(crate) fn get_voice_preferences(
-    state: State<'_, AppState>,
-) -> Result<VoicePreferences, String> {
-    state
-        .settings
-        .voice_preferences()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
 pub(crate) fn set_voice_preferences(
     app: AppHandle,
     state: State<'_, AppState>,

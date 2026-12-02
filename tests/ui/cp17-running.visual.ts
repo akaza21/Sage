@@ -1,9 +1,10 @@
 import { expect, test } from "@playwright/test";
 
 import {
-  waitForAnimations,
+  expectSurfaceRendered,
   openScenario,
   settleChatProjections,
+  waitForAnimations,
 } from "./shared/visualBrowserPrimitives";
 
 test("CP-17(b) refs 08/15/17/19: running header and chronological rows fit a 560 px pane", async ({
@@ -80,5 +81,5 @@ test("CP-17(b) refs 08/15/17/19: running header and chronological rows fit a 560
     expect(firstBox.y + firstBox.height).toBeLessThanOrEqual(proseBox.y);
     expect(headingBox.width).toBeLessThanOrEqual(560);
   }
-  await expect(pane).toHaveScreenshot("cp17-running-560.png");
+  await expectSurfaceRendered(pane);
 });

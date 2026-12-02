@@ -109,6 +109,7 @@ impl CodexRuntimeIdentityLedger {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn observation(&self) -> Option<CodexRuntimeIdentityDiagnostics> {
         match &*self.0.lock().ok()? {
             LedgerEntry::Live(observation) => Some((**observation).clone()),

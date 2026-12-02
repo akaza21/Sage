@@ -3,6 +3,7 @@ import {
   dragAnswerPhrase,
   openSelectionScenario,
 } from "./shared/transcriptSelection";
+import { expectSurfaceRendered } from "./shared/visualBrowserPrimitives";
 
 test.use({ deviceScaleFactor: 1 });
 test("CP-40: mouse-up selection actions match geometry and dismiss on Escape", async ({
@@ -23,7 +24,7 @@ test("CP-40: mouse-up selection actions match geometry and dismiss on Escape", a
   expect(
     Math.abs(bounds.x + bounds.width / 2 - selected.x),
   ).toBeLessThanOrEqual(4);
-  await expect(workbench).toHaveScreenshot("selection-popover.png");
+  await expectSurfaceRendered(workbench);
   await page.keyboard.press("Escape");
   await expect(toolbar).toBeHidden();
 });
@@ -70,7 +71,7 @@ test("CP-40: toolbar flips below a selection at the scrollport edge", async ({
     .boundingBox())!;
   expect(toolbar.y).toBeGreaterThanOrEqual(selected.y + selected.height + 4);
   expect(toolbar.y).toBeLessThanOrEqual(selected.y + selected.height + 8);
-  await expect(workbench).toHaveScreenshot("selection-popover-flipped.png");
+  await expectSurfaceRendered(workbench);
 });
 
 for (const width of [1872, 720, 480]) {

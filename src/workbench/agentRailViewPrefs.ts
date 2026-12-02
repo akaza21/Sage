@@ -137,7 +137,7 @@ function emit() {
   for (const listener of listeners) listener();
 }
 
-export function subscribeAgentRailViewPrefs(listener: () => void): () => void {
+function subscribeAgentRailViewPrefs(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);

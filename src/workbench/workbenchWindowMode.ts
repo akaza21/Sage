@@ -34,7 +34,7 @@ export function agentCenterNeedsDraft(
   return !firstChatTabId(tabs);
 }
 
-export function firstChatTabId(
+function firstChatTabId(
   tabs: ReadonlyArray<AgentCenterScanTab>,
 ): string | null {
   return collectChatTabIds(tabs)[0] ?? null;

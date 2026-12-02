@@ -51,3 +51,61 @@ describe("React import policy", () => {
     expect(result.errorCount).toBe(0);
   });
 });
+
+describe("Shared helper lint policy", () => {
+  it.each([
+    [
+      "isRecord",
+      "function isRecord(v: unknown) { return Boolean(v); } void isRecord;",
+      "src/domain/guards.ts",
+    ],
+    [
+      "errorMessage",
+      "function errorMessage(e: unknown) { return String(e); } void errorMessage;",
+      "src/domain/errors.ts",
+    ],
+    [
+      "boundedError",
+      "function boundedError(e: unknown) { return String(e); } void boundedError;",
+      "src/domain/errors.ts",
+    ],
+    [
+      "utf8ByteLength",
+      "function utf8ByteLength(s: string) { return s.length; } void utf8ByteLength;",
+      "src/domain/text.ts",
+    ],
+    [
+      "new TextEncoder()",
+      "const enc = new TextEncoder(); void enc;",
+      "src/domain/text.ts",
+    ],
+    [
+      "static @tauri-apps/api/core import",
+      "import { invoke } from '@tauri-apps/api/core'; void invoke;",
+      "src/ports/nativeInvoke.ts",
+    ],
+    [
+      "dynamic @tauri-apps/api/core import",
+      "export async function run() { return import('@tauri-apps/api/core'); }",
+      "src/ports/nativeInvoke.ts",
+    ],
+    [
+      "isNonArrayRecord",
+      "function isNonArrayRecord(v: unknown) { return Boolean(v); } void isNonArrayRecord;",
+      "src/features/chatSearch/chatSearchDomain.ts",
+    ],
+  ])(
+    "forbids %s outside its owner module while allowing it in the owner",
+    async (_label, code, ownerFile) => {
+      const [disallowed] = await linter.lintText(code, {
+        filePath: path.join(root, "src/shared-helper-policy-fixture.ts"),
+      });
+      expect(disallowed.errorCount).toBeGreaterThan(0);
+
+      const [allowed] = await linter.lintText(code, {
+        filePath: path.join(root, ownerFile),
+      });
+      expect(allowed.errorCount).toBe(0);
+    },
+  );
+});

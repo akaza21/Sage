@@ -13,7 +13,7 @@ import "./permission-prompt.css";
 /** A follow-up request this soon after a decision never takes focus. */
 const QUEUED_FOCUS_HOLD_MS = 300;
 
-export function arrivalFocusAllowed(
+function arrivalFocusAllowed(
   itemId: string,
   card: HTMLElement | null,
   focused: boolean,
@@ -63,7 +63,7 @@ export function logCardArrival(
 }
 
 // A focused control of the previous request must not answer this one.
-export function parkFocus(card: HTMLElement | null) {
+function parkFocus(card: HTMLElement | null) {
   if (card?.contains(document.activeElement)) card.focus();
 }
 

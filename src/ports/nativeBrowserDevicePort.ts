@@ -45,7 +45,7 @@ function readHeld(value: unknown): BrowserDeviceHeld {
   return undefined;
 }
 
-export function readDeviceFailure(cause: unknown): BrowserDeviceFailure {
+function readDeviceFailure(cause: unknown): BrowserDeviceFailure {
   if (typeof cause === "object" && cause !== null) {
     const { message, held } = cause as Record<string, unknown>;
     if (typeof message === "string")

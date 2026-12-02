@@ -44,7 +44,7 @@ function takeChatAccessDraft(
 }
 
 /** The draft is spent even when applying it fails: the new session owns it. */
-export async function spendChatAccessDraft(
+async function spendChatAccessDraft(
   chatId: string,
   session: { id: string; bindingId: string },
 ): Promise<void> {

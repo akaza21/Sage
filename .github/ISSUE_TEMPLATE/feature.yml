@@ -1,48 +1,26 @@
-name: Feature slice
-description: Propose a small, observable Sage outcome.
-title: "[ADE-]: "
+name: Feature request
+description: Suggest an improvement or new capability for Sage.
 labels:
-  - feature
+  - enhancement
 body:
   - type: textarea
     id: problem
     attributes:
-      label: User problem
-      description: Who experiences this, and what is failing or missing?
+      label: Problem statement
+      description: What workflow or pain point does this address?
     validations:
       required: true
   - type: textarea
-    id: outcome
+    id: proposal
     attributes:
-      label: Observable outcome
+      label: Proposed behavior
+      description: Describe the outcome or interaction you have in mind.
     validations:
       required: true
   - type: textarea
-    id: scope
+    id: context
     attributes:
-      label: In scope and out of scope
+      label: Additional context
+      description: Alternatives considered, screenshots, or related issues.
     validations:
-      required: true
-  - type: textarea
-    id: acceptance
-    attributes:
-      label: Acceptance criteria
-      description: Use observable, testable statements.
-    validations:
-      required: true
-  - type: dropdown
-    id: risk
-    attributes:
-      label: Risk
-      options:
-        - Low
-        - Normal
-        - High
-    validations:
-      required: true
-  - type: textarea
-    id: impact
-    attributes:
-      label: Security, data, and resource impact
-    validations:
-      required: true
+      required: false

@@ -62,7 +62,7 @@ pub(super) fn local_intent(
     })
 }
 
-/// The request kind of a developer-mode card (ADR-0009b), kept apart from
+/// The request kind of a browser developer-mode permission card, kept apart from
 /// `browserPermission` so no other decision can answer it.
 const DEVELOPER_REQUEST_KIND: &str = "browserDeveloperPermission";
 

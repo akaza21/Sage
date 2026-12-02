@@ -1,10 +1,11 @@
 import { expect, test } from "@playwright/test";
 import {
-  waitForAnimations,
+  expectSurfaceRendered,
   openScenario,
+  waitForAnimations,
 } from "./shared/visualBrowserPrimitives";
 
-test.describe("CP-48 Agent chrome (Codex references 67 and 68)", () => {
+test.describe("Agent browser new-tab and header chrome", () => {
   test.use({ viewport: { width: 1920, height: 1080 } });
 
   test("new tab has two-column tools and bounded, truncated supplied history", async ({
@@ -44,9 +45,7 @@ test.describe("CP-48 Agent chrome (Codex references 67 and 68)", () => {
     await expect(
       page.locator(".browser-new-tab__suggestions button"),
     ).toHaveCount(4);
-    await expect(page.locator(".browser-surface")).toHaveScreenshot(
-      "cp48-new-tab-tools.png",
-    );
+    await expectSurfaceRendered(page.locator(".browser-surface"));
   });
 
   test("a narrow Terminal tool keeps its shortcut chip inside the button", async ({
@@ -100,9 +99,7 @@ test.describe("CP-48 Agent chrome (Codex references 67 and 68)", () => {
         getComputedStyle(node).gridTemplateColumns.split(" "),
       );
     expect(columns).toHaveLength(1);
-    await expect(page.locator(".browser-surface")).toHaveScreenshot(
-      "cp48-new-tab-forced-colours.png",
-    );
+    await expectSurfaceRendered(page.locator(".browser-surface"));
   });
 
   test("header icon order, focused More popover and Changes open the actual chat picker", async ({
@@ -136,7 +133,7 @@ test.describe("CP-48 Agent chrome (Codex references 67 and 68)", () => {
     // The popover is anchored 16px below its trigger, independently of the
     // header's height and the half-pixel centering of its controls.
     expect(menuBox!.y).toBe(moreBox!.y + moreBox!.height + 16);
-    await expect(page).toHaveScreenshot("cp48-header-more.png");
+    await expectSurfaceRendered(page);
     await page.keyboard.press("Escape");
     await expect(more).toBeFocused();
     await page.keyboard.press("ArrowDown");

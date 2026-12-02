@@ -51,7 +51,7 @@ export const MAX_IMAGE_OWNER_ID_BYTES = 512;
 /** Mirrors `IMAGE_LABEL_BYTES`. */
 export const MAX_IMAGE_LABEL_BYTES = 80;
 
-export function formatImageBytes(bytes: number): string {
+function formatImageBytes(bytes: number): string {
   return bytes % (1024 * 1024) === 0
     ? `${bytes / (1024 * 1024)} MiB`
     : `${Math.floor(bytes / 1024)} KiB`;

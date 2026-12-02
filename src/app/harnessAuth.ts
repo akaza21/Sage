@@ -78,7 +78,7 @@ export const accountChange =
     }
   };
 
-export function authScope(state: WorkbenchState) {
+function authScope(state: WorkbenchState) {
   const harness = state.harnesses.find(
     (candidate) => candidate.id === state.selectedHarnessId,
   );
@@ -97,7 +97,7 @@ export function authScope(state: WorkbenchState) {
   };
 }
 
-export function authCurrent(
+function authCurrent(
   state: WorkbenchState,
   scope: NonNullable<ReturnType<typeof authScope>>,
   requestGeneration: number,

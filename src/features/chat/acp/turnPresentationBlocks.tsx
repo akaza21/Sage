@@ -10,7 +10,7 @@ import {
   type TurnRenderContext,
 } from "./turnViewModel";
 
-export const ANSWER_SPLIT_THRESHOLD = 2_400;
+const ANSWER_SPLIT_THRESHOLD = 2_400;
 const ANSWER_CHUNK_CHARS = 1_800;
 const ROLLUP_SPLIT_THRESHOLD = 8;
 

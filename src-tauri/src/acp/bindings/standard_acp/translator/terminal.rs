@@ -8,8 +8,6 @@ use sage_acp_protocol::{
     lifecycle::ItemLifecycle,
 };
 
-#[cfg(test)]
-use super::super::wire::decode_frame;
 use super::super::{sanitize::normalized_text, surface::HARNESS_RPC_ERROR_CODE};
 use super::{
     AdapterEvent, MAX_EVENTS_PER_FRAME, StandardAcpTranslator, TranslationError, decode::rpc_id,
@@ -36,15 +34,6 @@ impl PromptTerminal {
 }
 
 impl StandardAcpTranslator {
-    #[cfg(test)]
-    pub(crate) fn translate_prompt_result(
-        &mut self,
-        raw: &[u8],
-    ) -> Result<Vec<AdapterEvent>, TranslationError> {
-        let frame = decode_frame(raw)?;
-        self.translate_prompt_result_value(frame)
-    }
-
     pub(crate) fn translate_prompt_result_value(
         &mut self,
         frame: Value,

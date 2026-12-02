@@ -166,7 +166,7 @@ export function decodeMcpNotice(value: unknown): AcpMcpChangedV1 | null {
   };
 }
 
-export async function subscribeMcpChanges(
+async function subscribeMcpChanges(
   onChange: (event: AcpMcpChangedV1) => void,
 ): Promise<UnlistenFn> {
   if (!isTauriRuntime()) {

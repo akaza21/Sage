@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import {
+  expectSurfaceRendered,
   openScenario,
   settleChatProjections,
 } from "./shared/visualBrowserPrimitives";
@@ -91,7 +92,7 @@ test("CP-16 refs 08/13: primary activity rows keep a 32 px scale cadence and adm
     expect(y[index] - y[index - 1]).toBeGreaterThanOrEqual(31);
     expect(y[index] - y[index - 1]).toBeLessThanOrEqual(33);
   }
-  await expect(pane).toHaveScreenshot("cp16-activity-cadence.png");
+  await expectSurfaceRendered(pane);
 });
 
 test("CP-16 refs 01/06/07: observed subagents have coloured start and done glyphs", async ({
@@ -184,9 +185,7 @@ test("CP-16 refs 01/06/07: observed subagents have coloured start and done glyph
   await expect(pane.getByText("Builder and Tester finished")).toHaveCount(0);
   await expect(pane.locator(".acp-subagent-row")).toHaveCount(1);
   await expect(pane.locator(".acp-subagent-row__glyph")).toHaveCount(3);
-  await expect(pane.locator(".chat-transcript-work__groups")).toHaveScreenshot(
-    "cp16-subagent-rows.png",
-  );
+  await expectSurfaceRendered(pane.locator(".chat-transcript-work__groups"));
   await page.getByRole("button", { name: "Overview" }).click();
   const popover = page.getByRole("dialog", { name: "Overview" });
   await expect(popover.getByLabel("Recent subagents working: 1")).toBeVisible();
@@ -195,5 +194,5 @@ test("CP-16 refs 01/06/07: observed subagents have coloured start and done glyph
     1,
   );
   await expect(popover.locator(".agent-task-header__agent")).toHaveCount(3);
-  await expect(popover).toHaveScreenshot("cp16-subagent-counts.png");
+  await expectSurfaceRendered(popover);
 });

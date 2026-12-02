@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::acp::{
-    bindings::{adapter::AdapterRuntimeError, claude::InMemoryClaude},
+    bindings::adapter::AdapterRuntimeError,
     runtime::{
         ConfigCompletionSink, HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent,
         PromptWrite, RuntimeEngine, RuntimeHost,
@@ -18,6 +18,132 @@ use sage_acp_protocol::{
         ConfigId, ConfigKind, ConfigMutation, ConfigRevision, ConfigValue, SessionConfig,
     },
 };
+
+struct InMemoryConfigRuntime {
+    owner: RuntimeOwner,
+    channel: Arc<ConfigChannel>,
+    config: SessionConfig,
+    next_id: u64,
+    pending_replace: Option<bool>,
+}
+
+impl InMemoryConfigRuntime {
+    fn opened(
+        owner: &RuntimeOwner,
+        channel: Arc<ConfigChannel>,
+        mode: &str,
+        config_options: Value,
+    ) -> Self {
+        let config = SessionConfig::from_wire(
+            &json!({
+                "modes": {
+                    "currentModeId": mode,
+                    "availableModes": [
+                        {"id":"default","name":"Default"},
+                        {"id":"ask","name":"Ask"},
+                        {"id":"code","name":"Code"},
+                        {"id":"auto","name":"Auto"}
+                    ]
+                },
+                "configOptions": config_options
+            }),
+            true,
+        )
+        .expect("valid test session config");
+        channel
+            .update(owner, config.clone())
+            .expect("publish initial config");
+        Self {
+            owner: owner.clone(),
+            channel,
+            config,
+            next_id: 1,
+            pending_replace: None,
+        }
+    }
+
+    fn configure(&mut self, intent: &ConfigIntent) -> Result<Option<Value>, AdapterRuntimeError> {
+        if intent.owner != self.owner || self.pending_replace.is_some() {
+            return Err(AdapterRuntimeError::Operation);
+        }
+        self.channel
+            .validate(intent)
+            .map_err(|_| AdapterRuntimeError::Operation)?;
+        let id = self.next_id;
+        self.next_id += 1;
+        let request = match &intent.mutation {
+            ConfigMutation::Mode(mode) => {
+                self.config
+                    .validate_mode(mode.as_str())
+                    .map_err(|_| AdapterRuntimeError::Operation)?;
+                self.pending_replace = Some(false);
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "method": "session/set_mode",
+                    "params": {"sessionId": "external-a", "modeId": mode}
+                })
+            }
+            ConfigMutation::Option { config_id, value } => {
+                self.config
+                    .validate_value(config_id.as_str(), value)
+                    .map_err(|_| AdapterRuntimeError::Operation)?;
+                let mut params = value.wire();
+                params["sessionId"] = json!("external-a");
+                params["configId"] = json!(config_id);
+                self.pending_replace = Some(true);
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "method": "session/set_config_option",
+                    "params": params
+                })
+            }
+        };
+        Ok(Some(request))
+    }
+
+    fn receive(&mut self, value: Value) -> Result<(), AdapterRuntimeError> {
+        if value.get("method").and_then(Value::as_str) == Some("session/update") {
+            let update = &value["params"]["update"];
+            if update["sessionUpdate"].as_str() == Some("current_mode_update") {
+                let id: ConfigId = serde_json::from_value(update["currentModeId"].clone())
+                    .map_err(|_| AdapterRuntimeError::Frame)?;
+                self.config
+                    .set_current_mode(id)
+                    .map_err(|_| AdapterRuntimeError::Frame)?;
+                self.channel
+                    .update(&self.owner, self.config.clone())
+                    .map_err(|_| AdapterRuntimeError::Frame)?;
+            }
+            return Ok(());
+        }
+        let replace = self
+            .pending_replace
+            .take()
+            .ok_or(AdapterRuntimeError::Frame)?;
+        if value.get("error").is_some() {
+            return Err(AdapterRuntimeError::ConfigMutationRejected);
+        }
+        if replace {
+            let options = value
+                .get("result")
+                .and_then(|result| result.get("configOptions"))
+                .ok_or(AdapterRuntimeError::Frame)?;
+            let mut candidate = SessionConfig::from_wire(
+                &json!({"modes": self.config.modes, "configOptions": options}),
+                true,
+            )
+            .map_err(|_| AdapterRuntimeError::Frame)?;
+            candidate.follow_mode_option();
+            self.config = candidate;
+            self.channel
+                .update(&self.owner, self.config.clone())
+                .map_err(|_| AdapterRuntimeError::Frame)?;
+        }
+        Ok(())
+    }
+}
 
 pub(super) struct Agent {
     options: Value,
@@ -63,7 +189,7 @@ impl Agent {
 }
 
 struct HarnessEngine {
-    claude: InMemoryClaude,
+    runtime: InMemoryConfigRuntime,
     agent: Arc<Mutex<Agent>>,
 }
 
@@ -73,7 +199,7 @@ impl HarnessEngine {
             return Err(error);
         }
         let request = self
-            .claude
+            .runtime
             .configure(intent)
             .map_err(|_| HostError::Intent)?;
         let Some(request) = request else {
@@ -85,7 +211,7 @@ impl HarnessEngine {
             agent.answer(&request)
         };
         for reply in replies {
-            self.claude.receive(reply).map_err(|error| match error {
+            self.runtime.receive(reply).map_err(|error| match error {
                 AdapterRuntimeError::ConfigMutationRejected => HostError::ConfigMutationRejected,
                 _ => HostError::RecoveryRequired,
             })?;
@@ -277,8 +403,8 @@ fn open_reserved(
     if new {
         slot.config.mark_new_session(owner);
     }
-    let claude =
-        InMemoryClaude::opened(owner, Arc::clone(&slot.config), new, mode, options.clone());
+    let runtime =
+        InMemoryConfigRuntime::opened(owner, Arc::clone(&slot.config), mode, options.clone());
     let agent = Arc::new(Mutex::new(Agent {
         options,
         requests: Vec::new(),
@@ -290,7 +416,7 @@ fn open_reserved(
     }));
     let host = Arc::new(
         RuntimeHost::start(HarnessEngine {
-            claude,
+            runtime,
             agent: Arc::clone(&agent),
         })
         .unwrap(),

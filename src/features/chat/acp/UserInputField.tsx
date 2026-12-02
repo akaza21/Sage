@@ -13,7 +13,7 @@ export interface FieldState {
   text: TextState;
 }
 
-export const admitsText = (question: UserInputQuestion) =>
+const admitsText = (question: UserInputQuestion) =>
   question.kind !== "confirm" &&
   (!question.options || question.allowsOther || question.secret);
 

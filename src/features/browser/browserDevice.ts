@@ -14,7 +14,7 @@ export const MIN_DEVICE_SIDE = 50;
 export const MAX_DEVICE_SIDE = 3840;
 const MIN_SCALE_PERCENT = 10;
 /** The gutter beside and below the device, where its resize handles sit
- * (Codex ref 41: 18 px, with the page flush under the device toolbar). */
+ * (18 px, with the page flush under the device toolbar). */
 const GUTTER_SIDE = 18;
 const GUTTER_TOP = 0;
 const GUTTER_BOTTOM = 18;

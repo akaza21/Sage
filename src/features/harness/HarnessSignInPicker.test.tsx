@@ -1,8 +1,14 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { settleLazyModules } from "../../test/settleLazyModules";
-import { ComposerHarnessPicker } from "../chat/ComposerHarnessPicker";
 import { useWorkbenchStore } from "../../app/store";
+import { ChatHarnessControls } from "../chat/ChatHarnessControls";
 import { ChatModelPicker } from "../chat/ChatModelPicker";
 
 vi.mock("../../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
@@ -66,37 +72,57 @@ it("shows harness choices and availability without sign-in text or actions", asy
         bindingId: "account",
         accountModelDiscovery: true,
       },
+      {
+        id: "pi",
+        name: "Pi",
+        description: "",
+        source: "builtIn",
+        installState: "notInstalled",
+        transport: "acp",
+        bindingId: null,
+        accountModelDiscovery: false,
+      },
     ],
+    selectedHarnessId: "codex",
     harnessAccount: "signedOut",
     harnessDiscoveryPhase: "signInRequired",
   });
   render(
-    <ComposerHarnessPicker
-      candidates={[
-        { id: "claude-code", label: "Claude Code" },
-        { id: "codex", label: "Codex" },
-        {
-          id: "pi",
-          label: "Pi",
-          subtitle: "Not installed",
-          disabledReason: "Install Pi first",
-        },
-      ]}
-      selectedId="codex"
-      onSelect={() => undefined}
-      open
+    <ChatHarnessControls
+      availableBinding
+      canPrompt
+      modelLabelScope="project-a/chat-a"
+      selectedHarnessId="codex"
+      selectedModelId={null}
+      projectName={null}
+      turnBusy={false}
+      modelChangeDuringTurn={false}
+      sessionConfig={null}
+      modePending={false}
+      modeError={null}
+      focused={false}
+      onSetSessionMode={async () => {}}
+      onSetSessionConfigOption={async () => {}}
+      onSelectHarness={async () => {}}
+      onSelectModel={async () => {}}
+      onModeRemoved={() => {}}
     />,
   );
+  fireEvent.click(screen.getByRole("button", { name: "Harness and model" }));
   await settleLazyModules();
-  expect(screen.getByRole("option", { name: "Claude Code" })).toBeVisible();
-  expect(screen.getByRole("option", { name: "Codex" })).toBeVisible();
-  expect(screen.getByText("Not installed")).toBeVisible();
+  const dialog = await screen.findByRole("dialog", {
+    name: "Harness and model",
+  });
+  expect(
+    within(dialog).getByRole("tab", { name: "Claude Code" }),
+  ).toBeVisible();
+  expect(within(dialog).getByRole("tab", { name: "Codex" })).toBeVisible();
+  expect(within(dialog).getByText("1 not installed")).toBeVisible();
 
   expect(
-    screen.queryByText(
+    within(dialog).queryByText(
       /signed in|signed out|checking sign-in|status unavailable/i,
     ),
   ).toBeNull();
-  expect(screen.queryByRole("button", { name: /sign in/i })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Harness" }));
+  expect(within(dialog).queryByRole("button", { name: /sign in/i })).toBeNull();
 });

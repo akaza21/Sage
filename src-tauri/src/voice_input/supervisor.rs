@@ -17,7 +17,6 @@ use tauri::AppHandle;
 use super::supervisor_events::{PendingReplies, fail_all_pending, route_worker_event};
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
-const RPC_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct RunningWorker {
     child: Child,
@@ -227,26 +226,6 @@ impl WorkerSupervisor {
         if guard.worker.as_ref().is_some_and(|w| !w.model_loaded) {
             guard.kill_worker();
         }
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn transcribe_wav(
-        &self,
-        app: &AppHandle,
-        paths: &VoicePaths,
-        wav_path: std::path::PathBuf,
-    ) -> Result<(String, u64), String> {
-        self.ensure_loaded(app, paths)?;
-        let rx = {
-            let mut guard = self.lock_inner();
-            let (tx, rx) = mpsc::sync_channel(1);
-            self.lock_pending().wav = Some(tx);
-            guard.last_activity = Some(Instant::now());
-            guard.send(&WorkerCommand::TranscribeWav { wav_path })?;
-            rx
-        };
-        rx.recv_timeout(RPC_TIMEOUT)
-            .map_err(|_| "Timed out waiting for WAV transcription.".to_owned())?
     }
 
     pub(crate) fn sweep_idle(&self, idle_unload_secs: Option<u32>) -> bool {

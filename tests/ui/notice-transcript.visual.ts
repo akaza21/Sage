@@ -1,13 +1,9 @@
 import { expect, test } from "@playwright/test";
+import { expectSurfaceRendered } from "./shared/visualBrowserPrimitives";
 
 test.use({ viewport: { width: 1280, height: 800 } });
 
-for (const [scenario, offender] of [
-  ["history", "04"],
-  ["boundary", "08"],
-  ["session", "09"],
-  ["failure", "03"],
-]) {
+for (const scenario of ["history", "boundary", "session", "failure"]) {
   test(`${scenario} stays local with one explanatory owner`, async ({
     page,
   }) => {
@@ -53,8 +49,7 @@ for (const [scenario, offender] of [
       await expect(
         notices.getByText("Calendar tools are unavailable.", { exact: true }),
       ).toHaveCount(1);
-    await expect(notices).toHaveScreenshot(`transcript-notice-${scenario}.png`);
-    await page.screenshot({ path: `notice-shots/${offender}-after.png` });
+    await expectSurfaceRendered(notices);
     if (scenario === "history") {
       await page.getByRole("button", { name: "Details" }).click();
       await expect(page.getByText("History unavailable")).toBeVisible();

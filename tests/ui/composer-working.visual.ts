@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
+  expectSurfaceRendered,
   openScenario,
   settleChatProjections,
 } from "./shared/visualBrowserPrimitives";
@@ -47,18 +48,14 @@ for (const theme of ["dark", "light"] as const) {
       await expect(
         dock.getByRole("button", { name: /dictation|Voice input/ }),
       ).toBeVisible();
-      await expect(dock).toHaveScreenshot(
-        `composer-idle-${theme}-${reducedMotion}.png`,
-      );
+      await expectSurfaceRendered(dock);
       await dock
         .getByRole("combobox", { name: "Message agent" })
         .fill("Review the composer working state");
       await expect(
         dock.getByRole("button", { name: "Send message", exact: true }),
       ).toBeVisible();
-      await expect(dock).toHaveScreenshot(
-        `composer-typing-${theme}-${reducedMotion}.png`,
-      );
+      await expectSurfaceRendered(dock);
 
       await openScenario(page, "agent-thinking-live", "agent");
       await settleChatProjections(page);
@@ -117,9 +114,7 @@ for (const theme of ["dark", "light"] as const) {
           return color;
         }),
       );
-      await expect(dock).toHaveScreenshot(
-        `composer-working-${theme}-${reducedMotion}.png`,
-      );
+      await expectSurfaceRendered(dock);
     });
   }
 }

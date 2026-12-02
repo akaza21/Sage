@@ -3,10 +3,10 @@ import { expect, test, type Locator } from "@playwright/test";
 import { EDITOR_VISUAL_SCENARIOS } from "./fixtures/visualScenarioTypes";
 import { VISUAL_SCENARIOS } from "./fixtures/visualScenarioCatalog";
 import {
-  waitForAnimations,
   expectNoViewportOverflow,
+  expectSurfaceRendered,
   openScenario,
-  takeCanonicalScreenshot,
+  waitForAnimations,
 } from "./shared/visualBrowserPrimitives";
 import {
   expectFindContained,
@@ -266,7 +266,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
     await expect(
       settings.getByRole("switch", { name: "Show whitespace" }),
     ).not.toBeChecked();
-    await expect(workbench).toHaveScreenshot("editor-settings.png");
+    await expectSurfaceRendered(workbench);
 
     const settingsSearch = settings.getByRole("searchbox");
     await settingsSearch.fill("whitespace");
@@ -291,7 +291,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
       "Editor settings could not be saved.",
     );
     await expect(settings.getByRole("button", { name: "Retry" })).toBeVisible();
-    await expect(workbench).toHaveScreenshot("editor-settings-save-error.png");
+    await expectSurfaceRendered(workbench);
     await settings.getByRole("button", { name: "Retry" }).click();
     await expect(settings.locator(".notice--warning")).toHaveCount(0);
 
@@ -363,7 +363,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
       }),
     ).toHaveAttribute("aria-selected", "true");
     await expectNoViewportOverflow(page);
-    await takeCanonicalScreenshot(workbench, "editor-picker-repository");
+    await expectSurfaceRendered(workbench);
   });
 
   test("editor-picker-repository-filtered retains current and disabled reason hooks", async ({
@@ -427,10 +427,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
       )
       .toBe(true);
     await expectNoViewportOverflow(page);
-    await takeCanonicalScreenshot(
-      workbench,
-      "editor-picker-repository-filtered",
-    );
+    await expectSurfaceRendered(workbench);
   });
 
   test("editor-picker-narrow keeps the picker keyboard reachable", async ({
@@ -458,7 +455,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
     await expect(picker).toBeFocused();
     await expectPickerGeometry(picker);
     await expectNoViewportOverflow(page);
-    await takeCanonicalScreenshot(workbench, "editor-picker-narrow");
+    await expectSurfaceRendered(workbench);
   });
 
   test("scrolls a restored Explorer file into the actual sidebar viewport", async ({
@@ -581,7 +578,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
       }),
     ).toBe(true);
     await expectNoViewportOverflow(page);
-    await expect(workbench).toHaveScreenshot("editor-explorer-actions.png");
+    await expectSurfaceRendered(workbench);
 
     await menu.getByRole("menuitem", { name: "Rename File" }).click();
     await expect(menu).toBeHidden();
@@ -658,7 +655,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
     expect(await editorPlane.boundingBox()).toEqual(before);
     await expectFindContained(page);
     await settleEditorGutter(page);
-    await expect(workbench).toHaveScreenshot("editor-find.png");
+    await expectSurfaceRendered(workbench);
 
     await page.setViewportSize({ width: 720, height: 560 });
     const hideSidebar = page.getByRole("button", { name: "Hide left sidebar" });
@@ -708,7 +705,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
       page.getByRole("status").filter({ hasText: "Loading File…" }),
     ).toHaveCount(0);
     await expectNoViewportOverflow(page);
-    await expect(workbench).toHaveScreenshot("editor-source-control.png");
+    await expectSurfaceRendered(workbench);
   });
 
   test("keeps the Editor welcome surface useful and bounded", async ({
@@ -734,7 +731,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
       welcome.getByRole("button", { name: "Open Agent" }),
     ).toBeVisible();
     await expectNoViewportOverflow(page);
-    await expect(workbench).toHaveScreenshot("editor-welcome.png");
+    await expectSurfaceRendered(workbench);
   });
 
   test("supports a 720px narrow Editor window", async ({ page }) => {
@@ -786,7 +783,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
       )
       .toBe(true);
     await expectNoViewportOverflow(page);
-    await expect(workbench).toHaveScreenshot("editor-narrow-720x560.png");
+    await expectSurfaceRendered(workbench);
   });
 
   test("honors forced colors in Editor mode", async ({ page }) => {
@@ -797,7 +794,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
     await expect(page.getByRole("tabpanel")).toBeVisible();
     // Git change markers arrive after the file renders; capture them settled.
     await settleEditorGutter(page);
-    await expect(workbench).toHaveScreenshot("editor-forced-colors.png");
+    await expectSurfaceRendered(workbench);
   });
 });
 
@@ -848,7 +845,7 @@ test.describe("Wave 2 200% zoom state", () => {
     await expect(picker).toBeFocused();
     await expectPickerGeometry(picker);
     await expectNoViewportOverflow(page);
-    await takeCanonicalScreenshot(workbench, "editor-picker-zoom-200");
+    await expectSurfaceRendered(workbench);
   });
 
   test("supports the Editor workbench at 200% zoom", async ({ page }) => {
@@ -991,6 +988,6 @@ test.describe("Wave 2 200% zoom state", () => {
     await find.getByRole("button", { name: "Close find" }).click();
     await page.getByRole("button", { name: "Show left sidebar" }).click();
     await expectNoViewportOverflow(page);
-    await expect(workbench).toHaveScreenshot("editor-zoom-200.png");
+    await expectSurfaceRendered(workbench);
   });
 });

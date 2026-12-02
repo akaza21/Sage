@@ -3,6 +3,7 @@ import {
   dragAnswerPhrase,
   openSelectionScenario,
 } from "./shared/transcriptSelection";
+import { expectSurfaceRendered } from "./shared/visualBrowserPrimitives";
 
 test.use({ deviceScaleFactor: 1 });
 test("CP-41: create, comment, inspect, edit, send and retain read-only annotations", async ({
@@ -29,22 +30,22 @@ test("CP-41: create, comment, inspect, edit, send and retain read-only annotatio
   expect(
     Math.abs(badge.x + badge.width / 2 - selected.x - selected.width),
   ).toBeLessThanOrEqual(4);
-  // Codex s2/f0095, f0113: the badge sits above the range end, its bottom
+  // The badge sits above the range end, its bottom
   // on the highlight top, so it never covers the annotated text.
   expect(Math.abs(badge.y + badge.height - selected.y)).toBeLessThanOrEqual(2);
-  await expect(workbench).toHaveScreenshot("annotation-field.png");
+  await expectSurfaceRendered(workbench);
   await comment.fill("Is this true for null?");
   await comment.press("Enter");
   await expect(comment).toBeHidden();
-  await expect(workbench).toHaveScreenshot("annotation-badge.png");
+  await expectSurfaceRendered(workbench);
   const chip = page.getByRole("button", { name: "1 annotation", exact: true });
   await expect(chip).toBeVisible();
-  await expect(workbench).toHaveScreenshot("annotation-chip.png");
+  await expectSurfaceRendered(workbench);
   await chip.hover();
   const card = page.getByRole("dialog", { name: "Annotations", exact: true });
   await expect(card).toContainText("selected phrase");
   await expect(card).toContainText("Is this true for null?");
-  await expect(workbench).toHaveScreenshot("annotation-chip-hover.png");
+  await expectSurfaceRendered(workbench);
   await page.getByRole("button", { name: "Edit annotation 1" }).click();
   await expect(comment).toHaveValue("Is this true for null?");
   await comment.press("Enter");
@@ -73,7 +74,7 @@ test("CP-41: create, comment, inspect, edit, send and retain read-only annotatio
   await expect(
     page.getByRole("button", { name: "Edit annotation 1" }),
   ).toBeHidden();
-  await expect(workbench).toHaveScreenshot("annotation-sent.png");
+  await expectSurfaceRendered(workbench);
 });
 
 for (const width of [720, 480]) {

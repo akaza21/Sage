@@ -1,4 +1,4 @@
-//! Owner-landed fail-closed stub. AGENT-1 replaces the body.
+//! Durable persistence for agent edit dispositions on turn snapshots.
 
 use rusqlite::{OptionalExtension, params};
 

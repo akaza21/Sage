@@ -3,7 +3,7 @@ import { decodeSessionSurface } from "../../services/acpSessionSurface";
 import { isSideChatId } from "../../workbench/sideChatState";
 
 /** Only an open menu folds the bounded page; closed rows retain no summary. */
-export function conversationState(page: AcpChatPage) {
+function conversationState(page: AcpChatPage) {
   const session = page.sessions.find(({ id }) => id === page.currentSessionId);
   const offer = session?.capabilities?.rewind;
   let boundary = -1;

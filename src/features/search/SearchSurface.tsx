@@ -8,10 +8,6 @@ let retainedSearchSession: {
   state: WorkspaceSearchState;
 } | null = null;
 
-export function resetRetainedSearchSessionForTests() {
-  retainedSearchSession = null;
-}
-
 export default function SearchSurface() {
   const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
   const transitionEpoch = useWorkbenchStore(

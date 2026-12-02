@@ -10,7 +10,7 @@ import {
 } from "./sessionRail";
 
 describe("sessionRailStatusLabel", () => {
-  it("uses Devin session-card status lines", () => {
+  it("uses compact session-card status lines", () => {
     expect(sessionRailStatusLabel("working")).toBe("Working…");
     expect(sessionRailStatusLabel("waiting")).toBe("Waiting");
     expect(sessionRailStatusLabel("complete")).toBe("Done");
@@ -83,7 +83,7 @@ describe("sessionRailUnreadVisible", () => {
 describe("sessionRailRelativeTime", () => {
   const now = 1_700_000_000_000;
 
-  it("uses Devin compact session-card ages", () => {
+  it("uses compact session-card ages", () => {
     expect(sessionRailRelativeTime(now - 12_000, now)).toBe("now");
     expect(sessionRailRelativeTime(now - 2 * 60_000, now)).toBe("2m");
     expect(sessionRailRelativeTime(now - 3 * 3_600_000, now)).toBe("3h");

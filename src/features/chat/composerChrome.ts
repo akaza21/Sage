@@ -14,9 +14,9 @@ export { shortcutLabel, usesMetaModifier } from "../../ui/shortcutLabel";
 
 export const COMPOSER_PROMPT_PLACEHOLDER =
   "Ask anything, @ to mention, / for commands";
-export const COMPOSER_PROMPT_PLACEHOLDER_DISABLED =
+const COMPOSER_PROMPT_PLACEHOLDER_DISABLED =
   "Choose an available harness before starting a session";
-export const COMPOSER_WORKSPACE_NAME_CAP = 48;
+const COMPOSER_WORKSPACE_NAME_CAP = 48;
 
 export function useComposerDictation(
   text: string,

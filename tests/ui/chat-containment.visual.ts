@@ -510,7 +510,7 @@ for (const profile of profiles) {
                   exact: true,
                 }),
               ).toBeVisible();
-              // Like Codex refs 36/37, the context meter is the first thing a
+              // The context meter is the first thing a
               // tight composer drops: it never outlasts a control label.
               // (The width sweep in composer-compaction checks it returns.)
               const labelsCompacted = await composer.evaluate((element) =>

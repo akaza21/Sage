@@ -21,7 +21,7 @@ export const EDITOR_WATCH_LIMIT_ERROR = "editor-watch-limit-reached";
 
 export const WATCH_LIMIT_MESSAGE =
   "File is not watched: the external-change watch limit was reached. Focus this file to retry.";
-export const WATCH_UNAVAILABLE_MESSAGE =
+const WATCH_UNAVAILABLE_MESSAGE =
   "File is not watched: external-change notifications could not start.";
 export const WATCH_MISSING_MESSAGE =
   "Not watched while the file is missing. Sage checks for it every few seconds.";

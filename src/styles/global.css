@@ -254,7 +254,7 @@
   --browser-annotate-tick: #808080;
   --browser-annotate-placeholder: #8c8c8c;
 
-  /* File/Diff document authority (AV-03). Single source for the shared
+  /* File/Diff document authority. Single source for the shared
      document palette; consumers alias their generic roles to these tokens. */
   --doc-canvas: var(--color-window);
   --doc-panel: var(--color-window);
@@ -465,7 +465,7 @@
   --radius-activity-button: var(--radius-md);
   --radius-activity-indicator: var(--radius-pill);
   --radius-circle: 50%;
-  /* Composer: inner card, and the outer frame that AG-4 wraps around it. */
+  /* Composer: inner card and outer frame. */
   --composer-fill: #15151a;
   --composer-frame: #0d0d11;
   --composer-border: var(--color-fill-soft);
@@ -491,7 +491,6 @@
   --elevation-floating: var(--elevation-menu);
   --elevation-card-soft:
     0 4px 6px -1px rgb(0 0 0 / 5%), 0 2px 4px -2px rgb(0 0 0 / 5%);
-  /* For AG-3's menus; no surface uses it yet. */
   --backdrop-menu: blur(20px) saturate(1.6);
   --highlight-focus-edge: color-mix(
     in srgb,

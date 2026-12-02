@@ -14,8 +14,6 @@ pub(crate) mod file_reference;
 pub(crate) mod goal;
 pub(crate) mod mcp;
 pub(crate) mod permission;
-#[cfg(any(debug_assertions, feature = "diagnostics"))]
-pub(crate) mod runtime_identity;
 pub(crate) mod session_access;
 pub(crate) mod session_action;
 pub(crate) mod session_config;

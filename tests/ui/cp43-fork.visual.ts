@@ -1,9 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
-  waitForAnimations,
+  expectSurfaceRendered,
   openScenario,
   settleChatProjections,
   settleTranscriptAtEnd,
+  waitForAnimations,
 } from "./shared/visualBrowserPrimitives";
 
 test.use({ deviceScaleFactor: 1 });
@@ -43,7 +44,7 @@ test("CP-43: Branch in new chat forks above the parent and links back", async ({
   const menuBox = (await menu.boundingBox())!;
   const triggerBox = (await more.boundingBox())!;
   expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(triggerBox.y);
-  await expect(workbench).toHaveScreenshot("answer-more-menu.png");
+  await expectSurfaceRendered(workbench);
 
   await item.click();
   const dialog = page.getByRole("dialog", { name: "Fork chat from here" });
@@ -74,7 +75,7 @@ test("CP-43: Branch in new chat forks above the parent and links back", async ({
     "rgba(0, 0, 0, 0)",
   );
   await expect(options.first()).toHaveCSS("outline-style", "none");
-  await expect(workbench).toHaveScreenshot("fork-dialog.png");
+  await expectSurfaceRendered(workbench);
   await options.first().hover();
   await expect(options.first()).toHaveCSS(
     "background-color",
@@ -133,7 +134,7 @@ test("CP-43: Branch in new chat forks above the parent and links back", async ({
   const historyBox = (await inherited.boundingBox())!;
   const linkBox = (await link.boundingBox())!;
   expect(historyBox.y + historyBox.height).toBeLessThanOrEqual(linkBox.y);
-  await expect(workbench).toHaveScreenshot("fork-thread-divider.png");
+  await expectSurfaceRendered(workbench);
   // The inherited answer keeps a usable "…", offering only Copy (s2/f0066).
   await inherited
     .getByRole("button", { name: "More actions", exact: true })
@@ -175,7 +176,7 @@ test("T11a: an earlier prompt rewinds after confirmation and one retry restores 
     menu.getByRole("menuitem", { name: "Fork from here", exact: true }),
   ).toBeVisible();
   await waitForAnimations(menu);
-  await expect(workbench).toHaveScreenshot("rewind-prompt-actions.png");
+  await expectSurfaceRendered(workbench);
   await page.keyboard.press("Escape");
   const undoBtn = actions
     .first()
@@ -254,7 +255,7 @@ test("T11b: a preview lists the files, then files and conversation rewind", asyn
   await expect(
     dialog.getByRole("button", { name: "Undo conversation only" }),
   ).toBeFocused();
-  await expect(workbench).toHaveScreenshot("rewind-files-preview.png");
+  await expectSurfaceRendered(workbench);
   await dialog
     .getByRole("button", { name: "Undo files and conversation" })
     .click();

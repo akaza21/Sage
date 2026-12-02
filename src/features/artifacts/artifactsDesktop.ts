@@ -14,7 +14,7 @@ import {
   type ArtifactUpdatedEventV1,
 } from "./types";
 
-export const ARTIFACT_UPDATED_EVENT = "artifact-updated-v1";
+const ARTIFACT_UPDATED_EVENT = "artifact-updated-v1";
 
 export const artifactsDesktop = {
   async listChatArtifacts(

@@ -2,12 +2,12 @@ import { decimalU64Counter, isRecord } from "./guards";
 import { utf8ByteLength } from "./text";
 import { unsafeDisplayCharacter } from "./browserContext";
 
-export const MAX_ARTIFACT_ID_BYTES = 64;
-export const MAX_ARTIFACT_TITLE_BYTES = 160;
-export const MAX_ARTIFACT_ANCHOR_BYTES = 256;
-export const MAX_ARTIFACT_QUOTE_BYTES = 1024;
+const MAX_ARTIFACT_ID_BYTES = 64;
+const MAX_ARTIFACT_TITLE_BYTES = 160;
+const MAX_ARTIFACT_ANCHOR_BYTES = 256;
+const MAX_ARTIFACT_QUOTE_BYTES = 1024;
 export const MAX_ARTIFACT_COMMENT_BYTES = 2048;
-export const MAX_ARTIFACT_VERSION = 20;
+const MAX_ARTIFACT_VERSION = 20;
 
 export interface ArtifactAnnotationContext {
   kind: "artifactAnnotation";

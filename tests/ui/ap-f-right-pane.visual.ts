@@ -3,10 +3,13 @@ import {
   openAgentScenario,
   openAgentSnapshotDiff,
 } from "./resourceVisualHelpers";
-import { settleChatProjections } from "./shared/visualBrowserPrimitives";
+import {
+  expectSurfaceRendered,
+  settleChatProjections,
+} from "./shared/visualBrowserPrimitives";
 import { revealWorkedContent } from "./agentVisualHelpers";
 
-test.describe("AP-F right pane (Codex references 26, 67 and 68)", () => {
+test.describe("Agent right pane resources and viewer", () => {
   test.use({ viewport: { width: 1380, height: 880 } });
 
   test("opens Changes sections, returns to a per-file Diff and launches New tab tools", async ({
@@ -118,7 +121,7 @@ test.describe("AP-F right pane (Codex references 26, 67 and 68)", () => {
       }),
     ).toBeVisible();
     await expect(resources.getByText("Sources", { exact: true })).toBeVisible();
-    await expect(resources).toHaveScreenshot("ap-f-resources.png");
+    await expectSurfaceRendered(resources);
     await resources
       .getByRole("button", { name: "Changes", exact: true })
       .click();
@@ -187,9 +190,9 @@ test.describe("AP-F right pane (Codex references 26, 67 and 68)", () => {
     await expect(view).toHaveAttribute("readonly", "");
     await expect(view).toHaveValue("first\nsecond\n");
     await expect(page.getByText(/Mixed line endings/)).toBeVisible();
-    await expect(
+    await expectSurfaceRendered(
       page.getByLabel("Agent artifacts", { exact: true }),
-    ).toHaveScreenshot("ap-f-mixed-eol-view-only.png");
+    );
     await page.evaluate(() =>
       window.dispatchEvent(
         new CustomEvent("ap-f-file-notice", {

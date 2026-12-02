@@ -46,7 +46,7 @@ interface AgentArtifactFollowStore {
   clear: () => void;
 }
 
-export function validAgentArtifactTarget(
+function validAgentArtifactTarget(
   target: AgentArtifactTarget | null | undefined,
 ): target is AgentArtifactTarget {
   return Boolean(

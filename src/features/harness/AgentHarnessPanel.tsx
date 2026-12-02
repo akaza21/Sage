@@ -10,7 +10,6 @@ import {
 } from "../chat/ComposerHarnessMenuExtras";
 import { harnessRowStatus } from "../chat/harnessAvailability";
 import { harnessSignInStatus, type HarnessSignInState } from "./harnessSignIn";
-// Styles live in harness-picker.css loaded with ComposerHarnessPicker in agent-workbench.
 
 const SIGN_IN_LABELS: Partial<Record<HarnessSignInState, string>> = {
   checking: "checking sign-in…",

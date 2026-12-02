@@ -258,4 +258,48 @@ describe("guarded HTML completion schema", () => {
       ).toEqual(expect.arrayContaining([expect.objectContaining({ label })]));
     }
   }, 30_000);
+
+  it("enforces exactly one guarded HTML transformation per build", async () => {
+    const entryId = path.resolve(
+      "node_modules/@codemirror/lang-html/dist/index.js",
+    );
+    async function runBuild(
+      plugin: ReturnType<typeof htmlCompletionSchemaPlugin>,
+      ids: string[],
+    ) {
+      const context = {
+        error(message: string): never {
+          throw new Error(message);
+        },
+      };
+      const buildStart = plugin.buildStart;
+      if (typeof buildStart === "function") {
+        await buildStart.call(context as never, {} as never);
+      }
+      const transform = plugin.transform;
+      if (typeof transform === "function") {
+        for (const id of ids) {
+          await transform.call(context as never, source, id);
+        }
+      }
+      const generateBundle = plugin.generateBundle;
+      if (typeof generateBundle === "function") {
+        await generateBundle.call(context as never, {} as never, {}, false);
+      }
+    }
+
+    const plugin = htmlCompletionSchemaPlugin();
+    await expect(runBuild(plugin, [entryId])).resolves.toBeUndefined();
+    await expect(runBuild(plugin, [entryId])).resolves.toBeUndefined();
+    await expect(
+      runBuild(plugin, [
+        path.resolve("node_modules/@codemirror/lang-html/dist/renamed.js"),
+      ]),
+    ).rejects.toThrow(
+      /HTML completion schema transform must apply exactly once.*got 0/,
+    );
+    await expect(runBuild(plugin, [entryId, entryId])).rejects.toThrow(
+      /HTML completion schema transform must apply exactly once.*got 2/,
+    );
+  });
 });

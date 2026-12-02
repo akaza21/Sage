@@ -252,13 +252,6 @@ impl AcpService {
             .expect("a prepared live operation begins")
     }
 
-    #[cfg(any(debug_assertions, feature = "diagnostics"))]
-    pub(crate) fn codex_runtime_identity(
-        &self,
-    ) -> Option<runtime_identity::CodexRuntimeIdentityDiagnostics> {
-        self.codex_runtime_identity.observation()
-    }
-
     #[cfg(test)]
     pub(crate) fn accepts_codex_binding(&self, requested: &BindingId) -> bool {
         self.refresh_codex_binding()

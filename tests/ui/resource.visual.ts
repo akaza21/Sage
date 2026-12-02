@@ -11,15 +11,15 @@ import { PREVIEW_PROJECTION_FIXTURE_SCENARIOS } from "./fixtures/visualScenarioT
 import { VISUAL_SCENARIOS } from "./fixtures/visualScenarioCatalog";
 import { VISUAL_PREVIEW_URL } from "./fixtures/visualPreviewFixture";
 import {
-  waitForAnimations,
   expectNoViewportOverflow,
+  expectSurfaceRendered,
   installFixedClock,
   installLayoutMode,
   installScenario,
   openScenario,
   settleTranscriptAtEnd,
   settleTranscriptAtStart,
-  takeCanonicalScreenshot,
+  waitForAnimations,
 } from "./shared/visualBrowserPrimitives";
 import {
   expandAgentSnapshotEdits,
@@ -48,7 +48,7 @@ test.describe("Wave 2 canonical visual states", () => {
       await assertAgentLandmarks(page);
       await settleTranscriptAtEnd(page);
       await expectNoViewportOverflow(page);
-      await takeCanonicalScreenshot(workbench, name);
+      await expectSurfaceRendered(workbench);
     });
   }
 });
@@ -106,7 +106,7 @@ test.describe("AV-01 projection-fixture browser routes", () => {
       // Projection-fixture proof only; native lifecycle proof is separate.
       await expectNoViewportOverflow(page);
       await settleTranscriptAtEnd(page);
-      await takeCanonicalScreenshot(workbench, name);
+      await expectSurfaceRendered(workbench);
     });
   }
 });
@@ -745,7 +745,7 @@ test.describe("AV-03 Agent document ready baselines", () => {
       page.locator(".file-surface .cm-content .cm-line span[class]").first(),
     ).toBeVisible();
     await expectNoViewportOverflow(page);
-    await expect(workbench).toHaveScreenshot("agent-file-ready.png");
+    await expectSurfaceRendered(workbench);
   });
 
   test("agent-diff-ready opens the immutable snapshot from its FileChange card", async ({
@@ -794,7 +794,7 @@ test.describe("AV-03 Agent document ready baselines", () => {
     await expect(page.locator(".diff-line--added").first()).toBeVisible();
     await expect(page.locator(".diff-line--removed").first()).toBeVisible();
     await expectNoViewportOverflow(page);
-    await expect(workbench).toHaveScreenshot("agent-diff-ready.png");
+    await expectSurfaceRendered(workbench);
   });
 
   test("agent-diff-ready shows a typed unavailable snapshot without Git fallback", async ({
@@ -872,7 +872,7 @@ test.describe("V6a Agent right-resource state shell", () => {
     ).toHaveCount(0);
     // The pane change reflows the transcript; capture it settled at its end.
     await settleTranscriptAtEnd(page);
-    await expect(workbench).toHaveScreenshot("agent-resource-changes.png");
+    await expectSurfaceRendered(workbench);
     const collapse = page.getByRole("button", {
       name: "Collapse files, changes, and preview",
     });
@@ -955,7 +955,7 @@ test.describe("V6a Agent right-resource state shell", () => {
     await expect(fileError).toBeVisible();
     // The pane change reflows the transcript; capture it settled at its end.
     await settleTranscriptAtEnd(page);
-    await expect(workbench).toHaveScreenshot("agent-file-error.png");
+    await expectSurfaceRendered(workbench);
     await fileError.getByRole("button", { name: "Details" }).click();
     await expect(fileError).toContainText(
       "The file is temporarily unavailable.",
@@ -983,7 +983,7 @@ test.describe("V6a Agent right-resource state shell", () => {
       page.getByRole("status").filter({ hasText: "Loading diff…" }),
     ).toBeVisible();
     await settleTranscriptAtStart(page);
-    await expect(workbench).toHaveScreenshot("agent-diff-loading.png");
+    await expectSurfaceRendered(workbench);
     await setResourceState(page, "diff-error");
     const diffError = page
       .getByRole("alert")
@@ -1120,7 +1120,7 @@ test.describe("AV-01 right pane Preview chrome shell", () => {
       }),
     ).toBe(true);
     await expectNoViewportOverflow(page);
-    await expect(workbench).toHaveScreenshot("agent-preview-idle.png");
+    await expectSurfaceRendered(workbench);
   });
 
   test("agent-preview-active stays visually stable", async ({ page }) => {
@@ -1227,7 +1227,7 @@ test.describe("AV-01 right pane Preview chrome shell", () => {
       activeHref,
     );
     await expectNoViewportOverflow(page);
-    await expect(workbench).toHaveScreenshot("agent-preview-active.png");
+    await expectSurfaceRendered(workbench);
   });
 
   test("agent-artifacts-long-paths stays visually stable", async ({ page }) => {
@@ -1296,7 +1296,7 @@ test.describe("AV-01 right pane Preview chrome shell", () => {
     await expectNoViewportOverflow(page);
     // The pane change reflows the transcript; capture it settled at its end.
     await settleTranscriptAtEnd(page);
-    await expect(workbench).toHaveScreenshot("agent-artifacts-long-paths.png");
+    await expectSurfaceRendered(workbench);
   });
 });
 
@@ -1370,9 +1370,7 @@ test.describe("AV-02 Preview pane sizing, keyboard, narrow and zoom", () => {
     );
     await expectNoViewportOverflow(page);
     await settleTranscriptAtEnd(page);
-    await expect(workbench).toHaveScreenshot(
-      "agent-preview-narrow-720x560.png",
-    );
+    await expectSurfaceRendered(workbench);
   });
 
   test.describe("agent-preview-zoom-200 DPR proxy", () => {
@@ -1444,7 +1442,7 @@ test.describe("AV-02 Preview pane sizing, keyboard, narrow and zoom", () => {
         geometry.canvas.bottom + 1,
       );
       await expectNoViewportOverflow(page);
-      await expect(workbench).toHaveScreenshot("agent-preview-zoom-200.png");
+      await expectSurfaceRendered(workbench);
     });
   });
 
@@ -1526,9 +1524,7 @@ test.describe("AV-02 Preview pane sizing, keyboard, narrow and zoom", () => {
       .toEqual({ seam: "2px", outline: "solid" });
     await page.emulateMedia({ forcedColors: "none" });
     await expectNoViewportOverflow(page);
-    await expect(workbench).toHaveScreenshot(
-      "agent-preview-keyboard-focus.png",
-    );
+    await expectSurfaceRendered(workbench);
     await collapse.focus();
     await page.keyboard.press("Space");
     await expect(

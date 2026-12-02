@@ -46,7 +46,7 @@ export function PermissionPrompt({
   /** The request in flight, or the one whose decision failed (negated). */
   const [sent, setSent] = useState<[string, boolean] | null>(null);
   const execute = item?.payload.category === "execute";
-  /** A developer-mode card (ADR-0009b): CDP for this tab and site. */
+  /** A developer-mode card: CDP for this tab and site. */
   const developer = item?.payload.source === "browserDeveloper";
   /** A mode switch asks its own question; the text after it (a plan) is
    * what the person approves. */

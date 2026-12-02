@@ -21,7 +21,7 @@ const marks = StateField.define<DecorationSet>({
   },
 });
 
-export const VISIBLE_MARK_MARGIN = 250;
+const VISIBLE_MARK_MARGIN = 250;
 
 function visibleMarks(view: EditorView): DecorationSet {
   const all = view.state.field(marks);

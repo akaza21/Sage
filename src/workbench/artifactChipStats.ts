@@ -5,7 +5,7 @@ import type { ResourceRef } from "../domain/workbench";
 import { projectAgentEditSummary } from "../features/chat/acp/agentEditSummary";
 import { currentOrLatestTurn } from "../features/chat/acp/statusSemantics";
 
-export const ARTIFACT_CHIP_COUNT_CAP = 999;
+const ARTIFACT_CHIP_COUNT_CAP = 999;
 
 export type ArtifactChipTab = {
   kind: TabKind | string;

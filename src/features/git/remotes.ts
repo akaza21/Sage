@@ -2,7 +2,7 @@ import { isConflictedChange } from "../../domain/gitMutation";
 import type { RootRepositoryStatus } from "../../domain/workbench";
 import { currentLocalBranchName } from "./localBranches";
 
-export const MAX_REMOTES = 16;
+const MAX_REMOTES = 16;
 
 const INVALID_REMOTE = /^[-./]|[./]$|\.\.|[\\@\s~^:?*[]/;
 

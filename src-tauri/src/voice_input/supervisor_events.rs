@@ -33,7 +33,6 @@ struct VoiceLevelPayload {
 pub(crate) struct PendingReplies {
     pub loaded: Option<SyncSender<Result<String, String>>>,
     pub devices: Option<SyncSender<Result<Vec<VoiceInputDevice>, String>>>,
-    pub wav: Option<SyncSender<Result<(String, u64), String>>>,
     pub session_ended: Option<(String, SyncSender<()>)>,
 }
 
@@ -45,9 +44,6 @@ pub(crate) fn fail_all_pending(pending: &Arc<Mutex<PendingReplies>>) {
         let _ = tx.send(Err("Voice worker exited unexpectedly while loading.".into()));
     }
     if let Some(tx) = p.devices.take() {
-        let _ = tx.send(Err("Voice worker exited unexpectedly.".into()));
-    }
-    if let Some(tx) = p.wav.take() {
         let _ = tx.send(Err("Voice worker exited unexpectedly.".into()));
     }
     if let Some((_, tx)) = p.session_ended.take() {
@@ -69,11 +65,6 @@ pub(crate) fn route_worker_event(
         WorkerEvent::Devices { devices } => {
             if let Some(tx) = lock_pending(pending).devices.take() {
                 let _ = tx.send(Ok(devices));
-            }
-        }
-        WorkerEvent::TranscribedWav { text, elapsed_ms } => {
-            if let Some(tx) = lock_pending(pending).wav.take() {
-                let _ = tx.send(Ok((text, elapsed_ms)));
             }
         }
         WorkerEvent::AudioLevel { rms } => {
@@ -150,9 +141,6 @@ pub(crate) fn route_worker_event(
             } else {
                 let mut p = lock_pending(pending);
                 if let Some(tx) = p.loaded.take() {
-                    let _ = tx.send(Err(bounded_msg.clone()));
-                }
-                if let Some(tx) = p.wav.take() {
                     let _ = tx.send(Err(bounded_msg));
                 }
             }

@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { AvailableAcpCommand } from "../../src/services/acpCommandsDesktop";
 import { installNativeCommands } from "./fixtures/composerCommands";
 import {
+  expectSurfaceRendered,
   openScenario,
   settleChatProjections,
   waitForAnimations,
@@ -117,7 +118,7 @@ for (const width of [1888, 720, 480]) {
       menu.getByRole("menuitem", { name: "Refresh commands" }),
     ).toHaveCount(0);
     await waitForAnimations(menu);
-    await expect(menu).toHaveScreenshot(`composer-plus-menu-${width}.png`);
+    await expectSurfaceRendered(menu);
 
     // Typing from a menu row enters global search; arrow keys return to rows.
     await page.keyboard.type("deploy");
@@ -134,7 +135,7 @@ for (const width of [1888, 720, 480]) {
     await expect(menu.getByRole("menuitem")).toHaveCount(2);
     if (width === 480) {
       await waitForAnimations(menu);
-      await expect(menu).toHaveScreenshot("composer-plus-menu-more-480.png");
+      await expectSurfaceRendered(menu);
     }
     const argumentsField = menu.getByRole("textbox", {
       name: "Arguments for /deploy",

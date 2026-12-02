@@ -1,6 +1,6 @@
 import { isRecord } from "./guards";
 
-export const commandSections = [
+const commandSections = [
   "addToMessage",
   "session",
   "connections",
@@ -12,7 +12,7 @@ export const commandSections = [
 ] as const;
 export type AcpCommandSection = (typeof commandSections)[number];
 
-export const nativeCommandControls = [
+const nativeCommandControls = [
   "goalEditor",
   "compact",
   "modelPicker",

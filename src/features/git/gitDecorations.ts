@@ -60,7 +60,7 @@ const TONE_RANK: Record<GitDecorationTone, number> = {
   unknown: -1,
 };
 
-export function fileGitDecoration(change: FileChange): GitDecoration | null {
+function fileGitDecoration(change: FileChange): GitDecoration | null {
   const state = markedGitState(change);
   return state ? FILE_DECORATIONS[state] : null;
 }

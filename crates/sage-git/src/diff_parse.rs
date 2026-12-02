@@ -5,7 +5,6 @@ use sage_domain::{
 };
 
 pub const MAX_DIFF_LINES: usize = 16_000;
-pub const DEFAULT_DIFF_WINDOW_LINES: usize = 2_000;
 
 pub(crate) fn parse_unified_diff(
     resource: &ResourceRef,

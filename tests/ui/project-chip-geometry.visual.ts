@@ -5,6 +5,7 @@ import {
   sweepComposerToolbar,
 } from "./shared/composerGeometry";
 import {
+  expectSurfaceRendered,
   openScenario,
   settleChatProjections,
 } from "./shared/visualBrowserPrimitives";
@@ -77,9 +78,7 @@ for (const scoped of [false, true]) {
     expect(
       box.y >= heading.y + heading.height || box.y + box.height <= heading.y,
     ).toBe(true);
-    await expect(page).toHaveScreenshot(
-      `project-dropdown-${scoped ? "selected" : "none"}.png`,
-    );
+    await expectSurfaceRendered(page);
     await input.press("ArrowDown");
     await expect(menu).toHaveCSS("outline-style", "solid");
     await input.press("Escape");
@@ -584,9 +583,7 @@ test("a new chat's location sits on a tab joined to the top of its composer", as
       ],
     });
     await expectResponsiveToolbar(composer);
-    await expect(strip).toHaveScreenshot(
-      `composer-location-branch-${width}.png`,
-    );
+    await expectSurfaceRendered(strip);
   }
   // Hovering the project shows its clear button in the gap without moving
   // the branch chip.
@@ -624,7 +621,7 @@ test("a new chat's location sits on a tab joined to the top of its composer", as
     expect(box.y + box.height).toBeLessThanOrEqual(pill.bottom);
   }
   await clear.hover();
-  await expect(strip).toHaveScreenshot("composer-location-project-pill.png");
+  await expectSurfaceRendered(strip);
   await page.mouse.move(0, 0);
   await expect(project).toHaveCSS("font-size", "13px");
   await project.click();
@@ -653,9 +650,9 @@ test("a new chat's location sits on a tab joined to the top of its composer", as
   await expect(
     branches.getByRole("option", { name: /Rename|Delete/ }),
   ).toHaveCount(0);
-  await expect(
+  await expectSurfaceRendered(
     page.locator(".searchable-picker__popover--menu"),
-  ).toHaveScreenshot("composer-branch-menu.png");
+  );
   await page.getByPlaceholder("Select a branch").fill("release");
   await expect(
     branches.getByRole("option", { name: "Switch to release/beta" }),

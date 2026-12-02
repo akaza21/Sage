@@ -7,7 +7,7 @@ import {
   type AttachedContext,
 } from "../../domain/attachedContext";
 
-export const imageDisabledReason =
+const imageDisabledReason =
   "Image input is unavailable for the selected binding.";
 
 /**

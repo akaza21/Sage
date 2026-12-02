@@ -33,7 +33,7 @@ export function noteDraftFiles(
 
 /** Ends a draft's native slot. A failure leaves one bounded batch that the
  * next draft's staging sweeps. */
-export function releaseDraftSlot(draftToken: string) {
+function releaseDraftSlot(draftToken: string) {
   if (isTauriRuntime())
     void port.releaseDraftPromptFiles({ draftToken }).catch(() => undefined);
 }

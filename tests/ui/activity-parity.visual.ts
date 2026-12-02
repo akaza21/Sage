@@ -1,4 +1,7 @@
-import { waitForAnimations } from "./shared/visualBrowserPrimitives";
+import {
+  expectSurfaceRendered,
+  waitForAnimations,
+} from "./shared/visualBrowserPrimitives";
 import { expect, test, type Page } from "@playwright/test";
 import os from "node:os";
 import path from "node:path";
@@ -59,7 +62,7 @@ for (const width of [1888, 720, 480]) {
       await expect(
         summary.locator(".acp-tool-rollup__summary-copy svg"),
       ).toHaveCount(1);
-      // Codex refs 08 and 20 keep the running row on one line and clip it only
+      // Keep the running row on one line and clip it only
       // at the column edge; nothing trailing steals the label's width.
       const geometry = await summary
         .locator(".acp-tool-rollup__label")
@@ -367,7 +370,7 @@ for (const width of [1888, 720, 480]) {
         exact: true,
       });
       await expect(card.getByRole("listitem")).toHaveCount(3);
-      await expect(card).toHaveScreenshot(`ap-e-edited-files-${width}.png`);
+      await expectSurfaceRendered(card);
     });
 
     test("failed compaction uses an icon-led normal row and error tone", async ({

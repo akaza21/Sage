@@ -1,4 +1,4 @@
-//! Browser developer mode (ADR-0009b). Grants are never stored here; they live
+//! Browser developer mode settings storage. Grants are never stored here; they live
 //! in memory on the attachment.
 
 use rusqlite::{Connection, OptionalExtension, params};

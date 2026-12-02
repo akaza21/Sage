@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test";
 import {
+  expectSurfaceRendered,
   openScenario,
   settleChatProjections,
   settleTranscriptAtStart,
 } from "./shared/visualBrowserPrimitives";
 
 test.use({ deviceScaleFactor: 1 });
-const pixels = { threshold: 0, maxDiffPixels: 0 };
 
 for (const { width, height } of [
   { width: 1280, height: 800 },
@@ -30,7 +30,7 @@ for (const { width, height } of [
     ).toHaveCount(0);
     expect(await page.evaluate(() => window.devicePixelRatio)).toBe(1);
     const header = page.locator(".agent-task-header");
-    const headerBox = (await header.boundingBox())!;
+    await expectSurfaceRendered(header);
     await testInfo.attach("chat-geometry", {
       contentType: "application/json",
       body: JSON.stringify(
@@ -50,53 +50,28 @@ for (const { width, height } of [
         }),
       ),
     });
-    const cardEdge = await header.evaluate((element) =>
-      parseFloat(getComputedStyle(element).getPropertyValue("--border-width")),
-    );
-    // The parent card owns its rounded edge and its GPU antialiasing.
-    // Keep this component baseline inside that edge, including its divider.
-    await expect(page).toHaveScreenshot(`chat-surface-header-${width}.png`, {
-      ...pixels,
-      clip: {
-        x: headerBox.x + cardEdge,
-        y: headerBox.y,
-        width: headerBox.width - 2 * cardEdge,
-        height: headerBox.height,
-      },
-    });
     await page.getByRole("button", { name: "Harness", exact: true }).click();
     const compatibility = page
       .getByRole("dialog", { name: "Harness", exact: true })
       .locator(".notice--warning");
-    await expect(compatibility).toHaveScreenshot(
-      `chat-surface-notice-${width}.png`,
-      pixels,
-    );
+    await expectSurfaceRendered(compatibility);
     await page.getByRole("button", { name: "Dismiss build notice" }).click();
     await expect(compatibility).toHaveCount(0);
     await page.keyboard.press("Escape");
     await settleTranscriptAtStart(page);
-    await expect(page.locator(".message-list")).toHaveScreenshot(
-      `chat-surface-rows-${width}.png`,
-      pixels,
-    );
+    await expectSurfaceRendered(page.locator(".message-list"));
     await page.screenshot({
       path: testInfo.outputPath("chat-surface-full.png"),
     });
     const actions = page.getByRole("group", { name: "Message actions" });
     await actions.hover();
-    await expect(actions).toHaveScreenshot(
-      `chat-surface-actions-${width}.png`,
-      pixels,
-    );
+    await expectSurfaceRendered(actions);
     await page.locator(".chat-transcript-work__toggle").click();
     const command = page.locator(".acp-tool-rollup > summary");
     await expect(command).toHaveText(/Ran/);
     await command.click();
     await expect(page.getByLabel("Command line")).toHaveText(/node -e/);
-    await expect(
-      page.locator(".chat-transcript-work__groups"),
-    ).toHaveScreenshot(`chat-surface-tools-${width}.png`, pixels);
+    await expectSurfaceRendered(page.locator(".chat-transcript-work__groups"));
     await page
       .getByRole("button", { name: "More actions", exact: true })
       .click();

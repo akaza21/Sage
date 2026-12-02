@@ -8,7 +8,7 @@ const layerState = create(() => ({
   overflow: 0,
 }));
 
-export const nativePageLayers = layerState.getState;
+const nativePageLayers = layerState.getState;
 export const subscribeNativePageLayers = layerState.subscribe;
 
 export function nativePageOverlapped(page: DOMRectReadOnly): boolean {

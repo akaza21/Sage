@@ -1,7 +1,7 @@
 export const MAX_LOCAL_BRANCHES = 500;
-export const MAX_BRANCH_NAME_BYTES = 255;
+const MAX_BRANCH_NAME_BYTES = 255;
 
-export function admitLocalBranchName(name: string): string | null {
+function admitLocalBranchName(name: string): string | null {
   if (!name || name.length > MAX_BRANCH_NAME_BYTES) {
     return null;
   }

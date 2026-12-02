@@ -72,7 +72,7 @@ function activeChatId(state: WorkbenchState) {
   );
 }
 
-export function ownsChat(state: WorkbenchState, intent: ChatOwnershipIntent) {
+function ownsChat(state: WorkbenchState, intent: ChatOwnershipIntent) {
   // Chat activation advances projection/native generations, but it must not
   // retire background work owned by the same Project lifetime. The dedicated
   // ownership epoch changes only when that lifetime is authoritatively reset.

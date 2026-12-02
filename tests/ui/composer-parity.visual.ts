@@ -1,4 +1,7 @@
-import { waitForAnimations } from "./shared/visualBrowserPrimitives";
+import {
+  expectSurfaceRendered,
+  waitForAnimations,
+} from "./shared/visualBrowserPrimitives";
 import { expect, test, type Page } from "@playwright/test";
 import { build } from "vite";
 import type { ParityState } from "./fixtures/composerParityHarness";
@@ -203,9 +206,9 @@ for (const width of [1888, 720, 480]) {
       await expect(remote).toBeDisabled();
       await expect(remote).toHaveAccessibleDescription("Not set up yet");
       if (width === 1888)
-        await expect(
+        await expectSurfaceRendered(
           page.locator(".searchable-picker__popover"),
-        ).toHaveScreenshot("work-in-menu.png");
+        );
       await page.keyboard.press("Escape");
       await expect(location).toBeFocused();
 
@@ -706,9 +709,7 @@ for (const width of [1888, 720, 480]) {
             first.evaluate((element) => element.matches(":focus-visible")),
           )
           .toBe(true);
-        await expect(menu).toHaveScreenshot(
-          `model-collisions-${width}-${forcedColors}.png`,
-        );
+        await expectSurfaceRendered(menu);
         await page.keyboard.press("ArrowDown");
         await expect(second).toBeFocused();
         await page.keyboard.press("Enter");

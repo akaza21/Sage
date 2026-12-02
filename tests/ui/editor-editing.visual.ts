@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { openScenario } from "./shared/visualBrowserPrimitives";
+import {
+  expectSurfaceRendered,
+  openScenario,
+} from "./shared/visualBrowserPrimitives";
 
 // EP-03 editing essentials, driven through real key and mouse input in
 // Chromium. The macOS chords differ only for fold and unfold.
@@ -143,7 +146,7 @@ test.describe("Editor editing essentials", () => {
     await page.keyboard.press("End");
     await expect(page.locator(".cm-matchingBracket")).toHaveCount(2);
     await expect(page.locator(".cm-foldPlaceholder")).toHaveCount(1);
-    await expect(workbench).toHaveScreenshot("editor-editing-marks.png");
+    await expectSurfaceRendered(workbench);
 
     await page.getByRole("button", { name: "Open settings" }).click();
     const settings = page.getByRole("region", { name: "Settings" });

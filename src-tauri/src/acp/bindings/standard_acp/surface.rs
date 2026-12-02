@@ -2,8 +2,6 @@
 use serde_json::Value;
 pub(crate) mod command_list;
 mod commands;
-#[cfg(test)]
-pub(crate) use commands::update_commands_with;
 pub(crate) use commands::{panel, update_commands};
 
 #[cfg(test)]

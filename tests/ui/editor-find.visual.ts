@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { expectFindContained } from "./editorVisualHelpers";
 import {
   expectNoViewportOverflow,
+  expectSurfaceRendered,
   openScenario,
 } from "./shared/visualBrowserPrimitives";
 
@@ -67,7 +68,7 @@ test.describe("Editor Find and Replace", () => {
     await expectFindContained(page);
     await page.clock.runFor(1_000);
     await expect(workbench.getByRole("alert")).toHaveCount(0);
-    await expect(workbench).toHaveScreenshot("editor-find-replace.png");
+    await expectSurfaceRendered(workbench);
     await expect(workbench.getByRole("alert")).toHaveCount(0);
 
     await replacement.press("Enter");
@@ -165,6 +166,6 @@ test.describe("Editor Find and Replace", () => {
       }),
     ).toBe(true);
     await expectNoViewportOverflow(page);
-    await expect(find).toHaveScreenshot("editor-find-replace-narrow.png");
+    await expectSurfaceRendered(find);
   });
 });

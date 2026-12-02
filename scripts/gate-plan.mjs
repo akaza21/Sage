@@ -89,9 +89,8 @@ export const steps = {
     "dev_bridge::",
   ],
   "rust-release": ["cargo", "check", "-p", "sage", "--release", "--lib"],
-  // The portable lane, plus this host's native lane: on Windows that is the
-  // lane After merge runs on its Windows runner.
-  budgets: ["node", "scripts/budget-lanes.mjs", "--check"],
+  // Portable Node budget and policy tests.
+  budgets: ["npm", "run", "test:budgets"],
   build: ["npm", "run", "build"],
   "web-bundle": ["node", "scripts/verify-web-bundle.mjs"],
   ui: ["npm", "run", "test:ui"],

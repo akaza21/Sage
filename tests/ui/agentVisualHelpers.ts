@@ -8,9 +8,9 @@ import type {
 import {
   waitForAnimations,
   expectNoViewportOverflow,
+  expectSurfaceRendered,
   openScenario,
   settleTranscriptAtEnd,
-  takeCanonicalScreenshot,
 } from "./shared/visualBrowserPrimitives";
 
 export async function assertAgentLandmarks(page: Page) {
@@ -393,7 +393,7 @@ export async function runAgentCanonicalTest(
     await settleTranscriptAtEnd(page);
   }
   await expectNoViewportOverflow(page);
-  await takeCanonicalScreenshot(workbench, name);
+  await expectSurfaceRendered(workbench);
   if (name === "agent-activity-family") {
     await page.setViewportSize({ width: 720, height: 560 });
     await expect

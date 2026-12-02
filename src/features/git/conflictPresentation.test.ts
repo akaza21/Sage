@@ -22,7 +22,7 @@ function change(
 }
 
 describe("sourceChangeStatusChip", () => {
-  it("uses a Devin Conflict chip instead of a bang", () => {
+  it("uses a Conflict chip instead of a bang", () => {
     expect(
       sourceChangeStatusChip(change("app.ts", "conflicted", "conflicted")),
     ).toBe("Conflict");

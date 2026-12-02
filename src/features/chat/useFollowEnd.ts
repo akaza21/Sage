@@ -6,7 +6,7 @@ import {
   type RefObject,
 } from "react";
 
-export const FOLLOW_END_THRESHOLD_PX = 64;
+const FOLLOW_END_THRESHOLD_PX = 64;
 
 export const JUMP_DURATION_MS = 320;
 

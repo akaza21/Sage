@@ -38,9 +38,8 @@ jobs:
     with:
       runners: '["windows-latest","macos-latest"]'
 
-  # The Node budget tests that need a native Windows host
-  # (scripts/budget-lanes.mjs --lane windows), including the Chat
-  # performance envelope in a real Chromium.
+  # The browser-backed Node budget tests (`npm run test:budgets:windows`),
+  # including the Chat performance envelope in a real Chromium.
   windows-budget:
     name: Windows budget lane
     runs-on: windows-latest
@@ -54,43 +53,6 @@ jobs:
       - run: npm ci
       - name: Provision the bundled Chromium the app smoke CLI tests drive
         run: npx playwright install chromium
-      # The Windows Cargo Job tests give each cargo command 10 s. The image
-      # keeps rustup on C:, which Defender saturates for about 30 s when it
-      # loads new security intelligence partway through the job; a rustup
-      # proxy that pages in from C: then can stall past that deadline. Install
-      # rustup into the runner temp directory, which shares the workspace's
-      # disk (D: on hosted images), so rustup, its proxies and the toolchain
-      # are not read from C:.
-      - name: Install rustup on the runner's local disk
-        run: |
-          $cargoHome = Join-Path $env:RUNNER_TEMP "cargo"
-          $rustupHome = Join-Path $env:RUNNER_TEMP "rustup"
-          $installer = Join-Path $env:RUNNER_TEMP "rustup-init.exe"
-          Copy-Item (Get-Command rustup -CommandType Application | Select-Object -First 1).Source $installer
-          $env:CARGO_HOME = $cargoHome
-          $env:RUSTUP_HOME = $rustupHome
-          & $installer -y --no-modify-path --default-toolchain none
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Remove-Item $installer
-          "CARGO_HOME=$cargoHome" >> $env:GITHUB_ENV
-          "RUSTUP_HOME=$rustupHome" >> $env:GITHUB_ENV
-          Join-Path $cargoHome "bin" >> $env:GITHUB_PATH
-      # Install the rust-toolchain.toml toolchain first so no command waits on
-      # a download.
-      - name: Install the pinned Rust toolchain
-        run: rustup toolchain install
-      # Keep what each PowerShell start reads and writes off C:, for the same
-      # Defender burst as the rustup step above: TEMP and TMP (where csc and
-      # Add-Type compile) and, through PSModuleAnalysisCachePath, the module
-      # analysis cache. Windows PowerShell's startup profile data has no
-      # override and stays on C:.
-      - name: Keep PowerShell per-start files on the runner's local disk
-        run: |
-          $psCache = Join-Path $env:RUNNER_TEMP "powershell"
-          New-Item -ItemType Directory -Force $psCache | Out-Null
-          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
-          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
-          "PSModuleAnalysisCachePath=$(Join-Path $psCache 'ModuleAnalysisCache')" >> $env:GITHUB_ENV
       - name: Run the Windows budget lane
         run: npm run test:budgets:windows
 
@@ -138,8 +100,9 @@ jobs:
       - native-lane
       - cdp-lane
       - packages
-    # A requested branch run reports in its own checks, not in issues.
-    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' }}
+    # A requested branch run reports in its own checks, not in issues, and
+    # forks never auto-create maintenance issues.
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && github.repository == 'akaza21/Sage' }}
     # One reporter at a time, so two never open the same issue. Every
     # reporter converges on the same issues, so GitHub replacing a pending
     # reporter with a newer one loses nothing.

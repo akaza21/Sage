@@ -24,7 +24,7 @@ export function utf8Length(value: string): number {
   return bytes;
 }
 
-export function formatSize(bytes: number): string {
+function formatSize(bytes: number): string {
   return `${Math.max(1, Math.ceil(bytes / 1024)).toLocaleString("en-US")} KB`;
 }
 
@@ -54,10 +54,7 @@ export function stagedItemLabel(item: {
 const TYPED_LIMIT = formatSize(MAX_CHAT_COMPOSER_BYTES);
 const ATTACHMENT_LIMIT = formatSize(PROMPT_ATTACHMENT_TOTAL_BYTES);
 
-export function typedOverflowMessage(
-  bytes: number,
-  refusal: string | null,
-): string {
+function typedOverflowMessage(bytes: number, refusal: string | null): string {
   const held = `Messages hold up to ${TYPED_LIMIT} of typed text; this edit would make at least ${formatSize(bytes)}.`;
   return refusal
     ? `${held} ${refusal}`
@@ -107,7 +104,7 @@ export type PasteDecision =
   | { kind: "attach"; bytes: number }
   | { kind: "refuse"; message: string };
 
-export function fitsComposer(before: string, pasted: string, after: string) {
+function fitsComposer(before: string, pasted: string, after: string) {
   return (
     utf8Length(before) + utf8Length(pasted) + utf8Length(after) <=
     MAX_CHAT_COMPOSER_BYTES

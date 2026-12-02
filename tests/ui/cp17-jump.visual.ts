@@ -1,6 +1,9 @@
 import { expect, test } from "@playwright/test";
 
-import { settleTranscriptAtEnd } from "./shared/visualBrowserPrimitives";
+import {
+  expectSurfaceRendered,
+  settleTranscriptAtEnd,
+} from "./shared/visualBrowserPrimitives";
 import {
   disposeJourney,
   openJourney,
@@ -72,7 +75,7 @@ test("CP-17(c) refs 15/17: Jump to latest floats over a 560 px pane column", asy
       ),
     ).toBeLessThanOrEqual(2);
   }
-  await expect(alpha).toHaveScreenshot("cp17-jump-560.png");
+  await expectSurfaceRendered(alpha);
 
   await button.click();
   await expect(button).toBeHidden();

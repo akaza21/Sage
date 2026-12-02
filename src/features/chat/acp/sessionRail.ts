@@ -1,7 +1,7 @@
 import type { SessionStatus } from "../../../domain/workbench";
 import { currentLocalBranchName } from "../../git/localBranches";
 
-export const MAX_SESSION_RAIL_GIT_CHARS = 24;
+const MAX_SESSION_RAIL_GIT_CHARS = 24;
 
 export function sessionRailRelativeTime(
   updatedAtMs: number,

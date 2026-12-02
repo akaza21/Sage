@@ -248,7 +248,7 @@ export function storeEditorBridge(
 
 /**
  * The tabs array keeps its identity when nothing changes, so a keystroke does
- * not re-render every tabs subscriber (EP-01).
+ * not re-render every tabs subscriber.
  */
 export function tabsWithEditorUpdate(
   tabs: WorkbenchState["tabs"],

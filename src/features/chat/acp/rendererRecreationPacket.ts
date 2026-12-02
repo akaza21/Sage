@@ -9,7 +9,7 @@ import {
   type RendererRecreationFocusOutcome,
 } from "./useRendererRecreationFocus";
 
-export const RENDERER_RECREATION_PACKET_SCHEMA_VERSION = 1;
+const RENDERER_RECREATION_PACKET_SCHEMA_VERSION = 1;
 export const RENDERER_RECREATION_PACKET_EVAL_SCRIPT =
   '(function(){try{var collect=window.__SAGE_COLLECT_RENDERER_RECREATION_PACKET__;if(typeof collect!=="function")return null;return collect();}catch(_error){return null;}})()';
 const MAX_ANNOUNCEMENT_KIND_BYTES = 16;

@@ -1,38 +1,21 @@
-## Outcome
+## Summary
 
-## Scope
+<!-- Explain what this change does and link any related issue (e.g. Closes #123). -->
 
-## Architecture and invariants
+## Changes
 
-## Tests
+-
+
+## Verification
 
 ```text
-Exact commands and results
+# Paste the exact commands and results (e.g. npm run check, cargo test)
 ```
-
-## Resource impact
-
-| Metric | Base | Change | Delta | Budget |
-|---|---:|---:|---:|---:|
-
-## Security, data, and recovery
-
-## Known limitations
-
-## Review hotspots
 
 ## Checklist
 
-- [ ] Acceptance criteria map to evidence.
-- [ ] One active writer owned this checkout.
-- [ ] Tests cover changed behavior.
-- [ ] Evidence identifies the exact source/artifact and distinguishes
-      self-check from independent verification.
-- [ ] Failure and recovery behavior were exercised.
-- [ ] Migration, rollback, and cross-platform impact are covered or marked not
-      applicable with a reason.
-- [ ] CSP and Tauri capabilities remain narrow.
-- [ ] No unbounded queue, list, scan, or transcript was introduced.
-- [ ] Dependency and package impact is documented.
-- [ ] Fresh-context independent review and independent verification are
-      requested.
+- [ ] Tests cover the changed or fixed behavior.
+- [ ] `npm run check` passes for frontend, script, or policy changes.
+- [ ] `cargo fmt --all -- --check`, `cargo clippy`, and `cargo test` pass for Rust changes.
+- [ ] CSP, Tauri capabilities, and resource bounds remain narrow (no unbounded queues, lists, scans, or transcripts).
+- [ ] Documentation is updated if user-facing behavior changed.

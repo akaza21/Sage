@@ -59,7 +59,7 @@ describe("chatActivityFingerprint", () => {
 });
 
 describe("unreadDotVisible", () => {
-  it("hides the Devin unread dot on the focused pane", () => {
+  it("hides the unread dot on the focused pane", () => {
     expect(
       unreadDotVisible({
         focused: true,

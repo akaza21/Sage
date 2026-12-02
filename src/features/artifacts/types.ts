@@ -1,7 +1,7 @@
 import { isRecord } from "../../domain/guards";
 
 export const MAX_ARTIFACTS_PER_CHAT = 32;
-export const MAX_ARTIFACT_VERSION = 20;
+const MAX_ARTIFACT_VERSION = 20;
 export const MAX_ARTIFACT_ANNOTATION_QUOTE_BYTES = 1024;
 export const MAX_ARTIFACT_ANNOTATION_ANCHOR_BYTES = 256;
 export const MAX_ARTIFACT_ANNOTATION_COMMENT_BYTES = 2048;
@@ -124,7 +124,7 @@ export function parseArtifactSummary(value: unknown): ArtifactSummary | null {
   };
 }
 
-export function parseArtifactVersionSummary(
+function parseArtifactVersionSummary(
   value: unknown,
 ): ArtifactVersionSummary | null {
   if (!isRecord(value)) return null;

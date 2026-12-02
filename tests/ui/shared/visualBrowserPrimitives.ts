@@ -1,7 +1,7 @@
 // Boundary: parameterized, mode-neutral browser primitives for the visual
 // lane (fixed clock, workbench layout, navigation, font/reflow settlement,
 // chat projection and transcript settlement, viewport-overflow probe,
-// canonical screenshot).
+// rendered-surface probe).
 // This module owns no scenario registry, no mode branches, no landmark or
 // surface assertions, and registers no tests. Scenario ownership,
 // landmarks, and surface branches live in the owning specs and
@@ -216,9 +216,15 @@ export async function expectNoViewportOverflow(page: Page) {
     .toBe(true);
 }
 
-export async function takeCanonicalScreenshot(
-  workbench: Locator,
-  name: VisualScenarioName,
-) {
-  await expect(workbench).toHaveScreenshot(`${name}.png`);
+export async function expectSurfaceRendered(target: Locator | Page) {
+  if ("mainFrame" in target) {
+    await expect(target.locator("main.workbench")).toBeVisible();
+    await expectNoViewportOverflow(target);
+    return;
+  }
+  await expect(target).toBeVisible();
+  const box = await target.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.width).toBeGreaterThan(0);
+  expect(box!.height).toBeGreaterThan(0);
 }

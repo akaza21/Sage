@@ -1,4 +1,4 @@
-//! Owner-landed permission-decision command stub. AGENT-1 replaces the body.
+//! IPC commands for resolving harness and browser permission requests.
 
 use tauri::State;
 

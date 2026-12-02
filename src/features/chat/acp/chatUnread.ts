@@ -2,7 +2,7 @@ import type { ChatLiveSnapshot } from "./chatLiveSnapshot";
 
 export const MAX_UNREAD_ACK_SLOTS = 2;
 
-export function createUnreadAcks(maximumSlots: 2 | 64) {
+function createUnreadAcks(maximumSlots: 2 | 64) {
   const acks = new Map<string, string>();
   const pinned = new Set<string>();
   return {

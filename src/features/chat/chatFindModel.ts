@@ -1,8 +1,8 @@
 import type { TurnProjection } from "../../domain/acp";
 import { chatTurnText } from "./chatTurnText";
 
-export const MAX_CHAT_FIND_MATCHES = 500;
-export const MAX_CHAT_FIND_SCAN_CHARS = 4_000_000;
+const MAX_CHAT_FIND_MATCHES = 500;
+const MAX_CHAT_FIND_SCAN_CHARS = 4_000_000;
 
 export interface ChatMatch {
   key: string;

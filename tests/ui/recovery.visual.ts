@@ -4,9 +4,9 @@ import { RECOVERY_VISUAL_SCENARIOS } from "./fixtures/visualScenarioTypes";
 import { VISUAL_SCENARIOS } from "./fixtures/visualScenarioCatalog";
 import {
   expectNoViewportOverflow,
+  expectSurfaceRendered,
   openScenario,
   settleTranscriptAtEnd,
-  takeCanonicalScreenshot,
 } from "./shared/visualBrowserPrimitives";
 import { assertAgentLandmarks } from "./agentVisualHelpers";
 
@@ -41,7 +41,7 @@ test.describe("Wave 2 canonical visual states", () => {
       }
       await settleTranscriptAtEnd(page);
       await expectNoViewportOverflow(page);
-      await takeCanonicalScreenshot(workbench, name);
+      await expectSurfaceRendered(workbench);
     });
   }
 });

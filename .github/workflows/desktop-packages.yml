@@ -29,7 +29,6 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: stable-2026-07-16
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - run: npm ci
       - name: Build the universal installer
@@ -105,8 +104,6 @@ jobs:
           node-version: 22
           cache: npm
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: stable-2026-07-16
       - run: npm ci
       - name: Build the Windows installer
         run: npm run tauri build -- --bundles nsis --ci -- --locked

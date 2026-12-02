@@ -22,9 +22,6 @@ mod chat_queue_commands;
 mod chat_read_state;
 mod chat_search;
 mod chat_search_commands;
-#[cfg(feature = "codex-provisioning-helper")]
-#[doc(hidden)]
-pub mod codex_helper_boundary;
 mod commands;
 #[cfg(all(test, windows))]
 mod console_window_fixture;

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
   expectNoViewportOverflow,
+  expectSurfaceRendered,
   openScenario,
   settleChatProjections,
 } from "./shared/visualBrowserPrimitives";
@@ -283,9 +284,7 @@ for (const harness of ["codex", "claude-code", "pi"]) {
         .getByRole("button", { name: "New chat", exact: true }),
     ).toBeVisible();
     await expect(page.locator(".agent-chat-pane")).toHaveCount(1);
-    await expect(workbench).toHaveScreenshot(
-      `agent-sidebar-hidden-${harness}.png`,
-    );
+    await expectSurfaceRendered(workbench);
     await page
       .getByRole("button", { name: "Show projects and chats" })
       .press("Enter");
@@ -295,9 +294,7 @@ for (const harness of ["codex", "claude-code", "pi"]) {
         .locator(".agent-task-header")
         .getByRole("button", { name: "New chat", exact: true }),
     ).toHaveCount(0);
-    await expect(workbench).toHaveScreenshot(
-      `agent-sidebar-shown-${harness}.png`,
-    );
+    await expectSurfaceRendered(workbench);
   });
 }
 

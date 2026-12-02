@@ -6,7 +6,7 @@ import { AgentChangesView, AgentChangesTab } from "./AgentChangesViews";
 
 /** Only a Chat whose loaded projection confirms it has no session yet owns a
  * sessionless review. */
-export function changesOwnerFor(
+function changesOwnerFor(
   owner: AgentArtifactOwner | null,
   projectId: string | null,
   chatId: string | null,

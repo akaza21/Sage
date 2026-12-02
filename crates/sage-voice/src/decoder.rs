@@ -1,7 +1,5 @@
 //! NVIDIA Parakeet TDT 0.6B v3 INT8 ONNX inference & pure-Rust TDT greedy decoder.
 
-use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 
 use ndarray::{Array1, Array2, Array3, ArrayD, IxDyn};
@@ -16,7 +14,6 @@ const TDT_DURATIONS: [usize; 5] = [0, 1, 2, 3, 4];
 const MAX_SYMBOLS_PER_STEP: usize = 10;
 const PRED_LSTM_LAYERS: usize = 2;
 const PRED_LSTM_HIDDEN: usize = 640;
-const MAX_WAV_BYTES: usize = 64 * 1024 * 1024;
 
 pub struct ParakeetEngine {
     _env: Environment,
@@ -324,69 +321,6 @@ pub fn detokenize(token_ids: &[usize], vocab: &[String], blank_id: usize) -> Str
         raw.push_str(piece);
     }
     raw.replace('\u{2581}', " ").trim().to_owned()
-}
-
-/// Reads a 16-bit PCM WAV file and resamples to 16 kHz mono f32 for testing.
-pub fn load_wav_pcm16_mono_16k(path: &Path) -> Result<Vec<f32>, String> {
-    let mut file = File::open(path).map_err(|err| format!("open WAV failed: {err}"))?;
-    let meta = file.metadata().map_err(|err| err.to_string())?;
-    if meta.len() as usize > MAX_WAV_BYTES {
-        return Err("WAV file exceeds 64 MiB bound".to_owned());
-    }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.read_to_end(&mut bytes)
-        .map_err(|err| err.to_string())?;
-    if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
-        return Err("not a RIFF/WAVE file".to_owned());
-    }
-    let mut offset = 12usize;
-    let mut sample_rate = 16_000u32;
-    let mut channels = 1u16;
-    let mut bits_per_sample = 16u16;
-    let mut audio_format = 1u16;
-    let mut data_slice: Option<&[u8]> = None;
-
-    while offset + 8 <= bytes.len() {
-        let id = &bytes[offset..offset + 4];
-        let size = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
-        let body_start = offset + 8;
-        let body_end = body_start.saturating_add(size).min(bytes.len());
-        if id == b"fmt " && body_end - body_start >= 16 {
-            audio_format = u16::from_le_bytes([bytes[body_start], bytes[body_start + 1]]);
-            channels = u16::from_le_bytes([bytes[body_start + 2], bytes[body_start + 3]]);
-            sample_rate =
-                u32::from_le_bytes(bytes[body_start + 4..body_start + 8].try_into().unwrap());
-            bits_per_sample = u16::from_le_bytes([bytes[body_start + 14], bytes[body_start + 15]]);
-        } else if id == b"data" {
-            data_slice = Some(&bytes[body_start..body_end]);
-            break;
-        }
-        offset = body_end + (size & 1);
-    }
-    let pcm = data_slice.ok_or_else(|| "WAV missing data chunk".to_owned())?;
-    let mut interleaved = Vec::new();
-    match (audio_format, bits_per_sample) {
-        (1, 16) => {
-            for chunk in pcm.chunks_exact(2) {
-                let s = i16::from_le_bytes([chunk[0], chunk[1]]);
-                interleaved.push(f32::from(s) / 32768.0);
-            }
-        }
-        (3, 32) => {
-            for chunk in pcm.chunks_exact(4) {
-                interleaved.push(f32::from_le_bytes(chunk.try_into().unwrap()));
-            }
-        }
-        _ => {
-            return Err(format!(
-                "unsupported WAV format={audio_format}, bits={bits_per_sample}"
-            ));
-        }
-    }
-    let mut resampler = crate::resample::StreamResampler::new(sample_rate, channels);
-    let mut out = Vec::new();
-    let _ = resampler.process_f32(&interleaved, &mut out);
-    Ok(out)
 }
 
 #[cfg(test)]

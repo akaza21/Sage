@@ -33,7 +33,7 @@ export default defineConfig({
     browserName: "chromium",
     colorScheme: "dark",
     locale: "en-US",
-    timezoneId: "Asia/Calcutta",
+    timezoneId: "UTC",
     trace: "off",
     screenshot: "only-on-failure",
     video: "off",

@@ -209,7 +209,7 @@ describe("Chat web link clicks open multi-tab in-app browser in the right pane",
       <Harness
         owner={owner}
         text={
-          "Spec: [Sage security audit](https://claude.ai/artifact/8Qkqaw1vGrndqUKLPtyouv), bare https://docs.rs/tauri, quoted `https://github.com/akaza21/Sage`, autolink <https://example.org/notes>, and [mail](mailto:sec@example.com)."
+          "Spec: [Sage security audit](https://example.com/artifact/sample-doc), bare https://docs.rs/tauri, quoted `https://example.com/org/project`, autolink <https://example.org/notes>, and [mail](mailto:sec@example.com)."
         }
       />,
     );
@@ -244,7 +244,7 @@ describe("Chat web link clicks open multi-tab in-app browser in the right pane",
     // 3rd click: backtick-quoted URL -> opens a third distinct browser tab
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Open https://github.com/akaza21/Sage in browser",
+        name: "Open https://example.com/org/project in browser",
       }),
     );
     await waitFor(() =>
@@ -260,9 +260,9 @@ describe("Chat web link clicks open multi-tab in-app browser in the right pane",
     );
 
     expect(openedUrls).toEqual([
-      "https://claude.ai/artifact/8Qkqaw1vGrndqUKLPtyouv",
+      "https://example.com/artifact/sample-doc",
       "https://docs.rs/tauri",
-      "https://github.com/akaza21/Sage",
+      "https://example.com/org/project",
       "https://example.org/notes",
     ]);
     const browserTabs = useWorkbenchStore

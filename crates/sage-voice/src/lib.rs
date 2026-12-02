@@ -10,7 +10,7 @@ pub mod segmenter;
 pub mod worker;
 
 pub use capture::list_input_devices;
-pub use decoder::{ParakeetEngine, load_wav_pcm16_mono_16k};
+pub use decoder::ParakeetEngine;
 pub use manifest::{
     ALLOWED_DOWNLOAD_HOSTS, ModelFileSpec, ORT_VERSION, OrtRuntimeSpec,
     PARAKEET_TDT_V3_DISPLAY_NAME, PARAKEET_TDT_V3_MODEL_ID, PARAKEET_V3_FILES, VoicePaths,

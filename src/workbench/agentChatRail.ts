@@ -13,7 +13,7 @@ import {
 
 export { MAX_AGENT_RAIL_PROJECTS } from "../domain/agentRailLimits";
 
-export const MAX_AGENT_CHAT_MOVE_DESTINATIONS = 32;
+const MAX_AGENT_CHAT_MOVE_DESTINATIONS = 32;
 // A foreign project arrives with its first eight chats by last update and its
 // first eight by manual order, so either sort previews the right chats.
 export const MAX_AGENT_RAIL_CHATS_PER_PROJECT = 16;
@@ -21,9 +21,9 @@ export const MAX_AGENT_RAIL_PROJECT_PREVIEW_CHATS = 5;
 export const MAX_AGENT_RAIL_CURRENT_CHATS = 64;
 export const MAX_AGENT_RAIL_PIN_IDS = 64;
 export const MAX_AGENT_RAIL_RECENT_CHATS = 8;
-export const MAX_AGENT_RAIL_RECENT_CANDIDATES = 64;
-export const MAX_AGENT_RAIL_ARCHIVED_PER_PROJECT = 64;
-export const UNKNOWN_PROJECT_NAME = "Unknown project";
+const MAX_AGENT_RAIL_RECENT_CANDIDATES = 64;
+const MAX_AGENT_RAIL_ARCHIVED_PER_PROJECT = 64;
+const UNKNOWN_PROJECT_NAME = "Unknown project";
 
 export interface AgentRailProjectGroup {
   isInternal?: boolean;
@@ -44,7 +44,7 @@ function admittedProjectId(value: unknown): string | null {
     : null;
 }
 
-export function admitAgentRailChat(
+function admitAgentRailChat(
   value: Partial<AgentRailChat> | null | undefined,
 ): AgentRailChat | null {
   const id = admittedProjectId(value?.id);

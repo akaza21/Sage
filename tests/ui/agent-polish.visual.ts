@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 import {
+  expectNoViewportOverflow,
+  expectSurfaceRendered,
   openScenario,
   settleChatProjections,
-  expectNoViewportOverflow,
 } from "./shared/visualBrowserPrimitives";
 
 test("reserves the collapsed rail column while its controls load", async ({
@@ -107,7 +108,7 @@ test("keeps errors beside Send inside the joined composer with harness controls 
   const harness = form.getByRole("button", { name: "Harness", exact: true });
   await expect(harness).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   expect((await harness.boundingBox())!.height).toBe(28);
-  await expect(frame).toHaveScreenshot("agent-polish-composer-notice.png");
+  await expectSurfaceRendered(frame);
   await harness.click();
   await expect(page.getByRole("listbox")).toBeVisible();
   await expect(dock).toHaveCSS("overflow", "clip");

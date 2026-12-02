@@ -49,6 +49,7 @@ pub const PINNED_PROTOCOL_IDENTITY: &str = concat!(
 );
 /// A user-installed Codex of exactly the pinned version, admitted by its
 /// characterised wire rather than by the curated packet.
+#[cfg(any(test, feature = "test-support"))]
 pub const OBSERVED_PROTOCOL_IDENTITY: &str =
     concat!("codex-app-server-observed-", pinned_codex_version!());
 

@@ -11,7 +11,7 @@
 // Rust tests must run in three phases: tests that spawn real child processes
 // and assert bounded deadlines fail under CPU contention, so the parallel phase
 // skips them and they run serially afterwards. Coverage is identical to a
-// fully serial run. See docs/development/FEATURE-ROADMAP.md "Status vocabulary".
+// fully serial run.
 //
 // Every step writes its output to work/gate-logs/<step>.log (gitignored) and
 // prints one PASS/FAIL line with timing. The process exits non-zero if any

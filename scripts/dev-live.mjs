@@ -236,8 +236,8 @@ async function main() {
   vite.once("exit", (code) => stop(code ?? 1));
   await waitForVite(origin, vite);
 
-  // Like D:\SageWork\tools\dev-native.ps1: no inherited Sage or WebView2
-  // settings may point the debug app at another profile.
+  // Strip inherited Sage or WebView2 settings so they cannot point the debug
+  // app at another profile.
   const tauriEnv = Object.fromEntries(
     Object.entries(process.env).filter(
       ([name]) => !/^(SAGE_|WEBVIEW2_)/i.test(name),

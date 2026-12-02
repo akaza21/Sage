@@ -15,7 +15,7 @@ import {
 } from "./turnNavigatorModel";
 import { TurnPreviewCard } from "./TurnPreviewCard";
 
-export const PREVIEW_DELAY_MS = 120;
+const PREVIEW_DELAY_MS = 120;
 
 const PREVIEW_HALF_HEIGHT = 49.5;
 

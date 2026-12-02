@@ -12,7 +12,7 @@ import type {
 import type { ResourceState } from "../../app/store";
 
 export const MAX_NEW_FILE_NAME_BYTES = 255;
-export const MAX_NEW_FILE_PATH_BYTES = 16 * 1024;
+const MAX_NEW_FILE_PATH_BYTES = 16 * 1024;
 const MAX_RAW_NAME_UNITS = MAX_NEW_FILE_NAME_BYTES;
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i;
 

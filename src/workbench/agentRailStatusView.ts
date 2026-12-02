@@ -11,11 +11,9 @@ export type AgentRailOrganizeMode = (typeof AGENT_RAIL_ORGANIZE_MODES)[number];
 export const AGENT_RAIL_ORDERINGS = ["recency", "manual"] as const;
 export type AgentRailOrdering = (typeof AGENT_RAIL_ORDERINGS)[number];
 
-export const AGENT_RAIL_PROJECT_SORTS = ["custom", "name", "recent"] as const;
-export type AgentRailProjectSort = (typeof AGENT_RAIL_PROJECT_SORTS)[number];
+export type AgentRailProjectSort = "custom" | "name" | "recent";
 
-export const AGENT_RAIL_CHAT_FILTERS = ["all", "unread", "active"] as const;
-export type AgentRailChatFilter = (typeof AGENT_RAIL_CHAT_FILTERS)[number];
+export type AgentRailChatFilter = "all" | "unread" | "active";
 
 export type AgentRailTrailingStateKind =
   "failed" | "waiting" | "working" | "recovering" | "unread";

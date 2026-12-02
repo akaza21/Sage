@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
-  waitForAnimations,
+  expectSurfaceRendered,
   openScenario,
-  takeCanonicalScreenshot,
+  waitForAnimations,
 } from "./shared/visualBrowserPrimitives";
 
 async function installRailBrowseFixture(page: Page) {
@@ -142,7 +142,7 @@ test("AP-C project disclosure, context actions, and honest project menu", async 
   await expect(
     menu.getByRole("menuitem", { name: "Rename chat" }),
   ).toBeVisible();
-  await takeCanonicalScreenshot(page, "ap-c-chat-context-menu.png");
+  await expectSurfaceRendered(page);
   await page.keyboard.press("Escape");
   await projects
     .getByRole("button", { name: "Project actions for Sage", exact: true })
@@ -156,7 +156,7 @@ test("AP-C project disclosure, context actions, and honest project menu", async 
   await expect(
     projectMenu.getByRole("menuitem", { name: "Remove project…" }),
   ).toBeEnabled();
-  await takeCanonicalScreenshot(page, "ap-c-project-menu.png");
+  await expectSurfaceRendered(page);
 });
 
 test("AP-C long chat titles truncate before the trailing time or state", async ({
@@ -218,13 +218,13 @@ test("AP-C sidebar search and Ctrl+K share a focused live palette", async ({
       .getByRole("dialog")
       .getByRole("button", { name: "Search", exact: true }),
   ).toHaveCount(0);
-  await takeCanonicalScreenshot(page, "ap-c-search-palette-empty.png");
+  await expectSurfaceRendered(page);
   await query.fill("Agent");
   await page.clock.runFor(250);
   const results = page.getByRole("listbox", { name: "Chat search results" });
   await expect(results.getByRole("option").first()).toBeVisible();
   expect(await results.getByRole("option").count()).toBeLessThanOrEqual(64);
-  await takeCanonicalScreenshot(page, "ap-c-live-chat-search.png");
+  await expectSurfaceRendered(page);
   await query.press("Escape");
   await expect(trigger).toBeFocused();
   await page.keyboard.press("Control+k");

@@ -336,7 +336,7 @@ test("after merge reports every other job through one issue each", async () => {
   );
   assert.match(
     report,
-    /if: \$\{\{ !cancelled\(\) && github\.event_name != 'workflow_dispatch' \}\}/,
+    /if: \$\{\{ !cancelled\(\) && github\.event_name != 'workflow_dispatch' && github\.repository == 'akaza21\/Sage' \}\}/,
   );
   assert.match(report, /^ {6}issues: write$/m);
   assert.match(report, /^ {6}actions: read$/m);

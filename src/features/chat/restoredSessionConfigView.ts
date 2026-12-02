@@ -51,7 +51,7 @@ export function restoredSessionConfigView(
   };
 }
 
-export function sessionConfigNoticeText(
+function sessionConfigNoticeText(
   config: AcpSessionConfig,
   notice: AcpSessionConfigNotice,
 ): string {

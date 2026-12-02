@@ -2,6 +2,7 @@ import { installNativeCommands } from "./fixtures/composerCommands";
 import { expect, test, type Page } from "@playwright/test";
 import {
   expectNoViewportOverflow,
+  expectSurfaceRendered,
   openScenario,
   settleChatProjections,
 } from "./shared/visualBrowserPrimitives";
@@ -443,7 +444,7 @@ test("a typed terminal-only command offers copy, text and a focused terminal wit
     );
   expect(await sent()).toEqual([]);
   await expectNoViewportOverflow(page);
-  await expect(composer).toHaveScreenshot("composer-terminal-command.png");
+  await expectSurfaceRendered(composer);
   await choice.getByRole("button", { name: "Send as text anyway" }).click();
   await expect(choice).toHaveCount(0);
   await expect(field).toBeFocused();

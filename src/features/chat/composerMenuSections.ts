@@ -6,7 +6,7 @@ import type {
 } from "../../domain/acpCommandPlacement";
 import type { AvailableAcpCommand } from "../../services/acpCommandsDesktop";
 
-export const sectionLabels = {
+const sectionLabels = {
   addToMessage: "Add to message",
   session: "Session",
   connections: "Connections",

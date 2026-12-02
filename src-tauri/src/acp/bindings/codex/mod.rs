@@ -1,5 +1,5 @@
-//! This module deliberately has no launcher. A validated candidate remains
-//! unavailable until a separately admitted native artifact is supplied.
+//! Codex app-server harness binding: admission, authentication, model
+//! discovery, and JSON-RPC runtime.
 
 mod admission;
 mod auth;
@@ -8,14 +8,8 @@ mod degrade;
 mod discovery;
 mod host_presence;
 mod incoming;
-#[cfg(feature = "codex-provisioning-helper")]
-mod managed;
 mod manifest;
 pub(crate) use manifest::known_commands;
-#[cfg(feature = "codex-provisioning-helper")]
-mod physical;
-#[cfg(feature = "codex-provisioning-helper")]
-mod provisioning;
 mod request;
 pub(crate) mod runtime;
 mod shared_scope;
@@ -72,11 +66,6 @@ pub(crate) use incoming::{IncomingEvent, IngressDisposition};
 pub(crate) use manifest::PINNED_SCHEMA_SHA256 as CODEX_SCHEMA_SHA256;
 #[cfg(test)]
 pub(crate) use manifest::Platform;
-#[cfg(all(windows, feature = "codex-provisioning-helper"))]
-pub(crate) use provisioning::{
-    HelperOperation, execute_boundary_publication, execute_boundary_recover,
-    execute_boundary_remove, execute_boundary_update, helper_operation,
-};
 pub(crate) use runtime::{
     CodexRuntime, CodexRuntimeFactory, authority::CodexProjectRootAuthority, launch_effort_option,
 };

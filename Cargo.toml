@@ -39,7 +39,7 @@ flate2 = "=1.1.9"
 ndarray = { version = "=0.17.2", default-features = false, features = ["std"] }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "ndarray", "api-23"] }
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "gzip"] }
-# Gitignore rules for workspace walks (EDIT-0005 AD-3); only its matcher is used.
+# Gitignore rules for workspace walks; only its matcher is used.
 ignore = "=0.4.34"
 png = "=0.17.16"
 jpeg-decoder = { version = "=0.3.2", default-features = false }
@@ -47,7 +47,7 @@ jpeg-decoder = { version = "=0.3.2", default-features = false }
 # Pure Rust with no dependencies (about 190 KiB of source); it runs only when
 # an attached image is normalised, on the upload's blocking thread.
 jpeg-encoder = { version = "=0.7.1", default-features = false, features = ["std"] }
-# Quick Open's byte prefilter (EDIT-0005 EP-07). Already in the lock through
+# Quick Open's byte prefilter. Already in the lock through
 # regex, ignore and serde_json, so it adds no new code to the build.
 memchr = "=2.8.3"
 rusqlite = { version = "=0.41.0", features = ["backup", "bundled", "hooks", "modern_sqlite"] }
@@ -74,7 +74,7 @@ tracing-subscriber = { version = "=0.3.23", default-features = false, features =
 unicode-segmentation = "=1.13.3"
 url = "=2.5.9"
 uuid = { version = "=1.24.0", features = ["serde", "v4"] }
-# Saved browser passwords (BF-7b): AES-256-GCM sealing, zeroized plaintext
+# Saved browser passwords: AES-256-GCM sealing, zeroized plaintext
 # buffers, and a no-alloc CSV state machine that bounds every import record.
 # Pure Rust with no build scripts or C (aes-gcm adds aead, aes, cipher, ctr,
 # ghash, polyval, universal-hash, inout and opaque-debug; it reuses the lock's

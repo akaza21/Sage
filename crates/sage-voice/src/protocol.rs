@@ -39,11 +39,6 @@ pub enum WorkerCommand {
         device_id: Option<String>,
     },
     StopMicTest,
-    /// Decodes a supplied 16 kHz mono PCM WAV file through the live Parakeet
-    /// engine without opening a hardware microphone (used for self-check & tests).
-    TranscribeWav {
-        wav_path: PathBuf,
-    },
     Shutdown,
 }
 
@@ -72,10 +67,6 @@ pub enum WorkerEvent {
     SessionEnded {
         session_id: String,
         reason: String,
-    },
-    TranscribedWav {
-        text: String,
-        elapsed_ms: u64,
     },
     Error {
         session_id: Option<String>,

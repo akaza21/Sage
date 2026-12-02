@@ -4,11 +4,81 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
+const reactNamespaceRestrictions = [
+  {
+    selector:
+      "ImportDeclaration[source.value='react'] > ImportNamespaceSpecifier",
+    message:
+      "React namespace imports are forbidden; use named or default imports so desktop export validation is explicit.",
+  },
+  {
+    selector:
+      "ImportDeclaration[source.value='react/jsx-runtime'] > ImportNamespaceSpecifier",
+    message:
+      "React namespace imports are forbidden; use named JSX runtime imports so desktop export validation is explicit.",
+  },
+];
+
+const sharedHelperRules = [
+  {
+    owner: "src/domain/guards.ts",
+    selector:
+      ":matches(FunctionDeclaration, VariableDeclarator)[id.name='isRecord']",
+    message:
+      "Import shared isRecord from src/domain/guards.ts instead of redeclaring it.",
+  },
+  {
+    owner: "src/domain/errors.ts",
+    selector:
+      ":matches(FunctionDeclaration, VariableDeclarator)[id.name='errorMessage']",
+    message:
+      "Import shared errorMessage from src/domain/errors.ts instead of redeclaring it.",
+  },
+  {
+    owner: "src/domain/errors.ts",
+    selector:
+      ":matches(FunctionDeclaration, VariableDeclarator)[id.name='boundedError']",
+    message:
+      "Import shared boundedError from src/domain/errors.ts instead of redeclaring it.",
+  },
+  {
+    owner: "src/domain/text.ts",
+    selector:
+      ":matches(FunctionDeclaration, VariableDeclarator)[id.name='utf8ByteLength']",
+    message:
+      "Import shared utf8ByteLength from src/domain/text.ts instead of redeclaring it.",
+  },
+  {
+    owner: "src/domain/text.ts",
+    selector: "NewExpression[callee.name='TextEncoder']",
+    message:
+      "Use shared UTF-8 helpers from src/domain/text.ts instead of creating a new TextEncoder.",
+  },
+  {
+    owner: "src/ports/nativeInvoke.ts",
+    selector: "ImportExpression[source.value='@tauri-apps/api/core']",
+    message:
+      "Use invokeNative from src/ports/nativeInvoke.ts instead of importing @tauri-apps/api/core directly.",
+  },
+  {
+    owner: "src/features/chatSearch/chatSearchDomain.ts",
+    selector:
+      ":matches(FunctionDeclaration, VariableDeclarator)[id.name='isNonArrayRecord']",
+    message:
+      "Import isNonArrayRecord from src/features/chatSearch/chatSearchDomain.ts instead of redeclaring it.",
+  },
+];
+
+const sharedHelperOwners = [
+  ...new Set(sharedHelperRules.map((rule) => rule.owner)),
+];
+
 export default tseslint.config(
   {
     ignores: [
-      ".claude/worktrees/**",
-      "dist/**",
+      ".claude/**",
+      "**/dist/**",
+      "tools/**",
       "output/**",
       "node_modules/**",
       "coverage/**",
@@ -46,23 +116,56 @@ export default tseslint.config(
   },
   {
     rules: {
-      "no-restricted-syntax": [
+      "no-restricted-syntax": ["error", ...reactNamespaceRestrictions],
+    },
+  },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: [
+      "src/**/*.{test,spec,fixture}.{ts,tsx}",
+      "src/ports/nativeInvoke.ts",
+    ],
+    rules: {
+      "no-restricted-imports": [
         "error",
         {
-          selector:
-            "ImportDeclaration[source.value='react'] > ImportNamespaceSpecifier",
-          message:
-            "React namespace imports are forbidden; use named or default imports so desktop export validation is explicit.",
-        },
-        {
-          selector:
-            "ImportDeclaration[source.value='react/jsx-runtime'] > ImportNamespaceSpecifier",
-          message:
-            "React namespace imports are forbidden; use named JSX runtime imports so desktop export validation is explicit.",
+          paths: [
+            {
+              name: "@tauri-apps/api/core",
+              message:
+                "Use invokeNative from src/ports/nativeInvoke.ts instead of importing @tauri-apps/api/core directly.",
+            },
+          ],
         },
       ],
     },
   },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/**/*.{test,spec,fixture}.{ts,tsx}"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...reactNamespaceRestrictions,
+        ...sharedHelperRules.map(({ selector, message }) => ({
+          selector,
+          message,
+        })),
+      ],
+    },
+  },
+  ...sharedHelperOwners.map((owner) => ({
+    files: [owner],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...reactNamespaceRestrictions,
+        ...sharedHelperRules
+          .filter((rule) => rule.owner !== owner)
+          .map(({ selector, message }) => ({ selector, message })),
+      ],
+    },
+  })),
   {
     files: ["**/*.{js,mjs,cjs}"],
     languageOptions: {

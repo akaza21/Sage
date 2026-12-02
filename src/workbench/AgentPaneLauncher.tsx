@@ -44,7 +44,7 @@ import { projectTaskResources } from "./taskResourceProjection";
 
 const SubagentPart = lazyParts(loadSubagentSurface);
 
-export function useOverviewPage(chatId: string) {
+function useOverviewPage(chatId: string) {
   const project = useWorkbenchStore((state) => state.project);
   const generation = useWorkbenchStore((state) => state.projectGeneration);
   const transitioning = useWorkbenchStore(
@@ -67,7 +67,7 @@ const NO_SUGGESTIONS: never[] = [];
 
 const clearChanges = () => useAgentChangesState.getState().select(false);
 
-export const countBadge = (count: number) => (
+const countBadge = (count: number) => (
   <span className="agent-overview__badge">{count}</span>
 );
 

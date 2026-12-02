@@ -42,7 +42,7 @@ function cancelOnOtherClick(event: MouseEvent) {
     cancelHeldRailChat();
 }
 
-export function cancelHeldRailChat() {
+function cancelHeldRailChat() {
   held = null;
   document.removeEventListener("click", cancelOnOtherClick, true);
 }

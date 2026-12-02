@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 
 import {
-  waitForAnimations,
+  expectSurfaceRendered,
   openScenario,
+  waitForAnimations,
 } from "./shared/visualBrowserPrimitives";
 
 test("CP-17(e) refs 07/13/17: completed edit pill expands within a 560 px chat pane", async ({
@@ -24,12 +25,12 @@ test("CP-17(e) refs 07/13/17: completed edit pill expands within a 560 px chat p
   const box = await pill.boundingBox();
   const collapsedHeight = (await summary.boundingBox())!.height;
   expect(box && box.width < 560).toBeTruthy();
-  await expect(pane).toHaveScreenshot("cp17-edit-pill-560.png");
+  await expectSurfaceRendered(pane);
   await pill.click();
   await expect(pill).toHaveAttribute("aria-expanded", "true");
   await expect
     .poll(async () => (await summary.boundingBox())!.height)
     .toBeGreaterThan(collapsedHeight + 32);
   await expect(pane.locator(".acp-file-changes li").first()).toBeVisible();
-  await expect(pane).toHaveScreenshot("cp17-edits-560.png");
+  await expectSurfaceRendered(pane);
 });

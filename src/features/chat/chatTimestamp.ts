@@ -29,7 +29,7 @@ export function dayTimeLabel(timestamp: number): string {
   return `${day} ${timeOfDayLabel(timestamp)}`;
 }
 
-export function timeOfDayLabel(timestamp: number): string {
+function timeOfDayLabel(timestamp: number): string {
   return new Intl.DateTimeFormat(undefined, {
     hour: "numeric",
     minute: "2-digit",

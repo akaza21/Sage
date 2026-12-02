@@ -27,7 +27,7 @@ export type WorkbenchLayout = {
   agentPaneMaximized?: boolean;
 };
 
-export function defaultWorkbenchLayout(): WorkbenchLayout {
+function defaultWorkbenchLayout(): WorkbenchLayout {
   return {
     editorToolRailWidth: EDITOR_TOOL_RAIL_WIDTH.defaultWidth,
     windowMode: DEFAULT_WORKBENCH_WINDOW_MODE,

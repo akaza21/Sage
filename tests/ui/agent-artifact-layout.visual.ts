@@ -247,7 +247,7 @@ test("loaded browser address remains legible in a 560 px right-pane toolbar", as
   await expect(toolbar).toHaveCSS("height", "44px");
   await expect(address).toHaveCSS("height", "32px");
   await expect(address).toHaveValue("en.wikipedia.org");
-  // Codex ref 59a: the Annotate pill sits between reload and the address,
+  // The Annotate pill sits between reload and the address,
   // so the field starts after it and its text is centred inside the field.
   const geometry = await address.evaluate((element) => ({
     width: element.getBoundingClientRect().width,

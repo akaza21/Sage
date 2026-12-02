@@ -2,16 +2,14 @@ use std::path::Path;
 
 use sage_core::error::{AppError, AppResult};
 
-pub use crate::diff_parse::{DEFAULT_DIFF_WINDOW_LINES, MAX_DIFF_LINES};
+pub use crate::diff_parse::MAX_DIFF_LINES;
 use crate::{
     RepositoryBoundary,
-    diff_parse::{
-        added_file_diff, added_file_diff_window, parse_unified_diff, parse_unified_diff_window,
-    },
+    diff_parse::{added_file_diff, parse_unified_diff},
     ensure_success, repository_boundary, run_git,
 };
 use sage_domain::{
-    editor::{DiffWindow, FileDiff, TextFile},
+    editor::{FileDiff, TextFile},
     resource::ResourceRef,
 };
 use sage_workspace::Workspace;
@@ -114,48 +112,6 @@ pub async fn scoped_file_diff(
             stdout,
             truncated,
         } => parse_unified_diff(&resource, &String::from_utf8_lossy(&stdout), truncated),
-    }
-}
-
-pub async fn file_diff_window(
-    workspace: &Workspace,
-    resource: &ResourceRef,
-    start_line: usize,
-    max_lines: usize,
-) -> AppResult<DiffWindow> {
-    scoped_file_diff_window(workspace, resource, None, start_line, max_lines).await
-}
-
-pub async fn scoped_file_diff_window(
-    workspace: &Workspace,
-    resource: &ResourceRef,
-    scope: Option<GitDiffScope>,
-    start_line: usize,
-    max_lines: usize,
-) -> AppResult<DiffWindow> {
-    let clamped_max = max_lines.clamp(1, MAX_DIFF_LINES);
-    match load_raw_diff(workspace, resource, scope).await? {
-        RawDiff::Untracked { resource, document } => {
-            let truncated = document.content.lines().nth(MAX_DIFF_LINES).is_some();
-            Ok(added_file_diff_window(
-                resource,
-                &document.content,
-                truncated,
-                start_line,
-                clamped_max,
-            ))
-        }
-        RawDiff::Unified {
-            resource,
-            stdout,
-            truncated,
-        } => parse_unified_diff_window(
-            &resource,
-            &String::from_utf8_lossy(&stdout),
-            truncated,
-            start_line,
-            clamped_max,
-        ),
     }
 }
 

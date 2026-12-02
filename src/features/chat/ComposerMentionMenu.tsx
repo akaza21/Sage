@@ -34,7 +34,7 @@ import {
   type MentionRoot,
 } from "./composerMention";
 
-export const MENTION_RESULT_LIMIT = 20;
+const MENTION_RESULT_LIMIT = 20;
 /** The path index takes at most this many query bytes. */
 const MENTION_QUERY_BYTES = 1024;
 const REFRESH_RETRY_MS = 150;

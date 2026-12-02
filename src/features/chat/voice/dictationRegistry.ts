@@ -27,7 +27,7 @@ export function registerDictationElement(
   };
 }
 
-export function triggerFocusedDictationToggle(): boolean {
+function triggerFocusedDictationToggle(): boolean {
   // 1. If any dictation session is currently live, stop it cleanly first.
   for (const controller of activeControllers) {
     if (controller.isListening()) {

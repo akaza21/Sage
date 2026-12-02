@@ -13,7 +13,7 @@ export interface BrowserDevicePreset {
 
 export const DEVICE_PRESETS: readonly BrowserDevicePreset[] = presets;
 
-export function devicePreset(id: string): BrowserDevicePreset | undefined {
+function devicePreset(id: string): BrowserDevicePreset | undefined {
   return DEVICE_PRESETS.find((preset) => preset.id === id);
 }
 

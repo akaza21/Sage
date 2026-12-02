@@ -148,7 +148,7 @@ function safeUsage(value: unknown): TurnProjection["usage"] | undefined | null {
   };
 }
 
-export function safeActivity(value: unknown): HarnessActivityProjection | null {
+function safeActivity(value: unknown): HarnessActivityProjection | null {
   if (!isRecord(value) || !isRecord(value.provenance)) return null;
   const ids = safeIds(value, ["id", "turnId", "parentItemId"] as const);
   const parentActivityId = safeNullableIdentifier(value.parentActivityId);

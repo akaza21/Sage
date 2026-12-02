@@ -24,10 +24,10 @@ import {
 } from "./acpDesktopGuards";
 
 export const MAX_FILE_CHANGES = MAX_AGENT_DIFFS_PER_TURN;
-export const MAX_TOOL_RESOURCES = 64;
-export const MAX_SEARCH_RESOURCES = 256;
+const MAX_TOOL_RESOURCES = 64;
+const MAX_SEARCH_RESOURCES = 256;
 
-export function safeResourceRef(value: unknown): ResourceRef | null {
+function safeResourceRef(value: unknown): ResourceRef | null {
   if (!isRecord(value)) return null;
   const rootId = safeIdentifier(value.rootId);
   const relativePath = safeText(value.relativePath, 16_384);

@@ -16,7 +16,7 @@ import { isSnapshotDiffTab } from "../domain/agentDiffIdentity";
 
 const MAX_CACHED_DIFFS = 32;
 
-export async function fetchWorkbenchFileDiff(
+async function fetchWorkbenchFileDiff(
   resource: ResourceRef,
   repository: RepositoryRef | undefined,
   projectId: string,

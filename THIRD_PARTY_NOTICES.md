@@ -3,13 +3,14 @@
 Sage is licensed under the Apache License, Version 2.0. It ships with
 third-party components that remain under their own licenses.
 
-Bundled dependencies are pinned in the lockfiles:
+Bundled dependencies are pinned in the workspace lockfiles:
 
-- Rust crates: `src-tauri/Cargo.lock`
+- Rust crates: `Cargo.lock`
 - npm packages bundled into the WebView: `package-lock.json`
 
-Automated generation of their license texts for release packages is not
-implemented yet. It must exist before the first public release.
+Refer to those lockfiles for exact versions and upstream license metadata;
+extra third-party notices and license texts shipped with the application live
+under `public/third-party/`.
 
 ## Platform components
 

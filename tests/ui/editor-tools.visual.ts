@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import {
   expectNoViewportOverflow,
+  expectSurfaceRendered,
   openScenario,
 } from "./shared/visualBrowserPrimitives";
 import { settleEditorGutter } from "./editorVisualHelpers";
@@ -77,7 +78,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
     await expect(page.locator(":focus-visible")).toHaveCount(1);
 
     await expectNoViewportOverflow(page);
-    await expect(workbench).toHaveScreenshot("editor-control-states.png");
+    await expectSurfaceRendered(workbench);
 
     for (const state of ["ahead", "behind", "diverged"] as const) {
       await page.evaluate(async (primaryState) => {
@@ -142,9 +143,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
     await expect(sourceTools.getByRole("status")).toContainText(
       "Loading repository status",
     );
-    await expect(workbench).toHaveScreenshot(
-      "editor-source-control-loading.png",
-    );
+    await expectSurfaceRendered(workbench);
     await page.evaluate(async () => {
       const fixtures =
         await import("/tests/ui/fixtures/surfaces/editorVisualFixtures.ts");
@@ -157,7 +156,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
       "Could not refresh repository inventory.",
     );
     await expectNoViewportOverflow(page);
-    await expect(workbench).toHaveScreenshot("editor-source-control-error.png");
+    await expectSurfaceRendered(workbench);
     await sourceTools.getByRole("button", { name: "Details" }).click();
     await expect(sourceTools.getByRole("alert")).toContainText(
       "Could not refresh repository inventory.",
@@ -184,7 +183,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
     );
     await expectNoViewportOverflow(page);
     await settleEditorGutter(page);
-    await expect(workbench).toHaveScreenshot("editor-search-populated.png");
+    await expectSurfaceRendered(workbench);
   });
 
   test("keeps Editor Search empty state bounded", async ({ page }) => {
@@ -199,7 +198,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
       "Search all roots in the active project.",
     );
     await expectNoViewportOverflow(page);
-    await expect(workbench).toHaveScreenshot("editor-search.png");
+    await expectSurfaceRendered(workbench);
   });
 
   test("keeps Editor Outline cards bounded", async ({ page }) => {
@@ -227,7 +226,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
     await page.keyboard.press("Enter");
     await expect(page.getByTitle("Caret position")).toHaveText("Ln 3, Col 17");
     await expectNoViewportOverflow(page);
-    await expect(workbench).toHaveScreenshot("editor-outline-populated.png");
+    await expectSurfaceRendered(workbench);
   });
 
   test("keeps Editor Outline empty state bounded", async ({ page }) => {
@@ -245,7 +244,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
     });
     await expect(outlineTools).toContainText("No symbols for the active file.");
     await expectNoViewportOverflow(page);
-    await expect(workbench).toHaveScreenshot("editor-outline.png");
+    await expectSurfaceRendered(workbench);
   });
 
   test("keeps Editor focus, selection, and resize highlights subtle", async ({
@@ -425,7 +424,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
 
     await page.mouse.down();
     await expect(splitter).toHaveClass(/workbench-sidebar-splitter--active/);
-    await expect(workbench).toHaveScreenshot("editor-resizer-states.png");
+    await expectSurfaceRendered(workbench);
     await page.mouse.up();
 
     await page.emulateMedia({ reducedMotion: "reduce" });

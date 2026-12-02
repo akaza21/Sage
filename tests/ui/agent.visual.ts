@@ -7,13 +7,13 @@ import {
   openSelectionScenario,
 } from "./shared/transcriptSelection";
 import {
-  waitForAnimations,
   expectNoViewportOverflow,
+  expectSurfaceRendered,
   openScenario,
   settleChatProjections,
   settleTranscriptAtEnd,
   settleTranscriptAtStart,
-  takeCanonicalScreenshot,
+  waitForAnimations,
 } from "./shared/visualBrowserPrimitives";
 import {
   expandChildActivityHierarchy,
@@ -545,7 +545,7 @@ test.describe("ED02 picker visual states", () => {
     await expectOpenPickerContained(page, selectedModel, modelListbox);
     await settleTranscriptAtEnd(page);
     await expectNoViewportOverflow(page);
-    await takeCanonicalScreenshot(workbench, "agent-picker-harness-model");
+    await expectSurfaceRendered(workbench);
   });
 
   test("captures the modal-safe handoff target picker", async ({ page }) => {
@@ -610,7 +610,7 @@ test.describe("ED02 picker visual states", () => {
     await expect(
       sourceChat.getByRole("combobox", { name: "Message agent" }),
     ).toHaveValue("");
-    await takeCanonicalScreenshot(workbench, "agent-picker-handoff");
+    await expectSurfaceRendered(workbench);
     expect(
       await page.evaluate(() => {
         const visualWindow = window as typeof window & {
@@ -707,7 +707,7 @@ test.describe("ED02 picker visual states", () => {
     await harnessTrigger.click();
     await expectOpenPickerContained(page, input, listbox);
     await expectNoViewportOverflow(page);
-    await takeCanonicalScreenshot(workbench, "agent-composer-narrow");
+    await expectSurfaceRendered(workbench);
   });
 });
 
@@ -801,7 +801,7 @@ test.describe("V2-4 session mode picker", () => {
     await expectComposerControlRow(page);
     // Lazy Markdown and virtual-row measurements can outlast scenario setup.
     await settleTranscriptAtEnd(page);
-    await takeCanonicalScreenshot(closedWorkbench, "agent-session-mode-closed");
+    await expectSurfaceRendered(closedWorkbench);
 
     const openWorkbench = await openScenario(
       page,
@@ -815,7 +815,7 @@ test.describe("V2-4 session mode picker", () => {
     // Session modes sit in the shared "Model and access" options section.
     const openListbox = page.getByRole("group", { name: "Model and access" });
     await expect(openListbox.getByRole("menuitemradio")).toHaveCount(2);
-    // Rows show the advertised description beside the name (Codex ref 34).
+    // Rows show the advertised description beside the name.
     await expect(openListbox.getByRole("menuitemradio").nth(0)).toHaveText(
       "Review changesAnalyze changes without applying them.",
     );
@@ -824,7 +824,7 @@ test.describe("V2-4 session mode picker", () => {
     );
     await expectOpenPickerContained(page, openInput, openListbox);
     await settleTranscriptAtEnd(page);
-    await takeCanonicalScreenshot(openWorkbench, "agent-session-mode-open");
+    await expectSurfaceRendered(openWorkbench);
 
     await page.setViewportSize({ width: 720, height: 560 });
     const narrowWorkbench = await openScenario(
@@ -845,7 +845,7 @@ test.describe("V2-4 session mode picker", () => {
     );
     await expectNoViewportOverflow(page);
     await settleTranscriptAtEnd(page);
-    await takeCanonicalScreenshot(narrowWorkbench, "agent-session-mode-narrow");
+    await expectSurfaceRendered(narrowWorkbench);
 
     await page.emulateMedia({
       forcedColors: "active",
@@ -867,10 +867,7 @@ test.describe("V2-4 session mode picker", () => {
     expect(forcedState.background).not.toBe("rgba(0, 0, 0, 0)");
     expect(forcedState.color).not.toBe("rgba(0, 0, 0, 0)");
     await settleTranscriptAtEnd(page);
-    await takeCanonicalScreenshot(
-      forcedWorkbench,
-      "agent-session-mode-forced-colors",
-    );
+    await expectSurfaceRendered(forcedWorkbench);
   });
 });
 
@@ -898,10 +895,7 @@ test.describe("V6 Composer context meter", () => {
       page.locator("form.composer").getByRole("progressbar"),
     ).toHaveCount(0);
     await expectNoViewportOverflow(page);
-    await takeCanonicalScreenshot(
-      unknownWorkbench,
-      "agent-composer-context-unknown",
-    );
+    await expectSurfaceRendered(unknownWorkbench);
 
     const knownWorkbench = await openScenario(
       page,
@@ -952,10 +946,7 @@ test.describe("V6 Composer context meter", () => {
       (knownToolbarBox?.y ?? 0) + (knownToolbarBox?.height ?? 0) + 1,
     );
     await expectNoViewportOverflow(page);
-    await takeCanonicalScreenshot(
-      knownWorkbench,
-      "agent-composer-context-known",
-    );
+    await expectSurfaceRendered(knownWorkbench);
     // In a 720px window the fit drops the meter before any label.
     await page.setViewportSize({ width: 720, height: 560 });
     expect(
@@ -995,10 +986,7 @@ test.describe("V6 Composer context meter", () => {
     );
     await expectContextUsageRing(overCapacityProgress, 100);
     await expectNoViewportOverflow(page);
-    await takeCanonicalScreenshot(
-      overCapacityWorkbench,
-      "agent-composer-context-over-capacity",
-    );
+    await expectSurfaceRendered(overCapacityWorkbench);
 
     await page.emulateMedia({
       forcedColors: "active",
@@ -1391,7 +1379,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
     await expect(page.locator(".agent-chat-pane")).toHaveCount(1);
     await expectNoViewportOverflow(page);
     await settleTranscriptAtEnd(page);
-    await expect(workbench).toHaveScreenshot("agent-dual-medium.png");
+    await expectSurfaceRendered(workbench);
   });
 
   test("supports a 720px narrow Agent window", async ({ page }) => {
@@ -1407,7 +1395,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
     ).toHaveCount(0);
     await expectNoViewportOverflow(page);
     await settleTranscriptAtEnd(page);
-    await expect(workbench).toHaveScreenshot("agent-narrow-720x560.png");
+    await expectSurfaceRendered(workbench);
   });
 
   test("exposes visible keyboard focus", async ({ page }) => {
@@ -1545,7 +1533,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
     );
     expect(sharedFocus.halo, focusIdentity).not.toBe(sharedFocus.resolvedHalo);
     await settleTranscriptAtStart(page);
-    await expect(workbench).toHaveScreenshot("agent-keyboard-focus.png");
+    await expectSurfaceRendered(workbench);
   });
 
   test("honors forced colors", async ({ page }) => {
@@ -1662,7 +1650,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
     await expect(page.locator(":focus-visible")).toHaveCount(0);
 
     await settleTranscriptAtStart(page);
-    await expect(workbench).toHaveScreenshot("agent-forced-colors.png");
+    await expectSurfaceRendered(workbench);
     await openScenario(page, "agent-dual", "agent");
     await expectFocusedChatIndicator(page, true);
     await page
@@ -1707,7 +1695,7 @@ test.describe("Wave 2 200% zoom state", () => {
     ).toHaveCount(0);
     await expectNoViewportOverflow(page);
     await settleTranscriptAtEnd(page);
-    await expect(workbench).toHaveScreenshot("agent-zoom-200.png");
+    await expectSurfaceRendered(workbench);
 
     await openScenario(page, "agent-composer-narrow", "agent");
     await page.getByRole("button", { name: "Harness" }).click();

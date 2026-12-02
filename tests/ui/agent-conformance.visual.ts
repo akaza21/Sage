@@ -811,14 +811,12 @@ test.describe("Agent Panel V1 conformance — centre conversation", () => {
     // `aria-expanded`: native `<details>` already exposes that state, and the
     // duplicate could drift out of step with it.
     //
-    // This assertion only became possible with `b186868`, which rebuilt the row
-    // as an uncontrolled `<details>` driven by its own `toggle` event. Before
-    // that it reported `aria-expanded="true"` while staying visually closed —
-    // see "Defects found while inventorying" in
-    // docs/design/agent-panel-conformance.md.
+    // This assertion relies on the row being an uncontrolled `<details>` driven
+    // by its own `toggle` event rather than a separate `aria-expanded` state
+    // that could drift out of step while staying visually closed.
     //
-    // Wave 9 (Codex s2/f0012-f0015): opening Worked reveals its rows closed,
-    // so the toggle is proven by opening and then collapsing the row.
+    // Opening Worked reveals its rows closed, so the toggle is proven by
+    // opening and then collapsing the row.
     expect(
       await rollup.evaluate((node) => (node as HTMLDetailsElement).open),
       "C19: the rollup is revealed closed with Worked",
@@ -1134,7 +1132,7 @@ test.describe("Agent Panel V1 conformance — composer", () => {
     await expect(permission).toHaveText("Read-only");
   });
 
-  test("drops the context meter from a narrow composer before any control label (Codex ref 37)", async ({
+  test("drops the context meter from a narrow composer before any control label", async ({
     page,
   }) => {
     // The decluttered row (icon-only access and harness, one model chip)
@@ -1237,7 +1235,7 @@ test.describe("Agent Panel V1 conformance — composer", () => {
       composer(page).getByRole("button", { name: "Session mode", exact: true }),
     ).toHaveCount(0);
     const menu = await openComposerOptions(page);
-    // Rows carry the advertised description beside the name (Codex ref 34).
+    // Rows carry the advertised description beside the name.
     expect(
       await menu
         .getByRole("menuitemradio")

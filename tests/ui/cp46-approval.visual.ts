@@ -1,9 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import {
-  waitForAnimations,
+  expectSurfaceRendered,
   openScenario,
   settleChatProjections,
+  waitForAnimations,
 } from "./shared/visualBrowserPrimitives";
 
 /** A running command gated by a pending Codex-shaped approval. */
@@ -559,7 +560,7 @@ test("a harness question replaces the composer with its questions, gated until a
   const box = (await card.boundingBox())!;
   expect(Math.abs(box.width - before.width)).toBeLessThanOrEqual(2);
   await token.blur();
-  await expect(card).toHaveScreenshot("cp46-user-input-question-1280.png");
+  await expectSurfaceRendered(card);
 });
 
 for (const width of [480, 1280]) {

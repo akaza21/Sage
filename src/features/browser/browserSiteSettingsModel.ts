@@ -54,7 +54,7 @@ export function admitBrowserSiteSettings(input: unknown): BrowserSiteSetting[] {
     : [];
 }
 
-export function admitSiteOrigins(input: unknown): string[] {
+function admitSiteOrigins(input: unknown): string[] {
   return Array.isArray(input)
     ? input.slice(0, MAX_SITE_SETTINGS).filter(isOrigin)
     : [];

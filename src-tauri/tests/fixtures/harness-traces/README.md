@@ -8,7 +8,7 @@ Each scenario is `<harness>/<scenario>/` and holds:
 - `frames.jsonl.meta.json` — sanitized capture command, exit reason, tail of
   stderr.
 - `expected.json` — the normalized `AdapterEvent` stream the contract in
-  `docs/development/harness-adapter-contract.md` requires.
+  `docs/harness-render-contract.md` requires.
 
 Every scenario directory must hold an `expected.json`. A trace may declare why
 it cannot be asserted; it may never be hidden from the suite. The suite fails on

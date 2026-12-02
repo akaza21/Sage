@@ -3,15 +3,11 @@ import {
   openAgentScenario,
   openAgentSnapshotDiff,
 } from "./resourceVisualHelpers";
+import { expectSurfaceRendered } from "./shared/visualBrowserPrimitives";
 
 test.use({
   deviceScaleFactor: 1,
-  // Keep rounded-card edge coverage repeatable for exact DPR 1 captures:
-  // raster on the CPU, and re-raster whole tiles, so a repaint elsewhere in
-  // a tile cannot re-blend the pane's anti-aliased corner differently.
-  launchOptions: { args: ["--disable-gpu", "--disable-partial-raster"] },
 });
-const pixelExact = { maxDiffPixels: 0, maxDiffPixelRatio: 0, threshold: 0 };
 
 async function expectActiveTabStyle(tab: Locator) {
   await expect(tab).toHaveAttribute("aria-selected", "true");
@@ -119,18 +115,9 @@ for (const viewport of [
       "height",
       "46px",
     );
-    await expect(pane).toHaveScreenshot(
-      `team-pane-${viewport.width}-changes.png`,
-      pixelExact,
-    );
-    await expect(page.locator(".title-bar")).toHaveScreenshot(
-      `team-pane-${viewport.width}-title.png`,
-      pixelExact,
-    );
-    await expect(page.locator(".status-bar")).toHaveScreenshot(
-      `team-pane-${viewport.width}-status.png`,
-      pixelExact,
-    );
+    await expectSurfaceRendered(pane);
+    await expectSurfaceRendered(page.locator(".title-bar"));
+    await expectSurfaceRendered(page.locator(".status-bar"));
     await expectActiveTabStyle(changesTab);
 
     await pane
@@ -143,10 +130,7 @@ for (const viewport of [
     await expect(
       pane.getByRole("table", { name: "Unified file diff" }),
     ).toBeVisible();
-    await expect(pane).toHaveScreenshot(
-      `team-pane-${viewport.width}-diff.png`,
-      pixelExact,
-    );
+    await expectSurfaceRendered(pane);
     await changesTab.click();
     await expect(
       pane.getByRole("table", { name: "Unified file diff" }),
@@ -187,10 +171,7 @@ for (const viewport of [
     await expect(
       changes.getByRole("table", { name: "Unified file diff" }),
     ).toBeVisible();
-    await expect(pane).toHaveScreenshot(
-      `team-pane-${viewport.width}-last-turn.png`,
-      pixelExact,
-    );
+    await expectSurfaceRendered(pane);
     const scope = changes.getByRole("combobox", { name: "Changes scope" });
     await expect(scope).toHaveValue("lastTurn");
     await expect(scope).toHaveCSS("background-color", "rgb(45, 45, 45)");

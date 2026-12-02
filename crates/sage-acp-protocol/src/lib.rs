@@ -7,7 +7,7 @@
 //! identities. Behind `fixture`, it also holds the native replay catalogue.
 //!
 //! Invariant: no I/O, no async and no SQLite here, and no other Sage crate
-//! but `sage-core`. Code that needs them belongs in `sage-acp` or above.
+//! but `sage-core`. Code that needs them belongs in `sage_lib::acp` or above.
 
 pub mod access_mode;
 pub mod codex_compatibility;
@@ -28,4 +28,5 @@ pub mod scheduler;
 pub mod session_config;
 pub mod session_control;
 pub mod usage;
+#[cfg(any(test, feature = "test-support"))]
 pub mod wire;

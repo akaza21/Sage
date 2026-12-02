@@ -11,7 +11,7 @@ import {
 export type DescribedKeymapBinding = KeymapBinding & { description: string };
 
 /**
- * Shortcuts CodeMirror handles (EP-03), kept out of the startup bundle's
+ * Shortcuts CodeMirror handles, kept out of the startup bundle's
  * `KEYMAP_BINDINGS`. A test keeps `editorEditing.ts` binding the same chords.
  */
 export const EDITOR_EDITING_BINDINGS: readonly DescribedKeymapBinding[] =
@@ -122,7 +122,7 @@ const findToggle = (id: string, label: string, key: string) =>
   });
 
 /**
- * Shortcuts the find bar handles itself (EP-04), as in VS Code. A test keeps
+ * Shortcuts the find bar handles itself, as in VS Code. A test keeps
  * `FileFindBar.tsx` answering the same chords.
  */
 export const FIND_BAR_BINDINGS: readonly DescribedKeymapBinding[] =

@@ -1,7 +1,7 @@
 import { resourceKey } from "../../../domain/resourceIdentity";
 import type { FileGitBase, ResourceRef } from "../../../domain/workbench";
 
-export const MAX_GUTTER_BASE_BYTES = 16 * 1024 * 1024;
+const MAX_GUTTER_BASE_BYTES = 16 * 1024 * 1024;
 const MAX_REMEMBERED_FILES = 512;
 
 type ReadBase = (

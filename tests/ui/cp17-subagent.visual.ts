@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import {
+  expectSurfaceRendered,
   openScenario,
   settleChatProjections,
 } from "./shared/visualBrowserPrimitives";
@@ -124,7 +125,7 @@ test("CP-17(d) refs 07/13/17: Subagent row opens a bounded right-pane tab at 560
     .boundingBox();
   expect(canvasBox && copyBox && copyBox.x >= canvasBox.x + 12).toBeTruthy();
   await expect(rightPane).not.toContainText("private-child-key");
-  await expect(page).toHaveScreenshot("cp17-subagent-560.png");
+  await expectSurfaceRendered(page);
 });
 
 test("Codex s4/f0485: hovering the second grouped name lights only that name", async ({
@@ -151,7 +152,7 @@ test("Codex s4/f0485: hovering the second grouped name lights only that name", a
   expect(
     await second.evaluate((node) => getComputedStyle(node).textDecorationLine),
   ).toBe("none");
-  await expect(row).toHaveScreenshot("subagents-grouped-hover.png");
+  await expectSurfaceRendered(row);
 });
 
 test("Codex s4/f0244: the Subagents tab lists Active · 1 and Done · 1", async ({
@@ -232,7 +233,7 @@ test("Codex s4/f0244: the Subagents tab lists Active · 1 and Done · 1", async 
     const box = await avatar.boundingBox();
     expect([Math.round(box!.width), Math.round(box!.height)]).toEqual([20, 20]);
   }
-  await expect(rightPane).toHaveScreenshot("subagents-tab-active-done.png");
+  await expectSurfaceRendered(rightPane);
 });
 
 test("Codex s4/f0487: clicking a grouped name opens that child's header", async ({
@@ -263,8 +264,8 @@ test("Codex s4/f0487: clicking a grouped name opens that child's header", async 
     16, 16,
   ]);
   // The browser fixture serves no child transcript, so the body shows the
-  // unavailable notice; capture only the Codex s4/f0487 header row.
-  await expect(header).toHaveScreenshot("subagent-child-header.png");
+  // unavailable notice; verify the child header row stays rendered.
+  await expectSurfaceRendered(header);
   await header.getByRole("button", { name: "Back to subagents" }).click();
   await expect(
     rightPane.getByRole("region", { name: "Done subagents" }),

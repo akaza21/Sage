@@ -149,7 +149,7 @@ pub(crate) const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         }),
         brand: Some(HarnessBrand::Pi),
         known_commands: Some(crate::acp::bindings::pi::known_commands),
-        install_command: Some("npm install -g @mariozechner/pi-coding-agent"),
+        install_command: Some("npm install -g @earendil-works/pi-coding-agent"),
         config_dir_env_var: None,
     },
     KnownHarnessSpec {

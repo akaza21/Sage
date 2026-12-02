@@ -5,7 +5,7 @@ use serde::Serialize;
 pub enum PermissionRequestSource {
     Harness,
     Browser,
-    /// A developer-mode card (ADR-0009b).
+    /// A browser developer-mode permission card.
     BrowserDeveloper,
 }
 

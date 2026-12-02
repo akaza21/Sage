@@ -138,23 +138,16 @@ fn claude_fork_cases_advertise_unstable_fork_and_answer_one_session_fork() {
             json!({"id":5,"method":"session/close"}),
         ]),
     );
-    let initialize = serde_json::to_vec(response(&frames, 1)).unwrap();
-    let offer =
-        crate::acp::bindings::claude::ClaudeCapabilityOffer::from_initialize_bytes(&initialize)
-            .unwrap();
-    assert!(offer.fork_session);
-    assert!(offer.close_session);
+    let session_caps = &response(&frames, 1)["result"]["agentCapabilities"]["sessionCapabilities"];
+    assert!(session_caps["fork"].is_object());
+    assert!(session_caps["close"].is_object());
     assert_eq!(response(&frames, 4)["result"]["sessionId"], FORK);
     let plain = replay_native(
         "claude-turn-completed",
         &claude_requests(&[json!({"id":4,"method":"session/close"})]),
     );
-    let plain = serde_json::to_vec(response(&plain, 1)).unwrap();
-    assert!(
-        !crate::acp::bindings::claude::ClaudeCapabilityOffer::from_initialize_bytes(&plain)
-            .unwrap()
-            .fork_session
-    );
+    let plain_caps = &response(&plain, 1)["result"]["agentCapabilities"]["sessionCapabilities"];
+    assert!(!plain_caps["fork"].is_object());
 }
 
 #[test]

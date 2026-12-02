@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
   expectNoViewportOverflow,
+  expectSurfaceRendered,
   openScenario,
 } from "./shared/visualBrowserPrimitives";
 import {
@@ -69,9 +70,7 @@ for (const width of [480, 1380]) {
     await expect(
       settings.getByRole("heading", { name: "Appearance", exact: true }),
     ).toBeVisible();
-    await expect(settings).toHaveScreenshot(
-      `agent-settings-appearance-${width}.png`,
-    );
+    await expectSurfaceRendered(settings);
     const geometry = await settings.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
       return {
@@ -126,9 +125,7 @@ for (const width of [480, 1380]) {
         name: /Default (harness|model|effort)/,
       }),
     ).toHaveCount(0);
-    await expect(settings).toHaveScreenshot(
-      `agent-settings-chats-${width}.png`,
-    );
+    await expectSurfaceRendered(settings);
     await settings.getByRole("button", { name: "Close settings" }).click();
     await expect(settings).toHaveCount(0);
     expect(

@@ -13,8 +13,6 @@ use super::decode::{
     category_label, fits_permission_payload, object, object_value, offered_option_kinds, rpc_id,
     string, transition_tool,
 };
-#[cfg(test)]
-use super::decode_frame;
 use super::permission_text::card_summary;
 use super::{AdapterEvent, StandardAcpTranslator, TranslationError};
 use crate::acp::bindings::command_summary::{CommandSummaryError, sanitize_command_summary};
@@ -26,15 +24,6 @@ const COMMAND_HIDDEN: &str =
     "command hidden: contains content Sage will not display; review before approving";
 
 impl StandardAcpTranslator {
-    #[cfg(test)]
-    pub(crate) fn translate_permission_request(
-        &mut self,
-        raw: &[u8],
-    ) -> Result<Vec<AdapterEvent>, TranslationError> {
-        let frame = decode_frame(raw)?;
-        self.translate_permission_request_value(frame)
-    }
-
     pub(crate) fn translate_permission_request_value(
         &mut self,
         frame: Value,

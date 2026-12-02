@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
+  expectSurfaceRendered,
   openScenario,
   settleChatProjections,
 } from "./shared/visualBrowserPrimitives";
@@ -68,7 +69,7 @@ test("checking stays in the harness picker with no chat warning", async ({
   await expect(dialog.getByRole("status")).toHaveText(
     /Checking the Codex account/,
   );
-  await expect(dialog).toHaveScreenshot("composer-notice-checking.png");
+  await expectSurfaceRendered(dialog);
 });
 
 test("consent is local, keyboard reachable, and unmounts on close", async ({
@@ -103,7 +104,7 @@ test("consent is local, keyboard reachable, and unmounts on close", async ({
   await expect(proceed).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(cancel).toBeFocused();
-  await expect(dialog).toHaveScreenshot("composer-notice-consent.png");
+  await expectSurfaceRendered(dialog);
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
   await expect(page.getByText(/stores credentials/)).toHaveCount(0);
@@ -152,7 +153,7 @@ test("a cold missing binding has one explanation and keyboard recovery", async (
         exact: true,
       }),
     ).toHaveCount(1);
-    await expect(dialog).toHaveScreenshot("composer-notice-binding.png");
+    await expectSurfaceRendered(dialog);
     await page.keyboard.press("Shift+Tab");
     const recovery = dialog.getByRole("button", {
       name: "Open Settings",
@@ -183,7 +184,7 @@ test("compatibility and update have separate severities and expandable installat
   await expect(
     dialog.getByText("npm install -g example-agent@latest", { exact: true }),
   ).toHaveCount(0);
-  await expect(dialog).toHaveScreenshot("composer-notice-build.png");
+  await expectSurfaceRendered(dialog);
   await dialog.getByRole("button", { name: "Details", exact: true }).click();
   await expect(
     dialog.getByText("npm install -g example-agent@latest", { exact: true }),

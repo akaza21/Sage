@@ -5,7 +5,7 @@ import type {
 
 /**
  * Keeps what did not change, so a refresh that finds nothing new re-renders
- * nothing (EP-12). How long Git took is not a change.
+ * nothing. How long Git took is not a change.
  */
 export function shareRepositoryStatus(
   previous: ProjectRepositoryStatus,

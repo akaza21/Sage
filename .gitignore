@@ -41,5 +41,10 @@ npm-debug.log*
 /.cargo/config.toml
 /.cargo/config
 
+# Local agent/editor tooling and internal scratch directories
+/.claude/
+/docs/work-items/
+/tools/
+
 # Old in-checkout throwaway profile from npm run dev (now kept outside the checkout)
 /.sage-dev/

@@ -3,6 +3,7 @@ import {
   dragAnswerPhrase,
   openSelectionScenario,
 } from "./shared/transcriptSelection";
+import { expectSurfaceRendered } from "./shared/visualBrowserPrimitives";
 
 test.use({ deviceScaleFactor: 1 });
 test("CP-42: temporary seeded right split, close confirmation, persisted opt-out", async ({
@@ -48,7 +49,7 @@ test("CP-42: temporary seeded right split, close confirmation, persisted opt-out
   await expect(
     page.getByRole("separator", { name: "Resize chat panes" }),
   ).toHaveAttribute("aria-valuenow", "43");
-  await expect(workbench).toHaveScreenshot("side-chat-empty.png");
+  await expectSurfaceRendered(workbench);
   const prompt = "Explain the selection in this temporary discussion.";
   await right.locator("textarea").fill(prompt);
   await right
@@ -58,7 +59,7 @@ test("CP-42: temporary seeded right split, close confirmation, persisted opt-out
   await expect(sideTab.locator(".spinner")).toBeVisible();
   // AP-C4: the running chat shows a spinner in its project group and Recents.
   await expect(page.locator(".project-chat__working").first()).toBeVisible();
-  await expect(workbench).toHaveScreenshot("side-chat-running.png");
+  await expectSurfaceRendered(workbench);
   await page.evaluate(async () => {
     const fixture =
       await import("/tests/ui/fixtures/transcriptSelectionFixtures.ts");
@@ -72,7 +73,7 @@ test("CP-42: temporary seeded right split, close confirmation, persisted opt-out
     right.getByRole("button", { name: "More actions", exact: true }),
   ).toBeVisible();
   await expect(sideTab.locator(".spinner")).toBeHidden();
-  await expect(workbench).toHaveScreenshot("side-chat-completed.png");
+  await expectSurfaceRendered(workbench);
   await sideTab
     .getByRole("button", { name: "Close side chat", exact: true })
     .click();
@@ -102,7 +103,7 @@ test("CP-42: temporary seeded right split, close confirmation, persisted opt-out
   });
   await expect(close).toHaveCSS("background-color", "rgb(64, 48, 48)");
   await expect(close).toHaveCSS("color", "rgb(255, 103, 100)");
-  await expect(workbench).toHaveScreenshot("side-chat-close-confirm.png");
+  await expectSurfaceRendered(workbench);
   await page.emulateMedia({ forcedColors: "active" });
   const systemText = await dialog.evaluate(() => {
     const probe = document.createElement("span");

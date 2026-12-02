@@ -2,7 +2,7 @@
  * WebKit (the macOS and Linux webview) has no requestIdleCallback, so there the
  * preload waits this long instead of running during startup.
  */
-export const IDLE_PRELOAD_TIMEOUT_MS = 2000;
+const IDLE_PRELOAD_TIMEOUT_MS = 2000;
 
 export function whenIdle(run: () => void): () => void {
   if (typeof window.requestIdleCallback === "function") {

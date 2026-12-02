@@ -35,7 +35,7 @@ export interface FindRequest {
   limit?: number;
 }
 
-export const NO_MATCHES: FindMatches = {
+const NO_MATCHES: FindMatches = {
   ranges: [],
   truncated: false,
   contentLimitExceeded: false,
@@ -51,9 +51,9 @@ function wordAt(content: string, index: number): boolean {
 }
 
 /**
- * IDE-0002's rules, on the WebView's engine: the request's case setting wins,
- * so inline flag groups such as `(?i:…)` are refused, and a pattern that can
- * match empty text is refused rather than yielding endless empty matches.
+ * In-file find regex rules on the WebView's engine: the request's case setting
+ * wins, so inline flag groups such as `(?i:…)` are refused, and a pattern that
+ * can match empty text is refused rather than yielding endless empty matches.
  */
 function compile(query: string, options: FindOptions): RegExp | FindError {
   const flags = options.caseSensitive ? "gu" : "giu";

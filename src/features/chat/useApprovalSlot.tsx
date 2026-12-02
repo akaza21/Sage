@@ -22,7 +22,7 @@ import { ApprovalPart, QuestionPart } from "./lazyParts";
 type PermissionItem = Extract<AcpItem, { kind: "permissionRequest" }>;
 
 /** A keypress this recent means the person is typing; never steal focus. */
-export const TYPING_HOLD_MS = 500;
+const TYPING_HOLD_MS = 500;
 let lastKeyAt = Number.NEGATIVE_INFINITY;
 let lastFocused: Element | null = null;
 let tracking = false;
@@ -54,7 +54,7 @@ export function approvalFocusInReach(pane: Element | null) {
   return Boolean(from.closest(".message-list, .acp-permission-prompt"));
 }
 
-export function approvalFocusAllowed(composer: HTMLElement | null) {
+function approvalFocusAllowed(composer: HTMLElement | null) {
   return (
     Date.now() - lastKeyAt >= TYPING_HOLD_MS &&
     approvalFocusInReach(composer?.closest(".chat-surface") ?? null)

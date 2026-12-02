@@ -5,7 +5,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crate::capture::{AudioCapture, list_input_devices};
-use crate::decoder::{ParakeetEngine, load_wav_pcm16_mono_16k};
+use crate::decoder::ParakeetEngine;
 use crate::protocol::{VOICE_WORKER_ARG, WorkerCommand, WorkerEvent, read_frame, write_frame};
 use crate::segmenter::{SegmentAction, SpeechSegmenter};
 
@@ -218,26 +218,6 @@ fn run_worker_loop() -> Result<(), String> {
                             // Restore unrelated session if stop targeted a stale id.
                             session = Some(active);
                         }
-                    }
-                }
-                WorkerCommand::TranscribeWav { wav_path } => {
-                    let Some(eng) = engine.as_mut() else {
-                        emit(&WorkerEvent::Error {
-                            session_id: None,
-                            message: "Voice model is not loaded.".into(),
-                        })?;
-                        continue;
-                    };
-                    let started = Instant::now();
-                    match load_wav_pcm16_mono_16k(&wav_path).and_then(|pcm| eng.transcribe(&pcm)) {
-                        Ok(text) => emit(&WorkerEvent::TranscribedWav {
-                            text,
-                            elapsed_ms: started.elapsed().as_millis() as u64,
-                        })?,
-                        Err(message) => emit(&WorkerEvent::Error {
-                            session_id: None,
-                            message,
-                        })?,
                     }
                 }
             }

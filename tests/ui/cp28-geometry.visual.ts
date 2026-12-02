@@ -188,7 +188,7 @@ for (const paneWidth of [360, 384]) {
     // A singleton model keeps the same picker trigger as a longer catalog.
     const model = composer.getByRole("button", { name: "Model", exact: true });
     await expect(model).toBeEnabled();
-    // Wave 5 (Codex ref 36): a composer this wide keeps the model label and
+    // A composer this wide keeps the model label and
     // truncates it; icon-only compaction starts at 320px.
     const label = model.locator(".composer__model-label");
     await expect(label).toBeVisible();

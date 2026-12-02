@@ -118,7 +118,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("FileSurface change markers (EP-14)", () => {
+describe("FileSurface change markers", () => {
   it.each(["status change", "finished refresh"])(
     "reloads staged text on a %s and clears visible markers",
     async (refresh) => {

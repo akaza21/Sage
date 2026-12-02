@@ -1,8 +1,11 @@
 node_modules
 dist
+**/dist/
 coverage
 target
-.claude/worktrees
+/.claude/
+/docs/work-items/
+/tools/
 package-lock.json
 *.md
 work

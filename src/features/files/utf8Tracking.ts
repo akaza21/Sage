@@ -35,7 +35,7 @@ export function documentUtf8Length(document: Text): number {
  * splits or joins a surrogate pair is counted with its neighbour; any split the
  * widening causes is identical in both documents and cancels.
  */
-export function utf8Delta(transaction: Transaction): number {
+function utf8Delta(transaction: Transaction): number {
   const before = transaction.startState.doc;
   const after = transaction.newDoc;
   let delta = 0;

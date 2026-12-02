@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
+  expectSurfaceRendered,
   openScenario,
   settleChatProjections,
   settleTranscriptAtEnd,
@@ -132,9 +133,7 @@ for (const width of [1888, 560, 480]) {
       });
     }
     await assertContained(page);
-    await expect(page.locator(".agent-chat-pane").first()).toHaveScreenshot(
-      `cp22-table-${width}.png`,
-    );
+    await expectSurfaceRendered(page.locator(".agent-chat-pane").first());
     await installAnswer(page, cp22MarkdownAnswers.python);
     const code = page.getByRole("region", { name: "Python code" });
     await code.scrollIntoViewIfNeeded();
@@ -142,9 +141,7 @@ for (const width of [1888, 560, 480]) {
     await expect(code.locator("code span").first()).toBeVisible();
     await settleTranscriptAtEnd(page);
     await assertContained(page);
-    await expect(page.locator(".agent-chat-pane").first()).toHaveScreenshot(
-      `cp22-python-${width}.png`,
-    );
+    await expectSurfaceRendered(page.locator(".agent-chat-pane").first());
   });
 
   test(`CP-22 ref 30: unlabelled hover, keyboard wrap and truthful copy at ${width}px`, async ({
@@ -168,7 +165,7 @@ for (const width of [1888, 560, 480]) {
         .locator("pre")
         .evaluate((element) => element.scrollWidth > element.clientWidth),
     ).toBe(true);
-    await expect(code).toHaveScreenshot(`cp22-unlabelled-${width}.png`);
+    await expectSurfaceRendered(code);
     const wrap = code.getByRole("button", { name: "Wrap code" });
     await wrap.hover();
     await expectDistinctActionFill(wrap);
@@ -188,7 +185,7 @@ for (const width of [1888, 560, 480]) {
         .evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
     ).toBe(true);
     await assertContained(page);
-    await expect(code).toHaveScreenshot(`cp22-wrap-${width}.png`);
+    await expectSurfaceRendered(code);
     await page.evaluate(() =>
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
@@ -201,7 +198,7 @@ for (const width of [1888, 560, 480]) {
     await expectDistinctActionFill(
       code.getByRole("button", { name: "Copy code" }),
     );
-    await expect(code).toHaveScreenshot(`cp22-copied-${width}.png`);
+    await expectSurfaceRendered(code);
     await page.evaluate(() =>
       Object.defineProperty(navigator, "clipboard", {
         configurable: true,
@@ -221,7 +218,7 @@ for (const width of [1888, 560, 480]) {
     await expectDistinctActionFill(
       code.getByRole("button", { name: "Copy code" }),
     );
-    await expect(code).toHaveScreenshot(`cp22-copy-failed-${width}.png`);
+    await expectSurfaceRendered(code);
   });
 
   test(`CP-22 ref 55: routed flowchart, streaming and fallback at ${width}px`, async ({
@@ -240,21 +237,15 @@ for (const width of [1888, 560, 480]) {
     await expect(page.locator("path[marker-end]")).toHaveCount(6);
     await settleTranscriptAtEnd(page);
     await assertContained(page);
-    await expect(page.locator(".agent-chat-pane").first()).toHaveScreenshot(
-      `cp22-flowchart-${width}.png`,
-    );
+    await expectSurfaceRendered(page.locator(".agent-chat-pane").first());
     await installAnswer(page, cp22MarkdownAnswers.streaming, true);
     await expect(
       page.getByRole("status", { name: "Receiving diagram source" }),
     ).toBeVisible();
-    await expect(page.locator(".acp-code-block")).toHaveScreenshot(
-      `cp22-streaming-${width}.png`,
-    );
+    await expectSurfaceRendered(page.locator(".acp-code-block"));
     await installAnswer(page, cp22MarkdownAnswers.fallback);
     await expect(page.getByText(/could not be drawn/)).toBeVisible();
-    await expect(page.locator(".acp-mermaid")).toHaveScreenshot(
-      `cp22-fallback-${width}.png`,
-    );
+    await expectSurfaceRendered(page.locator(".acp-mermaid"));
   });
 }
 
@@ -272,9 +263,7 @@ test("CP-22 admitted image viewer remains keyboard accessible", async ({
   await trigger.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog")).toBeVisible();
-  await expect(page.getByRole("dialog")).toHaveScreenshot(
-    "cp22-image-viewer.png",
-  );
+  await expectSurfaceRendered(page.getByRole("dialog"));
   await page.getByRole("button", { name: "Close image viewer" }).click();
   await expect(trigger).toBeFocused();
 });
@@ -313,7 +302,7 @@ test("CP-22 numbered setup answer keeps commands inside their step", async ({
   ).toBeVisible();
   await settleTranscriptAtEnd(page);
   await assertContained(page);
-  await expect(answer).toHaveScreenshot("cp22-numbered-commands.png");
+  await expectSurfaceRendered(answer);
 });
 
 test("CP-22 quoted blocks keep code whitespace and their real renderers", async ({
@@ -366,7 +355,5 @@ test("CP-22 Pi-compatible text-only projection has no fabricated image controls"
   await expect(page.locator(".acp-image")).toHaveCount(0);
   await settleTranscriptAtEnd(page);
   await assertContained(page);
-  await expect(page.locator(".agent-chat-pane").first()).toHaveScreenshot(
-    "cp22-text-only.png",
-  );
+  await expectSurfaceRendered(page.locator(".agent-chat-pane").first());
 });

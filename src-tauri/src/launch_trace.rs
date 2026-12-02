@@ -144,11 +144,6 @@ pub(crate) fn parse_frontend_milestone(name: &str) -> Result<LaunchMilestone, St
 }
 
 #[tauri::command]
-pub(crate) fn get_launch_trace() -> LaunchTraceSnapshot {
-    snapshot()
-}
-
-#[tauri::command]
 pub(crate) fn mark_frontend_launch_milestone(
     milestone: String,
 ) -> Result<LaunchTraceSnapshot, String> {

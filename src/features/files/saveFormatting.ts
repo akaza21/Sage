@@ -7,7 +7,7 @@ export interface SaveFormatOptions {
   insertFinalNewline: boolean;
 }
 
-export function formatContentForSave(
+function formatContentForSave(
   content: string,
   { trimTrailingWhitespace, insertFinalNewline }: SaveFormatOptions,
 ): string {
