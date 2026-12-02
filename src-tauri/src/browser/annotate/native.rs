@@ -47,8 +47,8 @@ impl InspectOverlay for NativeOverlay<'_> {
         let webview = self.webview(label)?;
         let app = webview.app_handle().clone();
         let tab = label.to_owned();
-        devtools::watch_picks(&webview, move |backend_node_id| {
-            super::pick(&app, &tab, backend_node_id);
+        devtools::watch_picks(&webview, move |backend_node_id, session_id| {
+            super::pick(&app, &tab, backend_node_id, session_id);
         })
         .map_err(unavailable)?;
         devtools::set_annotate(&webview, true).map_err(|error| {
@@ -74,6 +74,7 @@ impl InspectOverlay for NativeOverlay<'_> {
         &self,
         label: &str,
         backend_node_id: u64,
+        session_id: Option<&str>,
         freeze: &dyn Fn(),
     ) -> Result<Selection, String> {
         let webview = self.webview(label)?;
@@ -83,7 +84,7 @@ impl InspectOverlay for NativeOverlay<'_> {
             .lock()
             .map_err(|_| "browser unavailable")?
             .openable_url(label)?;
-        let node = devtools::pick_element(&webview, backend_node_id)?;
+        let node = devtools::pick_element(&webview, backend_node_id, session_id)?;
         let picked = element::pick(&node.page, &node.role, &node.name, label, &url)
             .and_then(|picked| {
                 freeze();

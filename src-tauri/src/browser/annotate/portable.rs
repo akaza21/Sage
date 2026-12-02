@@ -28,7 +28,7 @@ impl InspectOverlay for PortableOverlay<'_> {
         platform::bridge().eval_annotate_overlay(&webview, false)
     }
 
-    fn pick(&self, _: &str, _: u64, _: &dyn Fn()) -> Result<Selection, String> {
+    fn pick(&self, _: &str, _: u64, _: Option<&str>, _: &dyn Fn()) -> Result<Selection, String> {
         Err(UNAVAILABLE_REASON
             .unwrap_or("element picking requires CDP bridge")
             .into())

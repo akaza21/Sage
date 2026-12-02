@@ -40,11 +40,15 @@ impl InspectOverlay for Overlay {
         &self,
         label: &str,
         backend_node_id: u64,
+        session_id: Option<&str>,
         freeze: &dyn Fn(),
     ) -> Result<Selection, String> {
+        let suffix = session_id
+            .map(|sid| format!(" session={sid}"))
+            .unwrap_or_default();
         self.calls
             .borrow_mut()
-            .push(format!("pick {label} {backend_node_id}"));
+            .push(format!("pick {label} {backend_node_id}{suffix}"));
         freeze();
         if let Some(probe) = &self.probe {
             self.calls
@@ -297,7 +301,7 @@ fn closing_an_annotating_tab_leaves_no_click_listener_behind() {
     let overlay = Overlay::default();
     let mut mode = AnnotateMode::default();
     mode.start(&overlay, "browser-1").1.unwrap();
-    mode.pick(&overlay, "browser-1", 7, &|| ()).1.unwrap();
+    mode.pick(&overlay, "browser-1", 7, None, &|| ()).1.unwrap();
     assert_eq!(
         *overlay.watching.borrow(),
         BTreeSet::from(["browser-1".into()])
@@ -362,7 +366,13 @@ fn racing_starts_and_leaves_announce_the_final_state_last() {
             std::thread::yield_now();
             Ok(())
         }
-        fn pick(&self, label: &str, _: u64, _: &dyn Fn()) -> Result<Selection, String> {
+        fn pick(
+            &self,
+            label: &str,
+            _: u64,
+            _: Option<&str>,
+            _: &dyn Fn(),
+        ) -> Result<Selection, String> {
             Ok(selection::tests::selection(label))
         }
         fn release(&self, _: &str, _: bool, _: bool) -> Result<(), String> {

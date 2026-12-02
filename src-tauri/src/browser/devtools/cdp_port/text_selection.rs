@@ -10,6 +10,7 @@ use crate::{
 
 use super::{
     CdpPort, CdpTransport,
+    oopif::content_origin,
     select::{ELEMENT_BYTES, PickedNode, READ_TIMEOUT},
     world::left,
 };
@@ -19,7 +20,7 @@ use super::{
 /// and accessible same-origin `<iframe>`s) while strictly blocking form
 /// controls (`<input>`, `<textarea>`, `<select>`) and password, hidden, card,
 /// and one-time-code fields.
-const READ_SELECTION: &str = r#"((viewportRelative) => {
+pub(super) const READ_SELECTION: &str = r#"((viewportRelative) => {
   const MAX_DEPTH = 4;
   const MAX_FRAMES = 16;
   let visited = 0;
@@ -170,15 +171,19 @@ const READ_SELECTION: &str = r#"((viewportRelative) => {
   };
   const found = readWindow(topWin, 0, 0, 0);
   if (found) return found;
-  if (!viewportRelative && hasInaccessibleFrame) {
-    return { probeChildFrames: true, title: topTitle, viewport: topViewport };
+  if (!viewportRelative) {
+    return { probeChildFrames: true, hasInaccessibleFrame, title: topTitle, viewport: topViewport };
   }
   return null;
 })"#;
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum SelectionProbe {
+pub(super) enum SelectionProbe {
     Found {
         found: bool,
         page: PageElement,
@@ -186,6 +191,8 @@ enum SelectionProbe {
     ProbeChildFrames {
         #[serde(rename = "probeChildFrames")]
         probe_child_frames: bool,
+        #[serde(rename = "hasInaccessibleFrame", default = "default_true")]
+        has_inaccessible_frame: bool,
         title: String,
         viewport: Viewport,
     },
@@ -198,29 +205,6 @@ fn selection_label(text: &str) -> String {
         snippet.push('…');
     }
     snippet
-}
-
-fn content_origin(box_model: &Value) -> Option<(f64, f64)> {
-    let quad = box_model["model"]["content"]
-        .as_array()
-        .or_else(|| box_model["model"]["border"].as_array())?;
-    if quad.len() != 8 {
-        return None;
-    }
-    let xs = quad
-        .iter()
-        .step_by(2)
-        .map(Value::as_f64)
-        .collect::<Option<Vec<_>>>()?;
-    let ys = quad
-        .iter()
-        .skip(1)
-        .step_by(2)
-        .map(Value::as_f64)
-        .collect::<Option<Vec<_>>>()?;
-    let left = xs.into_iter().fold(f64::INFINITY, f64::min);
-    let top = ys.into_iter().fold(f64::INFINITY, f64::min);
-    (left.is_finite() && top.is_finite()).then_some((left, top))
 }
 
 impl<T: CdpTransport> CdpPort<T> {
@@ -268,9 +252,18 @@ impl<T: CdpTransport> CdpPort<T> {
             SelectionProbe::Found { found: false, .. } => Ok(None),
             SelectionProbe::ProbeChildFrames {
                 probe_child_frames: true,
+                has_inaccessible_frame,
                 title,
                 viewport,
-            } => self.pick_child_frame_selection(&title, viewport, deadline),
+            } => {
+                if has_inaccessible_frame
+                    && let Some(page) =
+                        self.pick_child_frame_selection(&title, viewport, deadline)?
+                {
+                    return Ok(Some(page));
+                }
+                self.probe_oopif_selection(&title, viewport, deadline)
+            }
             SelectionProbe::ProbeChildFrames {
                 probe_child_frames: false,
                 ..

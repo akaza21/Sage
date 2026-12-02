@@ -55,11 +55,14 @@ impl<T: CdpTransport> CdpPort<T> {
         .and_then(|()| self.inspect_step("Overlay.setInspectMode", &inspect_params()));
         if started.is_err() {
             let _ = self.stop_inspect();
+            return started;
         }
-        started
+        self.start_oopif_inspect();
+        Ok(())
     }
 
     pub(crate) fn stop_inspect(&self) -> Result<(), BrowserFailure> {
+        self.stop_oopif_inspect();
         STOP.into_iter()
             .map(|(method, params)| self.inspect_step(method, params))
             .fold(Ok(()), Result::and)
@@ -88,13 +91,78 @@ impl<T: CdpTransport> CdpPort<T> {
             .observe(method, params, RESULT_BYTES, STEP_TIMEOUT)
             .map(drop)
     }
+
+    pub(super) fn start_oopif_inspect(&self) {
+        self.transport.set_oopif_auto_attach(true, STEP_TIMEOUT);
+        let inspect = inspect_params();
+        let sessions = self.transport.oopif_sessions();
+        self.run_oopif_steps(
+            &sessions,
+            &[
+                ("DOM.enable", "{}"),
+                ("Overlay.enable", "{}"),
+                ("DOM.getDocument", r#"{"depth":0,"pierce":true}"#),
+                ("Overlay.setInspectMode", inspect.as_str()),
+            ],
+        );
+    }
+
+    pub(super) fn pause_oopif_inspect(&self) {
+        let sessions = self.transport.oopif_sessions();
+        self.run_oopif_steps(
+            &sessions,
+            &[
+                (
+                    "Overlay.setInspectMode",
+                    r#"{"mode":"none","highlightConfig":{}}"#,
+                ),
+                ("Overlay.hideHighlight", "{}"),
+            ],
+        );
+    }
+
+    pub(super) fn stop_oopif_inspect(&self) {
+        let mut sessions = self.transport.oopif_sessions();
+        sessions.reverse();
+        self.run_oopif_steps(
+            &sessions,
+            &[
+                (
+                    "Overlay.setInspectMode",
+                    r#"{"mode":"none","highlightConfig":{}}"#,
+                ),
+                ("Overlay.hideHighlight", "{}"),
+                ("Overlay.disable", "{}"),
+                ("DOM.disable", "{}"),
+            ],
+        );
+        self.transport.set_oopif_auto_attach(false, STEP_TIMEOUT);
+    }
+
+    fn run_oopif_steps(
+        &self,
+        sessions: &[crate::browser::devtools::transport::OopifSession],
+        steps: &[(&str, &str)],
+    ) {
+        for session in sessions {
+            for &(method, params) in steps {
+                let _ = self.transport.observe_session(
+                    Some(&session.session_id),
+                    method,
+                    params,
+                    RESULT_BYTES,
+                    STEP_TIMEOUT,
+                );
+            }
+        }
+    }
 }
 
 fn rgba((r, g, b): (u8, u8, u8), a: f64) -> Value {
     json!({"r": r, "g": g, "b": b, "a": a})
 }
 
-pub(super) fn inspect_params() -> String {
+pub(crate) fn inspect_params() -> String {
     let clear = rgba((0, 0, 0), 0.0);
     json!({
         "mode": "searchForNode",
@@ -126,23 +194,16 @@ pub(crate) fn box_model_params(node_id: u64) -> String {
     json!({"nodeId": node_id}).to_string()
 }
 
-/// `None` for a missing, empty or malformed box. The box is in CSS px, while
-/// the hinge is drawn in unzoomed px, so the rectangle is scaled by the page
-/// `zoom` (1.0 at 100%).
-pub(crate) fn outline_params(box_model: &str, zoom: f64) -> Option<String> {
-    if box_model.len() > BOX_MODEL_BYTES || !valid_zoom(zoom) {
+pub(crate) fn box_bounds(box_model: &str) -> Option<(f64, f64, f64, f64)> {
+    if box_model.len() > BOX_MODEL_BYTES {
         return None;
     }
     let model = serde_json::from_str::<Value>(box_model).ok()?;
-    let bounds = quad_bounds(&model["model"]["border"])
-        .or_else(|| quad_bounds(&model["model"]["content"]))?;
-    hinge_rect(bounds, zoom)
+    quad_bounds(&model["model"]["border"]).or_else(|| quad_bounds(&model["model"]["content"]))
 }
 
-/// Fallback for nodes where `DOM.getBoxModel` fails (such as `display: contents`
-/// wrappers or fragmented inline spans): bounds the union of `DOM.getContentQuads`.
-pub(crate) fn quads_outline_params(quads_json: &str, zoom: f64) -> Option<String> {
-    if quads_json.len() > BOX_MODEL_BYTES || !valid_zoom(zoom) {
+pub(crate) fn quads_bounds(quads_json: &str) -> Option<(f64, f64, f64, f64)> {
+    if quads_json.len() > BOX_MODEL_BYTES {
         return None;
     }
     let value = serde_json::from_str::<Value>(quads_json).ok()?;
@@ -157,7 +218,39 @@ pub(crate) fn quads_outline_params(quads_json: &str, zoom: f64) -> Option<String
             None => (left, top, right, bottom),
         });
     }
-    hinge_rect(bounds?, zoom)
+    bounds
+}
+
+pub(crate) fn shifted_outline_params(
+    (left, top, right, bottom): (f64, f64, f64, f64),
+    (dx, dy): (f64, f64),
+    zoom: f64,
+) -> Option<String> {
+    if !valid_zoom(zoom) || !dx.is_finite() || !dy.is_finite() {
+        return None;
+    }
+    hinge_rect((left + dx, top + dy, right + dx, bottom + dy), zoom)
+}
+
+/// `None` for a missing, empty or malformed box. The box is in CSS px, while
+/// the hinge is drawn in unzoomed px, so the rectangle is scaled by the page
+/// `zoom` (1.0 at 100%).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Windows picks.rs calls box_bounds directly")
+)]
+pub(crate) fn outline_params(box_model: &str, zoom: f64) -> Option<String> {
+    shifted_outline_params(box_bounds(box_model)?, (0.0, 0.0), zoom)
+}
+
+/// Fallback for nodes where `DOM.getBoxModel` fails (such as `display: contents`
+/// wrappers or fragmented inline spans): bounds the union of `DOM.getContentQuads`.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Windows picks.rs calls quads_bounds directly")
+)]
+pub(crate) fn quads_outline_params(quads_json: &str, zoom: f64) -> Option<String> {
+    shifted_outline_params(quads_bounds(quads_json)?, (0.0, 0.0), zoom)
 }
 
 fn valid_zoom(zoom: f64) -> bool {
@@ -421,6 +514,15 @@ mod tests {
         );
         assert_eq!(quads_outline_params(r#"{"quads":[]}"#, 1.0), None);
         assert_eq!(quads_outline_params("bad", 1.0), None);
+
+        let shifted: Value = serde_json::from_str(
+            &shifted_outline_params((10.0, 20.0, 110.0, 50.0), (100.0, 80.0), 1.5).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            shifted["hingeConfig"]["rect"],
+            json!({"x": 165.0, "y": 150.0, "width": 150.0, "height": 45.0})
+        );
     }
 
     #[test]

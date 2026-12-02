@@ -20,6 +20,17 @@ pub(crate) struct Settled {
     pub navigation_id: u64,
 }
 
+/// A flattened cross-origin `<iframe>` (OOPIF) CDP session owned by the
+/// current browser tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OopifSession {
+    pub session_id: String,
+    pub target_id: String,
+    /// `None` when directly attached to the main page target;
+    /// `Some(parent_session_id)` when nested inside another OOPIF target.
+    pub parent_session_id: Option<String>,
+}
+
 pub(crate) trait CdpTransport {
     /// Bitmap scale for the raw command's session, including its own device
     /// override, excluding browser zoom and other sessions' overrides.
@@ -66,6 +77,40 @@ pub(crate) trait CdpTransport {
         max_result_bytes: usize,
         timeout: Duration,
     ) -> Result<String, BrowserFailure>;
+
+    /// Permitless CDP read scoped to a flattened child target session
+    /// (`None` or `Some("")` targets the main page session).
+    fn observe_session(
+        &self,
+        session_id: Option<&str>,
+        method: &str,
+        params: &str,
+        max_result_bytes: usize,
+        timeout: Duration,
+    ) -> Result<String, BrowserFailure> {
+        match session_id {
+            None | Some("") => self.observe(method, params, max_result_bytes, timeout),
+            Some(_) => Err(BrowserFailure::Unavailable),
+        }
+    }
+
+    /// Snapshot of active OOPIF iframe sessions attached to this tab.
+    fn oopif_sessions(&self) -> Vec<OopifSession> {
+        Vec::new()
+    }
+
+    /// Bounded one-shot discovery of OOPIF iframe targets owned by this tab
+    /// (for text selection capture before Annotate inspect mode starts).
+    fn probe_oopifs(&self, _timeout: Duration) -> Result<Vec<OopifSession>, BrowserFailure> {
+        Ok(Vec::new())
+    }
+
+    /// Disables auto-attach and detaches sessions discovered by `probe_oopifs`.
+    fn finish_oopif_probe(&self, _sessions: &[OopifSession], _timeout: Duration) {}
+
+    /// Enables or disables main-session OOPIF auto-attach during Annotate
+    /// inspect mode (best-effort; never breaks main-frame Annotate).
+    fn set_oopif_auto_attach(&self, _enable: bool, _timeout: Duration) {}
 
     /// The committed document the next command would act on.
     fn stamp(&self) -> Result<DocumentStamp, BrowserFailure>;

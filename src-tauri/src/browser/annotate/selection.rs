@@ -155,13 +155,14 @@ impl AnnotateMode {
         overlay: &impl InspectOverlay,
         label: &str,
         backend_node_id: u64,
+        session_id: Option<&str>,
         freeze: &dyn Fn(),
     ) -> (Vec<AnnotateChange>, Result<(), String>) {
         if self.tab.as_deref() != Some(label) || self.pending.is_some() {
             return (Vec::new(), Ok(()));
         }
         let mut announced = change(label.to_owned(), true);
-        match overlay.pick(label, backend_node_id, freeze) {
+        match overlay.pick(label, backend_node_id, session_id, freeze) {
             Ok(selection) => {
                 announced.selection = Some(selection.view());
                 self.pending = Some(selection);

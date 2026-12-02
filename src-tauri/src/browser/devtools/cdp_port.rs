@@ -17,6 +17,7 @@ mod act;
 pub(super) mod evaluate;
 pub(super) mod highlight;
 pub(super) mod inspect;
+pub(super) mod oopif;
 pub(super) mod outcome;
 pub(super) mod page_context;
 mod screenshot;

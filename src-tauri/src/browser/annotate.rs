@@ -75,6 +75,7 @@ pub(crate) trait InspectOverlay {
         &self,
         label: &str,
         backend_node_id: u64,
+        session_id: Option<&str>,
         freeze: &dyn Fn(),
     ) -> Result<Selection, String>;
     /// Captures the page's currently highlighted text selection when present,
@@ -154,10 +155,13 @@ impl Annotate {
         overlay: &impl InspectOverlay,
         label: &str,
         backend_node_id: u64,
+        session_id: Option<&str>,
         announce: impl Fn(AnnotateChange),
     ) -> Result<(), String> {
         self.run(announce, |mode| {
-            mode.pick(overlay, label, backend_node_id, &|| self.freeze(label))
+            mode.pick(overlay, label, backend_node_id, session_id, &|| {
+                self.freeze(label)
+            })
         })
     }
 
@@ -373,17 +377,19 @@ pub(crate) async fn set(
 
 /// Runs on its own thread: the report arrives on the main thread, which the
 /// pick's CDP calls need free.
-pub(crate) fn pick(app: &AppHandle, label: &str, backend_node_id: u64) {
+pub(crate) fn pick(app: &AppHandle, label: &str, backend_node_id: u64, session_id: Option<String>) {
     let app = app.clone();
     let label = label.to_owned();
     std::thread::spawn(move || {
         let state = app.state::<BrowserState>();
         let overlay = overlay_bridge(&state, &app);
-        let _ = state
-            .annotate
-            .pick(&overlay, &label, backend_node_id, |change| {
-                emit(&app, change)
-            });
+        let _ = state.annotate.pick(
+            &overlay,
+            &label,
+            backend_node_id,
+            session_id.as_deref(),
+            |change| emit(&app, change),
+        );
     });
 }
 

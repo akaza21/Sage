@@ -21,7 +21,7 @@ const FRAME_BYTES: usize = 8_000_000;
 /// one-time-code fields stay skipped/redacted. Text the user cannot see is
 /// skipped, and elements inside same-origin iframes shift their boxes into
 /// top-page coordinates.
-const READ_ELEMENT: &str = r#"function () {
+pub(super) const READ_ELEMENT: &str = r#"function (viewportRelative) {
   const root = this;
   if (!root || root.nodeType !== 1) return null;
   const doc = root.ownerDocument || document;
@@ -99,6 +99,8 @@ const READ_ELEMENT: &str = r#"function () {
   } catch {}
   const topVv = topWin.visualViewport;
   const topDoc = topWin.document;
+  const scrollOffsetX = viewportRelative ? 0 : topWin.scrollX;
+  const scrollOffsetY = viewportRelative ? 0 : topWin.scrollY;
   return {
     selector: anchored.join(' > '),
     positional: positional.join(' > '),
@@ -106,7 +108,7 @@ const READ_ELEMENT: &str = r#"function () {
     sensitive,
     controls,
     title: (topDoc.title || '').slice(0, 1024),
-    rect: { x: rect.left + offsetX + topWin.scrollX, y: rect.top + offsetY + topWin.scrollY, width: rect.width, height: rect.height },
+    rect: { x: rect.left + offsetX + scrollOffsetX, y: rect.top + offsetY + scrollOffsetY, width: rect.width, height: rect.height },
     viewport: { x: topVv.pageLeft, y: topVv.pageTop, width: topWin.innerWidth / topVv.scale, height: topWin.innerHeight / topVv.scale, clientWidth: topVv.width, clientHeight: topVv.height, scale: topWin.devicePixelRatio * topVv.scale },
   };
 }"#;
@@ -119,9 +121,27 @@ pub(crate) struct PickedNode {
 }
 
 impl<T: CdpTransport> CdpPort<T> {
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "tests call the main-session convenience form")
+    )]
     pub(crate) fn pick_element(&self, backend_node_id: u64) -> Result<PickedNode, BrowserFailure> {
+        self.pick_element_in_session(backend_node_id, None)
+    }
+
+    pub(crate) fn pick_element_in_session(
+        &self,
+        backend_node_id: u64,
+        session_id: Option<&str>,
+    ) -> Result<PickedNode, BrowserFailure> {
         let before = self.stamp()?;
-        let picked = self.read_element(backend_node_id, before.navigation_id);
+        let deadline = Instant::now() + READ_TIMEOUT;
+        let picked = match session_id.filter(|id| !id.is_empty()) {
+            Some(sid) => {
+                self.read_oopif_element(sid, backend_node_id, before.navigation_id, deadline)
+            }
+            None => self.read_element(backend_node_id, before.navigation_id),
+        };
         let picked = picked.and_then(|(page, role, name)| {
             self.pause_inspect()?;
             let frame = self.capture_frame()?;
@@ -229,6 +249,7 @@ impl<T: CdpTransport> CdpPort<T> {
     /// outline goes one round trip after hovering ends, as in `stop_inspect`, so
     /// the frozen frame never shows it.
     fn pause_inspect(&self) -> Result<(), BrowserFailure> {
+        self.pause_oopif_inspect();
         let deadline = Instant::now() + READ_TIMEOUT;
         self.read(
             "Overlay.setInspectMode",

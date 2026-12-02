@@ -18,6 +18,7 @@ use windows_core::{Interface, PCWSTR};
 pub(super) struct Dispatch {
     pub issued: Option<Arc<AtomicBool>>,
     pub session: Option<Arc<Session>>,
+    pub raw_session_id: Option<String>,
 }
 
 use crate::acp::browser::BrowserFailure;
@@ -80,6 +81,30 @@ pub(in crate::browser) fn call(
         timeout,
         None,
         Dispatch::default(),
+    )
+}
+
+pub(in crate::browser) fn call_session(
+    webview: &Webview,
+    session_id: Option<&str>,
+    method: &str,
+    params: &str,
+    max_result_bytes: usize,
+    timeout: Duration,
+) -> Result<String, BrowserFailure> {
+    let raw_session_id = session_id.filter(|id| !id.is_empty()).map(str::to_owned);
+    call_with_permit(
+        webview,
+        method,
+        params,
+        max_result_bytes,
+        timeout,
+        None,
+        Dispatch {
+            issued: None,
+            session: None,
+            raw_session_id,
+        },
     )
 }
 
@@ -178,6 +203,20 @@ pub(super) fn call_with_permit(
                             }
                             .map_err(|_| BrowserFailure::Unavailable)
                         });
+                    }
+                    if let Some(session_id) = &dispatch.raw_session_id {
+                        let session = wide(session_id);
+                        return unsafe {
+                            core.cast::<ICoreWebView2_11>().and_then(|core| {
+                                core.CallDevToolsProtocolMethodForSession(
+                                    PCWSTR(session.as_ptr()),
+                                    PCWSTR(method.as_ptr()),
+                                    PCWSTR(params.as_ptr()),
+                                    &completed,
+                                )
+                            })
+                        }
+                        .map_err(|_| BrowserFailure::Unavailable);
                     }
                     unsafe {
                         core.CallDevToolsProtocolMethod(

@@ -43,6 +43,8 @@ pub(crate) use native::pick_text_selection;
 #[cfg(windows)]
 pub(crate) use native::set_annotate;
 #[cfg(windows)]
+mod oopif_native;
+#[cfg(windows)]
 mod picks;
 #[cfg(windows)]
 pub(crate) use picks::{unwatch_picks, watch_picks};

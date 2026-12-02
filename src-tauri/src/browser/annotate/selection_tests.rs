@@ -58,7 +58,7 @@ fn annotating(overlay: &Overlay, label: &str) -> AnnotateMode {
 
 fn picked(overlay: &Overlay, label: &str) -> AnnotateMode {
     let mut mode = annotating(overlay, label);
-    mode.pick(overlay, label, 7, &|| ()).1.unwrap();
+    mode.pick(overlay, label, 7, None, &|| ()).1.unwrap();
     mode
 }
 
@@ -66,7 +66,7 @@ fn picked(overlay: &Overlay, label: &str) -> AnnotateMode {
 fn a_click_while_annotating_picks_the_element_and_announces_where_it_is() {
     let overlay = Overlay::default();
     let mut mode = annotating(&overlay, "browser-1");
-    let (changes, result) = mode.pick(&overlay, "browser-1", 7, &|| ());
+    let (changes, result) = mode.pick(&overlay, "browser-1", 7, None, &|| ());
     assert_eq!(result, Ok(()));
     assert_eq!(
         serde_json::to_value(&changes).unwrap(),
@@ -95,22 +95,22 @@ fn clicks_on_other_tabs_after_leaving_or_while_an_element_waits_are_ignored() {
     let overlay = Overlay::default();
     let mut mode = AnnotateMode::default();
     assert_eq!(
-        mode.pick(&overlay, "browser-1", 7, &|| ()),
+        mode.pick(&overlay, "browser-1", 7, None, &|| ()),
         (vec![], Ok(()))
     );
     let mut mode_on = picked(&overlay, "browser-1");
     assert_eq!(
-        mode_on.pick(&overlay, "browser-1", 8, &|| ()),
+        mode_on.pick(&overlay, "browser-1", 8, None, &|| ()),
         (vec![], Ok(()))
     );
     assert_eq!(
-        mode_on.pick(&overlay, "browser-2", 8, &|| ()),
+        mode_on.pick(&overlay, "browser-2", 8, None, &|| ()),
         (vec![], Ok(()))
     );
     mode.start(&overlay, "browser-3").1.unwrap();
     mode.leave(&overlay, "browser-3", Exit::Reveal).1.unwrap();
     assert_eq!(
-        mode.pick(&overlay, "browser-3", 9, &|| ()),
+        mode.pick(&overlay, "browser-3", 9, None, &|| ()),
         (vec![], Ok(()))
     );
     let picks = overlay
@@ -125,7 +125,7 @@ fn a_failed_pick_keeps_annotate_on_and_says_why() {
     let mut overlay = Overlay::default();
     overlay.refuse_pick = true;
     let mut mode = annotating(&overlay, "browser-1");
-    let (changes, result) = mode.pick(&overlay, "browser-1", 7, &|| ());
+    let (changes, result) = mode.pick(&overlay, "browser-1", 7, None, &|| ());
     assert_eq!(result, Ok(()));
     let mut expected = on("browser-1");
     expected.error = Some("pick refused".into());
@@ -224,7 +224,7 @@ fn the_frame_is_served_only_for_the_waiting_element() {
     let overlay = Overlay::default();
     let mut mode = annotating(&overlay, "browser-1");
     assert!(mode.frame("browser-1").is_err());
-    mode.pick(&overlay, "browser-1", 7, &|| ()).1.unwrap();
+    mode.pick(&overlay, "browser-1", 7, None, &|| ()).1.unwrap();
     assert_eq!(mode.frame("browser-1").unwrap().jpeg_base64, "/9j/AAAA");
     assert!(mode.frame("browser-2").is_err());
 }
@@ -286,14 +286,18 @@ fn the_lock_free_frozen_copy_follows_the_waiting_element() {
         .run(|_| (), |mode| mode.start(&overlay, "browser-4"))
         .unwrap();
     assert!(!annotate.is_frozen("browser-4"));
-    annotate.pick(&overlay, "browser-4", 1, |_| ()).unwrap();
+    annotate
+        .pick(&overlay, "browser-4", 1, None, |_| ())
+        .unwrap();
     assert!(annotate.is_frozen("browser-4"));
     assert!(!annotate.is_frozen("browser-1"));
     annotate
         .run(|_| (), |mode| mode.cancel(&overlay, "browser-4", false))
         .unwrap();
     assert!(!annotate.is_frozen("browser-4"));
-    annotate.pick(&overlay, "browser-4", 1, |_| ()).unwrap();
+    annotate
+        .pick(&overlay, "browser-4", 1, None, |_| ())
+        .unwrap();
     annotate
         .run(
             |_| (),
@@ -312,7 +316,9 @@ fn the_page_is_marked_frozen_before_it_hides() {
     annotate
         .run(|_| (), |mode| mode.start(&overlay, "browser-4"))
         .unwrap();
-    annotate.pick(&overlay, "browser-4", 1, |_| ()).unwrap();
+    annotate
+        .pick(&overlay, "browser-4", 1, None, |_| ())
+        .unwrap();
     assert_eq!(
         overlay.calls()[1..],
         ["pick browser-4 1", "hide frozen=true", "focus main"]
@@ -323,7 +329,9 @@ fn the_page_is_marked_frozen_before_it_hides() {
         .run(|_| (), |mode| mode.cancel(&overlay, "browser-4", false))
         .unwrap();
     overlay.refuse_pick = true;
-    annotate.pick(&overlay, "browser-4", 2, |_| ()).unwrap();
+    annotate
+        .pick(&overlay, "browser-4", 2, None, |_| ())
+        .unwrap();
     assert!(!annotate.is_frozen("browser-4"));
 }
 
@@ -452,7 +460,9 @@ fn hide_during_zoom_release(cover: bool) {
     annotate
         .run(|_| (), |mode| mode.start(&overlay, "browser-1"))
         .unwrap();
-    annotate.pick(&overlay, "browser-1", 7, |_| ()).unwrap();
+    annotate
+        .pick(&overlay, "browser-1", 7, None, |_| ())
+        .unwrap();
     let hidden = annotate.clone();
     overlay.before_release = Some(Box::new(move || {
         // The real main-thread hide/cover happens after zoom sampled covered.
@@ -508,7 +518,9 @@ fn a_cover_opening_and_closing_after_the_zoom_sample_defers_the_skipped_show() {
     annotate
         .run(|_| (), |mode| mode.start(&overlay, "browser-1"))
         .unwrap();
-    annotate.pick(&overlay, "browser-1", 7, |_| ()).unwrap();
+    annotate
+        .pick(&overlay, "browser-1", 7, None, |_| ())
+        .unwrap();
     let covered = annotate.clone();
     let hidden = visibility.clone();
     overlay.before_release = Some(Box::new(move || {
@@ -534,7 +546,9 @@ fn a_popover_closing_during_cancel_defers_its_show_until_the_selection_is_releas
     annotate
         .run(|_| (), |mode| mode.start(&overlay, "browser-1"))
         .unwrap();
-    annotate.pick(&overlay, "browser-1", 7, |_| ()).unwrap();
+    annotate
+        .pick(&overlay, "browser-1", 7, None, |_| ())
+        .unwrap();
     annotate.hiding("browser-1", true);
     let placed = annotate.clone();
     overlay.before_release = Some(Box::new(move || {
@@ -574,7 +588,9 @@ fn a_zoom_unfreezes_a_covered_page_so_placing_it_shows_it_again() {
     annotate
         .run(|_| (), |mode| mode.start(&overlay, "browser-4"))
         .unwrap();
-    annotate.pick(&overlay, "browser-4", 1, |_| ()).unwrap();
+    annotate
+        .pick(&overlay, "browser-4", 1, None, |_| ())
+        .unwrap();
     assert_eq!(annotate.hiding("browser-4", true), None);
     let announced = std::cell::RefCell::new(Vec::new());
     annotate
@@ -600,7 +616,9 @@ fn a_popover_closing_while_a_zoom_waits_still_shows_the_page() {
     annotate
         .run(|_| (), |mode| mode.start(&overlay, "browser-4"))
         .unwrap();
-    annotate.pick(&overlay, "browser-4", 1, |_| ()).unwrap();
+    annotate
+        .pick(&overlay, "browser-4", 1, None, |_| ())
+        .unwrap();
     assert_eq!(annotate.hiding("browser-4", true), None);
     // The zoom step read the cover, then waited for the lock; meanwhile the
     // popover closed and placing found the page still frozen.
@@ -621,7 +639,9 @@ fn a_put_off_show_is_dropped_when_the_page_hides_again() {
     annotate
         .run(|_| (), |mode| mode.start(&overlay, "browser-4"))
         .unwrap();
-    annotate.pick(&overlay, "browser-4", 1, |_| ()).unwrap();
+    annotate
+        .pick(&overlay, "browser-4", 1, None, |_| ())
+        .unwrap();
     assert!(!annotate.placed("browser-4"));
     assert_eq!(annotate.hiding("browser-4", false), Some(Exit::Hidden));
     annotate
@@ -642,7 +662,13 @@ fn highlighted_text_opens_popover_directly_and_exits_cleanly_on_cancel() {
         fn stop(&self, _: &str, _: bool) -> Result<(), String> {
             Ok(())
         }
-        fn pick(&self, _: &str, _: u64, _: &dyn Fn()) -> Result<Selection, String> {
+        fn pick(
+            &self,
+            _: &str,
+            _: u64,
+            _: Option<&str>,
+            _: &dyn Fn(),
+        ) -> Result<Selection, String> {
             Err("unused".into())
         }
         fn pick_selection(
@@ -700,7 +726,7 @@ fn trigger_toggles_element_hover_and_preserves_open_comment_popover() {
     );
     // Triggering while a comment popover is already open keeps it untouched.
     mode.start(&overlay, "browser-1").1.unwrap();
-    mode.pick(&overlay, "browser-1", 7, &|| ()).1.unwrap();
+    mode.pick(&overlay, "browser-1", 7, None, &|| ()).1.unwrap();
     assert_eq!(
         mode.trigger(&overlay, "browser-1", &|| ()),
         (vec![], Ok(()))

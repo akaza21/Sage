@@ -21,9 +21,9 @@ use super::{
         page_context::{self, CapturedPageContext},
         select::PickedNode,
     },
-    events,
+    events, oopif_native,
     snapshot::DocumentStamp,
-    transport::{CdpTransport, Settled},
+    transport::{CdpTransport, OopifSession, Settled},
 };
 use crate::browser::BrowserState;
 
@@ -106,14 +106,18 @@ pub(crate) fn set_annotate(webview: &Webview, on: bool) -> Result<(), BrowserFai
     }
 }
 
-pub(crate) fn pick_element(webview: &Webview, backend_node_id: u64) -> Result<PickedNode, String> {
+pub(crate) fn pick_element(
+    webview: &Webview,
+    backend_node_id: u64,
+    session_id: Option<&str>,
+) -> Result<PickedNode, String> {
     NativePort::new(NativeTransport {
         developer: None,
         webview: webview.clone(),
         permit: None,
         issued: Arc::new(AtomicBool::new(false)),
     })
-    .pick_element(backend_node_id)
+    .pick_element_in_session(backend_node_id, session_id)
     .map_err(|error| match error {
         BrowserFailure::StaleHandle => "browser page changed; pick the element again".into(),
         _ => "browser element unavailable".into(),
@@ -170,6 +174,7 @@ impl CdpTransport for NativeTransport {
             cdp::Dispatch {
                 issued: Some(self.issued.clone()),
                 session: None,
+                raw_session_id: None,
             },
         )
     }
@@ -192,6 +197,7 @@ impl CdpTransport for NativeTransport {
             cdp::Dispatch {
                 issued: Some(self.issued.clone()),
                 session: Some(session),
+                raw_session_id: None,
             },
         )
     }
@@ -212,6 +218,45 @@ impl CdpTransport for NativeTransport {
         timeout: Duration,
     ) -> Result<String, BrowserFailure> {
         cdp::call(&self.webview, method, params, max_result_bytes, timeout)
+    }
+
+    fn observe_session(
+        &self,
+        session_id: Option<&str>,
+        method: &str,
+        params: &str,
+        max_result_bytes: usize,
+        timeout: Duration,
+    ) -> Result<String, BrowserFailure> {
+        cdp::call_session(
+            &self.webview,
+            session_id,
+            method,
+            params,
+            max_result_bytes,
+            timeout,
+        )
+    }
+
+    fn oopif_sessions(&self) -> Vec<OopifSession> {
+        oopif_native::snapshot_active(self.webview.label())
+    }
+
+    fn probe_oopifs(&self, timeout: Duration) -> Result<Vec<OopifSession>, BrowserFailure> {
+        oopif_native::probe_oopifs(&self.webview, timeout)
+    }
+
+    fn finish_oopif_probe(&self, sessions: &[OopifSession], timeout: Duration) {
+        oopif_native::finish_oopif_probe(&self.webview, sessions, timeout);
+    }
+
+    fn set_oopif_auto_attach(&self, enable: bool, timeout: Duration) {
+        if enable {
+            let _ = oopif_native::enable_auto_attach(&self.webview, None, timeout);
+        } else {
+            let sessions = oopif_native::snapshot_active(self.webview.label());
+            oopif_native::finish_oopif_probe(&self.webview, &sessions, timeout);
+        }
     }
 
     fn stamp(&self) -> Result<DocumentStamp, BrowserFailure> {
