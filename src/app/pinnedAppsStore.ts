@@ -189,8 +189,8 @@ export const usePinnedAppsStore = create<PinnedAppsState>((set, get) => ({
                   ? clearThreadOwner({
                       ...tab,
                       status: undefined,
-                      title: result.app.title,
-                      browserUrl: result.app.url,
+                      title: tab.title || result.app.title,
+                      browserUrl: tab.browserUrl ?? result.app.url,
                       favicon: favicon ?? tab.favicon,
                     })
                   : tab,
@@ -216,7 +216,7 @@ export const usePinnedAppsStore = create<PinnedAppsState>((set, get) => ({
           };
         });
         clearPaneOverlays();
-        selectAgentPaneView(null);
+        selectAgentPaneView(null, true);
         const owner = focusedArtifactOwner();
         if (owner) {
           useAgentArtifactFollowStore

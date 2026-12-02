@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Pin } from "../../ui/leanIconNodesLazy";
 import { usePinnedAppsStore } from "../../app/pinnedAppsStore";
+import { useWorkbenchStore } from "../../app/store";
 import { useNativePageLayer } from "../../ui/nativePageLayers";
 import type {
   PinnedAppAccess,
@@ -11,22 +12,24 @@ import "../../workbench/pinned-apps.css";
 
 export default function BrowserPinControl({
   tabId,
-  projectId,
-  url,
-  title,
-  disabled,
+  projectId = null,
+  url = null,
+  title = null,
+  disabled = !url,
 }: {
   tabId: string;
-  projectId: string | null;
-  url: string | null;
-  title: string | null;
-  disabled: boolean;
+  projectId?: string | null;
+  url?: string | null;
+  title?: string | null;
+  disabled?: boolean;
 }) {
   const apps = usePinnedAppsStore((s) => s.apps);
   const refresh = usePinnedAppsStore((s) => s.refresh);
   const pin = usePinnedAppsStore((s) => s.pin);
   const update = usePinnedAppsStore((s) => s.update);
   const unpin = usePinnedAppsStore((s) => s.unpin);
+  const workbenchProjectId = useWorkbenchStore((s) => s.project?.id ?? null);
+  const effectiveProjectId = projectId ?? workbenchProjectId;
   const [open, setOpen] = useState(false);
   const [coords, setCoords] = useState<{ top: number; right: number }>({
     top: 44,
@@ -80,8 +83,8 @@ export default function BrowserPinControl({
   }, [open]);
 
   useEffect(() => {
-    void refresh(projectId);
-  }, [projectId, refresh]);
+    void refresh(effectiveProjectId);
+  }, [effectiveProjectId, refresh]);
 
   const toggleOpen = () => {
     if (!open) {
@@ -115,11 +118,11 @@ export default function BrowserPinControl({
           appId: existing.id,
           title: draftTitle.trim() || existing.title,
           scope,
-          projectId: scope === "project" ? projectId : null,
+          projectId: scope === "project" ? effectiveProjectId : null,
           agentAccess: access,
           keepAlive,
         },
-        projectId,
+        effectiveProjectId,
       );
     } else if (url) {
       await pin(
@@ -128,11 +131,12 @@ export default function BrowserPinControl({
           url,
           title: draftTitle.trim() || undefined,
           scope,
-          projectId: scope === "project" ? (projectId ?? undefined) : undefined,
+          projectId:
+            scope === "project" ? (effectiveProjectId ?? undefined) : undefined,
           agentAccess: access,
           keepAlive,
         },
-        projectId,
+        effectiveProjectId,
       );
     }
     setOpen(false);
@@ -190,7 +194,7 @@ export default function BrowserPinControl({
                     }
                   >
                     <option value="global">Global (all projects)</option>
-                    {projectId ? (
+                    {effectiveProjectId ? (
                       <option value="project">This project only</option>
                     ) : null}
                   </select>
@@ -224,7 +228,7 @@ export default function BrowserPinControl({
                       type="button"
                       className="pinned-apps-popover__btn pinned-apps-popover__btn--danger"
                       onClick={() => {
-                        void unpin(existing.id, projectId).then(() =>
+                        void unpin(existing.id, effectiveProjectId).then(() =>
                           setOpen(false),
                         );
                       }}

@@ -5,7 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
 import {
   agentArtifactFollowRecordFor,
@@ -25,6 +25,7 @@ import type {
   PinnedAppView,
 } from "../ports/nativePinnedAppsPort";
 import { useAgentChangesState } from "./agentChangesState";
+import { useAgentPaneViewsFor } from "./agentPaneViews";
 import { AgentRailAppsSection } from "./AgentRailAppsSection";
 import {
   resetAgentRailViewPrefs,
@@ -168,6 +169,7 @@ afterEach(() => {
   useAgentArtifactFollowStore.getState().clear();
   useAgentChangesState.getState().select(false);
   useWorkbenchStore.setState({
+    project: null,
     tabs: [],
     activeTabId: null,
     userOpenedBrowserTabId: null,
@@ -272,7 +274,7 @@ describe("PinnedAppsSection", () => {
     });
   });
 
-  it("focuses an already-open pinned app across threads, clearing overlays and pinning the right pane", async () => {
+  it("focuses an already-open pinned app across threads, preserves live URL/title, clears overlays, and expands a collapsed pane", async () => {
     installFakeNativeIpc([makePinnedApp()]);
     const owner = {
       projectId: "proj-1",
@@ -293,11 +295,11 @@ describe("PinnedAppsSection", () => {
         {
           id: "browser-5",
           kind: "browser",
-          title: "Gmail",
+          title: "Sent Mail - Gmail",
           position: 0,
           pinned: false,
           dirty: false,
-          browserUrl: "https://mail.google.com/mail/u/0/#inbox",
+          browserUrl: "https://mail.google.com/mail/u/0/#sent",
           ownerChatId: "chat-a",
         } as never,
         {
@@ -312,12 +314,21 @@ describe("PinnedAppsSection", () => {
       activeTabId: "file-1",
     });
 
+    const onExpandedChange = vi.fn();
+    function CollapsedPaneObserver() {
+      useAgentPaneViewsFor("chat-b", false, onExpandedChange);
+      return null;
+    }
+
     render(
-      <PinnedAppsSection
-        currentProjectId="proj-1"
-        addOpen={false}
-        onAddOpenChange={() => undefined}
-      />,
+      <>
+        <CollapsedPaneObserver />
+        <PinnedAppsSection
+          currentProjectId="proj-1"
+          addOpen={false}
+          onAddOpenChange={() => undefined}
+        />
+      </>,
     );
     const gmailButton = await screen.findByRole("button", {
       name: "Open Gmail",
@@ -328,6 +339,7 @@ describe("PinnedAppsSection", () => {
       expect(useWorkbenchStore.getState().activeTabId).toBe("browser-5");
     });
     expect(useAgentChangesState.getState().selected).toBe(false);
+    expect(onExpandedChange).toHaveBeenCalledWith(true);
     const followRecord = agentArtifactFollowRecordFor(
       useAgentArtifactFollowStore.getState().records,
       owner,
@@ -337,8 +349,15 @@ describe("PinnedAppsSection", () => {
     const tab = useWorkbenchStore
       .getState()
       .tabs.find((item) => item.id === "browser-5") as
-      (Record<string, unknown> & { id: string }) | undefined;
+      | (Record<string, unknown> & {
+          id: string;
+          title: string;
+          browserUrl?: string;
+        })
+      | undefined;
     expect(tab && "ownerChatId" in tab).toBe(false);
+    expect(tab?.title).toBe("Sent Mail - Gmail");
+    expect(tab?.browserUrl).toBe("https://mail.google.com/mail/u/0/#sent");
   });
 
   it("expands a collapsed Apps rail section when clicking the Pin web app button", async () => {
@@ -390,6 +409,50 @@ describe("PinnedAppsSection", () => {
       expect(
         screen.getByRole("button", { name: "Pin to sidebar" }),
       ).toBeInTheDocument();
+    });
+  });
+
+  it("falls back to workbench project id in BrowserPinControl for sessionless chats", async () => {
+    const { calls } = installFakeNativeIpc([]);
+    useWorkbenchStore.setState({
+      project: { id: "proj-sessionless", name: "Sage", roots: [] } as never,
+    });
+    render(
+      <BrowserPinControl
+        tabId="browser-12"
+        projectId={null}
+        url="https://docs.rs"
+        title="Docs.rs"
+        disabled={false}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.cmd === "browser_pinned_apps_list" &&
+            call.args.projectId === "proj-sessionless",
+        ),
+      ).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Pin to sidebar" }));
+    const scopeSelect = await screen.findByLabelText("Scope");
+    fireEvent.change(scopeSelect, { target: { value: "project" } });
+    fireEvent.click(screen.getByRole("button", { name: "Pin" }));
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.cmd === "browser_pinned_app_pin" &&
+            (call.args.input as { scope?: string; projectId?: string })
+              .scope === "project" &&
+            (call.args.input as { scope?: string; projectId?: string })
+              .projectId === "proj-sessionless",
+        ),
+      ).toBe(true);
     });
   });
 });

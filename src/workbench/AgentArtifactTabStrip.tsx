@@ -3,10 +3,9 @@ import { Pin } from "../ui/leanIconNodesLazy";
 import { useChatArtifacts } from "./chatArtifactsStore";
 import { AgentPaneViewTabs } from "./AgentPaneViewTabs";
 
-import {
-  useSubagentPaneStore,
-  type SubagentPaneTab,
-  type SubagentPaneTarget,
+import type {
+  SubagentPaneTab,
+  SubagentPaneTarget,
 } from "../app/subagentPaneStore";
 import { useRef, type ReactNode } from "react";
 import { lazyParts } from "../features/chat/lazyParts";
@@ -29,8 +28,11 @@ import { BrowserFavicon } from "../features/browser/browserFavicon";
 import { SAGE_BROWSER_TAB_DRAG_MIME } from "../domain/pinnedBrowserApp";
 import { artifactChipStatsForTab } from "./artifactChipStats";
 import { artifactTabParts } from "./agentArtifactTabPresentation";
-import { useAgentChangesState } from "./agentChangesState";
-import { selectAgentPaneView, type AgentPaneView } from "./agentPaneViews";
+import {
+  clearPaneOverlays,
+  selectAgentPaneView,
+  type AgentPaneView,
+} from "./agentPaneViews";
 import "./AgentArtifactPaneTabs.css";
 
 type AgentArtifactTabStripProps = {
@@ -98,10 +100,15 @@ export function AgentArtifactTabStrip({
       ? "A newer resource arrived. Select to follow it."
       : "Pinned to this resource. Select to follow the newest resource.";
   const clearPane = () => {
-    useAgentChangesState.getState().select(false);
-    useSubagentPaneStore.getState().select(false);
+    clearPaneOverlays();
     selectAgentPaneView(null);
   };
+  const activeBrowser =
+    selectedTarget?.kind === "tab"
+      ? artifacts.find(
+          (tab) => tab.id === selectedTarget.tabId && tab.kind === "browser",
+        )
+      : undefined;
   const pendingMark = (pending: boolean, id: string) =>
     pending ? (
       <span
@@ -153,22 +160,21 @@ export function AgentArtifactTabStrip({
                 role="presentation"
                 data-resource-kind={tab.kind}
                 draggable={tab.kind === "browser"}
-                onDragStart={(event) => {
-                  if (tab.kind !== "browser") return;
-                  event.dataTransfer.effectAllowed = "copy";
-                  event.dataTransfer.setData(
-                    SAGE_BROWSER_TAB_DRAG_MIME,
-                    JSON.stringify({
-                      tabId: tab.id,
-                      url: tab.browserUrl,
-                      title: tab.title,
-                    }),
-                  );
-                  event.dataTransfer.setData(
-                    "text/plain",
-                    tab.browserUrl ?? tab.title,
-                  );
-                }}
+                onDragStart={
+                  tab.kind === "browser"
+                    ? (event) => {
+                        event.dataTransfer.effectAllowed = "copy";
+                        event.dataTransfer.setData(
+                          SAGE_BROWSER_TAB_DRAG_MIME,
+                          JSON.stringify({
+                            tabId: tab.id,
+                            url: tab.browserUrl,
+                            title: tab.title,
+                          }),
+                        );
+                      }
+                    : undefined
+                }
               >
                 <button
                   className="tab__activate"
@@ -321,24 +327,15 @@ export function AgentArtifactTabStrip({
           />
         </div>
       </nav>
-      {selectedTarget?.kind === "tab"
-        ? (() => {
-            const active = artifacts.find(
-              (tab) =>
-                tab.id === selectedTarget.tabId && tab.kind === "browser",
-            );
-            return active ? (
-              <BrowserPinPart
-                part="BrowserPinControl"
-                tabId={active.id}
-                projectId={focusedOwner?.projectId ?? null}
-                url={active.browserUrl ?? null}
-                title={active.title}
-                disabled={!active.browserUrl}
-              />
-            ) : null;
-          })()
-        : null}
+      {activeBrowser ? (
+        <BrowserPinPart
+          part="BrowserPinControl"
+          tabId={activeBrowser.id}
+          projectId={focusedOwner?.projectId}
+          url={activeBrowser.browserUrl}
+          title={activeBrowser.title}
+        />
+      ) : null}
       {focusedOwner && record && availableTargets.length > 1 ? (
         <button
           className={`agent-artifact-pane__follow agent-artifact-pane__follow--${record.mode}${
@@ -359,8 +356,7 @@ export function AgentArtifactTabStrip({
           aria-pressed={following}
           title={followTitle}
           onClick={() => {
-            useAgentChangesState.getState().select(false);
-            selectAgentPaneView(null);
+            clearPane();
             useAgentArtifactFollowStore.getState().followLatest(focusedOwner);
             requestAnimationFrame(() => {
               scrollRef.current
