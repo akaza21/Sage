@@ -28,19 +28,60 @@ pub(crate) async fn browser_status(
     state: State<'_, BrowserState>,
     tab_id: String,
 ) -> Result<BrowserNavigation, String> {
-    let webview: Webview = state
-        .tabs
-        .lock()
-        .map_err(|error| error.to_string())?
-        .handle(&tab_id)
-        .cloned()
-        .ok_or("browser tab unavailable")?;
-    let snapshot = state
-        .tabs
-        .lock()
-        .map_err(|error| error.to_string())?
-        .snapshot(&tab_id)
-        .ok_or("browser tab unavailable")?;
+    let mut wake_waits = 0u8;
+    let webview_or_hibernated = loop {
+        enum Lookup {
+            Live(Box<(Webview, super::super::BrowserSnapshot)>),
+            Hibernated(Box<BrowserNavigation>),
+            WaitOpening,
+            Missing,
+        }
+        let lookup = {
+            let tabs = state.tabs.lock().map_err(|error| error.to_string())?;
+            if let Some(webview) = tabs.handle(&tab_id).cloned() {
+                let snapshot = tabs.snapshot(&tab_id).ok_or("browser tab unavailable")?;
+                Lookup::Live(Box::new((webview, snapshot)))
+            } else if tabs.opening.contains(&tab_id) {
+                Lookup::WaitOpening
+            } else if let Some(saved) = tabs.hibernated.get(&tab_id) {
+                let (can_go_back, can_go_forward) = saved.history.bounds();
+                Lookup::Hibernated(Box::new(BrowserNavigation {
+                    tab_id: tab_id.clone(),
+                    url: saved.url.clone().unwrap_or_default(),
+                    title: saved.title.clone(),
+                    favicon: saved.favicon.clone(),
+                    revision: saved.revision.to_string(),
+                    loading: false,
+                    can_go_back,
+                    can_go_forward,
+                    zoom_percent: saved.zoom_percent,
+                    device: None,
+                    device_unconfirmed: false,
+                    error: None,
+                    print_unavailable_reason: None,
+                    annotate_unavailable_reason: None,
+                    device_unavailable_reason: None,
+                }))
+            } else {
+                Lookup::Missing
+            }
+        };
+        match lookup {
+            Lookup::Live(pair) => break Ok(*pair),
+            Lookup::Hibernated(nav) => break Err(*nav),
+            Lookup::WaitOpening if wake_waits < 80 => {
+                wake_waits += 1;
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            Lookup::WaitOpening | Lookup::Missing => {
+                return Err("browser tab unavailable".into());
+            }
+        }
+    };
+    let (webview, snapshot) = match webview_or_hibernated {
+        Ok(live) => live,
+        Err(hibernated) => return Ok(hibernated),
+    };
     let revision = snapshot.revision;
     let result =
         tauri::async_runtime::spawn_blocking(move || navigation_state(&webview, &snapshot))

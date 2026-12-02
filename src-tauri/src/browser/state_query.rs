@@ -57,6 +57,33 @@ impl BrowserState {
         let tabs = self.tabs.lock().map_err(|error| error.to_string())?;
         tabs.settled_tab(label)
     }
+
+    pub(crate) fn tab_exists(&self, label: &str) -> bool {
+        self.tabs.lock().ok().is_some_and(|tabs| {
+            tabs.entries.contains_key(label) || tabs.hibernated.contains_key(label)
+        })
+    }
+
+    pub(crate) fn tab_is_live(&self, label: &str) -> bool {
+        self.tabs
+            .lock()
+            .ok()
+            .is_some_and(|tabs| tabs.entries.contains_key(label))
+    }
+
+    pub(crate) fn set_tab_keep_alive(&self, label: &str, keep_alive: bool) {
+        if let Ok(mut tabs) = self.tabs.lock() {
+            tabs.set_keep_alive(label, keep_alive);
+        }
+    }
+
+    pub(crate) fn pinned_app_lifecycle(&self, app_id: &str) -> (&'static str, Option<String>) {
+        self.tabs
+            .lock()
+            .ok()
+            .map(|tabs| self.pinned_apps.lifecycle_for_record(&tabs, app_id))
+            .unwrap_or(("cold", None))
+    }
 }
 
 impl<T> BrowserTabs<T> {

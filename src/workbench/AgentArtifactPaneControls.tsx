@@ -12,7 +12,7 @@ const BROWSER_TAB_LIMIT_MESSAGE =
   "Browser tab limit reached. Close a browser tab to open another.";
 const browserTabCapacity = (tabs: readonly WorkbenchTab[]) =>
   tabs.filter((tab) => tab.kind === "browser" && tab.status !== "closed")
-    .length < 8;
+    .length < 64;
 
 export function AgentBrowserPaneStatus() {
   const error = useBrowserPaneError((state) => state.error);

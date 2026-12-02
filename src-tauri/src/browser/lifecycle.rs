@@ -194,6 +194,9 @@ pub(super) async fn close_webview_on_main_thread(
                     popups.forget_child(closed_label);
                 }
                 if notify_tab_closed {
+                    if state.pinned_apps.unbind_tab(closed_label).is_some() {
+                        let _ = completion_app.emit_to("main", "browser:pinned-apps-changed", ());
+                    }
                     finish_browser_tab_close(
                         &state.downloads,
                         &state.permissions,
@@ -261,6 +264,7 @@ pub(super) async fn open_browser_tab_tracked(
         .map_err(str::to_owned)?;
     let window = app.get_window("main").ok_or("main window unavailable")?;
     super::residency::ensure_monitor_started(&app, state);
+    super::session_anchor::ensure_parked(&app, state);
     let (label, _opening) = open_with(&state.tabs, &state.clearing_data, url.is_some(), |label| {
         builder::create_tab_webview(&app, &window, &state.profile_dir, label, None)
     })?;
@@ -312,7 +316,10 @@ pub(super) async fn open_browser_tab_tracked(
         })
     });
     match opened {
-        Ok(label) => Ok(label),
+        Ok(label) => {
+            super::virtual_pool::evict_lru_excess(&app, state, Some(&label)).await;
+            Ok(label)
+        }
         Err(error) => {
             if let Ok(mut downloads) = state.downloads.lock() {
                 downloads.forget_tab(&label);

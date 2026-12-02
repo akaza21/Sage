@@ -9,7 +9,10 @@ import {
   type SubagentPaneTarget,
 } from "../app/subagentPaneStore";
 import { useRef, type ReactNode } from "react";
+import { lazyParts } from "../features/chat/lazyParts";
 import { useResourceTabStrip } from "./useResourceTabStrip";
+
+const BrowserPinPart = lazyParts(() => import("./pinnedAppsLazy"));
 
 import {
   agentArtifactPendingTargets,
@@ -23,6 +26,7 @@ import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import type { WorkbenchTab } from "../domain/workbench";
 import { FileKindIcon } from "../features/files/FileKindIcon";
 import { BrowserFavicon } from "../features/browser/browserFavicon";
+import { SAGE_BROWSER_TAB_DRAG_MIME } from "../domain/pinnedBrowserApp";
 import { artifactChipStatsForTab } from "./artifactChipStats";
 import { artifactTabParts } from "./agentArtifactTabPresentation";
 import { useAgentChangesState } from "./agentChangesState";
@@ -148,6 +152,23 @@ export function AgentArtifactTabStrip({
                 key={tab.id}
                 role="presentation"
                 data-resource-kind={tab.kind}
+                draggable={tab.kind === "browser"}
+                onDragStart={(event) => {
+                  if (tab.kind !== "browser") return;
+                  event.dataTransfer.effectAllowed = "copy";
+                  event.dataTransfer.setData(
+                    SAGE_BROWSER_TAB_DRAG_MIME,
+                    JSON.stringify({
+                      tabId: tab.id,
+                      url: tab.browserUrl,
+                      title: tab.title,
+                    }),
+                  );
+                  event.dataTransfer.setData(
+                    "text/plain",
+                    tab.browserUrl ?? tab.title,
+                  );
+                }}
               >
                 <button
                   className="tab__activate"
@@ -300,6 +321,24 @@ export function AgentArtifactTabStrip({
           />
         </div>
       </nav>
+      {selectedTarget?.kind === "tab"
+        ? (() => {
+            const active = artifacts.find(
+              (tab) =>
+                tab.id === selectedTarget.tabId && tab.kind === "browser",
+            );
+            return active ? (
+              <BrowserPinPart
+                part="BrowserPinControl"
+                tabId={active.id}
+                projectId={focusedOwner?.projectId ?? null}
+                url={active.browserUrl ?? null}
+                title={active.title}
+                disabled={!active.browserUrl}
+              />
+            ) : null;
+          })()
+        : null}
       {focusedOwner && record && availableTargets.length > 1 ? (
         <button
           className={`agent-artifact-pane__follow agent-artifact-pane__follow--${record.mode}${

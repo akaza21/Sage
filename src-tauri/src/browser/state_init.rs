@@ -35,18 +35,23 @@ impl BrowserState {
                 .durable_dir()
                 .join(super::browsing_history::FILE_NAME),
         );
+        let pinned_apps = super::pinned_apps::PinnedApps::open(
+            &profile.durable_dir().join(super::pinned_apps::FILE_NAME),
+        );
         let mut tabs = BrowserTabs::new();
         tabs.next_number = next_number;
         tabs.browsing_history = browsing_history.clone();
         Ok(Self {
             profile_dir,
             tabs: Mutex::new(tabs),
+            session_anchor: super::session_anchor::SessionAnchor::default(),
             downloads: Mutex::new(downloads::DownloadRegistry::default()),
             permissions: Mutex::new(site_permissions::SitePermissions::default()),
             popups: Mutex::new(PopupRequests::default()),
             annotate: annotate::Annotate::default(),
             clearing_data: AtomicBool::new(false),
             browsing_history,
+            pinned_apps,
             residency_monitor: AtomicBool::new(false),
             device_updates: Mutex::new(()),
         })

@@ -41,10 +41,12 @@ pub(crate) mod page_context;
 pub(crate) mod page_controls;
 pub(crate) use page_controls::open_external_link;
 pub(crate) mod passwords;
+pub(crate) mod pinned_apps;
 mod platform;
 pub(crate) mod popups;
-mod profile;
+pub(crate) mod profile;
 pub(crate) mod residency;
+mod session_anchor;
 mod shortcuts;
 pub(crate) mod site_permissions;
 mod state_init;
@@ -52,6 +54,7 @@ pub(crate) mod state_query;
 mod tab_title;
 mod teardown;
 pub(crate) mod user_screenshot;
+pub(crate) mod virtual_pool;
 mod visibility;
 
 #[cfg(test)]
@@ -70,17 +73,25 @@ use popups::popup_target;
 #[cfg(test)]
 use profile::browser_profile_dir;
 
-const MAX_BROWSER_TABS: usize = 8;
+/// Bounded logical ceiling for open browser tabs (prevents unbounded frontend
+/// and registry growth while removing the old 8-tab hard refusal).
+const MAX_BROWSER_TABS: usize = 64;
+/// Soft cap on simultaneously live native WebView2 instances. Excess hidden,
+/// unheld tabs are LRU-evicted to `Hibernated` (0 MiB) while keeping URL,
+/// history, favicon, title, and shared disk cookies intact.
+pub(crate) const LIVE_WEBVIEW_SOFT_CAP: usize = 4;
 
 pub(crate) struct BrowserState {
     profile_dir: PathBuf,
     tabs: Mutex<BrowserTabs<Webview>>,
+    session_anchor: session_anchor::SessionAnchor,
     downloads: Mutex<downloads::DownloadRegistry>,
     permissions: Mutex<site_permissions::SitePermissions>,
     popups: Mutex<PopupRequests>,
     annotate: annotate::Annotate,
     clearing_data: AtomicBool,
     browsing_history: browsing_history::BrowsingHistory,
+    pub(crate) pinned_apps: pinned_apps::PinnedApps,
     residency_monitor: AtomicBool,
     #[cfg_attr(
         not(windows),
@@ -96,6 +107,7 @@ impl BrowserState {
     }
 
     pub(crate) fn clear_teardown_after_window_destroy(&self) {
+        self.session_anchor.clear_after_window_destroy();
         if let Ok(tabs) = self.tabs.lock() {
             tabs.teardown.clear_after_window_destroy();
         }
@@ -145,6 +157,8 @@ struct BrowserTab<T> {
     last_error: Option<&'static str>,
     evidence: navigation::NavigationEvidence,
     residency: residency::ResidencyTier,
+    last_active_at: std::time::Instant,
+    keep_alive: bool,
     covered: bool,
     cover_snapshot: Option<String>,
     agent: bool,
@@ -254,11 +268,22 @@ impl<T> BrowserTabs<T> {
                 last_error: None,
                 evidence: navigation::NavigationEvidence::default(),
                 residency: residency::ResidencyTier::Active,
+                last_active_at: std::time::Instant::now(),
+                keep_alive: false,
                 covered: false,
                 cover_snapshot: None,
                 agent: false,
             },
         );
+    }
+
+    pub(crate) fn set_keep_alive(&mut self, label: &str, keep_alive: bool) {
+        if let Some(tab) = self.entries.get_mut(label) {
+            tab.keep_alive = keep_alive;
+        }
+        if let Some(tab) = self.hibernated.get_mut(label) {
+            tab.keep_alive = keep_alive;
+        }
     }
 
     #[cfg(test)]

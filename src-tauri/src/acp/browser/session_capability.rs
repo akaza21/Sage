@@ -4,6 +4,7 @@ mod developer;
 #[cfg(test)]
 pub(crate) use developer::LeaseDeveloperPolicy;
 mod open_tab_commit;
+mod pinned_app;
 mod tab;
 
 use crate::{
@@ -198,7 +199,7 @@ impl BrowserCapabilityDispatch for OpenTabPort {
                     );
                 },
                 || {
-                    let event = serde_json::json!({"projectId":owner.project_id.as_str(),"tabId":label,"url":actual_url});
+                    let event = serde_json::json!({"projectId":owner.project_id.as_str(),"chatId":owner.chat_id.as_str(),"tabId":label,"url":actual_url});
                     app.emit_to("main", "browser:agent-opened", event)
                         .map_err(|_| BrowserFailure::Unavailable)
                 },
@@ -284,6 +285,22 @@ impl BrowserCapability for SessionBrowserCapability {
                     .browser_attachment(&self.project_id, &self.chat_id)
                     .map(|lease| lease.tab_number)
             })
+    }
+
+    fn list_surfaces(
+        &self,
+        include_chat_tabs: bool,
+        include_pinned_apps: bool,
+    ) -> Result<serde_json::Value, BrowserFailure> {
+        pinned_app::list_surfaces(self, include_chat_tabs, include_pinned_apps)
+    }
+
+    fn perform_pinned_app(
+        &mut self,
+        app_id: &str,
+        command: &crate::acp::browser::BrowserCommand,
+    ) -> Result<BrowserResult, crate::acp::browser::PinnedAppCallError> {
+        pinned_app::perform_pinned_app(self, app_id, command)
     }
 
     fn refused(&mut self, request: &BrowserRequest, failure: BrowserFailure) {

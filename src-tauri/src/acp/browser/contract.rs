@@ -255,15 +255,7 @@ pub struct BrowserResponse {
     pub result: BrowserResult,
 }
 
-pub trait BrowserCapability {
-    fn attached_tab_id(&self) -> Option<u64> {
-        None
-    }
-    fn perform(&mut self, request: &BrowserRequest) -> Result<BrowserResult, BrowserFailure>;
-    /// Told when a request fails validation and is never performed, so a
-    /// refused developer-mode call is still audited (ADR-0009b).
-    fn refused(&mut self, _request: &BrowserRequest, _failure: BrowserFailure) {}
-}
+pub use super::pinned_error::BrowserCapability;
 
 pub fn admit_request_json(bytes: &[u8]) -> Result<BrowserRequest, BrowserFailure> {
     admit_count(bytes.len(), BROWSER_LIMITS.request_bytes)?;

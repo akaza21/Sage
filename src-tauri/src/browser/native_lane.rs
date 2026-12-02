@@ -147,10 +147,11 @@ fn boot(app: &mut tauri::App, root: &Path) -> Result<(), Box<dyn std::error::Err
         app.handle().clone(),
     )?);
     app.manage(crate::voice_input::VoiceInputState::default());
-    let webview_dir = profile
-        .webview_dir()
-        .ok_or("the disposable profile has no webview directory")?
-        .to_owned();
+    let webview_dir = crate::browser::profile::win32_webview_path(
+        profile
+            .webview_dir()
+            .ok_or("the disposable profile has no webview directory")?,
+    );
     WebviewWindowBuilder::new(app, "main", WebviewUrl::External("about:blank".parse()?))
         .visible(false)
         .data_directory(webview_dir.clone())

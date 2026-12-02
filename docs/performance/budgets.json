@@ -446,6 +446,12 @@
         "reason": "Browser download rows, transfer actions and their CSS; loads only while the downloads panel is open."
       },
       {
+        "entry": "src/workbench/pinnedAppsLazy.ts",
+        "maxGzipBytes": 5400,
+        "maxCssGzipBytes": 1500,
+        "reason": "Pinned browser apps sidebar section, pin popover, and Zustand store; loads lazily in Agent mode and for active browser tabs."
+      },
+      {
         "entry": "src/features/browser/BrowserSurface.tsx",
         "maxGzipBytes": 8785,
         "maxCssGzipBytes": 3147,
