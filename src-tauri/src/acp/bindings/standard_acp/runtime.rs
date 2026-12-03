@@ -60,6 +60,8 @@ pub(super) struct StandardAcpRuntime {
     deferred: Vec<super::translator::AdapterEvent>,
     safety_alerted: bool,
     title_read: Option<title_read::TitleRead>,
+    artifact_capability: Option<Arc<dyn crate::acp::artifacts::ArtifactCapability>>,
+    artifact_stream: crate::acp::artifacts::ArtifactStreamTracker,
 }
 
 struct ActiveSession {
@@ -136,6 +138,7 @@ impl StandardAcpRuntime {
         project_root: ProjectRootAuthority,
         mcp: McpAdmission,
     ) -> Self {
+        let artifact_capability = mcp.artifact_capability().cloned();
         Self {
             profile,
             source,
@@ -162,6 +165,8 @@ impl StandardAcpRuntime {
             deferred: Vec::new(),
             safety_alerted: false,
             title_read: None,
+            artifact_capability,
+            artifact_stream: crate::acp::artifacts::ArtifactStreamTracker::default(),
         }
     }
 

@@ -168,6 +168,17 @@ pub(in crate::acp::bindings::claude::sdk) enum BridgeEvent {
         name: String,
         input: Value,
     },
+    ToolInputStart {
+        id: String,
+        name: String,
+    },
+    ToolInputDelta {
+        id: String,
+        partial_json: String,
+    },
+    ToolInputStop {
+        id: String,
+    },
     ToolRunning {
         id: String,
     },

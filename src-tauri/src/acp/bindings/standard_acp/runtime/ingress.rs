@@ -273,6 +273,7 @@ impl StandardAcpRuntime {
             }
         }
         if terminal {
+            self.artifact_stream.clear();
             if self.close_pending {
                 self.active = None;
                 self.close_pending = false;

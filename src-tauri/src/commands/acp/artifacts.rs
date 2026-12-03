@@ -136,6 +136,10 @@ fn emit_artifact_summary(
             artifact: record.summary.into(),
             open: false,
             is_new: false,
+            harness_label: None,
+            active_block_text: None,
+            active_section_offset: None,
+            streaming: false,
         };
         let _ = app.emit_to("main", ARTIFACT_UPDATED_EVENT, &payload);
     }

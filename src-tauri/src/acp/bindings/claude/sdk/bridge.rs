@@ -26,6 +26,7 @@ mod permission_suggestions;
 mod questions;
 mod runs;
 mod steer;
+mod stream_artifact;
 mod subagents;
 mod task_plan;
 mod tasks;
@@ -162,6 +163,7 @@ pub(super) struct SdkBridge {
     subagents: BTreeMap<String, subagents::Subagent>,
     /// A subagent's own tool rows: subagent and tool name, by tool use id.
     child_tools: BTreeMap<String, (String, String)>,
+    streaming_artifact_tools: BTreeMap<u64, String>,
     streamed: VecDeque<String>,
     retrying: bool,
     compacting: bool,
@@ -209,6 +211,7 @@ impl SdkBridge {
             tools: BTreeMap::new(),
             subagents: BTreeMap::new(),
             child_tools: BTreeMap::new(),
+            streaming_artifact_tools: BTreeMap::new(),
             streamed: VecDeque::new(),
             retrying: false,
             compacting: false,

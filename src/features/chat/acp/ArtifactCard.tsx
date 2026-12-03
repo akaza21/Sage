@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
   ArrowRight,
   FileText,
@@ -7,6 +8,10 @@ import {
 import { SquareArrowOutUpRight, Workflow } from "../../../ui/leanIconNodesLazy";
 import { openAgentPaneView } from "../../../workbench/agentPaneViewOpen";
 import { submitPromptToChat } from "../../artifacts/artifactActions";
+import type {
+  ArtifactLiveQueryDetail,
+  ArtifactLiveState,
+} from "../../artifacts/artifactLiveTypes";
 import type { ArtifactKind, ArtifactSummary } from "../../artifacts/types";
 import "./artifact-card.css";
 
@@ -19,6 +24,43 @@ const KIND_META: Record<
   html: { label: "HTML", Icon: Globe2 },
 };
 
+const LIVE_EVENT = "sage:artifact-live";
+const LIVE_QUERY_EVENT = "sage:artifact-live-query";
+
+function useCardLiveState(
+  chatId: string,
+  artifactId: string,
+): ArtifactLiveState | null {
+  const [live, setLive] = useState<ArtifactLiveState | null>(() => {
+    if (typeof window === "undefined") return null;
+    const detail: ArtifactLiveQueryDetail = {
+      chatId,
+      artifactId,
+      snapshot: null,
+    };
+    window.dispatchEvent(new CustomEvent(LIVE_QUERY_EVENT, { detail }));
+    return detail.snapshot;
+  });
+
+  useEffect(() => {
+    const onLive = (event: Event) => {
+      const detail = (event as CustomEvent<ArtifactLiveState>).detail;
+      if (
+        !detail ||
+        detail.chatId !== chatId ||
+        detail.artifactId !== artifactId
+      ) {
+        return;
+      }
+      setLive(detail.streaming ? detail : null);
+    };
+    window.addEventListener(LIVE_EVENT, onLive);
+    return () => window.removeEventListener(LIVE_EVENT, onLive);
+  }, [artifactId, chatId]);
+
+  return live;
+}
+
 export function ArtifactCard({
   chatId,
   artifact,
@@ -29,6 +71,8 @@ export function ArtifactCard({
   interactive?: boolean;
 }) {
   const { label, Icon } = KIND_META[artifact.kind];
+  const live = useCardLiveState(chatId, artifact.id);
+  const writing = Boolean(live?.streaming);
 
   const openArtifact = () => {
     openAgentPaneView(
@@ -49,12 +93,17 @@ export function ArtifactCard({
     );
   };
 
+  const subtitle = writing
+    ? `Sage Artifact · ${live?.harnessLabel ? `${live.harnessLabel} writing…` : "Writing…"}`
+    : artifact.summary || `Sage Artifact · v${artifact.version}`;
+
   return (
     <article
-      className="acp-artifact-card"
+      className={`acp-artifact-card${writing ? " acp-artifact-card--writing" : ""}`}
       aria-label={`Artifact ${artifact.title}`}
       data-artifact-id={artifact.id}
       data-artifact-kind={artifact.kind}
+      data-artifact-writing={writing ? "true" : undefined}
     >
       <button
         type="button"
@@ -71,6 +120,16 @@ export function ArtifactCard({
             <span className="acp-artifact-card__version">
               v{artifact.version}
             </span>
+            {writing ? (
+              <span
+                className="acp-artifact-card__live"
+                role="status"
+                aria-live="polite"
+              >
+                <span className="acp-artifact-card__dot" aria-hidden="true" />
+                Writing…
+              </span>
+            ) : null}
             {artifact.unresolvedAnnotationCount > 0 ? (
               <span className="acp-artifact-card__comments">
                 <MessageSquare size={11} aria-hidden="true" />
@@ -78,10 +137,8 @@ export function ArtifactCard({
               </span>
             ) : null}
           </span>
-          {artifact.summary ? (
-            <span className="acp-artifact-card__summary">
-              {artifact.summary}
-            </span>
+          {subtitle ? (
+            <span className="acp-artifact-card__summary">{subtitle}</span>
           ) : null}
         </span>
       </button>

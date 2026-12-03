@@ -1,18 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { useWorkbenchStore } from "../../app/store";
 import { isArtifactAnnotation } from "../../domain/artifactAnnotationContext";
 import { truncateUtf8 } from "../../domain/text";
-import type { ResourceRef } from "../../domain/workbench";
-import { acpDesktop } from "../../services/acpDesktop";
-import { useChatArtifacts } from "../../workbench/chatArtifactsStore";
-import { openAgentPaneView } from "../../workbench/agentPaneViewOpen";
-import { MarkdownBlocks } from "../files/MarkdownBlocks";
-import {
-  renderMarkdownPreview,
-  type MarkdownPreviewBlock,
+import type {
+  MarkdownPreviewBlock,
+  MarkdownPreviewDocument,
 } from "../files/markdownPreview";
 import { ArtifactAnnotationPanel } from "./ArtifactAnnotationPanel";
 import { ArtifactDiagramView } from "./ArtifactDiagramView";
+import { ArtifactEditorialBlocks } from "./ArtifactEditorialBlocks";
 import {
   ArtifactCodeBlock,
   ArtifactSelectionPopover,
@@ -22,14 +25,14 @@ import {
   computeSelectionAnchor,
   findQuoteRange,
   registerArtifactHighlights,
-  sliceAlertDocument,
-  sliceMarkdownDocument,
 } from "./artifactAnchor";
 import {
-  ALERT_ICONS,
-  partitionMarkdownSections,
-  renderArtifactWebLink,
-} from "./artifactMarkdownHelpers";
+  formatEditorialDate,
+  normalizeHarnessTone,
+  resolveActiveBlockIndex,
+} from "./artifactEditorialHelpers";
+import type { ArtifactLiveState } from "./artifactLiveTypes";
+import { useArtifactMarkdownLinks } from "./artifactMarkdownHelpers";
 import {
   MAX_ARTIFACT_ANNOTATION_QUOTE_BYTES,
   type ArtifactAnnotation,
@@ -38,6 +41,10 @@ import {
 
 interface ArtifactMarkdownViewProps {
   artifact: ArtifactRecord;
+  parsedDoc: MarkdownPreviewDocument;
+  liveState: ArtifactLiveState | null;
+  zoomPercent: number;
+  jumpHeadingRequest: { id: string; seq: number } | null;
   busyAnnotationId: string | null;
   onCreateAnnotation: (input: {
     quote: string;
@@ -54,6 +61,10 @@ interface ArtifactMarkdownViewProps {
 
 export function ArtifactMarkdownView({
   artifact,
+  parsedDoc,
+  liveState,
+  zoomPercent,
+  jumpHeadingRequest,
   busyAnnotationId,
   onCreateAnnotation,
   onToggleAttachAnnotation,
@@ -65,6 +76,7 @@ export function ArtifactMarkdownView({
   const containerRef = useRef<HTMLDivElement>(null);
   const articleRef = useRef<HTMLElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const userScrolledUpRef = useRef(false);
 
   const [pendingSelection, setPendingSelection] =
     useState<PendingSelection | null>(null);
@@ -72,7 +84,6 @@ export function ArtifactMarkdownView({
     null,
   );
 
-  const chatArtifacts = useChatArtifacts(artifact.chatId);
   const attachedContext = useWorkbenchStore(
     (state) => state.chatUiById[artifact.chatId]?.attachedContext,
   );
@@ -86,43 +97,11 @@ export function ArtifactMarkdownView({
     return ids;
   }, [attachedContext, artifact.id]);
 
-  const parsedDoc = useMemo(
-    () => renderMarkdownPreview(artifact.content),
-    [artifact.content],
+  const renderLink = useArtifactMarkdownLinks(
+    artifact.projectId,
+    artifact.chatId,
+    parsedDoc,
   );
-
-  const [resolvedLinks, setResolvedLinks] = useState<{
-    document: typeof parsedDoc;
-    projectId: string;
-    links: ({ resource: ResourceRef; lineNumber: number | null } | null)[];
-  } | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    if (!artifact.projectId || parsedDoc.fileLinks.length === 0) {
-      return;
-    }
-    void Promise.all(
-      parsedDoc.fileLinks.map((link) =>
-        link.destination.startsWith("artifact:")
-          ? Promise.resolve(null)
-          : acpDesktop
-              .resolveChatFileReference(artifact.projectId, link.destination)
-              .catch(() => null),
-      ),
-    ).then((links) => {
-      if (active) {
-        setResolvedLinks({
-          document: parsedDoc,
-          projectId: artifact.projectId,
-          links,
-        });
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [artifact.projectId, parsedDoc]);
 
   useEffect(() => {
     const root = articleRef.current;
@@ -135,80 +114,55 @@ export function ArtifactMarkdownView({
     return registerArtifactHighlights("sage-artifact-annotation", ranges);
   }, [artifact.id, artifact.content, artifact.unresolvedAnnotations]);
 
-  const handleOpenLink = useCallback(
-    (index: number) => {
-      const link = parsedDoc.fileLinks[index];
-      if (!link) return;
-      if (link.destination.startsWith("artifact:")) {
-        const targetId = link.destination.slice("artifact:".length).trim();
-        const match = chatArtifacts.find(
-          (item) => item.id === targetId || item.title === targetId,
-        );
-        if (match) {
-          openAgentPaneView(
-            {
-              chatId: artifact.chatId,
-              kind: "artifact",
-              title: match.title,
-              source: match.id,
-            },
-            match.id,
-          );
-        }
-        return;
-      }
-      const hit =
-        resolvedLinks?.document === parsedDoc &&
-        resolvedLinks.projectId === artifact.projectId
-          ? resolvedLinks.links[index]
-          : null;
-      if (!hit) return;
-      const store = useWorkbenchStore.getState();
-      void store.openFile(hit.resource).then(() => {
-        if (hit.lineNumber === null) return;
-        const latest = useWorkbenchStore.getState();
-        void latest.openFileLocation({
-          projectId: artifact.projectId,
-          transitionEpoch: latest.nativeTransitionEpoch,
-          resource: hit.resource,
-          lineNumber: hit.lineNumber,
-          columnNumber: 1,
-          selection: { kind: "caret" },
-        });
-      });
-    },
-    [
-      artifact.chatId,
-      artifact.projectId,
-      chatArtifacts,
-      parsedDoc,
-      resolvedLinks,
-    ],
+  useEffect(() => {
+    const scrollParent = containerRef.current?.closest(
+      ".artifact-surface__body",
+    );
+    if (!(scrollParent instanceof HTMLElement)) return;
+    const onScroll = () => {
+      const gap =
+        scrollParent.scrollHeight -
+        scrollParent.scrollTop -
+        scrollParent.clientHeight;
+      userScrolledUpRef.current = gap > 96;
+    };
+    scrollParent.addEventListener("scroll", onScroll, { passive: true });
+    return () => scrollParent.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (!jumpHeadingRequest) return;
+    const root = articleRef.current;
+    if (!root) return;
+    const target = root.querySelector(
+      `[data-artifact-heading-id="${CSS.escape(jumpHeadingRequest.id)}"]`,
+    );
+    if (target instanceof HTMLElement) {
+      target.scrollIntoView?.({ block: "start", behavior: "smooth" });
+    }
+  }, [jumpHeadingRequest]);
+
+  const activeBlockIndex = useMemo(
+    () =>
+      liveState && (liveState.streaming || liveState.activeBlockText)
+        ? resolveActiveBlockIndex(
+            parsedDoc.blocks,
+            liveState.activeBlockText,
+            liveState.streaming,
+          )
+        : null,
+    [liveState, parsedDoc.blocks],
   );
 
-  const renderLink = useCallback(
-    (index: number) => {
-      const link = parsedDoc.fileLinks[index];
-      if (!link) return null;
-      const resolved =
-        resolvedLinks?.document === parsedDoc &&
-        resolvedLinks.projectId === artifact.projectId
-          ? resolvedLinks.links[index]
-          : null;
-      const isArtifactRef = link.destination.startsWith("artifact:");
-      if (!resolved && !isArtifactRef) return link.label;
-      return (
-        <button
-          type="button"
-          className="artifact-inline-link"
-          onClick={() => handleOpenLink(index)}
-        >
-          {link.label}
-        </button>
-      );
-    },
-    [artifact.projectId, handleOpenLink, parsedDoc, resolvedLinks],
-  );
+  useEffect(() => {
+    if (activeBlockIndex === null || userScrolledUpRef.current) return;
+    const target = articleRef.current?.querySelector(
+      '[data-active-live-block="true"]',
+    );
+    if (target instanceof HTMLElement) {
+      target.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    }
+  }, [activeBlockIndex, liveState?.updatedAt]);
 
   const captureSelection = useCallback(() => {
     const root = articleRef.current;
@@ -216,9 +170,8 @@ export function ArtifactMarkdownView({
     if (!root || !container || typeof window.getSelection !== "function")
       return;
     const selection = window.getSelection();
-    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed)
       return;
-    }
     const range = selection.getRangeAt(0);
     if (!root.contains(range.commonAncestorContainer)) return;
     const text = selection.toString().trim();
@@ -251,11 +204,6 @@ export function ArtifactMarkdownView({
     target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
   }, []);
 
-  const sections = useMemo(
-    () => partitionMarkdownSections(parsedDoc.blocks),
-    [parsedDoc.blocks],
-  );
-
   const renderMarkdownCode = useCallback(
     (block: Extract<MarkdownPreviewBlock, { kind: "code" }>) =>
       block.language.toLowerCase() === "mermaid" ? (
@@ -269,10 +217,24 @@ export function ArtifactMarkdownView({
     [artifact.title],
   );
 
+  const dateLabel = formatEditorialDate(
+    artifact.updatedAt || artifact.createdAt,
+  );
+  const harnessLabel = liveState?.harnessLabel ?? null;
+  const firstBlock = parsedDoc.blocks[0];
+  const startsWithSameH1 =
+    firstBlock?.kind === "heading" &&
+    firstBlock.level === 1 &&
+    firstBlock.text.trim().toLowerCase() ===
+      artifact.title.trim().toLowerCase();
+  const zoomStyle = {
+    "--artifact-zoom": String(zoomPercent / 100),
+  } as CSSProperties;
+
   return (
     <div
       ref={containerRef}
-      className="artifact-markdown"
+      className="artifact-markdown artifact-editorial"
       onMouseDown={(event) => {
         if (
           pendingSelection &&
@@ -285,54 +247,43 @@ export function ArtifactMarkdownView({
     >
       <article
         ref={articleRef}
-        className="artifact-markdown__article"
+        className="artifact-markdown__article artifact-editorial__canvas"
+        style={zoomStyle}
         aria-label={artifact.title}
         onMouseUp={captureSelection}
         onKeyUp={captureSelection}
       >
-        {sections.map((section) => {
-          if (section.alert) {
-            const Icon = ALERT_ICONS[section.alert.kind];
-            const alertDoc = sliceAlertDocument(
-              parsedDoc,
-              section.alertIndex,
-              section.alert,
-            );
-            return (
-              <aside
-                key={section.key}
-                className={`artifact-alert artifact-alert--${section.alert.kind}`}
-                aria-label={section.alert.label}
+        <div className="artifact-editorial__masthead">
+          {!startsWithSameH1 ? (
+            <p className="artifact-editorial__doc-title">{artifact.title}</p>
+          ) : null}
+          <div className="artifact-editorial__meta">
+            {dateLabel ? (
+              <span className="artifact-editorial__meta-pill">{dateLabel}</span>
+            ) : null}
+            {harnessLabel ? (
+              <span
+                className="artifact-editorial__meta-pill artifact-editorial__meta-pill--harness"
+                data-harness={normalizeHarnessTone(harnessLabel)}
               >
-                <div className="artifact-alert__title">
-                  <Icon size={14} aria-hidden="true" />
-                  <span>{section.alert.label}</span>
-                </div>
-                <MarkdownBlocks
-                  document={alertDoc}
-                  renderLink={renderLink}
-                  renderWebLink={renderArtifactWebLink}
-                  renderCode={renderMarkdownCode}
-                />
-              </aside>
-            );
-          }
+                {harnessLabel}
+              </span>
+            ) : null}
+            <span className="artifact-editorial__meta-pill">
+              v{artifact.requestedVersion}
+            </span>
+          </div>
+        </div>
 
-          const subDoc = sliceMarkdownDocument(
-            parsedDoc,
-            section.blocks,
-            section.indices,
-          );
-          return (
-            <MarkdownBlocks
-              key={section.key}
-              document={subDoc}
-              renderLink={renderLink}
-              renderWebLink={renderArtifactWebLink}
-              renderCode={renderMarkdownCode}
-            />
-          );
-        })}
+        <ArtifactEditorialBlocks
+          parsedDoc={parsedDoc}
+          activeBlockIndex={activeBlockIndex}
+          activeKey={String(liveState?.updatedAt ?? 0)}
+          harnessLabel={harnessLabel}
+          streaming={Boolean(liveState?.streaming)}
+          renderLink={renderLink}
+          renderMarkdownCode={renderMarkdownCode}
+        />
 
         {parsedDoc.truncated || parsedDoc.sourceLimitExceeded ? (
           <p className="artifact-status-note">

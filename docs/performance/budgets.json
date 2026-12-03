@@ -629,20 +629,20 @@
       },
       {
         "entry": "src/features/artifacts/ArtifactSurface.tsx",
-        "maxGzipBytes": 10400,
-        "maxCssGzipBytes": 2080,
-        "reason": "Local artifact viewer and chat artifacts list (markdown, diagram, sandboxed HTML, diff, annotations, clickable web links); loads on demand. Measured 10280 B JS, 1993 B CSS."
+        "maxGzipBytes": 13600,
+        "maxCssGzipBytes": 3150,
+        "reason": "Local artifact viewer and editorial live-writing canvas (markdown, ToC, zoom, harness caret, diagram, sandboxed HTML, diff, annotations, clickable web links); loads on demand."
       },
       {
         "entry": "src/features/artifacts/artifactSync.ts",
-        "maxGzipBytes": 540,
-        "reason": "Chat artifact list sync and event subscription; loads dynamically when a chat hydrates or receives artifact updates. Measured 486 B JS."
+        "maxGzipBytes": 1700,
+        "reason": "Chat artifact list sync, live mid-tool-call stream bridge, and event subscription; loads dynamically when a chat hydrates or receives artifact updates."
       },
       {
         "entry": "src/features/chat/acp/ArtifactCard.tsx",
-        "maxGzipBytes": 740,
-        "maxCssGzipBytes": 680,
-        "reason": "Inline chat artifact summary card with Open and Proceed actions; loads only when a turn has artifacts. Measured 679 B JS, 630 B CSS."
+        "maxGzipBytes": 1100,
+        "maxCssGzipBytes": 850,
+        "reason": "Inline chat artifact summary card with live Writing state, Open, and Proceed actions; loads only when a turn has artifacts."
       },
       {
         "entry": "src/features/chat/acp/BrowserOperations.tsx",
