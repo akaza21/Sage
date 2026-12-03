@@ -80,6 +80,7 @@ impl PiRuntime {
         {
             self.commands_pending = false;
         }
+        let artifact_stream_event = self.extract_artifact_stream_event(&record);
         let outputs = match record.and_then(|record| self.ingest_record(record)) {
             Ok(outputs) => outputs,
             Err(error) => {
@@ -133,6 +134,7 @@ impl PiRuntime {
             self.poisoned = true;
             return Err(AdapterRuntimeError::Frame);
         }
+        self.apply_artifact_stream_event(artifact_stream_event, &outputs);
         let advance = self.staged_initialize.is_some()
             && outputs
                 .iter()

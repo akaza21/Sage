@@ -101,6 +101,7 @@ impl PiRuntime {
             title_result: None,
             title_model_override: None,
             artifact_capability: None,
+            artifact_stream: Default::default(),
             #[cfg(test)]
             remove_file_for_test: |path| std::fs::remove_file(path),
         }

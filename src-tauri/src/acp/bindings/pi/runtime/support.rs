@@ -11,7 +11,9 @@ use sage_core::limits::LIMITS;
 use super::PiRuntime;
 use crate::acp::bindings::pi::{AdapterOutput, TerminalOutcome};
 
+mod artifact_stream;
 mod artifacts;
+pub(super) use artifacts::PiArtifactStream;
 mod authority;
 mod bridge;
 mod bridge_ready;
@@ -202,6 +204,7 @@ impl PiRuntime {
                     bridge.used.clear();
                 }
                 self.finish_questions();
+                self.artifact_stream.clear();
                 self.active_turn = None;
                 self.clear_thinking_request();
                 self.deny = None;

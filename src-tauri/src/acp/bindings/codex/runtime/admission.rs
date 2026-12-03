@@ -33,6 +33,7 @@ impl CodexRuntime {
         Self {
             launch_authority: RuntimeLaunchAuthority::metadata_only(),
             mcp: Default::default(),
+            artifact_stream: Default::default(),
             declared_test_commands: Default::default(),
             inner: super::super::state::CodexAdapter::for_test(
                 binding_digest,
@@ -95,6 +96,7 @@ impl CodexRuntime {
         let mut runtime = Self {
             launch_authority: RuntimeLaunchAuthority::metadata_only(),
             mcp,
+            artifact_stream: Default::default(),
             declared_test_commands,
             inner: super::super::state::CodexAdapter::from_admitted_binding(
                 &binding,

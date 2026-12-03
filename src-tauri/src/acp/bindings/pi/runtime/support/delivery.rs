@@ -213,6 +213,7 @@ impl PiRuntime {
     pub(super) fn poison(&mut self) {
         self.poisoned = true;
         self.staged_initialize = None;
+        self.artifact_stream.clear();
     }
 
     pub(super) fn batch_failure(
