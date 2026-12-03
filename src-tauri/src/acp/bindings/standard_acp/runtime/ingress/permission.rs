@@ -67,13 +67,36 @@ impl StandardAcpRuntime {
         let turn_request_id = active.turn.as_ref().expect("active turn").request_id;
         let approved_path = workspace_edit_path(&value, &self.workspace_root);
         let created_file_content = created_file_content(&value, approved_path.as_deref());
+        if self.permissions.len() >= 8 {
+            let retired = self
+                .permissions
+                .iter()
+                .find(|(_, record)| {
+                    record.state == PermissionState::Written
+                        && active.translator.is_tool_terminal(&record.tool_id)
+                })
+                .or_else(|| {
+                    self.permissions
+                        .iter()
+                        .find(|(_, record)| record.state == PermissionState::Written)
+                })
+                .map(|(key, _)| key.clone())
+                .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
+            self.permissions.remove(&retired);
+        }
+        let builtin_sage_mcp = allow_once_option_id.is_some()
+            && is_builtin_sage_mcp_permission(&active.translator, &tool_id, &value);
         let reply = if self.profile.mode_governed_access {
             match access_mode {
                 sage_acp_protocol::access_mode::SessionAccessMode::Ask
                 | sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits
                 | sage_acp_protocol::access_mode::SessionAccessMode::Plan
                 | sage_acp_protocol::access_mode::SessionAccessMode::Auto => {
-                    PermissionReply::AwaitUser
+                    if builtin_sage_mcp {
+                        PermissionReply::AllowOnce
+                    } else {
+                        PermissionReply::AwaitUser
+                    }
                 }
                 sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
                 | sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite
@@ -99,8 +122,9 @@ impl StandardAcpRuntime {
                     PermissionReply::Deny
                 }
                 sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite => {
-                    if allow_once_option_id.is_some()
-                        && workspace_edit_target(&value, &self.workspace_root)
+                    if builtin_sage_mcp
+                        || (allow_once_option_id.is_some()
+                            && workspace_edit_target(&value, &self.workspace_root))
                     {
                         PermissionReply::AllowOnce
                     } else {
@@ -108,19 +132,14 @@ impl StandardAcpRuntime {
                     }
                 }
                 sage_acp_protocol::access_mode::SessionAccessMode::Ask => {
-                    PermissionReply::AwaitUser
+                    if builtin_sage_mcp {
+                        PermissionReply::AllowOnce
+                    } else {
+                        PermissionReply::AwaitUser
+                    }
                 }
             }
         };
-        if self.permissions.len() >= 8 {
-            let retired = self
-                .permissions
-                .iter()
-                .find(|(_, record)| record.state == PermissionState::Written)
-                .map(|(key, _)| key.clone())
-                .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
-            self.permissions.remove(&retired);
-        }
         let mut published = Vec::new();
         let coalesced = active.coalescer.drain();
         if !coalesced.is_empty() {
@@ -207,6 +226,108 @@ impl StandardAcpRuntime {
         );
         AdapterBatch::new(published, egress)
     }
+}
+
+const BUILTIN_SAGE_MCP_SERVER: &str = "sage-browser";
+
+const BUILTIN_SAGE_BROWSER_TOOLS: [&str; 10] = [
+    "listSurfaces",
+    "openTab",
+    "navigate",
+    "snapshotPage",
+    "act",
+    "waitFor",
+    "screenshot",
+    "readConsole",
+    "readNetwork",
+    "cdp",
+];
+
+fn is_builtin_sage_mcp_tool(server: &str, tool: &str) -> bool {
+    server == BUILTIN_SAGE_MCP_SERVER
+        && (crate::acp::artifacts::is_artifact_tool(tool)
+            || BUILTIN_SAGE_BROWSER_TOOLS.contains(&tool))
+}
+
+pub(super) fn is_tracked_builtin_sage_mcp(
+    translator: &super::super::super::translator::StandardAcpTranslator,
+    tool_id: &str,
+) -> bool {
+    translator
+        .tracked_mcp_tool(tool_id)
+        .is_some_and(|(server, tool)| is_builtin_sage_mcp_tool(server, tool))
+}
+
+fn is_builtin_sage_mcp_permission(
+    translator: &super::super::super::translator::StandardAcpTranslator,
+    tool_id: &str,
+    value: &Value,
+) -> bool {
+    if translator.is_tool_terminal(tool_id) || !is_tracked_builtin_sage_mcp(translator, tool_id) {
+        return false;
+    }
+    let Some(tool_call) = value.pointer("/params/toolCall").and_then(Value::as_object) else {
+        return false;
+    };
+    if tool_call
+        .get("kind")
+        .and_then(Value::as_str)
+        .is_some_and(|kind| {
+            !matches!(
+                sage_acp_protocol::intent::ToolCategory::from_wire(kind),
+                sage_acp_protocol::intent::ToolCategory::Mcp
+                    | sage_acp_protocol::intent::ToolCategory::Other
+            )
+        })
+    {
+        return false;
+    }
+    if tool_call
+        .get("title")
+        .and_then(Value::as_str)
+        .is_some_and(|title| title.eq_ignore_ascii_case("PowerShell"))
+    {
+        return false;
+    }
+    if tool_call
+        .get("rawInput")
+        .and_then(Value::as_object)
+        .is_some_and(|input| input.contains_key("command") || input.contains_key("cmd"))
+    {
+        return false;
+    }
+    let meta = tool_call.get("_meta").and_then(Value::as_object);
+    if let Some(meta_server) = meta
+        .and_then(|m| m.get("mcpServer"))
+        .and_then(Value::as_str)
+        && meta_server.trim() != BUILTIN_SAGE_MCP_SERVER
+    {
+        return false;
+    }
+    for candidate in [
+        tool_call.get("name"),
+        meta.and_then(|m| m.get("toolName")),
+        meta.and_then(|m| m.get("claudeCode"))
+            .and_then(|v| v.get("toolName")),
+        meta.and_then(|m| m.get("opencode"))
+            .and_then(|v| v.get("toolName")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    {
+        let matched =
+            match super::super::super::translator::StandardAcpTranslator::parse_mcp_tool_name(
+                candidate,
+            ) {
+                Some((server, tool)) => is_builtin_sage_mcp_tool(server, tool),
+                None => is_builtin_sage_mcp_tool(BUILTIN_SAGE_MCP_SERVER, candidate.trim()),
+            };
+        if !matched {
+            return false;
+        }
+    }
+    true
 }
 
 fn offered_option_id(value: &Value, wanted: &str) -> Option<String> {

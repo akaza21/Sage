@@ -39,6 +39,23 @@ fn exposes_all_five_tools_with_anti_ascii_and_patch_instructions() {
         .find(|t| t["name"] == "sage_patch_artifact")
         .unwrap();
     assert_eq!(patch["inputSchema"]["required"], json!(["id"]));
+
+    for read_only in ["sage_read_artifact", "sage_list_artifacts"] {
+        let tool = tools.iter().find(|t| t["name"] == read_only).unwrap();
+        assert_eq!(tool["annotations"]["readOnlyHint"], json!(true));
+        assert_eq!(tool["annotations"]["destructiveHint"], json!(false));
+        assert_eq!(tool["annotations"]["openWorldHint"], json!(false));
+    }
+    for mutating in [
+        "sage_create_artifact",
+        "sage_update_artifact",
+        "sage_patch_artifact",
+    ] {
+        let tool = tools.iter().find(|t| t["name"] == mutating).unwrap();
+        assert_ne!(tool["annotations"]["readOnlyHint"], json!(true));
+        assert_eq!(tool["annotations"]["destructiveHint"], json!(false));
+        assert_eq!(tool["annotations"]["openWorldHint"], json!(false));
+    }
 }
 
 #[test]
@@ -259,6 +276,18 @@ fn extracts_partial_json_fields_and_streams_create_and_patch_previews() {
     assert_eq!(
         canonical_artifact_tool_name("mcp__sage-browser__sage_patch_artifact"),
         Some("sage_patch_artifact")
+    );
+    assert_eq!(
+        canonical_artifact_tool_name("mcp_sage-browser_sage_create_artifact"),
+        Some("sage_create_artifact")
+    );
+    assert_eq!(
+        canonical_artifact_tool_name("mcp_sage-browser_sage_patch_artifact"),
+        Some("sage_patch_artifact")
+    );
+    assert_eq!(
+        canonical_artifact_tool_name("mcp_sage-browser_sage_update_artifact"),
+        Some("sage_update_artifact")
     );
     assert_eq!(
         extract_active_block_excerpt("# Title\n\nParagraph text", 15).as_deref(),

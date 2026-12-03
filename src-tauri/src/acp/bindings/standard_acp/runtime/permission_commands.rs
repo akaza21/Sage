@@ -265,6 +265,13 @@ impl StandardAcpRuntime {
             | (PermissionState::Written, EgressResolution::Written) => PermissionState::Written,
             _ => return Err(AdapterRuntimeError::EgressIntent),
         };
+        let translator_id =
+            (resolution == EgressResolution::Written).then(|| record.translator_id.clone());
+        if let Some(translator_id) = translator_id
+            && let Some(active) = self.active.as_mut()
+        {
+            active.translator.permission_allow_settled(&translator_id);
+        }
         Ok(())
     }
 

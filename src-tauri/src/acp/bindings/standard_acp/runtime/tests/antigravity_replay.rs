@@ -1017,7 +1017,7 @@ fn replay_scenario_6_usage_limit_429_banner_and_durable_sqlite_row() {
         native_background_terminals: false,
         background_task_output_read: false,
         goal: Default::default(),
-        active_turn_steer: true,
+        active_turn_steer: false,
         child_conversation_projection: false,
         child_transcript_read: false,
         permission_reject_reason: false,
@@ -1093,15 +1093,14 @@ fn replay_scenario_6_usage_limit_429_banner_and_durable_sqlite_row() {
 #[test]
 fn replay_scenario_7_barrier_gated_cancel_steer_and_eof_coalesce_drain() {
     // Part A: Barrier-gated two-thread fake agent driving cancel-steer-eof/frames.jsonl
-    // with ZERO sleeps and ZERO retries.
+    // with ZERO sleeps and ZERO retries. Antigravity negotiates active_turn_steer == false
+    // so mid-turn Steer is rejected (queued by Sage) without disrupting the live turn.
     let mut h = ReplayHarness::new("s7-steer");
     let lines = load_trace("cancel-steer-eof", &h.root, &h.foreign);
 
     let (out_tx, out_rx) = mpsc::sync_channel::<Value>(8);
     let (in_tx, in_rx) = mpsc::sync_channel::<Value>(8);
-    let steer_barrier = Arc::new(Barrier::new(2));
     let cancel_barrier = Arc::new(Barrier::new(2));
-    let sb = Arc::clone(&steer_barrier);
     let cb = Arc::clone(&cancel_barrier);
     let agent_lines = lines.clone();
 
@@ -1114,7 +1113,7 @@ fn replay_scenario_7_barrier_gated_cancel_steer_and_eof_coalesce_drain() {
         assert_eq!(out_rx.recv().unwrap()["method"], "session/new");
         in_tx.send(inbound_response(&agent_lines, 2)).unwrap();
 
-        // 3. Expect primary session/prompt (id 3) -> send pre-steer chunk, then wait at steer barrier
+        // 3. Expect primary session/prompt (id 3) -> send pre-steer chunk, then wait for cancel
         let p = out_rx.recv().unwrap();
         assert_eq!(p["method"], "session/prompt");
         assert_eq!(p["id"], 3);
@@ -1125,33 +1124,9 @@ fn replay_scenario_7_barrier_gated_cancel_steer_and_eof_coalesce_drain() {
             .frame
             .clone();
         in_tx.send(pre_steer).unwrap();
-        sb.wait();
-
-        // 4. Expect mid-turn Steer session/prompt (id 4) -> reply id 4 + echo + post-steer chunk
-        let steer = out_rx.recv().unwrap();
-        assert_eq!(steer["method"], "session/prompt");
-        assert_eq!(steer["id"], 4);
-        in_tx.send(inbound_response(&agent_lines, 4)).unwrap();
-        let echo = agent_lines
-            .iter()
-            .find(|l| {
-                l.frame.pointer("/params/update/sessionUpdate")
-                    == Some(&json!("user_message_chunk"))
-            })
-            .unwrap()
-            .frame
-            .clone();
-        let post_steer = agent_lines
-            .iter()
-            .find(|l| l.frame.pointer("/params/update/messageId") == Some(&json!("steer-msg-2")))
-            .unwrap()
-            .frame
-            .clone();
-        in_tx.send(echo).unwrap();
-        in_tx.send(post_steer).unwrap();
         cb.wait();
 
-        // 5. Expect session/cancel -> settle primary turn id 3 as cancelled
+        // 4. Expect session/cancel -> settle primary turn id 3 as cancelled
         let cancel = out_rx.recv().unwrap();
         assert_eq!(cancel["method"], "session/cancel");
         in_tx.send(inbound_response(&agent_lines, 3)).unwrap();
@@ -1162,6 +1137,10 @@ fn replay_scenario_7_barrier_gated_cancel_steer_and_eof_coalesce_drain() {
     h.runtime
         .ingest(&frame(in_rx.recv().unwrap()), &h.mapper)
         .unwrap();
+    assert!(
+        !h.runtime.capabilities().expect("caps").active_turn_steer,
+        "Antigravity must never advertise active_turn_steer"
+    );
 
     let open = h
         .runtime
@@ -1185,7 +1164,7 @@ fn replay_scenario_7_barrier_gated_cancel_steer_and_eof_coalesce_drain() {
         .unwrap();
     out_tx.send(written(&mut h.runtime, prompt)).unwrap();
 
-    // Receive pre-steer chunk, then release steer barrier.
+    // Receive streaming chunk, then confirm mid-turn Steer is refused so follow-ups queue cleanly.
     let pre = h
         .runtime
         .ingest(&frame(in_rx.recv().unwrap()), &h.mapper)
@@ -1195,59 +1174,13 @@ fn replay_scenario_7_barrier_gated_cancel_steer_and_eof_coalesce_drain() {
             .iter()
             .any(|e| matches!(e, AdapterEvent::Item { .. }))
     );
-    steer_barrier.wait();
-
-    // Send mid-turn steer and verify SteerResponse(accepted: true) closes pre-steer text
-    // and NEVER emits TurnTerminal.
-    let steer = h
-        .runtime
-        .command(AdapterCommand::Steer {
+    assert!(matches!(
+        h.runtime.command(AdapterCommand::Steer {
             prompt: Prompt::new("prompt", "Focus on src-tauri only.").unwrap(),
             client_message_id: RequiredText::new("msg", "m-s7-steer").unwrap(),
-        })
-        .unwrap();
-    out_tx.send(written(&mut h.runtime, steer)).unwrap();
-    let steer_batch = h
-        .runtime
-        .ingest(&frame(in_rx.recv().unwrap()), &h.mapper)
-        .unwrap();
-    assert!(steer_batch.events().iter().any(|e| matches!(
-        e,
-        AdapterEvent::Item {
-            lifecycle: ItemLifecycle::Completed,
-            payload: NormalizedPayload::Text { text },
-            ..
-        } if text.as_str() == "Starting full audit."
-    )));
-    assert!(steer_batch.events().iter().any(|e| matches!(
-        e,
-        AdapterEvent::SteerResponse {
-            request_id: 4,
-            accepted: true
-        }
-    )));
-    assert!(
-        !steer_batch
-            .events()
-            .iter()
-            .any(|e| matches!(e, AdapterEvent::Turn { .. })),
-        "PendingRequest::Steer must NEVER emit TurnTerminal"
-    );
-
-    // Echoed user_message_chunk is absorbed; post-steer text opens a new item key.
-    let echo_batch = h
-        .runtime
-        .ingest(&frame(in_rx.recv().unwrap()), &h.mapper)
-        .unwrap();
-    assert!(matches!(echo_batch.events(), [AdapterEvent::Absorbed]));
-    let post_batch = h
-        .runtime
-        .ingest(&frame(in_rx.recv().unwrap()), &h.mapper)
-        .unwrap();
-    assert!(post_batch.events().iter().any(|e| matches!(
-        e,
-        AdapterEvent::Item { id, .. } if id.external_id.as_str() == "agent-message-1:3"
-    )));
+        }),
+        Err(AdapterRuntimeError::UnsupportedCommand)
+    ));
     cancel_barrier.wait();
 
     // Dispatch session/cancel and verify primary turn settles as Cancelled.

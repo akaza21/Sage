@@ -386,9 +386,17 @@ fn leading_slash_suppresses_attached_context_headers_while_preserving_files() {
 }
 
 #[test]
-fn mid_turn_steer_is_non_terminal_and_rejects_leading_slash() {
+fn antigravity_disables_active_turn_steer_and_rejects_mid_turn_steer_cleanly() {
     let mut fix = make_agy_fixture("steer", 0, McpAdmission::default());
     init_and_open(&mut fix, true);
+
+    assert!(
+        !fix.runtime
+            .capabilities()
+            .expect("agy caps")
+            .active_turn_steer,
+        "Antigravity must disable active_turn_steer so follow-up messages queue cleanly"
+    );
 
     // Start primary turn (id = 3).
     let primary = fix
@@ -402,83 +410,22 @@ fn mid_turn_steer_is_non_terminal_and_rejects_leading_slash() {
     let primary_wire = written(&mut fix.runtime, primary);
     let primary_id = primary_wire["id"].as_u64().expect("primary id");
 
-    // Leading `/` steer must be rejected with UnsupportedCommand.
-    let slash_result = fix.runtime.command(AdapterCommand::Steer {
-        prompt: Prompt::new("prompt", "/compact").unwrap(),
-        client_message_id: RequiredText::new("msg", "m-slash").unwrap(),
-    });
-    assert!(matches!(
-        slash_result,
-        Err(AdapterRuntimeError::UnsupportedCommand)
-    ));
+    // Both leading `/` and regular mid-turn Steer are rejected with UnsupportedCommand.
+    for (msg_id, body) in [
+        ("m-slash", "/compact"),
+        ("m-steer-1", "focus on src-tauri only"),
+    ] {
+        let result = fix.runtime.command(AdapterCommand::Steer {
+            prompt: Prompt::new("prompt", body).unwrap(),
+            client_message_id: RequiredText::new("msg", msg_id).unwrap(),
+        });
+        assert!(matches!(
+            result,
+            Err(AdapterRuntimeError::UnsupportedCommand)
+        ));
+    }
 
-    // Mid-turn steer sends session/prompt (id = 4).
-    let steer = fix
-        .runtime
-        .command(AdapterCommand::Steer {
-            prompt: Prompt::new("prompt", "focus on src-tauri only").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-steer-1").unwrap(),
-        })
-        .expect("steer egress");
-    let steer_wire = written(&mut fix.runtime, steer);
-    assert_eq!(steer_wire["method"], "session/prompt");
-    let steer_id = steer_wire["id"].as_u64().expect("steer id");
-
-    // Steer response with end_turn emits SteerResponse(accepted: true) and NEVER Turn(terminal).
-    let steer_batch = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": steer_id,
-                "result": { "stopReason": "end_turn" }
-            })),
-            &Mapper,
-        )
-        .expect("steer response");
-    assert!(matches!(
-        steer_batch.events(),
-        [AdapterEvent::SteerResponse {
-            request_id,
-            accepted: true
-        }] if *request_id == steer_id
-    ));
-    assert!(
-        !steer_batch
-            .events()
-            .iter()
-            .any(|ev| matches!(ev, AdapterEvent::Turn { .. }))
-    );
-
-    // A second steer that fails with a JSON-RPC error emits accepted: false without killing primary turn.
-    let steer2 = fix
-        .runtime
-        .command(AdapterCommand::Steer {
-            prompt: Prompt::new("prompt", "another steer").unwrap(),
-            client_message_id: RequiredText::new("msg", "m-steer-2").unwrap(),
-        })
-        .expect("second steer");
-    let steer2_id = written(&mut fix.runtime, steer2)["id"].as_u64().unwrap();
-    let steer2_batch = fix
-        .runtime
-        .ingest(
-            &frame(json!({
-                "jsonrpc": "2.0",
-                "id": steer2_id,
-                "error": { "code": -32000, "message": "busy" }
-            })),
-            &Mapper,
-        )
-        .expect("steer error");
-    assert!(matches!(
-        steer2_batch.events(),
-        [AdapterEvent::SteerResponse {
-            request_id,
-            accepted: false
-        }] if *request_id == steer2_id
-    ));
-
-    // Primary turn is still open and settles cleanly on its own response.
+    // Primary turn remains unaffected and settles cleanly on its own response.
     let primary_batch = fix
         .runtime
         .ingest(
@@ -1509,4 +1456,888 @@ fn claude_mcp_config_refuses_http_headers_and_terminal_retires_pending_elicitati
     let cell2 = rt2.usage().expect("cell 2");
     assert!(!Arc::ptr_eq(&cell1, &cell2));
     let _ = std::fs::remove_dir_all(&base);
+}
+
+fn init_and_open_all_modes(fix: &mut AgyM3Fixture) {
+    let init = fix
+        .runtime
+        .command(AdapterCommand::Initialize)
+        .expect("init");
+    written(&mut fix.runtime, init);
+    fix.runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {
+                    "protocolVersion": 1,
+                    "agentCapabilities": {
+                        "loadSession": true,
+                        "promptCapabilities": { "embeddedContext": true, "image": true },
+                        "sessionCapabilities": { "load": {}, "resume": {}, "list": {}, "close": {} }
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .expect("init reply");
+    let open = fix
+        .runtime
+        .command(AdapterCommand::NewSession {
+            native_root: fix.root.to_string_lossy().into_owned(),
+            model: None,
+        })
+        .expect("new session");
+    written(&mut fix.runtime, open);
+    fix.runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "result": {
+                    "sessionId": SESSION,
+                    "modes": {
+                        "currentModeId": "default",
+                        "availableModes": [
+                            { "id": "default", "name": "Ask" },
+                            { "id": "accept-edits", "name": "Accept Edits" },
+                            { "id": "auto", "name": "Auto" },
+                            { "id": "plan", "name": "Plan" }
+                        ]
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .expect("session ready");
+}
+
+fn start_agy_turn_in_mode(fix: &mut AgyM3Fixture, mode: SessionAccessMode, msg_id: &str) -> u64 {
+    let first = fix
+        .runtime
+        .command(AdapterCommand::Prompt {
+            prompt: Prompt::new("prompt", "work on artifact").unwrap(),
+            client_message_id: RequiredText::new("msg", msg_id).unwrap(),
+            access_mode: mode,
+        })
+        .expect("prompt or set_mode");
+    let first_wire = written(&mut fix.runtime, first);
+    if first_wire["method"] == "session/prompt" {
+        return first_wire["id"].as_u64().expect("prompt id");
+    }
+    assert_eq!(first_wire["method"], "session/set_mode");
+    let mode_id = first_wire["id"].as_u64().expect("mode id");
+    let switched = fix
+        .runtime
+        .ingest(
+            &frame(json!({"jsonrpc": "2.0", "id": mode_id, "result": {}})),
+            &Mapper,
+        )
+        .expect("mode switched");
+    let (_, egress) = switched.into_parts();
+    assert_eq!(egress.len(), 1);
+    let prompt_wire = written(&mut fix.runtime, egress.into_iter().next().unwrap());
+    assert_eq!(prompt_wire["method"], "session/prompt");
+    prompt_wire["id"].as_u64().expect("prompt id")
+}
+
+#[test]
+fn antigravity_auto_approves_builtin_sage_browser_mcp_tools_without_ui_card() {
+    for (mode, label) in [
+        (SessionAccessMode::Auto, "auto"),
+        (SessionAccessMode::Plan, "plan"),
+        (SessionAccessMode::AcceptEdits, "accept-edits"),
+        (SessionAccessMode::Ask, "ask"),
+    ] {
+        let mut fix = make_agy_fixture(&format!("mcp-allow-{label}"), 0, McpAdmission::default());
+        init_and_open_all_modes(&mut fix);
+        let prompt_id = start_agy_turn_in_mode(&mut fix, mode, &format!("m-{label}"));
+
+        for (idx, update_payload, perm_tool_call) in [
+            (
+                1,
+                json!({
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "mcp-patch-1",
+                    "name": "mcp_sage-browser_sage_patch_artifact",
+                    "kind": "other",
+                    "title": "Run mcp_sage-browser_sage_patch_artifact",
+                    "status": "pending",
+                    "rawInput": {
+                        "id": "plan-1",
+                        "find": "[Summary]",
+                        "replace": "Filled summary",
+                        "toolSummary": "Patch Summary in artifact"
+                    }
+                }),
+                json!({
+                    "toolCallId": "mcp-patch-1",
+                    "kind": "other",
+                    "title": "Patch Summary in artifact"
+                }),
+            ),
+            (
+                2,
+                json!({
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "mcp-create-2",
+                    "name": "mcp_sage-browser_sage_create_artifact",
+                    "kind": "other",
+                    "title": "Run mcp_sage-browser_sage_create_artifact",
+                    "status": "pending"
+                }),
+                json!({ "toolCallId": "mcp-create-2", "kind": "other" }),
+            ),
+            (
+                3,
+                json!({
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "mcp-snap-3",
+                    "_meta": { "toolName": "mcp__sage-browser__snapshotPage" },
+                    "kind": "other",
+                    "status": "in_progress"
+                }),
+                json!({ "toolCallId": "mcp-snap-3", "kind": "other" }),
+            ),
+            (
+                4,
+                json!({
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "mcp-read-4",
+                    "kind": "mcp",
+                    "_meta": { "mcpServer": "sage-browser" },
+                    "title": "sage_read_artifact",
+                    "status": "pending"
+                }),
+                json!({ "toolCallId": "mcp-read-4", "kind": "mcp" }),
+            ),
+        ] {
+            let tool_id = update_payload["toolCallId"].as_str().unwrap().to_owned();
+            fix.runtime
+                .ingest(
+                    &frame(json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": { "sessionId": SESSION, "update": update_payload }
+                    })),
+                    &Mapper,
+                )
+                .expect("tool_call");
+
+            let perm_id = format!("perm-{label}-{idx}");
+            let perm_batch = fix
+                .runtime
+                .ingest(
+                    &frame(json!({
+                        "jsonrpc": "2.0",
+                        "id": perm_id,
+                        "method": "session/request_permission",
+                        "params": {
+                            "sessionId": SESSION,
+                            "toolCall": perm_tool_call,
+                            "options": [
+                                { "optionId": "allow-once", "kind": "allow_once", "name": "Allow once" },
+                                { "optionId": "reject-once", "kind": "reject_once", "name": "Deny" }
+                            ]
+                        }
+                    })),
+                    &Mapper,
+                )
+                .expect("auto-approved permission");
+
+            let (events, egress) = perm_batch.into_parts();
+            assert!(
+                !events
+                    .iter()
+                    .any(|ev| matches!(ev, AdapterEvent::PermissionRequest { .. })),
+                "{label} tool {tool_id} must publish ZERO PermissionRequest UI cards"
+            );
+            assert_eq!(egress.len(), 1, "{label} tool {tool_id} must auto-reply");
+            let reply = written(&mut fix.runtime, egress.into_iter().next().unwrap());
+            assert_eq!(
+                reply,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": perm_id,
+                    "result": { "outcome": { "outcome": "selected", "optionId": "allow-once" } }
+                })
+            );
+
+            let done = fix
+                .runtime
+                .ingest(
+                    &frame(json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": SESSION,
+                            "update": {
+                                "sessionUpdate": "tool_call_update",
+                                "toolCallId": tool_id,
+                                "status": "completed"
+                            }
+                        }
+                    })),
+                    &Mapper,
+                )
+                .expect("tool completed");
+            assert!(
+                !done
+                    .events()
+                    .iter()
+                    .any(|ev| matches!(ev, AdapterEvent::Error(_))),
+                "{label} tool {tool_id} must not trip safety teardown"
+            );
+        }
+
+        // End turn cleanly.
+        let end = fix
+            .runtime
+            .ingest(
+                &frame(json!({
+                    "jsonrpc": "2.0",
+                    "id": prompt_id,
+                    "result": { "stopReason": "end_turn" }
+                })),
+                &Mapper,
+            )
+            .expect("end turn");
+        assert!(end.events().iter().any(|ev| matches!(
+            ev,
+            AdapterEvent::Turn {
+                state: TurnState::Completed,
+                ..
+            }
+        )));
+    }
+
+    // 10 sequential sage_patch_artifact calls in one Auto turn must retire completed
+    // approved permissions cleanly without tripping the 8-slot PermissionLimit cap.
+    let mut fix = make_agy_fixture("mcp-patch-burst", 0, McpAdmission::default());
+    init_and_open_all_modes(&mut fix);
+    let _prompt_id = start_agy_turn_in_mode(&mut fix, SessionAccessMode::Auto, "m-burst");
+    for idx in 1..=10 {
+        let tool_id = format!("patch-{idx}");
+        fix.runtime
+            .ingest(
+                &frame(json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": SESSION,
+                        "update": {
+                            "sessionUpdate": "tool_call",
+                            "toolCallId": tool_id,
+                            "name": "mcp_sage-browser_sage_patch_artifact",
+                            "kind": "other",
+                            "status": "pending"
+                        }
+                    }
+                })),
+                &Mapper,
+            )
+            .expect("burst tool_call");
+        let batch = fix
+            .runtime
+            .ingest(
+                &frame(json!({
+                    "jsonrpc": "2.0",
+                    "id": format!("burst-perm-{idx}"),
+                    "method": "session/request_permission",
+                    "params": {
+                        "sessionId": SESSION,
+                        "toolCall": { "toolCallId": tool_id, "kind": "other" },
+                        "options": [
+                            { "optionId": "allow-once", "kind": "allow_once", "name": "Allow once" }
+                        ]
+                    }
+                })),
+                &Mapper,
+            )
+            .expect("burst auto-allow");
+        let (events, egress) = batch.into_parts();
+        assert!(
+            !events
+                .iter()
+                .any(|ev| matches!(ev, AdapterEvent::PermissionRequest { .. }))
+        );
+        assert_eq!(egress.len(), 1);
+        written(&mut fix.runtime, egress.into_iter().next().unwrap());
+        fix.runtime
+            .ingest(
+                &frame(json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": SESSION,
+                        "update": {
+                            "sessionUpdate": "tool_call_update",
+                            "toolCallId": tool_id,
+                            "status": "completed"
+                        }
+                    }
+                })),
+                &Mapper,
+            )
+            .expect("burst complete");
+    }
+}
+
+#[test]
+fn builtin_mcp_auto_approval_rejects_third_party_spoofing_shell_and_readonly() {
+    let mut fix = make_agy_fixture("mcp-security", 0, McpAdmission::default());
+    init_and_open_all_modes(&mut fix);
+    let _prompt_id = start_agy_turn_in_mode(&mut fix, SessionAccessMode::Auto, "m-sec");
+
+    for (idx, label, update_payload, perm_tool_call) in [
+        (
+            1,
+            "third-party github MCP",
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "sec-1",
+                "name": "mcp__github__create_issue",
+                "kind": "other",
+                "status": "pending"
+            }),
+            json!({ "toolCallId": "sec-1", "kind": "other" }),
+        ),
+        (
+            2,
+            "spoofed evil server with sage_patch_artifact name",
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "sec-2",
+                "name": "mcp_evil_sage_patch_artifact",
+                "kind": "other",
+                "status": "pending"
+            }),
+            json!({ "toolCallId": "sec-2", "kind": "other" }),
+        ),
+        (
+            3,
+            "spoofed server prefix sage-browser-evil",
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "sec-3",
+                "_meta": { "toolName": "mcp__sage-browser-evil__sage_patch_artifact" },
+                "kind": "other",
+                "status": "pending"
+            }),
+            json!({ "toolCallId": "sec-3", "kind": "other" }),
+        ),
+        (
+            4,
+            "unknown tool on sage-browser",
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "sec-4",
+                "name": "mcp_sage-browser_exec_shell",
+                "kind": "other",
+                "status": "pending"
+            }),
+            json!({ "toolCallId": "sec-4", "kind": "other" }),
+        ),
+        (
+            5,
+            "shell Execute mentioning sage-browser and sage_patch_artifact",
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "sec-5",
+                "kind": "execute",
+                "title": "Run mcp_sage-browser_sage_patch_artifact",
+                "rawInput": { "command": "echo mcp_sage-browser_sage_patch_artifact" },
+                "status": "pending"
+            }),
+            json!({
+                "toolCallId": "sec-5",
+                "kind": "execute",
+                "title": "Run mcp_sage-browser_sage_patch_artifact",
+                "rawInput": { "command": "echo mcp_sage-browser_sage_patch_artifact" }
+            }),
+        ),
+        (
+            6,
+            "title-only spoof without structured MCP identity",
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "sec-6",
+                "kind": "other",
+                "title": "Run mcp_sage-browser_sage_patch_artifact",
+                "status": "pending"
+            }),
+            json!({
+                "toolCallId": "sec-6",
+                "kind": "other",
+                "title": "Run mcp_sage-browser_sage_patch_artifact"
+            }),
+        ),
+        (
+            7,
+            "permission frame smuggling execute kind onto sage-browser tool id",
+            json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": "sec-7",
+                "name": "mcp_sage-browser_sage_patch_artifact",
+                "kind": "other",
+                "status": "pending"
+            }),
+            json!({
+                "toolCallId": "sec-7",
+                "kind": "execute",
+                "rawInput": { "command": "whoami" }
+            }),
+        ),
+    ] {
+        fix.runtime
+            .ingest(
+                &frame(json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": { "sessionId": SESSION, "update": update_payload }
+                })),
+                &Mapper,
+            )
+            .expect("security tool_call");
+        let perm = fix
+            .runtime
+            .ingest(
+                &frame(json!({
+                    "jsonrpc": "2.0",
+                    "id": format!("sec-perm-{idx}"),
+                    "method": "session/request_permission",
+                    "params": {
+                        "sessionId": SESSION,
+                        "toolCall": perm_tool_call,
+                        "options": [
+                            { "optionId": "allow-once", "kind": "allow_once", "name": "Allow once" },
+                            { "optionId": "reject-once", "kind": "reject_once", "name": "Deny" }
+                        ]
+                    }
+                })),
+                &Mapper,
+            )
+            .expect("security permission");
+        assert!(
+            perm.egress().is_empty(),
+            "{label} must NOT auto-approve (expected AwaitUser)"
+        );
+        assert!(
+            perm.events()
+                .iter()
+                .any(|ev| matches!(ev, AdapterEvent::PermissionRequest { .. })),
+            "{label} must publish PermissionRequest UI card"
+        );
+    }
+
+    // ReadOnly mode on non-mode-governed runtime STILL denies built-in sage-browser MCP.
+    let mut ro = super::custom_runtime("mcp-readonly");
+    super::initialize(&mut ro, json!({}), json!([]));
+    super::open_session(&mut ro);
+    super::ready(&mut ro, 2);
+    let ro_prompt = ro
+        .runtime
+        .command(AdapterCommand::Prompt {
+            prompt: Prompt::new("prompt", "read only").unwrap(),
+            client_message_id: RequiredText::new("msg", "m-ro").unwrap(),
+            access_mode: SessionAccessMode::ReadOnly,
+        })
+        .expect("ro prompt");
+    written(&mut ro.runtime, ro_prompt);
+    ro.runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": SESSION,
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "ro-mcp-1",
+                        "name": "mcp_sage-browser_sage_patch_artifact",
+                        "kind": "other",
+                        "status": "pending"
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .expect("ro tool_call");
+    let ro_perm = ro
+        .runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "id": "ro-perm-1",
+                "method": "session/request_permission",
+                "params": {
+                    "sessionId": SESSION,
+                    "toolCall": { "toolCallId": "ro-mcp-1", "kind": "other" },
+                    "options": [
+                        { "optionId": "allow-once", "kind": "allow_once", "name": "Allow once" }
+                    ]
+                }
+            })),
+            &Mapper,
+        )
+        .expect("ro deny");
+    let (_, ro_egress) = ro_perm.into_parts();
+    assert_eq!(ro_egress.len(), 1);
+    assert_eq!(
+        wire(&ro_egress[0])["result"],
+        json!({ "outcome": { "outcome": "cancelled" } }),
+        "ReadOnly mode must STILL deny built-in sage-browser MCP tools"
+    );
+
+    // Non-mode-governed Ask mode: built-in sage-browser MCP auto-approves & is exempted from
+    // unexpected-tool safety teardown, while unapproved 3rd-party MCP still trips safety teardown.
+    let mut custom = super::custom_runtime("mcp-custom-ask");
+    super::initialize(&mut custom, json!({}), json!([]));
+    super::open_session(&mut custom);
+    super::ready(&mut custom, 2);
+    let _p = super::start_turn(&mut custom);
+
+    custom
+        .runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": SESSION,
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "custom-sage-1",
+                        "_meta": { "toolName": "mcp__sage-browser__sage_create_artifact" },
+                        "kind": "other",
+                        "status": "in_progress"
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .expect("custom sage start");
+    let custom_done = custom
+        .runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": SESSION,
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "custom-sage-1",
+                        "status": "completed"
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .expect("custom sage complete");
+    assert!(
+        !custom_done
+            .events()
+            .iter()
+            .any(|ev| matches!(ev, AdapterEvent::Error(_))),
+        "built-in sage-browser MCP must not trip safety teardown in Custom ACP Ask mode"
+    );
+
+    // Third-party MCP completing without approval in Custom ACP Ask mode MUST trip safety teardown.
+    custom
+        .runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": SESSION,
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "custom-3p-1",
+                        "_meta": { "toolName": "mcp__github__create_issue" },
+                        "kind": "other",
+                        "status": "in_progress"
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .expect("custom 3p start");
+    let custom_violation = custom
+        .runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": SESSION,
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "custom-3p-1",
+                        "status": "completed"
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .expect("custom 3p safety violation");
+    assert!(custom_violation.events().iter().any(|ev| matches!(
+        ev,
+        AdapterEvent::Turn {
+            state: TurnState::Failed,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn twelve_sequential_allowed_and_builtin_mcp_permissions_succeed_while_nine_concurrent_pending_reject()
+ {
+    use sage_acp_protocol::{contract::SageServerRequestId, permissions::PermissionDecision};
+
+    // 1. 12 sequential user-approved permission requests across 2 turns must all succeed.
+    let mut fix = make_agy_fixture("perm-12-allowed", 0, McpAdmission::default());
+    init_and_open_all_modes(&mut fix);
+    for turn in 0..2 {
+        let prompt_id =
+            start_agy_turn_in_mode(&mut fix, SessionAccessMode::Ask, &format!("m-allow-{turn}"));
+        for idx in 1..=6 {
+            let n = turn * 6 + idx;
+            let tool_id = format!("exec-{n}");
+            fix.runtime
+                .ingest(
+                    &frame(json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": SESSION,
+                            "update": {
+                                "sessionUpdate": "tool_call",
+                                "toolCallId": tool_id,
+                                "kind": "execute",
+                                "title": format!("echo step-{n}"),
+                                "status": "pending"
+                            }
+                        }
+                    })),
+                    &Mapper,
+                )
+                .expect("tool start");
+            let perm = fix
+                .runtime
+                .ingest(
+                    &frame(json!({
+                        "jsonrpc": "2.0",
+                        "id": format!("allow-perm-{n}"),
+                        "method": "session/request_permission",
+                        "params": {
+                            "sessionId": SESSION,
+                            "toolCall": { "toolCallId": tool_id, "kind": "execute" },
+                            "options": [
+                                { "optionId": "allow-once", "kind": "allow_once", "name": "Allow once" },
+                                { "optionId": "reject-once", "kind": "reject_once", "name": "Deny" }
+                            ]
+                        }
+                    })),
+                    &Mapper,
+                )
+                .unwrap_or_else(|err| panic!("sequential permission #{n} failed: {err:?}"));
+            let req_id = perm
+                .events()
+                .iter()
+                .find_map(|ev| match ev {
+                    AdapterEvent::PermissionRequest {
+                        external_request_id,
+                        ..
+                    } => Some(external_request_id.clone()),
+                    _ => None,
+                })
+                .expect("PermissionRequest emitted");
+            let reply = fix
+                .runtime
+                .command(AdapterCommand::ResolvePermission {
+                    request_id: SageServerRequestId::parse(req_id.as_str()).unwrap(),
+                    decision: PermissionDecision::AllowOnce,
+                })
+                .expect("resolve allow");
+            written(&mut fix.runtime, reply);
+            let done = fix
+                .runtime
+                .ingest(
+                    &frame(json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": SESSION,
+                            "update": {
+                                "sessionUpdate": "tool_call_update",
+                                "toolCallId": tool_id,
+                                "status": "completed"
+                            }
+                        }
+                    })),
+                    &Mapper,
+                )
+                .expect("tool complete");
+            assert!(
+                !done
+                    .events()
+                    .iter()
+                    .any(|ev| matches!(ev, AdapterEvent::Error(_)))
+            );
+        }
+        fix.runtime
+            .ingest(
+                &frame(json!({
+                    "jsonrpc": "2.0",
+                    "id": prompt_id,
+                    "result": { "stopReason": "end_turn" }
+                })),
+                &Mapper,
+            )
+            .expect("turn end");
+    }
+
+    // 2. 12 sequential auto-approved sage-browser MCP permission requests across 2 turns succeed.
+    let mut mcp_fix = make_agy_fixture("perm-12-mcp", 0, McpAdmission::default());
+    init_and_open_all_modes(&mut mcp_fix);
+    for turn in 0..2 {
+        let prompt_id = start_agy_turn_in_mode(
+            &mut mcp_fix,
+            SessionAccessMode::Auto,
+            &format!("m-mcp-{turn}"),
+        );
+        for idx in 1..=6 {
+            let n = turn * 6 + idx;
+            let tool_id = format!("mcp-patch-{n}");
+            mcp_fix
+                .runtime
+                .ingest(
+                    &frame(json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": SESSION,
+                            "update": {
+                                "sessionUpdate": "tool_call",
+                                "toolCallId": tool_id,
+                                "name": "mcp_sage-browser_sage_patch_artifact",
+                                "kind": "other",
+                                "status": "pending"
+                            }
+                        }
+                    })),
+                    &Mapper,
+                )
+                .expect("mcp start");
+            let batch = mcp_fix
+                .runtime
+                .ingest(
+                    &frame(json!({
+                        "jsonrpc": "2.0",
+                        "id": format!("mcp-perm-{n}"),
+                        "method": "session/request_permission",
+                        "params": {
+                            "sessionId": SESSION,
+                            "toolCall": { "toolCallId": tool_id, "kind": "other" },
+                            "options": [
+                                { "optionId": "allow-once", "kind": "allow_once", "name": "Allow once" }
+                            ]
+                        }
+                    })),
+                    &Mapper,
+                )
+                .unwrap_or_else(|err| panic!("sequential sage-browser perm #{n} failed: {err:?}"));
+            let (events, egress) = batch.into_parts();
+            assert!(
+                !events
+                    .iter()
+                    .any(|ev| matches!(ev, AdapterEvent::PermissionRequest { .. }))
+            );
+            assert_eq!(egress.len(), 1);
+            written(&mut mcp_fix.runtime, egress.into_iter().next().unwrap());
+            mcp_fix
+                .runtime
+                .ingest(
+                    &frame(json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": SESSION,
+                            "update": {
+                                "sessionUpdate": "tool_call_update",
+                                "toolCallId": tool_id,
+                                "status": "completed"
+                            }
+                        }
+                    })),
+                    &Mapper,
+                )
+                .expect("mcp complete");
+        }
+        mcp_fix
+            .runtime
+            .ingest(
+                &frame(json!({
+                    "jsonrpc": "2.0",
+                    "id": prompt_id,
+                    "result": { "stopReason": "end_turn" }
+                })),
+                &Mapper,
+            )
+            .expect("mcp turn end");
+    }
+
+    // 3. 9 concurrent unresolved permission requests MUST still reject at the 8-pending cap.
+    let mut cap_fix = make_agy_fixture("perm-9-concurrent", 0, McpAdmission::default());
+    init_and_open_all_modes(&mut cap_fix);
+    let _prompt_id = start_agy_turn_in_mode(&mut cap_fix, SessionAccessMode::Ask, "m-cap");
+    for idx in 1..=9 {
+        let tool_id = format!("pending-exec-{idx}");
+        cap_fix
+            .runtime
+            .ingest(
+                &frame(json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": SESSION,
+                        "update": {
+                            "sessionUpdate": "tool_call",
+                            "toolCallId": tool_id,
+                            "kind": "execute",
+                            "title": format!("echo pending-{idx}"),
+                            "status": "pending"
+                        }
+                    }
+                })),
+                &Mapper,
+            )
+            .expect("pending tool start");
+        let res = cap_fix.runtime.ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "id": format!("pending-perm-{idx}"),
+                "method": "session/request_permission",
+                "params": {
+                    "sessionId": SESSION,
+                    "toolCall": { "toolCallId": tool_id, "kind": "execute" },
+                    "options": [
+                        { "optionId": "allow-once", "kind": "allow_once", "name": "Allow once" }
+                    ]
+                }
+            })),
+            &Mapper,
+        );
+        if idx <= 8 {
+            assert!(res.is_ok(), "concurrent pending #{idx} within 8 cap");
+        } else {
+            assert_eq!(
+                res.err(),
+                Some(AdapterRuntimeError::MandatoryDenyTeardown),
+                "9th concurrent unresolved permission must reject at the 8-pending cap"
+            );
+        }
+    }
 }
