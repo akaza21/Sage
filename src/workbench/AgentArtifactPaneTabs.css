@@ -25,6 +25,7 @@
   min-width: var(--agent-pane-tab-min-width);
   max-width: var(--agent-pane-tab-max-width);
   flex: 0 1 auto;
+  align-items: center;
   border: 0;
   border-radius: var(--radius-agent-pane-tab);
   color: var(--color-text-secondary);
@@ -36,6 +37,7 @@
   color: var(--color-text-primary);
 }
 .workbench--agent .agent-artifact-pane .tab__activate {
+  height: 100%;
   justify-content: flex-start;
   gap: 6px;
   padding: 0 10px 0 8px;
@@ -43,9 +45,13 @@
 }
 .workbench--agent
   .agent-artifact-pane
-  .tab:is(:hover, :focus-within)
+  .tab:is(:hover, :focus-within):has(:is(.tab__close, .tab__pin))
+  .tab__activate,
+.workbench--agent
+  .agent-artifact-pane
+  .tab:has(.tab__pin--pinned)
   .tab__activate {
-  padding-inline-end: 0;
+  padding-inline-end: 2px;
 }
 .workbench--agent .agent-artifact-pane .tab button:focus-visible {
   outline-offset: calc(-1 * var(--focus-ring-offset));
@@ -56,6 +62,8 @@
   width: var(--agent-pane-tab-close-width);
   min-width: var(--agent-pane-tab-close-width);
   height: var(--agent-pane-tab-close-width);
+  flex: none;
+  align-self: center;
   place-items: center;
   padding: 0;
   border: 0;
@@ -63,6 +71,19 @@
   color: var(--color-text-muted);
   background: transparent;
   cursor: pointer;
+  transition:
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    background-color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.workbench--agent .agent-artifact-pane :is(.tab__close, .tab__pin) svg {
+  display: block;
+}
+.workbench--agent .agent-artifact-pane .tab__close {
+  margin-inline-end: 4px;
+}
+.workbench--agent .agent-artifact-pane .tab__close:is(:hover, :focus-visible) {
+  color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger) 15%, transparent);
 }
 .workbench--agent .agent-artifact-pane .tab__pin:hover:not(:disabled) {
   color: var(--color-text-primary);
@@ -74,6 +95,7 @@
 }
 .workbench--agent .agent-artifact-pane .tab__pin--pinned {
   display: grid;
+  margin-inline-end: 4px;
   color: var(--color-accent);
   opacity: 0.85;
 }
@@ -82,6 +104,17 @@
   .tab:is(:hover, :focus-within)
   :is(.tab__close, .tab__pin) {
   display: grid;
+}
+.workbench--agent
+  .agent-artifact-pane
+  .tab:is(:hover, :focus-within)
+  .tab__pin {
+  margin-inline-end: 2px;
+}
+.workbench--agent
+  .agent-artifact-pane
+  .tab:is(:hover, :focus-within)
+  .tab__pin--pinned {
   opacity: 1;
 }
 .workbench--agent .agent-artifact-pane .tab--active {
@@ -160,4 +193,67 @@
 }
 .workbench--agent .agent-artifact-pane .tab__dir {
   display: none;
+}
+
+.workbench--agent .agent-artifact-pane .agent-artifact-pane__follow {
+  height: var(--agent-pane-tab-height);
+  align-self: center;
+  gap: 5px;
+  margin-inline: 4px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-agent-pane-tab);
+  color: var(--color-text-secondary);
+  background: transparent;
+  line-height: 1;
+  transition:
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    border-color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+.workbench--agent .agent-artifact-pane .agent-artifact-pane__follow svg {
+  display: block;
+  flex: none;
+}
+.workbench--agent
+  .agent-artifact-pane
+  .agent-artifact-pane__follow[aria-pressed="true"] {
+  color: var(--color-text-secondary);
+  background: var(--color-fill-soft);
+}
+.workbench--agent
+  .agent-artifact-pane
+  .agent-artifact-pane__follow:is(:hover, :focus-visible) {
+  color: var(--color-text-primary);
+  background: var(--color-surface-hover);
+}
+.workbench--agent .agent-artifact-pane .agent-artifact-pane__follow--pending {
+  border-color: color-mix(in srgb, var(--color-warning) 38%, transparent);
+  color: var(--color-warning);
+  background: var(--color-warning-muted);
+}
+.workbench--agent
+  .agent-artifact-pane
+  .agent-artifact-pane__follow--pending:is(:hover, :focus-visible) {
+  color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 20%, transparent);
+}
+
+@container agent-artifact-pane (max-width: 600px) {
+  .workbench--agent .agent-artifact-pane .agent-artifact-pane__follow {
+    width: var(--agent-pane-tab-height);
+    min-width: var(--agent-pane-tab-height);
+    justify-content: center;
+    padding: 0;
+  }
+  .workbench--agent .agent-artifact-pane .agent-artifact-pane__follow--pending {
+    width: auto;
+    padding: 0 8px;
+  }
+}
+
+@media (forced-colors: active) {
+  .workbench--agent .agent-artifact-pane .agent-artifact-pane__follow--pending {
+    border-color: CanvasText;
+  }
 }
