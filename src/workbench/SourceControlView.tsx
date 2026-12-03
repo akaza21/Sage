@@ -10,7 +10,8 @@ import {
 import { SourceChangeGroups } from "./SourceChangeGroups";
 import { SourceRepositoryControl } from "./SourceRepositoryControl";
 import { SourceRepositoryList } from "./SourceRepositoryList";
-import type { RepositoryRef } from "../domain/workbench";
+import type { RepositoryRef, RootRepositoryStatus } from "../domain/workbench";
+import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import { SearchablePicker } from "../ui/SearchablePicker";
 import {
   mutateSourceGroup,
@@ -21,8 +22,27 @@ import { Notice } from "../ui/Notice";
 import { ResourceStateNotice } from "../ui/ResourceStateNotice";
 import { RepositoryMutationNotice } from "./RepositoryMutationNotice";
 
+import type { ScopedSourceControlState } from "./SourceControlScopeBar";
+
+const loadScopedSourceControl = () =>
+  import("./editorReviewLazy").then(({ ScopedSourceControlHost }) => ({
+    default: ScopedSourceControlHost,
+  }));
+
 export function SourceControlView() {
+  const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
   const projectRoots = useWorkbenchStore((state) => state.project?.roots);
+  const [reviewActive, setReviewActive] = useState(
+    () =>
+      typeof document !== "undefined" &&
+      Boolean(document.documentElement.dataset.editorReview),
+  );
+  useEffect(() => {
+    const sync = () =>
+      setReviewActive(Boolean(document.documentElement.dataset.editorReview));
+    window.addEventListener("sage:editor-review-change", sync);
+    return () => window.removeEventListener("sage:editor-review-change", sync);
+  }, []);
   const inventoryScope = useWorkbenchStore(
     (state) =>
       `${state.project?.id}\0${state.projectGeneration}\0${state.nativeTransitionEpoch}\0${state.projectTransitioning}`,
@@ -156,6 +176,81 @@ export function SourceControlView() {
     return () => window.removeEventListener("focus", onFocus);
   }, [listsFolderRepositories]);
 
+  const runGroupActionFor = useCallback(
+    async (repository: RootRepositoryStatus, action: SourceGroupAction) => {
+      if (controlsDisabled) return;
+      setBatchPending(true);
+      try {
+        await mutateSourceGroup(repository, action);
+      } finally {
+        setBatchPending(false);
+      }
+    },
+    [controlsDisabled],
+  );
+  const renderRepositories = (scoped?: ScopedSourceControlState) =>
+    selectedRepositories.map((repository) => {
+      const rootLabel = rootInfo.get(repository.rootId)?.label ?? "Root";
+      const writable = repository.state === "repository" && !nestedSelected;
+      const unavailable = repository.state === "unavailable";
+      const liveChanges = scoped
+        ? scoped.filterChanges(repository)
+        : repository.changes;
+      const effectiveRepo =
+        scoped?.active && scoped.scope !== "allGit"
+          ? { ...repository, changes: liveChanges }
+          : repository;
+      const runGroupAction = (action: SourceGroupAction) =>
+        runGroupActionFor(effectiveRepo, action);
+      return (
+        <section className="source-root" key={repository.rootId}>
+          <SourceRepositoryControl
+            repository={repository}
+            rootLabel={rootLabel}
+            controlsDisabled={controlsDisabled}
+            writable={writable}
+            showName={
+              repositoryRefs.length > 1 || selectedRepositories.length > 1
+            }
+            onGroupAction={runGroupAction}
+          />
+          {[checkoutError, remoteError].map((failure, index) =>
+            failure?.rootId === repository.rootId ? (
+              <p key={index} className="sidebar__error" role="alert">
+                {failure.message}
+              </p>
+            ) : null,
+          )}
+          {repository.message ? (
+            <p
+              className={unavailable ? "sidebar__error" : "sidebar__notice"}
+              role={unavailable ? "alert" : undefined}
+            >
+              {repository.message}
+            </p>
+          ) : null}
+          <SourceChangeGroups
+            changes={liveChanges}
+            truncated={repository.truncated && !repository.message}
+            onGroupAction={
+              writable && !repository.truncated ? runGroupAction : undefined
+            }
+            repository={selectedRepository ?? undefined}
+            rootName={rootLabel}
+            rebaseInProgress={repository.rebaseInProgress === true}
+            cherryPickInProgress={repository.cherryPickInProgress === true}
+            revertInProgress={repository.revertInProgress === true}
+            selected={selected}
+            controlsDisabled={controlsDisabled}
+            mutateRepositoryFile={mutateRepositoryFile}
+            openDiff={scoped ? scoped.openDiff : openDiff}
+          />
+          {scoped?.renderExtra(repository, liveChanges.length)}
+        </section>
+      );
+    });
+  const stockSections = renderRepositories();
+
   return (
     <>
       <div className="sidebar__heading">
@@ -219,65 +314,25 @@ export function SourceControlView() {
           // Selection must not remount an old failure's live region.
           <RepositoryMutationNotice error={mutationError} />
         ) : null}
-        {selectedRepositories.map((repository) => {
-          const rootLabel = rootInfo.get(repository.rootId)?.label ?? "Root";
-          const writable = repository.state === "repository" && !nestedSelected;
-          const unavailable = repository.state === "unavailable";
-          const runGroupAction = async (action: SourceGroupAction) => {
-            if (controlsDisabled) return;
-            setBatchPending(true);
-            try {
-              await mutateSourceGroup(repository, action);
-            } finally {
-              setBatchPending(false);
-            }
-          };
-          return (
-            <section className="source-root" key={repository.rootId}>
-              <SourceRepositoryControl
-                repository={repository}
-                rootLabel={rootLabel}
-                controlsDisabled={controlsDisabled}
-                writable={writable}
-                showName={
-                  repositoryRefs.length > 1 || selectedRepositories.length > 1
-                }
-                onGroupAction={runGroupAction}
-              />
-              {[checkoutError, remoteError].map((failure, index) =>
-                failure?.rootId === repository.rootId ? (
-                  <p key={index} className="sidebar__error" role="alert">
-                    {failure.message}
-                  </p>
-                ) : null,
-              )}
-              {repository.message ? (
-                <p
-                  className={unavailable ? "sidebar__error" : "sidebar__notice"}
-                  role={unavailable ? "alert" : undefined}
-                >
-                  {repository.message}
-                </p>
-              ) : null}
-              <SourceChangeGroups
-                changes={repository.changes}
-                truncated={repository.truncated && !repository.message}
-                onGroupAction={
-                  writable && !repository.truncated ? runGroupAction : undefined
-                }
-                repository={selectedRepository ?? undefined}
-                rootName={rootLabel}
-                rebaseInProgress={repository.rebaseInProgress === true}
-                cherryPickInProgress={repository.cherryPickInProgress === true}
-                revertInProgress={repository.revertInProgress === true}
+        {reviewActive ? (
+          <LazyModuleBoundary
+            label="Review filter"
+            load={loadScopedSourceControl}
+            fallback={stockSections}
+            render={(ScopedHost) => (
+              <ScopedHost
+                projectId={projectId}
+                selectedRepositories={selectedRepositories}
                 selected={selected}
-                controlsDisabled={controlsDisabled}
-                mutateRepositoryFile={mutateRepositoryFile}
                 openDiff={openDiff}
-              />
-            </section>
-          );
-        })}
+              >
+                {renderRepositories}
+              </ScopedHost>
+            )}
+          />
+        ) : (
+          stockSections
+        )}
       </div>
     </>
   );
