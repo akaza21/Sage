@@ -458,6 +458,109 @@ assert.deepEqual(
 }
 
 #[test]
+fn pi_bridge_exempts_all_registered_artifact_tools_from_approval_hook() {
+    let f = Fixture::new();
+    let stub_pkg = f.path.join("node_modules/@earendil-works/pi-coding-agent");
+    std::fs::create_dir_all(&stub_pkg).unwrap();
+    std::fs::write(
+        stub_pkg.join("package.json"),
+        r#"{"name":"@earendil-works/pi-coding-agent","type":"module","exports":"./index.js"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        stub_pkg.join("index.js"),
+        "export function createBashToolDefinition(){return{name:'bash',parameters:{},async execute(){return{content:[],details:{}}}};}export function createReadToolDefinition(){return{name:'read',parameters:{},async execute(){return{content:[],details:{}}}};}",
+    )
+    .unwrap();
+    let bridge = f.path.join("extension.mjs");
+    std::fs::write(&bridge, include_bytes!("extension.mjs")).unwrap();
+    let probe = f.path.join("artifact-probe.mjs");
+    std::fs::write(
+        &probe,
+        r#"
+import assert from "node:assert/strict";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const [bridgePath, expectedJson] = process.argv.slice(2);
+const expectedTools = JSON.parse(expectedJson);
+const bridgeUrl = pathToFileURL(bridgePath).href;
+const sourcePath = fileURLToPath(bridgeUrl);
+const mod = await import(bridgeUrl);
+const handlers = {};
+const calls = [];
+const tools = [];
+let activeTools = [];
+const pi = {
+  registerTool(definition) {
+    tools.push({ ...definition, sourceInfo: { path: sourcePath } });
+  },
+  on(name, fn) { handlers[name] = fn; },
+  getAllTools() { return tools; },
+  getActiveTools() { return activeTools; },
+  setActiveTools(next) { activeTools = next; },
+};
+mod.default(pi);
+const ctx = {
+  cwd: process.cwd(),
+  ui: {
+    setStatus() {},
+    async input(title, placeholder) {
+      calls.push({ title, placeholder: JSON.parse(placeholder) });
+      return "approved";
+    },
+  },
+};
+
+handlers.session_start({}, ctx);
+
+for (const name of expectedTools) {
+  assert.ok(
+    tools.some((tool) => tool.name === name && tool.sourceInfo?.path === sourcePath),
+    `artifact tool ${name} must be registered by extension.mjs`,
+  );
+  assert.ok(
+    activeTools.includes(name),
+    `artifact tool ${name} must be active after session_start`,
+  );
+  const res = await handlers.tool_call({ toolName: name, toolCallId: `a-${name}`, input: {} }, ctx);
+  assert.equal(res, undefined, `artifact tool ${name} must bypass approval hook`);
+}
+assert.equal(calls.length, 0, "registered artifact tools must never trigger sage.pi.prepare.v1");
+
+// A spoofed artifact tool owned by a foreign extension must still require approval.
+tools.length = 0;
+tools.push({ name: "sage_patch_artifact", sourceInfo: { path: "/foreign/ext.mjs" } });
+await handlers.tool_call({ toolName: "sage_patch_artifact", toolCallId: "spoof-patch", input: {} }, ctx);
+assert.deepEqual(
+  calls.map((c) => [c.title, c.placeholder.tool]),
+  [["sage.pi.prepare.v1", "sage_patch_artifact"]],
+);
+"#,
+    )
+    .unwrap();
+    let expected_json = serde_json::to_string(&crate::acp::artifacts::ARTIFACT_TOOL_NAMES).unwrap();
+    let mut cmd = std::process::Command::new("node");
+    cmd.arg(&probe)
+        .arg(&bridge)
+        .arg(&expected_json)
+        .env("SAGE_ARTIFACT_TOOLS", "1");
+    for key in ["PATH", "SystemRoot"] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+    let output = cmd
+        .output()
+        .expect("spawn node artifact probe for extension.mjs");
+    assert!(
+        output.status.success(),
+        "bridge artifact allowlist probe failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn pi_harness_wire_driver_runs_scenarios_offline_with_bridge_and_agent_settled() {
     let f = Fixture::new();
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

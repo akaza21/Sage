@@ -112,6 +112,7 @@ pub(crate) struct PiRuntime {
     pub(super) title_model_override: Option<String>,
     pub(super) artifact_capability:
         Option<std::sync::Arc<dyn crate::acp::artifacts::ArtifactCapability>>,
+    artifact_stream: support::PiArtifactStream,
     #[cfg(test)]
     pub(super) remove_file_for_test: fn(&std::path::Path) -> std::io::Result<()>,
 }

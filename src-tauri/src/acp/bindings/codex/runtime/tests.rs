@@ -31,6 +31,7 @@ use sage_acp_protocol::{
     permissions::PermissionDecision,
 };
 
+mod artifact_stream_tests;
 mod background_terminal_tests;
 mod browser_mcp_tests;
 mod duplicate_terminal_probe;

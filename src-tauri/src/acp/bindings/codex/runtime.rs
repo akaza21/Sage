@@ -16,6 +16,7 @@ mod support;
 use support::*;
 
 mod admission;
+mod artifact_stream;
 
 pub(crate) mod authority;
 use authority::RuntimeLaunchAuthority;
@@ -39,6 +40,7 @@ pub(crate) use factory::CodexRuntimeFactory;
 pub(crate) struct CodexRuntime {
     launch_authority: RuntimeLaunchAuthority,
     mcp: crate::acp::mcp::McpAdmission,
+    artifact_stream: crate::acp::artifacts::ArtifactStreamTracker,
     declared_test_commands: DeclaredTestCommands,
     inner: CodexAdapter,
     next_request_id: u64,
@@ -229,6 +231,7 @@ impl CodexRuntime {
                 {
                     if state.is_terminal() {
                         self.snapshots.clear();
+                        self.artifact_stream.clear();
                     }
                     AdapterEvent::Turn {
                         id: identity(id),
@@ -253,6 +256,7 @@ impl CodexRuntime {
                         Err(error) => {
                             self.poisoned = true;
                             self.snapshots.clear();
+                            self.artifact_stream.clear();
                             return Err(error);
                         }
                     },
@@ -376,6 +380,7 @@ impl CodexRuntime {
             IncomingEvent::Acknowledged { closes_session } => {
                 if closes_session {
                     self.snapshots.clear();
+                    self.artifact_stream.clear();
                 }
                 (AdapterEvent::Acknowledged, None)
             }

@@ -24,6 +24,7 @@ impl CodexRuntime {
             self.last_rejection_note = Some("incoming frame is not valid JSON");
             AdapterRuntimeError::Frame
         })?;
+        let artifact_snapshot = self.snapshot_artifact_stream_frame(&value);
         let request_digest = crate::acp::transport::request_value_digest(&value);
         let disposition = super::super::incoming::ingest_dense_value(
             &mut self.inner,
@@ -36,6 +37,9 @@ impl CodexRuntime {
             self.last_rejection_note = Some(super::super::incoming::ingress_error_note(err));
             map_adapter(AdapterError::Ingress(err))
         })?;
+        if let Some(snapshot) = artifact_snapshot.as_ref() {
+            self.observe_artifact_stream_frame(&disposition, snapshot);
+        }
         self.translate(disposition, request_digest)
     }
 
@@ -216,9 +220,11 @@ impl CodexRuntime {
                 lost.remediation,
             );
             self.snapshots.clear();
+            self.artifact_stream.clear();
             return Err(AdapterRuntimeError::SignInRequired);
         }
         self.record_browser_failure_diagnostic(&disposition, frame.as_bytes());
+        self.observe_artifact_stream_frame(&disposition, &value);
         let request_digest =
             request_payload_digest(frame).map_err(|_| AdapterRuntimeError::Frame)?;
         let batch = self.translate(disposition, request_digest)?;

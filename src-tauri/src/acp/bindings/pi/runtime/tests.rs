@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 
+mod artifact_stream;
 mod bridge;
 mod bridge_ready;
 mod chrome_state;
