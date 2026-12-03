@@ -23,7 +23,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
-  Settings,
 } from "../ui/leanIcons";
 import { usesMetaModifier } from "../ui/shortcutLabel";
 import {
@@ -267,15 +266,6 @@ export function TitleBar({
               />
             </Suspense>
             {modes}
-            <button
-              className="pill-button"
-              type="button"
-              data-tooltip=""
-              aria-label="Open settings"
-              onClick={() => void useWorkbenchStore.getState().openSettings()}
-            >
-              <Settings size={14} aria-hidden="true" />
-            </button>
           </>
         )}
       </div>

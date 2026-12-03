@@ -3,7 +3,7 @@
 .dirty-dialog.agent-settings {
   width: min(1024px, calc(100vw - 48px));
   max-width: none;
-  height: min(704px, calc(100vh - 48px));
+  height: min(704px, calc(100vh - 96px));
   max-height: none;
   padding: 0;
   overflow: hidden;
@@ -103,7 +103,7 @@
 @media (max-width: 760px) {
   .dirty-dialog.agent-settings {
     width: calc(100vw - 16px);
-    height: calc(100vh - 16px);
+    height: calc(100vh - 96px);
   }
   .agent-settings__frame {
     grid-template-columns: 132px minmax(0, 1fr);
@@ -186,11 +186,18 @@
 }
 
 .agent-settings__control {
+  display: flex;
   flex-shrink: 0;
-  max-width: 48%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  max-width: 55%;
 }
 
 .agent-settings__control .select {
+  width: auto;
+  max-width: 100%;
   min-width: calc(var(--space-8) * 3);
 }
 

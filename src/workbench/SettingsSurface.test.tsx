@@ -128,7 +128,7 @@ describe("SettingsSurface", () => {
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 
-  it("marks nav pages that have no match for the current query", () => {
+  it("marks nav pages that have no match and auto-switches to the first matching page", () => {
     render(<SettingsSurface />);
     fireEvent.change(screen.getByRole("searchbox"), {
       target: { value: "go to symbol" },
@@ -142,6 +142,32 @@ describe("SettingsSurface", () => {
       "data-matches",
       "true",
     );
+    expect(within(nav).getByRole("tab", { name: "Keyboard" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText("Go to symbol")).toBeVisible();
+  });
+
+  it("auto-switches from Keyboard to Editor when searching for font settings", () => {
+    render(<SettingsSurface />);
+    fireEvent.click(screen.getByRole("tab", { name: "Keyboard" }));
+    expect(screen.getByRole("tab", { name: "Keyboard" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "font" },
+    });
+
+    expect(screen.getByRole("tab", { name: "Editor" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.queryByText("No matching settings.")).toBeNull();
+    expect(screen.getByLabelText("Font size")).toBeVisible();
+    expect(screen.getByLabelText("Terminal font size")).toBeVisible();
   });
 
   it("filters the Keyboard page rows by the same query", () => {

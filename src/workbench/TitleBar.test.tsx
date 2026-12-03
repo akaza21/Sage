@@ -227,20 +227,11 @@ describe("TitleBar center chrome", () => {
     ).toBeTruthy();
   });
 
-  it("opens the durable Settings tab from Editor chrome", async () => {
+  it("omits a duplicate settings gear in Editor mode (owned by the activity rail)", () => {
     seedChats();
     render(<TitleBar mode="editor" onModeChange={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
-
-    await vi.waitFor(() => {
-      expect(useWorkbenchStore.getState().activeTabId).toBe(
-        "settings:appearance",
-      );
-    });
-    expect(useWorkbenchStore.getState().tabs).toContainEqual(
-      expect.objectContaining({ kind: "settings", title: "Settings" }),
-    );
+    expect(screen.queryByRole("button", { name: "Open settings" })).toBeNull();
   });
 
   it("opens Chat search from Agent without switching to Search files", async () => {

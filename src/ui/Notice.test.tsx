@@ -132,3 +132,20 @@ it("mounts diagnostics only while disclosed and resets disclosure for a new prob
   );
   expect(screen.queryByText("A different conflict.")).toBeNull();
 });
+
+it("renders a dismiss icon button when onDismiss is provided", () => {
+  let dismissed = false;
+  render(
+    <Notice
+      identity="repository-mutation:root-a:src/app.ts:stage"
+      severity="blocking"
+      message="Source Control could not stage src/app.ts."
+      details="index.lock exists"
+      onDismiss={() => {
+        dismissed = true;
+      }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(dismissed).toBe(true);
+});

@@ -733,10 +733,7 @@ afterEach(() => {
 it("asks before staging for a commit, leaves changes on No, and stages then commits on Yes", async () => {
   render(<SourceControlView />);
   const message = screen.getByLabelText("Commit message for Root A");
-  expect(message).toHaveAttribute(
-    "placeholder",
-    "Message (Ctrl+Enter to commit on 'main')",
-  );
+  expect(message).toHaveAttribute("placeholder", "Commit message (Ctrl+Enter)");
   fireEvent.change(message, { target: { value: "Fix app" } });
   fireEvent.click(
     screen.getByRole("button", { name: "Commit staged changes in Root A" }),
@@ -762,4 +759,24 @@ it("asks before staging for a commit, leaves changes on No, and stages then comm
   expect(
     screen.getByRole("button", { name: "Commit staged changes in Root A" }),
   ).toBeDisabled();
+});
+
+it("dismisses a Source Control mutation error notice via its Dismiss button", () => {
+  useWorkbenchStore.setState({
+    repositoryMutationError: {
+      resource: { rootId: "root-a", relativePath: "src/app.ts" },
+      action: "stage",
+      kind: "failed",
+      message: "git index is locked",
+    },
+  });
+  render(<SourceControlView />);
+  expect(
+    screen.getByText("Source Control could not stage src/app.ts."),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(useWorkbenchStore.getState().repositoryMutationError).toBeNull();
+  expect(
+    screen.queryByText("Source Control could not stage src/app.ts."),
+  ).toBeNull();
 });

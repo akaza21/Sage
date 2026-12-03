@@ -188,7 +188,7 @@ export default function AgentVoiceSettings() {
       ) : null}
 
       <section
-        className="settings-surface__group"
+        className="agent-settings__card"
         aria-label="Offline speech model"
       >
         <SettingsRow
@@ -255,14 +255,14 @@ export default function AgentVoiceSettings() {
         ) : null}
       </section>
 
-      <section className="settings-surface__group" aria-label="Microphone">
+      <section className="agent-settings__card" aria-label="Microphone">
         <SettingsRow
           title="Input device"
           description="Choose which microphone Sage listens to during voice dictation."
         >
           <select
             aria-label="Microphone input device"
-            className="agent-voice-settings__select"
+            className="select agent-voice-settings__select"
             disabled={!supported}
             value={prefs.inputDeviceId ?? "default"}
             onChange={(event) => {
@@ -304,7 +304,7 @@ export default function AgentVoiceSettings() {
       </section>
 
       <section
-        className="settings-surface__group"
+        className="agent-settings__card"
         aria-label="Memory and idle unload"
       >
         <SettingsRow
@@ -313,7 +313,7 @@ export default function AgentVoiceSettings() {
         >
           <select
             aria-label="Unload model after idle"
-            className="agent-voice-settings__select"
+            className="select agent-voice-settings__select"
             disabled={!supported}
             value={idleSelectValue(prefs.idleUnloadSecs)}
             onChange={(event) => {

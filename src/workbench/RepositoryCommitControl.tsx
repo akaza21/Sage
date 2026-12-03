@@ -175,7 +175,7 @@ export function RepositoryCommitControl({
           rows={1}
           maxLength={MAX_GIT_COMMIT_MESSAGE_BYTES}
           value={message}
-          placeholder={`Message (${commitShortcut} to commit on '${repository.branch ?? "HEAD"}')`}
+          placeholder={`Commit message (${commitShortcut})`}
           aria-describedby={description}
           aria-invalid={validationError || error ? "true" : undefined}
           disabled={

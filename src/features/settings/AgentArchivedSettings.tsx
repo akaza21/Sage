@@ -15,7 +15,6 @@ export function AgentArchivedSettings() {
   const transitioning = useWorkbenchStore(
     (state) => state.projectTransitioning,
   );
-  const restore = useWorkbenchStore((state) => state.restoreChat);
   const [chosenProject, setChosenProject] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
   const [status, setStatus] = useState<{
@@ -50,15 +49,14 @@ export function AgentArchivedSettings() {
     if (!ownerId || status.busy) return;
     setStatus({ busy: true });
     try {
+      const store = useWorkbenchStore.getState();
       setStatus(
-        (await restore(chatId, ownerId))
+        (await store.restoreChat(chatId, ownerId))
           ? { message: "Chat unarchived." }
           : {
               error: {
                 chatId,
-                message:
-                  useWorkbenchStore.getState().error ??
-                  "Chat could not be unarchived.",
+                message: store.error ?? "Could not unarchive chat.",
               },
             },
       );
@@ -68,10 +66,7 @@ export function AgentArchivedSettings() {
   }
   return (
     <>
-      <p>
-        Restore archived chats to their project without deleting conversation
-        history.
-      </p>
+      <p>Restore archived chats without deleting history.</p>
       <div className="agent-settings__card">
         <SettingsRow title="Project">
           <select

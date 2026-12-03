@@ -68,3 +68,21 @@ it("deletes nothing when no chat is old enough", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(invoke).toHaveBeenCalledTimes(1);
 });
+
+it("guards stale-chat deletion with a desktop-only notice outside Tauri runtime", () => {
+  const internals = (window as { __TAURI_INTERNALS__?: unknown })
+    .__TAURI_INTERNALS__;
+  delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  try {
+    render(<AgentDataSettings />);
+    expect(
+      screen.getByText("Deleting old chats is available in the desktop app."),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Delete…" }));
+    expect(invoke).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(/Cannot read properties/)).toBeNull();
+  } finally {
+    Object.assign(window, { __TAURI_INTERNALS__: internals });
+  }
+});

@@ -54,10 +54,6 @@ export function AgentAppearanceSettings() {
   const restore = useUiAppearanceStore((state) => state.restore);
   return (
     <>
-      <p>
-        Interface appearance is shared by both windows. Code font and editing
-        settings remain in Editor settings.
-      </p>
       <div className="agent-settings__card">
         <SettingsSelectRow
           title="Interface font size"

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { CircleAlert, Info, TriangleAlert } from "./leanIcons";
+import { CircleAlert, Info, TriangleAlert, X } from "./leanIcons";
 import "./notice.css";
 
 export type NoticeSeverity = "info" | "warning" | "blocking";
@@ -68,43 +68,46 @@ function NoticeContent({
         <span className="sr-only">
           {error ? "Error: " : warning ? "Warning: " : ""}
         </span>
-        <span>{message}</span>
-        {action ? (
-          <button
-            type="button"
-            className="notice__action"
-            onClick={action.onClick}
-          >
-            {action.label}
-          </button>
-        ) : null}
-        {details ? (
-          <>
-            <button
-              type="button"
-              className="notice__text-link"
-              aria-expanded={expanded}
-              onClick={() => setExpanded(!expanded)}
-            >
-              Details
-            </button>
-            {expanded ? (
-              <div className="notice__details" aria-live="off">
-                {details}
-              </div>
+        <span className="notice__message">{message}</span>
+        {action || details ? (
+          <div className="notice__actions">
+            {action ? (
+              <button
+                type="button"
+                className="notice__action"
+                onClick={action.onClick}
+              >
+                {action.label}
+              </button>
             ) : null}
-          </>
+            {details ? (
+              <button
+                type="button"
+                className="notice__text-link"
+                aria-expanded={expanded}
+                onClick={() => setExpanded(!expanded)}
+              >
+                Details
+              </button>
+            ) : null}
+          </div>
         ) : null}
-        {onDismiss ? (
-          <button
-            type="button"
-            className="notice__text-link"
-            onClick={onDismiss}
-          >
-            Dismiss
-          </button>
+        {details && expanded ? (
+          <div className="notice__details" aria-live="off">
+            {details}
+          </div>
         ) : null}
       </div>
+      {onDismiss ? (
+        <button
+          type="button"
+          className="notice__dismiss"
+          aria-label="Dismiss"
+          onClick={onDismiss}
+        >
+          <X size={14} aria-hidden="true" />
+        </button>
+      ) : null}
     </div>
   );
 }
