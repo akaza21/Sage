@@ -287,6 +287,7 @@ pub(super) fn apply_adapter_inbound_batch_ref(
                 reason: TurnTerminalReason::CancelledByUser,
                 message: None,
                 remediation: None,
+                resets_at_ms: None,
                 now_millis: now_millis(&command.events),
             },
         )?;

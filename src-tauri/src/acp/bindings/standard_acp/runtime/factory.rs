@@ -21,13 +21,22 @@ pub(crate) trait StandardAcpBindingSource: Send + Sync {
     /// list can show it. Curated sources already carry their own guidance.
     fn record_sign_in(&self, _notice: &str) {}
 
+    /// Keeps the bounded auth methods advertised on a sign-in refusal so the
+    /// WebView can present a generic auth method picker.
+    fn record_sign_in_methods(&self, _methods: Vec<sage_domain::harness::OfferedAuthMethod>) {}
+
     fn session_ready(&self) {}
+
+    fn usage_cell(&self) -> Option<Arc<sage_acp_protocol::usage::UsageCell>> {
+        None
+    }
 }
 
 pub(crate) struct StandardAcpRuntimeFactory {
     source: Arc<dyn StandardAcpBindingSource>,
     binding: Arc<AdmittedStandardAcpBinding>,
     project_root: ProjectRootAuthority,
+    additional_roots: Vec<ProjectRootAuthority>,
     mcp: McpAdmission,
 }
 
@@ -41,16 +50,28 @@ impl StandardAcpRuntimeFactory {
         Self::with_mcp(source, binding, project_root, McpAdmission::default())
     }
 
+    #[cfg(test)]
     pub(crate) fn with_mcp(
         source: Arc<dyn StandardAcpBindingSource>,
         binding: Arc<AdmittedStandardAcpBinding>,
         project_root: ProjectRootAuthority,
         mcp: McpAdmission,
     ) -> Self {
+        Self::with_mcp_and_additional_roots(source, binding, project_root, Vec::new(), mcp)
+    }
+
+    pub(crate) fn with_mcp_and_additional_roots(
+        source: Arc<dyn StandardAcpBindingSource>,
+        binding: Arc<AdmittedStandardAcpBinding>,
+        project_root: ProjectRootAuthority,
+        additional_roots: Vec<ProjectRootAuthority>,
+        mcp: McpAdmission,
+    ) -> Self {
         Self {
             source,
             binding,
             project_root,
+            additional_roots,
             mcp,
         }
     }
@@ -66,6 +87,7 @@ impl RuntimeFactory for StandardAcpRuntimeFactory {
             source,
             binding,
             project_root,
+            additional_roots,
             mcp,
         } = *self;
         Ok(NativeRuntime::new(StandardAcpRuntime::new(
@@ -74,7 +96,7 @@ impl RuntimeFactory for StandardAcpRuntimeFactory {
             binding.binding_digest(),
             runtime_epoch,
             session_id,
-            project_root,
+            (project_root, additional_roots),
             mcp,
         )))
     }

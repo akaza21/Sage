@@ -52,12 +52,14 @@ const SCENARIOS: [(Scenario, &str); 8] = [
 type Driver = fn(Scenario) -> Option<Vec<Fact>>;
 
 /// Claude's current binding and a generic ACP agent share the standard ACP
-/// translator; they differ only by profile.
-const HARNESSES: [(&str, Driver); 4] = [
+/// translator; Antigravity drives the full `StandardAcpRuntime` including
+/// mid-turn steering and cancel.
+const HARNESSES: [(&str, Driver); 5] = [
     ("claude", acp::claude),
     ("codex", codex::run),
     ("pi", pi::run),
     ("acp", acp::generic),
+    ("antigravity", acp::antigravity),
 ];
 
 #[derive(Debug)]
@@ -297,7 +299,7 @@ fn parity_fixture_lists_only_known_scenarios_harnesses_and_owners() {
         assert!(
             matches!(
                 gap["owner"].as_str(),
-                Some("Claude" | "Codex" | "Pi" | "ACP")
+                Some("Claude" | "Codex" | "Pi" | "ACP" | "Antigravity")
             ),
             "{gap}"
         );

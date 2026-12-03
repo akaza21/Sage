@@ -73,6 +73,16 @@ impl StandardAcpTranslator {
         self.record_terminal(request_id.as_str(), terminal);
         let mut events = Vec::new();
         events.extend(running);
+        if let Some(error_obj) = error
+            && let Some(limit) = super::usage::classify_usage_limit(error_obj)
+        {
+            events.push(AdapterEvent::UsageLimit(limit));
+        }
+        if let Some(result) = frame.get("result")
+            && let Some(spend) = super::usage::extract_turn_spend(result)
+        {
+            events.push(AdapterEvent::TurnSpend(spend));
+        }
         if let Some(message) = error_message {
             events.push(AdapterEvent::Item {
                 external_key: RequiredText::new(
@@ -96,13 +106,7 @@ impl StandardAcpTranslator {
                 .and_then(Value::as_str)
                 == Some("refusal")
         {
-            let harness = match self.profile.harness_id {
-                "claude-code" => "Claude Code",
-                "gemini-cli" => "Gemini CLI",
-                "cursor-agent" => "Cursor",
-                "opencode" => "OpenCode",
-                _ => "the harness",
-            };
+            let harness = self.profile.refusal_label;
             events.push(AdapterEvent::Item {
                 external_key: RequiredText::new("externalItemId", "harness-refusal")?,
                 lifecycle: ItemLifecycle::Failed,

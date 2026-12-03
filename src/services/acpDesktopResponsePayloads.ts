@@ -66,53 +66,37 @@ export function safeResourceLocation(
   if (
     !path ||
     utf8ByteLength(path) > 512 ||
-    path.startsWith("/") ||
-    path.includes("\\") ||
-    path.includes(":") ||
-    path.split("/").some((part) => !part || part === "." || part === "..") ||
     // eslint-disable-next-line no-control-regex
-    /[\0-\x1f\x7f-\x9f]/.test(path)
+    /^\/|[\\:\0-\x1f\x7f-\x9f]/.test(path) ||
+    path.split("/").some((part) => !part || part === "." || part === "..")
   ) {
     return null;
   }
   return { kind: "unavailable", reason: value.reason, label, displayResource };
 }
 
-function safeNullableBoundedNumber(value: unknown): number | null | undefined {
-  return value === null ? null : (safeInt(value, 0, 1_000_000) ?? undefined);
-}
-
-function safeNullableInteger(
+const safeNullableInteger = (
   value: unknown,
   minimum: number,
   maximum: number,
-): number | null | undefined {
-  return value === undefined || value === null
+) =>
+  value === undefined || value === null
     ? null
     : (safeInt(value, minimum, maximum) ?? undefined);
-}
 
-function safeFlag(value: unknown): boolean | undefined {
-  if (value === undefined) return false;
-  return typeof value === "boolean" ? value : undefined;
-}
+const safeFlag = (value: unknown) =>
+  value === undefined ? false : typeof value === "boolean" ? value : undefined;
 
 const safeToolResources = (value: unknown, limit: number) =>
   safeList(value, limit, safeResourceLocation) ?? undefined;
 
-function safeOptionalText(
-  value: unknown,
-  maximumBytes: number,
-): string | null | undefined {
-  return value === undefined ? null : safeNullableText(value, maximumBytes);
-}
+const safeOptionalText = (value: unknown, maximumBytes: number) =>
+  value === undefined ? null : safeNullableText(value, maximumBytes);
 
-function safeOptionalResourceLocation(
-  value: unknown,
-): SafeResourceLocation | null | undefined {
-  if (value === undefined || value === null) return null;
-  return safeResourceLocation(value) ?? undefined;
-}
+const safeOptionalResourceLocation = (value: unknown) =>
+  value === undefined || value === null
+    ? null
+    : (safeResourceLocation(value) ?? undefined);
 
 export function safeFileChange(value: unknown): FileChangeProjection | null {
   if (!isRecord(value)) return null;
@@ -123,8 +107,10 @@ export function safeFileChange(value: unknown): FileChangeProjection | null {
       ? null
       : (safeResourceLocation(value.originalResource) ?? undefined);
   const summary = safeText(value.summary, 65_536);
-  const additions = safeNullableBoundedNumber(value.additions);
-  const deletions = safeNullableBoundedNumber(value.deletions);
+  const bound = (v: unknown) =>
+    v === null ? null : (safeInt(v, 0, 1_000_000) ?? undefined);
+  const additions = bound(value.additions);
+  const deletions = bound(value.deletions);
   if (
     !resource ||
     !pair ||
@@ -157,11 +143,15 @@ export function safeFileChange(value: unknown): FileChangeProjection | null {
 function safeFilePair(value: Record<string, unknown>): FilePairMetadata | null {
   // Only an entirely absent field set is a legacy summary. A partial new
   // snapshot declaration must never be silently downgraded into an action.
+  const keys = [
+    "snapshotRevision",
+    "oldBytes",
+    "newBytes",
+    "contentDigest",
+  ] as const;
   if (
     value.pairState === undefined &&
-    ["snapshotRevision", "oldBytes", "newBytes", "contentDigest"].every(
-      (key) => value[key] === undefined,
-    )
+    keys.every((key) => value[key] === undefined)
   )
     return {};
   if (
@@ -169,9 +159,7 @@ function safeFilePair(value: Record<string, unknown>): FilePairMetadata | null {
     value.pairState === "summaryTruncated"
   ) {
     return value.snapshotRevision === "0" &&
-      value.oldBytes === null &&
-      value.newBytes === null &&
-      value.contentDigest === null
+      keys.slice(1).every((k) => value[k] === null)
       ? {
           pairState: value.pairState,
           snapshotRevision: "0",
@@ -290,7 +278,7 @@ export function safeToolPresentation(value: unknown): ToolPresentation | null {
           toolLabel,
           argumentsSummary: safeOptionalText(value.argumentsSummary, 16_384),
           resultSummary: safeOptionalText(value.resultSummary, 16_384),
-          ...(progress === null ? {} : { progress }),
+          ...(progress !== null && { progress }),
         },
         serverLabel !== null && toolLabel !== null && progress !== undefined,
       );
@@ -300,7 +288,7 @@ export function safeToolPresentation(value: unknown): ToolPresentation | null {
       const tl = value.taskLifecycle;
       return ok(
         {
-          ...(tl === undefined ? {} : { taskLifecycle: tl }),
+          ...(tl !== undefined && { taskLifecycle: tl }),
           activityId,
         },
         tl === undefined || typeof tl === "boolean",

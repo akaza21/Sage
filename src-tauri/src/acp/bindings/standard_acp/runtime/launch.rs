@@ -34,10 +34,35 @@ impl LaunchableRuntime for StandardAcpRuntime {
         let entries = launch_environment(self.profile, binding.extension(), |key| {
             std::env::var_os(key)
         })?;
-        AcpLaunchAuthority::from_admitted_binding(
+        let mut profile_args = Vec::new();
+        if self.handshake.has_http_or_sse_mcp()
+            && let Some(flag) = self.profile.http_mcp_arg
+        {
+            profile_args.push(flag.to_owned());
+        }
+        if let Some(flag) = self.profile.add_dir_arg {
+            for extra in self
+                .additional_project_roots
+                .iter()
+                .take(crate::acp::bindings::registry::MAX_ADDITIONAL_DIRS)
+            {
+                extra
+                    .revalidate()
+                    .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+                let simplified = sage_core::win32_path::simplified(extra.as_path());
+                let path_str = simplified
+                    .to_str()
+                    .filter(|value| !value.is_empty())
+                    .ok_or(AdapterRuntimeError::LaunchUnavailable)?;
+                profile_args.push(flag.to_owned());
+                profile_args.push(path_str.to_owned());
+            }
+        }
+        AcpLaunchAuthority::from_admitted_binding_with_args(
             &binding,
             self.runtime_epoch.get(),
             BoundedEnvironment::new(entries).map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
+            profile_args,
         )?
         .into_launch_spec(project_root)
     }

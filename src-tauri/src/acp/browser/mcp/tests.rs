@@ -920,3 +920,87 @@ fn initialize_returns_instructions_and_pinned_app_tools_work_with_guardrails() {
     .unwrap();
     assert!(both.get("error").is_some());
 }
+
+#[test]
+fn tools_call_defaults_omitted_arguments_to_empty_object() {
+    use crate::acp::artifacts::{ArtifactCapability, ArtifactToolError};
+    struct EmptyArgsArtifacts;
+    impl ArtifactCapability for EmptyArgsArtifacts {
+        fn call(&self, tool_name: &str, arguments: Value) -> Result<Value, ArtifactToolError> {
+            assert_eq!(tool_name, "sage_list_artifacts");
+            assert_eq!(arguments, json!({}));
+            Ok(json!({ "artifacts": [] }))
+        }
+    }
+    let (mut server, token) = server();
+    server.set_artifact_capability(std::sync::Arc::new(EmptyArgsArtifacts));
+    server.connect(&token, "session-1", 1_001).unwrap();
+
+    let browser_reply: Value = serde_json::from_slice(
+        &server
+            .handle(&rpc("tools/call", json!({"name": "listSurfaces"})))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(browser_reply["result"]["isError"], false, "{browser_reply}");
+
+    let artifact_reply: Value = serde_json::from_slice(
+        &server
+            .handle(&rpc("tools/call", json!({"name": "sage_list_artifacts"})))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        artifact_reply["result"]["isError"], false,
+        "{artifact_reply}"
+    );
+}
+
+#[test]
+fn sage_browser_mcp_tool_schemas_stay_within_eager_byte_budget() {
+    const MAX_TOTAL_NORMAL_BYTES: usize = 9_500;
+    const MAX_TOTAL_DEVELOPER_BYTES: usize = 11_000;
+    const MAX_SINGLE_TOOL_BYTES: usize = 1_800;
+
+    let mut normal_tools = schema::tools(false);
+    normal_tools.extend(artifact_mcp_tools());
+    assert_eq!(normal_tools.len(), 13);
+    let normal_total: usize = normal_tools
+        .iter()
+        .map(|tool| {
+            let bytes = serde_json::to_vec(tool).unwrap().len();
+            assert!(
+                bytes <= MAX_SINGLE_TOOL_BYTES,
+                "tool {} schema {} B exceeds {MAX_SINGLE_TOOL_BYTES} B cap",
+                tool["name"],
+                bytes
+            );
+            bytes
+        })
+        .sum();
+    assert!(
+        normal_total <= MAX_TOTAL_NORMAL_BYTES,
+        "normal sage-browser schema total {normal_total} B exceeds {MAX_TOTAL_NORMAL_BYTES} B cap"
+    );
+
+    let mut dev_tools = schema::tools(true);
+    dev_tools.extend(artifact_mcp_tools());
+    assert_eq!(dev_tools.len(), 14);
+    let dev_total: usize = dev_tools
+        .iter()
+        .map(|tool| {
+            let bytes = serde_json::to_vec(tool).unwrap().len();
+            assert!(
+                bytes <= MAX_SINGLE_TOOL_BYTES,
+                "tool {} schema {} B exceeds {MAX_SINGLE_TOOL_BYTES} B cap",
+                tool["name"],
+                bytes
+            );
+            bytes
+        })
+        .sum();
+    assert!(
+        dev_total <= MAX_TOTAL_DEVELOPER_BYTES,
+        "developer sage-browser schema total {dev_total} B exceeds {MAX_TOTAL_DEVELOPER_BYTES} B cap"
+    );
+}

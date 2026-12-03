@@ -32,6 +32,28 @@ impl StandardAcpTranslator {
         }
     }
 
+    /// A steered turn splits assistant replies so post-steer text renders after the inline
+    /// steered user bubble rather than mutating the message above it.
+    pub(super) fn message_base(&self) -> String {
+        match self.message_block {
+            0 => "agent-message".to_owned(),
+            block => format!("agent-message-{block}"),
+        }
+    }
+
+    pub(crate) fn advance_message_block(&mut self) -> Result<Vec<AdapterEvent>, TranslationError> {
+        let key = turn_scoped_key(&self.message_base(), self.turn_scope())?;
+        let Some((external_key, payload)) = self.open_items.remove(key.as_str()) else {
+            return Ok(Vec::new());
+        };
+        self.message_block = self.message_block.saturating_add(1);
+        Ok(vec![self.whole(
+            external_key,
+            payload,
+            ItemLifecycle::Completed,
+        )])
+    }
+
     pub(super) fn admit_open_item(&self, key: &str) -> Result<(), TranslationError> {
         if !self.open_items.contains_key(key)
             && self.tracked_item_count() >= LIMITS.wire.items_per_turn as usize

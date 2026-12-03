@@ -28,7 +28,20 @@ pub(crate) async fn get_acp_usage(
     };
     tauri::async_runtime::spawn_blocking(move || {
         use tauri::Manager;
-        app.state::<AppState>().acp.read_usage(owner)
+        let state = app.state::<AppState>();
+        let (usage_state, rpc_accepted) = state.acp.read_usage_with_rpc(owner.clone());
+        if !rpc_accepted
+            && !matches!(usage_state, UsageState::Unsupported | UsageState::Offline)
+            && let Some(binding_id) = state.acp.session_binding_id(&owner)
+            && let Some(harness_id) = state.harnesses.harness_id_for_binding(&binding_id)
+            && let Some((probed_binding, snapshot)) = state.harnesses.probe_usage(&harness_id)
+        {
+            state.acp.record_probed_quota(&probed_binding, &snapshot);
+            if let Some(updated) = state.acp.update_session_usage(&owner, snapshot) {
+                return updated;
+            }
+        }
+        usage_state
     })
     .await
     .map_err(|_| internal_error())

@@ -5,7 +5,9 @@ pub(super) const SQL: &str = include_str!("../../../migrations/034_acp_agent_fil
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
     match fingerprint::classify_connection(connection)? {
-        SchemaClass::CurrentAgentFileWrites | SchemaClass::CurrentCatalogCapabilities => {
+        SchemaClass::CurrentAgentFileWrites
+        | SchemaClass::CurrentCatalogCapabilities
+        | SchemaClass::CurrentTurnUsageLimitReset => {
             return Ok(());
         }
         SchemaClass::CurrentSignInEvidenceIndexes => {}

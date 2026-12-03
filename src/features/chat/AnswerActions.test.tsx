@@ -432,3 +432,18 @@ it("gives the latest answer the same timed row", () => {
     new Date(Date.UTC(2026, 7, 31, 9, 5)).toISOString(),
   );
 });
+
+it("labels multi-session 0-based turns 1-based without duplicate Turn 0 regions", () => {
+  const base = twoTurns();
+  const multiSession: AcpChatPage = {
+    ...base,
+    turns: [
+      { ...base.turns[0], ordinal: 0, sessionId: "session-1" as never },
+      { ...base.turns[1], ordinal: 0, sessionId: "session-2" as never },
+    ],
+  };
+  presentation(multiSession);
+  expect(screen.queryByRole("region", { name: "Turn 0" })).toBeNull();
+  expect(turnSection(1)).toHaveAttribute("data-turn-ordinal", "0");
+  expect(turnSection(2)).toHaveAttribute("data-turn-ordinal", "0");
+});

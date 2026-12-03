@@ -269,7 +269,11 @@ fn observed_event(event: &AdapterEvent) -> Option<Value> {
             "event": "filePair",
             "externalItemId": external_key.as_str(),
         })),
-        AdapterEvent::Absorbed | AdapterEvent::IgnoredDuplicate | AdapterEvent::IgnoredLate => None,
+        AdapterEvent::Absorbed
+        | AdapterEvent::IgnoredDuplicate
+        | AdapterEvent::IgnoredLate
+        | AdapterEvent::TurnSpend(_)
+        | AdapterEvent::UsageLimit(_) => None,
     }
 }
 

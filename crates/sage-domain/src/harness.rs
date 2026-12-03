@@ -137,10 +137,34 @@ pub enum HarnessUnavailableReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HarnessBrand {
+    Antigravity,
     Claude,
     Codex,
     OpenCode,
     Pi,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OfferedAuthKind {
+    Agent,
+    EnvVar,
+    Terminal,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OfferedAuthMethod {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub kind: OfferedAuthKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terminal_args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env_var: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -150,6 +174,8 @@ pub struct HarnessSignIn {
     pub hint: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_check: Option<HarnessSignInCheck>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offered_methods: Option<Vec<OfferedAuthMethod>>,
 }
 
 /// A curated status/login adapter, never inferred from a display name or ID.

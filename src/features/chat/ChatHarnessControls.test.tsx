@@ -369,6 +369,12 @@ it("lists a restored chat's harness models and thinking levels when the workbenc
   expect(
     within(await effortRow()).getByRole("radio", { name: "Default" }),
   ).toBeEnabled();
+  expect(
+    within(await effortRow()).getByRole("radio", { name: "Extra" }),
+  ).toBeEnabled();
+  expect(
+    within(await effortRow()).queryByRole("radio", { name: "Xhigh" }),
+  ).toBeNull();
   expect(cachedHarnessModels(harnessModelIdentity(listedCodex))).toEqual([
     gptX,
   ]);

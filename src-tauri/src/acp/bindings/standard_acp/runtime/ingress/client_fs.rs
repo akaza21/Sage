@@ -23,14 +23,26 @@ impl StandardAcpRuntime {
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
         let (_, _, wire_id) = super::super::permission_identity(value.get("id"))?;
         let method = value.get("method").and_then(Value::as_str).unwrap_or("");
+        if method == "fs/read_text_file" {
+            let response = match self.read_client_file(&value) {
+                Ok(content) => json!({"jsonrpc":"2.0","id":wire_id,"result":{"content":content}}),
+                Err(code) => json!({
+                    "jsonrpc":"2.0","id":wire_id,
+                    "error":{"code":code,"message":if code == -32602 { "Invalid params" } else { "Request refused" }}
+                }),
+            };
+            return AdapterBatch::new(
+                Vec::new(),
+                vec![AdapterEgress::new(
+                    outbound(response)?,
+                    EgressToken::client_fs_response(),
+                )],
+            );
+        }
         let result = if method == "fs/write_text_file" {
             self.write_client_file(&value)
         } else {
-            Err(if method == "fs/read_text_file" {
-                -32000
-            } else {
-                -32601
-            })
+            Err(-32601)
         };
         let events = if method == "fs/write_text_file" && result.is_err() {
             let label = self.profile.agent_label;

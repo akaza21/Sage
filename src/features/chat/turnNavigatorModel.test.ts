@@ -49,5 +49,6 @@ it("bounds previews and preserves plain-text bullets", () => {
   const answer = turnAnswerPreview(turn);
   expect(answer).toHaveLength(240);
   expect(answer.startsWith("• Done\n• ")).toBe(true);
-  expect(turnPrompt({ ...turn, items: [], ordinal: 7 })).toBe("Turn 7");
+  expect(turnPrompt({ ...turn, items: [], ordinal: 0 })).toBe("Turn 1");
+  expect(turnPrompt({ ...turn, items: [], ordinal: 0 }, 7)).toBe("Turn 7");
 });

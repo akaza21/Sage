@@ -37,6 +37,8 @@ pub(crate) struct HarnessQuotaDto {
     pub harness_id: String,
     pub plan: Option<String>,
     pub limit_reached: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remaining_credits: Option<f64>,
     pub updated_at_ms: i64,
     pub windows: Vec<QuotaWindowDto>,
 }
@@ -119,7 +121,11 @@ fn windows_from_snapshot(snapshot: &UsageSnapshot) -> Vec<QuotaWindowInput> {
 pub(crate) fn quota_observer(database: Database, harness_id: String) -> UsageObserver {
     Arc::new(move |snapshot: &UsageSnapshot| {
         let windows = windows_from_snapshot(snapshot);
-        if windows.is_empty() && !snapshot.limit_reached && snapshot.plan.is_none() {
+        if windows.is_empty()
+            && !snapshot.limit_reached
+            && snapshot.plan.is_none()
+            && snapshot.remaining_credits.is_none()
+        {
             return;
         }
         let now_ms = current_unix_ms();
@@ -127,6 +133,7 @@ pub(crate) fn quota_observer(database: Database, harness_id: String) -> UsageObs
             harness_id: harness_id.clone(),
             plan: snapshot.plan.clone(),
             limit_reached: snapshot.limit_reached,
+            remaining_credits: snapshot.remaining_credits,
             updated_at_ms: now_ms,
             windows,
         };
@@ -157,6 +164,7 @@ fn map_summary(summary: ProviderUsageSummary) -> ProviderUsageSummaryDto {
                 harness_id: q.harness_id,
                 plan: q.plan,
                 limit_reached: q.limit_reached,
+                remaining_credits: q.remaining_credits,
                 updated_at_ms: q.updated_at_ms,
                 windows: q
                     .windows
@@ -190,22 +198,29 @@ fn map_summary(summary: ProviderUsageSummary) -> ProviderUsageSummaryDto {
 }
 
 impl AcpService {
-    /// A read that misses its deadline is abandoned and still serves the last
-    /// snapshot.
+    #[cfg(test)]
     pub(crate) fn read_usage(&self, owner: RuntimeOwner) -> UsageState {
+        self.read_usage_with_rpc(owner).0
+    }
+
+    /// Reads the session's [`UsageCell`] and reports whether the live runtime
+    /// accepted an in-band `UsageRead` RPC (`false` when the binding uses
+    /// out-of-band CLI quota probes instead of in-band RPC).
+    pub(crate) fn read_usage_with_rpc(&self, owner: RuntimeOwner) -> (UsageState, bool) {
         let Some(lane) = self.lane_for(&owner) else {
-            return UsageState::Offline;
+            return (UsageState::Offline, false);
         };
         let Ok(host) = lane.runtime.for_owner(&owner) else {
-            return UsageState::Offline;
+            return (UsageState::Offline, false);
         };
         let Some(cell) = lane.runtime.usage.cell(&owner) else {
-            return UsageState::Unsupported;
+            return (UsageState::Unsupported, false);
         };
         let result = host.native_rpc(NativeRpcIntent {
             owner: owner.clone(),
             request: NativeRpcRequest::UsageRead,
         });
+        let rpc_accepted = result.is_ok();
         if matches!(
             result,
             Err(HostError::Unavailable
@@ -215,18 +230,43 @@ impl AcpService {
         ) {
             self.retain_config_effect_recovery(owner, host);
         }
-        cell.state()
+        (cell.state(), rpc_accepted)
+    }
+
+    pub(crate) fn session_binding_id(&self, owner: &RuntimeOwner) -> Option<String> {
+        let conn = self.database.connection();
+        conn.query_row(
+            "SELECT binding_id FROM agent_sessions WHERE id = ?1",
+            [owner.session_id.as_str()],
+            |row| row.get::<_, String>(0),
+        )
+        .ok()
+    }
+
+    pub(crate) fn update_session_usage(
+        &self,
+        owner: &RuntimeOwner,
+        snapshot: UsageSnapshot,
+    ) -> Option<UsageState> {
+        let cell = self.lane_for(owner)?.runtime.usage.cell(owner)?;
+        cell.replace(snapshot);
+        Some(cell.state())
     }
 
     pub(crate) fn record_probed_quota(&self, binding_id: &str, snapshot: &UsageSnapshot) -> bool {
         let windows = windows_from_snapshot(snapshot);
-        if windows.is_empty() && !snapshot.limit_reached && snapshot.plan.is_none() {
+        if windows.is_empty()
+            && !snapshot.limit_reached
+            && snapshot.plan.is_none()
+            && snapshot.remaining_credits.is_none()
+        {
             return false;
         }
         let record = HarnessQuotaRecord {
             harness_id: binding_id.to_owned(),
             plan: snapshot.plan.clone(),
             limit_reached: snapshot.limit_reached,
+            remaining_credits: snapshot.remaining_credits,
             updated_at_ms: current_unix_ms(),
             windows,
         };
@@ -254,19 +294,26 @@ impl AcpService {
         if targets.is_empty() {
             return std::collections::HashSet::new();
         }
-        for (owner, _, _) in &targets {
-            let _ = self.read_usage(owner.clone());
+        let mut active_targets = Vec::new();
+        for (owner, cell, before) in targets {
+            let (_, rpc_accepted) = self.read_usage_with_rpc(owner.clone());
+            if rpc_accepted {
+                active_targets.push((owner, cell, before));
+            }
+        }
+        if active_targets.is_empty() {
+            return std::collections::HashSet::new();
         }
         // `read_usage` dispatches the harness RPC asynchronously; wait briefly
         // (bounded to 1.5s) for replies so the quota observer persists fresh
         // multi-window snapshots (including model-scoped limits) before query.
-        let any_empty = targets
+        let any_empty = active_targets
             .iter()
             .any(|(_, _, before)| !matches!(before, UsageState::Usage { .. }));
         let wait_ms = if any_empty { 1_500 } else { 400 };
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wait_ms);
         while std::time::Instant::now() < deadline {
-            let all_ready = targets.iter().all(|(_, cell, before)| {
+            let all_ready = active_targets.iter().all(|(_, cell, before)| {
                 let current = cell.state();
                 matches!(current, UsageState::Usage { .. })
                     && (!matches!(before, UsageState::Usage { .. }) || current != *before)
@@ -278,7 +325,7 @@ impl AcpService {
         }
         let mut refreshed = std::collections::HashSet::new();
         let conn = self.database.connection();
-        for (owner, cell, _) in &targets {
+        for (owner, cell, _) in &active_targets {
             if !matches!(cell.state(), UsageState::Usage { .. }) {
                 continue;
             }
@@ -397,6 +444,7 @@ mod tests {
             harness_id: "claude-code".to_owned(),
             plan: snapshot.plan.clone(),
             limit_reached: snapshot.limit_reached,
+            remaining_credits: None,
             updated_at_ms: 1_700_000_000_000,
             windows: windows_from_snapshot(&snapshot),
         };

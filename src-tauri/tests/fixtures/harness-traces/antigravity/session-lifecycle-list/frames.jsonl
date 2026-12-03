@@ -1,0 +1,16 @@
+{"direction":"out","frame":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":true,"writeTextFile":false},"auth":{"terminal":true},"terminal":false,"elicitation":{"form":{},"url":{}}},"clientInfo":{"name":"Sage","version":"0.1.0"}}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true,"audio":false,"embeddedContext":true},"sessionCapabilities":{"resume":{},"close":{},"load":{},"list":{},"additionalDirectories":{}},"auth":{"logout":{}}},"agentInfo":{"name":"Antigravity ACP Server","version":"1.5.19"}}}}
+{"direction":"out","frame":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"<workspace>","mcpServers":[]}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"agy-list-session-1"}}}
+{"direction":"out","frame":{"jsonrpc":"2.0","id":3,"method":"session/list","params":{"cwd":"<workspace>"}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","id":3,"result":{"sessions":[{"sessionId":"agy-imported-win","cwd":"<workspace>","title":"Windows path session","updatedAt":"2026-12-02T12:00:00Z"},{"sessionId":"agy-imported-uri","cwd":"<workspace_uri>","title":"URI-encoded path session","updatedAt":"2026-12-02T12:05:00+05:30"},{"sessionId":"agy-foreign-1","cwd":"<foreign_workspace>","title":"Foreign workspace session","updatedAt":"2026-12-02T12:10:00Z"}],"nextCursor":"cursor-page-2"}}}
+{"direction":"out","frame":{"jsonrpc":"2.0","id":4,"method":"session/load","params":{"sessionId":"agy-imported-win","cwd":"<workspace>","mcpServers":[]}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-imported-win","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Earlier user prompt"}}}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-imported-win","update":{"sessionUpdate":"agent_message_chunk","messageId":"replayed-1","content":{"type":"text","text":"Earlier assistant reply"}}}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-imported-win","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"compact","description":"Compact conversation"},{"name":"goal","description":"Set goal"}]}}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","id":4,"result":{}}}
+{"direction":"out","frame":{"jsonrpc":"2.0","id":5,"method":"session/resume","params":{"sessionId":"agy-imported-uri","cwd":"<workspace>","mcpServers":[]}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","id":5,"result":{}}}
+{"direction":"out","frame":{"jsonrpc":"2.0","id":6,"method":"session/prompt","params":{"sessionId":"agy-list-session-1","prompt":[{"type":"text","text":"Continue session."}]}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-list-session-1","update":{"sessionUpdate":"agent_message_chunk","messageId":"list-msg-1","content":{"type":"text","text":"Resumed."}}}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","id":6,"result":{"stopReason":"end_turn"}}}

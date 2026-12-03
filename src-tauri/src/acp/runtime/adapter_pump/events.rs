@@ -128,6 +128,7 @@ pub(crate) enum DurableAdapterEvent {
         reason: TurnTerminalReason,
         message: Option<String>,
         remediation: Option<String>,
+        resets_at_ms: Option<i64>,
         now_millis: i64,
     },
     Session {

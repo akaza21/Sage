@@ -6,6 +6,7 @@ use crate::acp::bindings::{
         startup_codex_binding_registration,
     },
     standard_acp::{
+        ANTIGRAVITY_BINDING_ID, AntigravityAdmissionUnavailable, AntigravityBindingRegistration,
         CustomAcpRegistration, CustomAcpUnavailable, OPENCODE_BINDING_ID,
         OpenCodeAdmissionUnavailable, OpenCodeBindingRegistration,
     },
@@ -27,6 +28,7 @@ mod standard_acp;
 pub(crate) use record::TitleCapability;
 use record::{Admission, AdmittedBinding, RootPolicy};
 pub(crate) use record::{AdmittedBindingRecord, BindingProjectRoot, BindingRecord};
+pub(crate) use record_root::MAX_ADDITIONAL_DIRS;
 #[cfg(all(test, windows))]
 mod test_support;
 #[cfg(all(test, windows))]
@@ -39,6 +41,7 @@ pub(crate) use test_support::{
 pub(crate) enum ModelProvider {
     CodexAccount,
     ClaudeAdapter,
+    CuratedCliProbe,
     NoAccountModels,
 }
 
@@ -46,6 +49,7 @@ pub(crate) enum ModelProvider {
 pub(crate) enum AuthProvider {
     Codex,
     Claude,
+    StandardAcp,
     None,
 }
 
@@ -61,6 +65,8 @@ pub(crate) enum RegistryAdmissionUnavailable {
     Codex(CodexAdmissionUnavailable),
     #[error(transparent)]
     OpenCode(OpenCodeAdmissionUnavailable),
+    #[error(transparent)]
+    Antigravity(AntigravityAdmissionUnavailable),
     #[error("the user-defined ACP agent is not admitted: {0:?}")]
     CustomAcp(CustomAcpUnavailable),
     #[error("binding wire identity drifted after admission")]
@@ -72,6 +78,7 @@ impl From<RegistryAdmissionUnavailable> for CodexAdmissionUnavailable {
         match value {
             RegistryAdmissionUnavailable::Codex(reason) => reason,
             RegistryAdmissionUnavailable::OpenCode(_)
+            | RegistryAdmissionUnavailable::Antigravity(_)
             | RegistryAdmissionUnavailable::CustomAcp(_)
             | RegistryAdmissionUnavailable::Drift => CodexAdmissionUnavailable::Drift,
         }
@@ -88,6 +95,7 @@ pub(crate) struct BindingRegistry {
     codex: BindingRecord,
     claude_sdk: BindingRecord,
     opencode: BindingRecord,
+    antigravity: BindingRecord,
     pi_native: BindingRecord,
     custom: Vec<BindingRecord>,
     config_dirs: std::sync::RwLock<std::collections::BTreeMap<String, String>>,
@@ -105,12 +113,17 @@ impl Default for BindingRegistry {
 
 impl BindingRegistry {
     pub(crate) fn new(codex: CodexBindingRegistration) -> Self {
-        Self::new_with_opencode(codex, OpenCodeBindingRegistration::startup())
+        Self::new_with_bindings(
+            codex,
+            OpenCodeBindingRegistration::startup(),
+            AntigravityBindingRegistration::startup(),
+        )
     }
 
-    fn new_with_opencode(
+    fn new_with_bindings(
         codex: CodexBindingRegistration,
         opencode: OpenCodeBindingRegistration,
+        antigravity: AntigravityBindingRegistration,
     ) -> Self {
         Self {
             codex: BindingRecord {
@@ -150,6 +163,22 @@ impl BindingRegistry {
                 launch_effort: None,
                 model_provider: ModelProvider::NoAccountModels,
                 auth_provider: AuthProvider::None,
+            },
+            antigravity: BindingRecord {
+                harness_id: "antigravity",
+                binding_id: ANTIGRAVITY_BINDING_ID,
+                wire: None,
+                root_policy: RootPolicy::StandardAcp,
+                session_operations_enabled: true,
+                admission: Admission::Antigravity(Arc::new(antigravity)),
+                launch_factory: standard_acp::launch_factory,
+                supported_capabilities: standard_acp::capabilities,
+                turn_dispatch: crate::acp::service::AcpService::send_session_turn,
+                cancel_dispatch: crate::acp::service::AcpService::cancel_session_turn,
+                close_dispatch: crate::acp::service::AcpService::close_session,
+                launch_effort: Some(standard_acp::launch_effort_option),
+                model_provider: ModelProvider::CuratedCliProbe,
+                auth_provider: AuthProvider::StandardAcp,
             },
             pi_native: pi_native::record(Arc::new(
                 crate::acp::bindings::pi::native_admission::PiBindingRegistration::startup(),
@@ -226,6 +255,13 @@ impl BindingRegistry {
         admission
     }
 
+    pub(crate) fn antigravity_admission(&self) -> &Arc<AntigravityBindingRegistration> {
+        let Admission::Antigravity(admission) = &self.antigravity.admission else {
+            unreachable!()
+        };
+        admission
+    }
+
     /// The harness the Claude Code SDK binding serves while discovery has
     /// not settled yet, so a restored Chat keeps its harness.
     pub(crate) fn pending_claude_harness(&self, binding_id: &str) -> Option<&'static str> {
@@ -243,6 +279,7 @@ impl BindingRegistry {
             self.codex(),
             &self.claude_sdk,
             self.opencode(),
+            &self.antigravity,
             &self.pi_native,
         ]
         .into_iter()
@@ -284,6 +321,7 @@ impl BindingRegistry {
             &self.codex,
             &self.claude_sdk,
             &self.opencode,
+            &self.antigravity,
             &self.pi_native,
         ]
         .into_iter()
@@ -312,6 +350,10 @@ impl std::fmt::Debug for BindingRegistry {
             .field("codex_available", &self.codex.admission_available())
             .field("claude_available", &self.claude_sdk.admission_available())
             .field("opencode_available", &self.opencode.admission_available())
+            .field(
+                "antigravity_available",
+                &self.antigravity.admission_available(),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -322,7 +364,14 @@ impl BindingRegistry {
         codex: CodexBindingRegistration,
         opencode: OpenCodeBindingRegistration,
     ) -> Self {
-        Self::new_with_opencode(codex, opencode)
+        Self::new_with_bindings(codex, opencode, AntigravityBindingRegistration::startup())
+    }
+
+    pub(crate) fn new_with_antigravity_for_test(
+        codex: CodexBindingRegistration,
+        antigravity: AntigravityBindingRegistration,
+    ) -> Self {
+        Self::new_with_bindings(codex, OpenCodeBindingRegistration::startup(), antigravity)
     }
 
     #[cfg(windows)]

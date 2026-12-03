@@ -113,9 +113,8 @@ export function ComposerModelControls({
   // A change in flight keeps the popover open; only its controls wait.
   // Models still loading leave the level reachable; only the list waits.
   const levelReachable = !!(selectEffort || draftLevels) && !effortDisabled;
-  const openable = unified
-    ? !unified.harnessSwitchDisabled || listed || levelReachable
-    : listed || levelReachable;
+  const openable =
+    listed || levelReachable || (!!unified && !unified.harnessSwitchDisabled);
   // The level the chip shows, as its label reports it, so the chip's
   // description names the same level for assistive technology.
   const [shownLevel, setShownLevel] = useState<string | null>(null);
@@ -145,15 +144,13 @@ export function ComposerModelControls({
   const label = /^default \(recommended\)$/i.test(modelLabel.trim())
     ? (harnessName ?? "Model")
     : modelLabel;
-  const triggerLabel = unified
-    ? label === "Model"
+  const triggerLabel = !unified
+    ? label
+    : label === "Model"
       ? (harnessName ?? "Select harness")
-      : label === "Default" || label === "Loading…"
-        ? harnessName
-          ? `${harnessName} · ${label}`
-          : label
-        : label
-    : label;
+      : harnessName && (label === "Default" || label === "Loading…")
+        ? `${harnessName} · ${label}`
+        : label;
   const modelDescription = unified
     ? [
         harnessName,
@@ -178,11 +175,7 @@ export function ComposerModelControls({
       <div className="composer__model-group">
         <button
           ref={triggerRef}
-          className={
-            unified
-              ? "composer__control-trigger composer__picker-trigger composer__model-trigger composer__unified-trigger"
-              : "composer__control-trigger composer__picker-trigger composer__model-trigger"
-          }
+          className={`composer__control-trigger composer__picker-trigger composer__model-trigger${unified ? " composer__unified-trigger" : ""}`}
           type="button"
           aria-label={unified ? "Harness and model" : "Model"}
           aria-description={modelDescription}
@@ -213,24 +206,15 @@ export function ComposerModelControls({
             />
           )}
           <span className="composer__model-label">{triggerLabel}</span>
+          {unified && levelText ? (
+            <span className="composer__pill-sep" aria-hidden="true">
+              ·
+            </span>
+          ) : null}
           {selectEffort || draftLevels ? (
-            <>
-              {unified && shownLevel ? (
-                <span className="composer__pill-sep" aria-hidden="true">
-                  ·
-                </span>
-              ) : null}
-              {effort("label")}
-            </>
+            effort("label")
           ) : effortLabel ? (
-            <>
-              {unified ? (
-                <span className="composer__pill-sep" aria-hidden="true">
-                  ·
-                </span>
-              ) : null}
-              <span className="composer__model-effort">{effortLabel}</span>
-            </>
+            <span className="composer__model-effort">{effortLabel}</span>
           ) : null}
           {unified?.attention ? (
             <span

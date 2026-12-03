@@ -5,7 +5,10 @@ use super::{Admission, BindingRecord};
 impl BindingRecord {
     pub(crate) fn unavailable_reason(&self) -> Option<HarnessUnavailableReason> {
         use crate::acp::bindings::codex::CodexAdmissionUnavailable as Codex;
-        use crate::acp::bindings::standard_acp::OpenCodeAdmissionUnavailable as OpenCode;
+        use crate::acp::bindings::standard_acp::{
+            AntigravityAdmissionUnavailable as Antigravity,
+            OpenCodeAdmissionUnavailable as OpenCode,
+        };
         match &self.admission {
             #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
             Admission::Pi(binding) => binding
@@ -27,6 +30,16 @@ impl BindingRecord {
                 OpenCode::CandidateInvalid => HarnessUnavailableReason::CandidateInvalid,
                 OpenCode::Drift => HarnessUnavailableReason::DriftDetected,
             }),
+            Admission::Antigravity(admission) => {
+                admission.unavailable().map(|reason| match reason {
+                    Antigravity::DiscoveryPending => HarnessUnavailableReason::AdmissionIncomplete,
+                    Antigravity::Absent
+                    | Antigravity::VersionUnreadable
+                    | Antigravity::CandidateInvalid => HarnessUnavailableReason::CandidateInvalid,
+                    Antigravity::VersionUnsupported => HarnessUnavailableReason::VersionTooOld,
+                    Antigravity::Drift => HarnessUnavailableReason::DriftDetected,
+                })
+            }
             Admission::PiNative(admission) => admission.unavailable().map(|reason| {
                 use crate::acp::bindings::pi::native_admission::PiAdmissionUnavailable as Pi;
                 match reason {
@@ -48,6 +61,7 @@ impl BindingRecord {
     pub(crate) fn refused_below(&self) -> Option<&'static str> {
         match &self.admission {
             Admission::ClaudeSdk(admission) => admission.refused_below(),
+            Admission::Antigravity(admission) => admission.refused_below(),
             _ => None,
         }
     }

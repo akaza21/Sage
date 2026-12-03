@@ -21,10 +21,27 @@ impl RootPolicy {
     }
 }
 
+pub(crate) const MAX_ADDITIONAL_DIRS: usize = 8;
+
+pub(crate) struct StandardAcpProjectRoots {
+    pub(crate) primary: crate::project_registry::ProjectRootAuthority,
+    pub(crate) additional: Vec<crate::project_registry::ProjectRootAuthority>,
+}
+
+impl StandardAcpProjectRoots {
+    #[cfg(test)]
+    pub(crate) fn single(primary: crate::project_registry::ProjectRootAuthority) -> Self {
+        Self {
+            primary,
+            additional: Vec::new(),
+        }
+    }
+}
+
 pub(crate) enum BindingProjectRoot {
     Codex(CodexProjectRootAuthority),
     Claude(crate::project_registry::ProjectRootAuthority),
-    StandardAcp(crate::project_registry::ProjectRootAuthority),
+    StandardAcp(StandardAcpProjectRoots),
     Pi(crate::project_registry::ProjectRootAuthority),
 }
 
@@ -53,6 +70,32 @@ pub(super) fn single_root_authority(
     database.project_root_authority(context, &root_id)
 }
 
+pub(super) fn multi_root_authorities(
+    database: &sage_db::database::Database,
+    context: &crate::state::ActiveProjectContext<'_>,
+) -> Result<StandardAcpProjectRoots, ProjectRootAcquisitionError> {
+    let roots = database.root_records(context.project_id().as_str())?;
+    if roots.is_empty() || roots.len() > 1 + MAX_ADDITIONAL_DIRS {
+        return Err(
+            AppError::InvalidRequest("the project must have between 1 and 9 roots".into()).into(),
+        );
+    }
+    let mut authorities = Vec::with_capacity(roots.len());
+    for root in roots {
+        let root_id = sage_acp_protocol::contract::SageRootId::parse(root.id)
+            .map_err(|_| AppError::InvalidRequest("project root identity is invalid".into()))?;
+        authorities.push(database.project_root_authority(context, &root_id)?);
+    }
+    let mut iter = authorities.into_iter();
+    let primary = iter
+        .next()
+        .ok_or_else(|| AppError::InvalidRequest("the project requires at least one root".into()))?;
+    Ok(StandardAcpProjectRoots {
+        primary,
+        additional: iter.collect(),
+    })
+}
+
 impl BindingProjectRoot {
     pub(crate) fn project_matches(
         &self,
@@ -61,7 +104,13 @@ impl BindingProjectRoot {
         match self {
             Self::Codex(root) => root.project_id() == project_id,
             Self::Claude(root) => root.scope().0 == project_id,
-            Self::StandardAcp(root) => root.scope().0 == project_id,
+            Self::StandardAcp(roots) => {
+                roots.primary.scope().0 == project_id
+                    && roots
+                        .additional
+                        .iter()
+                        .all(|root| root.scope().0 == project_id)
+            }
             Self::Pi(root) => root.scope().0 == project_id,
         }
     }
@@ -74,9 +123,18 @@ impl BindingProjectRoot {
             Self::Claude(root) => root
                 .revalidate()
                 .map_err(|_| BindingProjectRootError::Revalidation),
-            Self::StandardAcp(root) => root
-                .revalidate()
-                .map_err(|_| BindingProjectRootError::Revalidation),
+            Self::StandardAcp(roots) => {
+                roots
+                    .primary
+                    .revalidate()
+                    .map_err(|_| BindingProjectRootError::Revalidation)?;
+                for extra in &roots.additional {
+                    extra
+                        .revalidate()
+                        .map_err(|_| BindingProjectRootError::Revalidation)?;
+                }
+                Ok(())
+            }
             Self::Pi(root) => root
                 .revalidate()
                 .map_err(|_| BindingProjectRootError::Revalidation),
@@ -87,7 +145,7 @@ impl BindingProjectRoot {
         let path = match self {
             Self::Codex(root) => root.as_path(),
             Self::Claude(root) => root.as_path(),
-            Self::StandardAcp(root) => root.as_path(),
+            Self::StandardAcp(roots) => roots.primary.as_path(),
             Self::Pi(root) => root.as_path(),
         };
         let path = sage_core::win32_path::simplified(path);
@@ -107,24 +165,27 @@ impl BindingProjectRoot {
         }
     }
 
-    pub(crate) fn configured_resource_root(&self) -> ConfiguredResourceRoot {
+    pub(crate) fn configured_resource_roots(&self) -> Vec<ConfiguredResourceRoot> {
         match self {
-            Self::Codex(root) => ConfiguredResourceRoot {
+            Self::Codex(root) => vec![ConfiguredResourceRoot {
                 root_id: root.root_id().clone(),
                 canonical_native_root: root.as_path().to_owned(),
-            },
-            Self::Claude(root) => ConfiguredResourceRoot {
+            }],
+            Self::Claude(root) => vec![ConfiguredResourceRoot {
                 root_id: root.scope().2.clone(),
                 canonical_native_root: root.as_path().to_owned(),
-            },
-            Self::StandardAcp(root) => ConfiguredResourceRoot {
+            }],
+            Self::StandardAcp(roots) => std::iter::once(&roots.primary)
+                .chain(roots.additional.iter())
+                .map(|root| ConfiguredResourceRoot {
+                    root_id: root.scope().2.clone(),
+                    canonical_native_root: root.as_path().to_owned(),
+                })
+                .collect(),
+            Self::Pi(root) => vec![ConfiguredResourceRoot {
                 root_id: root.scope().2.clone(),
                 canonical_native_root: root.as_path().to_owned(),
-            },
-            Self::Pi(root) => ConfiguredResourceRoot {
-                root_id: root.scope().2.clone(),
-                canonical_native_root: root.as_path().to_owned(),
-            },
+            }],
         }
     }
 }

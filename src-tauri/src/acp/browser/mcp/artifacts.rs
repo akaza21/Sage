@@ -1,10 +1,25 @@
 use std::io::BufRead;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::acp::artifacts::{ArtifactCapability, ArtifactToolError};
 
-use super::{BrowserMcpError, CallParams};
+use super::BrowserMcpError;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CallParams {
+    pub(super) name: String,
+    #[serde(default = "empty_object")]
+    pub(super) arguments: Value,
+    #[serde(default, rename = "_meta")]
+    pub(super) _meta: Option<Value>,
+}
+
+pub(super) fn empty_object() -> Value {
+    json!({})
+}
 
 pub(super) fn call_artifact(
     capability: Option<&dyn ArtifactCapability>,

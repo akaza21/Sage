@@ -6,9 +6,11 @@ use std::sync::Arc;
 mod browser_notice;
 pub(crate) mod channel;
 mod claude;
+pub(crate) mod http;
 pub(crate) mod inventory;
 
 pub(crate) use channel::{McpChangedV1, McpChannel, McpNoticeSink};
+pub(crate) use http::McpHeader;
 
 const MAX_SERVERS: usize = 16;
 const MAX_NAME: usize = 128;
@@ -43,6 +45,30 @@ pub(crate) enum McpServerDescriptor {
         env: Vec<McpEnv>,
     },
     #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "constructed when HTTP MCP servers are attached via McpAdmission::from_trusted_descriptors"
+        )
+    )]
+    Http {
+        name: String,
+        url: String,
+        headers: Vec<McpHeader>,
+    },
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "constructed when SSE MCP servers are attached via McpAdmission::from_trusted_descriptors"
+        )
+    )]
+    Sse {
+        name: String,
+        url: String,
+        headers: Vec<McpHeader>,
+    },
+    #[cfg_attr(
         not(any(windows, test)),
         expect(dead_code, reason = "the in-app browser runtime is WebView2-only")
     )]
@@ -60,6 +86,8 @@ impl fmt::Debug for McpServerDescriptor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (transport, name) = match self {
             Self::Stdio { name, .. } => ("stdio", name.as_str()),
+            Self::Http { name, .. } => ("http", name.as_str()),
+            Self::Sse { name, .. } => ("sse", name.as_str()),
             Self::BrowserStdio(..) => ("stdio", "sage-browser"),
         };
         f.debug_struct("McpServerDescriptor")
@@ -103,7 +131,7 @@ impl McpServerDescriptor {
 
     fn name(&self) -> &str {
         match self {
-            Self::Stdio { name, .. } => name,
+            Self::Stdio { name, .. } | Self::Http { name, .. } | Self::Sse { name, .. } => name,
             Self::BrowserStdio(..) => "sage-browser",
         }
     }
@@ -129,6 +157,9 @@ impl McpServerDescriptor {
                 {
                     return Err(McpDescriptorError::Invalid);
                 }
+            }
+            Self::Http { url, headers, .. } | Self::Sse { url, headers, .. } => {
+                http::validate_http_descriptor(url, headers)?;
             }
             Self::BrowserStdio(browser) => {
                 McpServerDescriptor::Stdio {
@@ -156,6 +187,8 @@ impl McpServerDescriptor {
                 "args": args,
                 "env": env.iter().map(|item| json!({"name":item.name,"value":item.value})).collect::<Vec<_>>(),
             }),
+            Self::Http { name, url, headers } => http::wire_http_server("http", name, url, headers),
+            Self::Sse { name, url, headers } => http::wire_http_server("sse", name, url, headers),
             Self::BrowserStdio(browser) => json!({
                 "name": "sage-browser",
                 "command": browser.command,
@@ -272,6 +305,14 @@ impl McpAdmission {
                     &browser.env,
                     true,
                 ),
+                McpServerDescriptor::Http { name, url, .. }
+                | McpServerDescriptor::Sse { name, url, .. } => {
+                    if name == "sage-browser" || servers.contains_key(name.as_str()) {
+                        return Err(McpDescriptorError::Invalid);
+                    }
+                    servers.insert(name.to_owned(), json!({"url": url, "required": false}));
+                    continue;
+                }
             };
             if name == "sage-browser" && !browser {
                 return Err(McpDescriptorError::Invalid);
@@ -328,7 +369,9 @@ impl McpAdmission {
         }
         for server in &servers {
             server.validate()?;
-            if matches!(server, McpServerDescriptor::Stdio { name, .. } if name == "sage-browser") {
+            if !matches!(server, McpServerDescriptor::BrowserStdio(..))
+                && server.name() == "sage-browser"
+            {
                 return Err(McpDescriptorError::Invalid);
             }
         }
@@ -336,6 +379,15 @@ impl McpAdmission {
             servers,
             browser_unavailable_notice: None,
             artifact_capability: None,
+        })
+    }
+
+    pub(crate) fn has_http_or_sse(&self) -> bool {
+        self.servers.iter().any(|server| {
+            matches!(
+                server,
+                McpServerDescriptor::Http { .. } | McpServerDescriptor::Sse { .. }
+            )
         })
     }
 

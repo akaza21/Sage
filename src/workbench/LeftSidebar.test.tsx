@@ -981,6 +981,7 @@ it("switches the panel list from the rail, lists harnesses in the panel and open
   expect(railButton("This machine · Running locally")).toBeEnabled();
   expect(railButton("Claude Code usage & sign-in")).toBeEnabled();
   expect(railButton("Codex usage & sign-in")).toBeEnabled();
+  expect(railButton("Antigravity usage & sign-in")).toBeEnabled();
 
   fireEvent.click(railButton("Home"));
   expect(screen.getByRole("button", { name: "New chat" })).toBeVisible();

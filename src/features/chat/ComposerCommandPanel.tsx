@@ -157,19 +157,14 @@ function SessionStatus({
   ];
 }
 
-export function McpStatusPopover(p: {
+export function McpStatusPopover({
+  triggerRef,
+  ...props
+}: {
   boundChatId?: string;
   notices: readonly SessionNotice[];
   triggerRef: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
-  return (
-    <ComposerCommandPanel
-      kind="mcp"
-      boundChatId={p.boundChatId}
-      fieldRef={p.triggerRef}
-      notices={p.notices}
-      onClose={p.onClose}
-    />
-  );
+  return <ComposerCommandPanel kind="mcp" fieldRef={triggerRef} {...props} />;
 }

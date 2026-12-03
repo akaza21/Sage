@@ -189,6 +189,13 @@ impl CommandState {
         }
         Ok(())
     }
+    pub(crate) fn has(&self, name: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|list| list.commands.iter().any(|command| command.name == name))
+    }
     pub(crate) fn revision(&self) -> Option<u64> {
         self.0
             .lock()
@@ -297,6 +304,27 @@ impl CommandChannel {
                 _ => return,
             }
         };
+        self.emit(owner, revision);
+    }
+    /// Announces commands already received during activation once the runtime
+    /// slot is published and addressable by `list_acp_commands`.
+    pub(crate) fn publish(&self, owner: &RuntimeOwner) {
+        let revision = {
+            let mut slot = self.slot();
+            let Some(current) = slot.as_mut().filter(|s| &s.owner == owner) else {
+                return;
+            };
+            match current.state.revision() {
+                Some(revision) if revision != 0 => {
+                    current.announced = revision;
+                    revision
+                }
+                _ => return,
+            }
+        };
+        self.emit(owner, revision);
+    }
+    fn emit(&self, owner: &RuntimeOwner, revision: u64) {
         let sink = self
             .sink
             .lock()

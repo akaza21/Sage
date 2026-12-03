@@ -142,6 +142,7 @@ pub(super) fn terminal_reason(failure: super::super::incoming::FailureReason) ->
         reason: failure.reason,
         message: failure.message,
         remediation: failure.remediation,
+        resets_at_ms: None,
     }
 }
 

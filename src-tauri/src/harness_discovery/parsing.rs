@@ -34,6 +34,10 @@ fn parse_harness_version_text(harness: HarnessExecutable, output: &StreamOutput)
         return None;
     }
     let version = match harness {
+        HarnessExecutable::Antigravity => output
+            .strip_prefix("agy ")
+            .or_else(|| output.strip_prefix("antigravity "))
+            .unwrap_or(output),
         HarnessExecutable::Codex => output.strip_prefix("codex-cli ")?,
         HarnessExecutable::Claude => output.strip_suffix(" (Claude Code)")?,
         HarnessExecutable::Pi | HarnessExecutable::Gemini | HarnessExecutable::OpenCode => output,

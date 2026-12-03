@@ -66,6 +66,16 @@ impl NativeRuntime {
         &mut self,
         command: AdapterCommand,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
+        if let AdapterCommand::Prompt { prompt, .. } | AdapterCommand::Steer { prompt, .. } =
+            &command
+            && ((!prompt.resources.0.is_empty()
+                && !self.capabilities().is_some_and(|c| c.prompt_resources))
+                || (!prompt.images.is_empty()
+                    && !self.capabilities().is_some_and(|c| c.prompt_images))
+                || !prompt.action_admitted(self.capabilities().as_ref()))
+        {
+            return Err(AdapterRuntimeError::UnsupportedCommand);
+        }
         let commands = self.0.available_commands();
         if let AdapterCommand::Prompt { prompt, .. } | AdapterCommand::Steer { prompt, .. } =
             &command

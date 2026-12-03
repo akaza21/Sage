@@ -106,6 +106,7 @@ fn a_failed_turn_without_evidence_projects_the_other_reason() {
                 kind: TurnTerminalReason::Other,
                 message: None,
                 remediation: None,
+                resets_at_ms: None,
             })
         )
     );
@@ -133,6 +134,7 @@ fn a_protocol_failure_projects_the_protocol_error_reason() {
                 kind: TurnTerminalReason::ProtocolError,
                 message: None,
                 remediation: None,
+                resets_at_ms: None,
             })
         )
     );
@@ -151,6 +153,7 @@ fn a_harness_exit_projects_its_exit_code_as_the_reason_message() {
                 reason: TurnTerminalReason::HarnessExited,
                 message: Some("harness process exited with code 17".to_owned()),
                 remediation: None,
+                resets_at_ms: None,
             }),
         }],
     )
@@ -164,6 +167,7 @@ fn a_harness_exit_projects_its_exit_code_as_the_reason_message() {
                 kind: TurnTerminalReason::HarnessExited,
                 message: Some("harness process exited with code 17".to_owned()),
                 remediation: None,
+                resets_at_ms: None,
             })
         )
     );
@@ -182,6 +186,7 @@ fn a_protocol_failure_projects_its_summary_as_the_reason_message() {
                 reason: TurnTerminalReason::ProtocolError,
                 message: Some("harness sent a malformed protocol frame".to_owned()),
                 remediation: None,
+                resets_at_ms: None,
             }),
         }],
     )
@@ -220,6 +225,7 @@ fn a_cancelled_turn_without_evidence_projects_the_other_reason() {
                 kind: TurnTerminalReason::Other,
                 message: None,
                 remediation: None,
+                resets_at_ms: None,
             })
         )
     );
@@ -255,6 +261,7 @@ fn a_host_terminated_cancel_projects_the_cancelled_by_user_reason() {
                 kind: TurnTerminalReason::CancelledByUser,
                 message: None,
                 remediation: None,
+                resets_at_ms: None,
             })
         )
     );
@@ -318,6 +325,7 @@ fn a_remediation_survives_the_round_trip_beside_its_message() {
                 reason: TurnTerminalReason::AuthRequired,
                 message: Some("authentication required".to_owned()),
                 remediation: Some("Sign in by running claude auth login.".to_owned()),
+                resets_at_ms: None,
             }),
         }],
     )
@@ -328,6 +336,7 @@ fn a_remediation_survives_the_round_trip_beside_its_message() {
             kind: TurnTerminalReason::AuthRequired,
             message: Some("authentication required".to_owned()),
             remediation: Some("Sign in by running claude auth login.".to_owned()),
+            resets_at_ms: None,
         })
     );
 }
@@ -433,6 +442,7 @@ fn a_recovered_turn_keeps_its_harness_error_beyond_the_newest_history_page() {
                 reason: TurnTerminalReason::HarnessExited,
                 message: Some("harness process exited with code 1".to_owned()),
                 remediation: None,
+                resets_at_ms: None,
             },
             now_millis: 30,
         },
@@ -461,6 +471,36 @@ fn a_recovered_turn_keeps_its_harness_error_beyond_the_newest_history_page() {
             kind: TurnTerminalReason::HarnessExited,
             message: Some("stream disconnected before completion".to_owned()),
             remediation: None,
+            resets_at_ms: None,
+        })
+    );
+}
+
+#[test]
+fn usage_limit_terminal_reason_and_resets_at_ms_round_trip() {
+    let database = seeded();
+    let mut connection = database.connection();
+    commit_batch(
+        &mut connection,
+        &[StoreMutation::ObserveSend {
+            command: turn_command(0, 20),
+            observation: SendObservation::ProcessLost,
+            terminal_reason: Some(TurnTerminalOutcome {
+                reason: TurnTerminalReason::UsageLimit,
+                message: Some("RESOURCE_EXHAUSTED: quota exceeded".to_owned()),
+                remediation: Some("Wait until your usage limit resets.".to_owned()),
+                resets_at_ms: Some(1_770_000_000_000),
+            }),
+        }],
+    )
+    .unwrap();
+    assert_eq!(
+        projected(&connection).1,
+        Some(TurnTerminalReasonProjection {
+            kind: TurnTerminalReason::UsageLimit,
+            message: Some("RESOURCE_EXHAUSTED: quota exceeded".to_owned()),
+            remediation: Some("Wait until your usage limit resets.".to_owned()),
+            resets_at_ms: Some(1_770_000_000_000),
         })
     );
 }

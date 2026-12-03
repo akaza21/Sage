@@ -110,14 +110,18 @@ export function TurnNavigator({
       .item(next)
       ?.focus();
   };
-  const activeTurn = active === null ? undefined : turns[indices[active]!];
+  const activeIndex = active === null ? -1 : indices[active]!;
+  const activeTurn = turns[activeIndex];
+  const hideIfIdle = (other: number | null) => {
+    if (other === null) setPreviewReady(false);
+  };
   return (
     <div
       className="turn-navigator"
       style={{ top: railCentre }}
       onPointerLeave={() => {
         setHovered(null);
-        if (focused === null) setPreviewReady(false);
+        hideIfIdle(focused);
       }}
     >
       <ol
@@ -126,7 +130,7 @@ export function TurnNavigator({
         onBlur={(event) => {
           if (event.currentTarget.contains(event.relatedTarget)) return;
           setFocused(null);
-          if (hovered === null) setPreviewReady(false);
+          hideIfIdle(hovered);
         }}
       >
         {indices.map((index, position) => {
@@ -137,7 +141,7 @@ export function TurnNavigator({
               <button
                 type="button"
                 tabIndex={(focused ?? rovingIndex) === position ? 0 : -1}
-                aria-label={`Go to turn ${turn.ordinal}: ${turnPrompt(turn)}`}
+                aria-label={`Go to turn ${index + 1}: ${turnPrompt(turn, index + 1)}`}
                 aria-describedby={
                   distance === 0 && previewReady ? tooltipId : undefined
                 }
@@ -165,6 +169,7 @@ export function TurnNavigator({
         <TurnPreviewCard
           id={tooltipId}
           turn={activeTurn}
+          title={turnPrompt(activeTurn, activeIndex + 1)}
           top={previewCentre - railTop}
         />
       ) : null}

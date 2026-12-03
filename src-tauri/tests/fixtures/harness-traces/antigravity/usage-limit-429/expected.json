@@ -1,0 +1,21 @@
+{
+  "scenario": "usage-limit-429",
+  "harness": "antigravity",
+  "handshake": "session",
+  "turn": { "terminal": "failed" },
+  "events": [
+    { "event": "sessionReady", "loaded": false },
+    { "event": "turn", "state": "running" },
+    {
+      "event": "error",
+      "code": "harness_rpc_error",
+      "message": "RESOURCE_EXHAUSTED: usage_limit reached for this model window",
+      "retryable": false
+    },
+    { "event": "turn", "state": "failed" }
+  ],
+  "notes": [
+    "Verifies 429 usage_limit prompt error with ISO-8601 resetAt.",
+    "UsageLimitNotice emission and durable SQLite acp_turn_terminal_reasons ('usageLimit' + resets_at_ms) persistence are verified in runtime/tests/antigravity_replay.rs."
+  ]
+}

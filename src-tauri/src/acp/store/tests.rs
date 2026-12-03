@@ -71,7 +71,7 @@ pub(super) fn setup() -> Connection {
         .unwrap();
     connection
         .execute_batch(
-            "CREATE TABLE acp_turn_terminal_reasons(project_id TEXT,chat_id TEXT,session_id TEXT,turn_id TEXT,runtime_epoch INTEGER,kind TEXT,message TEXT,remediation TEXT,created_at INTEGER,PRIMARY KEY(session_id,runtime_epoch,turn_id));",
+            "CREATE TABLE acp_turn_terminal_reasons(project_id TEXT,chat_id TEXT,session_id TEXT,turn_id TEXT,runtime_epoch INTEGER,kind TEXT,message TEXT,remediation TEXT,resets_at_ms INTEGER,created_at INTEGER,PRIMARY KEY(session_id,runtime_epoch,turn_id));",
         )
         .unwrap();
     connection

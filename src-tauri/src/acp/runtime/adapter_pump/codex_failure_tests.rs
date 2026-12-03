@@ -89,6 +89,7 @@ fn a_codex_usage_limit_failure_is_stored_with_its_reason_and_remediation() {
             remediation: Some(
                 "You reached your Codex usage limit. Retry after it resets.".to_owned()
             ),
+            resets_at_ms: None,
         })
     );
 }
@@ -123,6 +124,7 @@ fn a_codex_sign_in_lost_mid_turn_is_the_shared_sign_in_refusal() {
                 kind: TurnTerminalReason::AuthRequired,
                 message: Some("The turn failed upstream.".to_owned()),
                 remediation: Some("Sign in to Codex again, then retry.".to_owned()),
+                resets_at_ms: None,
             })
         );
     }
@@ -147,6 +149,7 @@ fn new_and_unknown_codex_error_info_variants_keep_codex_words() {
                 kind: TurnTerminalReason::Other,
                 message: Some("The turn failed upstream.".to_owned()),
                 remediation: None,
+                resets_at_ms: None,
             })
         );
     }

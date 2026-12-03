@@ -3,9 +3,7 @@ use serde_json::{Map, Value};
 use crate::acp::runtime::host_browse::browse_tool_summary;
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
-    intent::{
-        ExternalId, FileChangeOperation, NormalizedPayload, SafeResourceLocation, ToolCategory,
-    },
+    intent::{ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory},
 };
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 use sage_core::limits::LIMITS;
@@ -15,7 +13,10 @@ use super::decode::{
     category_label, lifecycle_for_tool, parse_tool_state, string, structural_subagent,
     transition_tool,
 };
-use super::diff_records::{DiffObservation, FrameState};
+use super::diff_records::FrameState;
+use super::structural_tools::{
+    McpToolInfo, file_action_label, is_raw_mcp_title, mcp_tool_info, verified_write_file,
+};
 use super::tool_input::{command_input_patch, web_search_query};
 use super::tool_snapshots::{
     CommandPatch, command_update_payload, content_update_payload, path_locations,
@@ -34,16 +35,22 @@ impl StandardAcpTranslator {
         resources: &impl ResourceMapper,
     ) -> Result<Vec<AdapterEvent>, TranslationError> {
         let id: ExternalId = RequiredText::new("toolCallId", string(update, "toolCallId")?)?;
+        if let Some(events) = self.try_step_plan_call(&id, update)? {
+            return Ok(events);
+        }
+        if let Some(events) = self.try_collaboration_call(&id, update)? {
+            return Ok(events);
+        }
         let category = update
             .get("kind")
             .and_then(Value::as_str)
             .map_or(ToolCategory::Other, ToolCategory::from_wire);
-        let category = if category == ToolCategory::Other && structural_subagent(update) {
+        let mcp = mcp_tool_info(update, category == ToolCategory::Mcp);
+        let category = if category == ToolCategory::Other && mcp.is_some() {
+            ToolCategory::Mcp
+        } else if category == ToolCategory::Other && structural_subagent(update) {
             ToolCategory::Subagent
-        } else {
-            category
-        };
-        let category = if category == ToolCategory::Other
+        } else if category == ToolCategory::Other
             && update
                 .get("title")
                 .and_then(Value::as_str)
@@ -83,14 +90,14 @@ impl StandardAcpTranslator {
             .insert(id.as_str().to_owned(), category);
         self.store_command_snapshot(id.as_str(), retained);
         let (output_summary, _) = self.command_snapshot(id.as_str());
-        let input_summary = command_input_patch(category, update)
+        let input_summary = command_input_patch(category, update, false)
             .flatten()
             .or_else(|| browse_tool_summary("toolInput", update));
         if let Some(summary) = input_summary.as_ref() {
             self.tool_inputs
                 .insert(id.as_str().to_owned(), summary.clone());
         }
-        let label = self.resolve_tool_label(id.as_str(), update, category)?;
+        let label = self.resolve_tool_label(id.as_str(), update, category, mcp.as_ref())?;
         let frame = FrameState {
             settling: state.is_terminal(),
             late: false,
@@ -113,6 +120,8 @@ impl StandardAcpTranslator {
             category,
             update,
             outcome.terminal_output.as_deref(),
+            resources,
+            mcp.as_ref(),
         )?;
         let execution = self.tool_execution(id.as_str(), category)?;
         let mut events = Vec::with_capacity(outcome.events.len().saturating_add(1));
@@ -141,19 +150,39 @@ impl StandardAcpTranslator {
         resources: &impl ResourceMapper,
     ) -> Result<Vec<AdapterEvent>, TranslationError> {
         let id: ExternalId = RequiredText::new("toolCallId", string(update, "toolCallId")?)?;
+        if let Some(events) = self.try_step_plan_update(&id, update)? {
+            return Ok(events);
+        }
+        if let Some(events) = self.try_collaboration_update(&id, update)? {
+            return Ok(events);
+        }
         let current = self
             .tools
             .get(id.as_str())
             .copied()
             .ok_or(TranslationError::OrphanToolUpdate)?;
-        let next = parse_tool_state(update.get("status"), current)?;
+        let parsed = parse_tool_state(update.get("status"), current)?;
+        // ACP has no `waiting_for_approval` wire status; a running tool that
+        // reports `pending` again is pausing for user approval or elicitation.
+        let next = if matches!(
+            current,
+            sage_acp_protocol::lifecycle::ToolState::InProgress
+                | sage_acp_protocol::lifecycle::ToolState::WaitingForApproval
+        ) && parsed == sage_acp_protocol::lifecycle::ToolState::Pending
+        {
+            sage_acp_protocol::lifecycle::ToolState::WaitingForApproval
+        } else {
+            parsed
+        };
         let category = self
             .tool_categories
             .get(id.as_str())
             .copied()
             .ok_or(TranslationError::OrphanToolUpdate)?;
-        let category = if category == ToolCategory::Other && verified_write_file(update, resources)
-        {
+        let mcp = mcp_tool_info(update, category == ToolCategory::Mcp);
+        let category = if category == ToolCategory::Other && mcp.is_some() {
+            ToolCategory::Mcp
+        } else if category == ToolCategory::Other && verified_write_file(update, resources) {
             ToolCategory::Edit
         } else {
             category
@@ -161,7 +190,8 @@ impl StandardAcpTranslator {
         let command = category == ToolCategory::Execute;
         let protocol_locations = path_locations(category, update, resources)?;
         let patch = output_payload(category, update, protocol_locations.clone())?;
-        let input_summary = command_input_patch(category, update);
+        let input_summary =
+            command_input_patch(category, update, self.tool_inputs.contains_key(id.as_str()));
         let input_changed = input_summary
             .as_ref()
             .is_some_and(|input| self.tool_inputs.get(id.as_str()) != input.as_ref());
@@ -171,14 +201,13 @@ impl StandardAcpTranslator {
             late: current.is_terminal(),
         };
         let mut outcome = self.content_events(&id, update, resources, frame)?;
-        let file_label = file_action_label(
-            update,
-            category,
-            &protocol_locations.clone().unwrap_or_default(),
-            &outcome.observed,
-            resources,
-        )?;
-        let refreshed = self.record_diffs(id.as_str(), std::mem::take(&mut outcome.observed));
+        let observed = std::mem::take(&mut outcome.observed);
+        let merged_locations = protocol_locations
+            .clone()
+            .unwrap_or_else(|| self.command_snapshot(id.as_str()).1);
+        let file_label =
+            file_action_label(update, category, &merged_locations, &observed, resources)?;
+        let refreshed = self.record_diffs(id.as_str(), observed);
         if current.is_terminal() {
             let reported = update
                 .get("status")
@@ -248,6 +277,8 @@ impl StandardAcpTranslator {
             category,
             update,
             outcome.terminal_output.as_deref(),
+            resources,
+            mcp.as_ref(),
         )?;
         let execution = self.tool_execution(id.as_str(), category)?;
         let label = match file_label {
@@ -256,7 +287,7 @@ impl StandardAcpTranslator {
                     .insert(id.as_str().to_owned(), label.clone());
                 label
             }
-            None => self.resolve_tool_label(id.as_str(), update, category)?,
+            None => self.resolve_tool_label(id.as_str(), update, category, mcp.as_ref())?,
         };
         let output_summary = match category {
             ToolCategory::Execute => retained_output.clone(),
@@ -292,73 +323,30 @@ impl StandardAcpTranslator {
     }
 }
 
-fn verified_write_file(update: &Map<String, Value>, resources: &impl ResourceMapper) -> bool {
-    if update.get("kind").and_then(Value::as_str) != Some("write") {
-        return false;
-    }
-    let mapped_location = update
-        .get("locations")
-        .and_then(Value::as_array)
-        .filter(|locations| locations.len() == 1)
-        .and_then(|locations| locations[0].get("path"))
-        .and_then(Value::as_str)
-        .is_some_and(|path| resources.map_absolute(path).is_ok());
-    let mapped_diff = update
-        .get("content")
-        .and_then(Value::as_array)
-        .filter(|content| content.len() == 1)
-        .and_then(|content| content[0].as_object())
-        .filter(|content| content.get("type").and_then(Value::as_str) == Some("diff"))
-        .and_then(|content| content.get("path"))
-        .and_then(Value::as_str)
-        .is_some_and(|path| resources.map_absolute(path).is_ok());
-    mapped_location || mapped_diff
-}
-
-fn file_action_label(
-    update: &serde_json::Map<String, serde_json::Value>,
-    category: ToolCategory,
-    locations: &BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>,
-    observed: &[(String, DiffObservation)],
-    resources: &impl ResourceMapper,
-) -> Result<Option<SafeText<512>>, TranslationError> {
-    if category == ToolCategory::Execute {
-        return Ok(None);
-    }
-    let (operation, location) = if observed.len() == 1 {
-        let facts = &observed[0].1.facts;
-        let location = match resources.map_absolute(&facts.native_path) {
-            Ok(resource) => SafeResourceLocation::Resource { resource },
-            Err(reason) => SafeResourceLocation::unavailable(reason),
-        };
-        (facts.operation, location)
-    } else if observed.is_empty() && locations.as_slice().len() == 1 {
-        let operation = match update.get("kind").and_then(serde_json::Value::as_str) {
-            Some("write") => FileChangeOperation::Created,
-            Some("edit") if category == ToolCategory::Edit => FileChangeOperation::Updated,
-            _ => return Ok(None),
-        };
-        (operation, locations.as_slice()[0].clone())
-    } else {
-        return Ok(None);
-    };
-    Ok(Some(SafeText::new(
-        "toolLabel",
-        operation.describe(&location),
-    )?))
-}
-
 impl StandardAcpTranslator {
     fn resolve_tool_label(
         &mut self,
         id: &str,
         update: &Map<String, Value>,
         category: ToolCategory,
+        mcp: Option<&McpToolInfo>,
     ) -> Result<SafeText<512>, TranslationError> {
+        if category == ToolCategory::Mcp
+            && let Some(info) = mcp
+        {
+            self.tool_labels
+                .insert(id.to_owned(), info.tool_label.clone());
+            return Ok(info.tool_label.clone());
+        }
         if let Some(title) = update
             .get("title")
             .and_then(Value::as_str)
             .filter(|title| !title.trim().is_empty())
+            .filter(|title| {
+                !(category == ToolCategory::Mcp
+                    && is_raw_mcp_title(title)
+                    && self.tool_labels.contains_key(id))
+            })
         {
             let label = normalized_label_text::<512>("toolLabel", title)?;
             self.tool_labels.insert(id.to_owned(), label.clone());

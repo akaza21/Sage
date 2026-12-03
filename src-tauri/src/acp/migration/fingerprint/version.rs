@@ -153,6 +153,9 @@ pub(super) fn class_for_version(version: u32) -> AppResult<SchemaClass> {
         version if version == super::super::catalog_capabilities::VERSION => {
             SchemaClass::CurrentCatalogCapabilities
         }
+        version if version == super::super::turn_usage_limit_reset::VERSION => {
+            SchemaClass::CurrentTurnUsageLimitReset
+        }
         _ => return invalid("Sage schema version is above the supported maximum"),
     })
 }

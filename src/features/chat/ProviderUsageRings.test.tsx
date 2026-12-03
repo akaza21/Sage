@@ -87,6 +87,20 @@ it("shows only Claude Code and Codex quotas with 5h/Weekly toggle and no API spe
                 resetsAtMs: future + 86_400_000,
                 updatedAtMs: Date.now(),
               },
+              {
+                label: "Codex Spark",
+                windowMinutes: 300,
+                usedPercent: 12,
+                resetsAtMs: future,
+                updatedAtMs: Date.now(),
+              },
+              {
+                label: "Codex Spark",
+                windowMinutes: 10_080,
+                usedPercent: 20,
+                resetsAtMs: future + 86_400_000,
+                updatedAtMs: Date.now(),
+              },
             ],
           },
         ],
@@ -141,6 +155,8 @@ it("shows only Claude Code and Codex quotas with 5h/Weekly toggle and no API spe
   expect(screen.getByText("26% left")).toBeVisible();
   expect(screen.getByText("Fable weekly limit")).toBeVisible();
   expect(screen.getByText("91% left")).toBeVisible();
+  expect(screen.getByText("Codex Spark 5-hour limit")).toBeVisible();
+  expect(screen.getByText("Codex Spark weekly limit")).toBeVisible();
   expect(screen.getByText("Signed in · Refresh to check usage")).toBeVisible();
   expect(screen.queryByText("Set cap")).toBeNull();
   expect(screen.queryByText("Anthropic")).toBeNull();
@@ -198,9 +214,13 @@ it("renders footer quota ring and active local host button on the left rail", as
   const codexButton = await screen.findByRole("button", {
     name: "Codex usage & sign-in · 64% used",
   });
+  const antigravityButton = await screen.findByRole("button", {
+    name: "Antigravity usage & sign-in",
+  });
   expect(hostButton).toBeEnabled();
   expect(claudeButton).toBeEnabled();
   expect(codexButton).toBeEnabled();
+  expect(antigravityButton).toBeEnabled();
 
   const rail = document.querySelector<HTMLElement>(
     ".project-sidebar__icon-rail",
@@ -246,4 +266,82 @@ it("renders footer quota ring and active local host button on the left rail", as
   } finally {
     HTMLElement.prototype.getBoundingClientRect = origRect;
   }
+});
+
+it("shows Antigravity quota ring, multi-bucket windows, and remaining credits in the rail popover", async () => {
+  const future = Date.now() + 4 * 60 * 60_000;
+  mockIPC((command) => {
+    if (command === "get_local_host_info") {
+      return { hostName: "SAGE-WORKSTATION" };
+    }
+    if (command === "get_acp_provider_usage") {
+      return {
+        quotas: [
+          {
+            harnessId: "antigravity-acp",
+            plan: null,
+            limitReached: false,
+            remainingCredits: 42,
+            updatedAtMs: Date.now(),
+            windows: [
+              {
+                label: "Gemini Weekly",
+                windowMinutes: 10_080,
+                usedPercent: 30,
+                resetsAtMs: future + 86_400_000,
+                updatedAtMs: Date.now(),
+              },
+              {
+                label: "Gemini 5h",
+                windowMinutes: 300,
+                usedPercent: 5,
+                resetsAtMs: future,
+                updatedAtMs: Date.now(),
+              },
+              {
+                label: "Claude/GPT Weekly",
+                windowMinutes: 10_080,
+                usedPercent: 1,
+                resetsAtMs: future + 86_400_000,
+                updatedAtMs: Date.now(),
+              },
+              {
+                label: "Claude/GPT 5h",
+                windowMinutes: 300,
+                usedPercent: 0,
+                resetsAtMs: future,
+                updatedAtMs: Date.now(),
+              },
+            ],
+          },
+        ],
+        providers: [],
+        updatedAtMs: Date.now(),
+      };
+    }
+    return undefined;
+  });
+
+  useWorkbenchStore.setState({
+    harnesses: [harness("antigravity", "Antigravity")],
+  });
+  render(<AgentIconRail />);
+
+  const agyButton = await screen.findByRole("button", {
+    name: "Antigravity usage & sign-in · 30% used",
+  });
+  expect(agyButton).toBeEnabled();
+
+  fireEvent.click(agyButton);
+  await settleLazyModules();
+  expect(
+    await screen.findByRole("menu", { name: "Antigravity usage and sign-in" }),
+  ).toBeVisible();
+  expect(await screen.findByText("42 credits")).toBeVisible();
+  expect(screen.getByText("Gemini Weekly limit")).toBeVisible();
+  expect(screen.getByText("70% left")).toBeVisible();
+  expect(screen.getByText("Gemini 5h limit")).toBeVisible();
+  expect(screen.getByText("95% left")).toBeVisible();
+  expect(screen.getByText("Claude/GPT Weekly limit")).toBeVisible();
+  expect(screen.getByText("Claude/GPT 5h limit")).toBeVisible();
 });

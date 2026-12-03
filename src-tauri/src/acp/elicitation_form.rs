@@ -35,9 +35,10 @@ pub(crate) fn form_request(schema: &Value) -> Option<UserInputRequest> {
         .and_then(Value::as_array)
         .map(|keys| keys.iter().filter_map(Value::as_str).collect::<Vec<_>>())
         .unwrap_or_default();
+    let properties = schema.get("properties")?.as_object()?;
     let mut questions = Vec::new();
     let mut companions = Vec::new();
-    for (key, property) in schema.get("properties")?.as_object()? {
+    for (key, property) in properties {
         let property = property.as_object()?;
         if UNCHECKED_RULES
             .iter()
@@ -45,7 +46,9 @@ pub(crate) fn form_request(schema: &Value) -> Option<UserInputRequest> {
         {
             return None;
         }
-        if let Some(target) = companion_of(property) {
+        if let Some(target) = companion_of(property)
+            .or_else(|| lexical_companion_of(key, property, properties, &required))
+        {
             // Its text is checked as the choice's answer, which has no limits.
             if ["minLength", "maxLength"]
                 .iter()
@@ -175,6 +178,48 @@ fn companion_of(property: &Map<String, Value>) -> Option<&str> {
         && marker.get("isCustomAnswer").and_then(Value::as_bool) == Some(true))
     .then(|| marker.get("questionId")?.as_str())
     .flatten()
+}
+
+/// Folds a generic `<base>_other` optional unconstrained string property into
+/// its sibling choice question `<base>` (used by ACP agents that emit lexical
+/// companion keys without vendor `_meta` annotations).
+fn lexical_companion_of<'a>(
+    key: &'a str,
+    property: &Map<String, Value>,
+    properties: &Map<String, Value>,
+    required: &[&str],
+) -> Option<&'a str> {
+    let base = key.strip_suffix("_other").filter(|base| !base.is_empty())?;
+    if required.contains(&key)
+        || property.get("type").and_then(Value::as_str) != Some("string")
+        || [
+            "enum",
+            "oneOf",
+            "minLength",
+            "maxLength",
+            "pattern",
+            "format",
+        ]
+        .iter()
+        .any(|rule| property.contains_key(*rule))
+    {
+        return None;
+    }
+    let base_prop = properties.get(base)?.as_object()?;
+    let base_is_choice = match base_prop.get("type").and_then(Value::as_str) {
+        Some("string") => base_prop.contains_key("enum") || base_prop.contains_key("oneOf"),
+        Some("array") => base_prop
+            .get("items")
+            .and_then(Value::as_object)
+            .is_some_and(|items| {
+                items.contains_key("enum")
+                    || items.contains_key("oneOf")
+                    || items.contains_key("anyOf")
+            }),
+        Some("boolean") => true,
+        _ => false,
+    };
+    base_is_choice.then_some(base)
 }
 
 fn field(key: &str, property: &Map<String, Value>) -> Option<UserInputQuestion> {

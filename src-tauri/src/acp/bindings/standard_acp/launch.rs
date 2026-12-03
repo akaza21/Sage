@@ -84,10 +84,20 @@ impl AcpLaunchAuthority {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn from_admitted_binding(
         binding: &AdmittedStandardAcpBinding,
         runtime_epoch: u64,
         environment: BoundedEnvironment,
+    ) -> Result<Self, AdapterRuntimeError> {
+        Self::from_admitted_binding_with_args(binding, runtime_epoch, environment, Vec::new())
+    }
+
+    pub(crate) fn from_admitted_binding_with_args(
+        binding: &AdmittedStandardAcpBinding,
+        runtime_epoch: u64,
+        environment: BoundedEnvironment,
+        profile_args: Vec<String>,
     ) -> Result<Self, AdapterRuntimeError> {
         binding
             .revalidate()
@@ -104,6 +114,8 @@ impl AcpLaunchAuthority {
             ),
             None => None,
         };
+        let mut extra_args = profile_args;
+        extra_args.extend(binding.extension().args.iter().cloned());
         Self::build(
             binding.profile(),
             LaunchParts {
@@ -119,7 +131,7 @@ impl AcpLaunchAuthority {
                 manifest,
                 environment,
                 artifact_identity: parse_digest(&candidate.runtime.sha256)?,
-                extra_args: binding.extension().args.clone(),
+                extra_args,
             },
         )
     }

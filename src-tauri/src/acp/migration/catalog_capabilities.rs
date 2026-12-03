@@ -5,7 +5,9 @@ pub(super) const SQL: &str = include_str!("../../../migrations/035_catalog_capab
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
     match fingerprint::classify_connection(connection)? {
-        SchemaClass::CurrentCatalogCapabilities => return Ok(()),
+        SchemaClass::CurrentCatalogCapabilities | SchemaClass::CurrentTurnUsageLimitReset => {
+            return Ok(());
+        }
         SchemaClass::CurrentAgentFileWrites => {}
         _ => return invalid("catalog capabilities require the exact agent file writes schema"),
     }

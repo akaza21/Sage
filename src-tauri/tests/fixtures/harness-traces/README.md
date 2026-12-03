@@ -38,6 +38,7 @@ Required keys:
 | gemini-cli | `smoke` | handshake captured; `session/new` fails with `This account requires setting the GOOGLE_CLOUD_PROJECT env var`, so the contract asserts the refusal and an empty event stream |
 | codex | `fork-notifications` | captured from the Linux build of the pinned 0.167.0 app-server with no prompt (initialize, thread/start, thread/name/set, thread/fork without turns, five seconds of frames, thread/unsubscribe); app-server is not ACP, so the contract declares a blocker and `codex/runtime/tests/fork_tests.rs` replays the frames |
 | codex | `review-inline`, `compact` | captured from the same build against a local model provider that refuses every request, so no credentials are involved: an inline `review/start` of uncommitted changes, and a prompt followed by `thread/compact/start`; both contracts declare a blocker and `codex/tests/session_action_tests.rs` replays the frames |
+| antigravity | `smoke-turn`, `auth-required`, `config-options`, `elicitation-subagent`, `session-lifecycle-list`, `usage-limit-429`, `cancel-steer-eof` | sanitized `agy acp v1.5.19` shape fixtures using `<workspace>` placeholder materialization; `conformance_tests.rs` replays the shared translator contract and `runtime/tests/antigravity_replay.rs` replays the full `StandardAcpRuntime` state machine (with channel barriers) |
 | pi | — | pending, native rpc protocol needs its own capture driver |
 
 ## Unexercised by real traces

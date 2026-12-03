@@ -43,6 +43,10 @@ const reviewedSpawnModules = new Map([
   ],
   ["src-tauri/src/commands/acp/claude_auth.rs", "Claude Code sign-in"],
   [
+    "src-tauri/src/commands/acp/standard_auth.rs",
+    "Generic Standard ACP terminal sign-in launcher",
+  ],
+  [
     "src-tauri/src/acp/bindings/claude/sdk/probe.rs",
     "Bounded Claude Code model probe",
   ],
@@ -51,6 +55,10 @@ const reviewedSpawnModules = new Map([
     "Bounded Codex model probe",
   ],
   ["src-tauri/src/acp/bindings/pi/probe.rs", "Bounded Pi model probe"],
+  [
+    "src-tauri/src/acp/bindings/standard_acp/antigravity_probe.rs",
+    "Bounded Antigravity model probe and generic Standard ACP auth handshake",
+  ],
   [
     "src-tauri/src/acp/bindings/pi/title_launch.rs",
     "Admitted Pi title launch with the main session's configuration",

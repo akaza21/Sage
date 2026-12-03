@@ -4,7 +4,6 @@ import {
   DEFAULT_EFFORT_DRAFT,
   useChatEffortDraft,
 } from "../../app/chatEffortDraft";
-import { capitalizeLabel } from "../../domain/text";
 import { ComposerEffortControl } from "./ComposerEffortControl";
 
 export interface DraftEffort {
@@ -35,8 +34,7 @@ export default function DraftEffortControl({
       ? draft.value
       : chatId && chatEffortField(chatId, bindingId, modelId).effort) ||
     DEFAULT_EFFORT_DRAFT;
-  const listed = [DEFAULT_EFFORT_DRAFT, ...draft.levels];
-  const values = listed.includes(current) ? listed : [...listed, current];
+  const values = [...new Set([DEFAULT_EFFORT_DRAFT, ...draft.levels, current])];
   return (
     <ComposerEffortControl
       {...props}
@@ -48,10 +46,10 @@ export default function DraftEffortControl({
         currentValue: current,
         options: values.map((value) => ({
           value,
-          name: capitalizeLabel(value),
+          name: value === "xhigh" ? "Extra" : value,
         })),
       }}
-      onSetOption={(_, value) => {
+      onSetOption={async (_, value) => {
         if ("value" in value && typeof value.value === "string") {
           if (draft.onChange) draft.onChange(value.value);
           else if (chatId)
@@ -59,7 +57,6 @@ export default function DraftEffortControl({
               draft: { chatId, bindingId, modelId, effort: value.value },
             });
         }
-        return Promise.resolve();
       }}
     />
   );

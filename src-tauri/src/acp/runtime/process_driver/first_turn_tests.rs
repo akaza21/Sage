@@ -3333,6 +3333,7 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
                         kind: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
                         message: Some("harness process exited with code 17".to_owned()),
                         remediation: None,
+                        resets_at_ms: None,
                     })
                 );
             }

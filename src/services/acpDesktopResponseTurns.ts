@@ -25,13 +25,15 @@ import { validateAttachedContexts } from "../domain/attachedContext";
 import { decodeSessionAction } from "../domain/acpSessionAction";
 import { decodeTurnCommand } from "../domain/acpCommand";
 
+const opt = <T>(v: unknown, fn: (x: unknown) => T) =>
+  v === undefined ? undefined : fn(v);
+
 /** Native caps: kind 64, label 256 and progress 512 bytes, none empty. */
 function safeSessionActivity(value: unknown): TurnSessionActivity | null {
   if (!isRecord(value)) return null;
   const kind = safeText(value.kind, 64);
   const label = safeText(value.label, 256);
-  const progress =
-    value.progress === undefined ? undefined : safeText(value.progress, 512);
+  const progress = opt(value.progress, (v) => safeText(v, 512));
   if (
     !kind ||
     !label ||
@@ -45,12 +47,9 @@ function safeSessionActivity(value: unknown): TurnSessionActivity | null {
     ] as const)
   )
     return null;
-  return {
-    kind,
-    label,
-    state: value.state,
-    ...(progress === undefined ? {} : { progress }),
-  };
+  return progress === undefined
+    ? { kind, label, state: value.state }
+    : { kind, label, state: value.state, progress };
 }
 
 function safeBrowserOperation(
@@ -67,14 +66,11 @@ function safeBrowserOperation(
   const tabId = safeText(value.tabId, 128);
   const origin = safeText(value.origin, 512);
   const summary = safeText(value.summary, 512);
-  const resultSummary =
-    value.resultSummary === undefined
-      ? undefined
-      : safeText(value.resultSummary, 512);
+  const resultSummary = opt(value.resultSummary, (v) => safeText(v, 512));
   const createdAt = safeTimestamp(value.createdAt);
   const updatedAt = safeTimestamp(value.updatedAt);
   const operationKind = safeText(value.operation, 128);
-  const knownOperation = isOneOf(operationKind, [
+  const known = isOneOf(operationKind, [
     "openTab",
     "navigate",
     "snapshotPage",
@@ -103,21 +99,17 @@ function safeBrowserOperation(
     ] as const)
   )
     return null;
+  const rs = known
+    ? resultSummary
+    : "This browser operation is not supported by this version of Sage.";
   return {
     ...ids,
     tabId,
-    operation: knownOperation ? operationKind : "unsupported",
-    phase: knownOperation ? value.phase : "failed",
+    operation: known ? operationKind : "unsupported",
+    phase: known ? value.phase : "failed",
     origin,
-    summary: knownOperation ? summary : "Unsupported browser operation",
-    ...(knownOperation
-      ? resultSummary === undefined
-        ? {}
-        : { resultSummary }
-      : {
-          resultSummary:
-            "This browser operation is not supported by this version of Sage.",
-        }),
+    summary: known ? summary : "Unsupported browser operation",
+    ...(rs !== undefined && { resultSummary: rs }),
     createdAt,
     updatedAt,
   } as BrowserOperationProjection;
@@ -129,10 +121,9 @@ function safeUsage(value: unknown): TurnProjection["usage"] | undefined | null {
   const inputTokens = safeOrdinal(value.inputTokens);
   const outputTokens = safeOrdinal(value.outputTokens);
   const totalTokens = safeOrdinal(value.totalTokens);
-  const contextWindow =
-    value.contextWindow === undefined
-      ? undefined
-      : safeInt(value.contextWindow, 0, 0xffff_ffff);
+  const contextWindow = opt(value.contextWindow, (v) =>
+    safeInt(v, 0, 0xffff_ffff),
+  );
   if (
     inputTokens === null ||
     outputTokens === null ||
@@ -140,24 +131,20 @@ function safeUsage(value: unknown): TurnProjection["usage"] | undefined | null {
     contextWindow === null
   )
     return null;
-  return {
-    inputTokens,
-    outputTokens,
-    totalTokens,
-    ...(contextWindow === undefined ? {} : { contextWindow }),
-  };
+  return contextWindow === undefined
+    ? { inputTokens, outputTokens, totalTokens }
+    : { inputTokens, outputTokens, totalTokens, contextWindow };
 }
 
 function safeActivity(value: unknown): HarnessActivityProjection | null {
   if (!isRecord(value) || !isRecord(value.provenance)) return null;
+  const p = value.provenance;
   const ids = safeIds(value, ["id", "turnId", "parentItemId"] as const);
   const parentActivityId = safeNullableIdentifier(value.parentActivityId);
   const revision = safeCounter(value.revision, true);
-  const externalKind = safeText(value.provenance.externalKind, 128);
-  const extensionSchemaId = safeNullableIdentifier(
-    value.provenance.extensionSchemaId,
-  );
-  const safeLabel = safeNullableText(value.provenance.safeLabel, 512);
+  const externalKind = safeText(p.externalKind, 128);
+  const extensionSchemaId = safeNullableIdentifier(p.extensionSchemaId);
+  const safeLabel = safeNullableText(p.safeLabel, 512);
   const depth = safeInt(value.depth, 0, 255);
   if (
     !ids ||
@@ -172,8 +159,8 @@ function safeActivity(value: unknown): HarnessActivityProjection | null {
       "unsupported",
     ] as const) ||
     depth === null ||
-    value.provenance.schemaVersion !== 1 ||
-    !isOneOf(value.provenance.sourceKind, [
+    p.schemaVersion !== 1 ||
+    !isOneOf(p.sourceKind, [
       "tool",
       "extension",
       "collaboration",
@@ -197,7 +184,7 @@ function safeActivity(value: unknown): HarnessActivityProjection | null {
     depth,
     provenance: {
       schemaVersion: 1,
-      sourceKind: value.provenance.sourceKind,
+      sourceKind: p.sourceKind,
       externalKind,
       extensionSchemaId,
       safeLabel,
@@ -219,33 +206,35 @@ function safeTerminalReason(
       "cancelledByUser",
       "refusedVersion",
       "timeout",
+      "usageLimit",
       "other",
     ])
   )
     return null;
-  const message = safeTerminalText(value.message);
-  const remediation = safeTerminalText(value.remediation);
-  if (message === null || remediation === null) return null;
+  const text = (v: unknown) =>
+    typeof v === "string" && v.length <= 8192 ? v : null;
+  const message = opt(value.message, text);
+  const remediation = opt(value.remediation, text);
+  const resetsAtMs = opt(value.resetsAtMs, (r) =>
+    Number.isSafeInteger(r) && (r as number) > 0 ? (r as number) : null,
+  );
+  if (message === null || remediation === null || resetsAtMs === null)
+    return null;
   return {
     kind: value.kind,
-    ...(message === undefined ? {} : { message }),
-    ...(remediation === undefined ? {} : { remediation }),
+    ...(message !== undefined && { message }),
+    ...(remediation !== undefined && { remediation }),
+    ...(resetsAtMs !== undefined && { resetsAtMs }),
   };
-}
-
-function safeTerminalText(value: unknown): string | undefined | null {
-  if (value === undefined) return undefined;
-  return typeof value === "string" && value.length <= 8192 ? value : null;
 }
 
 export function safeTurn(value: unknown): TurnProjection | null {
   if (!isRecord(value)) return null;
   const items = safeList(value.items, 512, safeItem);
   const activities = safeList(value.activities, 128, safeActivity);
-  if (!items || !activities) return null;
-  const ids = safeIds(value, ["id", "sessionId"] as const);
   const rawContext = value.attachedContext ?? [];
-  if (!Array.isArray(rawContext)) return null;
+  if (!items || !activities || !Array.isArray(rawContext)) return null;
+  const ids = safeIds(value, ["id", "sessionId"] as const);
   let attachedContext: TurnProjection["attachedContext"];
   try {
     // Bounded like the composer: at most eight entries, each UTF-8 bounded.
@@ -253,10 +242,7 @@ export function safeTurn(value: unknown): TurnProjection | null {
   } catch {
     return null;
   }
-  const sessionAction =
-    value.sessionAction === undefined
-      ? undefined
-      : decodeSessionAction(value.sessionAction);
+  const sessionAction = opt(value.sessionAction, decodeSessionAction);
   // Presentation only: a mark this build cannot show leaves plain text.
   const command =
     value.command === undefined ? null : decodeTurnCommand(value.command);
@@ -264,21 +250,8 @@ export function safeTurn(value: unknown): TurnProjection | null {
   const revision = safeCounter(value.revision, true);
   const ordinal = safeOrdinal(value.ordinal);
   const times = safeTurnTimes(value);
-  if (
-    !ids ||
-    !runtimeEpoch ||
-    ordinal === null ||
-    !isOneOf(value.state, TURN_STATES) ||
-    !revision ||
-    !times
-  )
-    return null;
-  const { id, sessionId } = ids;
-  const { createdAt, updatedAt, terminalAt } = times;
   const usage = safeUsage(value.usage);
-  if (usage === null) return null;
   const terminalReason = safeTerminalReason(value.terminalReason);
-  if (terminalReason === null) return null;
   const browserOperations = safeList(
     value.browserOperations ?? [],
     32,
@@ -293,32 +266,39 @@ export function safeTurn(value: unknown): TurnProjection | null {
     SESSION_ACTIVITIES_MAX,
     safeSessionActivity,
   );
-  return !browserOperations ||
+  if (
+    !ids ||
+    !runtimeEpoch ||
+    ordinal === null ||
+    !isOneOf(value.state, TURN_STATES) ||
+    !revision ||
+    !times ||
+    usage === null ||
+    terminalReason === null ||
+    !browserOperations ||
     !sessionActivities ||
     browserOperationsCollapsed === null
-    ? null
-    : {
-        ...(attachedContext.length ? { attachedContext } : {}),
-        ...(sessionAction === null
-          ? { unrecognizedAction: true }
-          : sessionAction && { sessionAction }),
-        ...(command && { command }),
-        ...(value.conversationTarget === true && { conversationTarget: true }),
-        id: id as TurnProjection["id"],
-        sessionId: sessionId as TurnProjection["sessionId"],
-        runtimeEpoch: runtimeEpoch as TurnProjection["runtimeEpoch"],
-        ordinal,
-        state: value.state,
-        revision: revision as TurnProjection["revision"],
-        createdAt,
-        updatedAt,
-        terminalAt,
-        ...(usage === undefined ? {} : { usage }),
-        ...(terminalReason === undefined ? {} : { terminalReason }),
-        items,
-        activities,
-        browserOperations,
-        browserOperationsCollapsed,
-        ...(sessionActivities.length ? { sessionActivities } : {}),
-      };
+  )
+    return null;
+  return {
+    ...(attachedContext.length > 0 && { attachedContext }),
+    ...(sessionAction === null
+      ? { unrecognizedAction: true }
+      : sessionAction && { sessionAction }),
+    ...(command && { command }),
+    ...(value.conversationTarget === true && { conversationTarget: true }),
+    ...(ids as Pick<TurnProjection, "id" | "sessionId">),
+    runtimeEpoch: runtimeEpoch as TurnProjection["runtimeEpoch"],
+    ordinal,
+    state: value.state,
+    revision: revision as TurnProjection["revision"],
+    ...times,
+    ...(usage !== undefined && { usage }),
+    ...(terminalReason !== undefined && { terminalReason }),
+    items,
+    activities,
+    browserOperations,
+    browserOperationsCollapsed,
+    ...(sessionActivities.length > 0 && { sessionActivities }),
+  };
 }

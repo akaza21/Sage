@@ -42,9 +42,14 @@ pub struct UsageSnapshot {
     pub limit_reached: bool,
     pub windows: Vec<UsageWindow>,
     pub session: Option<SessionSpend>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remaining_credits: Option<f64>,
 }
 
 impl UsageSnapshot {
+    pub fn set_remaining_credits(&mut self, credits: Option<f64>) {
+        self.remaining_credits = credits.filter(|value| value.is_finite() && *value >= 0.0);
+    }
     pub fn push(
         &mut self,
         label: Option<&str>,
@@ -177,6 +182,7 @@ impl UsageCell {
                         limit_reached,
                         windows: vec![window],
                         session: None,
+                        remaining_credits: None,
                     };
                     *state = UsageState::Usage {
                         snapshot: snapshot.clone(),

@@ -8,9 +8,14 @@ use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
 
 use super::TranslationError;
 use super::decode::fits_permission_payload;
+use crate::acp::bindings::command_summary::{CommandSummaryError, sanitize_command_summary};
 
 /// The most characters of a mode switch's text a card shows.
 const SWITCH_TEXT_CHARS: usize = 16_384;
+const COMMAND_TOO_LONG: &str = "command too long to display";
+const COMMAND_UNDISPLAYABLE: &str = "command cannot be displayed safely";
+const COMMAND_HIDDEN: &str =
+    "command hidden: contains content Sage will not display; review before approving";
 
 /// The card summary for a tool named `label`.
 pub(super) fn card_summary(
@@ -68,4 +73,40 @@ fn pending_file_action(label: &str) -> Option<String> {
     ]
     .into_iter()
     .find_map(|(done, ask)| label.strip_prefix(done).map(|path| format!("{ask}{path}?")))
+}
+
+pub(super) fn permission_command(
+    tool: &Map<String, Value>,
+) -> Result<Option<SafeText<65536>>, TranslationError> {
+    let Some(command) = tool
+        .get("rawInput")
+        .and_then(Value::as_object)
+        .and_then(|input| {
+            input
+                .get("command")
+                .or_else(|| input.get("CommandLine"))
+                .or_else(|| input.get("cmd"))
+        })
+        .and_then(Value::as_str)
+        .filter(|command| !command.trim().is_empty())
+    else {
+        return Ok(None);
+    };
+    let shown = match displayable_command(command) {
+        Ok(shown) => shown,
+        Err(placeholder) => SafeText::new("permissionCommand", placeholder)?,
+    };
+    Ok(Some(shown))
+}
+
+fn displayable_command(command: &str) -> Result<SafeText<65536>, &'static str> {
+    let shown = sanitize_command_summary(command).map_err(|error| match error {
+        CommandSummaryError::TooLong => COMMAND_TOO_LONG,
+        CommandSummaryError::Undisplayable => COMMAND_UNDISPLAYABLE,
+        CommandSummaryError::Hidden => COMMAND_HIDDEN,
+    })?;
+    if !fits_permission_payload(shown.as_str()) {
+        return Err(COMMAND_TOO_LONG);
+    }
+    Ok(shown)
 }

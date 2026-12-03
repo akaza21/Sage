@@ -63,6 +63,7 @@ pub(crate) fn runtime_lost(
         reason,
         message: with_harness_error(described, exit, harness_error),
         remediation: None,
+        resets_at_ms: None,
     }
 }
 
@@ -99,6 +100,7 @@ pub(crate) fn runtime_stopped() -> TurnTerminalOutcome {
         reason: TurnTerminalReason::Other,
         message: Some("harness process stopped before this turn finished".to_owned()),
         remediation: None,
+        resets_at_ms: None,
     }
 }
 
@@ -109,6 +111,7 @@ pub(crate) fn sage_closed() -> TurnTerminalOutcome {
         reason: TurnTerminalReason::Other,
         message: Some("Sage closed before this turn finished".to_owned()),
         remediation: None,
+        resets_at_ms: None,
     }
 }
 

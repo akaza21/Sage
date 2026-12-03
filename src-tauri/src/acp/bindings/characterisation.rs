@@ -32,6 +32,13 @@ pub(crate) fn opencode_characterisation(reported_version: &str) -> Characterisat
     characterise_against(reported_version, OPENCODE_TESTED_VERSION)
 }
 
+pub(crate) fn antigravity_characterisation(reported_version: &str) -> Characterisation {
+    characterise_against(
+        reported_version,
+        super::standard_acp::ANTIGRAVITY_TESTED_VERSION,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +121,32 @@ mod tests {
         for version in ["1.18.20", "1.17.21", "1.18.21-rc.1", "1.18", "", "latest"] {
             assert_eq!(
                 opencode_characterisation(version),
+                Characterisation::Uncharacterised,
+                "{version}"
+            );
+        }
+    }
+
+    #[test]
+    fn antigravity_characterises_against_tested_baseline() {
+        assert_eq!(
+            antigravity_characterisation("1.5.19"),
+            Characterisation::Characterised
+        );
+        assert_eq!(
+            antigravity_characterisation("agy 1.5.19"),
+            Characterisation::Characterised
+        );
+        for version in ["1.5.20", "1.6.0", "2.0.0"] {
+            assert_eq!(
+                antigravity_characterisation(version),
+                Characterisation::NewerThanTested,
+                "{version}"
+            );
+        }
+        for version in ["1.5.18", "1.5.1", "1.5.19-rc.1", "", "latest"] {
+            assert_eq!(
+                antigravity_characterisation(version),
                 Characterisation::Uncharacterised,
                 "{version}"
             );

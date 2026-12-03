@@ -55,6 +55,16 @@ describe("turn terminal reason", () => {
     );
   });
 
+  it("renders a usageLimit terminal reason in plain terms", async () => {
+    await renderTurn("failed", { kind: "usageLimit" });
+
+    const failure = screen.getByRole("group", { name: "Turn failed" });
+    expect(within(failure).getByText("Usage limit reached")).toHaveAttribute(
+      "data-turn-reason-message",
+      "",
+    );
+  });
+
   it("renders nothing when the turn carries no reason", async () => {
     await renderTurn("failed");
 

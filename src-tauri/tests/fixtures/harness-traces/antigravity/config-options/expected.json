@@ -1,0 +1,29 @@
+{
+  "scenario": "config-options",
+  "harness": "antigravity",
+  "handshake": "session",
+  "turn": { "terminal": "completed" },
+  "events": [
+    { "event": "sessionReady", "loaded": false },
+    { "event": "turn", "state": "running" },
+    {
+      "event": "item",
+      "externalItemId": "agent-message:5",
+      "kind": "text",
+      "lifecycle": "streaming",
+      "text": "Plan "
+    },
+    {
+      "event": "item",
+      "externalItemId": "agent-message:5",
+      "kind": "text",
+      "lifecycle": "completed",
+      "text": "Plan drafted."
+    },
+    { "event": "turn", "state": "completed" }
+  ],
+  "notes": [
+    "Verifies configOptions morphing (gemini-4-carbon shrinks thought_level; gemini-pro-orchestrator removes thought_level), absent auto mode, and current_mode_update narrowing to plan.",
+    "Full SessionConfig state assertions run in runtime/tests/antigravity_replay.rs."
+  ]
+}

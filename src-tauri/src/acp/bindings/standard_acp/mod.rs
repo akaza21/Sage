@@ -1,4 +1,9 @@
 mod admission;
+mod antigravity;
+mod antigravity_models;
+pub(crate) mod antigravity_probe;
+mod antigravity_usage;
+pub(crate) mod auth_probe;
 mod custom;
 pub(crate) mod custom_executable;
 pub(crate) mod elicitation;
@@ -40,6 +45,10 @@ mod web_search_tests;
 pub(crate) use admission::{
     AdmittedStandardAcpBinding, StandardAcpAdmissionError, StandardAcpArtifact,
     StandardAcpArtifactProvenance, StandardAcpCandidate, admit,
+};
+pub(crate) use antigravity::{
+    ANTIGRAVITY_BINDING_ID, ANTIGRAVITY_TESTED_VERSION, AntigravityAdmissionUnavailable,
+    AntigravityBindingRegistration,
 };
 pub(crate) use custom::{CUSTOM_ACP_POLICY_ID, CustomAcpRegistration, CustomAcpUnavailable};
 pub(crate) use handshake::{StandardAcpHandshake, StandardAcpHandshakeError};

@@ -29,11 +29,12 @@ const RAIL_ITEMS = [
 const RAIL_PROVIDERS = [
   ["claude", "Claude Code"],
   ["codex", "Codex"],
+  ["antigravity", "Antigravity"],
 ] as const;
 
 /**
- * The 48 px Agent icon rail: list views on top; per-provider Claude Code and
- * Codex quota rings, local host badge and Settings at the bottom.
+ * The 48 px Agent icon rail: list views on top; per-provider quota rings,
+ * local host badge and Settings at the bottom.
  */
 export function AgentIconRail({
   inert = false,
@@ -45,20 +46,21 @@ export function AgentIconRail({
   const navigateHome = useContext(AgentHomeNavigationContext);
   const view = useAgentPanelView((state) => state.view);
   const openSettings = useAgentSettingsState((state) => state.open);
-  const [popover, setPopover] = useState<"claude" | "codex" | "host" | null>(
-    null,
-  );
-  const [quotas, setQuotas] = useState<RailProviderQuotas>({
-    claude: null,
-    codex: null,
-  });
+  const [popover, setPopover] = useState<
+    "claude" | "codex" | "antigravity" | "host" | null
+  >(null);
+  const [quotas, setQuotas] = useState<RailProviderQuotas>({});
   const [hostName, setHostName] = useState("This machine");
-  const claudeRef = useRef<HTMLButtonElement>(null);
-  const codexRef = useRef<HTMLButtonElement>(null);
-  const hostRef = useRef<HTMLButtonElement>(null);
-  const refs = { claude: claudeRef, codex: codexRef, host: hostRef } as const;
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const hostLabel = `${hostName} · Running locally`;
+  const togglePopover = (
+    target: typeof popover,
+    element: HTMLButtonElement | null,
+  ) => {
+    triggerRef.current = element;
+    setPopover((prev) => (prev === target ? null : target));
+  };
 
   return (
     <nav
@@ -102,25 +104,24 @@ export function AgentIconRail({
       {RAIL_PROVIDERS.map(([key, name]) => {
         const pct = quotas[key];
         const tone =
-          pct === null
+          pct == null
             ? ""
             : pct >= 85
               ? "ur-bad"
               : pct >= 60
                 ? "ur-warn"
                 : "ur-ok";
-        const label = `${name} usage & sign-in${pct !== null ? ` · ${pct}% used` : ""}`;
+        const label = `${name} usage & sign-in${pct != null ? ` · ${pct}% used` : ""}`;
         return (
           <button
             key={key}
-            ref={refs[key]}
             type="button"
             className={`rail-usage-button rail-usage-button--${key}`}
             aria-label={label}
             data-tooltip={label}
             aria-haspopup="dialog"
             aria-expanded={!inert && popover === key}
-            onClick={() => setPopover((p) => (p === key ? null : key))}
+            onClick={(event) => togglePopover(key, event.currentTarget)}
           >
             <svg
               className={`rail-usage-ring ${tone}`}
@@ -148,13 +149,12 @@ export function AgentIconRail({
         );
       })}
       <button
-        ref={hostRef}
         type="button"
         aria-label={hostLabel}
         data-tooltip={hostLabel}
         aria-haspopup="dialog"
         aria-expanded={!inert && popover === "host"}
-        onClick={() => setPopover((p) => (p === "host" ? null : "host"))}
+        onClick={(event) => togglePopover("host", event.currentTarget)}
       >
         <Laptop size={18} aria-hidden="true" />
       </button>
@@ -171,9 +171,15 @@ export function AgentIconRail({
           part={
             popover === "host" ? "LocalHostPopover" : "ProviderUsagePopover"
           }
-          providerId={popover === "claude" ? "claude-code" : "codex"}
+          providerId={
+            popover === "claude"
+              ? "claude-code"
+              : popover === "host"
+                ? undefined
+                : popover
+          }
           hostName={hostName}
-          triggerRef={refs[popover]}
+          triggerRef={triggerRef}
           onClose={() => setPopover(null)}
         />
       ) : null}

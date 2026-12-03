@@ -29,6 +29,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: listenMock }));
 
 import { AcpDesktopError, acpDesktop, safeFailure } from "./acpDesktop";
+import { authenticateHarness } from "./acpHarnessAuth";
 import { safePreviewProjectionChanged } from "./acpDesktopPreview";
 import { safeTurn } from "./acpDesktopResponseTurns";
 
@@ -1036,5 +1037,41 @@ describe("ACP desktop bridge", () => {
         preview: { ...failed, phase: "exited" },
       }),
     ).toBeNull();
+  });
+
+  it("validates bounded authenticate_acp_harness responses and rejects malformed payloads", async () => {
+    setDesktopRuntime(true);
+    invokeMock.mockResolvedValueOnce({ status: "authenticated" });
+    await expect(
+      authenticateHarness({
+        bindingId: "antigravity-acp",
+        methodId: "oauth-personal",
+      }),
+    ).resolves.toEqual({ status: "authenticated" });
+    expect(invokeMock).toHaveBeenCalledWith("authenticate_acp_harness", {
+      request: { bindingId: "antigravity-acp", methodId: "oauth-personal" },
+    });
+
+    invokeMock.mockResolvedValueOnce({
+      status: "terminalRequired",
+      message: "Run agy acp --login in a terminal.",
+    });
+    await expect(
+      authenticateHarness({
+        bindingId: "antigravity-acp",
+        methodId: "terminal-login",
+      }),
+    ).resolves.toEqual({
+      status: "terminalRequired",
+      message: "Run agy acp --login in a terminal.",
+    });
+
+    invokeMock.mockResolvedValueOnce({ status: "unexpected" });
+    await expect(
+      authenticateHarness({
+        bindingId: "antigravity-acp",
+        methodId: "oauth-personal",
+      }),
+    ).rejects.toThrow(AcpDesktopError);
   });
 });

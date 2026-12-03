@@ -24,6 +24,7 @@ mod sign_in_evidence;
 mod start_recovery;
 pub(crate) use sign_in_evidence::send_acp_turn_inner;
 pub(crate) mod slash_commands;
+pub(crate) mod standard_auth;
 pub(crate) mod turn_workspace;
 pub(crate) mod usage;
 pub(crate) mod user_input;

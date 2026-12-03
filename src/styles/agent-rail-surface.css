@@ -476,6 +476,10 @@
   color: var(--color-brand-codex);
 }
 
+.rail-usage-button--antigravity .rail-usage-brand {
+  color: var(--color-brand-antigravity);
+}
+
 .rail-popover:focus:not(:focus-visible) {
   outline: none;
 }

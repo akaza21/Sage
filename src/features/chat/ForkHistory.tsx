@@ -121,7 +121,7 @@ function InheritedRows({
   return page.turns.map((turn, index) => (
     <Fragment key={turn.id}>
       <TurnDaySeparator timestamp={dayTimestamps[index]} />
-      <section className="chat-fork-turn" aria-label={`Turn ${turn.ordinal}`}>
+      <section className="chat-fork-turn" aria-label={`Turn ${index + 1}`}>
         <TurnView page={page} turn={turn} inherited />
       </section>
     </Fragment>

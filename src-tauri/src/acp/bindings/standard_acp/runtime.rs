@@ -1,16 +1,23 @@
-mod auth;
+pub(super) mod auth;
 mod commands;
+mod config;
+mod config_parse;
 pub(in crate::acp::bindings) mod dense;
 mod elicitation;
 mod factory;
 mod ids;
 mod ingress;
 mod launch;
+mod permission_commands;
+mod session_list;
+mod session_ops;
+mod steer;
 mod title_read;
 mod turn;
 pub(crate) use factory::{StandardAcpBindingSource, StandardAcpRuntimeFactory};
 use ids::response_id;
 pub(super) use ids::scoped_permission_id;
+pub(super) use session_list::parse_rfc3339_seconds;
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
@@ -24,15 +31,16 @@ use crate::acp::{
 use crate::project_registry::ProjectRootAuthority;
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
-    intent::{CapabilitySnapshotV1, ExternalId},
+    intent::{CapabilitySnapshotV1, ExternalId, ModelId},
+    session_config::{ConfigId, ConfigValue, SessionConfig},
 };
 
 use super::{
     StandardAcpHandshake, StandardAcpProfile,
-    translator::{StandardAcpTranslator, TranslationError},
+    translator::{StandardAcpTranslator, StreamCoalescer, TranslationError},
 };
 
-const MAX_PENDING_REQUESTS: usize = 3;
+const MAX_PENDING_REQUESTS: usize = 4;
 
 pub(super) struct StandardAcpRuntime {
     profile: &'static StandardAcpProfile,
@@ -41,8 +49,11 @@ pub(super) struct StandardAcpRuntime {
     runtime_epoch: RuntimeEpoch,
     session_id: SageAgentSessionId,
     project_root: Option<ProjectRootAuthority>,
+    additional_project_roots: Vec<ProjectRootAuthority>,
     workspace_root: PathBuf,
     workspace_identity: [u8; 24],
+    additional_roots: Vec<PathBuf>,
+    supports_additional_directories: bool,
     handshake: StandardAcpHandshake,
     next_request_id: u64,
     pending: BTreeMap<u64, PendingRequest>,
@@ -52,20 +63,29 @@ pub(super) struct StandardAcpRuntime {
     delivery_unknown: Option<u64>,
     current_mode_id: Option<String>,
     available_modes: Vec<String>,
+    session_config: Option<SessionConfig>,
+    config_pending: bool,
+    config_hydrating: bool,
+    pending_initial_model: Option<ModelId>,
+    pending_native_read: Option<session_list::PendingNativeRead>,
+    native_rpc_reply: Option<crate::acp::goal::NativeRpcReply>,
     pending_prompt: Option<DeferredPrompt>,
     permissions: BTreeMap<String, PermissionIntent>,
     elicitations: BTreeMap<String, elicitation::ElicitationIntent>,
     sign_in: auth::SignIn,
     refusal_detail: Option<RefusalDetail>,
     deferred: Vec<super::translator::AdapterEvent>,
+    loading_commands: std::sync::Arc<crate::acp::slash_commands::CommandState>,
     safety_alerted: bool,
     title_read: Option<title_read::TitleRead>,
+    usage_cell: Option<Arc<sage_acp_protocol::usage::UsageCell>>,
 }
 
 struct ActiveSession {
     commands: std::sync::Arc<crate::acp::slash_commands::CommandState>,
     external_id: ExternalId,
     translator: StandardAcpTranslator,
+    coalescer: StreamCoalescer,
     turn: Option<TurnIntent>,
 }
 
@@ -74,6 +94,8 @@ struct TurnIntent {
     client_message_id: RequiredText<512>,
     request_id: u64,
     access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
+    prompt_written: bool,
+    cancel_deferred: bool,
 }
 
 struct DeferredPrompt {
@@ -120,9 +142,28 @@ enum PermissionState {
 enum PendingRequest {
     Initialize,
     NewSession,
+    ResumeSession {
+        expected_id: ExternalId,
+    },
+    LoadSession {
+        expected_id: ExternalId,
+    },
+    InitialModel {
+        external_id: ExternalId,
+        loaded: bool,
+        model_id: ModelId,
+    },
     Authenticate,
     Prompt,
+    Steer,
     SetMode,
+    SetConfigOption {
+        config_id: String,
+        value: ConfigValue,
+    },
+    SetConfigMode {
+        mode_id: ConfigId,
+    },
     CloseSession,
 }
 
@@ -133,9 +174,16 @@ impl StandardAcpRuntime {
         binding_digest: [u8; 32],
         runtime_epoch: RuntimeEpoch,
         session_id: SageAgentSessionId,
-        project_root: ProjectRootAuthority,
+        roots: (ProjectRootAuthority, Vec<ProjectRootAuthority>),
         mcp: McpAdmission,
     ) -> Self {
+        let (project_root, additional_project_roots) = roots;
+        let additional_roots = additional_project_roots
+            .iter()
+            .take(crate::acp::bindings::registry::MAX_ADDITIONAL_DIRS)
+            .map(|root| root.as_path().to_path_buf())
+            .collect();
+        let usage_cell = source.usage_cell();
         Self {
             profile,
             source,
@@ -144,6 +192,9 @@ impl StandardAcpRuntime {
             session_id,
             workspace_root: project_root.as_path().to_path_buf(),
             workspace_identity: project_root.identity_bytes(),
+            additional_roots,
+            additional_project_roots,
+            supports_additional_directories: false,
             project_root: Some(project_root),
             handshake: StandardAcpHandshake::with_mcp(profile, mcp),
             next_request_id: 0,
@@ -154,14 +205,22 @@ impl StandardAcpRuntime {
             delivery_unknown: None,
             current_mode_id: None,
             available_modes: Vec::new(),
+            session_config: None,
+            config_pending: false,
+            config_hydrating: false,
+            pending_initial_model: None,
+            pending_native_read: None,
+            native_rpc_reply: None,
             pending_prompt: None,
             permissions: BTreeMap::new(),
             elicitations: BTreeMap::new(),
             sign_in: auth::SignIn::default(),
             refusal_detail: None,
             deferred: Vec::new(),
+            loading_commands: std::sync::Arc::default(),
             safety_alerted: false,
             title_read: None,
+            usage_cell,
         }
     }
 
@@ -195,26 +254,6 @@ impl StandardAcpRuntime {
             .initialize()
             .map_err(|_| AdapterRuntimeError::Operation)?;
         self.reserve(PendingRequest::Initialize, value)
-    }
-
-    fn new_session(&mut self, native_root: String) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if !self
-            .capabilities
-            .as_ref()
-            .is_some_and(|capabilities| capabilities.new_session)
-            || self.active.is_some()
-        {
-            return Err(AdapterRuntimeError::UnsupportedCommand);
-        }
-        let root = RequiredText::<16_384>::new("nativeRoot", native_root)
-            .map_err(|_| AdapterRuntimeError::Operation)?;
-        let value = self
-            .handshake
-            .new_session(root.as_str())
-            .map_err(|_| AdapterRuntimeError::Operation)?;
-        let egress = self.reserve(PendingRequest::NewSession, value)?;
-        self.sign_in.remember_root(root.as_str());
-        Ok(egress)
     }
 
     fn turn_external_id(&self, kind: &str, id: u64) -> Result<ExternalId, AdapterRuntimeError> {

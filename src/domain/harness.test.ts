@@ -113,6 +113,7 @@ it("holds a remembered harness discovery still checks, and falls back once it fa
 it("names the Pi mark for Pi itself and the generic mark for its forks", () => {
   expect(
     [
+      "Antigravity",
       "Claude Code",
       "Codex",
       "OpenCode",
@@ -121,5 +122,14 @@ it("names the Pi mark for Pi itself and the generic mark for its forks", () => {
       "Oh My Pi",
       "Gemini",
     ].map(harnessIconKind),
-  ).toEqual(["claude", "codex", "opencode", "pi", "pi", undefined, undefined]);
+  ).toEqual([
+    "antigravity",
+    "claude",
+    "codex",
+    "opencode",
+    "pi",
+    "pi",
+    undefined,
+    undefined,
+  ]);
 });

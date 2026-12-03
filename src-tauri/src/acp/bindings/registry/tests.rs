@@ -78,7 +78,9 @@ fn opencode_registry_resolution_constructs_an_exact_direct_native_launch() {
     .expect("project root");
     let mut runtime = admitted
         .into_factory(
-            BindingProjectRoot::StandardAcp(project_root),
+            BindingProjectRoot::StandardAcp(super::record_root::StandardAcpProjectRoots::single(
+                project_root,
+            )),
             crate::acp::mcp::McpAdmission::default(),
         )
         .construct(
@@ -184,7 +186,9 @@ fn opencode_factory_refuses_runtime_drift_immediately_before_launch() {
     .expect("project root");
     let mut runtime = admitted
         .into_factory(
-            BindingProjectRoot::StandardAcp(project_root),
+            BindingProjectRoot::StandardAcp(super::record_root::StandardAcpProjectRoots::single(
+                project_root,
+            )),
             crate::acp::mcp::McpAdmission::default(),
         )
         .construct(
@@ -250,4 +254,94 @@ fn admitted_opencode_offers_the_observed_mandatory_session_core() {
     );
     drop(admitted);
     fs::remove_dir_all(root).expect("remove root");
+}
+
+#[test]
+fn antigravity_registry_resolution_builds_direct_launch_spec_and_maps_thought_level_effort() {
+    use crate::acp::bindings::standard_acp::{
+        ANTIGRAVITY_BINDING_ID, AntigravityBindingRegistration,
+        custom_executable::write_test_executable,
+    };
+    use crate::project_registry::ProjectRootAuthority;
+    use sage_acp_protocol::contract::{
+        ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
+    };
+    use sage_domain::harness::ModelOption;
+
+    let root = sage_test_support::test_paths::temp_dir().join(format!(
+        "sage-antigravity-registry-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&root).expect("create root");
+    let exe_name = if cfg!(windows) { "agy.exe" } else { "agy" };
+    let executable = root.join(exe_name);
+    write_test_executable(&executable, b"synthetic-agy");
+
+    let registry = BindingRegistry::new_with_antigravity_for_test(
+        CodexBindingRegistration::unavailable_for_test(),
+        AntigravityBindingRegistration::admitted_for_test(&executable, "1.5.19"),
+    );
+    let admitted = registry
+        .resolve(ANTIGRAVITY_BINDING_ID)
+        .expect("resolve Antigravity");
+
+    let model = ModelOption {
+        id: "gemini-4-neon".into(),
+        name: "Gemini 4 Neon".into(),
+        description: None,
+        is_default: Some(true),
+        context_window: None,
+        effort_levels: Some(vec![
+            "low".into(),
+            "medium".into(),
+            "high".into(),
+            "xhigh".into(),
+        ]),
+    };
+    let effort = admitted
+        .launch_effort_choice(&model, "xhigh")
+        .expect("thought_level effort choice");
+    assert_eq!(effort.offered.id.as_str(), "thought_level");
+    let sage_acp_protocol::session_config::ConfigKind::Select {
+        options: sage_acp_protocol::session_config::Choices::Flat(choices),
+        ..
+    } = &effort.offered.kind
+    else {
+        panic!("expected flat select choices for thought_level");
+    };
+    assert!(
+        choices
+            .as_slice()
+            .iter()
+            .any(|choice| choice.value.as_str() == "xhigh" && choice.name.as_str() == "Extra")
+    );
+    assert!(admitted.launch_effort_choice(&model, "max").is_none());
+
+    let project_root = ProjectRootAuthority::for_test(
+        SageProjectId::parse("project-antigravity-registry").expect("project"),
+        ProjectGeneration::ZERO,
+        SageRootId::parse("root-antigravity-registry").expect("root"),
+        &root,
+    )
+    .expect("project root");
+    let mut runtime = admitted
+        .into_factory(
+            BindingProjectRoot::StandardAcp(super::record_root::StandardAcpProjectRoots::single(
+                project_root,
+            )),
+            crate::acp::mcp::McpAdmission::default(),
+        )
+        .construct(
+            RuntimeEpoch::new(1).expect("epoch"),
+            SageAgentSessionId::parse("session-antigravity-registry").expect("session"),
+        )
+        .expect("construct runtime");
+    let spec = runtime.launch_spec().expect("launch spec");
+    assert_eq!(spec.fixed_args.as_slice(), [std::ffi::OsStr::new("acp")]);
+    assert_eq!(
+        spec.artifact.canonical_absolute_path,
+        executable.canonicalize().expect("canonical exe")
+    );
+    drop(spec);
+    std::fs::remove_dir_all(root).expect("remove root");
 }

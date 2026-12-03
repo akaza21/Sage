@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+mod admission;
 #[cfg(windows)]
 mod browser_mcp;
 mod models;
@@ -11,7 +12,7 @@ use crate::acp::bindings::{
     codex::{AdmittedCodexBinding, CodexBindingRegistration},
     runtime::RuntimeFactory,
     standard_acp::{
-        AdmittedStandardAcpBinding, CUSTOM_ACP_POLICY_ID, CustomAcpRegistration,
+        AdmittedStandardAcpBinding, AntigravityBindingRegistration, CustomAcpRegistration,
         OpenCodeBindingRegistration, StandardAcpBindingSource,
     },
 };
@@ -58,6 +59,7 @@ pub(super) enum Admission {
     Codex(CodexBindingRegistration),
     ClaudeSdk(Arc<crate::acp::bindings::claude::sdk::ClaudeSdkBindingRegistration>),
     OpenCode(Arc<OpenCodeBindingRegistration>),
+    Antigravity(Arc<AntigravityBindingRegistration>),
     CustomAcp(Arc<CustomAcpRegistration>),
     PiNative(Arc<crate::acp::bindings::pi::native_admission::PiBindingRegistration>),
     #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
@@ -105,64 +107,6 @@ pub(crate) struct BindingRecord {
 }
 
 impl BindingRecord {
-    /// `None` when the binding lists no models outside a session.
-    pub(crate) fn launch_models(&self, probe: bool) -> Option<Vec<ModelOption>> {
-        match &self.admission {
-            Admission::ClaudeSdk(registration) => {
-                super::claude_sdk::launch_models(registration, probe)
-            }
-            Admission::Codex(registration) => registration.launch_models(probe),
-            Admission::PiNative(registration) => registration.launch_models(probe),
-            _ => None,
-        }
-    }
-
-    /// Whether the binding probes its build for models and the latest probe
-    /// listed none, so an empty listing is a failure rather than a build
-    /// without models.
-    pub(crate) fn launch_models_unlisted(&self) -> bool {
-        match &self.admission {
-            Admission::ClaudeSdk(registration) => registration
-                .admitted()
-                .is_some_and(|binding| crate::acp::bindings::claude::sdk::listing_failed(&binding)),
-            _ => false,
-        }
-    }
-
-    /// The commands the binding's latest passive probe read, for a new-chat
-    /// draft before any session reports the live list; `None` for a binding
-    /// whose probe reads none.
-    pub(crate) fn probed_commands(
-        &self,
-    ) -> Option<Vec<crate::acp::slash_commands::AvailableCommand>> {
-        match &self.admission {
-            Admission::ClaudeSdk(registration) => registration
-                .admitted()
-                .and_then(|binding| crate::acp::bindings::claude::sdk::probed_commands(&binding)),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn known_probed_usage(&self) -> Option<sage_acp_protocol::usage::UsageSnapshot> {
-        match &self.admission {
-            Admission::ClaudeSdk(registration) => registration
-                .admitted()
-                .and_then(|binding| crate::acp::bindings::claude::sdk::known_usage(&binding)),
-            Admission::Codex(registration) => registration.known_probed_usage(),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn probe_usage(&self) -> Option<sage_acp_protocol::usage::UsageSnapshot> {
-        match &self.admission {
-            Admission::ClaudeSdk(registration) => registration
-                .admitted()
-                .and_then(|binding| crate::acp::bindings::claude::sdk::probe_usage(&binding)),
-            Admission::Codex(registration) => registration.probe_usage(),
-            _ => None,
-        }
-    }
-
     #[cfg(any(test, all(windows, feature = "acp-fixture", debug_assertions)))]
     pub(crate) fn harness_id(&self) -> &'static str {
         self.harness_id
@@ -197,132 +141,12 @@ impl BindingRecord {
         }
     }
 
-    pub(crate) fn access_policy_binding_id(&self) -> &'static str {
-        match &self.admission {
-            Admission::Codex(_) => crate::acp::bindings::codex::CODEX_BINDING_ID,
-            Admission::ClaudeSdk(_) => crate::acp::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID,
-            Admission::OpenCode(_) => crate::acp::bindings::standard_acp::OPENCODE_BINDING_ID,
-            Admission::CustomAcp(_) => CUSTOM_ACP_POLICY_ID,
-            Admission::PiNative(_) => crate::acp::bindings::pi::native_admission::PI_BINDING_ID,
-            #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-            Admission::Pi(_) => crate::acp::bindings::pi::fixture_admission::PI_FIXTURE_BINDING_ID,
-        }
-    }
-
-    pub(crate) fn sends_prompt_blocks(&self) -> bool {
-        // The Claude Agent SDK bridge turns an embedded resource into a
-        // context text block and a link into an `@path` mention.
-        use Admission::{ClaudeSdk, CustomAcp, OpenCode};
-        matches!(self.admission, ClaudeSdk(_) | OpenCode(_) | CustomAcp(_))
-    }
-
     pub(crate) fn session_operations_enabled(&self) -> bool {
         self.session_operations_enabled
     }
 
     pub(crate) fn requires_project_root(&self) -> bool {
         self.root_policy.requires_project_root()
-    }
-
-    pub(crate) fn admit(&self) -> Result<AdmittedBindingRecord<'_>, RegistryAdmissionUnavailable> {
-        let binding = match &self.admission {
-            #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-            Admission::Pi(binding) => {
-                binding
-                    .revalidate()
-                    .map_err(|_| RegistryAdmissionUnavailable::Drift)?;
-                AdmittedBinding::Pi(binding.clone())
-            }
-            Admission::Codex(admission) => admission
-                .refresh()
-                .map(AdmittedBinding::Codex)
-                .map_err(RegistryAdmissionUnavailable::Codex)?,
-            Admission::ClaudeSdk(admission) => admission
-                .refresh()
-                .map(AdmittedBinding::ClaudeSdk)
-                .map_err(|_| RegistryAdmissionUnavailable::Drift)?,
-            Admission::OpenCode(admission) => admission
-                .refresh()
-                .map(|binding| AdmittedBinding::StandardAcp {
-                    source: Arc::clone(admission) as Arc<dyn StandardAcpBindingSource>,
-                    binding,
-                })
-                .map_err(RegistryAdmissionUnavailable::OpenCode)?,
-            Admission::CustomAcp(admission) => admission
-                .refresh()
-                .map(|binding| AdmittedBinding::StandardAcp {
-                    source: Arc::clone(admission) as Arc<dyn StandardAcpBindingSource>,
-                    binding,
-                })
-                .map_err(RegistryAdmissionUnavailable::CustomAcp)?,
-            Admission::PiNative(admission) => admission
-                .refresh()
-                .map(AdmittedBinding::PiNative)
-                .map_err(|_| RegistryAdmissionUnavailable::Drift)?,
-        };
-        if matches!((&binding, self.wire), (AdmittedBinding::Codex(_), None)) {
-            return Err(RegistryAdmissionUnavailable::Drift);
-        }
-        Ok(AdmittedBindingRecord {
-            record: self,
-            binding,
-        })
-    }
-
-    pub(crate) fn admission_available(&self) -> bool {
-        match &self.admission {
-            #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-            Admission::Pi(binding) => binding.revalidate().is_ok(),
-            Admission::Codex(admission) => admission.is_available(),
-            Admission::ClaudeSdk(admission) => admission.is_available(),
-            Admission::OpenCode(admission) => admission.is_available(),
-            Admission::CustomAcp(admission) => admission.admitted().is_some(),
-            Admission::PiNative(admission) => admission.is_available(),
-        }
-    }
-
-    pub(crate) fn bound_build(&self) -> Option<BoundBuild> {
-        match &self.admission {
-            #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
-            Admission::Pi(binding) => binding.revalidate().ok().map(|()| BoundBuild {
-                reported_version: crate::acp::bindings::pi::PI_VERSION.into(),
-                characterisation: HarnessCharacterisation::Characterised,
-                account_model_discovery: false,
-                start_mode: None,
-            }),
-            Admission::Codex(admission) => admission.admitted().map(|binding| BoundBuild {
-                reported_version: binding.harness_version().to_owned(),
-                characterisation: binding.characterisation(),
-                account_model_discovery: binding.model_discovery_available().unwrap_or(false),
-                start_mode: None,
-            }),
-            Admission::ClaudeSdk(admission) => admission.admitted().map(|binding| BoundBuild {
-                reported_version: binding.harness_version().to_owned(),
-                characterisation: binding.characterisation(),
-                account_model_discovery: false,
-                start_mode: crate::acp::bindings::claude::sdk::known_start_mode(&binding),
-            }),
-            Admission::OpenCode(admission) => admission.admitted().map(|binding| BoundBuild {
-                reported_version: binding.harness_version().to_owned(),
-                characterisation: crate::acp::bindings::characterisation::opencode_characterisation(
-                    binding.harness_version(),
-                ),
-                account_model_discovery: false,
-                start_mode: None,
-            }),
-            Admission::CustomAcp(admission) => admission.admitted().map(|binding| BoundBuild {
-                reported_version: binding.harness_version().to_owned(),
-                characterisation: HarnessCharacterisation::Uncharacterised,
-                account_model_discovery: false,
-                start_mode: None,
-            }),
-            Admission::PiNative(admission) => admission.admitted().map(|binding| BoundBuild {
-                reported_version: binding.harness_version().to_owned(),
-                characterisation: binding.characterisation(),
-                account_model_discovery: false,
-                start_mode: None,
-            }),
-        }
     }
 
     pub(crate) fn dispatch_cancel(
@@ -398,6 +222,13 @@ impl AdmittedBindingRecord<'_> {
         }
     }
 
+    pub(crate) fn standard_acp_binding(&self) -> Option<&Arc<AdmittedStandardAcpBinding>> {
+        match &self.binding {
+            AdmittedBinding::StandardAcp { binding, .. } => Some(binding),
+            _ => None,
+        }
+    }
+
     #[cfg(all(test, windows))]
     pub(crate) fn codex_binding(
         &self,
@@ -419,8 +250,10 @@ impl AdmittedBindingRecord<'_> {
             }
             RootPolicy::Claude => super::record_root::single_root_authority(database, context)
                 .map(BindingProjectRoot::Claude),
-            RootPolicy::StandardAcp => super::record_root::single_root_authority(database, context)
-                .map(BindingProjectRoot::StandardAcp),
+            RootPolicy::StandardAcp => {
+                super::record_root::multi_root_authorities(database, context)
+                    .map(BindingProjectRoot::StandardAcp)
+            }
         }
     }
 

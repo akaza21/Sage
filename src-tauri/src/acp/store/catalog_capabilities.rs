@@ -27,6 +27,7 @@ pub(crate) enum CatalogRefresh {
 /// as the activation stored it.
 fn merge_catalog_fields(stored: &mut CapabilitySnapshotV1, clamped: &CapabilitySnapshotV1) {
     stored.goal = clamped.goal;
+    stored.native_session_compact = clamped.native_session_compact;
 }
 
 /// Writes the catalog-derived fields of `advertised`, clamped to `bounds`,

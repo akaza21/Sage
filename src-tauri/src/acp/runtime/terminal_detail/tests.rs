@@ -110,6 +110,7 @@ fn lost(reason: TurnTerminalReason, message: &str) -> TurnTerminalOutcome {
         reason,
         message: Some(message.to_owned()),
         remediation: None,
+        resets_at_ms: None,
     }
 }
 

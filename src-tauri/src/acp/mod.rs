@@ -1,6 +1,7 @@
 pub(crate) mod artifacts;
 pub(crate) mod attached_context;
 pub(crate) mod attached_context_artifact;
+pub(crate) mod attached_context_render;
 pub(crate) mod background_output;
 pub(crate) mod background_terminals;
 pub(crate) mod bindings;

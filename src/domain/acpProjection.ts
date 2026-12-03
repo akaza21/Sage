@@ -300,6 +300,7 @@ export interface TurnProjection {
     kind: TurnTerminalReason;
     message?: string;
     remediation?: string;
+    resetsAtMs?: number;
   };
   items: readonly AcpItem[];
   activities: readonly HarnessActivityProjection[];

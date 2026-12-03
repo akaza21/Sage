@@ -39,6 +39,12 @@ pub(super) fn production_present_candidates_with_overrides(
             .into_iter()
             .map(|root| (DiscoverySource::Path, root)),
     );
+    let antigravity = scan_candidates_from_roots(
+        &names,
+        known_install_roots(InstallLayout::Antigravity)
+            .into_iter()
+            .map(|root| (DiscoverySource::KnownInstallRoot, root)),
+    );
     let npm_global = scan_candidates_from_roots(
         &names,
         known_install_roots(InstallLayout::NpmGlobal)
@@ -60,6 +66,7 @@ pub(super) fn production_present_candidates_with_overrides(
         .iter()
         .filter_map(|spec| {
             let fallback = match spec.install_layout {
+                InstallLayout::Antigravity => &antigravity,
                 InstallLayout::NpmGlobal => &npm_global,
                 InstallLayout::CursorAgent => &cursor_agent,
             };
@@ -172,6 +179,16 @@ pub(crate) fn known_install_roots_from_windows_env(
     local_app_data: Option<&OsStr>,
 ) -> Vec<PathBuf> {
     let raw: Vec<PathBuf> = match install_layout {
+        InstallLayout::Antigravity => {
+            let mut roots = Vec::new();
+            if let Some(local_app_data) = local_app_data {
+                roots.push(PathBuf::from(local_app_data).join("agy").join("bin"));
+            }
+            if let Some(profile) = user_profile {
+                roots.push(PathBuf::from(profile).join(".local").join("bin"));
+            }
+            roots
+        }
         InstallLayout::CursorAgent => local_app_data
             .map(|root| PathBuf::from(root).join("cursor-agent"))
             .into_iter()
@@ -226,6 +243,15 @@ pub(crate) fn known_install_roots_from_home(
 ) -> Vec<PathBuf> {
     if install_layout == InstallLayout::CursorAgent {
         return Vec::new();
+    }
+    if install_layout == InstallLayout::Antigravity {
+        let mut raw = Vec::new();
+        if let Some(home) = home {
+            raw.push(PathBuf::from(home).join(".local").join("bin"));
+        }
+        raw.push(PathBuf::from("/opt/homebrew/bin"));
+        raw.push(PathBuf::from("/usr/local/bin"));
+        return dedup_local_roots(raw);
     }
     let mut raw = Vec::new();
     if let Some(home) = home {

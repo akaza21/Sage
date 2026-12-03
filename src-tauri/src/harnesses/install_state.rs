@@ -265,6 +265,10 @@ mod tests {
             Some(HarnessUnavailableReason::AdmissionIncomplete),
         );
         assert_eq!(
+            by_id(&definitions, "antigravity").unavailable_reason,
+            Some(HarnessUnavailableReason::AdmissionIncomplete),
+        );
+        assert_eq!(
             by_id(&definitions, "pi").unavailable_reason,
             Some(HarnessUnavailableReason::AdmissionIncomplete),
         );

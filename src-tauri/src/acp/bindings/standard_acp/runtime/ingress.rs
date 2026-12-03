@@ -6,10 +6,7 @@ use crate::acp::bindings::adapter::{
 };
 use sage_acp_protocol::{
     contract::RequiredText,
-    intent::{
-        CapabilitySnapshotV1, ExternalId, NormalizedPayload, SafeResourceRef,
-        UnavailableResourceReason,
-    },
+    intent::{ExternalId, NormalizedPayload, SafeResourceRef, UnavailableResourceReason},
     lifecycle::TurnState,
 };
 
@@ -18,14 +15,18 @@ use super::super::{
     sanitize::normalized_text,
     translator::{
         AdapterEvent as StandardEvent, PromptTerminal, ResourceMapper as StandardResourceMapper,
-        StandardAcpTranslator,
     },
 };
-use super::{ActiveSession, DeferredPrompt, PendingRequest, StandardAcpRuntime, map_translation};
+use super::{
+    DeferredPrompt, PendingRequest, StandardAcpRuntime, map_translation,
+    session_ops::negotiate_initialize_capabilities,
+};
 
 mod client_fs;
+mod client_fs_read;
 mod created_file;
 mod path;
+pub(super) mod path_norm;
 pub(super) mod permission;
 mod safety;
 pub(super) use permission::permission_egress;
@@ -41,10 +42,29 @@ impl StandardAcpRuntime {
         };
         let batch = match pending {
             PendingRequest::Initialize => self.initialize_response(value),
-            PendingRequest::NewSession => self.new_session_response(value),
+            PendingRequest::NewSession => self.finish_session_open(value, false, None),
+            PendingRequest::ResumeSession { expected_id } => {
+                self.finish_session_open(value, false, Some(expected_id))
+            }
+            PendingRequest::LoadSession { expected_id } => {
+                self.finish_session_open(value, true, Some(expected_id))
+            }
+            PendingRequest::InitialModel {
+                external_id,
+                loaded,
+                model_id,
+            } => self.initial_model_response(value, external_id, loaded, model_id),
             PendingRequest::Authenticate => self.authenticate_response(value),
             PendingRequest::Prompt => self.prompt_response(value, id),
+            PendingRequest::Steer => self.steer_response(value, id),
             PendingRequest::SetMode => self.set_mode_response(value),
+            PendingRequest::SetConfigOption {
+                config_id,
+                value: applied,
+            } => self.set_config_option_response(value, config_id, applied),
+            PendingRequest::SetConfigMode { mode_id } => {
+                self.set_config_mode_response(value, mode_id)
+            }
             PendingRequest::CloseSession => self.close_session_response(value),
         };
         if batch.is_ok() && self.delivery_unknown == Some(id) {
@@ -58,67 +78,11 @@ impl StandardAcpRuntime {
             .accept_initialize(&value)
             .map_err(handshake_error)?;
         self.sign_in.accept_initialize(&value);
-        let mut capabilities = capabilities()?;
-        capabilities.prompt_resources =
-            sage_acp_protocol::intent::offers_prompt_capability(&value, "embeddedContext");
-        capabilities.prompt_images =
-            sage_acp_protocol::intent::offers_prompt_capability(&value, "image");
-        if !self.profile.close_characterised {
-            capabilities.close_session = value
-                .pointer("/result/agentCapabilities/sessionCapabilities/close")
-                .is_some_and(Value::is_object);
-        }
+        let (capabilities, supports_additional_directories) =
+            negotiate_initialize_capabilities(self.profile, &value)?;
+        self.supports_additional_directories = supports_additional_directories;
         self.capabilities = Some(capabilities.clone());
         AdapterBatch::new(vec![SharedEvent::Initialized { capabilities }], Vec::new())
-    }
-
-    fn new_session_response(&mut self, value: Value) -> Result<AdapterBatch, AdapterRuntimeError> {
-        let mode = value
-            .pointer("/result/configOptions")
-            .and_then(Value::as_array)
-            .and_then(|options| options.iter().find(|option| option["id"] == "mode"));
-        self.current_mode_id = mode
-            .and_then(|mode| mode.get("currentValue"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        self.available_modes = mode
-            .and_then(|mode| mode.get("options"))
-            .and_then(Value::as_array)
-            .map(|options| {
-                options
-                    .iter()
-                    .filter_map(|option| option.get("value").and_then(Value::as_str))
-                    .take(128)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let external_id = match self.handshake.accept_new_session(&value) {
-            Err(StandardAcpHandshakeError::SignInRequired)
-                if self.profile.authenticate_on_auth_required =>
-            {
-                return self.sign_in_required();
-            }
-            accepted => accepted.map_err(handshake_error).and_then(|id| {
-                ExternalId::new("externalSessionId", id).map_err(|_| AdapterRuntimeError::Frame)
-            })?,
-        };
-        let translator = StandardAcpTranslator::new(self.profile, external_id.as_str())
-            .map_err(map_translation)?;
-        self.active = Some(ActiveSession {
-            commands: std::sync::Arc::default(),
-            external_id: external_id.clone(),
-            translator,
-            turn: None,
-        });
-        self.source.session_ready();
-        AdapterBatch::new(
-            vec![SharedEvent::SessionReady {
-                id: self.session_identity(external_id),
-                loaded: false,
-            }],
-            Vec::new(),
-        )
     }
 
     fn set_mode_response(&mut self, value: Value) -> Result<AdapterBatch, AdapterRuntimeError> {
@@ -134,7 +98,11 @@ impl StandardAcpRuntime {
         if !value.get("result").is_some_and(Value::is_object) {
             return Err(AdapterRuntimeError::Frame);
         }
-        self.current_mode_id = Some(deferred.mode_id);
+        if let Some(options) = value.pointer("/result/configOptions") {
+            let _ = self.apply_config_options_value(options, false)?;
+        } else {
+            let _ = self.apply_current_mode_update(&deferred.mode_id);
+        }
         let egress = self.prompt(
             deferred.prompt,
             deferred.client_message_id,
@@ -194,29 +162,44 @@ impl StandardAcpRuntime {
         if self.safety_alerted {
             return AdapterBatch::new(vec![SharedEvent::IgnoredLate], Vec::new());
         }
-        let active = self.active.as_mut().ok_or(AdapterRuntimeError::Frame)?;
+        let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
         if active.turn.as_ref().map(|turn| turn.request_id) != Some(id) {
             return Err(AdapterRuntimeError::Frame);
         }
-        let events = active
-            .translator
-            .translate_prompt_result_value(value)
-            .map_err(map_translation)?;
-        let mut all = std::mem::take(&mut self.deferred);
-        all.extend(events);
-        self.translate(all)
+        self.finish_prompt_result(value)
     }
 
     fn ingest_late_prompt_response(
         &mut self,
         value: Value,
     ) -> Result<AdapterBatch, AdapterRuntimeError> {
+        self.finish_prompt_result(value)
+    }
+
+    fn finish_prompt_result(&mut self, value: Value) -> Result<AdapterBatch, AdapterRuntimeError> {
         let active = self.active.as_mut().ok_or(AdapterRuntimeError::Frame)?;
+        let mut drained = active.coalescer.drain();
         let events = active
             .translator
             .translate_prompt_result_value(value)
             .map_err(map_translation)?;
+        active.coalescer.clear();
+        drained.retain(|event| {
+            let StandardEvent::Item { external_key, .. } = event else {
+                return true;
+            };
+            !events.iter().any(|item| {
+                matches!(
+                    item,
+                    StandardEvent::Item {
+                        external_key: terminal_key,
+                        ..
+                    } if terminal_key == external_key
+                )
+            })
+        });
         let mut all = std::mem::take(&mut self.deferred);
+        all.extend(drained);
         all.extend(events);
         self.translate(all)
     }
@@ -265,6 +248,47 @@ impl StandardAcpRuntime {
                     turn_id: self.turn_identity()?,
                     payload,
                 })?,
+                StandardEvent::TurnSpend(report) => batch.push_event(SharedEvent::TurnSpend {
+                    turn_id: self.turn_identity()?,
+                    input_tokens: report.input_tokens,
+                    output_tokens: report.output_tokens,
+                    cache_read_tokens: report.cache_read_tokens,
+                    cache_write_tokens: report.cache_write_tokens,
+                    cost_micros: report.cost_micros,
+                    model_id: report
+                        .model_id
+                        .or_else(|| self.effective_model_id().map(|m| m.as_str().to_owned())),
+                    provider_id: report.provider_id,
+                })?,
+                StandardEvent::UsageLimit(limit) => {
+                    if let Some(active) = self.active.as_ref()
+                        && let Some(notice) =
+                            super::super::translator::usage::build_usage_limit_notice(
+                                self.profile.agent_label,
+                                &limit,
+                            )
+                    {
+                        batch.push_event(SharedEvent::Session {
+                            id: self.session_identity(active.external_id.clone()),
+                            event: sage_acp_protocol::intent::session_event::SessionScopedEvent::Notice(
+                                notice,
+                            ),
+                        })?;
+                    }
+                    batch.push_event(SharedEvent::TerminalReason {
+                        id: self.turn_identity()?,
+                        reason: sage_acp_protocol::lifecycle::TurnTerminalReason::UsageLimit,
+                        message: sage_acp_protocol::contract::SafeText::new(
+                            "turnTerminalReasonMessage",
+                            limit.message.as_str(),
+                        )
+                        .ok(),
+                        remediation: Some(
+                            "Wait until your usage limit resets, or switch to another model or harness.",
+                        ),
+                        resets_at_ms: limit.resets_at_ms,
+                    })?;
+                }
                 StandardEvent::Absorbed => batch.push_event(SharedEvent::Absorbed)?,
                 StandardEvent::IgnoredDuplicate => {
                     batch.push_event(SharedEvent::IgnoredDuplicate)?
@@ -273,6 +297,18 @@ impl StandardAcpRuntime {
             }
         }
         if terminal {
+            let ending_turn = self
+                .active
+                .as_ref()
+                .and_then(|active| active.turn.as_ref())
+                .map(|turn| turn.request_id);
+            if let Some(turn_request_id) = ending_turn {
+                self.permissions.retain(|_, intent| {
+                    !(intent.turn_request_id == turn_request_id
+                        && intent.state == super::PermissionState::Pending)
+                });
+                self.retire_turn_elicitations(turn_request_id);
+            }
             if self.close_pending {
                 self.active = None;
                 self.close_pending = false;
@@ -283,7 +319,7 @@ impl StandardAcpRuntime {
         Ok(batch.finish())
     }
 
-    fn session_identity(&self, external_id: ExternalId) -> AdapterIdentity {
+    pub(super) fn session_identity(&self, external_id: ExternalId) -> AdapterIdentity {
         identity(
             self.binding_digest,
             self.runtime_epoch,
@@ -324,47 +360,17 @@ impl StandardResourceMapper for MapperBridge<'_> {
         &self,
         absolute_path: &str,
     ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        self.0.map_existing(absolute_path)
+        self.0
+            .map_existing(&path_norm::normalized_wire_path(absolute_path))
     }
 
     fn map_missing_display(&self, absolute_path: &str) -> Option<SafeResourceRef> {
-        self.0.map_missing_display(absolute_path)
+        self.0
+            .map_missing_display(&path_norm::normalized_wire_path(absolute_path))
     }
 }
 
-fn capabilities() -> Result<CapabilitySnapshotV1, AdapterRuntimeError> {
-    Ok(CapabilitySnapshotV1 {
-        schema_version: sage_acp_protocol::contract::SchemaVersionV1,
-        protocol_version: RequiredText::new("protocolVersion", "1")
-            .map_err(|_| AdapterRuntimeError::Frame)?,
-        new_session: true,
-        resume_session: false,
-        load_session: false,
-        close_session: true,
-        prompt: true,
-        cancel: true,
-        rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-        native_session_compact: false,
-        native_session_import: false,
-        native_review: false,
-        native_background_terminals: false,
-        background_task_output_read: false,
-        goal: Default::default(),
-        active_turn_steer: false,
-        child_conversation_projection: false,
-        child_transcript_read: false,
-        permission_reject_reason: false,
-        model_change_during_turn: false,
-        collaboration_event_projection: false,
-        multi_root_extension_schema_id: None,
-        model_count: 0,
-        prompt_resources: false,
-        prompt_images: false,
-        config_count: 0,
-    })
-}
-
-fn handshake_error(error: StandardAcpHandshakeError) -> AdapterRuntimeError {
+pub(super) fn handshake_error(error: StandardAcpHandshakeError) -> AdapterRuntimeError {
     match error {
         StandardAcpHandshakeError::SignInRequired => AdapterRuntimeError::SignInRequired,
         StandardAcpHandshakeError::Frame | StandardAcpHandshakeError::Operation => {

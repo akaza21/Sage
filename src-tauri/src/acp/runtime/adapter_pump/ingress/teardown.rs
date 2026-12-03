@@ -71,6 +71,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
                     reason,
                     message,
                     remediation,
+                    resets_at_ms: None,
                     now_millis,
                 },
             ],

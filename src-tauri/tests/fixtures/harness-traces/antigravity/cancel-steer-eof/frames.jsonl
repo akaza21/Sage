@@ -1,0 +1,12 @@
+{"direction":"out","frame":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":true,"writeTextFile":false},"auth":{"terminal":true},"terminal":false,"elicitation":{"form":{},"url":{}}},"clientInfo":{"name":"Sage","version":"0.1.0"}}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true,"audio":false,"embeddedContext":true},"sessionCapabilities":{"resume":{},"close":{},"load":{},"list":{},"additionalDirectories":{}},"auth":{"logout":{}}},"agentInfo":{"name":"Antigravity ACP Server","version":"1.5.19"}}}}
+{"direction":"out","frame":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"<workspace>","mcpServers":[]}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"agy-steer-session-1","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Ask"},{"id":"accept-edits","name":"Accept Edits"},{"id":"plan","name":"Plan"}]}}}}
+{"direction":"out","frame":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"agy-steer-session-1","prompt":[{"type":"text","text":"Audit the entire repository."}]}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-steer-session-1","update":{"sessionUpdate":"agent_message_chunk","messageId":"steer-msg-1","content":{"type":"text","text":"Starting full audit."}}}}}
+{"direction":"out","frame":{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"agy-steer-session-1","prompt":[{"type":"text","text":"Focus on src-tauri only."}]}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-steer-session-1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Focus on src-tauri only."}}}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-steer-session-1","update":{"sessionUpdate":"agent_message_chunk","messageId":"steer-msg-2","content":{"type":"text","text":"Narrowing to src-tauri."}}}}}
+{"direction":"out","frame":{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"agy-steer-session-1"}}}
+{"direction":"in","frame":{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}}

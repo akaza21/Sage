@@ -61,6 +61,7 @@ fn quota_snapshot_and_single_window_merge_preserve_siblings() {
             harness_id: "claude-code-sdk".into(),
             plan: Some("max".into()),
             limit_reached: false,
+            remaining_credits: None,
             updated_at_ms: 1_000,
             windows: vec![
                 QuotaWindowInput {
@@ -113,6 +114,68 @@ fn quota_snapshot_and_single_window_merge_preserve_siblings() {
     assert!((claude.windows[1].used_percent - 51.0).abs() < 0.01);
     assert_eq!(claude.windows[2].label.as_deref(), Some("Fable"));
     assert!((claude.windows[2].used_percent - 9.0).abs() < 0.01);
+}
+
+#[test]
+fn quota_remaining_credits_round_trip_and_migrates_legacy_sidecar() {
+    let temp = std::env::temp_dir().join(format!(
+        "sage-provider-usage-credits-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).expect("create temp dir");
+    let db_path = temp.join("provider-usage.db");
+    {
+        // Seed a legacy sidecar schema without the `remaining_credits` column.
+        let conn = rusqlite::Connection::open(&db_path).expect("open legacy");
+        conn.execute_batch(
+            "CREATE TABLE harness_quota_snapshots (
+               harness_id TEXT PRIMARY KEY,
+               plan TEXT,
+               limit_reached INTEGER NOT NULL DEFAULT 0,
+               updated_at_ms INTEGER NOT NULL
+             ) STRICT;
+             CREATE TABLE harness_quota_windows (
+               harness_id TEXT NOT NULL,
+               window_minutes INTEGER NOT NULL,
+               label TEXT NOT NULL DEFAULT '',
+               used_percent REAL NOT NULL,
+               resets_at_ms INTEGER,
+               updated_at_ms INTEGER NOT NULL,
+               PRIMARY KEY (harness_id, window_minutes, label)
+             ) STRICT;
+             INSERT INTO harness_quota_snapshots VALUES ('antigravity-acp', NULL, 0, 100);",
+        )
+        .expect("seed legacy");
+    }
+    let store = ProviderUsageStore::open_in_directory(&temp).expect("open and migrate");
+    store
+        .record_harness_quota(&HarnessQuotaRecord {
+            harness_id: "antigravity-acp".into(),
+            plan: None,
+            limit_reached: false,
+            remaining_credits: Some(42.5),
+            updated_at_ms: 5_000,
+            windows: vec![QuotaWindowInput {
+                label: Some("Gemini 5h".into()),
+                window_minutes: 300,
+                used_percent: 25.0,
+                resets_at_ms: None,
+            }],
+        })
+        .expect("record with credits");
+    let summary = store.query_summary(5_000).expect("query");
+    let agy = summary
+        .quotas
+        .iter()
+        .find(|q| q.harness_id == "antigravity-acp")
+        .expect("antigravity quota");
+    assert_eq!(agy.plan, None);
+    assert_eq!(agy.remaining_credits, Some(42.5));
+    assert_eq!(agy.windows.len(), 1);
+    assert_eq!(agy.windows[0].label.as_deref(), Some("Gemini 5h"));
+    drop(store);
+    let _ = std::fs::remove_dir_all(&temp);
 }
 
 #[test]

@@ -42,13 +42,14 @@ mod tool_result_fold;
 #[cfg(test)]
 mod tool_result_fold_tests;
 mod turn_undo_intent_indexes;
+mod turn_usage_limit_reset;
 mod v18_backup;
 mod workspace_changes;
 
 #[cfg(test)]
 pub(crate) use fingerprint::CURRENT_SCHEMA_VERSION;
 #[cfg(test)]
-pub(crate) use fingerprint::historical_trigger_sql;
+pub(crate) use fingerprint::historical_object_sql;
 #[cfg(all(test, feature = "acp-fixture"))]
 pub(crate) use identity::legacy_binding_digest;
 use sage_db::error::SqliteResultExt;

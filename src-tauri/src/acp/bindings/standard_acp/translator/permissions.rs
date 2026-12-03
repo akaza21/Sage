@@ -10,18 +10,12 @@ use sage_core::limits::LIMITS;
 
 use super::super::sanitize::normalized_label_text;
 use super::decode::{
-    category_label, fits_permission_payload, object, object_value, offered_option_kinds, rpc_id,
-    string, transition_tool,
+    category_label, object, object_value, offered_option_kinds, rpc_id, string, transition_tool,
 };
-use super::permission_text::card_summary;
+use super::permission_text::{card_summary, permission_command};
 use super::{AdapterEvent, StandardAcpTranslator, TranslationError};
-use crate::acp::bindings::command_summary::{CommandSummaryError, sanitize_command_summary};
 
 const MAX_PERMISSION_REQUESTS: usize = 8;
-const COMMAND_TOO_LONG: &str = "command too long to display";
-const COMMAND_UNDISPLAYABLE: &str = "command cannot be displayed safely";
-const COMMAND_HIDDEN: &str =
-    "command hidden: contains content Sage will not display; review before approving";
 
 impl StandardAcpTranslator {
     pub(crate) fn translate_permission_request_value(
@@ -47,10 +41,16 @@ impl StandardAcpTranslator {
                 Err(TranslationError::ForeignId)
             };
         }
+        let is_collab = self
+            .structural
+            .collaborations
+            .state(tool_call_id.as_str())
+            .is_some();
         let current = self
             .tools
             .get(tool_call_id.as_str())
             .copied()
+            .or_else(|| self.structural.collaborations.state(tool_call_id.as_str()))
             .ok_or(TranslationError::OrphanToolUpdate)?;
         if current.is_terminal() {
             return Ok(vec![AdapterEvent::IgnoredLate]);
@@ -67,17 +67,34 @@ impl StandardAcpTranslator {
         {
             return Err(TranslationError::PermissionLimit);
         }
-        transition_tool(current, ToolState::WaitingForApproval)?;
-        let category = self.permission_category(tool_call_id.as_str(), tool);
+        if current != ToolState::WaitingForApproval {
+            transition_tool(current, ToolState::WaitingForApproval)?;
+        }
+        let category = if is_collab {
+            ToolCategory::Subagent
+        } else {
+            self.permission_category(tool_call_id.as_str(), tool)
+        };
         let command = permission_command(tool)?;
-        let relabel = self.adopt_permission_label(tool_call_id.as_str(), tool);
-        let restated = self.adopt_permission_input(tool_call_id.as_str(), command.as_ref());
+        let relabel = if is_collab {
+            None
+        } else {
+            self.adopt_permission_label(tool_call_id.as_str(), tool)
+        };
+        let restated =
+            !is_collab && self.adopt_permission_input(tool_call_id.as_str(), command.as_ref());
         let summary = self.permission_summary(tool_call_id.as_str(), category, tool, command)?;
         let offered_option_kinds = offered_option_kinds(params)?;
-        self.tools.insert(
-            tool_call_id.as_str().to_owned(),
-            ToolState::WaitingForApproval,
-        );
+        if is_collab {
+            self.structural
+                .collaborations
+                .set_waiting(tool_call_id.as_str());
+        } else {
+            self.tools.insert(
+                tool_call_id.as_str().to_owned(),
+                ToolState::WaitingForApproval,
+            );
+        }
         self.permissions.insert(
             request_id.as_str().to_owned(),
             tool_call_id.as_str().to_owned(),
@@ -279,7 +296,11 @@ impl StandardAcpTranslator {
         if let Some(command) = command {
             return Ok(command);
         }
-        let summary = match self.tool_labels.get(tool_call_id) {
+        let label = self
+            .tool_labels
+            .get(tool_call_id)
+            .or_else(|| self.structural.collaborations.label(tool_call_id));
+        let summary = match label {
             Some(named) if !self.generic_permission_label(named.as_str()) => {
                 card_summary(named.as_str(), category, tool)?
             }
@@ -307,6 +328,14 @@ impl StandardAcpTranslator {
         if self.resolved_permissions.contains_key(request_id) {
             return Ok(AdapterEvent::IgnoredDuplicate);
         }
+        if let Some(event) = self
+            .structural
+            .collaborations
+            .settle_permission(&tool_id, ToolState::Declined)?
+        {
+            self.record_resolved_permission(request_id, &tool_id);
+            return Ok(event);
+        }
         let current = self
             .tools
             .get(&tool_id)
@@ -317,13 +346,7 @@ impl StandardAcpTranslator {
             transition_tool(current, ToolState::Declined)?;
             self.tools.insert(tool_id.clone(), ToolState::Declined);
         }
-        if self.resolved_permissions.len() >= MAX_PERMISSION_REQUESTS
-            && let Some(oldest) = self.resolved_permissions.keys().next().cloned()
-        {
-            self.resolved_permissions.remove(&oldest);
-        }
-        self.resolved_permissions
-            .insert(request_id.to_owned(), tool_id.clone());
+        self.record_resolved_permission(request_id, &tool_id);
         self.park_settled_diffs(&tool_id, ToolState::Declined)?;
         if settled {
             return Ok(AdapterEvent::IgnoredDuplicate);
@@ -337,6 +360,16 @@ impl StandardAcpTranslator {
         })
     }
 
+    fn record_resolved_permission(&mut self, request_id: &str, tool_id: &str) {
+        if self.resolved_permissions.len() >= MAX_PERMISSION_REQUESTS
+            && let Some(oldest) = self.resolved_permissions.keys().next().cloned()
+        {
+            self.resolved_permissions.remove(&oldest);
+        }
+        self.resolved_permissions
+            .insert(request_id.to_owned(), tool_id.to_owned());
+    }
+
     #[cfg(test)]
     pub(crate) fn permission_cancel_committed(
         &mut self,
@@ -346,6 +379,14 @@ impl StandardAcpTranslator {
             .permissions
             .remove(request_id)
             .ok_or(TranslationError::ForeignId)?;
+        if let Some(event) = self
+            .structural
+            .collaborations
+            .settle_permission(&tool_id, ToolState::Cancelled)?
+        {
+            self.record_resolved_permission(request_id, &tool_id);
+            return Ok(event);
+        }
         let current = self
             .tools
             .get(&tool_id)
@@ -356,13 +397,7 @@ impl StandardAcpTranslator {
             transition_tool(current, ToolState::Cancelled)?;
             self.tools.insert(tool_id.clone(), ToolState::Cancelled);
         }
-        if self.resolved_permissions.len() >= MAX_PERMISSION_REQUESTS
-            && let Some(oldest) = self.resolved_permissions.keys().next().cloned()
-        {
-            self.resolved_permissions.remove(&oldest);
-        }
-        self.resolved_permissions
-            .insert(request_id.to_owned(), tool_id.clone());
+        self.record_resolved_permission(request_id, &tool_id);
         self.park_settled_diffs(&tool_id, ToolState::Cancelled)?;
         if settled {
             return Ok(AdapterEvent::IgnoredDuplicate);
@@ -375,35 +410,4 @@ impl StandardAcpTranslator {
             payload,
         })
     }
-}
-
-fn permission_command(
-    tool: &Map<String, Value>,
-) -> Result<Option<SafeText<65536>>, TranslationError> {
-    let Some(command) = tool
-        .get("rawInput")
-        .and_then(Value::as_object)
-        .and_then(|input| input.get("command"))
-        .and_then(Value::as_str)
-        .filter(|command| !command.trim().is_empty())
-    else {
-        return Ok(None);
-    };
-    let shown = match displayable_command(command) {
-        Ok(shown) => shown,
-        Err(placeholder) => SafeText::new("permissionCommand", placeholder)?,
-    };
-    Ok(Some(shown))
-}
-
-fn displayable_command(command: &str) -> Result<SafeText<65536>, &'static str> {
-    let shown = sanitize_command_summary(command).map_err(|error| match error {
-        CommandSummaryError::TooLong => COMMAND_TOO_LONG,
-        CommandSummaryError::Undisplayable => COMMAND_UNDISPLAYABLE,
-        CommandSummaryError::Hidden => COMMAND_HIDDEN,
-    })?;
-    if !fits_permission_payload(shown.as_str()) {
-        return Err(COMMAND_TOO_LONG);
-    }
-    Ok(shown)
 }

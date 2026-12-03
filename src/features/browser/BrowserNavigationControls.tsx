@@ -56,39 +56,14 @@ export interface BrowserNavigationProps {
   onMenuOpenChange?: (open: boolean) => void;
 }
 
-export function BrowserNavigationControls({
-  tab,
-  navigation,
-  page,
-  address,
-  addressField,
-  onAddressChange,
-  onNavigate,
-  onControl,
-  onError,
-  onFind,
-  onPrint,
-  onScreenshot,
-  onZoom,
-  onZoomReset,
-  deviceOpen,
-  onDevice,
-  onDownloads,
-  onHistory,
-  onSettings,
-  onCopy,
-  onExternal,
-  clearDataControl,
-  pageControls,
-  downloadsControl,
-  onMenuOpenChange,
-}: BrowserNavigationProps) {
+export function BrowserNavigationControls(p: BrowserNavigationProps) {
+  const { navigation, page, addressField, onMenuOpenChange } = p;
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
-  const loading = Boolean(navigation?.loading);
+  const loading = !!navigation?.loading;
   const zoom = navigation?.zoomPercent ?? 100;
-  const addressText = useAddressText(editing, page, address);
-  const overflow = useBrowserToolbarOverflow(menuOpen, pageControls);
+  const addressText = useAddressText(editing, page, p.address);
+  const overflow = useBrowserToolbarOverflow(menuOpen, p.pageControls);
   useLayoutEffect(() => {
     if (editing) addressField.current?.select();
   }, [editing, addressField]);
@@ -118,7 +93,7 @@ export function BrowserNavigationControls({
       type="button"
       aria-label={label}
       disabled={disabled}
-      onClick={() => onControl(action)}
+      onClick={() => p.onControl(action)}
     >
       <Icon size={16} aria-hidden="true" />
     </button>
@@ -186,14 +161,14 @@ export function BrowserNavigationControls({
       </div>
       <BrowserAnnotateControl
         navigation={navigation}
-        onControl={onControl}
-        onError={onError}
+        onControl={p.onControl}
+        onError={p.onError}
       />
       <form
         className="browser-surface__address"
         onSubmit={(event) => {
           event.preventDefault();
-          onNavigate();
+          p.onNavigate();
         }}
       >
         <span
@@ -217,17 +192,17 @@ export function BrowserNavigationControls({
           value={addressText}
           onFocus={() => setEditing(true)}
           onBlur={() => setEditing(false)}
-          onChange={(event) => onAddressChange(event.target.value)}
+          onChange={(event) => p.onAddressChange(event.target.value)}
           onKeyDown={(event) => {
             if (!consumeEscape(event)) return;
-            onAddressChange(navigation?.url ?? "");
+            p.onAddressChange(navigation?.url ?? "");
             event.currentTarget.blur();
           }}
         />
       </form>
       <div className="browser-surface__right-group" onKeyDown={onMenuKeyDown}>
         {overflow.toolbarActions}
-        {downloadsControl}
+        {p.downloadsControl}
         <button
           ref={menuTrigger}
           type="button"
@@ -248,19 +223,19 @@ export function BrowserNavigationControls({
         >
           {overflow.menuActions}
           <div className="browser-surface__menu-group">
-            {menuItem("Find in page", onFind, !page)}
+            {menuItem("Find in page", p.onFind, !page)}
             {menuItem(
               "Print",
-              onPrint,
-              !page || Boolean(navigation?.printUnavailableReason),
+              p.onPrint,
+              !page || !!navigation?.printUnavailableReason,
               page
                 ? (navigation?.printUnavailableReason ?? undefined)
                 : "Open a page to print",
             )}
-            {menuItem("Take a screenshot", onScreenshot, !page)}
-            {tab && (
+            {menuItem("Take a screenshot", p.onScreenshot, !page)}
+            {p.tab && (
               <BrowserMenuPinControl
-                tab={tab}
+                tab={p.tab}
                 page={page}
                 navigation={navigation}
                 menuOpen={menuOpen}
@@ -270,38 +245,43 @@ export function BrowserNavigationControls({
             <div className="browser-surface__menu-zoom">
               <span>Zoom</span>
               {zoomButton("Zoom out", "−", !page || zoom <= 50, () =>
-                onZoom(-25),
+                p.onZoom(-25),
               )}
               <span>{zoom}%</span>
               {zoomButton("Zoom in", "+", !page || zoom >= 300, () =>
-                onZoom(25),
+                p.onZoom(25),
               )}
-              {zoomButton("Reset zoom", "↺", !page, onZoomReset)}
+              {zoomButton("Reset zoom", "↺", !page, p.onZoomReset)}
             </div>
             {menuItem(
-              deviceOpen ? "Hide device toolbar" : "Show device toolbar",
-              onDevice,
-              !deviceOpen &&
-                (!page || Boolean(navigation?.deviceUnavailableReason)),
+              p.deviceOpen ? "Hide device toolbar" : "Show device toolbar",
+              p.onDevice,
+              !p.deviceOpen && (!page || !!navigation?.deviceUnavailableReason),
               page
                 ? (navigation?.deviceUnavailableReason ?? undefined)
                 : "Open a page to emulate a device",
             )}
           </div>
           <div className="browser-surface__menu-group">
-            {menuItem("Downloads", onDownloads, false, undefined, "downloads")}
-            {menuItem("History", onHistory)}
-            {clearDataControl}
+            {menuItem(
+              "Downloads",
+              p.onDownloads,
+              false,
+              undefined,
+              "downloads",
+            )}
+            {menuItem("History", p.onHistory)}
+            {p.clearDataControl}
           </div>
           <div className="browser-surface__menu-group">
-            {menuItem("Browser settings", () => onSettings("browser"))}
-            {menuItem("Site settings", () => onSettings("site"))}
-            {page ? (
+            {menuItem("Browser settings", () => p.onSettings("browser"))}
+            {menuItem("Site settings", () => p.onSettings("site"))}
+            {page && (
               <>
-                {menuItem("Copy URL", onCopy)}
-                {menuItem("Open externally", onExternal)}
+                {menuItem("Copy URL", p.onCopy)}
+                {menuItem("Open externally", p.onExternal)}
               </>
-            ) : null}
+            )}
           </div>
         </div>
       </div>

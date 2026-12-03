@@ -5,14 +5,16 @@
 use serde_json::{Value, json};
 
 use crate::acp::bindings::adapter::{AdapterBatch, AdapterRuntimeError, RefusalDetail};
+use sage_acp_protocol::intent::{ExternalId, ModelId};
+use sage_domain::harness::{OfferedAuthKind, OfferedAuthMethod};
 
 use super::{PendingRequest, StandardAcpRuntime};
 
 const MAX_METHODS: usize = 8;
 const MAX_FIELD_CHARS: usize = 64;
+const MAX_DESC_CHARS: usize = 200;
 const MAX_TERMINAL_ARGS: usize = 8;
 const NOTICE_CHARS: usize = 480;
-const REMEDIATION: &str = "Complete the agent's sign-in outside Sage, then try again.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum AuthKind {
@@ -27,43 +29,86 @@ enum AuthKind {
 struct AuthMethod {
     id: String,
     name: String,
+    description: Option<String>,
     kind: AuthKind,
+}
+
+impl AuthMethod {
+    fn to_offered(&self) -> OfferedAuthMethod {
+        let (kind, terminal_args, env_var) = match &self.kind {
+            AuthKind::Agent => (OfferedAuthKind::Agent, Vec::new(), None),
+            AuthKind::EnvVar(var) => (OfferedAuthKind::EnvVar, Vec::new(), var.clone()),
+            AuthKind::Terminal(args) => (OfferedAuthKind::Terminal, args.clone(), None),
+            AuthKind::Other => (OfferedAuthKind::Other, Vec::new(), None),
+        };
+        OfferedAuthMethod {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            description: self.description.clone(),
+            kind,
+            terminal_args,
+            env_var,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum PendingSessionOpen {
+    New {
+        root: String,
+        model: Option<ModelId>,
+    },
+    Resume {
+        external_session_id: ExternalId,
+        root: String,
+        model: Option<ModelId>,
+    },
+    Load {
+        external_session_id: ExternalId,
+    },
 }
 
 #[derive(Debug, Default)]
 pub(super) struct SignIn {
     methods: Vec<AuthMethod>,
+    logout_supported: bool,
     attempted: bool,
-    root: Option<String>,
+    pending_open: Option<PendingSessionOpen>,
 }
 
 impl SignIn {
-    pub(super) fn remember_root(&mut self, root: &str) {
-        self.root = Some(root.to_owned());
+    pub(super) fn remember_open(&mut self, open: PendingSessionOpen) {
+        self.pending_open = Some(open);
     }
 
     pub(super) fn accept_initialize(&mut self, response: &Value) {
-        self.methods = response
-            .pointer("/result/authMethods")
-            .and_then(Value::as_array)
-            .map(|methods| {
-                methods
-                    .iter()
-                    .take(MAX_METHODS)
-                    .filter_map(auth_method)
-                    .collect()
-            })
-            .unwrap_or_default();
+        self.methods = parse_raw_methods(response);
+        self.logout_supported = response
+            .pointer("/result/agentCapabilities/auth/logout")
+            .is_some_and(Value::is_object);
     }
 
+    /// Auto-authenticates only when **exactly one** no-input `AuthKind::Agent`
+    /// method is offered; when multiple agent methods exist, Sage never guesses.
     fn no_input_method(&self) -> Option<&AuthMethod> {
-        (!self.attempted)
-            .then(|| {
-                self.methods
-                    .iter()
-                    .find(|method| method.kind == AuthKind::Agent)
-            })
-            .flatten()
+        if self.attempted {
+            return None;
+        }
+        let mut agent_methods = self
+            .methods
+            .iter()
+            .filter(|method| method.kind == AuthKind::Agent);
+        let first = agent_methods.next()?;
+        agent_methods.next().is_none().then_some(first)
+    }
+
+    pub(super) fn offered_methods(&self) -> Vec<OfferedAuthMethod> {
+        self.methods.iter().map(AuthMethod::to_offered).collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn logout_supported(&self) -> bool {
+        self.logout_supported
     }
 
     pub(super) fn notice(&self, label: &str) -> String {
@@ -112,6 +157,27 @@ fn describe(method: &AuthMethod, attempted: bool) -> String {
     }
 }
 
+pub(crate) fn parse_auth_methods(response: &Value) -> Vec<OfferedAuthMethod> {
+    parse_raw_methods(response)
+        .iter()
+        .map(AuthMethod::to_offered)
+        .collect()
+}
+
+fn parse_raw_methods(response: &Value) -> Vec<AuthMethod> {
+    response
+        .pointer("/result/authMethods")
+        .and_then(Value::as_array)
+        .map(|methods| {
+            methods
+                .iter()
+                .take(MAX_METHODS)
+                .filter_map(auth_method)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn auth_method(value: &Value) -> Option<AuthMethod> {
     let text = |key: &str| {
         value
@@ -120,6 +186,10 @@ fn auth_method(value: &Value) -> Option<AuthMethod> {
             .filter(|text| bounded(text))
             .map(str::to_owned)
     };
+    let description = value
+        .get("description")
+        .and_then(Value::as_str)
+        .and_then(bounded_description);
     let kind = match value.get("type").and_then(Value::as_str) {
         None | Some("agent") => AuthKind::Agent,
         Some("env_var") => AuthKind::EnvVar(text("varName").or_else(|| {
@@ -148,6 +218,7 @@ fn auth_method(value: &Value) -> Option<AuthMethod> {
     Some(AuthMethod {
         id: text("id")?,
         name: text("name")?,
+        description,
         kind,
     })
 }
@@ -156,6 +227,19 @@ fn bounded(text: &str) -> bool {
     !text.trim().is_empty()
         && text.chars().count() <= MAX_FIELD_CHARS
         && !text.chars().any(char::is_control)
+}
+
+fn bounded_description(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    if trimmed.chars().count() <= MAX_DESC_CHARS {
+        return Some(trimmed.to_owned());
+    }
+    let mut clipped: String = trimmed.chars().take(MAX_DESC_CHARS - 1).collect();
+    clipped.push('…');
+    Some(clipped)
 }
 
 impl StandardAcpRuntime {
@@ -184,22 +268,38 @@ impl StandardAcpRuntime {
         if value.get("error").is_some() || !value.get("result").is_some_and(Value::is_object) {
             return self.refuse_sign_in();
         }
-        let root = self
+        let open = self
             .sign_in
-            .root
+            .pending_open
             .clone()
             .ok_or(AdapterRuntimeError::Frame)?;
         self.handshake
             .reopen_session_as(self.next_request_id.saturating_add(1))
             .map_err(|_| AdapterRuntimeError::Frame)?;
-        let egress = self.new_session(root)?;
+        let egress = match open {
+            PendingSessionOpen::New { root, model } => self.new_session_cmd(root, model)?,
+            PendingSessionOpen::Resume {
+                external_session_id,
+                root,
+                model,
+            } => self.resume_session_cmd(external_session_id, root, model)?,
+            PendingSessionOpen::Load {
+                external_session_id,
+            } => self.load_session_cmd(external_session_id)?,
+        };
         AdapterBatch::new(Vec::new(), vec![egress])
     }
 
     fn refuse_sign_in(&mut self) -> Result<AdapterBatch, AdapterRuntimeError> {
         let notice = self.sign_in.notice(self.profile.agent_label);
+        let offered = self.sign_in.offered_methods();
         self.source.record_sign_in(&notice);
-        self.refusal_detail = RefusalDetail::new(Some(&notice), Some(REMEDIATION));
+        self.source.record_sign_in_methods(offered.clone());
+        self.refusal_detail = RefusalDetail::with_auth_methods(
+            Some(&notice),
+            Some(self.profile.remediation),
+            offered,
+        );
         Err(AdapterRuntimeError::SignInRequired)
     }
 }
@@ -282,5 +382,40 @@ mod tests {
                 .collect(),
         ));
         assert!(long.notice("Agent").chars().count() <= NOTICE_CHARS);
+    }
+
+    #[test]
+    fn multiple_agent_methods_are_never_auto_picked_and_descriptions_stay_bounded() {
+        let long_desc = "Authenticate with Vertex AI Application Default Credentials (GOOGLE_CLOUD_PROJECT & GOOGLE_CLOUD_LOCATION required for enterprise workspaces).";
+        assert!(long_desc.chars().count() > MAX_FIELD_CHARS);
+        assert!(long_desc.chars().count() <= MAX_DESC_CHARS);
+        let mut offered = SignIn::default();
+        offered.accept_initialize(&json!({
+            "id": 1,
+            "result": {
+                "agentCapabilities": { "auth": { "logout": {} } },
+                "authMethods": [
+                    {"id": "oauth-personal", "name": "Google Account", "description": "Sign in with a personal Google account."},
+                    {"id": "oauth-business", "name": "Gemini Enterprise", "description": "Sign in with a workspace account."},
+                    {"id": "gemini-api-key", "name": "Gemini API Key", "description": "Use GEMINI_API_KEY."},
+                    {"id": "agent-platform", "name": "Vertex AI ADC", "description": long_desc},
+                    {"id": "terminal-login", "name": "Terminal Login", "type": "terminal", "args": ["--login"], "description": "x".repeat(250)}
+                ]
+            }
+        }));
+        assert!(offered.logout_supported());
+        assert!(
+            offered.no_input_method().is_none(),
+            "must never auto-pick when multiple AuthKind::Agent methods are advertised"
+        );
+        let methods = offered.offered_methods();
+        assert_eq!(methods.len(), 5);
+        assert_eq!(methods[3].description.as_deref(), Some(long_desc));
+        assert_eq!(
+            methods[4].description.as_ref().unwrap().chars().count(),
+            MAX_DESC_CHARS
+        );
+        assert_eq!(methods[4].kind, OfferedAuthKind::Terminal);
+        assert_eq!(methods[4].terminal_args, ["--login"]);
     }
 }

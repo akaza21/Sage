@@ -3,7 +3,7 @@
 //! unavailable (with a reason) when it was not. A removed agent's id is
 //! never listed again, so its chats show the harness as unavailable.
 
-use sage_domain::harness::{HarnessDefinition, HarnessInstallState, HarnessSignIn};
+use sage_domain::harness::{HarnessDefinition, HarnessInstallState};
 
 use super::{
     HarnessCatalog,
@@ -45,23 +45,6 @@ impl HarnessCatalog {
         } else {
             HarnessInstallState::Unavailable
         })
-    }
-
-    /// After the agent refused a session for sign-in, the catalog carries
-    /// the methods it offered.
-    pub(super) fn annotate_custom_sign_in(&self, definition: &mut HarnessDefinition) {
-        let Some(notice) = self
-            .registry
-            .custom_acp(&definition.id)
-            .and_then(|registration| registration.sign_in_notice())
-        else {
-            return;
-        };
-        definition.sign_in = Some(HarnessSignIn {
-            command: String::new(),
-            hint: notice,
-            status_check: None,
-        });
     }
 }
 

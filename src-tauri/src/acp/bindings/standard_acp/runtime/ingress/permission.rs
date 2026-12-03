@@ -67,28 +67,50 @@ impl StandardAcpRuntime {
         let turn_request_id = active.turn.as_ref().expect("active turn").request_id;
         let approved_path = workspace_edit_path(&value, &self.workspace_root);
         let created_file_content = created_file_content(&value, approved_path.as_deref());
-        let reply = match access_mode {
-            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
-            | sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits
-            | sage_acp_protocol::access_mode::SessionAccessMode::Plan
-            | sage_acp_protocol::access_mode::SessionAccessMode::Auto
-            | sage_acp_protocol::access_mode::SessionAccessMode::FullAccess => {
-                active
-                    .translator
-                    .translate_permission_request_value(value.clone())
-                    .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
-                PermissionReply::Deny
+        let reply = if self.profile.mode_governed_access {
+            match access_mode {
+                sage_acp_protocol::access_mode::SessionAccessMode::Ask
+                | sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits
+                | sage_acp_protocol::access_mode::SessionAccessMode::Plan
+                | sage_acp_protocol::access_mode::SessionAccessMode::Auto => {
+                    PermissionReply::AwaitUser
+                }
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+                | sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite
+                | sage_acp_protocol::access_mode::SessionAccessMode::FullAccess => {
+                    active
+                        .translator
+                        .translate_permission_request_value(value.clone())
+                        .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
+                    PermissionReply::Deny
+                }
             }
-            sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite => {
-                if allow_once_option_id.is_some()
-                    && workspace_edit_target(&value, &self.workspace_root)
-                {
-                    PermissionReply::AllowOnce
-                } else {
+        } else {
+            match access_mode {
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+                | sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits
+                | sage_acp_protocol::access_mode::SessionAccessMode::Plan
+                | sage_acp_protocol::access_mode::SessionAccessMode::Auto
+                | sage_acp_protocol::access_mode::SessionAccessMode::FullAccess => {
+                    active
+                        .translator
+                        .translate_permission_request_value(value.clone())
+                        .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
+                    PermissionReply::Deny
+                }
+                sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite => {
+                    if allow_once_option_id.is_some()
+                        && workspace_edit_target(&value, &self.workspace_root)
+                    {
+                        PermissionReply::AllowOnce
+                    } else {
+                        PermissionReply::AwaitUser
+                    }
+                }
+                sage_acp_protocol::access_mode::SessionAccessMode::Ask => {
                     PermissionReply::AwaitUser
                 }
             }
-            sage_acp_protocol::access_mode::SessionAccessMode::Ask => PermissionReply::AwaitUser,
         };
         if self.permissions.len() >= 8 {
             let retired = self
@@ -100,6 +122,14 @@ impl StandardAcpRuntime {
             self.permissions.remove(&retired);
         }
         let mut published = Vec::new();
+        let coalesced = active.coalescer.drain();
+        if !coalesced.is_empty() {
+            published.extend(self.translate(coalesced)?.into_parts().0);
+        }
+        let active = self
+            .active
+            .as_mut()
+            .ok_or(AdapterRuntimeError::MandatoryDenyTeardown)?;
         if reply != PermissionReply::Deny {
             let translated = active
                 .translator

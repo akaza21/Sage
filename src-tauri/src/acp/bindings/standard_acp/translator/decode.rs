@@ -18,6 +18,9 @@ const MAX_PLAN_ENTRIES: usize = 128;
 const PERMISSION_ENVELOPE_BYTES: usize = 512;
 
 pub(super) fn structural_subagent(update: &Map<String, Value>) -> bool {
+    if super::collaboration::has_structural_subagent_shape(update) {
+        return true;
+    }
     let Some(meta) = update.get("_meta").and_then(Value::as_object) else {
         return false;
     };

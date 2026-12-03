@@ -169,3 +169,24 @@ it("caps the dashes to the rail height and hides below two turns", () => {
     screen.queryByRole("list", { name: "Turn navigator" }),
   ).not.toBeInTheDocument();
 });
+
+it("numbers 0-based multi-session turns sequentially from 1", () => {
+  const pair = turns(2).map((turn, idx) => ({
+    ...turn,
+    ordinal: 0,
+    sessionId: `session-${idx + 1}` as never,
+    items: [],
+  }));
+  render(
+    <TurnNavigator
+      turns={pair}
+      visibleIds={[pair[0]!.id]}
+      top={0}
+      height={600}
+      onJump={() => {}}
+    />,
+  );
+  const buttons = screen.getAllByRole("button", { name: /^Go to turn/ });
+  expect(buttons[0]).toHaveAccessibleName("Go to turn 1: Turn 1");
+  expect(buttons[1]).toHaveAccessibleName("Go to turn 2: Turn 2");
+});

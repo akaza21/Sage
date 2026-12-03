@@ -26,8 +26,12 @@ import {
 import { useAgentSettingsState } from "../settings/agentSettingsState";
 
 const C = 113.1;
-const USAGE_EVENT = "sage:usage";
-const NAMES = { "claude-code": "Claude Code", codex: "Codex" } as const;
+const EV = "sage:usage";
+const NAMES = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  antigravity: "Antigravity",
+} as const;
 const IDS = Object.keys(NAMES) as UsageProviderId[];
 const BADGE: Record<string, string> = {
   signedIn: "Signed in",
@@ -36,43 +40,38 @@ const BADGE: Record<string, string> = {
   refused: "Sign-in needed",
 };
 
-const tone = (p: number) =>
-  p >= 85 ? "ur-bad" : p >= 60 ? "ur-warn" : "ur-ok";
-
-function windowTitle({ label, windowMinutes: m }: QuotaWindowSummary): string {
+function windowTitle({ label, windowMinutes: m }: QuotaWindowSummary) {
   const span =
     m === 10_080
-      ? "weekly"
-      : !(m % 1_440)
-        ? `${m / 1_440}-day`
-        : !(m % 60)
-          ? `${m / 60}-hour`
-          : `${m}-minute`;
-  return `${label ? `${label} ${span}` : span[0].toUpperCase() + span.slice(1)} limit`;
+      ? label
+        ? "weekly"
+        : "Weekly"
+      : m % 1_440
+        ? m % 60
+          ? `${m}-minute`
+          : `${m / 60}-hour`
+        : `${m / 1_440}-day`;
+  return `${label ? (/\b(\d+[hmd]|weekly|daily)\b/i.test(label) ? label : `${label} ${span}`) : span} limit`;
 }
 
 function resetText(at: number) {
   const m = Math.round((at - Date.now()) / 6e4);
   if (m <= 1) return "Resets soon";
   if (m < 60) return `Resets in ${m}m`;
-  const date = new Date(at);
-  const sameDay = date.toDateString() === new Date().toDateString();
+  const d = new Date(at);
+  const sameDay = d.toDateString() === new Date().toDateString();
   const fmt = (weekday?: "short") =>
-    date.toLocaleString(undefined, {
+    d.toLocaleString(undefined, {
       weekday,
       hour: "numeric",
       minute: "2-digit",
     });
-  return `Resets ${
-    m < 1440 && sameDay
-      ? `in ${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""} (${fmt()})`
-      : fmt(sameDay ? undefined : "short")
-  }`;
+  return `Resets ${m < 1440 && sameDay ? `in ${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""} (${fmt()})` : fmt(sameDay ? undefined : "short")}`;
 }
 
 export type UsageProviderId = keyof typeof NAMES;
 
-/** Focused Claude Code & Codex quota and sign-in summary. */
+/** Focused quota and sign-in summary for Claude Code, Codex, and Antigravity. */
 export function ProviderUsageRings({
   providerId,
   onClose,
@@ -81,44 +80,46 @@ export function ProviderUsageRings({
   onClose?: () => void;
 }) {
   const harnesses = useWorkbenchStore((s) => s.harnesses);
-  const visibleIds = providerId ? ([providerId] as const) : IDS;
   useSyncExternalStore(subscribeHarnessSignIn, harnessSignInRevision);
   const [data, setData] = useState<ProviderUsageSummary | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const alive = useRef(true);
+  const visibleIds = providerId
+    ? [providerId]
+    : IDS.filter((id) => id !== IDS[2] || harnesses.some((h) => h.id === id));
 
   const read = (refresh: boolean) => {
     ensureHarnessSignInChecked(IDS);
-    if (!isTauriRuntime()) return;
-    void acpProviderUsageDesktop.read(refresh).then(
-      (next) => {
-        if (!alive.current) return;
-        setData(next);
-        setBusy(false);
-        dispatchEvent(new CustomEvent(USAGE_EVENT, { detail: next.quotas }));
-      },
-      (e: unknown) =>
-        alive.current &&
-        (setErr((e as Error)?.message ?? String(e)), setBusy(false)),
-    );
+    if (isTauriRuntime())
+      void acpProviderUsageDesktop.read(refresh).then(
+        (next) => {
+          if (!alive.current) return;
+          setData(next);
+          setBusy(false);
+          dispatchEvent(new CustomEvent(EV, { detail: next }));
+        },
+        (e: unknown) =>
+          alive.current &&
+          (setErr((e as Error)?.message ?? String(e)), setBusy(false)),
+      );
   };
 
   useEffect(() => {
     alive.current = true;
     const onUsage = (e: Event) => {
-      const next = (e as CustomEvent<ProviderUsageSummary | unknown[]>).detail;
-      if (alive.current && next && !Array.isArray(next)) {
+      const next = (e as CustomEvent<ProviderUsageSummary | null>).detail;
+      if (alive.current && next?.quotas) {
         setData(next);
         setBusy(false);
       }
     };
-    addEventListener(USAGE_EVENT, onUsage);
+    addEventListener(EV, onUsage);
     read(false);
     read(true);
     return () => {
       alive.current = false;
-      removeEventListener(USAGE_EVENT, onUsage);
+      removeEventListener(EV, onUsage);
     };
   }, []);
 
@@ -132,17 +133,12 @@ export function ProviderUsageRings({
             ({ harnessId: k }) => k === id || k.startsWith(`${id}-`),
           );
           const signIn = harnessSignInStatus(id).state;
-          const available = h?.installState === "available";
           const needsSignIn = signIn === "signedOut" || signIn === "refused";
-          const badge = q?.plan ? `${q.plan} plan` : BADGE[signIn];
-          const windows = q?.windows ?? [];
-          const emptyText =
-            !available && h
-              ? "Not installed"
-              : needsSignIn
-                ? "Sign in to track usage"
-                : `Signed in · ${busy || !data ? "Checking usage…" : "Refresh to check usage"}`;
-          const canSignIn = available && needsSignIn;
+          const canSignIn = h?.installState === "available" && needsSignIn;
+          const badge =
+            (q?.plan && `${q.plan} plan`) ||
+            (q?.remainingCredits != null && `${q.remainingCredits} credits`) ||
+            BADGE[signIn];
           return (
             <div key={id} className="ur-provider">
               <div className="ur-hd">
@@ -168,10 +164,8 @@ export function ProviderUsageRings({
                     type="button"
                     className="ur-act"
                     onClick={() => {
-                      if (canSignIn && harnessSupportsSignIn(id)) {
-                        void startHarnessSignIn(id);
-                        return;
-                      }
+                      if (canSignIn && harnessSupportsSignIn(id))
+                        return void startHarnessSignIn(id);
                       onClose?.();
                       useAgentSettingsState.getState().open("Harnesses");
                     }}
@@ -180,9 +174,9 @@ export function ProviderUsageRings({
                   </button>
                 </div>
               </div>
-              {windows.length ? (
+              {q?.windows.length ? (
                 <ul className="ur-windows">
-                  {windows.map((w) => {
+                  {q.windows.map((w) => {
                     const pct = Math.max(
                       0,
                       Math.min(100, Math.round(w.usedPercent)),
@@ -192,7 +186,9 @@ export function ProviderUsageRings({
                         key={`${w.label}:${w.windowMinutes}`}
                         className="ur-card"
                       >
-                        <div className={`ur-ring ur-ring--sm ${tone(pct)}`}>
+                        <div
+                          className={`ur-ring ur-ring--sm ${pct >= 85 ? "ur-bad" : pct >= 60 ? "ur-warn" : "ur-ok"}`}
+                        >
                           <svg
                             width={32}
                             height={32}
@@ -217,7 +213,7 @@ export function ProviderUsageRings({
                             </span>
                             <span className="ur-win-left">{`${100 - pct}% left`}</span>
                           </div>
-                          {w.resetsAtMs && (
+                          {!!w.resetsAtMs && (
                             <span className="ur-sub">
                               {resetText(w.resetsAtMs)}
                             </span>
@@ -229,7 +225,13 @@ export function ProviderUsageRings({
                 </ul>
               ) : (
                 <div className="ur-card">
-                  <span className="ur-sub">{emptyText}</span>
+                  <span className="ur-sub">
+                    {h && h.installState !== "available"
+                      ? "Not installed"
+                      : needsSignIn
+                        ? "Sign in to track usage"
+                        : `Signed in · ${busy || !data ? "Checking usage…" : "Refresh to check usage"}`}
+                  </span>
                 </div>
               )}
             </div>
@@ -260,11 +262,10 @@ function railPopover(
       ariaLabel={ariaLabel}
       className={`rail-popover ${cls}`}
       positionAt={(el) => {
-        const rect = (n: Element) => n.getBoundingClientRect();
-        const a = rect(p.triggerRef.current!);
+        const r = p.triggerRef.current!.getBoundingClientRect();
         return {
-          left: a.right + 8,
-          top: Math.max(8, a.bottom - rect(el).height),
+          left: r.right + 8,
+          top: Math.max(8, r.bottom - el.getBoundingClientRect().height),
         };
       }}
       onDismiss={p.onClose}
@@ -274,7 +275,7 @@ function railPopover(
   );
 }
 
-/** Rail footer popover displaying Claude Code or Codex quotas & sign-in state. */
+/** Rail footer popover displaying provider quotas & sign-in state. */
 export function ProviderUsagePopover(props: {
   menuId?: string;
   providerId?: UsageProviderId;

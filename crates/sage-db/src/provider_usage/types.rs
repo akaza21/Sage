@@ -21,6 +21,7 @@ pub struct HarnessQuotaRecord {
     pub harness_id: String,
     pub plan: Option<String>,
     pub limit_reached: bool,
+    pub remaining_credits: Option<f64>,
     pub updated_at_ms: i64,
     pub windows: Vec<QuotaWindowInput>,
 }
@@ -63,6 +64,7 @@ pub struct HarnessQuotaSummary {
     pub harness_id: String,
     pub plan: Option<String>,
     pub limit_reached: bool,
+    pub remaining_credits: Option<f64>,
     pub updated_at_ms: i64,
     pub windows: Vec<QuotaWindowSummary>,
 }

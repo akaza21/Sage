@@ -56,6 +56,7 @@ export const turnTerminalReasonLabels: Record<TurnTerminalReason, string> = {
   cancelledByUser: "Cancelled by you",
   refusedVersion: "Version refused",
   timeout: "Timed out",
+  usageLimit: "Usage limit reached",
   other: "The harness gave no error details.",
 };
 

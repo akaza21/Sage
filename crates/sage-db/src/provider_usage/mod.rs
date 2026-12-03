@@ -1,4 +1,5 @@
 mod queries;
+mod schema;
 #[cfg(test)]
 mod tests;
 mod types;
@@ -13,9 +14,8 @@ use sage_core::error::{AppError, AppResult};
 
 use crate::error::SqliteResultExt;
 
-use queries::{
-    configure_connection, prune_quota_harnesses, prune_spend_rows, reject_sidecar_aliases,
-};
+use queries::{prune_quota_harnesses, prune_spend_rows};
+use schema::{configure_connection, reject_sidecar_aliases};
 
 pub use types::{
     DAY_MS, HarnessQuotaRecord, HarnessQuotaSummary, MAX_BACKFILL_ROWS, MAX_PROVIDER_SUMMARIES,
@@ -71,19 +71,24 @@ impl ProviderUsageStore {
             .as_deref()
             .map(|value| truncate_utf8(value, 128))
             .filter(|value| !value.is_empty());
+        let remaining_credits = record
+            .remaining_credits
+            .filter(|value| value.is_finite() && *value >= 0.0);
         let mut conn = self.lock();
         let tx = conn.transaction().db()?;
         tx.execute(
-            "INSERT INTO harness_quota_snapshots(harness_id, plan, limit_reached, updated_at_ms)
-             VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO harness_quota_snapshots(harness_id, plan, limit_reached, remaining_credits, updated_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(harness_id) DO UPDATE SET
                plan = COALESCE(excluded.plan, harness_quota_snapshots.plan),
                limit_reached = excluded.limit_reached,
+               remaining_credits = COALESCE(excluded.remaining_credits, harness_quota_snapshots.remaining_credits),
                updated_at_ms = excluded.updated_at_ms",
             params![
                 harness_id,
                 plan,
                 i64::from(record.limit_reached),
+                remaining_credits,
                 record.updated_at_ms.max(0)
             ],
         )

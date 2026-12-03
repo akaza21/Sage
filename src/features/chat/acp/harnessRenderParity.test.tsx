@@ -22,7 +22,7 @@ type Gap = {
 // JSON array would otherwise infer as never[].
 const gaps: Gap[] = parity.gaps;
 
-const HARNESSES = ["claude", "codex", "pi", "acp"] as const;
+const HARNESSES = ["claude", "codex", "pi", "acp", "antigravity"] as const;
 
 afterEach(cleanup);
 

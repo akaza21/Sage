@@ -310,33 +310,36 @@ function ChangedFiles({
         </ul>
       ) : null}
       {expanded && onRecordDisposition
-        ? reviewTurns.map((turn) => (
-            <div
-              key={turn.id}
-              className="acp-file-changes__disposition"
-              aria-label={"Review turn " + turn.ordinal}
-            >
-              {reviewTurns.length > 1 ? <span>Turn {turn.ordinal}</span> : null}
-              <button
-                type="button"
-                disabled={recording !== null}
-                onClick={() => void recordDisposition("accepted", turn)}
+        ? reviewTurns.map((turn) => {
+            const n = page.turns.indexOf(turn) + 1 || turn.ordinal + 1;
+            return (
+              <div
+                key={turn.id}
+                className="acp-file-changes__disposition"
+                aria-label={"Review turn " + n}
               >
-                {recording === "accepted" ? "Recording…" : "Mark reviewed"}
-              </button>
-              <button
-                type="button"
-                disabled={recording !== null}
-                onClick={() => void recordDisposition("rejected", turn)}
-              >
-                {recording === "rejected" ? "Recording…" : "Needs follow-up"}
-              </button>
-              <span>
-                This records review status only. It does not apply or revert
-                files.
-              </span>
-            </div>
-          ))
+                {reviewTurns.length > 1 ? <span>Turn {n}</span> : null}
+                <button
+                  type="button"
+                  disabled={recording !== null}
+                  onClick={() => void recordDisposition("accepted", turn)}
+                >
+                  {recording === "accepted" ? "Recording…" : "Mark reviewed"}
+                </button>
+                <button
+                  type="button"
+                  disabled={recording !== null}
+                  onClick={() => void recordDisposition("rejected", turn)}
+                >
+                  {recording === "rejected" ? "Recording…" : "Needs follow-up"}
+                </button>
+                <span>
+                  This records review status only. It does not apply or revert
+                  files.
+                </span>
+              </div>
+            );
+          })
         : null}
       {expanded && onReview ? (
         <div className="acp-file-changes__review">

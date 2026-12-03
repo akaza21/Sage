@@ -85,3 +85,25 @@ it("decodes a session's spend and rejects a malformed one", () => {
     }),
   ).toBeNull();
 });
+
+it("decodes optional remainingCredits and rejects negative or non-finite values", () => {
+  const usage = {
+    kind: "usage",
+    snapshot: {
+      plan: null,
+      limitReached: false,
+      windows: [],
+      session: null,
+      remainingCredits: 42.5,
+    },
+  };
+  expect(decodeUsageState(usage)).toEqual(usage);
+  for (const bad of [-1, Number.NaN, Number.POSITIVE_INFINITY, "42"]) {
+    expect(
+      decodeUsageState({
+        kind: "usage",
+        snapshot: { ...usage.snapshot, remainingCredits: bad },
+      }),
+    ).toBeNull();
+  }
+});

@@ -139,6 +139,7 @@ export type TurnTerminalReason =
   | "cancelledByUser"
   | "refusedVersion"
   | "timeout"
+  | "usageLimit"
   | "other";
 
 export const ITEM_LIFECYCLES = [

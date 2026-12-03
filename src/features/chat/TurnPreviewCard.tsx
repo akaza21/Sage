@@ -1,14 +1,16 @@
 import { type TurnProjection } from "../../domain/acp";
 import "./turn-navigator.css";
-import { turnAnswerPreview, turnPrompt } from "./turnNavigatorModel";
+import { turnAnswerPreview } from "./turnNavigatorModel";
 
 export function TurnPreviewCard({
   id,
   turn,
+  title,
   top,
 }: {
   id: string;
   turn: TurnProjection;
+  title: string;
   top: number;
 }) {
   const answer = turnAnswerPreview(turn);
@@ -19,7 +21,7 @@ export function TurnPreviewCard({
       className="turn-navigator__preview"
       style={{ top }}
     >
-      <strong>{turnPrompt(turn)}</strong>
+      <strong>{title}</strong>
       {answer ? <p>{answer}</p> : null}
     </div>
   );

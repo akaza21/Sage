@@ -37,6 +37,7 @@ export interface UsageSnapshot {
   limitReached: boolean;
   windows: UsageWindow[];
   session: SessionSpend | null;
+  remainingCredits?: number;
 }
 
 export type AcpUsageState =
@@ -55,6 +56,7 @@ export interface HarnessQuotaSummary {
   harnessId: string;
   plan: string | null;
   limitReached: boolean;
+  remainingCredits?: number;
   updatedAtMs: number;
   windows: QuotaWindowSummary[];
 }

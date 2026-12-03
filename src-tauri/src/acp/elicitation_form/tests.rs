@@ -286,3 +286,86 @@ fn question_payload_carries_the_clipped_harness_message() {
     let reason = reason.unwrap();
     assert!(reason.as_str().len() <= 2048 && reason.as_str().starts_with('é'));
 }
+
+#[test]
+fn lexical_other_companion_folds_into_choice_question_without_vendor_meta() {
+    let schema = json!({
+        "type": "object",
+        "required": ["q0"],
+        "properties": {
+            "q0": {
+                "type": "string",
+                "title": "Architecture",
+                "description": "Pick a storage layer",
+                "oneOf": [
+                    {"const": "sqlite", "title": "SQLite"},
+                    {"const": "postgres", "title": "Postgres"}
+                ]
+            },
+            "q0_other": {
+                "type": "string",
+                "title": "Other",
+                "description": "Custom storage layer"
+            },
+            "q1": {
+                "type": "array",
+                "title": "Targets",
+                "items": {"type": "string", "enum": ["win", "mac", "linux"]}
+            },
+            "q1_other": {
+                "type": "string",
+                "title": "Other target"
+            },
+            "notes_other": {
+                "type": "string",
+                "title": "Standalone note"
+            }
+        }
+    });
+    let request = form_request(&schema).expect("lexical companion schema");
+    let questions = request.questions.as_slice();
+    assert_eq!(questions.len(), 3);
+    assert_eq!(questions[0].id.as_str(), "q0");
+    assert!(questions[0].allows_other);
+    assert_eq!(
+        questions[0].other_answer_id.as_ref().map(|v| v.as_str()),
+        Some("q0_other")
+    );
+    assert_eq!(questions[1].id.as_str(), "q1");
+    assert!(questions[1].allows_other);
+    assert_eq!(
+        questions[1].other_answer_id.as_ref().map(|v| v.as_str()),
+        Some("q1_other")
+    );
+    // Standalone `notes_other` without a sibling choice stays a regular text question.
+    assert_eq!(questions[2].id.as_str(), "notes_other");
+    assert!(!questions[2].allows_other);
+
+    let answered = answers(json!([
+        {"questionId": "q0", "text": "DuckDB"},
+        {"questionId": "q1", "selectedOptions": ["win"]},
+        {"questionId": "notes_other", "text": "Keep it fast"}
+    ]));
+    request.admit(&answered).expect("admit custom answer");
+    assert_eq!(
+        Value::Object(request.content(&answered)),
+        json!({
+            "q0_other": "DuckDB",
+            "q1": ["win"],
+            "notes_other": "Keep it fast"
+        })
+    );
+
+    // Required or length-constrained `_other` fields are NOT folded into the choice.
+    let constrained = form_request(&json!({
+        "type": "object",
+        "required": ["q0_other"],
+        "properties": {
+            "q0": {"type": "string", "enum": ["a", "b"]},
+            "q0_other": {"type": "string"}
+        }
+    }))
+    .expect("required _other stays separate");
+    assert_eq!(constrained.questions.as_slice().len(), 2);
+    assert!(!constrained.questions.as_slice()[0].allows_other);
+}

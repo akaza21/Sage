@@ -1,4 +1,5 @@
 use super::*;
+use crate::acp::transcript_quote::Prompt;
 
 fn element(ordinal: u8) -> serde_json::Value {
     serde_json::json!({

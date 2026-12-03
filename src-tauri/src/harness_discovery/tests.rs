@@ -625,6 +625,33 @@ fn parser_accepts_only_each_harness_documented_version_shape() {
     };
     for (harness, output, expected) in [
         (
+            HarnessExecutable::Antigravity,
+            "1.5.19",
+            HarnessVersion {
+                major: 1,
+                minor: 5,
+                patch: 19,
+            },
+        ),
+        (
+            HarnessExecutable::Antigravity,
+            "agy 1.5.19",
+            HarnessVersion {
+                major: 1,
+                minor: 5,
+                patch: 19,
+            },
+        ),
+        (
+            HarnessExecutable::Antigravity,
+            "antigravity 1.5.19",
+            HarnessVersion {
+                major: 1,
+                minor: 5,
+                patch: 19,
+            },
+        ),
+        (
             HarnessExecutable::Pi,
             "0.74.2",
             HarnessVersion {
@@ -667,6 +694,8 @@ fn parser_accepts_only_each_harness_documented_version_shape() {
         );
     }
     for (harness, output) in [
+        (HarnessExecutable::Antigravity, "warning: 1.5.19"),
+        (HarnessExecutable::Antigravity, "agy 01.5.19"),
         (HarnessExecutable::Pi, "omp 0.74.2"),
         (HarnessExecutable::OhMyPi, "0.74.2"),
     ] {
@@ -993,4 +1022,60 @@ fn binary_override_takes_priority_and_rejects_unsafe_paths() {
     }
 
     fs::remove_dir_all(directory).expect("remove scratch directory");
+}
+
+#[test]
+fn antigravity_discovery_admits_only_native_executable_and_known_roots() {
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            expected_basenames(HarnessExecutable::Antigravity),
+            &["agy.exe"]
+        );
+        let base = scratch_dir();
+        let local_app = base.join("LocalAppData");
+        let user_profile = base.join("UserProfile");
+        let roots = super::candidates::known_install_roots_from_windows_env(
+            InstallLayout::Antigravity,
+            Some(user_profile.as_os_str()),
+            None,
+            Some(local_app.as_os_str()),
+        );
+        assert_eq!(
+            roots,
+            vec![
+                local_app.join("agy").join("bin"),
+                user_profile.join(".local").join("bin"),
+            ]
+        );
+        fs::remove_dir_all(base).expect("remove scratch directory");
+    }
+    #[cfg(not(windows))]
+    {
+        assert_eq!(expected_basenames(HarnessExecutable::Antigravity), &["agy"]);
+        let base = scratch_dir();
+        let roots = super::candidates::known_install_roots_from_home(
+            InstallLayout::Antigravity,
+            Some(base.as_os_str()),
+        );
+        assert_eq!(
+            roots,
+            vec![
+                base.join(".local").join("bin"),
+                PathBuf::from("/opt/homebrew/bin"),
+                PathBuf::from("/usr/local/bin"),
+            ]
+        );
+        fs::remove_dir_all(base).expect("remove scratch directory");
+    }
+    let spec = super::known_harness_spec("antigravity").expect("antigravity spec");
+    assert_eq!(
+        spec.brand,
+        Some(sage_domain::harness::HarnessBrand::Antigravity)
+    );
+    assert_eq!(spec.sign_in.expect("sign_in").command, "agy acp --login");
+    assert!(
+        spec.install_command
+            .is_some_and(|cmd| { cmd.contains("https://antigravity.google/cli/install.") })
+    );
 }

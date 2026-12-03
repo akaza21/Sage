@@ -1,0 +1,32 @@
+{
+  "scenario": "session-lifecycle-list",
+  "harness": "antigravity",
+  "handshake": "session",
+  "turn": { "terminal": "completed" },
+  "events": [
+    { "event": "sessionReady", "loaded": false },
+    { "event": "refused", "method": "session/update", "error": "ForeignId" },
+    { "event": "refused", "method": "session/update", "error": "ForeignId" },
+    { "event": "refused", "method": "session/update", "error": "ForeignId" },
+    { "event": "turn", "state": "running" },
+    {
+      "event": "item",
+      "externalItemId": "agent-message:6",
+      "kind": "text",
+      "lifecycle": "streaming",
+      "text": ""
+    },
+    {
+      "event": "item",
+      "externalItemId": "agent-message:6",
+      "kind": "text",
+      "lifecycle": "completed",
+      "text": "Resumed."
+    },
+    { "event": "turn", "state": "completed" }
+  ],
+  "notes": [
+    "Verifies session/list mixed Windows/URI-encoded/foreign cwd filtering, session/load replay absorption with available_commands_update buffering, and session/resume.",
+    "Like claude-code/fork, conformance_tests.rs binds its single translator to session/new (agy-list-session-1), so session/load replay updates for agy-imported-win surface as ForeignId here; runtime/tests/antigravity_replay.rs replays session/list, session/load, and session/resume against full StandardAcpRuntime instances."
+  ]
+}

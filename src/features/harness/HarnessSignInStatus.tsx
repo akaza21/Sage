@@ -3,8 +3,10 @@ import { useHarnessSignIn } from "../chat/ComposerHarnessMenuExtras";
 import { HarnessLoginAction } from "./HarnessSignInAction";
 import type { ComposerStatusNoticeProps } from "../chat/ComposerStatusNotices";
 import { lazyParts } from "../chat/lazyParts";
+import type * as AuthPickerChunk from "./AcpAuthMethodPicker";
 import type * as MenuChunk from "./HarnessSignInMenu";
 import { harnessesNeedingSignIn, harnessSignInStatus } from "./harnessSignIn";
+import { hydrateHarnessOnboardingDetails } from "./refreshHarnessDiscovery";
 
 export { HarnessTurnFailureDetails as default } from "./HarnessTurnRecovery";
 export { SignInRequiredMessage } from "../chat/HarnessSignInRequiredMessage";
@@ -13,6 +15,9 @@ export { AgentHarnessPanel } from "./AgentHarnessPanel";
 
 const MenuPart = lazyParts<typeof MenuChunk>(
   () => import("./HarnessSignInMenu"),
+);
+const AuthPickerPart = lazyParts<typeof AuthPickerChunk>(
+  () => import("./AcpAuthMethodPicker"),
 );
 
 export function HarnessSignInRecovery({
@@ -25,9 +30,15 @@ export function HarnessSignInRecovery({
   const harnesses = useHarnessSignIn(true);
   const { harnessId: recoveryId, scope, onSignedIn, receivedAt } = recovery;
   const completed = useRef<string | null>(null);
+  const hydrated = useRef<string | null>(null);
   const { state: recoveryState, evidenceAt } = harnessSignInStatus(recoveryId);
   const awaitingFreshRead =
     receivedAt != null && (evidenceAt == null || evidenceAt <= receivedAt);
+  const offered =
+    recoveryState === "unsupported"
+      ? harnesses.find((entry) => entry.id === recoveryId)
+      : undefined;
+  const methods = offered?.signIn?.offeredMethods;
   useEffect(() => {
     if (awaitingFreshRead || recoveryState !== "signedIn") {
       completed.current = null;
@@ -36,7 +47,34 @@ export function HarnessSignInRecovery({
       onSignedIn();
     }
   }, [onSignedIn, recoveryState, scope, awaitingFreshRead]);
-  if (recoveryState === "unsupported") return refusal;
+  useEffect(() => {
+    if (
+      recoveryState === "unsupported" &&
+      offered?.bindingId &&
+      !methods?.length &&
+      hydrated.current !== scope
+    ) {
+      hydrated.current = scope;
+      void hydrateHarnessOnboardingDetails().catch(() => {});
+    }
+  }, [methods?.length, offered?.bindingId, recoveryState, scope]);
+  if (recoveryState === "unsupported") {
+    const actionable = methods?.some(
+      (method) => method.kind === "agent" || method.kind === "terminal",
+    );
+    return offered?.bindingId && actionable && methods ? (
+      <AuthPickerPart
+        part="AcpAuthMethodPicker"
+        bindingId={offered.bindingId}
+        harnessName={offered.name}
+        methods={methods}
+        onAuthenticated={onSignedIn}
+        fallback={refusal}
+      />
+    ) : (
+      refusal
+    );
+  }
   const harness =
     recoveryState !== "signedIn" || awaitingFreshRead
       ? harnesses.find((entry) => entry.id === recoveryId)

@@ -17,7 +17,7 @@ mod developer;
 mod pinned;
 mod schema;
 pub(super) use artifacts::read_bounded_line;
-use artifacts::{call_artifact, json_rpc_error, valid_tools_list_params};
+use artifacts::{CallParams, call_artifact, json_rpc_error, valid_tools_list_params};
 use schema::tools;
 
 pub struct BrowserMcpToken(String);
@@ -66,15 +66,6 @@ struct Envelope {
     method: String,
     #[serde(default)]
     params: Value,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CallParams {
-    name: String,
-    arguments: Value,
-    #[serde(default, rename = "_meta")]
-    _meta: Option<Value>,
 }
 
 #[derive(Deserialize)]

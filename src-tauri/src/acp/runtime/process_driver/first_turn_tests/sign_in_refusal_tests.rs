@@ -200,6 +200,7 @@ fn a_prompt_refused_for_sign_in_before_its_write_fails_as_auth_required_through_
             kind: TurnTerminalReason::AuthRequired,
             message: Some(NOTICE.to_owned()),
             remediation: Some(REMEDIATION.to_owned()),
+            resets_at_ms: None,
         });
         assert_eq!(
             terminal_reason(&database, &project_id, &chat_id, &turn_id),

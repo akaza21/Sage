@@ -305,9 +305,12 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             reason,
             message,
             remediation,
+            resets_at_ms,
             now_millis,
             ..
-        } => super::terminal_reason::convert(reason, message, remediation, now_millis),
+        } => {
+            super::terminal_reason::convert(reason, message, remediation, resets_at_ms, now_millis)
+        }
         DurableAdapterEvent::FilePair {
             scope,
             external_item_id,
