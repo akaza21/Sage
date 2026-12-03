@@ -4,7 +4,8 @@
 )]
 
 use crate::acp::{
-    browser::attachment::AttachmentLease, service::browser_permission::BrowserPermissionOwner,
+    browser::{BrowserFailure, attachment::AttachmentLease},
+    service::browser_permission::BrowserPermissionOwner,
 };
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 #[cfg(windows)]
@@ -186,6 +187,11 @@ impl super::AcpService {
         self.browser_attachments.agent_count(project, chat, session)
     }
 
+    fn browser_owner_is_live(&self, owner: &BrowserPermissionOwner) -> bool {
+        self.browser_chat_is_live(&owner.project_id, &owner.chat_id)
+            && self.browser_owner_precheck_matches(owner)
+    }
+
     pub(crate) fn attach_agent_browser_tab(
         &self,
         owner: &BrowserPermissionOwner,
@@ -193,15 +199,7 @@ impl super::AcpService {
         url: &str,
         revision: u64,
     ) -> Result<(), ()> {
-        if !self.browser_chat_is_live(&owner.project_id, &owner.chat_id)
-            || !self
-                .current_browser_owner(&owner.project_id, &owner.chat_id, &owner.session_id)
-                .is_some_and(|current| {
-                    current.turn_id == owner.turn_id
-                        && current.runtime_epoch == owner.runtime_epoch
-                        && current.binding_digest == owner.binding_digest
-                })
-        {
+        if !self.browser_owner_is_live(owner) {
             return Err(());
         }
         self.browser_attachments.attach_agent(
@@ -212,6 +210,35 @@ impl super::AcpService {
             url,
             revision,
         )
+    }
+
+    pub(crate) fn acquire_pinned_app_lease(
+        &self,
+        owner: &BrowserPermissionOwner,
+        label: &str,
+        url: &str,
+        revision: u64,
+    ) -> Result<AttachmentLease, BrowserFailure> {
+        if !self.browser_owner_is_live(owner) {
+            return Err(BrowserFailure::Denied);
+        }
+        self.browser_attachments.attach_pinned_agent(
+            owner.project_id.clone(),
+            owner.chat_id.clone(),
+            owner.session_id.as_str(),
+            label,
+            url,
+            revision,
+        )
+    }
+
+    pub(crate) fn release_pinned_app_lease(&self, tab_number: u64, lease: &AttachmentLease) {
+        self.browser_attachments
+            .detach_pinned_agent(tab_number, lease);
+    }
+
+    pub(crate) fn browser_tab_under_user_control(&self, label: &str) -> bool {
+        self.browser_attachments.tab_under_user_control(label)
     }
 
     pub(crate) fn detach_agent_browser_tab(

@@ -6,7 +6,8 @@ use crate::{
     acp::{
         browser::{
             BrowserCapability, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult,
-            BrowserScope, PinnedAppCallError, permission::BrowserPermissionGate,
+            BrowserScope, PinnedAppCallError, attachment::AttachmentLease,
+            permission::BrowserPermissionGate,
         },
         service::browser_permission::ServiceBrowserPermissionDecider,
     },
@@ -31,6 +32,23 @@ impl Drop for AgentActiveGuard {
             .pinned_apps
             .set_agent_active(&self.app_id, false);
         let _ = self.app.emit_to("main", "browser:pinned-apps-changed", ());
+    }
+}
+
+/// Automatically releases the scoped pinned-app lease when the call finishes,
+/// keeping the pinned webview tab warm while preserving any user-takeover state.
+struct PinnedAppLeaseGuard {
+    app: AppHandle,
+    tab_number: u64,
+    lease: AttachmentLease,
+}
+
+impl Drop for PinnedAppLeaseGuard {
+    fn drop(&mut self) {
+        self.app
+            .state::<AppState>()
+            .acp
+            .release_pinned_app_lease(self.tab_number, &self.lease);
     }
 }
 
@@ -159,6 +177,12 @@ pub(super) fn perform_pinned_app(
         .current_browser_owner(&cap.project_id, &cap.chat_id, &cap.session_id)
         .ok_or(PinnedAppCallError::Failure(BrowserFailure::Denied))?;
 
+    if let Some(existing_tab) = browser_state.pinned_apps.bound_tab(app_id)
+        && app_state.acp.browser_tab_under_user_control(&existing_tab)
+    {
+        return Err(PinnedAppCallError::Failure(BrowserFailure::UserControl));
+    }
+
     browser_state.pinned_apps.set_agent_active(app_id, true);
     let _active_guard = AgentActiveGuard {
         app: cap.app.clone(),
@@ -188,19 +212,15 @@ pub(super) fn perform_pinned_app(
         .and_then(|v| v.parse::<u64>().ok())
         .ok_or(PinnedAppCallError::Failure(BrowserFailure::Unavailable))?;
 
-    app_state
-        .acp
-        .attach_agent_browser_tab(&owner, &tab_label, &actual_url, revision)
-        .map_err(|_| PinnedAppCallError::Failure(BrowserFailure::Denied))?;
     let lease = app_state
         .acp
-        .agent_browser_attachment(
-            &cap.project_id,
-            &cap.chat_id,
-            cap.session_id.as_str(),
-            tab_number,
-        )
-        .ok_or(PinnedAppCallError::Failure(BrowserFailure::Denied))?;
+        .acquire_pinned_app_lease(&owner, &tab_label, &actual_url, revision)
+        .map_err(PinnedAppCallError::Failure)?;
+    let _lease_guard = PinnedAppLeaseGuard {
+        app: cap.app.clone(),
+        tab_number,
+        lease: lease.clone(),
+    };
 
     let scope = BrowserScope {
         session_id: cap.session_id.as_str().to_owned(),
@@ -266,7 +286,13 @@ fn ensure_pinned_app_tab(
         app.state::<BrowserState>(),
         url.to_owned(),
     ))
-    .map_err(|_| BrowserFailure::Unavailable)?;
+    .map_err(|error| {
+        if error == "browser tab limit reached" || error == "browser tab labels exhausted" {
+            BrowserFailure::Capacity
+        } else {
+            BrowserFailure::Unavailable
+        }
+    })?;
     browser.pinned_apps.bind_tab(app_id, &tab_id);
     if keep_alive {
         browser.set_tab_keep_alive(&tab_id, true);

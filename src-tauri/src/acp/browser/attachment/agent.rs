@@ -264,11 +264,28 @@ impl BrowserAttachments {
                 }
             }
         }
+        if let Ok(pinned) = self.pinned_entries.lock() {
+            for (p, c, _, lease) in pinned.values() {
+                if p == project && c == chat {
+                    lease.retire();
+                }
+            }
+        }
     }
 
     pub(crate) fn revoke_agent_chat(&self, project: &SageProjectId, chat: &SageChatId) {
         if let Ok(mut entries) = self.agent_entries.lock() {
             entries.retain(|(p, c, _, _), lease| {
+                if p == project && c == chat {
+                    lease.stop();
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        if let Ok(mut pinned) = self.pinned_entries.lock() {
+            pinned.retain(|_, (p, c, _, lease)| {
                 if p == project && c == chat {
                     lease.stop();
                     false

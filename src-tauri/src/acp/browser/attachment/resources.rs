@@ -254,5 +254,13 @@ impl BrowserAttachments {
                 lease.sleep_diagnostics(None);
             }
         }
+        if let Ok(pinned) = self.pinned_entries.lock() {
+            for (_, _, _, lease) in pinned
+                .values()
+                .filter(|(_, _, _, lease)| lease.tab_label == label)
+            {
+                lease.sleep_diagnostics(None);
+            }
+        }
     }
 }

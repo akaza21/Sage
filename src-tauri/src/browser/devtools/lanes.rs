@@ -1,7 +1,8 @@
 use crate::acp::browser::attachment::{MAX_AGENT_TABS_PER_SESSION, MAX_POPUP_TABS_PER_SESSION};
 use crate::acp::browser::{BrowserFailure, BrowserScope, attachment::AttachmentLease};
 
-const MAX_LANES: usize = 1 + MAX_AGENT_TABS_PER_SESSION + MAX_POPUP_TABS_PER_SESSION;
+// 1 user attachment + agent-opened tabs + joined popups + 1 active scoped pinned-app lane.
+const MAX_LANES: usize = 2 + MAX_AGENT_TABS_PER_SESSION + MAX_POPUP_TABS_PER_SESSION;
 
 pub(crate) struct AttachmentLanes<Port> {
     entries: Vec<(BrowserScope, AttachmentLease, u64, Port)>,

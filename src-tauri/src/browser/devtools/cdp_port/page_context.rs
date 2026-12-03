@@ -5,52 +5,7 @@ use serde::Serialize;
 use crate::acp::browser::{BrowserFailure, redact_console, redact_url, safe_page_text};
 
 use super::super::snapshot::project;
-use super::{CdpPort, CdpTransport, DevtoolsPort};
-
-/// Bounded visible-text fallback used when a large DOM (such as github.com)
-/// exceeds the AX-tree capacity ceiling. Skips scripts, styles, form inputs,
-/// and sensitive/hidden elements, returning at most 8192 characters for Rust
-/// redaction and 4096-byte truncation.
-const FALLBACK_VISIBLE_TEXT_SCRIPT: &str = r#"(() => {
-  const root = document.body;
-  if (!root) return "";
-  const SKIP = new Set(["SCRIPT","STYLE","NOSCRIPT","TEMPLATE","SVG","IFRAME","OBJECT","EMBED","INPUT","TEXTAREA","SELECT","OPTION"]);
-  const SENSITIVE = /password|cc-|card|cvv|cvc|csc|one-time-code/i;
-  const MAX_NODES = 4000;
-  const MAX_CHARS = 8192;
-  const parts = [];
-  let chars = 0;
-  let visited = 0;
-  const stack = [root];
-  while (stack.length > 0 && visited < MAX_NODES && chars < MAX_CHARS) {
-    const node = stack.pop();
-    visited += 1;
-    if (node.nodeType === 3) {
-      const value = (node.nodeValue || "").replace(/\s+/g, " ").trim();
-      if (value) {
-        parts.push(value);
-        chars += value.length + 1;
-      }
-      continue;
-    }
-    if (node.nodeType !== 1) continue;
-    const tag = node.tagName;
-    if (SKIP.has(tag)) continue;
-    if (node.hidden || node.getAttribute("aria-hidden") === "true") continue;
-    const type = (node.getAttribute("type") || "").toLowerCase();
-    if (type === "password" || type === "hidden") continue;
-    const ac = node.getAttribute("autocomplete") || "";
-    if (ac && SENSITIVE.test(ac)) continue;
-    const st = node.style;
-    if (st && (st.display === "none" || st.visibility === "hidden")) continue;
-    if (typeof node.checkVisibility === "function" && !node.checkVisibility()) continue;
-    const children = node.childNodes;
-    for (let i = children.length - 1; i >= 0; i -= 1) {
-      stack.push(children[i]);
-    }
-  }
-  return parts.join("\n").slice(0, MAX_CHARS);
-})()"#;
+use super::{CdpPort, CdpTransport, DevtoolsPort, embedded_frames};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,20 +17,11 @@ pub(crate) struct CapturedPageContext {
     text: String,
 }
 
-fn capture_fallback_visible_text<T: CdpTransport>(
-    port: &CdpPort<T>,
-    navigation_id: u64,
-) -> Result<String, BrowserFailure> {
-    let value = port.evaluate_in_agent_world(
-        Some(navigation_id),
-        FALLBACK_VISIBLE_TEXT_SCRIPT,
-        16_384,
-        Instant::now() + Duration::from_secs(5),
-    )?;
-    value
-        .as_str()
-        .map(str::to_owned)
-        .ok_or(BrowserFailure::Unavailable)
+#[cfg(test)]
+impl CapturedPageContext {
+    pub(super) fn text(&self) -> &str {
+        &self.text
+    }
 }
 
 /// Reads only while the page still shows `expected_revision`.
@@ -99,12 +45,11 @@ pub(crate) fn capture_page_context<T: CdpTransport>(
             (text, false)
         }
         Err(BrowserFailure::Capacity) => {
-            let text =
-                capture_fallback_visible_text(port, before.navigation_id).map_err(|error| {
-                    match error {
-                        BrowserFailure::StaleHandle => "browser page changed; retry",
-                        _ => "browser page snapshot unavailable",
-                    }
+            let text = port
+                .capture_fallback_visible_text(before.navigation_id)
+                .map_err(|error| match error {
+                    BrowserFailure::StaleHandle => "browser page changed; retry",
+                    _ => "browser page snapshot unavailable",
                 })?;
             (text, true)
         }
@@ -113,6 +58,8 @@ pub(crate) fn capture_page_context<T: CdpTransport>(
         }
         Err(_) => return Err("browser page snapshot unavailable".into()),
     };
+    let embedded_text =
+        port.capture_oopif_text(4096, Instant::now() + embedded_frames::OOPIF_CAPTURE_BUDGET);
     let value = port
         .evaluate_in_agent_world(
             Some(before.navigation_id),
@@ -139,10 +86,12 @@ pub(crate) fn capture_page_context<T: CdpTransport>(
     } else {
         "Page accessibility text:\n"
     });
-    text.push_str(&safe_page_text(
-        &redact_console(&ax_text),
-        4096usize.saturating_sub(text.len()),
-        true,
+    let remaining = 4096usize.saturating_sub(text.len());
+    let main_text = safe_page_text(&redact_console(&ax_text), remaining, true);
+    text.push_str(&embedded_frames::combine_snapshot_text(
+        main_text,
+        &embedded_text,
+        remaining,
     ));
     let url = redact_url(&url);
     if url == "[redacted]" || url.len() > 2048 {
