@@ -94,7 +94,7 @@ futures-util = { version = "=0.3.33", default-features = false, features = ["sin
 subtle = "=2.6.1"
 
 # Linux and macOS only.
-libc = "=0.2.189"
+libc = "=0.2.191"
 
 # Linux only: XDG turn notices over the session bus, and raising the window
 # with a click's activation token. All three are already in the lock through
