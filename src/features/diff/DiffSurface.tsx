@@ -1,7 +1,10 @@
 import { FileDiff, FileText, RefreshCw } from "../../ui/leanIcons";
-import { useEffect } from "react";
+import { useContext, useEffect } from "react";
 
-import { usePinnedAgentChatOwner } from "../../app/agentChatOwner";
+import {
+  AgentChatOwnerScopeContext,
+  usePinnedAgentChatOwner,
+} from "../../app/agentChatOwner";
 import { useWorkbenchStore } from "../../app/store";
 import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
 import { snapshotProjectionRevision } from "../../app/snapshotProjection";
@@ -92,24 +95,20 @@ function DiffDocument({
   workingTreeNotice?: boolean;
   hostHeader?: boolean;
 }) {
+  const inChatScope = useContext(AgentChatOwnerScopeContext);
   const focusedChatId = usePinnedAgentChatOwner();
-  const captureChatOwnership = useWorkbenchStore(
-    (state) => state.captureChatOwnership,
-  );
-  const attachChatContext = useWorkbenchStore(
-    (state) => state.attachChatContext,
-  );
+  const { captureChatOwnership, attachChatContext, loadDiff, openFile } =
+    useWorkbenchStore.getState();
   const commentBusy = useWorkbenchStore((state) =>
     focusedChatId ? (state.chatUiById[focusedChatId]?.sending ?? false) : true,
   );
-  const tabResource = tab.resource;
-  const tabRepository = tab.repository;
+  const { resource: tabResource, repository: tabRepository, diffRef } = tab;
   const snapshot = isSnapshotDiffTab(tab);
   const path = tabResource?.relativePath ?? tab.title;
   const repositories = useWorkbenchStore((state) => state.repositories);
   const cached = useWorkbenchStore((state) =>
     tabResource
-      ? state.diffs[diffCacheKey(tabRepository, tabResource, tab.diffRef)]
+      ? state.diffs[diffCacheKey(tabRepository, tabResource, diffRef)]
       : undefined,
   );
   const diff = unavailable
@@ -122,8 +121,6 @@ function DiffDocument({
   const appReason =
     failure === SAVED_EDIT_UNAVAILABLE ||
     failure === CHAT_CHANGED_WHILE_LOADING;
-  const loadDiff = useWorkbenchStore((state) => state.loadDiff);
-  const openFile = useWorkbenchStore((state) => state.openFile);
   const change = snapshot
     ? undefined
     : repositories.roots
@@ -155,7 +152,9 @@ function DiffDocument({
   );
 
   const canComment =
-    commentEnabled && !commentBusy && focusedChatId === tab.diffRef?.chatId;
+    (commentEnabled || inChatScope) &&
+    !commentBusy &&
+    focusedChatId === diffRef?.chatId;
   const addContext = (context: DiffLineCommentContext) => {
     if (!canComment || !focusedChatId) return false;
     const intent = captureChatOwnership(focusedChatId);
@@ -165,21 +164,21 @@ function DiffDocument({
   const refreshDiff = () => {
     // The mounted, enabled Refresh button owns the availability checks.
     if (!tabResource) return;
-    const key = diffCacheKey(tabRepository, tabResource, tab.diffRef);
+    const key = diffCacheKey(tabRepository, tabResource, diffRef);
     useWorkbenchStore.setState((state) => {
       const diffs = { ...state.diffs };
       delete diffs[key];
       return { diffs };
     });
-    void loadDiff(tabResource, tabRepository, tab.diffRef);
+    void loadDiff(tabResource, tabRepository, diffRef);
   };
 
   useEffect(() => {
     if (tabResource && !unavailable) {
-      if (tab.diffRef) void loadDiff(tabResource, tabRepository, tab.diffRef);
+      if (diffRef) void loadDiff(tabResource, tabRepository, diffRef);
       else void loadDiff(tabResource, tabRepository);
     }
-  }, [loadDiff, tabResource, tabRepository, tab.diffRef, unavailable]);
+  }, [loadDiff, tabResource, tabRepository, diffRef, unavailable]);
 
   return (
     <section
@@ -252,11 +251,10 @@ function DiffDocument({
           message={appReason ? failure : "Could not load this diff."}
           details={appReason ? undefined : failure.slice(0, 1024)}
           action={
-            tab.diffRef && tabResource && !unavailable
+            diffRef && tabResource && !unavailable
               ? {
                   label: "Retry saved diff",
-                  onClick: () =>
-                    void loadDiff(tabResource, undefined, tab.diffRef),
+                  onClick: () => void loadDiff(tabResource, undefined, diffRef),
                 }
               : undefined
           }
@@ -272,7 +270,7 @@ function DiffDocument({
                   (line.newLine ?? line.oldLine) !== null &&
                   line.kind !== "meta" ? (
                     <DiffLineCommentComposer
-                      diffRef={tab.diffRef!}
+                      diffRef={diffRef!}
                       side={line.newLine !== null ? "new" : "old"}
                       line={(line.newLine ?? line.oldLine)!}
                       onAdd={addContext}

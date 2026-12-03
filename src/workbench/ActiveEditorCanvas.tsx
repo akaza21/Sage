@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { FileCode2 } from "../ui/leanIcons";
 import { useWorkbenchStore } from "../app/store";
 import { type WorkbenchTab } from "../domain/workbench";
@@ -16,6 +17,16 @@ const loadSettingsSurface = () =>
 const loadSaveAllNotice = () =>
   import("../features/files/SaveAllNotice").then(({ SaveAllNotice }) => ({
     default: SaveAllNotice,
+  }));
+
+const loadEditorReview = () => import("./editorReviewLazy");
+const loadEditorDiffReview = () =>
+  loadEditorReview().then(({ EditorDiffReviewCanvas }) => ({
+    default: EditorDiffReviewCanvas,
+  }));
+const loadEditorChatPopover = () =>
+  loadEditorReview().then(({ EditorChatPopover }) => ({
+    default: EditorChatPopover,
   }));
 
 export default ActiveEditorCanvas;
@@ -51,6 +62,17 @@ export function ActiveEditorCanvas({
       !!state.saveAllReport &&
       state.saveAllReport.projectId === state.project?.id,
   );
+  const [reviewActive, setReviewActive] = useState(
+    () =>
+      typeof document !== "undefined" &&
+      Boolean(document.documentElement.dataset.editorReview),
+  );
+  useEffect(() => {
+    const sync = () =>
+      setReviewActive(Boolean(document.documentElement.dataset.editorReview));
+    window.addEventListener("sage:editor-review-change", sync);
+    return () => window.removeEventListener("sage:editor-review-change", sync);
+  }, []);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
   const editorTab =
     activeTab && isAgentArtifactTabKind(activeTab.kind) ? activeTab : null;
@@ -61,7 +83,22 @@ export function ActiveEditorCanvas({
     sameResource(editorTab.resource, repositoryMutationError.resource)
       ? repositoryMutationError
       : null;
-  const canvas = editorTab ? renderFileOrDiffCanvas(editorTab) : null;
+  const rawCanvas = editorTab ? renderFileOrDiffCanvas(editorTab) : null;
+  const canvas =
+    reviewActive && editorTab?.kind === "diff" && rawCanvas ? (
+      <LazyModuleBoundary
+        label="Diff review"
+        load={loadEditorDiffReview}
+        fallback={rawCanvas}
+        render={(EditorDiffReviewCanvas) => (
+          <EditorDiffReviewCanvas tab={editorTab} onOpenAgent={onOpenAgent}>
+            {rawCanvas}
+          </EditorDiffReviewCanvas>
+        )}
+      />
+    ) : (
+      rawCanvas
+    );
   const showEditorEmpty =
     !editorTab &&
     (!activeTab || activeTab.kind === "chat" || activeTab.kind === "browser");
@@ -109,6 +146,14 @@ export function ActiveEditorCanvas({
         <PlaceholderSurface tab={activeTab} />
       ) : null}
       {showEditorEmpty ? <EditorWelcome onOpenAgent={onOpenAgent} /> : null}
+      {reviewActive ? (
+        <LazyModuleBoundary
+          label="Agent chat"
+          load={loadEditorChatPopover}
+          fallback={null}
+          render={(EditorChatPopover) => <EditorChatPopover />}
+        />
+      ) : null}
     </div>
   );
 }
