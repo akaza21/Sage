@@ -17,7 +17,7 @@ function renderPath(path: string) {
   );
 }
 describe("file breadcrumb admission through the editor header", () => {
-  it("splits a short editor path into VS Code-like chips", () => {
+  it("splits a short editor path into breadcrumb chips", () => {
     renderPath("src/features/files/FileSurface.tsx");
     expect(
       [

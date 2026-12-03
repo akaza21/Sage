@@ -32,7 +32,13 @@ export function runFileSurfaceCommand(command: FileSurfaceCommand): boolean {
 }
 
 if (typeof window !== "undefined") {
-  window.addEventListener("sage:open-go-to-line", () => {
+  const onOpenGoToLine = () => {
     runFileSurfaceCommand("goToLine");
-  });
+  };
+  window.addEventListener("sage:open-go-to-line", onOpenGoToLine);
+  if (import.meta.hot) {
+    import.meta.hot.dispose(() => {
+      window.removeEventListener("sage:open-go-to-line", onOpenGoToLine);
+    });
+  }
 }

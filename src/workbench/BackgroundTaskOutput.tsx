@@ -53,15 +53,14 @@ export function BackgroundTaskOutput({
       s.views.find((v) => v.chatId === chatId && v.source === taskId)?.title,
   );
   const generation = useWorkbenchStore((state) => state.nativeTransitionEpoch);
-  const readable =
-    page?.sessions.find(({ id }) => id === page.currentSessionId)?.capabilities
-      ?.backgroundTaskOutputRead === true;
+  const readable = !!page?.sessions.find(
+    ({ id }) => id === page.currentSessionId,
+  )?.capabilities?.backgroundTaskOutputRead;
   const request = useUsageRequest(page, generation, readable);
   // A Codex terminal is listed only while it runs; a Claude Code task says.
-  const activities = (
+  const activity = (
     page?.sessionSurface as { activities?: readonly Activity[] } | undefined
-  )?.activities;
-  const activity = activities?.find((entry) => entry?.key === taskId);
+  )?.activities?.find((entry) => entry?.key === taskId);
   const taskState = activity?.state ?? "running";
   const running = taskState === "running";
   const stateLabel =
@@ -72,9 +71,14 @@ export function BackgroundTaskOutput({
   useEffect(() => {
     runningRef.current = running;
   }, [running]);
-  const scopeKey = `${request?.sessionId ?? ""}\0${request?.runtimeEpoch ?? ""}\0${taskId}`;
+  const scopeKey = `${request?.sessionId}\0${request?.runtimeEpoch}\0${taskId}`;
   const [shown, setShown] = useState<Shown>(() => emptyShown(scopeKey));
-  const [act, setAct] = useState<"" | "c" | "s">("");
+  const [action, setAction] = useState<"Copied" | "Stop" | null>(null);
+  useEffect(() => {
+    if (action !== "Copied") return;
+    const timer = setTimeout(setAction, OUTPUT_POLL_MS, null);
+    return () => clearTimeout(timer);
+  }, [action]);
   useEffect(() => {
     if (!request) return;
     let cursor = 0;
@@ -86,13 +90,14 @@ export function BackgroundTaskOutput({
           if (!live) return;
           cursor = chunk.next;
           setShown((before) => {
-            const b = before.key === scopeKey ? before : emptyShown(scopeKey);
-            const text = b.text + chunk.text;
-            const cut = Math.max(0, text.length - KEPT_CHARS);
+            const base =
+              before.key === scopeKey ? before : emptyShown(scopeKey);
+            const text = base.text + chunk.text;
+            const cut = text.length > KEPT_CHARS ? text.length - KEPT_CHARS : 0;
             return {
               key: scopeKey,
               text: text.slice(cut),
-              dropped: b.dropped + chunk.dropped + cut,
+              dropped: base.dropped + chunk.dropped + cut,
               waiting: false,
             };
           });
@@ -130,37 +135,34 @@ export function BackgroundTaskOutput({
             disabled={!current.text}
             onClick={() =>
               navigator.clipboard?.writeText(current.text).then(
-                () => {
-                  setAct("c");
-                  setTimeout(setAct, 1600, "");
-                },
+                () => setAction("Copied"),
                 () => 0,
               )
             }
           >
-            {act === "c" ? "Copied" : "Copy"}
+            {action === "Copied" ? action : "Copy"}
           </button>
-          {activity?.stoppable && running ? (
+          {activity?.stoppable && running && (
             <button
               type="button"
-              disabled={act === "s"}
+              disabled={action === "Stop"}
               onClick={() => {
-                setAct("s");
+                setAction("Stop");
                 controlAcpSession({
                   ...request,
                   control: { kind: "stopActivity", activityKey: taskId },
-                }).finally(() => setAct(""));
+                }).finally(() => setAction(null));
               }}
             >
               Stop
             </button>
-          ) : null}
+          )}
         </div>
-        {activity?.progress ? <p>{activity.progress}</p> : null}
+        {activity?.progress && <p>{activity.progress}</p>}
       </header>
-      {current.dropped > 0 ? (
+      {current.dropped > 0 && (
         <p role="note">Earlier output not shown ({current.dropped} bytes).</p>
-      ) : null}
+      )}
       {current.text ? (
         <pre aria-label="Task output">{current.text}</pre>
       ) : (

@@ -171,7 +171,7 @@ it("attaches dismiss listeners only while shown and detaches everything on unmou
   ).toHaveLength(1);
 });
 
-it("centres on the selection start and overhangs the column inside the scrollport (s2/f0093)", async () => {
+it("centres on the selection start and overhangs the column inside the scrollport", async () => {
   const answer = content.querySelector<HTMLElement>('[data-item-id="i"]')!;
   const box = (left: number, width: number) =>
     ({

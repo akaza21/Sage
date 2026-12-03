@@ -33,37 +33,50 @@ function readHostThemeTokens(): {
   };
 }
 
-function buildInjectedHead(
-  tokens: Record<string, string>,
-  scheme: "dark" | "light",
-) {
-  const vars = Object.entries(tokens)
-    .map(([key, value]) => `${key}:${value};`)
-    .join("");
-  const escapedCsp = SANDBOX_CSP.replace(/"/g, "&quot;");
-  return [
-    `<meta http-equiv="Content-Security-Policy" content="${escapedCsp}">`,
-    `<style data-sage-tokens>:root{color-scheme:${scheme};${vars}}html,body{background:var(--background);color:var(--foreground);font-family:var(--font-sans);margin:0;}</style>`,
-    `<script>(function(){window.addEventListener("message",function(e){if(!e.data||e.data.type!=="sage-theme")return;var r=document.documentElement;if(e.data.scheme)r.style.colorScheme=e.data.scheme;var t=e.data.tokens||{};for(var k in t){if(Object.prototype.hasOwnProperty.call(t,k))r.style.setProperty(k,t[k]);}});})();</script>`,
-  ].join("");
-}
+const THEME_SYNC_SCRIPT =
+  '(function(){window.addEventListener("message",function(e){if(!e.data||e.data.type!=="sage-theme")return;var r=document.documentElement;if(e.data.scheme)r.style.colorScheme=e.data.scheme;var t=e.data.tokens||{};for(var k in t){if(Object.prototype.hasOwnProperty.call(t,k))r.style.setProperty(k,t[k]);}});})();';
 
 function buildSandboxedHtmlDocument(rawHtml: string): string {
   const { scheme, tokens } = readHostThemeTokens();
-  const injection = buildInjectedHead(tokens, scheme);
-  if (/<head\b[^>]*>/iu.test(rawHtml)) {
-    return rawHtml.replace(
-      /<head\b[^>]*>/iu,
-      (match) => `${match}${injection}`,
-    );
+  const vars = Object.entries(tokens)
+    .map(([key, value]) => `${key}:${value};`)
+    .join("");
+
+  const doc = new DOMParser().parseFromString(rawHtml, "text/html");
+  for (const meta of Array.from(doc.querySelectorAll("meta[http-equiv]"))) {
+    const equiv = meta.getAttribute("http-equiv")?.trim().toLowerCase();
+    if (equiv === "content-security-policy" || equiv === "refresh") {
+      meta.remove();
+    }
   }
-  if (/<html\b[^>]*>/iu.test(rawHtml)) {
-    return rawHtml.replace(
-      /<html\b[^>]*>/iu,
-      (match) => `${match}<head>${injection}</head>`,
-    );
+
+  let head = doc.head;
+  if (!head) {
+    head = doc.createElement("head");
+    doc.documentElement.prepend(head);
   }
-  return `<!DOCTYPE html><html><head><meta charset="utf-8">${injection}</head><body>${rawHtml}</body></html>`;
+
+  const cspMeta = doc.createElement("meta");
+  cspMeta.setAttribute("http-equiv", "Content-Security-Policy");
+  cspMeta.setAttribute("content", SANDBOX_CSP);
+
+  const styleEl = doc.createElement("style");
+  styleEl.setAttribute("data-sage-tokens", "");
+  styleEl.textContent = `:root{color-scheme:${scheme};${vars}}html,body{background:var(--background);color:var(--foreground);font-family:var(--font-sans);margin:0;}`;
+
+  const themeScript = doc.createElement("script");
+  themeScript.textContent = THEME_SYNC_SCRIPT;
+
+  const injectedNodes: Node[] = [cspMeta];
+  if (!doc.querySelector("meta[charset]")) {
+    const charsetMeta = doc.createElement("meta");
+    charsetMeta.setAttribute("charset", "utf-8");
+    injectedNodes.push(charsetMeta);
+  }
+  injectedNodes.push(styleEl, themeScript);
+  head.prepend(...injectedNodes);
+
+  return `<!DOCTYPE html>${doc.documentElement.outerHTML}`;
 }
 
 export function ArtifactHtmlView({

@@ -1,6 +1,7 @@
 interface DiffLine {
   kind: "context" | "add" | "del";
   text: string;
+  key: string;
 }
 
 const MAX_DIFF_LINES = 800;
@@ -30,9 +31,18 @@ function computeLineDiff(
   }
 
   const out: DiffLine[] = [];
-  const push = (kind: DiffLine["kind"], text: string) =>
-    out.push({ kind, text });
-  for (let i = 0; i < prefix; i += 1) push("context", a[i]);
+  const push = (
+    kind: DiffLine["kind"],
+    text: string,
+    oldLine: number | null,
+    newLine: number | null,
+  ) =>
+    out.push({
+      kind,
+      text,
+      key: `${kind}:${oldLine ?? ""}:${newLine ?? ""}`,
+    });
+  for (let i = 0; i < prefix; i += 1) push("context", a[i], i + 1, i + 1);
   const aMid = a.slice(prefix, a.length - suffix);
   const bMid = b.slice(prefix, b.length - suffix);
 
@@ -52,23 +62,38 @@ function computeLineDiff(
     let j = 0;
     while (i < n && j < m) {
       if (aMid[i] === bMid[j]) {
-        push("context", aMid[i++]);
+        push("context", aMid[i], prefix + i + 1, prefix + j + 1);
+        i += 1;
         j += 1;
       } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-        push("del", aMid[i++]);
+        push("del", aMid[i], prefix + i + 1, null);
+        i += 1;
       } else {
-        push("add", bMid[j++]);
+        push("add", bMid[j], null, prefix + j + 1);
+        j += 1;
       }
     }
-    while (i < n) push("del", aMid[i++]);
-    while (j < m) push("add", bMid[j++]);
+    while (i < n) {
+      push("del", aMid[i], prefix + i + 1, null);
+      i += 1;
+    }
+    while (j < m) {
+      push("add", bMid[j], null, prefix + j + 1);
+      j += 1;
+    }
   } else {
-    for (const line of aMid) push("del", line);
-    for (const line of bMid) push("add", line);
+    for (let i = 0; i < aMid.length; i += 1) {
+      push("del", aMid[i], prefix + i + 1, null);
+    }
+    for (let j = 0; j < bMid.length; j += 1) {
+      push("add", bMid[j], null, prefix + j + 1);
+    }
   }
 
-  for (let i = a.length - suffix; i < a.length; i += 1) {
-    push("context", a[i]);
+  for (let offset = 0; offset < suffix; offset += 1) {
+    const oldIndex = a.length - suffix + offset;
+    const newIndex = b.length - suffix + offset;
+    push("context", a[oldIndex], oldIndex + 1, newIndex + 1);
   }
   return { lines: out, truncated };
 }
@@ -96,9 +121,9 @@ export function ArtifactDiffView({
         {truncated ? <span>Truncated at {MAX_DIFF_LINES} lines</span> : null}
       </div>
       <pre className="artifact-diff__lines">
-        {lines.map((line, index) => (
+        {lines.map((line) => (
           <div
-            key={index}
+            key={line.key}
             className={`artifact-diff__line artifact-diff__line--${line.kind}`}
           >
             <span className="artifact-diff__gutter" aria-hidden="true">

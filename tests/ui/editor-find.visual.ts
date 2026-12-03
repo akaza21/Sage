@@ -8,7 +8,7 @@ import {
 } from "./shared/visualBrowserPrimitives";
 
 // EP-04 Find and Replace, driven through real keys in Chromium. Replace is
-// Cmd+Option+F and Replace all Cmd+Enter on macOS, as in VS Code.
+// Cmd+Option+F and Replace all Cmd+Enter on macOS.
 const apple = process.platform === "darwin";
 const REPLACE = apple ? "Meta+Alt+f" : "Control+h";
 const REPLACE_ALL = apple ? "Meta+Enter" : "Control+Alt+Enter";
@@ -52,7 +52,7 @@ test.describe("Editor Find and Replace", () => {
     await expect(page.locator(".cm-findMatch")).toHaveCount(3);
     await expect(page.locator(".cm-findMatch--current")).toHaveCount(1);
 
-    // Whole word and regex from the keyboard, as in VS Code.
+    // Whole word and regex toggles from the keyboard.
     await query.fill("count\\((\\w+)\\)");
     await expect(status).toHaveText("No matches");
     await query.press(apple ? "Meta+Alt+r" : "Alt+r");

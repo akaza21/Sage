@@ -66,7 +66,7 @@ test("CP-43: Branch in new chat forks above the parent and links back", async ({
     "Fork from this message in the current workspace",
   );
   await expect(dialog.getByText(/worktree/i)).toHaveCount(0);
-  // Codex s2/f0055: a #2a2a2a dialog whose focused first option shows no
+  // The #2a2a2a dialog focuses its first option with no
   // fill or ring after a pointer open; hover fills it.
   await expect(dialog).toHaveCSS("background-color", "rgb(42, 42, 42)");
   await expect(options.first()).toBeFocused();
@@ -100,14 +100,14 @@ test("CP-43: Branch in new chat forks above the parent and links back", async ({
   await expect(page.locator(".agent-task-header__title").first()).toHaveText(
     `${parentTitle} (2)`,
   );
-  // The sidebar lists the fork directly above its parent (Codex s2/f0063).
+  // The sidebar lists the fork directly above its parent.
   const rows = page.getByRole("button", {
     name: new RegExp(`^Open chat ${parentTitle}`),
   });
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText(`${parentTitle} (2)`);
   await expect(rows.nth(1)).toHaveText(parentTitle);
-  // Like Codex (s2/f0064-f0066) the fork takes over the current pane alone,
+  // The fork takes over the current pane alone,
   // never paired with its parent: the parent's history up to the forked
   // answer sits read-only above the divider, and the fork has no forkable
   // answer of its own yet.
@@ -135,7 +135,7 @@ test("CP-43: Branch in new chat forks above the parent and links back", async ({
   const linkBox = (await link.boundingBox())!;
   expect(historyBox.y + historyBox.height).toBeLessThanOrEqual(linkBox.y);
   await expectSurfaceRendered(workbench);
-  // The inherited answer keeps a usable "…", offering only Copy (s2/f0066).
+  // The inherited answer keeps a usable "…", offering only Copy.
   await inherited
     .getByRole("button", { name: "More actions", exact: true })
     .last()

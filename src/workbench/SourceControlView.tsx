@@ -214,9 +214,12 @@ export function SourceControlView() {
             }
             onGroupAction={runGroupAction}
           />
-          {[checkoutError, remoteError].map((failure, index) =>
+          {[
+            { id: "checkout", failure: checkoutError },
+            { id: "remote", failure: remoteError },
+          ].map(({ id, failure }) =>
             failure?.rootId === repository.rootId ? (
-              <p key={index} className="sidebar__error" role="alert">
+              <p key={id} className="sidebar__error" role="alert">
                 {failure.message}
               </p>
             ) : null,

@@ -106,7 +106,7 @@ describe("Subagent activity rows", () => {
     expect(screen.getAllByRole("status")).toHaveLength(1);
   });
 
-  it("keeps one row per run that reads started working until every child finished (s4/f0244, f0485)", () => {
+  it("keeps one row per run that reads started working until every child finished", () => {
     const spawn = (key: string, state: string) => ({
       ...child(key, "", state),
       id: `spawn-${key}` as Collaboration["id"],

@@ -117,7 +117,7 @@ const BUILDERS = {
 } as const;
 
 describe("visual scenario surface ownership", () => {
-  it("folds completed thinking into a collapsed row and rolls adjacent tools into one activity row", async () => {
+  it("folds completed thinking into a collapsed row and groups adjacent same-family tools", async () => {
     const next = buildAgentPages("agent-activity-family")![0];
     expect(next.turns[0].items[0]).toMatchObject({
       kind: "thoughtSummary",
@@ -126,19 +126,36 @@ describe("visual scenario surface ownership", () => {
     const { container } = render(
       createElement(AcpChatProjection, { page: next, active: true }),
     );
+    await waitFor(() =>
+      expect(
+        container.querySelector<HTMLDetailsElement>(
+          'details[data-activity-kind="thought"]',
+        ),
+      ).not.toBeNull(),
+    );
     const thought = container.querySelector<HTMLDetailsElement>(
       'details[data-activity-kind="thought"]',
     );
-    expect(thought).not.toBeNull();
     expect(thought?.open).toBe(false);
-    // Consecutive tools share one row (Codex live parity §8); the plan,
-    // error and unsupported cards stay separate. The live search names the row.
-    await waitFor(() =>
-      expect(container.querySelectorAll(".acp-tool-rollup")).toHaveLength(1),
-    );
+    // Adjacent tools roll up within one kind family (search + read share
+    // "Exploring files"), while distinct families and plan/error/unsupported
+    // cards stay separate.
+    const toolRollups = [
+      ...container.querySelectorAll(
+        '.acp-tool-rollup:not([data-activity-kind="thought"])',
+      ),
+    ];
+    expect(toolRollups).toHaveLength(4);
     expect(
-      container.querySelector(".acp-tool-rollup__label")?.textContent,
-    ).toBe("Search workspace");
+      toolRollups.map(
+        (row) => row.querySelector(".acp-tool-rollup__label")?.textContent,
+      ),
+    ).toEqual([
+      expect.stringContaining("npm test"),
+      "Exploring files",
+      "Searched the web",
+      "Inspect extension state",
+    ]);
   });
 
   it("renders the live-thinking scenario as one bounded plain-text line", async () => {

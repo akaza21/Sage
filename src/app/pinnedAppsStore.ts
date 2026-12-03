@@ -69,15 +69,30 @@ interface PinnedAppsState {
 
 let listenerInstalled = false;
 let currentObservedProjectId: string | null = null;
+let requestSequence = 0;
+
+function isCurrentRequest(seq: number, projectId: string | null): boolean {
+  return seq === requestSequence && projectId === currentObservedProjectId;
+}
 
 function ensureNativeListener() {
   if (listenerInstalled || !isTauriRuntime()) return;
   listenerInstalled = true;
   void import("@tauri-apps/api/event")
     .then(({ listen }) =>
-      listen("browser:pinned-apps-changed", () => {
-        void usePinnedAppsStore.getState().refresh(currentObservedProjectId);
-      }),
+      listen<{ projectId?: string | null }>(
+        "browser:pinned-apps-changed",
+        ({ payload }) => {
+          if (
+            payload?.projectId == null ||
+            payload.projectId === currentObservedProjectId
+          ) {
+            void usePinnedAppsStore
+              .getState()
+              .refresh(currentObservedProjectId);
+          }
+        },
+      ),
     )
     .catch(() => {
       listenerInstalled = false;
@@ -92,6 +107,7 @@ export const usePinnedAppsStore = create<PinnedAppsState>((set, get) => ({
   clearError: () => set({ error: null }),
   refresh: async (projectId) => {
     currentObservedProjectId = projectId;
+    const seq = ++requestSequence;
     ensureNativeListener();
     if (!isTauriRuntime()) {
       set({ loadedProjectKey: projectId ?? "__none__", loading: false });
@@ -100,6 +116,7 @@ export const usePinnedAppsStore = create<PinnedAppsState>((set, get) => ({
     set({ loading: true });
     try {
       const apps = await listPinnedApps(projectId);
+      if (!isCurrentRequest(seq, projectId)) return;
       set({
         apps: apps.slice(0, MAX_SIDEBAR_PINNED_APPS),
         loadedProjectKey: projectId ?? "__none__",
@@ -107,6 +124,7 @@ export const usePinnedAppsStore = create<PinnedAppsState>((set, get) => ({
         error: null,
       });
     } catch (cause) {
+      if (!isCurrentRequest(seq, projectId)) return;
       set({
         loading: false,
         error: String(cause).slice(0, 240),
@@ -127,7 +145,7 @@ export const usePinnedAppsStore = create<PinnedAppsState>((set, get) => ({
           ),
         }));
       }
-      await get().refresh(projectId);
+      await get().refresh(currentObservedProjectId ?? projectId);
       return created;
     } catch (cause) {
       set({ error: String(cause).slice(0, 240) });
@@ -138,7 +156,7 @@ export const usePinnedAppsStore = create<PinnedAppsState>((set, get) => ({
     if (!isTauriRuntime()) return null;
     try {
       const updated = await updatePinnedApp(input);
-      await get().refresh(projectId);
+      await get().refresh(currentObservedProjectId ?? projectId);
       return updated;
     } catch (cause) {
       set({ error: String(cause).slice(0, 240) });
@@ -147,10 +165,13 @@ export const usePinnedAppsStore = create<PinnedAppsState>((set, get) => ({
   },
   reorder: async (orderedIds, projectId) => {
     if (!isTauriRuntime()) return;
+    const seq = ++requestSequence;
     try {
       const apps = await reorderPinnedApps(orderedIds, projectId);
+      if (!isCurrentRequest(seq, projectId)) return;
       set({ apps: apps.slice(0, MAX_SIDEBAR_PINNED_APPS), error: null });
     } catch (cause) {
+      if (!isCurrentRequest(seq, projectId)) return;
       set({ error: String(cause).slice(0, 240) });
     }
   },
@@ -158,7 +179,7 @@ export const usePinnedAppsStore = create<PinnedAppsState>((set, get) => ({
     if (!isTauriRuntime()) return;
     try {
       await unpinBrowserApp(appId);
-      await get().refresh(projectId);
+      await get().refresh(currentObservedProjectId ?? projectId);
     } catch (cause) {
       set({ error: String(cause).slice(0, 240) });
     }

@@ -40,7 +40,7 @@ import type { StreamRuns } from "./streamTail";
 import type nextStreamRuns from "./streamTail";
 
 // Loaded lazily to stay out of the first Chat; text streams undecorated until
-// it is ready (s5/f0309).
+// it is ready.
 let tracker: typeof nextStreamRuns | null = null;
 let loading: Promise<void> | null = null;
 

@@ -59,7 +59,7 @@ async function installTurn(page: Page, stopped: boolean) {
 
 test.use({ deviceScaleFactor: 1 });
 
-/** The latest answer's row; earlier Turns keep their own (s2/f0149). */
+/** The latest answer's row; earlier Turns keep their own. */
 const footerActions = (pane: Locator) =>
   pane.locator(".acp-turn").last().locator(":scope > .chat-transcript-actions");
 

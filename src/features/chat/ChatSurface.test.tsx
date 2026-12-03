@@ -686,7 +686,7 @@ describe("ChatSurface ACP resource integration", () => {
     ).toHaveAttribute("aria-disabled", "false");
   });
 
-  it("gives a side chat no project chip before or after its first turn (Codex s2/f0244)", () => {
+  it("gives a side chat no project chip before or after its first turn", () => {
     hooks.page = {
       ...projection(),
       turns: [],

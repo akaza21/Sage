@@ -43,7 +43,7 @@ function PanelBottomIcon() {
   );
 }
 
-/** Centered VS Code-style Command Center button for Editor mode. */
+/** Centered Command Center quick-open trigger for Editor mode. */
 export function EditorCommandCenter({ apple }: { apple: boolean }) {
   const project = useWorkbenchStore((state) => state.project);
   const label = !project

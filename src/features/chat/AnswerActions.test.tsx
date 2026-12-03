@@ -112,7 +112,7 @@ it("completes without a placeholder row before the worked summary", async () => 
   ).toBeNull();
 });
 
-it("keeps a copy row under every completed answer, the latest included (Codex s2/f0149)", async () => {
+it("keeps a copy row under every completed answer, the latest included", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   presentation(twoTurns());
@@ -234,7 +234,7 @@ it("announces Copy on an inherited answer through the transcript's feedback", as
   expect(announce).toHaveBeenCalledExactlyOnceWith("Copied");
 });
 
-it("shows the answer's own time in the row, and none without a real time (s2/f0093)", () => {
+it("shows the answer's own time in the row, and none without a real time", () => {
   const projection = twoTurns();
   presentation(projection);
   const time = within(

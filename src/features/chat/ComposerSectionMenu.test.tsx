@@ -23,7 +23,7 @@ afterEach(() => {
   useWorkbenchStore.setState(initialStore, true);
 });
 
-describe("ComposerSectionMenu sticky search and AGY-style slash commands", () => {
+describe("ComposerSectionMenu sticky search and grouped slash commands", () => {
   it("pins search in a sticky header, drops nested command inputs, and inserts slash commands into the composer textarea", async () => {
     (
       window as { __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown }

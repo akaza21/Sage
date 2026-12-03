@@ -298,7 +298,7 @@ export async function runAgentCanonicalTest(
   await assertAgentLandmarks(page);
   await settleTranscriptAtEnd(page);
   if (name === "agent-activity-family") {
-    // Codex live parity §8 (s1/f0423): consecutive tools share one row named
+    // Consecutive tools share one row named
     // by the live child; the plan, error and unsupported cards stay apart.
     await expect(page.locator(".acp-activity-card")).toHaveCount(3);
     const groups = page.locator(".acp-tool-rollup");

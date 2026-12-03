@@ -215,8 +215,8 @@ export function UsageReport({
           )}
           {!!visibleWindows.length && (
             <ul className="composer-usage__windows">
-              {visibleWindows.map((w, i) => (
-                <UsageLimit key={i} window={w} />
+              {visibleWindows.map((w) => (
+                <UsageLimit key={`${w.label}:${w.windowMinutes}`} window={w} />
               ))}
             </ul>
           )}

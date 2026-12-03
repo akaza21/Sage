@@ -91,7 +91,7 @@ for (const width of [720, 480]) {
     const badge = (await page
       .getByRole("button", { name: "Annotation 1", exact: true })
       .boundingBox())!;
-    // Codex s2/f0095: above the selection, so the rest of the answer and
+    // Positioned above the selection so the rest of the answer and
     // its action row stay visible; below is only a fallback.
     expect(field.y + field.height).toBeLessThanOrEqual(selected.y - 4);
     const overlaps =
@@ -125,7 +125,7 @@ test("CP-41: cap is visible, deletion renumbers and annotations alone can send",
   page,
 }) => {
   await openSelectionScenario(page);
-  // Each badge sits above its range end (Codex s2/f0113), so
+  // Each badge sits above its range end, so
   // the phrases skip a word to leave the next one's start uncovered.
   for (const phrase of [
     "The",
@@ -196,7 +196,7 @@ for (const width of [1872, 720, 480]) {
     });
     const fieldBox = (await field.boundingBox())!;
     const badgeBox = (await badge.boundingBox())!;
-    // Codex s2/f0095: field and badge are both visible, never stacked.
+    // Field and badge are both visible, never stacked.
     const overlaps =
       fieldBox.x < badgeBox.x + badgeBox.width &&
       fieldBox.x + fieldBox.width > badgeBox.x &&
@@ -210,7 +210,7 @@ for (const width of [1872, 720, 480]) {
       .getByRole("button", { name: "Save annotation" })
       .boundingBox())!;
     expect(save.x + save.width).toBeLessThanOrEqual(width);
-    // The badge chip icon is muted and outlined, not white (s2/f0113).
+    // The badge chip icon is muted and outlined, not white.
     await field.getByRole("textbox").press("Enter");
     await expect(page.locator(".annotation-chip svg").first()).toHaveCSS(
       "color",

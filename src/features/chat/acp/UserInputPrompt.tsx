@@ -30,22 +30,38 @@ import "./user-input-prompt.css";
 
 type PermissionProjectionItem = Extract<AcpItem, { kind: "permissionRequest" }>;
 
+function remainingSeconds(deadline: number | null): number | null {
+  return deadline === null
+    ? null
+    : Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+}
+
 function useSecondsLeft(deadline: number | null) {
-  const left = () =>
-    deadline === null
-      ? null
-      : Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-  const [seconds, setSeconds] = useState(left);
+  const [snapshot, setSnapshot] = useState<{
+    deadline: number | null;
+    seconds: number | null;
+  }>(() => ({
+    deadline,
+    seconds: remainingSeconds(deadline),
+  }));
   useEffect(() => {
     if (deadline === null) return;
-    const timer = setInterval(() => {
-      const next = left();
-      setSeconds(next);
+    let active = true;
+    const update = () => {
+      if (!active) return;
+      const next = remainingSeconds(deadline);
+      setSnapshot({ deadline, seconds: next });
       if (!next) clearInterval(timer);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [deadline]); // eslint-disable-line react-hooks/exhaustive-deps
-  return seconds;
+    };
+    const timer = setInterval(update, 1000);
+    queueMicrotask(update);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [deadline]);
+  if (deadline === null) return null;
+  return snapshot.deadline === deadline ? snapshot.seconds : null;
 }
 
 function countdown(seconds: number) {

@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { openScenario } from "./shared/visualBrowserPrimitives";
 
-/** VS Code's list and tree geometry the Editor tool views follow. */
+/** Compact list and tree geometry the Editor tool views follow. */
 const LIST_ROW_HEIGHT = 22;
 const TREE_INDENT = 8;
 const SEARCH_INPUT_HEIGHT = 26;
@@ -36,7 +36,7 @@ async function setActiveFileContent(page: Page, content: string) {
   }, content);
 }
 
-test.describe("Editor tool views at VS Code list density", () => {
+test.describe("Editor tool views at compact list density", () => {
   test.beforeEach(async ({ page }) => {
     await page.setViewportSize({ width: 1380, height: 880 });
     await page.emulateMedia({ reducedMotion: "reduce" });

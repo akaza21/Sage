@@ -763,7 +763,7 @@ test.describe("Agent Panel V1 conformance — centre conversation", () => {
     await expect(worked).toBeVisible();
     await expect(worked).toContainText(/^Worked/);
     await expect(worked).toHaveAttribute("aria-expanded", "false");
-    // Like Codex (s2/f0011), a collapsed Worked shows no activity rows.
+    // A collapsed Worked disclosure shows no activity rows.
     await expect(toolRollup(page)).toHaveCount(0);
     await revealWorkedContent(toolRollup(page).locator("summary"));
 
@@ -794,7 +794,7 @@ test.describe("Agent Panel V1 conformance — centre conversation", () => {
     ).toHaveAttribute("aria-label", /, Completed, \S+$/);
     await expect(
       summary.locator(".acp-tool-rollup__duration"),
-      "Codex rows carry no visible duration",
+      "Activity rows carry no visible duration",
     ).toHaveCount(0);
     await expect(
       summary.locator(".acp-tool-rollup__chevron"),
@@ -851,7 +851,7 @@ test.describe("Agent Panel V1 conformance — centre conversation", () => {
       /acp-live-shimmer/,
     );
     await expect(liveRow.locator("summary .acp-state")).toHaveCount(0);
-    // Codex live parity §8: the shimmer alone shows a running row; no
+    // The shimmer alone shows a running row; no
     // spinner or state chip. The state stays in the accessible name.
     await expect(liveRow.locator("summary .acp-tool-running")).toHaveCount(0);
     await expect(liveRow.locator(":scope > summary")).toHaveAttribute(

@@ -148,7 +148,7 @@ describe("keymap registry conformance", () => {
     ]);
   });
 
-  it("labels Replace and Find next the way VS Code does on each platform", () => {
+  it("labels Replace and Find next with platform-native shortcuts", () => {
     const labels = (id: string) =>
       [false, true].map((apple) =>
         formatKeymapChords(keymapBinding(id), apple).join(" "),

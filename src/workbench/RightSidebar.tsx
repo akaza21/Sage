@@ -27,8 +27,8 @@ const views: Array<{
 
 const sidebarPanelId = "project-tools-panel";
 
-/** VS Code's Source Control count: the listed changes across the roots and
- * the repositories found one level down. */
+/** Source Control pending-change count across the workspace roots and
+ * repositories discovered one level down. */
 function pendingChanges({ repositories, repositorySummaries }: WorkbenchState) {
   let count = 0;
   for (const root of repositories.roots) count += root.changes.length;
@@ -75,7 +75,7 @@ export function RightSidebar({ compact }: { compact: boolean }) {
 
   function selectView(id: SidebarView) {
     if (sidebarOpen && sidebarView === id) {
-      // As in VS Code, the shown view's item hides the docked side bar.
+      // Clicking the already-active view item collapses the docked side bar.
       if (compact) panelRef.current?.focus();
       else toggleSidebar();
       return;

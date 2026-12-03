@@ -25,51 +25,51 @@ import {
 } from "../harness/harnessSignIn";
 import { useAgentSettingsState } from "../settings/agentSettingsState";
 
-const C = 113.1;
-const EV = "sage:usage";
-const NAMES = {
+const RING_CIRCUMFERENCE = 113.1;
+const USAGE_EVENT_NAME = "sage:usage";
+const PROVIDER_NAMES = {
   "claude-code": "Claude Code",
   codex: "Codex",
   antigravity: "Antigravity",
 } as const;
-const IDS = Object.keys(NAMES) as UsageProviderId[];
-const BADGE: Record<string, string> = {
+const PROVIDER_IDS = Object.keys(PROVIDER_NAMES) as UsageProviderId[];
+const SIGN_IN_BADGES: Record<string, string> = {
   signedIn: "Signed in",
   signedOut: "Signed out",
   checking: "Checking…",
   refused: "Sign-in needed",
 };
 
-function windowTitle({ label, windowMinutes: m }: QuotaWindowSummary) {
+function windowTitle({ label, windowMinutes }: QuotaWindowSummary) {
   const span =
-    m === 10_080
+    windowMinutes === 10_080
       ? label
         ? "weekly"
         : "Weekly"
-      : m % 1_440
-        ? m % 60
-          ? `${m}-minute`
-          : `${m / 60}-hour`
-        : `${m / 1_440}-day`;
+      : windowMinutes % 1_440
+        ? windowMinutes % 60
+          ? `${windowMinutes}-minute`
+          : `${windowMinutes / 60}-hour`
+        : `${windowMinutes / 1_440}-day`;
   return `${label ? (/\b(\d+[hmd]|weekly|daily)\b/i.test(label) ? label : `${label} ${span}`) : span} limit`;
 }
 
-function resetText(at: number) {
-  const m = Math.round((at - Date.now()) / 6e4);
-  if (m <= 1) return "Resets soon";
-  if (m < 60) return `Resets in ${m}m`;
-  const d = new Date(at);
-  const sameDay = d.toDateString() === new Date().toDateString();
-  const fmt = (weekday?: "short") =>
-    d.toLocaleString(undefined, {
+function resetText(resetAtMs: number) {
+  const minutesUntilReset = Math.round((resetAtMs - Date.now()) / 6e4);
+  if (minutesUntilReset <= 1) return "Resets soon";
+  if (minutesUntilReset < 60) return `Resets in ${minutesUntilReset}m`;
+  const resetDate = new Date(resetAtMs);
+  const sameDay = resetDate.toDateString() === new Date().toDateString();
+  const formatTime = (weekday?: "short") =>
+    resetDate.toLocaleString(undefined, {
       weekday,
       hour: "numeric",
       minute: "2-digit",
     });
-  return `Resets ${m < 1440 && sameDay ? `in ${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""} (${fmt()})` : fmt(sameDay ? undefined : "short")}`;
+  return `Resets ${minutesUntilReset < 1440 && sameDay ? `in ${Math.floor(minutesUntilReset / 60)}h${minutesUntilReset % 60 ? ` ${minutesUntilReset % 60}m` : ""} (${formatTime()})` : formatTime(sameDay ? undefined : "short")}`;
 }
 
-export type UsageProviderId = keyof typeof NAMES;
+export type UsageProviderId = keyof typeof PROVIDER_NAMES;
 
 /** Focused quota and sign-in summary for Claude Code, Codex, and Antigravity. */
 export function ProviderUsageRings({
@@ -79,73 +79,85 @@ export function ProviderUsageRings({
   providerId?: UsageProviderId;
   onClose?: () => void;
 }) {
-  const harnesses = useWorkbenchStore((s) => s.harnesses);
+  const harnesses = useWorkbenchStore((state) => state.harnesses);
   useSyncExternalStore(subscribeHarnessSignIn, harnessSignInRevision);
   const [data, setData] = useState<ProviderUsageSummary | null>(null);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const alive = useRef(true);
+  const [error, setError] = useState<string | null>(null);
+  const seqRef = useRef(0);
   const visibleIds = providerId
     ? [providerId]
-    : IDS.filter((id) => id !== IDS[2] || harnesses.some((h) => h.id === id));
-
-  const read = (refresh: boolean) => {
-    ensureHarnessSignInChecked(IDS);
-    if (isTauriRuntime())
-      void acpProviderUsageDesktop.read(refresh).then(
-        (next) => {
-          if (!alive.current) return;
-          setData(next);
-          setBusy(false);
-          dispatchEvent(new CustomEvent(EV, { detail: next }));
-        },
-        (e: unknown) =>
-          alive.current &&
-          (setErr((e as Error)?.message ?? String(e)), setBusy(false)),
+    : PROVIDER_IDS.filter(
+        (id) =>
+          id !== "antigravity" ||
+          harnesses.some((harness) => harness.id === id),
       );
+
+  const runProbe = (refresh: boolean) => {
+    ensureHarnessSignInChecked(PROVIDER_IDS);
+    const requestSeq = ++seqRef.current;
+    if (!isTauriRuntime()) return;
+    void acpProviderUsageDesktop.read(refresh).then(
+      (next) => {
+        if (requestSeq !== seqRef.current) return;
+        setData(next);
+        setError(null);
+        setBusy(false);
+        dispatchEvent(new CustomEvent(USAGE_EVENT_NAME, { detail: next }));
+      },
+      (cause: unknown) => {
+        if (requestSeq !== seqRef.current) return;
+        setError((cause as Error)?.message ?? String(cause));
+        setBusy(false);
+      },
+    );
   };
 
   useEffect(() => {
-    alive.current = true;
-    const onUsage = (e: Event) => {
-      const next = (e as CustomEvent<ProviderUsageSummary | null>).detail;
-      if (alive.current && next?.quotas) {
+    const onUsage = (event: Event) => {
+      const next = (event as CustomEvent<ProviderUsageSummary | null>).detail;
+      if (next?.quotas) {
         setData(next);
+        setError(null);
         setBusy(false);
       }
     };
-    addEventListener(EV, onUsage);
-    read(false);
-    read(true);
+    addEventListener(USAGE_EVENT_NAME, onUsage);
+    runProbe(false);
     return () => {
-      alive.current = false;
-      removeEventListener(EV, onUsage);
+      seqRef.current += 1;
+      removeEventListener(USAGE_EVENT_NAME, onUsage);
     };
   }, []);
 
   return (
     <section className="ur-sec" aria-label="Provider usage">
-      {err && <p className="composer__harness-error">{err}</p>}
+      {error && <p className="composer__harness-error">{error}</p>}
       <div className="ur-list">
         {visibleIds.map((id) => {
-          const h = harnesses.find((item) => item.id === id);
-          const q = data?.quotas.find(
-            ({ harnessId: k }) => k === id || k.startsWith(`${id}-`),
+          const harness = harnesses.find((item) => item.id === id);
+          const providerName = harness?.name ?? PROVIDER_NAMES[id];
+          const quota = data?.quotas.find(
+            ({ harnessId }) =>
+              harnessId === id || harnessId.startsWith(`${id}-`),
           );
-          const signIn = harnessSignInStatus(id).state;
-          const needsSignIn = signIn === "signedOut" || signIn === "refused";
-          const canSignIn = h?.installState === "available" && needsSignIn;
+          const signInState = harnessSignInStatus(id).state;
+          const needsSignIn =
+            signInState === "signedOut" || signInState === "refused";
+          const canSignIn =
+            harness?.installState === "available" && needsSignIn;
           const badge =
-            (q?.plan && `${q.plan} plan`) ||
-            (q?.remainingCredits != null && `${q.remainingCredits} credits`) ||
-            BADGE[signIn];
+            (quota?.plan && `${quota.plan} plan`) ||
+            (quota?.remainingCredits != null &&
+              `${quota.remainingCredits} credits`) ||
+            SIGN_IN_BADGES[signInState];
           return (
             <div key={id} className="ur-provider">
               <div className="ur-hd">
                 <div className="ur-top">
-                  <span className="ur-ttl">{h?.name ?? NAMES[id]}</span>
+                  <span className="ur-ttl">{providerName}</span>
                   {badge && (
-                    <span className="ur-bdg" data-state={signIn}>
+                    <span className="ur-bdg" data-state={signInState}>
                       {badge}
                     </span>
                   )}
@@ -154,9 +166,13 @@ export function ProviderUsageRings({
                   <button
                     type="button"
                     className="ur-ref"
-                    aria-label="Refresh provider usage"
+                    aria-label={`Refresh ${providerName} usage`}
                     disabled={busy}
-                    onClick={() => (setBusy(true), setErr(null), read(true))}
+                    onClick={() => {
+                      setError(null);
+                      setBusy(isTauriRuntime());
+                      runProbe(true);
+                    }}
                   >
                     <RefreshCw size={12} aria-hidden />
                   </button>
@@ -174,20 +190,20 @@ export function ProviderUsageRings({
                   </button>
                 </div>
               </div>
-              {q?.windows.length ? (
+              {quota?.windows.length ? (
                 <ul className="ur-windows">
-                  {q.windows.map((w) => {
-                    const pct = Math.max(
+                  {quota.windows.map((window) => {
+                    const usedPercent = Math.max(
                       0,
-                      Math.min(100, Math.round(w.usedPercent)),
+                      Math.min(100, Math.round(window.usedPercent)),
                     );
                     return (
                       <li
-                        key={`${w.label}:${w.windowMinutes}`}
+                        key={`${window.label}:${window.windowMinutes}`}
                         className="ur-card"
                       >
                         <div
-                          className={`ur-ring ur-ring--sm ${pct >= 85 ? "ur-bad" : pct >= 60 ? "ur-warn" : "ur-ok"}`}
+                          className={`ur-ring ur-ring--sm ${usedPercent >= 85 ? "ur-bad" : usedPercent >= 60 ? "ur-warn" : "ur-ok"}`}
                         >
                           <svg
                             width={32}
@@ -201,21 +217,23 @@ export function ProviderUsageRings({
                               cx={22}
                               cy={22}
                               r={18}
-                              strokeDasharray={C}
-                              strokeDashoffset={C * (1 - pct / 100)}
+                              strokeDasharray={RING_CIRCUMFERENCE}
+                              strokeDashoffset={
+                                RING_CIRCUMFERENCE * (1 - usedPercent / 100)
+                              }
                             />
                           </svg>
                         </div>
                         <div className="ur-meta">
                           <div className="ur-win-row">
                             <span className="ur-win-title">
-                              {windowTitle(w)}
+                              {windowTitle(window)}
                             </span>
-                            <span className="ur-win-left">{`${100 - pct}% left`}</span>
+                            <span className="ur-win-left">{`${100 - usedPercent}% left`}</span>
                           </div>
-                          {!!w.resetsAtMs && (
+                          {!!window.resetsAtMs && (
                             <span className="ur-sub">
-                              {resetText(w.resetsAtMs)}
+                              {resetText(window.resetsAtMs)}
                             </span>
                           )}
                         </div>
@@ -226,7 +244,7 @@ export function ProviderUsageRings({
               ) : (
                 <div className="ur-card">
                   <span className="ur-sub">
-                    {h && h.installState !== "available"
+                    {harness && harness.installState !== "available"
                       ? "Not installed"
                       : needsSignIn
                         ? "Sign in to track usage"
@@ -243,7 +261,7 @@ export function ProviderUsageRings({
 }
 
 function railPopover(
-  p: {
+  popoverProps: {
     menuId?: string;
     triggerRef: RefObject<HTMLElement | null>;
     onClose: () => void;
@@ -252,23 +270,27 @@ function railPopover(
   kind: string,
   body: ReactNode,
 ) {
-  const cls = `rail-${kind}-popover`;
+  const popoverClass = `rail-${kind}-popover`;
   return (
     <MenuPopover
       open
       focusStrategy="none"
-      id={p.menuId || cls}
-      triggerRef={p.triggerRef}
+      id={popoverProps.menuId || popoverClass}
+      triggerRef={popoverProps.triggerRef}
       ariaLabel={ariaLabel}
-      className={`rail-popover ${cls}`}
-      positionAt={(el) => {
-        const r = p.triggerRef.current!.getBoundingClientRect();
+      className={`rail-popover ${popoverClass}`}
+      positionAt={(element) => {
+        const triggerRect =
+          popoverProps.triggerRef.current!.getBoundingClientRect();
         return {
-          left: r.right + 8,
-          top: Math.max(8, r.bottom - el.getBoundingClientRect().height),
+          left: triggerRect.right + 8,
+          top: Math.max(
+            8,
+            triggerRect.bottom - element.getBoundingClientRect().height,
+          ),
         };
       }}
-      onDismiss={p.onClose}
+      onDismiss={popoverProps.onClose}
     >
       {body}
     </MenuPopover>
@@ -284,7 +306,7 @@ export function ProviderUsagePopover(props: {
 }) {
   return railPopover(
     props,
-    `${props.providerId ? NAMES[props.providerId] : "Provider"} usage and sign-in`,
+    `${props.providerId ? PROVIDER_NAMES[props.providerId] : "Provider"} usage and sign-in`,
     "usage",
     <ProviderUsageRings
       providerId={props.providerId}

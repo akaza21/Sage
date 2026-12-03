@@ -95,8 +95,8 @@ for (const width of [1888, 720, 480]) {
     }) => {
       await open(page, "commands");
       await page.locator(".chat-transcript-work__toggle").click();
-      // Worked reveals its groups closed (Codex s2/f0012-f0015); a group
-      // opens on its own click (s2/f0016-f0018).
+      // Worked reveals its groups closed; each group
+      // opens on its own click.
       const commandGroup = page.locator(
         ".chat-transcript-work__groups > .chat-transcript-work__row > .acp-tool-rollup",
       );
@@ -130,7 +130,7 @@ for (const width of [1888, 720, 480]) {
         .locator(".acp-turn__items > .acp-message--assistant")
         .boundingBox();
       expect(Math.abs(first!.x - row!.x)).toBeLessThanOrEqual(1);
-      // Codex s5/f0405: an open child stays inside the group's nested
+      // An open child stays inside the group's nested
       // scroll area (max 220px), so the card may be clipped by it.
       const scroller = group.locator(":scope > .acp-tool-rollup__items");
       expect(
@@ -414,7 +414,7 @@ for (const width of [1888, 720, 480]) {
           }),
         );
       expect(avatars).toHaveLength(2);
-      // Codex s4/f0485 (parity spec section 7): 14 px glyphs, one per child.
+      // Subagent rows render 14 px glyphs, one per child.
       expect(avatars[0].width).toBe(14);
       expect(avatars[1].width).toBe(14);
       expect(avatars[1].left - avatars[0].right).toBeGreaterThanOrEqual(4);

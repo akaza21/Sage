@@ -43,7 +43,7 @@ function root(
 }
 
 describe("rootGitDecorations", () => {
-  it("marks each changed File with VS Code's letter and tone", () => {
+  it("marks each changed File with its status letter and tone", () => {
     const marks = rootGitDecorations(
       root([
         change("src/app.ts", "modified"),

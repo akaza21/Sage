@@ -99,7 +99,7 @@ export function TurnFileActivity({
         </div>
       </header>
       <ul>
-        {visible.map((change, index) => {
+        {visible.map((change) => {
           const {
             resource,
             unavailable: missing,
@@ -111,7 +111,7 @@ export function TurnFileActivity({
               ? `${rootDisplayName(rootLabels, location.resource.rootId)} / ${location.resource.relativePath}`
               : location.label;
           return (
-            <li key={index}>
+            <li key={label}>
               <button
                 type="button"
                 disabled={!open || !resource}

@@ -178,7 +178,7 @@ test("CP-16 refs 01/06/07: observed subagents have coloured start and done glyph
     );
   });
   const pane = page.locator(".agent-chat-pane");
-  // Codex s4/f0244: one run keeps one row, still working while any child is.
+  // One run keeps one row, still working while any child is running.
   await expect(
     pane.getByText("Reviewer, Builder and Tester started working"),
   ).toBeVisible();

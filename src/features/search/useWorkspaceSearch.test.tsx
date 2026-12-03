@@ -519,7 +519,7 @@ describe("workspace Search state", () => {
       ["*.{ts,tsx}", ["a.ts", "b/c.tsx"], ["a.js", "b/c.tsxx"]],
       ["src/**/*.ts", ["src/a.ts", "src/b/c.ts"], ["x/src/a.ts"]],
     ])(
-      "makes %j match what VS Code matches",
+      "expands %j into the expected whole-path filter pattern",
       async (field, matching, other) => {
         const matches = pathGlobMatcher(await sentPatterns(field));
         for (const path of matching) expect(matches(path), path).toBe(true);

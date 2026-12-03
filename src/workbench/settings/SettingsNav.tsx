@@ -6,7 +6,7 @@ import {
   type SettingsPageId,
 } from "../../domain/settingsNavigation";
 
-/** The Editor settings page list, a column beside the rows like VS Code's. */
+/** The Editor settings page list, rendered in a column beside the setting rows. */
 export function SettingsNav({
   activePageId,
   matchingPageIds,

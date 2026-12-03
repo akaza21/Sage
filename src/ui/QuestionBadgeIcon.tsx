@@ -1,4 +1,4 @@
-/** Circular question icon with an accent notification dot (Antigravity parity). */
+/** Circular question icon with an accent notification dot. */
 export function QuestionBadgeIcon({
   size = 16,
   className,

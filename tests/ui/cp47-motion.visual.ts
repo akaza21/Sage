@@ -12,7 +12,7 @@ import {
 import { settleTranscriptAtEnd } from "./shared/visualBrowserPrimitives";
 
 /*
- * CP-47: Codex live motion parity (parity spec section 10). CSS animations do
+ * CP-47: Live transcript motion timing checks. CSS animations do
  * not follow page.clock, so timing checks pause each Web Animation and seek
  * it with currentTime instead of waiting on wall time.
  */
@@ -81,7 +81,7 @@ async function sampleAt(
 test.describe("CP-47 motion", () => {
   test.use({ viewport: { width: 1280, height: 900 } });
 
-  test("shimmer sweeps a fixed band left to right at 0.6 px/ms, then idles, on a 4 s period (s8/f0174-f0177)", async ({
+  test("shimmer sweeps a fixed band left to right at 0.6 px/ms, then idles, on a 4 s period", async ({
     page,
   }) => {
     await openActivity(page, "running");
@@ -101,7 +101,7 @@ test.describe("CP-47 motion", () => {
     // 840 px in 1400 ms is 0.6 px/ms, rising, so the band moves rightwards.
     expect((band(end) - band(start)) / 1400).toBeCloseTo(0.6, 2);
     expect(idle).toBe(end);
-    // The live header never shimmers (Codex s8 header stays #8b8b8b).
+    // The live header never shimmers (stays solid muted grey #8b8b8b).
     await expect(page.locator(".chat-transcript-work__heading")).toHaveCSS(
       "animation-name",
       "none",
@@ -206,7 +206,7 @@ test.describe("CP-47 chat motion", () => {
     await expect(button).toBeVisible();
     const [buttonBox, columnBox, composerBox] = await Promise.all([
       button.boundingBox(),
-      // The reading column, the Turn's first grid track (s2/f0046).
+      // The reading column, the Turn's first grid track.
       alpha.locator(".acp-turn__items").last().boundingBox(),
       alpha.locator("form.composer").boundingBox(),
     ]);
@@ -232,7 +232,7 @@ test.describe("CP-47 chat motion", () => {
       .toBeLessThanOrEqual(1);
   });
 
-  test("jump to latest travels to the end over about 320 ms, easing out (s2/f0046-f0048)", async ({
+  test("jump to latest travels to the end over about 320 ms, easing out", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -286,7 +286,7 @@ test.describe("CP-47 chat motion", () => {
     expect(arrived.at).toBeLessThanOrEqual(450);
   });
 
-  test("a multi-chunk replay fades each appended run on its own, so the newest words trail (s5/f0309)", async ({
+  test("a multi-chunk replay fades each appended run on its own, so the newest words trail", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 900 });

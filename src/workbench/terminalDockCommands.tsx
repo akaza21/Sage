@@ -96,7 +96,9 @@ export function connectTerminalDock(
 
 // eslint-disable-next-line react-refresh/only-export-components -- the store re-export above shares this lazy chunk
 function TerminalControls({ onToggle }: { onToggle: () => void }) {
-  const { visible, ready, error } = useTerminalDockStore();
+  const visible = useTerminalDockStore((state) => state.visible);
+  const ready = useTerminalDockStore((state) => state.ready);
+  const error = useTerminalDockStore((state) => state.error);
   return (
     <>
       {error ? <span role="status">{error}</span> : null}

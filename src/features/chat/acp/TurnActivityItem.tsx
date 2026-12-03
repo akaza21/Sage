@@ -168,8 +168,8 @@ export const ItemView = memo(
             className="acp-activity__edit-reference"
             data-item-id={item.id}
           >
-            {item.payload.changes.map((change, index) => (
-              <p key={index}>{change.summary}</p>
+            {item.payload.changes.map((change) => (
+              <p key={change.summary}>{change.summary}</p>
             ))}
           </article>
         );

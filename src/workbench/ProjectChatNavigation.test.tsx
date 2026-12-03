@@ -166,7 +166,7 @@ it("shows a trailing question badge icon without an inline pill when a chat awai
   expect(screen.queryByRole("img", { name: "Needs input" })).toBeNull();
 });
 
-it("keeps the parent row selected while its side chat has focus (Codex s2/f0244)", () => {
+it("keeps the parent row selected while its side chat has focus", () => {
   seedChats();
   useWorkbenchStore.setState({ activeTabId: "side-1" });
   useSideChatState.setState({

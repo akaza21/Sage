@@ -89,8 +89,13 @@ it("sends input up to 4,096 UTF-8 bytes and rejects empty or larger input", asyn
   const accepted = ["x".repeat(4_096), "é".repeat(2_048)];
   for (const text of accepted) await writeUserTerminal(scope, handle, text);
   expect(received).toEqual(accepted);
-  for (const text of ["", "x".repeat(4_097), "é".repeat(2_048) + "x"])
-    await expect(writeUserTerminal(scope, handle, text)).rejects.toThrow();
+  await expect(writeUserTerminal(scope, handle, "")).rejects.toThrow(
+    "Invalid terminal input",
+  );
+  for (const text of ["x".repeat(4_097), "é".repeat(2_048) + "x"])
+    await expect(writeUserTerminal(scope, handle, text)).rejects.toThrow(
+      "4096",
+    );
   expect(received).toEqual(accepted);
 });
 

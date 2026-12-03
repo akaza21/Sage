@@ -122,7 +122,7 @@ const findToggle = (id: string, label: string, key: string) =>
   });
 
 /**
- * Shortcuts the find bar handles itself, as in VS Code. A test keeps
+ * Shortcuts the find bar handles directly. A test keeps
  * `FileFindBar.tsx` answering the same chords.
  */
 export const FIND_BAR_BINDINGS: readonly DescribedKeymapBinding[] =

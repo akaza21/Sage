@@ -140,8 +140,8 @@ describe("nextStreamRuns target", () => {
   });
 });
 
-describe("ChatMarkdown appended-text fade (Codex s5/f0309)", () => {
-  it("marks only appended runs of a growing paragraph and keeps each through the next chunks (f0309)", () => {
+describe("ChatMarkdown appended-text fade", () => {
+  it("marks only appended runs of a growing paragraph and keeps each through the next chunks", () => {
     const { container, rerender } = render(
       <ChatMarkdown text="Top hit:" streaming />,
     );
