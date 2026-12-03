@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -627,4 +628,193 @@ it("lists chat artifacts in the Overview popover and opens them in the right pan
     tab: null,
     opened: 0,
   });
+});
+
+it("shows live Step X of Y header pill, interactive Progress timeline, keyboard nav, turn jump, Ask about step, and Used in this session", async () => {
+  const projection = seedSnapshotOwner();
+  const { page, scope } = projection.getState();
+  if (!page || !scope) throw new Error("Missing page");
+
+  const planItem = (
+    revision: string,
+    entries: readonly { label: string; state: string }[],
+  ) =>
+    ({
+      id: "plan-item-1",
+      projectId: page.projectId,
+      chatId: page.chatId,
+      sessionId: page.currentSessionId,
+      turnId: page.turns[0].id,
+      runtimeEpoch: "1",
+      ordinal: 2,
+      origin: "primary",
+      activityId: null,
+      lifecycle: "completed",
+      revision,
+      createdAt: 2,
+      updatedAt: 3,
+      terminalAt: 3,
+      kind: "plan",
+      toolState: null,
+      payload: { entries },
+    }) as unknown as AcpItem;
+
+  useWorkbenchStore.setState({
+    tabs: [
+      {
+        id: page.chatId,
+        kind: "chat",
+        title: "Progress Chat",
+        position: 0,
+        pinned: false,
+        dirty: false,
+      },
+    ],
+    activeTabId: page.chatId,
+    harnesses: [
+      {
+        id: "harness-codex",
+        name: "Codex",
+        description: "Codex CLI",
+        source: "builtIn",
+        transport: "acp",
+        installState: "available",
+        bindingId: "codex",
+        accountModelDiscovery: false,
+      },
+    ],
+  });
+
+  projection.getState().applyAuthoritativePage(scope, {
+    ...page,
+    projectionRevision: "4" as AcpChatPage["projectionRevision"],
+    sessions: [
+      {
+        ...page.sessions[0],
+        bindingId: "codex" as never,
+        modelId: "gpt-5.3-codex" as never,
+      },
+    ],
+    turns: [
+      {
+        ...page.turns[0],
+        items: [
+          ...page.turns[0].items,
+          planItem("1", [
+            { label: "Audit existing files", state: "completed" },
+            { label: "Wire Progress timeline", state: "inProgress" },
+            { label: "Verify accessibility", state: "pending" },
+          ]),
+        ],
+      },
+    ],
+  });
+
+  // Render an originating turn element to verify scroll + highlight behavior.
+  const turnEl = document.createElement("section");
+  turnEl.className = "acp-turn";
+  turnEl.setAttribute("data-turn-id", page.turns[0].id);
+  const scrollIntoView = vi.fn();
+  turnEl.scrollIntoView = scrollIntoView;
+  document.body.appendChild(turnEl);
+
+  try {
+    render(
+      <AgentTaskHeader
+        tab={{
+          id: page.chatId,
+          kind: "chat",
+          title: "Progress Chat",
+          position: 0,
+          pinned: false,
+          dirty: false,
+        }}
+        chatCount={1}
+        snapshot={null}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Overview" });
+    expect(await within(trigger).findByText("Step 2 of 3")).toBeVisible();
+
+    // Clicking the compact transcript chip dispatches sage:open-overview.
+    fireEvent(
+      window,
+      new CustomEvent("sage:open-overview", { detail: page.chatId }),
+    );
+
+    const progressRegion = await screen.findByRole("region", {
+      name: "Progress",
+    });
+    expect(progressRegion).toHaveTextContent("1 of 3 completed");
+    expect(
+      within(progressRegion).getByRole("progressbar", {
+        name: "Task progress",
+      }),
+    ).toHaveAttribute("aria-valuenow", "1");
+
+    const stepButtons = within(progressRegion)
+      .getAllByRole("button")
+      .filter((btn) => btn.classList.contains("overview-progress__step-btn"));
+    expect(stepButtons).toHaveLength(3);
+    expect(stepButtons[1]).toHaveAttribute("aria-current", "step");
+
+    // Keyboard navigation between steps (ArrowDown / Home / End).
+    stepButtons[0]!.focus();
+    fireEvent.keyDown(stepButtons[0]!, { key: "ArrowDown" });
+    expect(stepButtons[1]).toHaveFocus();
+    fireEvent.keyDown(stepButtons[1]!, { key: "End" });
+    expect(stepButtons[2]).toHaveFocus();
+    fireEvent.keyDown(stepButtons[2]!, { key: "Home" });
+    expect(stepButtons[0]).toHaveFocus();
+
+    // Used in this session shows harness/model + workspace folder.
+    const sessionRegion = screen.getByRole("region", {
+      name: "Used in this session",
+    });
+    expect(sessionRegion).toHaveTextContent("Codex · gpt-5.3-codex");
+
+    // Clicking a step scrolls to and highlights the originating turn.
+    fireEvent.click(stepButtons[1]!);
+    expect(scrollIntoView).toHaveBeenCalledWith({
+      behavior: "smooth",
+      block: "center",
+    });
+    expect(turnEl).toHaveAttribute("data-progress-focus", "true");
+    expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
+
+    // Reopen and use "Ask about step" to populate the composer.
+    fireEvent.click(trigger);
+    const askBtn = await screen.findByRole("button", {
+      name: "Ask about step: Wire Progress timeline",
+    });
+    fireEvent.click(askBtn);
+    expect(
+      useWorkbenchStore.getState().chatUiById[page.chatId]?.composerText,
+    ).toBe('Regarding step "Wire Progress timeline": ');
+
+    // Real-time update when all steps complete updates header pill to "3 / 3 done".
+    act(() => {
+      projection.getState().applyAuthoritativePage(scope, {
+        ...projection.getState().page!,
+        projectionRevision: "5" as AcpChatPage["projectionRevision"],
+        turns: [
+          {
+            ...page.turns[0],
+            items: [
+              ...page.turns[0].items,
+              planItem("2", [
+                { label: "Audit existing files", state: "completed" },
+                { label: "Wire Progress timeline", state: "completed" },
+                { label: "Verify accessibility", state: "completed" },
+              ]),
+            ],
+          },
+        ],
+      });
+    });
+    expect(await within(trigger).findByText("3 / 3 done")).toBeVisible();
+  } finally {
+    turnEl.remove();
+  }
 });

@@ -128,19 +128,25 @@ export function AgentTaskHeader({
           t.status === "waiting"),
     ).length;
     const seen = new Set<string>();
+    let hasPlan = false;
     for (const t of validOverviewPage?.turns.slice(-24) ?? [])
-      for (const it of t.items)
-        if (it.kind === "fileChangeDiff")
+      for (const it of t.items) {
+        if (it.kind === "fileChangeDiff") {
           for (const c of it.payload.changes)
             if (c.resource.kind === "resource")
               seen.add(c.resource.resource.relativePath);
+        } else if (it.kind === "plan" && it.payload.entries.length > 0) {
+          hasPlan = true;
+        }
+      }
     const count = seen.size + activeAgents + bgTasks + bgChats;
     const active = Boolean(
       snapshot?.working || activeAgents || bgTasks || bgChats,
     );
-    return { count, active };
+    return { count, active, hasPlan };
   }, [overviewChatId, snapshot?.working, tabs, validOverviewPage]);
-  const overviewBadged = overviewStatus.count > 0 || overviewStatus.active;
+  const overviewBadged =
+    overviewStatus.hasPlan || overviewStatus.count > 0 || overviewStatus.active;
   const resources = (
     <div className="agent-task-header__resources">
       <button
@@ -158,7 +164,14 @@ export function AgentTaskHeader({
         title="Overview"
         onClick={() => setResourcesOpen((open) => !open)}
       >
-        {overviewBadged ? (
+        {overviewStatus.hasPlan ? (
+          <AgentTaskResourcesPart
+            part="AgentHeaderProgressPill"
+            chatId={overviewChatId}
+            page={validOverviewPage}
+            onOpen={() => setResourcesOpen(true)}
+          />
+        ) : overviewBadged ? (
           <span
             className="agent-task-header__overview-badge"
             data-active={overviewStatus.active ? "true" : undefined}

@@ -1,0 +1,289 @@
+.overview-progress {
+  padding-bottom: var(--space-1);
+}
+
+.overview-progress__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-right: var(--space-2);
+}
+
+.overview-progress__header > .agent-overview__heading {
+  margin-top: 0;
+}
+
+.overview-progress__count {
+  flex: none;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.overview-progress__bar {
+  height: 2px;
+  margin: 2px var(--space-2) var(--space-2);
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-hairline-strong);
+}
+
+.overview-progress__bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  transition: width var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.overview-progress__bar-fill[data-state="done"] {
+  background: var(--color-success);
+}
+
+.overview-progress__bar-fill[data-state="failed"] {
+  background: var(--color-danger);
+}
+
+.overview-progress__list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.overview-progress__item {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  align-items: stretch;
+  border-radius: var(--radius-sm);
+}
+
+.overview-progress__item:hover,
+.overview-progress__item:focus-within {
+  background: var(--color-fill-hover);
+}
+
+.overview-progress__step-btn {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 5px var(--space-1) 5px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  background: transparent;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-caption);
+  text-align: left;
+  cursor: pointer;
+}
+
+.overview-progress__step-btn:focus-visible,
+.overview-progress__ask:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: calc(-1 * var(--focus-ring-offset));
+}
+
+.overview-progress__rail {
+  position: relative;
+  display: flex;
+  width: 16px;
+  flex: none;
+  justify-content: center;
+  align-self: stretch;
+  padding-top: 1px;
+}
+
+.overview-progress__item:not(:last-child) .overview-progress__rail::after {
+  position: absolute;
+  top: 17px;
+  bottom: -6px;
+  left: 50%;
+  width: 1.5px;
+  transform: translateX(-50%);
+  background: color-mix(in srgb, var(--color-text-muted) 42%, transparent);
+  content: "";
+}
+
+.overview-progress__item[data-step-status="completed"]:not(:last-child)
+  .overview-progress__rail::after {
+  background: color-mix(in srgb, var(--color-success) 58%, transparent);
+}
+
+.overview-progress__node {
+  position: relative;
+  z-index: var(--z-raised);
+  display: inline-grid;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--radius-circle);
+}
+
+.overview-progress__node--completed {
+  background: var(--color-success);
+  color: var(--color-text-inverse);
+}
+
+.overview-progress__node--active {
+  border: 1.5px solid var(--color-accent);
+  background: color-mix(
+    in srgb,
+    var(--color-accent) 18%,
+    var(--color-panel-raised)
+  );
+}
+
+.overview-progress__pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-circle);
+  background: var(--color-accent);
+  animation: overview-progress-pulse var(--motion-duration-pulse) ease-in-out
+    infinite;
+}
+
+.overview-progress__node--pending {
+  border: 1.5px solid var(--color-text-muted);
+  background: var(--color-panel-raised);
+}
+
+.overview-progress__node--failed {
+  color: var(--color-danger);
+}
+
+.overview-progress__label {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
+}
+
+.overview-progress__item[data-step-status="completed"]
+  .overview-progress__label {
+  color: var(--color-text-muted);
+}
+
+.overview-progress__item[data-step-status="inProgress"]
+  .overview-progress__label {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-medium);
+}
+
+.overview-progress__item[data-step-status="pending"] .overview-progress__label {
+  color: var(--color-text-secondary);
+}
+
+.overview-progress__item[data-step-status="failed"] .overview-progress__label {
+  color: var(--color-danger);
+}
+
+.overview-progress__ask {
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  align-self: center;
+  margin-right: var(--space-1);
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--color-text-muted);
+  background: transparent;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--motion-duration-fast) ease,
+    color var(--motion-duration-fast) ease,
+    background-color var(--motion-duration-fast) ease;
+}
+
+.overview-progress__item:hover .overview-progress__ask,
+.overview-progress__item:focus-within .overview-progress__ask {
+  opacity: 1;
+}
+
+.overview-progress__ask:hover {
+  color: var(--color-text-primary);
+  background: var(--color-fill-soft);
+}
+
+.agent-task-header__resource-panel.agent-overview section[aria-label="Outputs"],
+.agent-task-header__resource-panel.agent-overview
+  section[aria-label="Sources"] {
+  display: block;
+}
+
+.overview-session {
+  display: grid;
+  gap: 2px;
+}
+
+.overview-session__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2) var(--space-1);
+}
+
+.overview-session__chip {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  padding: 2px 7px;
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-secondary);
+  background: var(--color-fill-hover);
+  font-size: var(--font-size-2xs);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes overview-progress-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.75);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overview-progress__pulse {
+    animation: none;
+  }
+  .overview-progress__bar-fill {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .overview-progress__bar {
+    border: 1px solid CanvasText;
+  }
+  .overview-progress__bar-fill,
+  .overview-progress__pulse,
+  .overview-progress__node--completed {
+    background: Highlight;
+    color: HighlightText;
+  }
+  .overview-progress__node--active,
+  .overview-progress__node--pending {
+    border-color: CanvasText;
+  }
+  .overview-progress__item:not(:last-child) .overview-progress__rail::after {
+    background: CanvasText;
+  }
+}
