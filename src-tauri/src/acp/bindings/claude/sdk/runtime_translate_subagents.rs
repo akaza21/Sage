@@ -286,11 +286,17 @@ fn child_thread_event(
 }
 
 fn safe_tool_label(spec_label: &str, raw_name: &str) -> Result<SafeText<512>, AdapterRuntimeError> {
-    if let Ok(label) = normalized_label_text::<512>("toolLabel", spec_label) {
-        return Ok(label);
-    }
-    if let Ok(label) = normalized_label_text::<512>("toolLabel", raw_name) {
-        return Ok(label);
+    for candidate in [spec_label, raw_name] {
+        let trimmed = candidate.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(label) = normalized_label_text::<512>("toolLabel", trimmed)
+            .ok()
+            .filter(|label| !label.as_str().trim().is_empty())
+        {
+            return Ok(label);
+        }
     }
     SafeText::new("toolLabel", "Tool").map_err(|_| AdapterRuntimeError::Frame)
 }
