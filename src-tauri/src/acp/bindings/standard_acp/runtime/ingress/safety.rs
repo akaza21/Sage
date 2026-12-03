@@ -111,6 +111,7 @@ impl StandardAcpRuntime {
             .as_ref()
             .and_then(|active| active.turn.as_ref())
             .map(|turn| turn.request_id);
+        self.observe_artifact_tool_update(&value);
         attach_completed_created_file(&mut value, &self.permissions, turn_request_id);
         let active = self.active.as_mut().ok_or(AdapterRuntimeError::Frame)?;
         let events = active
@@ -279,5 +280,44 @@ impl StandardAcpRuntime {
         let mut all = std::mem::take(&mut self.deferred);
         all.extend(events);
         self.translate(all)
+    }
+
+    fn observe_artifact_tool_update(&mut self, value: &Value) {
+        let Some(capability) = self.artifact_capability.as_deref() else {
+            return;
+        };
+        let update = &value["params"]["update"];
+        let kind = update.get("sessionUpdate").and_then(Value::as_str);
+        if !matches!(kind, Some("tool_call" | "tool_call_update")) {
+            return;
+        }
+        let Some(tool_call_id) = update.get("toolCallId").and_then(Value::as_str) else {
+            return;
+        };
+        let tool_name = update
+            .get("title")
+            .and_then(Value::as_str)
+            .or_else(|| update.pointer("/_meta/toolName").and_then(Value::as_str))
+            .or_else(|| {
+                update
+                    .pointer("/_meta/claudeCode/toolName")
+                    .and_then(Value::as_str)
+            })
+            .unwrap_or_default();
+        if let Some(raw_input) = update.get("rawInput") {
+            self.artifact_stream.observe_raw_input(
+                tool_call_id,
+                tool_name,
+                raw_input,
+                Some(capability),
+            );
+        }
+        if matches!(
+            update.get("status").and_then(Value::as_str),
+            Some("completed" | "failed" | "cancelled")
+        ) {
+            self.artifact_stream
+                .finish_tool(tool_call_id, Some(capability));
+        }
     }
 }

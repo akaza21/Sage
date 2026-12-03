@@ -79,6 +79,8 @@ pub(super) struct StandardAcpRuntime {
     safety_alerted: bool,
     title_read: Option<title_read::TitleRead>,
     usage_cell: Option<Arc<sage_acp_protocol::usage::UsageCell>>,
+    artifact_capability: Option<Arc<dyn crate::acp::artifacts::ArtifactCapability>>,
+    artifact_stream: crate::acp::artifacts::ArtifactStreamTracker,
 }
 
 struct ActiveSession {
@@ -184,6 +186,7 @@ impl StandardAcpRuntime {
             .map(|root| root.as_path().to_path_buf())
             .collect();
         let usage_cell = source.usage_cell();
+        let artifact_capability = mcp.artifact_capability().cloned();
         Self {
             profile,
             source,
@@ -221,6 +224,8 @@ impl StandardAcpRuntime {
             safety_alerted: false,
             title_read: None,
             usage_cell,
+            artifact_capability,
+            artifact_stream: crate::acp::artifacts::ArtifactStreamTracker::default(),
         }
     }
 

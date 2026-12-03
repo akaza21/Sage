@@ -60,6 +60,7 @@ struct ClaudeSdkRuntime {
     binding: Arc<AdmittedClaudeSdkBinding>,
     root: Option<crate::project_registry::ProjectRootAuthority>,
     mcp: crate::acp::mcp::McpAdmission,
+    artifact_stream: crate::acp::artifacts::ArtifactStreamTracker,
     /// Where Claude Code runs: it may name the files it rewinds relative to it.
     cwd: Option<std::path::PathBuf>,
     titles: super::title_request::ClaudeTitleState,
@@ -101,6 +102,23 @@ impl ClaudeSdkRuntime {
         self.active
             .as_ref()
             .is_some_and(|active| active.turn.is_some())
+    }
+
+    pub(super) fn handle_artifact_stream_event(&mut self, event: super::bridge::BridgeEvent) {
+        let capability = self.mcp.artifact_capability().map(Arc::as_ref);
+        match event {
+            super::bridge::BridgeEvent::ToolInputStart { id, name } => {
+                self.artifact_stream.start_tool(&id, &name);
+            }
+            super::bridge::BridgeEvent::ToolInputDelta { id, partial_json } => {
+                self.artifact_stream
+                    .push_json_delta(&id, &partial_json, capability);
+            }
+            super::bridge::BridgeEvent::ToolInputStop { id } => {
+                self.artifact_stream.finish_tool(&id, capability);
+            }
+            _ => {}
+        }
     }
 
     pub(super) fn harness_turn_admitted(&self) -> bool {

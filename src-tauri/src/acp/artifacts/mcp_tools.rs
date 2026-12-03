@@ -1,22 +1,25 @@
 use sage_core::error::AppError;
 use sage_core::time::now_millis;
 use sage_db::artifacts::{
-    ArtifactKind, ArtifactStore, CreateArtifactInput, MAX_CONTENT_BYTES, MAX_SUMMARY_BYTES,
-    MAX_TITLE_BYTES, UpdateArtifactInput,
+    ArtifactKind, ArtifactStore, CreateArtifactInput, MAX_CONTENT_BYTES, UpdateArtifactInput,
 };
 use serde_json::{Value, json};
 
+pub use super::schema::artifact_mcp_tools;
+use super::stream::{compute_diff_focus, extract_active_block_excerpt};
 use super::types::{
-    ArtifactRecordDto, ArtifactSummaryDto, CreateArtifactToolArgs, ListArtifactsToolArgs,
-    ReadArtifactToolArgs, UpdateArtifactToolArgs,
+    ArtifactRecordDto, ArtifactStreamEventV1, ArtifactSummaryDto, CreateArtifactToolArgs,
+    ListArtifactsToolArgs, PatchArtifactToolArgs, ReadArtifactToolArgs, UpdateArtifactToolArgs,
 };
 
 pub const ARTIFACT_MCP_FRAME_BYTES: usize = 600 * 1024;
 pub const ARTIFACT_UPDATED_EVENT: &str = "artifact-updated-v1";
+pub const ARTIFACT_STREAM_EVENT: &str = "artifact-stream-v1";
 
-pub const ARTIFACT_TOOL_NAMES: [&str; 4] = [
+pub const ARTIFACT_TOOL_NAMES: [&str; 5] = [
     "sage_create_artifact",
     "sage_update_artifact",
+    "sage_patch_artifact",
     "sage_read_artifact",
     "sage_list_artifacts",
 ];
@@ -30,106 +33,16 @@ pub enum ArtifactToolError {
 
 pub trait ArtifactCapability: Send + Sync {
     fn call(&self, tool_name: &str, arguments: Value) -> Result<Value, ArtifactToolError>;
+
+    fn emit_stream(&self, _event: ArtifactStreamEventV1) {}
+
+    fn read_latest_content(&self, _artifact_id: &str) -> Option<String> {
+        None
+    }
 }
 
 pub fn is_artifact_tool(name: &str) -> bool {
     ARTIFACT_TOOL_NAMES.contains(&name)
-}
-
-pub fn artifact_mcp_tools() -> Vec<Value> {
-    vec![
-        json!({
-            "name": "sage_create_artifact",
-            "description": "Create a local Sage artifact (markdown, Mermaid diagram, or self-contained HTML). Call sage_create_artifact instead of inline ASCII diagrams or long multi-section Markdown.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "id": {
-                        "type": "string",
-                        "description": "Optional slug id (1..=64 ASCII alnum/'-'/'_'); reusing an existing id adds a new version."
-                    },
-                    "title": {
-                        "type": "string",
-                        "description": format!("Single-line title (max {MAX_TITLE_BYTES} B).")
-                    },
-                    "kind": {
-                        "type": "string",
-                        "enum": ["markdown", "diagram", "html"],
-                        "description": "markdown (docs/plans), diagram (Mermaid), or html (sandboxed preview)."
-                    },
-                    "content": {
-                        "type": "string",
-                        "description": format!("UTF-8 payload (max {MAX_CONTENT_BYTES} B).")
-                    },
-                    "summary": {
-                        "type": "string",
-                        "description": format!("1-sentence card summary (max {MAX_SUMMARY_BYTES} B).")
-                    },
-                    "actionable": {
-                        "type": "boolean",
-                        "description": "True for executable plans to show a Proceed button."
-                    },
-                    "open": {
-                        "type": "boolean",
-                        "description": "Auto-open in right pane (default true)."
-                    }
-                },
-                "required": ["title", "kind", "content", "summary"],
-                "additionalProperties": false
-            }
-        }),
-        json!({
-            "name": "sage_update_artifact",
-            "description": "Create version v+1 of an existing artifact in this chat, preserving prior versions.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "id": { "type": "string", "description": "Existing artifact id." },
-                    "content": {
-                        "type": "string",
-                        "description": format!("Updated UTF-8 payload (max {MAX_CONTENT_BYTES} B).")
-                    },
-                    "summary": {
-                        "type": "string",
-                        "description": format!("Optional 1-sentence summary (max {MAX_SUMMARY_BYTES} B).")
-                    },
-                    "title": {
-                        "type": "string",
-                        "description": format!("Optional title (max {MAX_TITLE_BYTES} B).")
-                    },
-                    "resolvedAnnotationIds": {
-                        "type": "array",
-                        "items": { "type": "string" },
-                        "description": "Annotation ids to mark resolved."
-                    }
-                },
-                "required": ["id", "content"],
-                "additionalProperties": false
-            }
-        }),
-        json!({
-            "name": "sage_read_artifact",
-            "description": "Read an artifact version's content and unresolved user highlight annotations.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "id": { "type": "string", "description": "Artifact id." },
-                    "version": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Optional version (default latest)." }
-                },
-                "required": ["id"],
-                "additionalProperties": false
-            }
-        }),
-        json!({
-            "name": "sage_list_artifacts",
-            "description": "List artifacts in this chat with current versions and unresolved annotation counts.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {},
-                "additionalProperties": false
-            }
-        }),
-    ]
 }
 
 pub(crate) fn map_store_error(error: AppError) -> ArtifactToolError {
@@ -172,6 +85,11 @@ pub(crate) fn execute_artifact_tool(
                     now_ms,
                 })
                 .map_err(map_store_error)?;
+            let active_section_offset = Some(record.content.len());
+            let active_block_text = extract_active_block_excerpt(
+                &record.content,
+                record.content.len().saturating_sub(1),
+            );
             let open = args.open.unwrap_or(true);
             let is_new = record.summary.version == 1;
             let summary_dto: ArtifactSummaryDto = record.summary.clone().into();
@@ -193,12 +111,18 @@ pub(crate) fn execute_artifact_tool(
                     summary: summary_dto,
                     open,
                     is_new,
+                    active_block_text,
+                    active_section_offset,
                 }),
             ))
         }
         "sage_update_artifact" => {
             let args: UpdateArtifactToolArgs = serde_json::from_value(arguments)
                 .map_err(|err| ArtifactToolError::InvalidParams(err.to_string()))?;
+            let previous_content = store
+                .read_artifact(project_id, chat_id, &args.id, None)
+                .ok()
+                .map(|r| r.content);
             let mut record = store
                 .update_artifact(&UpdateArtifactInput {
                     project_id: project_id.to_owned(),
@@ -211,44 +135,87 @@ pub(crate) fn execute_artifact_tool(
                     now_ms,
                 })
                 .map_err(map_store_error)?;
-            if let Some(resolve_ids) = args.resolved_annotation_ids {
-                for annotation_id in resolve_ids
-                    .into_iter()
-                    .take(sage_db::artifacts::MAX_ANNOTATIONS_PER_ARTIFACT)
-                {
-                    store
-                        .set_annotation_resolved(
-                            project_id,
-                            chat_id,
-                            &args.id,
-                            &annotation_id,
-                            true,
-                            now_ms,
-                        )
-                        .map_err(map_store_error)?;
-                }
-                record = store
-                    .read_artifact(project_id, chat_id, &args.id, None)
-                    .map_err(map_store_error)?;
-            }
+            record = apply_resolved_annotations(
+                store,
+                project_id,
+                chat_id,
+                &args.id,
+                args.resolved_annotation_ids,
+                now_ms,
+                record,
+            )?;
+            let (offset, active_block_text) = match previous_content.as_deref() {
+                Some(prev) => compute_diff_focus(prev, &record.content),
+                None => (
+                    record.content.len(),
+                    extract_active_block_excerpt(
+                        &record.content,
+                        record.content.len().saturating_sub(1),
+                    ),
+                ),
+            };
             let summary_dto: ArtifactSummaryDto = record.summary.clone().into();
-            let result = json!({
-                "id": summary_dto.id,
-                "title": summary_dto.title,
-                "kind": summary_dto.kind,
-                "version": summary_dto.version,
-                "actionable": summary_dto.actionable,
-                "filePath": summary_dto.file_path,
-                "unresolvedAnnotationCount": summary_dto.unresolved_annotation_count,
-                "updatedAt": summary_dto.updated_at,
-                "message": format!("Artifact updated to v{}.", summary_dto.version)
-            });
+            let result = mutation_result_json(
+                &summary_dto,
+                format!("Artifact updated to v{}.", summary_dto.version),
+            );
             Ok((
                 result,
                 Some(ArtifactMutationEvent {
                     summary: summary_dto,
                     open: true,
                     is_new: false,
+                    active_block_text,
+                    active_section_offset: Some(offset),
+                }),
+            ))
+        }
+        "sage_patch_artifact" => {
+            let args: PatchArtifactToolArgs = serde_json::from_value(arguments)
+                .map_err(|err| ArtifactToolError::InvalidParams(err.to_string()))?;
+            let existing = store
+                .read_artifact(project_id, chat_id, &args.id, None)
+                .map_err(map_store_error)?;
+            let (patched_content, active_offset, active_block_text) = apply_patch_content(
+                &existing.content,
+                args.find.as_deref(),
+                args.replace.as_deref(),
+                args.append.as_deref(),
+            )?;
+            let mut record = store
+                .update_artifact(&UpdateArtifactInput {
+                    project_id: project_id.to_owned(),
+                    chat_id: chat_id.to_owned(),
+                    turn_id,
+                    id: args.id.clone(),
+                    content: patched_content,
+                    summary: args.summary,
+                    title: args.title,
+                    now_ms,
+                })
+                .map_err(map_store_error)?;
+            record = apply_resolved_annotations(
+                store,
+                project_id,
+                chat_id,
+                &args.id,
+                args.resolved_annotation_ids,
+                now_ms,
+                record,
+            )?;
+            let summary_dto: ArtifactSummaryDto = record.summary.clone().into();
+            let result = mutation_result_json(
+                &summary_dto,
+                format!("Artifact patched to v{}.", summary_dto.version),
+            );
+            Ok((
+                result,
+                Some(ArtifactMutationEvent {
+                    summary: summary_dto,
+                    open: true,
+                    is_new: false,
+                    active_block_text,
+                    active_section_offset: Some(active_offset),
                 }),
             ))
         }
@@ -282,8 +249,113 @@ pub(crate) fn execute_artifact_tool(
     }
 }
 
+fn mutation_result_json(summary: &ArtifactSummaryDto, message: String) -> Value {
+    json!({
+        "id": summary.id,
+        "title": summary.title,
+        "kind": summary.kind,
+        "version": summary.version,
+        "actionable": summary.actionable,
+        "filePath": summary.file_path,
+        "unresolvedAnnotationCount": summary.unresolved_annotation_count,
+        "updatedAt": summary.updated_at,
+        "message": message
+    })
+}
+
+fn apply_resolved_annotations(
+    store: &ArtifactStore,
+    project_id: &str,
+    chat_id: &str,
+    artifact_id: &str,
+    resolved_ids: Option<Vec<String>>,
+    now_ms: i64,
+    record: sage_db::artifacts::ArtifactRecord,
+) -> Result<sage_db::artifacts::ArtifactRecord, ArtifactToolError> {
+    let Some(ids) = resolved_ids else {
+        return Ok(record);
+    };
+    if ids.is_empty() {
+        return Ok(record);
+    }
+    for annotation_id in ids
+        .into_iter()
+        .take(sage_db::artifacts::MAX_ANNOTATIONS_PER_ARTIFACT)
+    {
+        store
+            .set_annotation_resolved(
+                project_id,
+                chat_id,
+                artifact_id,
+                &annotation_id,
+                true,
+                now_ms,
+            )
+            .map_err(map_store_error)?;
+    }
+    store
+        .read_artifact(project_id, chat_id, artifact_id, None)
+        .map_err(map_store_error)
+}
+
+fn apply_patch_content(
+    current: &str,
+    find: Option<&str>,
+    replace: Option<&str>,
+    append: Option<&str>,
+) -> Result<(String, usize, Option<String>), ArtifactToolError> {
+    let has_find = find.is_some();
+    let has_append = append.is_some_and(|text| !text.is_empty());
+    if !has_find && !has_append {
+        return Err(ArtifactToolError::InvalidParams(
+            "sage_patch_artifact requires either 'find'+'replace' or non-empty 'append'".into(),
+        ));
+    }
+    let mut content = current.to_owned();
+    let mut focus_offset = content.len();
+    let mut focus_end = content.len();
+    if let Some(needle) = find {
+        if needle.is_empty() {
+            return Err(ArtifactToolError::InvalidParams(
+                "'find' must not be empty".into(),
+            ));
+        }
+        let replacement = replace.ok_or_else(|| {
+            ArtifactToolError::InvalidParams("'replace' is required when 'find' is provided".into())
+        })?;
+        let pos = content.find(needle).ok_or_else(|| {
+            ArtifactToolError::InvalidParams(
+                "exact 'find' text was not found in the latest artifact version".into(),
+            )
+        })?;
+        content.replace_range(pos..pos + needle.len(), replacement);
+        focus_offset = pos;
+        focus_end = pos + replacement.len();
+    }
+    if let Some(extra) = append.filter(|text| !text.is_empty()) {
+        if !content.is_empty() && !content.ends_with('\n') && !extra.starts_with('\n') {
+            content.push('\n');
+        }
+        if !has_find {
+            focus_offset = content.len();
+        }
+        content.push_str(extra);
+        focus_end = content.len();
+    }
+    if content.len() > MAX_CONTENT_BYTES {
+        return Err(ArtifactToolError::Capacity(format!(
+            "patched artifact content exceeds {MAX_CONTENT_BYTES} bytes"
+        )));
+    }
+    let excerpt = extract_active_block_excerpt(&content, focus_end.saturating_sub(1))
+        .or_else(|| extract_active_block_excerpt(&content, focus_offset));
+    Ok((content, focus_offset, excerpt))
+}
+
 pub(crate) struct ArtifactMutationEvent {
     pub(crate) summary: ArtifactSummaryDto,
     pub(crate) open: bool,
     pub(crate) is_new: bool,
+    pub(crate) active_block_text: Option<String>,
+    pub(crate) active_section_offset: Option<usize>,
 }

@@ -150,6 +150,38 @@ pub struct ArtifactUpdatedEventV1 {
     pub artifact: ArtifactSummaryDto,
     pub open: bool,
     pub is_new: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_block_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_section_offset: Option<usize>,
+    #[serde(default)]
+    pub streaming: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactStreamEventV1 {
+    pub project_id: String,
+    pub chat_id: String,
+    pub artifact_id: String,
+    pub tool_call_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ArtifactKindDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_block_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_section_offset: Option<usize>,
+    pub streaming: bool,
+    pub open: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -172,6 +204,24 @@ pub(crate) struct CreateArtifactToolArgs {
 pub(crate) struct UpdateArtifactToolArgs {
     pub(crate) id: String,
     pub(crate) content: String,
+    #[serde(default)]
+    pub(crate) summary: Option<String>,
+    #[serde(default)]
+    pub(crate) title: Option<String>,
+    #[serde(default)]
+    pub(crate) resolved_annotation_ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PatchArtifactToolArgs {
+    pub(crate) id: String,
+    #[serde(default)]
+    pub(crate) find: Option<String>,
+    #[serde(default)]
+    pub(crate) replace: Option<String>,
+    #[serde(default)]
+    pub(crate) append: Option<String>,
     #[serde(default)]
     pub(crate) summary: Option<String>,
     #[serde(default)]

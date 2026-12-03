@@ -92,6 +92,7 @@ export function useArtifactSurfaceState({
   const fetchKey = makeKey(ui.version ?? "latest", liveSummary);
 
   useEffect(() => {
+    if (artifactId.startsWith("stream:")) return;
     let active = true;
     void artifactsDesktop
       .readChatArtifact(projectId, chatId, artifactId, ui.version ?? undefined)

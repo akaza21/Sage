@@ -309,6 +309,7 @@ impl StandardAcpRuntime {
                 });
                 self.retire_turn_elicitations(turn_request_id);
             }
+            self.artifact_stream.clear();
             if self.close_pending {
                 self.active = None;
                 self.close_pending = false;

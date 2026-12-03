@@ -266,10 +266,14 @@ impl ClaudeSdkRuntime {
             } => {
                 self.usage.upsert_window(limit_reached, window);
             }
+            ev @ (BridgeEvent::ToolInputStart { .. }
+            | BridgeEvent::ToolInputDelta { .. }
+            | BridgeEvent::ToolInputStop { .. }) => self.handle_artifact_stream_event(ev),
             BridgeEvent::TurnEnd {
                 client_request_id,
                 outcome,
             } => {
+                self.artifact_stream.clear();
                 let active_turn_matches = self
                     .active
                     .as_ref()

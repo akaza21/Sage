@@ -184,6 +184,7 @@ impl SdkBridge {
     }
 
     fn stream_event(&mut self, event: &Value, inbound: &mut Inbound) {
+        self.observe_artifact_stream_event(event, inbound);
         match event.get("type").and_then(Value::as_str) {
             Some("message_start") => {
                 if let Some(id) = event.pointer("/message/id").and_then(Value::as_str) {

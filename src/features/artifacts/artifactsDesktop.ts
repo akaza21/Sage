@@ -1,4 +1,3 @@
-import { listenNative } from "../../ports/desktopRuntime";
 import { isTauriRuntime, invokeNative } from "../../ports/nativeInvoke";
 import {
   MAX_ARTIFACTS_PER_CHAT,
@@ -6,15 +5,11 @@ import {
   parseArtifactPreferences,
   parseArtifactRecord,
   parseArtifactSummary,
-  parseArtifactUpdatedEvent,
   type ArtifactAnnotation,
   type ArtifactPreferences,
   type ArtifactRecord,
   type ArtifactSummary,
-  type ArtifactUpdatedEventV1,
 } from "./types";
-
-const ARTIFACT_UPDATED_EVENT = "artifact-updated-v1";
 
 export const artifactsDesktop = {
   async listChatArtifacts(
@@ -103,15 +98,5 @@ export const artifactsDesktop = {
       preferences,
     });
     return parseArtifactPreferences(raw) ?? preferences;
-  },
-
-  async subscribeArtifactUpdates(
-    onEvent: (event: ArtifactUpdatedEventV1) => void,
-  ): Promise<() => void> {
-    if (!isTauriRuntime()) return () => undefined;
-    return listenNative<unknown>(ARTIFACT_UPDATED_EVENT, (event) => {
-      const parsed = parseArtifactUpdatedEvent(event.payload);
-      if (parsed) onEvent(parsed);
-    });
   },
 };

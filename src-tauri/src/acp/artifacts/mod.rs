@@ -1,14 +1,19 @@
 pub(crate) mod mcp_tools;
+pub(crate) mod partial_json;
+pub(crate) mod schema;
 pub(crate) mod service;
+pub(crate) mod stream;
 #[cfg(test)]
 mod tests;
 pub(crate) mod types;
 
 pub(crate) use mcp_tools::{
-    ARTIFACT_MCP_FRAME_BYTES, ARTIFACT_TOOL_NAMES, ARTIFACT_UPDATED_EVENT, ArtifactCapability,
-    ArtifactToolError, artifact_mcp_tools, is_artifact_tool,
+    ARTIFACT_MCP_FRAME_BYTES, ARTIFACT_STREAM_EVENT, ARTIFACT_TOOL_NAMES, ARTIFACT_UPDATED_EVENT,
+    ArtifactCapability, ArtifactToolError, artifact_mcp_tools, is_artifact_tool,
 };
 pub(crate) use service::SessionArtifactCapability;
+pub(crate) use stream::{ArtifactStreamTracker, canonical_artifact_tool_name};
 pub(crate) use types::{
-    ArtifactAnnotationDto, ArtifactRecordDto, ArtifactSummaryDto, ArtifactUpdatedEventV1,
+    ArtifactAnnotationDto, ArtifactRecordDto, ArtifactStreamEventV1, ArtifactSummaryDto,
+    ArtifactUpdatedEventV1,
 };

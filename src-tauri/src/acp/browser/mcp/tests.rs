@@ -964,7 +964,7 @@ fn sage_browser_mcp_tool_schemas_stay_within_eager_byte_budget() {
 
     let mut normal_tools = schema::tools(false);
     normal_tools.extend(artifact_mcp_tools());
-    assert_eq!(normal_tools.len(), 13);
+    assert_eq!(normal_tools.len(), 14);
     let normal_total: usize = normal_tools
         .iter()
         .map(|tool| {
@@ -985,7 +985,7 @@ fn sage_browser_mcp_tool_schemas_stay_within_eager_byte_budget() {
 
     let mut dev_tools = schema::tools(true);
     dev_tools.extend(artifact_mcp_tools());
-    assert_eq!(dev_tools.len(), 14);
+    assert_eq!(dev_tools.len(), 15);
     let dev_total: usize = dev_tools
         .iter()
         .map(|tool| {

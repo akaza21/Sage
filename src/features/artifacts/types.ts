@@ -68,6 +68,10 @@ function isArtifactKind(value: unknown): value is ArtifactKind {
   return value === "markdown" || value === "diagram" || value === "html";
 }
 
+function isStr(value: unknown): value is string {
+  return typeof value === "string";
+}
+
 function finiteInt(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value)
     ? value
@@ -82,16 +86,16 @@ export function parseArtifactSummary(value: unknown): ArtifactSummary | null {
   const createdAt = finiteInt(value.createdAt);
   const updatedAt = finiteInt(value.updatedAt);
   if (
-    typeof value.id !== "string" ||
+    !isStr(value.id) ||
     !value.id ||
-    typeof value.projectId !== "string" ||
+    !isStr(value.projectId) ||
     !value.projectId ||
-    typeof value.chatId !== "string" ||
+    !isStr(value.chatId) ||
     !value.chatId ||
-    (value.turnId !== null && typeof value.turnId !== "string") ||
-    typeof value.title !== "string" ||
+    (value.turnId !== null && !isStr(value.turnId)) ||
+    !isStr(value.title) ||
     !isArtifactKind(value.kind) ||
-    typeof value.summary !== "string" ||
+    !isStr(value.summary) ||
     typeof value.actionable !== "boolean" ||
     version === null ||
     version < 1 ||
@@ -102,7 +106,7 @@ export function parseArtifactSummary(value: unknown): ArtifactSummary | null {
     resolved < 0 ||
     createdAt === null ||
     updatedAt === null ||
-    (value.filePath !== null && typeof value.filePath !== "string")
+    (value.filePath !== null && !isStr(value.filePath))
   ) {
     return null;
   }
@@ -134,8 +138,8 @@ function parseArtifactVersionSummary(
     version === null ||
     version < 1 ||
     version > MAX_ARTIFACT_VERSION ||
-    typeof value.title !== "string" ||
-    typeof value.summary !== "string" ||
+    !isStr(value.title) ||
+    !isStr(value.summary) ||
     createdAt === null
   ) {
     return null;
@@ -152,16 +156,16 @@ export function parseArtifactAnnotation(
   const resolvedAt =
     value.resolvedAt === null ? null : finiteInt(value.resolvedAt);
   if (
-    typeof value.id !== "string" ||
+    !isStr(value.id) ||
     !value.id ||
-    typeof value.projectId !== "string" ||
-    typeof value.chatId !== "string" ||
-    typeof value.artifactId !== "string" ||
+    !isStr(value.projectId) ||
+    !isStr(value.chatId) ||
+    !isStr(value.artifactId) ||
     version === null ||
     version < 1 ||
-    typeof value.quote !== "string" ||
-    typeof value.anchor !== "string" ||
-    typeof value.comment !== "string" ||
+    !isStr(value.quote) ||
+    !isStr(value.anchor) ||
+    !isStr(value.comment) ||
     typeof value.resolved !== "boolean" ||
     createdAt === null ||
     (value.resolvedAt !== null && resolvedAt === null)
@@ -188,7 +192,7 @@ export function parseArtifactRecord(value: unknown): ArtifactRecord | null {
   if (!summary || !isRecord(value)) return null;
   const requestedVersion = finiteInt(value.requestedVersion);
   if (
-    typeof value.content !== "string" ||
+    !isStr(value.content) ||
     requestedVersion === null ||
     requestedVersion < 1 ||
     !Array.isArray(value.versions) ||
@@ -214,21 +218,6 @@ export function parseArtifactRecord(value: unknown): ArtifactRecord | null {
     unresolvedAnnotations,
     annotations,
   };
-}
-
-export function parseArtifactUpdatedEvent(
-  value: unknown,
-): ArtifactUpdatedEventV1 | null {
-  if (!isRecord(value)) return null;
-  const artifact = parseArtifactSummary(value.artifact);
-  if (
-    !artifact ||
-    typeof value.open !== "boolean" ||
-    typeof value.isNew !== "boolean"
-  ) {
-    return null;
-  }
-  return { artifact, open: value.open, isNew: value.isNew };
 }
 
 export function parseArtifactPreferences(

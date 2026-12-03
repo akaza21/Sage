@@ -267,7 +267,7 @@ export default function sageBridge(pi) {
       const specs = [
         [
           "sage_create_artifact",
-          "Create a local rich artifact in Sage (markdown, diagram, or html). ALWAYS call sage_create_artifact instead of printing ASCII/Unicode box diagrams or long walls of Markdown/plan text inline in chat replies.",
+          "Create a local rich artifact in Sage (markdown, diagram, or html). ALWAYS call sage_create_artifact instead of printing ASCII/Unicode box diagrams or long walls of Markdown/plan text inline in chat replies. For long documents, draft an outline with [Section placeholder] lines immediately using a stable id, then fill sections live via sage_patch_artifact.",
           {
             type: "object",
             properties: {
@@ -299,6 +299,27 @@ export default function sageBridge(pi) {
               },
             },
             required: ["id", "content"],
+            additionalProperties: false,
+          },
+        ],
+        [
+          "sage_patch_artifact",
+          "Incrementally patch an existing Sage artifact in real time using find+replace and/or append without resending the full document.",
+          {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              find: { type: "string" },
+              replace: { type: "string" },
+              append: { type: "string" },
+              summary: { type: "string" },
+              title: { type: "string" },
+              resolvedAnnotationIds: {
+                type: "array",
+                items: { type: "string" },
+              },
+            },
+            required: ["id"],
             additionalProperties: false,
           },
         ],

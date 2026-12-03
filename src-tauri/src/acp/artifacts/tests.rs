@@ -1,11 +1,21 @@
+use std::sync::Mutex;
+
 use sage_db::artifacts::{ArtifactStore, CreateAnnotationInput, MAX_CONTENT_BYTES};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::mcp_tools::{artifact_mcp_tools, execute_artifact_tool, is_artifact_tool};
-use super::{ARTIFACT_TOOL_NAMES, ArtifactToolError};
+use super::partial_json::{
+    canonical_artifact_tool_name, extract_active_block_excerpt, extract_partial_json_bool,
+    extract_partial_json_string,
+};
+use super::service::harness_label_for_binding;
+use super::{
+    ARTIFACT_TOOL_NAMES, ArtifactCapability, ArtifactStreamEventV1, ArtifactStreamTracker,
+    ArtifactToolError,
+};
 
 #[test]
-fn exposes_all_four_tools_with_anti_ascii_instruction() {
+fn exposes_all_five_tools_with_anti_ascii_and_patch_instructions() {
     let tools = artifact_mcp_tools();
     assert_eq!(tools.len(), ARTIFACT_TOOL_NAMES.len());
     for name in ARTIFACT_TOOL_NAMES {
@@ -19,10 +29,16 @@ fn exposes_all_four_tools_with_anti_ascii_instruction() {
     let desc = create["description"].as_str().unwrap();
     assert!(desc.contains("ASCII"));
     assert!(desc.contains("sage_create_artifact"));
+    assert!(desc.contains("sage_patch_artifact"));
     assert_eq!(
         create["inputSchema"]["required"],
         json!(["title", "kind", "content", "summary"])
     );
+    let patch = tools
+        .iter()
+        .find(|t| t["name"] == "sage_patch_artifact")
+        .unwrap();
+    assert_eq!(patch["inputSchema"]["required"], json!(["id"]));
 }
 
 #[test]
@@ -115,4 +131,161 @@ fn executes_create_update_read_with_unresolved_annotations_and_list() {
         }),
     );
     assert!(matches!(oversized, Err(ArtifactToolError::Capacity(_))));
+}
+
+#[test]
+fn patches_artifact_incrementally_and_reports_active_section_focus() {
+    let store = ArtifactStore::open_in_memory().unwrap();
+    execute_artifact_tool(
+        &store,
+        "p1",
+        "c1",
+        Some("t1".into()),
+        "sage_create_artifact",
+        json!({
+            "id": "editorial-spec",
+            "title": "Editorial Spec",
+            "kind": "markdown",
+            "content": "# Editorial Spec\n\n## Summary\n[Section placeholder]\n\n## Details\n[Details placeholder]",
+            "summary": "Initial outline"
+        }),
+    )
+    .unwrap();
+
+    let (patched, mutation) = execute_artifact_tool(
+        &store,
+        "p1",
+        "c1",
+        Some("t1".into()),
+        "sage_patch_artifact",
+        json!({
+            "id": "editorial-spec",
+            "find": "[Section placeholder]",
+            "replace": "Live streaming renders sections as they arrive.",
+            "summary": "Filled Summary section"
+        }),
+    )
+    .unwrap();
+    assert_eq!(patched["version"], 2);
+    let event = mutation.unwrap();
+    assert!(!event.is_new);
+    assert_eq!(
+        event.active_block_text.as_deref(),
+        Some("Live streaming renders sections as they arrive.")
+    );
+    assert!(event.active_section_offset.unwrap() > 0);
+
+    let (appended, append_event) = execute_artifact_tool(
+        &store,
+        "p1",
+        "c1",
+        Some("t1".into()),
+        "sage_patch_artifact",
+        json!({
+            "id": "editorial-spec",
+            "append": "\n## Next Steps\nShip across all harnesses."
+        }),
+    )
+    .unwrap();
+    assert_eq!(appended["version"], 3);
+    assert_eq!(
+        append_event.unwrap().active_block_text.as_deref(),
+        Some("Ship across all harnesses.")
+    );
+
+    let missing = execute_artifact_tool(
+        &store,
+        "p1",
+        "c1",
+        None,
+        "sage_patch_artifact",
+        json!({
+            "id": "editorial-spec",
+            "find": "Non-existent line",
+            "replace": "Oops"
+        }),
+    );
+    assert!(matches!(missing, Err(ArtifactToolError::InvalidParams(_))));
+
+    let empty_req = execute_artifact_tool(
+        &store,
+        "p1",
+        "c1",
+        None,
+        "sage_patch_artifact",
+        json!({ "id": "editorial-spec" }),
+    );
+    assert!(matches!(
+        empty_req,
+        Err(ArtifactToolError::InvalidParams(_))
+    ));
+}
+
+struct RecordingCapability {
+    latest: Option<String>,
+    events: Mutex<Vec<ArtifactStreamEventV1>>,
+}
+
+impl ArtifactCapability for RecordingCapability {
+    fn call(&self, _tool_name: &str, _arguments: Value) -> Result<Value, ArtifactToolError> {
+        Ok(json!({}))
+    }
+
+    fn emit_stream(&self, event: ArtifactStreamEventV1) {
+        self.events.lock().unwrap().push(event);
+    }
+
+    fn read_latest_content(&self, _artifact_id: &str) -> Option<String> {
+        self.latest.clone()
+    }
+}
+
+#[test]
+fn extracts_partial_json_fields_and_streams_create_and_patch_previews() {
+    let raw = r##"{"id":"doc-1","title":"Live Doc","kind":"markdown","open":true,"content":"# Heading\nFirst line with \"quotes\" and \u2014 dash"##;
+    assert_eq!(
+        extract_partial_json_string(raw, "id").as_deref(),
+        Some("doc-1")
+    );
+    assert_eq!(
+        extract_partial_json_string(raw, "title").as_deref(),
+        Some("Live Doc")
+    );
+    assert_eq!(extract_partial_json_bool(raw, "open"), Some(true));
+    assert_eq!(
+        extract_partial_json_string(raw, "content").as_deref(),
+        Some("# Heading\nFirst line with \"quotes\" and \u{2014} dash")
+    );
+    assert_eq!(
+        canonical_artifact_tool_name("mcp__sage-browser__sage_patch_artifact"),
+        Some("sage_patch_artifact")
+    );
+    assert_eq!(
+        extract_active_block_excerpt("# Title\n\nParagraph text", 15).as_deref(),
+        Some("Paragraph text")
+    );
+    assert_eq!(harness_label_for_binding("claude-sdk"), "Claude");
+    assert_eq!(harness_label_for_binding("codex"), "Codex");
+    assert_eq!(harness_label_for_binding("pi-native"), "Pi");
+    assert_eq!(harness_label_for_binding("opencode"), "OpenCode");
+    assert_eq!(harness_label_for_binding("antigravity"), "Antigravity");
+
+    let cap = RecordingCapability {
+        latest: Some("# Outline\n\n[Intro placeholder]\n\n## End".into()),
+        events: Mutex::new(Vec::new()),
+    };
+    let mut tracker = ArtifactStreamTracker::default();
+    assert!(tracker.start_tool("tu-1", "mcp__sage-browser__sage_patch_artifact"));
+    tracker.push_json_delta(
+        "tu-1",
+        r#"{"id":"doc-1","find":"[Intro placeholder]","replace":"Streaming intro"#,
+        Some(&cap),
+    );
+    tracker.finish_tool("tu-1", Some(&cap));
+    let events = cap.events.lock().unwrap();
+    assert!(!events.is_empty());
+    let last = events.last().unwrap();
+    assert_eq!(last.artifact_id, "doc-1");
+    assert!(last.content.contains("Streaming intro"));
+    assert_eq!(last.active_block_text.as_deref(), Some("Streaming intro"));
 }
