@@ -3,6 +3,7 @@ import type { BrowserOperations } from "./BrowserOperations";
 import type { InlineSavedDiff } from "./InlineSavedDiff";
 import type { TurnFileActivity } from "./TurnFileActivity";
 import { LazyModuleBoundary } from "../../../ui/LazyModuleBoundary";
+import { hasSettledTurnEdits } from "./acpTurnState";
 
 const loadBrowserOperations = () =>
   import("./BrowserOperations").then(({ BrowserOperations }) => ({
@@ -32,10 +33,7 @@ export function DeferredTurnFileActivity(
   props: ComponentProps<typeof TurnFileActivity>,
 ) {
   if (
-    !props.turn.items.some((item) => item.kind === "fileChangeDiff") &&
-    !props.workspaceChanges?.some(
-      (change) => change.turnId === props.turn.id,
-    ) &&
+    !hasSettledTurnEdits(props.turn, props.workspaceChanges) &&
     !props.workspaceIncomplete
   )
     return null;

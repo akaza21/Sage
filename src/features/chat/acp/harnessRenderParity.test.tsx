@@ -134,9 +134,9 @@ async function rendered(projection: Projection): Promise<string[]> {
     }
     await settleLazyModules();
   }
-  // The chat's changed-files card sits in the transcript after the turns.
+  // Each turn's changed-files card sits inside its own [data-turn-id] section.
   const roots = container.querySelectorAll(
-    "[data-turn-id],[data-edit-summary],.acp-file-changes",
+    "[data-turn-id],[data-edit-summary]",
   );
   const lines = [...roots].flatMap((root) => outline(root));
   cleanup();

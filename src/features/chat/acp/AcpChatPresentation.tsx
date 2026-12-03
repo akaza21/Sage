@@ -2,7 +2,6 @@ import { Fragment, memo, useMemo, useRef } from "react";
 
 import type { AcpChatPage, TurnProjection } from "../../../domain/acp";
 import { isTauriRuntime } from "../../../ports/desktopRuntime";
-import { acpDesktop } from "../../../services/acpDesktop";
 import type { TurnListHost } from "../chatScroll";
 import { EditSummaryPart, NavigationPart } from "../lazyParts";
 import { TurnDaySeparator } from "./AcpTurnDates";
@@ -22,29 +21,27 @@ import { useTurnDayTimestamps } from "./useTurnDayTimestamps";
 import type { AcpChatPresentationProps } from "./acpChatPresentationTypes";
 export type { AcpChatPresentationProps } from "./acpChatPresentationTypes";
 
-export const Turn = memo(function Turn({
-  page,
-  turn,
-  rootLabels,
-  workspaceChanges,
-  workspaceIncomplete = false,
-  onOpenResource,
-  onRetry,
-  inherited = false,
-  latest = false,
-  fileSummaryInDock = false,
-}: {
+export const Turn = memo(function Turn(props: {
   page: AcpChatPage;
   turn: TurnProjection;
   inherited?: boolean;
   latest?: boolean;
   fileSummaryInDock?: boolean;
+  countIncomplete?: boolean;
   rootLabels?: Readonly<Record<string, string>>;
   workspaceChanges?: readonly TurnWorkspaceChange[];
   workspaceIncomplete?: boolean;
   onOpenResource?: AcpChatPresentationProps["onOpenResource"];
   onRetry?: () => void;
+  onReviewChanges?: () => void;
 }) {
+  const {
+    page,
+    turn,
+    workspaceIncomplete = false,
+    inherited = false,
+    latest = false,
+  } = props;
   const [
     ,
     ,
@@ -57,20 +54,7 @@ export const Turn = memo(function Turn({
     answer,
     footer,
     compactHeader,
-  ] = buildTurnParts(
-    turn,
-    {
-      page,
-      rootLabels,
-      workspaceChanges,
-      onOpenResource,
-      onRetry,
-      fileSummaryInDock,
-    },
-    inherited,
-    latest,
-    workspaceIncomplete,
-  );
+  ] = buildTurnParts(turn, props, inherited, latest, workspaceIncomplete);
   return (
     <>
       {renderTurnShell(
@@ -79,7 +63,7 @@ export const Turn = memo(function Turn({
         <>
           {head}
           {summary()}
-          {finalAnswer ? answer(finalAnswer) : null}
+          {finalAnswer && answer(finalAnswer)}
           {footer}
         </>,
         page.turns.indexOf(turn) + 1 || turn.ordinal + 1,
@@ -107,7 +91,8 @@ export function AcpChatPresentation({
   const { changes: workspaceChanges, incompleteTurnIds } =
     useTurnWorkspaceChanges(page, isTauriRuntime());
   const navigationRef = useRef<TurnListHost | null>(null);
-  const countIncomplete = page.nextCursor !== null || retentionIncomplete;
+  const unloaded = page.nextCursor !== null;
+  const countIncomplete = unloaded || retentionIncomplete;
   const dayTimestamps = useTurnDayTimestamps(page.turns);
   const labelsKey = projectRootLabelKey(projectRoots);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -118,6 +103,8 @@ export function AcpChatPresentation({
     workspaceChanges,
     onOpenResource,
     onRetry,
+    onReviewChanges,
+    countIncomplete,
     fileSummaryInDock: editSummaryContainer !== undefined,
   };
   const renderTurn = (turn: TurnProjection, index: number) => (
@@ -135,17 +122,18 @@ export function AcpChatPresentation({
     page.turns.length > 40 ||
     page.turns.reduce((sum, turn) => sum + estimateTurnBlockCount(turn), 0) >
       48;
+  const chatKey = `${page.projectId}:${page.chatId}`;
   return (
     <>
       <NavigationPart
         part="ChatNavigation"
-        key={`navigation:${page.projectId}:${page.chatId}`}
+        key={`navigation:${chatKey}`}
         turns={page.turns}
         chatId={page.chatId}
         hostRef={navigationRef}
         incomplete={hasEarlier || countIncomplete}
       />
-      {hasEarlier || historyError || countIncomplete ? (
+      {(hasEarlier || historyError || countIncomplete) && (
         <NavigationPart
           part="AcpHistoryNotices"
           scope={JSON.stringify([page.chatId, page.currentSessionId])}
@@ -153,14 +141,14 @@ export function AcpChatPresentation({
           loadingEarlier={loadingEarlier}
           historyError={historyError}
           onLoadEarlier={onLoadEarlier}
-          unloaded={page.nextCursor !== null}
+          unloaded={unloaded}
           retentionIncomplete={retentionIncomplete}
         />
-      ) : null}
+      )}
       <PromptPageContext value={page}>
         {virtualize ? (
           <VirtualTurnList
-            key={`turns:${page.projectId}:${page.chatId}`}
+            key={`turns:${chatKey}`}
             turns={page.turns}
             blocks={projectTurnBlocks(
               page.turns,
@@ -177,21 +165,14 @@ export function AcpChatPresentation({
           page.turns.map(renderTurn)
         )}
       </PromptPageContext>
-      {editSummaryContainer !== undefined ? (
+      {editSummaryContainer && (
         <EditSummaryPart
-          part="TurnEditSummary"
-          onOpenResource={onOpenResource}
-          key={page.projectId + ":" + page.chatId + ":" + page.currentSessionId}
+          part="DockTerminals"
           dock={editSummaryContainer}
           page={page}
-          rootLabels={labels}
-          countIncomplete={countIncomplete}
-          workspaceChanges={workspaceChanges}
-          workspaceIncomplete={incompleteTurnIds.size > 0}
-          onRecordDisposition={acpDesktop.recordAgentEditDisposition}
-          onReview={onReviewChanges}
+          rootLabels={turnContext.rootLabels}
         />
-      ) : null}
+      )}
     </>
   );
 }

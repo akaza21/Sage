@@ -48,7 +48,7 @@ export function ArtifactSourcePane({
 
   return (
     <form
-      className="artifact-markdown"
+      className="artifact-markdown artifact-markdown--editor"
       aria-label="Edit Markdown artifact"
       onSubmit={(event: FormEvent) => {
         event.preventDefault();
@@ -99,6 +99,7 @@ export function ArtifactSourcePane({
         aria-label="Edit artifact Markdown"
         className="artifact-comment-form__input artifact-canvas__editor"
         rows={16}
+        spellCheck={false}
         value={draft}
         onChange={(event) => {
           setDraft(event.target.value);

@@ -26,6 +26,8 @@
   padding: var(--space-2) var(--space-3);
   border-inline-start: 2px solid var(--color-danger);
   border-radius: var(--radius-sm);
+  border-start-start-radius: var(--radius-none);
+  border-end-start-radius: var(--radius-none);
   background: var(--color-danger-muted);
 }
 

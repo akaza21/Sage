@@ -38,13 +38,14 @@ describe("AcpChatProjection", () => {
       <span>{text}</span>
     ));
     const turnEditSummary = vi.fn(() => null);
+    const dockTerminals = vi.fn(() => null);
     const turnHeader = vi.fn(() => null);
     vi.resetModules();
     vi.doMock("./ChatMarkdown", () => ({ ChatMarkdown: chatMarkdown }));
     vi.doMock("./TurnHeader", () => ({ TurnHeader: turnHeader }));
     vi.doMock("./TurnEditSummary", () => ({
       TurnEditSummary: turnEditSummary,
-      DockTerminals: () => null,
+      DockTerminals: dockTerminals,
     }));
     const { AcpChatProjection: MemoProjection } =
       await import("./AcpChatProjection");
@@ -107,6 +108,7 @@ describe("AcpChatProjection", () => {
     chatMarkdown.mockClear();
     turnHeader.mockClear();
     turnEditSummary.mockClear();
+    dockTerminals.mockClear();
     const before = Array.from(
       container.querySelectorAll<HTMLElement>(".acp-turn"),
     );
@@ -143,7 +145,8 @@ describe("AcpChatProjection", () => {
     expect(after).toHaveLength(14);
     expect(chatMarkdown).toHaveBeenCalledOnce();
     expect(turnHeader).toHaveBeenCalledOnce();
-    expect(turnEditSummary).toHaveBeenCalledOnce();
+    expect(turnEditSummary).not.toHaveBeenCalled();
+    expect(dockTerminals).toHaveBeenCalledOnce();
     expect(after[0]).toBe(before[0]);
     expect(after[6]).toBe(before[6]);
     expect(after[6]).toHaveTextContent("Revised row 7");

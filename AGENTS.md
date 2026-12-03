@@ -62,6 +62,11 @@
   visually inspect screenshots of the rendered result.
 - Add tests for changed behavior. In new or rewritten tests, do not mock
   Sage's own modules; fake only the native IPC edge.
+- Include multi-state and lifecycle regression checks beyond single-turn,
+  first-call happy paths: verify multi-turn follow-up and active streaming
+  states for transcript UI, repeat/second-call and cross-chat isolation for
+  stateful backend leases or handles, cold-to-warm wake transitions, and
+  embedded/iframe surfaces whenever a change touches those paths.
 - Run `npm run check` before handing off frontend or policy changes.
 - Run Rust formatting, Clippy, and tests when a Rust toolchain is available.
 - Do not add dependencies without documenting size and runtime impact.

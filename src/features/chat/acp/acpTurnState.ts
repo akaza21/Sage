@@ -8,6 +8,9 @@ import type {
 } from "../../../domain/acp";
 import { terminalItemLifecycles } from "./statusSemantics";
 
+const isUserText = (item: AcpItem) =>
+  item.kind === "text" && item.payload.role === "user";
+
 export function turnBindingId(page: AcpChatPage, turn: TurnProjection) {
   return page.sessions.find((session) => session.id === turn.sessionId)
     ?.bindingId;
@@ -16,14 +19,7 @@ export function turnBindingId(page: AcpChatPage, turn: TurnProjection) {
 export function promptAttachmentItems(
   items: readonly AcpItem[],
 ): Extract<AcpItem, { kind: "image" }>[] {
-  let prompt: AcpItem | undefined;
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index];
-    if (item?.kind === "text" && item.payload.role === "user") {
-      prompt = item;
-      break;
-    }
-  }
+  const prompt = [...items].reverse().find(isUserText);
   const answer = items.find(
     (item) => item.kind === "text" && item.payload.role === "assistant",
   );
@@ -70,10 +66,7 @@ export function latestRetryPrompt(page: AcpChatPage): {
   const item = [...(turn?.items ?? [])]
     .reverse()
     .find(
-      (candidate) =>
-        candidate.origin === "primary" &&
-        candidate.kind === "text" &&
-        candidate.payload.role === "user",
+      (candidate) => candidate.origin === "primary" && isUserText(candidate),
     );
   return session &&
     turn?.sessionId === session.id &&
@@ -131,7 +124,7 @@ export function chronologicalTurnItems(
           terminalItemLifecycles.has(item.lifecycle) &&
           !item.payload.summary.trim()
         ) &&
-        !(item.kind === "text" && item.payload.role === "user") &&
+        !isUserText(item) &&
         !(terminal && item.kind === "text" && !item.payload.text.trim()),
     )
     .sort(
@@ -141,6 +134,18 @@ export function chronologicalTurnItems(
     );
 }
 
+export function hasSettledTurnEdits(
+  turn: TurnProjection,
+  workspaceChanges?: readonly { turnId: string }[],
+): boolean {
+  return (
+    turn.items.some(
+      (i) =>
+        i.kind === "fileChangeDiff" && terminalItemLifecycles.has(i.lifecycle),
+    ) || !!workspaceChanges?.some((c) => c.turnId === turn.id)
+  );
+}
+
 export function turnPropsUnchanged(
   left: {
     turn: TurnProjection;
@@ -148,10 +153,12 @@ export function turnPropsUnchanged(
     rootLabels?: unknown;
     workspaceChanges?: unknown;
     workspaceIncomplete?: boolean;
+    countIncomplete?: boolean;
     latest?: boolean;
     fileSummaryInDock?: boolean;
     onOpenResource?: unknown;
     onRetry?: unknown;
+    onReviewChanges?: unknown;
   },
   right: {
     turn: TurnProjection;
@@ -159,10 +166,12 @@ export function turnPropsUnchanged(
     rootLabels?: unknown;
     workspaceChanges?: unknown;
     workspaceIncomplete?: boolean;
+    countIncomplete?: boolean;
     latest?: boolean;
     fileSummaryInDock?: boolean;
     onOpenResource?: unknown;
     onRetry?: unknown;
+    onReviewChanges?: unknown;
   },
 ): boolean {
   const lp = left.page;
@@ -177,12 +186,14 @@ export function turnPropsUnchanged(
     left.rootLabels === right.rootLabels &&
     left.workspaceChanges === right.workspaceChanges &&
     left.workspaceIncomplete === right.workspaceIncomplete &&
+    left.countIncomplete === right.countIncomplete &&
     left.latest === right.latest &&
     (!(left.latest || right.latest) ||
       lp.sessionSurface === rp.sessionSurface) &&
     turnBindingId(lp, left.turn) === turnBindingId(rp, right.turn) &&
     left.fileSummaryInDock === right.fileSummaryInDock &&
     left.onOpenResource === right.onOpenResource &&
-    left.onRetry === right.onRetry
+    left.onRetry === right.onRetry &&
+    left.onReviewChanges === right.onReviewChanges
   );
 }

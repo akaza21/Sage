@@ -313,6 +313,12 @@
   padding: var(--space-4) var(--space-6);
 }
 
+.artifact-markdown--editor {
+  height: 100%;
+  min-height: 100%;
+  box-sizing: border-box;
+}
+
 .artifact-editorial__canvas {
   width: 100%;
   margin-inline: auto;
@@ -558,6 +564,8 @@
   margin: var(--space-3) 0;
   padding: var(--space-3);
   border-radius: var(--radius-md);
+  border-start-start-radius: var(--radius-none);
+  border-end-start-radius: var(--radius-none);
   border-left: 3px solid var(--color-accent);
   background: var(--color-surface);
 }
@@ -614,13 +622,25 @@
 
 .artifact-comment-form__quote,
 .artifact-annotation-card__quote {
+  position: relative;
   margin: 0;
-  padding: var(--space-1) var(--space-2);
-  border-left: 2px solid var(--color-accent);
+  padding: var(--space-1) var(--space-2) var(--space-1) 14px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
   font-size: var(--font-size-xs);
   background: var(--color-panel);
-  border-radius: var(--radius-xs);
   white-space: pre-wrap;
+}
+
+.artifact-comment-form__quote::before,
+.artifact-annotation-card__quote::before {
+  content: "";
+  position: absolute;
+  inset-block: 5px;
+  inset-inline-start: 6px;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
 }
 
 .artifact-comment-form__input {
@@ -733,6 +753,7 @@
 .artifact-diagram__viewport {
   position: relative;
   flex: 1 1 auto;
+  min-height: 180px;
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -741,9 +762,13 @@
   background: var(--color-panel);
 }
 
-.artifact-diagram__viewport,
 .artifact-canvas__editor {
-  min-height: 180px;
+  flex: 1 1 auto;
+  min-height: 360px;
+  height: 100%;
+  padding: var(--space-3);
+  line-height: 1.55;
+  resize: none;
 }
 
 .artifact-diagram__viewport:active {

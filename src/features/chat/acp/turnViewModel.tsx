@@ -8,7 +8,7 @@ import { TurnArtifactsSlot } from "../../../workbench/TurnArtifactsSlot";
 import { isSideChatId } from "../../../workbench/sideChatState";
 import { AnswerActionButton, AnswerActions } from "../AnswerActions";
 import { ChatTranscriptTurnSummary } from "../ChatTranscriptFooter";
-import { NavigationPart, TranscriptPart } from "../lazyParts";
+import { EditSummaryPart, NavigationPart, TranscriptPart } from "../lazyParts";
 import type { AcpChatPresentationProps } from "./acpChatPresentationTypes";
 import {
   DeferredBrowserOperations as BrowserOperations,
@@ -25,7 +25,11 @@ import { TurnHeader } from "./TurnHeader";
 import { renderTurnPrompts } from "./TurnPrompts";
 import { TurnSessionActivities } from "./TurnSessionActivities";
 import { turnHasActivities } from "../transcriptSummary";
-import { chronologicalTurnItems, promptAttachmentItems } from "./acpTurnState";
+import {
+  chronologicalTurnItems,
+  hasSettledTurnEdits,
+  promptAttachmentItems,
+} from "./acpTurnState";
 import { isEditingFiles } from "./editingFiles";
 import {
   terminalItemLifecycles,
@@ -43,7 +47,9 @@ export interface TurnRenderContext {
   incompleteTurnIds: ReadonlySet<string>;
   onOpenResource?: AcpChatPresentationProps["onOpenResource"];
   onRetry?: () => void;
-  fileSummaryInDock: boolean;
+  onReviewChanges?: () => void;
+  countIncomplete?: boolean;
+  fileSummaryInDock?: boolean;
   inherited?: boolean;
 }
 
@@ -82,13 +88,24 @@ export function buildTurnParts(
     | "workspaceChanges"
     | "onOpenResource"
     | "onRetry"
+    | "onReviewChanges"
+    | "countIncomplete"
     | "fileSummaryInDock"
   >,
   inherited: boolean,
   latest: boolean,
   workspaceIncomplete: boolean,
 ) {
-  const { page, rootLabels, onOpenResource, onRetry, fileSummaryInDock } = ctx;
+  const {
+    page,
+    rootLabels,
+    workspaceChanges,
+    onOpenResource,
+    onRetry,
+    onReviewChanges,
+    countIncomplete,
+    fileSummaryInDock,
+  } = ctx;
   const primary = turn.items.filter(
     (i) => i.origin === "primary" && i.kind !== "fileChangeDiff",
   );
@@ -213,29 +230,29 @@ export function buildTurnParts(
       page={page}
       forkable={latest}
     >
-      {retryHandler && !failed ? (
+      {retryHandler && !failed && (
         <AnswerActionButton label="Retry" onClick={retryHandler}>
           <RotateCcw size={14} aria-hidden="true" />
         </AnswerActionButton>
-      ) : null}
+      )}
     </AnswerActions>
   ) : null;
 
   const head = (
     <>
-      {turn.attachedContext ? (
+      {turn.attachedContext && (
         <TranscriptPart
           part="SentAnnotations"
           contexts={turn.attachedContext}
         />
-      ) : null}
-      {attachmentItems.length > 0 ? (
+      )}
+      {attachmentItems.length > 0 && (
         <div className="acp-turn__attachments" aria-label="Prompt attachments">
           {attachmentItems.map((i) => (
             <ImageItem key={i.id} item={i} thumbnail />
           ))}
         </div>
-      ) : null}
+      )}
       {renderTurnPrompts(promptItems, turn, interactive)}
     </>
   );
@@ -246,7 +263,7 @@ export function buildTurnParts(
   ) => {
     const content = (
       <>
-        {items.length > 0 ? (
+        {items.length > 0 && (
           <PrimaryActivities
             items={items}
             running={running}
@@ -254,8 +271,8 @@ export function buildTurnParts(
             onOpenResource={openForTurn}
             renderItem={renderItem}
           />
-        ) : null}
-        {withMeta ? (
+        )}
+        {withMeta && (
           <>
             <TurnSessionActivities activities={turn.sessionActivities} />
             <BrowserOperations
@@ -263,7 +280,7 @@ export function buildTurnParts(
               collapsed={turn.browserOperationsCollapsed ?? 0}
             />
           </>
-        ) : null}
+        )}
       </>
     );
     return itemsOnly ? (
@@ -276,7 +293,7 @@ export function buildTurnParts(
           .filter((i) => i.kind === "userPrompt")
           .map(renderItem)}
         hasActivities={hasActivities}
-        aside={plan ? <PlanChip item={plan} /> : null}
+        aside={plan && <PlanChip item={plan} />}
       >
         {content}
       </ChatTranscriptTurnSummary>
@@ -287,43 +304,51 @@ export function buildTurnParts(
       selectableTurnId: inherited ? undefined : turn.id,
       turnState: turn.state,
     });
+  const fileProps = {
+    page,
+    turn,
+    rootLabels,
+    workspaceChanges,
+    workspaceIncomplete,
+    onOpenResource: interactive ? onOpenResource : undefined,
+  };
   const header = <TurnHeader turn={turn} />;
   const footer = (
     <>
       <RootHarnessActivities
         turn={turn}
         renderItem={(i) =>
-          i.id === failureItem?.id
-            ? null
-            : viewItem(i, { turnState: turn.state, open: true })
+          i.id !== failureItem?.id &&
+          viewItem(i, { turnState: turn.state, open: true })
         }
       />
-      {editingFallback ? (
+      {editingFallback && (
         <div className="acp-editing-files acp-tool-rollup__summary-copy">
           <ToolRunningIndicator />
           <span className="acp-live-shimmer">Editing files</span>
         </div>
-      ) : null}
-      {terminal ? (
-        fileSummaryInDock ? (
-          workspaceIncomplete ? (
+      )}
+      {fileSummaryInDock ? (
+        <>
+          {terminal && workspaceIncomplete && (
             <NavigationPart part="WorkspaceTrackingNotice" />
-          ) : null
-        ) : (
-          <TurnFileActivity
-            page={page}
-            turn={turn}
-            workspaceChanges={ctx.workspaceChanges}
-            workspaceIncomplete={workspaceIncomplete}
-            rootLabels={rootLabels}
-            onOpenResource={interactive ? onOpenResource : undefined}
-          />
-        )
-      ) : null}
-      {stopped ? header : null}
-      {stopped && !finalAnswer && retryHandler ? (
+          )}
+          {hasSettledTurnEdits(turn, workspaceChanges) && (
+            <EditSummaryPart
+              part="TurnEditSummary"
+              {...fileProps}
+              countIncomplete={countIncomplete}
+              onReview={onReviewChanges}
+            />
+          )}
+        </>
+      ) : (
+        terminal && <TurnFileActivity {...fileProps} />
+      )}
+      {stopped && header}
+      {stopped && !finalAnswer && retryHandler && (
         <RetryTurnButton onRetry={retryHandler} />
-      ) : null}
+      )}
       <TurnFailure
         turn={turn}
         onRetry={retryHandler}

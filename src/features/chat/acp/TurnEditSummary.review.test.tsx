@@ -132,3 +132,40 @@ it("focuses the clicked file in Changes pane while preserving explicit Open in E
   );
   expect(onOpenResource).toHaveBeenCalledOnce();
 });
+
+it("scopes per-turn Review to thisChat focused on that turn's file when a later read-only turn exists", () => {
+  const page = snapshotPage();
+  const followUp = {
+    ...page.turns[0],
+    id: "turn-2" as never,
+    ordinal: 2,
+    state: "running" as const,
+    terminalAt: null,
+    items: [],
+  };
+  const multiTurnPage = { ...page, turns: [page.turns[0], followUp] };
+  const onOpenResource = vi.fn();
+
+  render(
+    <TurnEditSummary
+      page={multiTurnPage}
+      turn={page.turns[0]}
+      rootLabels={{ "root-a": "Root" }}
+      countIncomplete={false}
+      onOpenResource={onOpenResource}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
+  expect(onOpenResource).not.toHaveBeenCalled();
+  expect(useAgentChangesState.getState()).toMatchObject({
+    selected: true,
+    options: {
+      scope: "thisChat",
+      focusResourceKey: resourceKey({
+        rootId: "root-a",
+        relativePath: "src/a.ts",
+      }),
+    },
+  });
+});

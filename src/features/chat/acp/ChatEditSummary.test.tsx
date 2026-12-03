@@ -9,7 +9,9 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import type { AcpItem, TurnProjection } from "../../../domain/acp";
 import { snapshotPage } from "../../../app/agentDiff.fixture";
+import { acpBackgroundTerminals } from "../../../services/acpBackgroundTerminals";
 import { acpDesktop } from "../../../services/acpDesktop";
+import { resourceKey } from "../../../domain/resourceIdentity";
 import { useAgentChangesState } from "../../../workbench/agentChangesState";
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import * as fileChip from "./chatFileChip";
@@ -138,7 +140,12 @@ it("keeps the real expanded summary asleep on unrelated presentation renders", a
   );
   expect(names).not.toHaveBeenCalled();
   expect(screen.getByText("a.ts")).toBeVisible();
-  rerender(<AcpChatPresentation {...props} page={{ ...props.page }} />);
+  rerender(
+    <AcpChatPresentation
+      {...props}
+      page={{ ...props.page, turns: [{ ...props.page.turns[0] }] }}
+    />,
+  );
   expect(names).toHaveBeenCalled();
 });
 
@@ -230,12 +237,18 @@ it("keeps prior-session rows visible but entirely noninteractive", async () => {
       onOpenResource={vi.fn()}
     />,
   );
+  const turn1 = screen.getByRole("region", { name: "Turn 1" });
+  const turn2 = screen.getByRole("region", { name: "Turn 2" });
   fireEvent.click(
-    await screen.findByRole("button", { name: /2 files changed/ }),
+    await within(turn1).findByRole("button", { name: /1 file changed/ }),
   );
-  const archived = screen.getByText("archived.ts").closest("li")!;
+  fireEvent.click(
+    await within(turn2).findByRole("button", { name: /1 file changed/ }),
+  );
+  expect(within(turn1).queryByRole("button", { name: "Review" })).toBeNull();
+  const archived = within(turn1).getByText("archived.ts").closest("li")!;
   expect(within(archived).queryAllByRole("button")).toHaveLength(0);
-  const active = screen.getByText("a.ts").closest("li")!;
+  const active = within(turn2).getByText("a.ts").closest("li")!;
   expect(
     within(active).getByRole("button", { name: /Open diff/ }),
   ).toBeEnabled();
@@ -317,11 +330,16 @@ it("opens the originating saved Diff and records only the chosen retained Turn r
       retentionIncomplete={false}
     />,
   );
+  const turn1 = screen.getByRole("region", { name: "Turn 1" });
+  const turn2 = screen.getByRole("region", { name: "Turn 2" });
   fireEvent.click(
-    await screen.findByRole("button", { name: /2 files changed/ }),
+    await within(turn1).findByRole("button", { name: /1 file changed/ }),
   );
+  expect(
+    await within(turn2).findByRole("button", { name: /1 file changed/ }),
+  ).toBeVisible();
   fireEvent.click(
-    screen.getByRole("button", { name: "Open diff Root / src/a.ts" }),
+    within(turn1).getByRole("button", { name: "Open diff Root / src/a.ts" }),
   );
   expect(open).toHaveBeenCalledWith(
     { rootId: "root-a", relativePath: "src/a.ts" },
@@ -330,7 +348,7 @@ it("opens the originating saved Diff and records only the chosen retained Turn r
     expect.objectContaining({ turnId: "turn-a", itemId: "item-a" }),
   );
   fireEvent.click(
-    within(screen.getByLabelText("Review turn 1")).getByRole("button", {
+    within(within(turn1).getByLabelText("Review turn 1")).getByRole("button", {
       name: "Mark reviewed",
     }),
   );
@@ -376,6 +394,161 @@ it("shows the chat's changed files as a transcript card whose Review opens the C
   expect(useAgentChangesState.getState()).toMatchObject({
     selected: true,
     options: { scope: "thisTurn", focusResourceKey: null },
+    owner: {
+      projectId: page.projectId,
+      chatId: page.chatId,
+      sessionId: page.currentSessionId,
+    },
+  });
+  useAgentChangesState.getState().close();
+  dock.remove();
+});
+
+it("anchors changed-files card inside Turn 1 above a read-only follow-up Turn 2 (streaming and completed) and keeps DockTerminals in the dock", async () => {
+  useAgentChangesState.getState().close();
+  const page = snapshotPage();
+  page.sessions = [
+    {
+      ...page.sessions[0],
+      runtimeEpoch: "1" as never,
+      capabilities: {
+        ...page.sessions[0].capabilities,
+        nativeBackgroundTerminals: true,
+      },
+    },
+  ];
+  vi.spyOn(acpBackgroundTerminals, "list").mockResolvedValue([
+    {
+      handle: "7",
+      command: "npm run dev",
+      cwd: {
+        kind: "resource",
+        resource: { rootId: "root-a" as never, relativePath: "web" },
+      },
+    },
+  ]);
+
+  const turn1 = page.turns[0];
+  const makeFollowUp = (state: "running" | "completed"): TurnProjection => ({
+    ...turn1,
+    id: "turn-2" as TurnProjection["id"],
+    ordinal: 2,
+    state,
+    terminalAt: state === "completed" ? 2_000 : null,
+    items: [
+      {
+        id: "prompt-2" as AcpItem["id"],
+        projectId: page.projectId,
+        chatId: page.chatId,
+        sessionId: turn1.sessionId,
+        turnId: "turn-2" as AcpItem["turnId"],
+        runtimeEpoch: turn1.runtimeEpoch,
+        ordinal: 1,
+        origin: "primary",
+        activityId: null,
+        revision: "1" as AcpItem["revision"],
+        lifecycle: "completed",
+        toolState: null,
+        createdAt: 1_500,
+        updatedAt: 1_500,
+        terminalAt: 1_500,
+        kind: "text",
+        payload: { role: "user", text: "Explain what changed" },
+      },
+      {
+        id: "answer-2" as AcpItem["id"],
+        projectId: page.projectId,
+        chatId: page.chatId,
+        sessionId: turn1.sessionId,
+        turnId: "turn-2" as AcpItem["turnId"],
+        runtimeEpoch: turn1.runtimeEpoch,
+        ordinal: 2,
+        origin: "primary",
+        activityId: null,
+        revision: "1" as AcpItem["revision"],
+        lifecycle: state === "completed" ? "completed" : "streaming",
+        toolState: null,
+        createdAt: 1_600,
+        updatedAt: 1_700,
+        terminalAt: state === "completed" ? 1_700 : null,
+        kind: "text",
+        payload: { role: "assistant", text: "Turn 1 updated src/a.ts." },
+      },
+    ],
+  });
+
+  const dock = document.createElement("div");
+  document.body.append(dock);
+  const open = vi.fn();
+  const streamingPage = { ...page, turns: [turn1, makeFollowUp("running")] };
+  const { rerender } = render(
+    <AcpChatPresentation
+      page={streamingPage}
+      hasEarlier={false}
+      loadingEarlier={false}
+      historyError={null}
+      projectRoots={[{ id: "root-a", name: "Root", ordinal: 0 }]}
+      retentionIncomplete={false}
+      editSummaryContainer={dock}
+      onOpenResource={open}
+    />,
+  );
+
+  const assertAnchoredAboveTurn2 = async () => {
+    const turn1El = screen.getByRole("region", { name: "Turn 1" });
+    const turn2El = screen.getByRole("region", { name: "Turn 2" });
+    const cards = await screen.findAllByRole("region", {
+      name: "Files edited in this chat",
+    });
+    expect(cards).toHaveLength(1);
+    const card = cards[0]!;
+    expect(turn1El).toContainElement(card);
+    expect(turn2El).not.toContainElement(card);
+    expect(dock).not.toContainElement(card);
+    // Turn 2 MUST come AFTER Turn 1's changed-files card in DOM order.
+    expect(
+      card.compareDocumentPosition(turn2El) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    return card;
+  };
+
+  await assertAnchoredAboveTurn2();
+
+  // DockTerminals still portals background terminals into editSummaryContainer.
+  expect(
+    await within(dock).findByText("Background terminals (1)"),
+  ).toBeInTheDocument();
+
+  // Complete Turn 2 (still read-only) and re-verify DOM order + single card.
+  const completedPage = {
+    ...page,
+    turns: [turn1, makeFollowUp("completed")],
+  };
+  rerender(
+    <AcpChatPresentation
+      page={completedPage}
+      hasEarlier={false}
+      loadingEarlier={false}
+      historyError={null}
+      projectRoots={[{ id: "root-a", name: "Root", ordinal: 0 }]}
+      retentionIncomplete={false}
+      editSummaryContainer={dock}
+      onOpenResource={open}
+    />,
+  );
+
+  const card = await assertAnchoredAboveTurn2();
+  fireEvent.click(within(card).getByRole("button", { name: "Review" }));
+  expect(open).not.toHaveBeenCalled();
+  expect(useAgentChangesState.getState()).toMatchObject({
+    selected: true,
+    options: {
+      scope: "thisChat",
+      focusResourceKey: resourceKey({
+        rootId: "root-a",
+        relativePath: "src/a.ts",
+      }),
+    },
     owner: {
       projectId: page.projectId,
       chatId: page.chatId,

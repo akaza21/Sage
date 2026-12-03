@@ -121,10 +121,18 @@ it("keeps a shell deletion after five more terminal turns and across session sel
   );
   const view = render(chatPresentation(page, true));
   await act(() => vi.dynamicImportSettled());
-  const summary = await screen.findByRole("region", {
+  const turn2 = screen.getByRole("region", { name: "Turn 2" });
+  const summary = await within(turn2).findByRole("region", {
     name: "Files edited in this chat",
   });
   expect(screen.queryByRole("region", { name: "Edited files" })).toBeNull();
+  for (let ordinal = 3; ordinal <= 7; ordinal += 1) {
+    expect(
+      within(
+        screen.getByRole("region", { name: `Turn ${ordinal}` }),
+      ).queryByRole("region", { name: "Files edited in this chat" }),
+    ).toBeNull();
+  }
   expect(summary).toHaveTextContent("1 file changed");
   fireEvent.click(within(summary).getByRole("button"));
   expect(summary).toHaveTextContent("deleted");
