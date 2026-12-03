@@ -110,106 +110,141 @@
   white-space: pre-wrap;
 }
 
-/* Plan: a bordered checklist while the Turn runs (Antigravity .plan). */
+/* Plan: compact clickable Progress summary chip opening Overview. */
 .acp-plan {
-  margin: var(--space-2) 0;
-  padding: var(--space-2) var(--space-1);
-  border: var(--border-width) solid var(--color-hairline);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
+  margin: var(--space-1) 0;
 }
 
-.acp-plan ol {
-  display: grid;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.acp-plan ol > li {
-  display: flex;
-  min-width: 0;
-  min-height: 30px;
-  flex-wrap: wrap;
+.acp-plan__btn {
+  display: inline-flex;
+  max-width: 100%;
+  min-height: var(--control-height-compact);
   align-items: center;
-  gap: 10px;
-  padding: 2px var(--space-3);
+  gap: var(--space-2);
+  padding: 0 10px;
+  border: var(--border-width) solid var(--color-border-subtle);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+  cursor: pointer;
+  transition:
+    color var(--motion-duration-fast) ease,
+    border-color var(--motion-duration-fast) ease,
+    background-color var(--motion-duration-fast) ease;
+}
+
+.acp-plan__btn:hover {
+  border-color: var(--color-border-strong);
   color: var(--color-text-primary);
-  font-size: var(--font-size-md);
+  background: var(--color-fill-hover);
 }
 
-.acp-plan
-  ol
-  > li
-  > span:not(.sr-only):not(.acp-plan__done):not(.acp-plan__dot) {
-  min-width: 0;
-  flex: 1;
-  overflow-wrap: anywhere;
-}
-
-.acp-plan li[data-plan-state="completed"] {
-  color: var(--color-text-muted);
-}
-
-.acp-plan li[data-plan-state="inProgress"] {
-  color: var(--color-text-primary);
-  font-weight: var(--font-weight-semibold);
-}
-
-.acp-plan li[data-plan-state="failed"] > svg {
-  color: var(--color-danger);
-}
-
-.acp-plan li > svg {
-  flex: none;
-}
-
-.acp-plan__done,
-.acp-plan__dot {
-  width: 15px;
-  height: 15px;
-  flex: 0 0 15px;
-  border: 1.5px solid var(--color-text-muted);
-  border-radius: var(--radius-circle);
+.acp-plan__btn:focus-visible,
+.acp-plan-chip:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .acp-plan__done {
   display: inline-grid;
+  width: 15px;
+  height: 15px;
+  flex: none;
   place-items: center;
+  border-radius: var(--radius-circle);
+  background: var(--color-success);
+  color: var(--color-text-inverse);
+}
+
+.acp-plan__dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: var(--radius-circle);
+  background: var(--color-accent);
+  animation: acp-plan-dot-pulse var(--motion-duration-pulse) ease-in-out
+    infinite;
+}
+
+.acp-plan__btn[data-plan-state="failed"] .acp-plan__dot {
+  background: var(--color-danger);
+  animation: none;
+}
+
+.acp-plan__title {
+  flex: none;
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.acp-plan__btn[data-plan-state="completed"] .acp-plan__title {
+  color: var(--color-success);
+}
+
+.acp-plan__btn[data-plan-state="failed"] .acp-plan__title {
+  color: var(--color-danger);
+}
+
+.acp-plan__step {
+  min-width: 0;
+  max-width: 28ch;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.acp-plan__cta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
   color: var(--color-text-muted);
 }
 
-li[data-plan-state="inProgress"] > .acp-plan__dot {
-  border: 0;
-  border-radius: var(--radius-none);
-  background:
-    radial-gradient(circle 2px at 4px 4px, currentColor 98%, transparent),
-    radial-gradient(circle 2px at 11px 4px, currentColor 98%, transparent),
-    radial-gradient(circle 2px at 4px 11px, currentColor 98%, transparent),
-    radial-gradient(circle 2px at 11px 11px, currentColor 98%, transparent);
-  animation: acp-plan-dot-pulse 1.2s ease-in-out infinite;
+.acp-plan__btn:hover .acp-plan__cta {
+  color: var(--color-text-secondary);
 }
 
 @keyframes acp-plan-dot-pulse {
   50% {
-    opacity: 0.45;
+    opacity: 0.4;
   }
 }
 
-/* A settled Turn's plan, folded beside Worked for. */
+/* A settled Turn's plan, folded beside Worked for; clickable to open Overview. */
 .acp-plan-chip {
   display: inline-flex;
   height: var(--control-height-default);
   align-items: center;
   gap: 6px;
-  padding: 0 6px 0 var(--space-1);
+  padding: 0 8px 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
   color: var(--color-text-muted);
+  background: transparent;
   font-size: var(--font-size-md);
+  cursor: pointer;
+  transition:
+    color var(--motion-duration-fast) ease,
+    background-color var(--motion-duration-fast) ease;
+}
+
+.acp-plan-chip:hover {
+  color: var(--color-text-primary);
+  background: var(--color-fill-hover);
+}
+
+.acp-turn[data-progress-focus="true"] {
+  border-radius: var(--radius-md);
+  box-shadow: var(--highlight-focus-frame-shadow);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  li[data-plan-state="inProgress"] > .acp-plan__dot {
+  .acp-plan__dot {
     animation: none;
   }
 }
@@ -235,9 +270,14 @@ li[data-plan-state="inProgress"] > .acp-plan__dot {
     box-shadow: none;
   }
 
-  .acp-plan,
-  .acp-plan__dot {
+  .acp-plan__btn {
     border-color: CanvasText;
+  }
+
+  .acp-plan__dot,
+  .acp-plan__done {
+    background: Highlight;
+    color: HighlightText;
   }
 }
 .acp-lifecycle-notice {

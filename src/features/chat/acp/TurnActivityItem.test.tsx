@@ -5,12 +5,17 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { AcpChatPage, AcpItem } from "../../../domain/acp";
+import { AgentTaskResourcesPart } from "../../../workbench/agentTaskHeaderLazy";
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import { TurnActivityItem } from "./TurnActivityItem";
 import { page as chatPage } from "./acpProjection.fixture";
+
+beforeAll(async () => {
+  await AgentTaskResourcesPart.preload();
+});
 
 afterEach(() => {
   cleanup();
@@ -226,7 +231,7 @@ describe("TurnActivityItem", () => {
     },
   );
 
-  it("presents Plan progress and human-readable entry states", () => {
+  it("renders a compact clickable Progress summary chip instead of an inline list", () => {
     const plan = item("plan", {
       entries: [
         { label: "Inspect", state: "completed" },
@@ -235,19 +240,35 @@ describe("TurnActivityItem", () => {
         { label: "Publish", state: "failed" },
       ],
     });
-    const { container } = render(<TurnActivityItem item={plan} />);
-
-    const region = screen.getByRole("region", { name: "Agent plan" });
-    expect(within(region).getByRole("status")).toHaveTextContent(
-      "1 of 4 complete",
-    );
-    expect(region).toHaveTextContent("In progress");
-    expect(region).not.toHaveTextContent("inProgress");
-    expect(container.querySelector(".acp-plan")).toHaveAttribute(
-      "data-activity-state",
-      "failed",
-    );
-    expect(within(region).getByRole("list")).toBeVisible();
+    const onOpenOverview = vi.fn();
+    window.addEventListener("sage:open-overview", onOpenOverview);
+    try {
+      const { container } = render(<TurnActivityItem item={plan} />);
+      const region = screen.getByRole("region", { name: "Agent plan" });
+      expect(within(region).getByRole("status")).toHaveTextContent(
+        "1 of 4 complete",
+      );
+      expect(container.querySelector(".acp-plan")).toHaveAttribute(
+        "data-activity-kind",
+        "plan",
+      );
+      expect(container.querySelector(".acp-plan")).toHaveAttribute(
+        "data-activity-state",
+        "failed",
+      );
+      expect(within(region).queryByRole("list")).toBeNull();
+      const button = within(region).getByRole("button", {
+        name: /Step 2 of 4: Implement\. View in Overview/,
+      });
+      expect(button).toBeVisible();
+      fireEvent.click(button);
+      expect(onOpenOverview).toHaveBeenCalledTimes(1);
+      expect(
+        (onOpenOverview.mock.calls[0]?.[0] as CustomEvent<string>).detail,
+      ).toBe("chat-1");
+    } finally {
+      window.removeEventListener("sage:open-overview", onOpenOverview);
+    }
   });
 
   it("does not revive completed thinking as the live shimmer", () => {
@@ -257,77 +278,24 @@ describe("TurnActivityItem", () => {
     expect(document.querySelector(".acp-live-shimmer")).toBeNull();
   });
 
-  it("lists only the plan's steps, each with its state mark", () => {
+  it("renders completed Progress summary copy and no live aria-live region", () => {
     const plan = item("plan", {
       entries: [
         { label: "Inspect", state: "completed" },
-        { label: "Implement", state: "inProgress" },
-        { label: "Verify", state: "pending" },
-        { label: "Publish", state: "failed" },
+        { label: "Implement", state: "completed" },
       ],
     });
     const { container } = render(<TurnActivityItem item={plan} />);
     const region = screen.getByRole("region", { name: "Agent plan" });
-    const rows = [...region.querySelectorAll("li")];
-    expect(rows.map((row) => row.getAttribute("data-plan-state"))).toEqual([
-      "completed",
-      "inProgress",
-      "pending",
-      "failed",
-    ]);
-    // Done and failed steps draw an icon; current and pending a ring.
-    expect(rows.map((row) => Boolean(row.querySelector("svg")))).toEqual([
-      true,
-      false,
-      false,
-      true,
-    ]);
-    expect(rows[1]).toHaveTextContent("In progress");
-    expect(within(region).queryByLabelText("Current activity")).toBeNull();
+    expect(region).toHaveAttribute("data-activity-state", "completed");
+    expect(
+      within(region).getByRole("button", {
+        name: /Progress · 2 of 2\. View in Overview/,
+      }),
+    ).toBeVisible();
     expect(
       container.querySelector('[aria-live]:not([aria-live="off"])'),
     ).toBeNull();
-  });
-
-  it("keeps plan checklist done/dot icons strictly 15x15 without inheriting label flex: 1", async () => {
-    const { readFileSync } = await import("node:fs");
-    const { resolve } = await import("node:path");
-    const css = readFileSync(
-      resolve(process.cwd(), "src/features/chat/acp/acp-activity-cards.css"),
-      "utf8",
-    ).replace(/\/\*[\s\S]*?\*\//g, "");
-    const plan = item("plan", {
-      entries: [
-        { label: "Inspect", state: "completed" },
-        { label: "Implement", state: "inProgress" },
-        { label: "Verify", state: "pending" },
-      ],
-    });
-    const { container } = render(<TurnActivityItem item={plan} />);
-    const done = container.querySelector<HTMLElement>(".acp-plan__done")!;
-    const dot = container.querySelector<HTMLElement>(".acp-plan__dot")!;
-    const label = [
-      ...container.querySelectorAll<HTMLElement>(".acp-plan ol > li > span"),
-    ].find((el) => el.textContent === "Inspect")!;
-
-    const rules = [...css.matchAll(/([^{}@]+)\{([^{}]+)\}/g)].map((m) => ({
-      selector: m[1].trim(),
-      body: m[2],
-    }));
-    const flexGrowRules = rules.filter((r) => /\bflex\s*:\s*1\b/.test(r.body));
-    expect(flexGrowRules.length).toBeGreaterThan(0);
-    for (const rule of flexGrowRules) {
-      expect(done.matches(rule.selector)).toBe(false);
-      expect(dot.matches(rule.selector)).toBe(false);
-    }
-    expect(flexGrowRules.some((r) => label.matches(r.selector))).toBe(true);
-
-    const iconRule = rules.find(
-      (r) => done.matches(r.selector) && dot.matches(r.selector),
-    );
-    expect(iconRule?.body).toMatch(/\bwidth\s*:\s*15px\b/);
-    expect(iconRule?.body).toMatch(/\bheight\s*:\s*15px\b/);
-    expect(iconRule?.body).toMatch(/\bflex\s*:\s*(?:0 0 15px|none)\b/);
   });
 
   it("leaves a plan's running work to the Worked rows below it", () => {

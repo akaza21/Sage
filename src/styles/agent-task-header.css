@@ -58,6 +58,51 @@
   gap: var(--space-1);
 }
 
+.agent-task-header__overview-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  color: var(--color-accent-text);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.agent-task-header__overview-progress[data-progress-state="done"] {
+  background: color-mix(in srgb, var(--color-success) 16%, transparent);
+  color: var(--color-success);
+}
+
+.agent-task-header__overview-progress[data-progress-state="failed"] {
+  background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+  color: var(--color-danger);
+}
+
+.agent-task-header__progress-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: var(--radius-circle);
+  background: currentColor;
+  animation: agent-header-progress-pulse var(--motion-duration-pulse)
+    ease-in-out infinite;
+}
+
+@keyframes agent-header-progress-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
 .agent-task-header__overview-badge {
   padding: 0 var(--space-1);
   border-radius: var(--radius-pill);
@@ -71,6 +116,12 @@
 .agent-task-header__overview-badge[data-active="true"] {
   background: color-mix(in srgb, var(--color-accent) 16%, transparent);
   color: var(--color-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-task-header__progress-dot {
+    animation: none;
+  }
 }
 
 .agent-header-more > button:focus-visible,

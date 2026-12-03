@@ -1,28 +1,8 @@
 import type { AcpItem } from "../../../domain/acp";
-import { Check, XCircle } from "../../../ui/leanIcons";
-import { toolStateLabels } from "./statusSemantics";
+import { Check } from "../../../ui/leanIcons";
+import { AgentTaskResourcesPart } from "../../../workbench/agentTaskHeaderLazy";
 
 type PlanItem = Extract<AcpItem, { kind: "plan" }>;
-type PlanState = PlanItem["payload"]["entries"][number]["state"];
-
-// The protocol reports no skipped state, so none is drawn; step states
-// share the tool state wording.
-function PlanMark({ state }: { state: PlanState }) {
-  if (state === "completed")
-    return (
-      <span className="acp-plan__done" aria-hidden="true">
-        <Check size={10} />
-      </span>
-    );
-  return state === "failed" ? (
-    <XCircle size={15} aria-hidden="true" />
-  ) : (
-    <span className="acp-plan__dot" aria-hidden="true" />
-  );
-}
-
-const completedSteps = (item: PlanItem) =>
-  item.payload.entries.filter((entry) => entry.state === "completed").length;
 
 /** The live reasoning line; one shared element for every place it shows. */
 export const liveThinking = (
@@ -31,51 +11,32 @@ export const liveThinking = (
   </p>
 );
 
-/** The checklist shown while the Turn runs. Its running work shows as the
- * shimmering Worked-for row below it, so the card lists only its steps. */
+/** Compact clickable Progress summary chip opening Overview. */
 export function PlanActivity({ item }: { item: PlanItem }) {
-  const entries = item.payload.entries;
-  const complete = completedSteps(item);
-  const activityState = entries.some((entry) => entry.state === "failed")
-    ? "failed"
-    : complete === entries.length
-      ? "completed"
-      : "inProgress";
-  return (
-    <section
-      className="acp-activity acp-plan"
-      aria-label="Agent plan"
-      data-activity-kind="plan"
-      data-activity-state={activityState}
-    >
-      <span className="sr-only" role="status" aria-live="off">
-        {`${complete} of ${entries.length} complete`}
-      </span>
-      <ol>
-        {entries.map((entry, index) => (
-          <li key={`${index}:${entry.label}`} data-plan-state={entry.state}>
-            <PlanMark state={entry.state} />
-            <span>{entry.label}</span>
-            <span className="sr-only">
-              {entry.state === "skipped"
-                ? "Skipped"
-                : toolStateLabels[entry.state]}
-            </span>
-          </li>
-        ))}
-      </ol>
-    </section>
-  );
+  return item.payload.entries.length > 0 ? (
+    <AgentTaskResourcesPart part="PlanSummaryChip" item={item} />
+  ) : null;
 }
 
 /** A settled Turn folds its latest plan into this chip beside Worked for. */
 export function PlanChip({ item }: { item: PlanItem }) {
-  const done = completedSteps(item);
-  const total = item.payload.entries.length;
+  const { entries } = item.payload;
+  const done = entries.filter(
+    (e) => e.state === "completed" || e.state === "skipped",
+  ).length;
   return (
-    <span className="acp-plan-chip" data-activity-kind="plan">
+    <span
+      className="acp-plan-chip"
+      data-activity-kind="plan"
+      title="View progress in Overview"
+      onClick={() =>
+        window.dispatchEvent(
+          new CustomEvent("sage:open-overview", { detail: item.chatId }),
+        )
+      }
+    >
       <Check size={14} aria-hidden="true" />
-      {`${done}/${total} steps`}
+      {`${done}/${entries.length} steps`}
     </span>
   );
 }
