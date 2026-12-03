@@ -1,9 +1,8 @@
 pub const MAX_QUOTA_HARNESSES: usize = 32;
 pub const MAX_QUOTA_WINDOWS_PER_HARNESS: usize = 8;
-pub const MAX_SPEND_ROWS: usize = 4096;
-pub const SPEND_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 pub const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
 pub const WEEK_MS: i64 = 7 * DAY_MS;
+pub const SPEND_RETENTION_MS: i64 = WEEK_MS;
 pub const MAX_BACKFILL_ROWS: usize = 512;
 pub const MAX_SPEND_BUDGETS: usize = 32;
 pub const MAX_PROVIDER_SUMMARIES: usize = 32;

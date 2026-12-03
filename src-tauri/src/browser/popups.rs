@@ -214,14 +214,18 @@ pub(super) fn popup_target<T>(
 }
 
 #[tauri::command]
-pub(crate) fn browser_popup_pending(
-    state: State<'_, BrowserState>,
-) -> Result<Vec<PopupIntent>, String> {
-    Ok(state
-        .popups
-        .lock()
-        .map_err(|error| error.to_string())?
-        .pending())
+pub(crate) async fn browser_popup_pending(app: AppHandle) -> Result<Vec<PopupIntent>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<BrowserState>();
+        let pending = state
+            .popups
+            .lock()
+            .map_err(|error| error.to_string())?
+            .pending();
+        Ok(pending)
+    })
+    .await
+    .map_err(|_| "popup list unavailable".to_owned())?
 }
 
 #[tauri::command]
@@ -344,28 +348,32 @@ pub(crate) struct PopupOpenResult {
 }
 
 #[tauri::command]
-pub(crate) fn browser_popup_ack(
+pub(crate) async fn browser_popup_ack(
     app: AppHandle,
-    state: State<'_, BrowserState>,
     intent_id: u64,
     opener_tab_id: String,
     tab_id: String,
 ) -> Result<(), String> {
-    {
-        let tabs = state.tabs.lock().map_err(|error| error.to_string())?;
-        if !tabs.entries.contains_key(&tab_id) {
-            return Err("popup tab unavailable".into());
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<BrowserState>();
+        {
+            let tabs = state.tabs.lock().map_err(|error| error.to_string())?;
+            if !tabs.entries.contains_key(&tab_id) {
+                return Err("popup tab unavailable".into());
+            }
+            if !state.popups.lock().map_err(|error| error.to_string())?.ack(
+                intent_id,
+                &opener_tab_id,
+                &tab_id,
+            ) {
+                return Err("popup acknowledgement unavailable".into());
+            }
         }
-        if !state.popups.lock().map_err(|error| error.to_string())?.ack(
-            intent_id,
-            &opener_tab_id,
-            &tab_id,
-        ) {
-            return Err("popup acknowledgement unavailable".into());
-        }
-    }
-    agent::join_opener_attachment(&app, &state, &opener_tab_id, &tab_id);
-    Ok(())
+        agent::join_opener_attachment(&app, &state, &opener_tab_id, &tab_id);
+        Ok(())
+    })
+    .await
+    .map_err(|_| "popup acknowledgement unavailable".to_owned())?
 }
 
 #[tauri::command]

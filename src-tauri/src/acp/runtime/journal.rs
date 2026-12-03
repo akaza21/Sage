@@ -1,7 +1,7 @@
 use std::{
     collections::VecDeque,
     sync::{Arc, Condvar, Mutex, OnceLock},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use crate::acp::store::{AcpStore, StoreError, StoreMutation};
@@ -298,11 +298,7 @@ impl Drop for Envelope {
 }
 
 pub(super) fn now_millis() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| {
-            duration.as_millis().min(u128::from(u64::MAX)) as u64
-        })
+    u64::try_from(sage_core::time::now_millis()).unwrap_or(0)
 }
 
 fn monotonic_deadline_millis(after: Duration) -> u64 {

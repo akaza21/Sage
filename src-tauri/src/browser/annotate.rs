@@ -421,15 +421,18 @@ fn emit(app: &AppHandle, change: AnnotateChange) {
 }
 
 #[cfg(windows)]
-struct NativeOverlay<'a>(&'a BrowserState, &'a AppHandle);
+pub(super) struct NativeOverlay<'a>(&'a BrowserState, &'a AppHandle);
 #[cfg(windows)]
-fn overlay_bridge<'a>(state: &'a BrowserState, app: &'a AppHandle) -> NativeOverlay<'a> {
+pub(super) fn overlay_bridge<'a>(state: &'a BrowserState, app: &'a AppHandle) -> NativeOverlay<'a> {
     NativeOverlay(state, app)
 }
 #[cfg(not(windows))]
-struct PortableOverlay<'a>(&'a BrowserState, &'a AppHandle);
+pub(super) struct PortableOverlay<'a>(&'a BrowserState, &'a AppHandle);
 #[cfg(not(windows))]
-fn overlay_bridge<'a>(state: &'a BrowserState, app: &'a AppHandle) -> PortableOverlay<'a> {
+pub(super) fn overlay_bridge<'a>(
+    state: &'a BrowserState,
+    app: &'a AppHandle,
+) -> PortableOverlay<'a> {
     PortableOverlay(state, app)
 }
 

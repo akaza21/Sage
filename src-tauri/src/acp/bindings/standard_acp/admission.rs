@@ -261,7 +261,7 @@ fn validate_artifact(artifact: &StandardAcpArtifact) -> Result<(), StandardAcpAd
         .ok()
         .is_none_or(|metadata| metadata.len() != artifact.byte_len)
         || !valid_sha256(&artifact.sha256)
-        || crate::harness_discovery::sha256_file(&artifact.path)
+        || crate::harness_discovery::cached_sha256_file(&artifact.path)
             .is_none_or(|digest| digest != artifact.sha256)
     {
         return Err(StandardAcpAdmissionError::Drift);

@@ -1,4 +1,4 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+pub(crate) use sage_core::time::now_millis;
 
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -117,14 +117,6 @@ pub(crate) struct PinnedAppPatch {
     pub project_id: Option<Option<String>>,
     pub agent_access: Option<PinnedAppAccess>,
     pub keep_alive: Option<bool>,
-}
-
-pub(crate) fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|d| i64::try_from(d.as_millis()).ok())
-        .unwrap_or(0)
 }
 
 pub(crate) fn canonical_origin(url: &str) -> Result<(Url, String), String> {

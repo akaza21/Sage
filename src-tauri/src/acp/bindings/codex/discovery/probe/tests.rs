@@ -37,7 +37,11 @@ mod fake_app_server {
 
     use serde_json::json;
 
-    use super::*;
+    use super::{catalog::PROBE_CLEANUP, *};
+
+    fn ids(models: Option<Vec<ModelOption>>) -> Option<Vec<String>> {
+        models.map(|list| list.into_iter().map(|model| model.id).collect())
+    }
 
     const CODEX_VERSION: &str = "codex-cli 0.167.1";
 

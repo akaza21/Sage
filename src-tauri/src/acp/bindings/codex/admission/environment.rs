@@ -1,5 +1,6 @@
+#[cfg(any(windows, test))]
+use std::collections::BTreeSet;
 use std::{
-    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -8,7 +9,9 @@ use super::CodexAdmissionUnavailable;
 
 pub(crate) trait ObservedLaunchInputs: std::fmt::Debug + Send + Sync {
     fn variable(&self, key: &str) -> Option<String>;
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
     fn config(&self) -> Result<Option<Vec<u8>>, CodexAdmissionUnavailable>;
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
     fn node_directory(&self, entrypoint: &Path) -> Option<PathBuf>;
 }
 
@@ -149,6 +152,7 @@ pub(super) fn observed_environment(
     }
 }
 
+#[cfg(windows)]
 fn configured_provider_environment_keys(
     inputs: &dyn ObservedLaunchInputs,
 ) -> Result<Vec<String>, CodexAdmissionUnavailable> {
@@ -163,6 +167,7 @@ fn configured_provider_environment_keys(
     )
 }
 
+#[cfg(any(windows, test))]
 pub(super) fn provider_environment_keys(
     config: &str,
 ) -> Result<Vec<String>, CodexAdmissionUnavailable> {
@@ -211,6 +216,7 @@ pub(super) fn provider_environment_keys(
     Ok(keys.into_iter().collect())
 }
 
+#[cfg(any(windows, test))]
 fn insert_provider_environment_key(
     keys: &mut BTreeSet<String>,
     key: &str,

@@ -3,7 +3,7 @@ use sage_acp_protocol::contract::{SageChatId, SageProjectId};
 use sage_core::time::now_millis;
 use sage_db::artifacts::{CreateAnnotationInput, UpdateArtifactInput};
 use serde::Deserialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{
     acp::{
@@ -145,163 +145,186 @@ fn emit_artifact_summary(
     }
 }
 
+async fn run_artifact_blocking<T: Send + 'static>(
+    app: AppHandle,
+    work: impl FnOnce(&AppHandle, &AppState) -> Result<T, AcpIpcError> + Send + 'static,
+) -> Result<T, AcpIpcError> {
+    tauri::async_runtime::spawn_blocking(move || work(&app, &app.state::<AppState>()))
+        .await
+        .map_err(|_| internal_error())?
+}
+
 #[tauri::command]
-pub(crate) fn list_chat_artifacts(
-    state: State<'_, AppState>,
+pub(crate) async fn list_chat_artifacts(
+    app: AppHandle,
     request: ListChatArtifactsRequest,
 ) -> Result<Vec<ArtifactSummaryDto>, AcpIpcError> {
-    ensure_chat_exists(&state, &request.project_id, &request.chat_id)?;
-    state
-        .database
-        .artifacts()
-        .list_artifacts(request.project_id.as_str(), request.chat_id.as_str())
-        .map(|items| items.into_iter().map(Into::into).collect())
-        .map_err(artifact_error)
+    run_artifact_blocking(app, move |_, state| {
+        ensure_chat_exists(state, &request.project_id, &request.chat_id)?;
+        state
+            .database
+            .artifacts()
+            .list_artifacts(request.project_id.as_str(), request.chat_id.as_str())
+            .map(|items| items.into_iter().map(Into::into).collect())
+            .map_err(artifact_error)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn read_chat_artifact(
-    state: State<'_, AppState>,
+pub(crate) async fn read_chat_artifact(
+    app: AppHandle,
     request: ReadChatArtifactRequest,
 ) -> Result<ArtifactRecordDto, AcpIpcError> {
-    ensure_chat_exists(&state, &request.project_id, &request.chat_id)?;
-    state
-        .database
-        .artifacts()
-        .read_artifact(
-            request.project_id.as_str(),
-            request.chat_id.as_str(),
-            &request.artifact_id,
-            request.version,
-        )
-        .map(Into::into)
-        .map_err(artifact_error)
+    run_artifact_blocking(app, move |_, state| {
+        ensure_chat_exists(state, &request.project_id, &request.chat_id)?;
+        state
+            .database
+            .artifacts()
+            .read_artifact(
+                request.project_id.as_str(),
+                request.chat_id.as_str(),
+                &request.artifact_id,
+                request.version,
+            )
+            .map(Into::into)
+            .map_err(artifact_error)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn update_chat_artifact(
-    state: State<'_, AppState>,
+pub(crate) async fn update_chat_artifact(
     app: AppHandle,
     request: UpdateChatArtifactRequest,
 ) -> Result<ArtifactRecordDto, AcpIpcError> {
-    ensure_chat_exists(&state, &request.project_id, &request.chat_id)?;
-    let now_ms = now_millis();
-    let record = state
-        .database
-        .artifacts()
-        .update_artifact(&UpdateArtifactInput {
-            project_id: request.project_id.as_str().to_owned(),
-            chat_id: request.chat_id.as_str().to_owned(),
-            turn_id: None,
-            id: request.artifact_id.clone(),
-            content: request.content,
-            summary: request.summary,
-            title: request.title,
-            now_ms,
-        })
-        .map_err(artifact_error)?;
-    emit_artifact_summary(
-        &app,
-        &state,
-        request.project_id.as_str(),
-        request.chat_id.as_str(),
-        &request.artifact_id,
-    );
-    Ok(record.into())
+    run_artifact_blocking(app, move |app, state| {
+        ensure_chat_exists(state, &request.project_id, &request.chat_id)?;
+        let now_ms = now_millis();
+        let record = state
+            .database
+            .artifacts()
+            .update_artifact(&UpdateArtifactInput {
+                project_id: request.project_id.as_str().to_owned(),
+                chat_id: request.chat_id.as_str().to_owned(),
+                turn_id: None,
+                id: request.artifact_id.clone(),
+                content: request.content,
+                summary: request.summary,
+                title: request.title,
+                now_ms,
+            })
+            .map_err(artifact_error)?;
+        emit_artifact_summary(
+            app,
+            state,
+            request.project_id.as_str(),
+            request.chat_id.as_str(),
+            &request.artifact_id,
+        );
+        Ok(record.into())
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn create_artifact_annotation(
-    state: State<'_, AppState>,
+pub(crate) async fn create_artifact_annotation(
     app: AppHandle,
     request: CreateArtifactAnnotationRequest,
 ) -> Result<ArtifactAnnotationDto, AcpIpcError> {
-    ensure_chat_exists(&state, &request.project_id, &request.chat_id)?;
-    let now_ms = now_millis();
-    let annotation = state
-        .database
-        .artifacts()
-        .create_annotation(&CreateAnnotationInput {
-            id: uuid::Uuid::new_v4().to_string(),
-            project_id: request.project_id.as_str().to_owned(),
-            chat_id: request.chat_id.as_str().to_owned(),
-            artifact_id: request.artifact_id.clone(),
-            version: request.version,
-            quote: request.quote,
-            anchor: request.anchor,
-            comment: request.comment,
-            now_ms,
-        })
-        .map_err(artifact_error)?;
-    emit_artifact_summary(
-        &app,
-        &state,
-        request.project_id.as_str(),
-        request.chat_id.as_str(),
-        &request.artifact_id,
-    );
-    Ok(annotation.into())
+    run_artifact_blocking(app, move |app, state| {
+        ensure_chat_exists(state, &request.project_id, &request.chat_id)?;
+        let now_ms = now_millis();
+        let annotation = state
+            .database
+            .artifacts()
+            .create_annotation(&CreateAnnotationInput {
+                id: uuid::Uuid::new_v4().to_string(),
+                project_id: request.project_id.as_str().to_owned(),
+                chat_id: request.chat_id.as_str().to_owned(),
+                artifact_id: request.artifact_id.clone(),
+                version: request.version,
+                quote: request.quote,
+                anchor: request.anchor,
+                comment: request.comment,
+                now_ms,
+            })
+            .map_err(artifact_error)?;
+        emit_artifact_summary(
+            app,
+            state,
+            request.project_id.as_str(),
+            request.chat_id.as_str(),
+            &request.artifact_id,
+        );
+        Ok(annotation.into())
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn resolve_artifact_annotation(
-    state: State<'_, AppState>,
+pub(crate) async fn resolve_artifact_annotation(
     app: AppHandle,
     request: ResolveArtifactAnnotationRequest,
 ) -> Result<bool, AcpIpcError> {
-    ensure_chat_exists(&state, &request.project_id, &request.chat_id)?;
-    let now_ms = now_millis();
-    let updated = state
-        .database
-        .artifacts()
-        .set_annotation_resolved(
-            request.project_id.as_str(),
-            request.chat_id.as_str(),
-            &request.artifact_id,
-            &request.annotation_id,
-            request.resolved,
-            now_ms,
-        )
-        .map_err(artifact_error)?;
-    if updated {
-        emit_artifact_summary(
-            &app,
-            &state,
-            request.project_id.as_str(),
-            request.chat_id.as_str(),
-            &request.artifact_id,
-        );
-    }
-    Ok(updated)
+    run_artifact_blocking(app, move |app, state| {
+        ensure_chat_exists(state, &request.project_id, &request.chat_id)?;
+        let now_ms = now_millis();
+        let updated = state
+            .database
+            .artifacts()
+            .set_annotation_resolved(
+                request.project_id.as_str(),
+                request.chat_id.as_str(),
+                &request.artifact_id,
+                &request.annotation_id,
+                request.resolved,
+                now_ms,
+            )
+            .map_err(artifact_error)?;
+        if updated {
+            emit_artifact_summary(
+                app,
+                state,
+                request.project_id.as_str(),
+                request.chat_id.as_str(),
+                &request.artifact_id,
+            );
+        }
+        Ok(updated)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn delete_artifact_annotation(
-    state: State<'_, AppState>,
+pub(crate) async fn delete_artifact_annotation(
     app: AppHandle,
     request: DeleteArtifactAnnotationRequest,
 ) -> Result<bool, AcpIpcError> {
-    ensure_chat_exists(&state, &request.project_id, &request.chat_id)?;
-    let deleted = state
-        .database
-        .artifacts()
-        .delete_annotation(
-            request.project_id.as_str(),
-            request.chat_id.as_str(),
-            &request.artifact_id,
-            &request.annotation_id,
-        )
-        .map_err(artifact_error)?;
-    if deleted {
-        emit_artifact_summary(
-            &app,
-            &state,
-            request.project_id.as_str(),
-            request.chat_id.as_str(),
-            &request.artifact_id,
-        );
-    }
-    Ok(deleted)
+    run_artifact_blocking(app, move |app, state| {
+        ensure_chat_exists(state, &request.project_id, &request.chat_id)?;
+        let deleted = state
+            .database
+            .artifacts()
+            .delete_annotation(
+                request.project_id.as_str(),
+                request.chat_id.as_str(),
+                &request.artifact_id,
+                &request.annotation_id,
+            )
+            .map_err(artifact_error)?;
+        if deleted {
+            emit_artifact_summary(
+                app,
+                state,
+                request.project_id.as_str(),
+                request.chat_id.as_str(),
+                &request.artifact_id,
+            );
+        }
+        Ok(deleted)
+    })
+    .await
 }
 
 #[cfg(test)]

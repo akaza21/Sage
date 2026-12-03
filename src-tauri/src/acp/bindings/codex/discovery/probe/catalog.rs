@@ -12,7 +12,7 @@ use crate::acp::bindings::codex::{
 };
 
 const PROBE_OPERATION: Duration = Duration::from_secs(20);
-const PROBE_CLEANUP: Duration = Duration::from_secs(5);
+pub(super) const PROBE_CLEANUP: Duration = Duration::from_secs(5);
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 const USAGE_REFRESH_COOLDOWN: Duration = Duration::from_secs(10);
 

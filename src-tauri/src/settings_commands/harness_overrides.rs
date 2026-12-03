@@ -33,13 +33,13 @@ pub(crate) struct BinaryPathValidationResult {
 }
 
 #[tauri::command]
-pub(crate) fn get_harness_overrides(
+pub(crate) async fn get_harness_overrides(
     state: State<'_, AppState>,
 ) -> Result<Vec<HarnessOverride>, String> {
-    state
-        .settings
-        .harness_overrides()
-        .map_err(|error| error.to_string())
+    super::run_settings(state.settings.clone(), |settings| {
+        settings.harness_overrides()
+    })
+    .await
 }
 
 #[tauri::command]

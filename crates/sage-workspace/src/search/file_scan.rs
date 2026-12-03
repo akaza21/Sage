@@ -10,7 +10,7 @@ use super::{
     types::{SearchLimitReason, WorkspaceSearchMatch, push_reason},
 };
 
-/// A NUL byte this early marks a File as binary, as in VS Code and Git.
+/// A NUL byte within this leading window marks a File as binary, matching Git.
 pub(super) const BINARY_SNIFF_BYTES: u64 = 8_192;
 
 #[derive(Clone, Copy)]
@@ -149,8 +149,8 @@ impl SearchEngine {
         counters.bytes_scanned += len;
         counters.files_scanned += 1;
         match text {
-            // Binary files are skipped like symlinks: counted, but the search
-            // stays complete, as in VS Code. Text that is not UTF-8 was not
+            // Binary files are skipped like symlinks: counted, while the search
+            // stays complete. Text that is not UTF-8 was not
             // searched, so it still marks the root partial.
             TextScan::Binary => counters.skipped_files += 1,
             TextScan::NotUtf8 => {

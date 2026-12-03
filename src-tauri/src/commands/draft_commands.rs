@@ -3,7 +3,7 @@
 
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::{acp::slash_commands::CommandsChangedV1, state::AppState};
 
@@ -18,14 +18,19 @@ struct DraftCommandsChanged<'a> {
 /// The commands a draft offers for `harness_id`, as the live list shapes them.
 /// Reads the settings store only: no harness process starts.
 #[tauri::command]
-pub(crate) fn list_draft_commands(
-    state: State<'_, AppState>,
+pub(crate) async fn list_draft_commands(
+    app: AppHandle,
     harness_id: String,
     project_id: Option<String>,
 ) -> Vec<serde_json::Value> {
-    state
-        .harnesses
-        .draft_commands(&state.settings, &harness_id, project_id.as_deref())
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        state
+            .harnesses
+            .draft_commands(&state.settings, &harness_id, project_id.as_deref())
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// Keeps a live session's new catalog revision for its harness's drafts, off

@@ -1,4 +1,4 @@
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 pub(crate) mod agent_rail_view;
 pub(crate) mod artifact_preferences;
@@ -17,40 +17,53 @@ pub(crate) mod voice;
 
 use crate::workbench_persistence::store::WorkbenchStore;
 use crate::{
-    settings_store::{EditorSettings, SessionAccessModes, UiAppearance},
+    settings_store::{EditorSettings, SessionAccessModes, SettingsStore, UiAppearance},
     state::AppState,
 };
 
-#[tauri::command]
-pub fn get_terminal_dock_visible(state: State<'_, AppState>) -> Result<bool, String> {
-    state
-        .settings
-        .terminal_dock_visible()
-        .map_err(|error| error.to_string())
+pub(crate) async fn run_settings<T, E>(
+    settings: SettingsStore,
+    work: impl FnOnce(SettingsStore) -> Result<T, E> + Send + 'static,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    E: std::fmt::Display + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(move || work(settings).map_err(|error| error.to_string()))
+        .await
+        .map_err(|_| "settings operation stopped unexpectedly".to_owned())?
 }
 
 #[tauri::command]
-pub fn set_terminal_dock_visible(
+pub async fn get_terminal_dock_visible(state: State<'_, AppState>) -> Result<bool, String> {
+    run_settings(state.settings.clone(), |settings| {
+        settings.terminal_dock_visible()
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_terminal_dock_visible(
     state: State<'_, AppState>,
     visible: bool,
 ) -> Result<bool, String> {
-    state
-        .settings
-        .set_terminal_dock_visible(visible)
-        .map_err(|error| error.to_string())
+    run_settings(state.settings.clone(), move |settings| {
+        settings.set_terminal_dock_visible(visible)
+    })
+    .await
 }
 
 /// The stored layout reaches the WebView with the bootstrap reply; this
 /// stores a change and answers the clamped record.
 #[tauri::command]
-pub fn set_workbench_layout(
+pub async fn set_workbench_layout(
     state: State<'_, AppState>,
     layout: crate::settings_store::WorkbenchLayout,
 ) -> Result<crate::settings_store::WorkbenchLayout, String> {
-    state
-        .settings
-        .set_workbench_layout(layout)
-        .map_err(|error| error.to_string())
+    run_settings(state.settings.clone(), move |settings| {
+        settings.set_workbench_layout(layout)
+    })
+    .await
 }
 
 pub(crate) fn access_preferences(
@@ -76,55 +89,56 @@ pub(crate) fn access_preferences(
 }
 
 #[tauri::command]
-pub fn get_editor_settings(state: State<'_, AppState>) -> Result<EditorSettings, String> {
-    state
-        .settings
-        .editor_settings()
-        .map_err(|error| error.to_string())
+pub async fn get_editor_settings(state: State<'_, AppState>) -> Result<EditorSettings, String> {
+    run_settings(state.settings.clone(), |settings| {
+        settings.editor_settings()
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn set_editor_settings(
+pub async fn set_editor_settings(
     state: State<'_, AppState>,
     changes: std::collections::BTreeMap<String, serde_json::Value>,
 ) -> Result<EditorSettings, String> {
-    state
-        .settings
-        .set_editor_settings(&changes)
-        .map_err(|error| error.to_string())
+    run_settings(state.settings.clone(), move |settings| {
+        settings.set_editor_settings(&changes)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn get_session_access_modes(state: State<'_, AppState>) -> Result<SessionAccessModes, String> {
-    access_preferences(&state).map_err(|error| error.to_string())
+pub async fn get_session_access_modes(app: AppHandle) -> Result<SessionAccessModes, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        access_preferences(&app.state::<AppState>()).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|_| "settings operation stopped unexpectedly".to_owned())?
 }
 
 #[tauri::command]
-pub fn set_session_access_modes(
+pub async fn set_session_access_modes(
     state: State<'_, AppState>,
     modes: SessionAccessModes,
 ) -> Result<SessionAccessModes, String> {
-    state
-        .settings
-        .set_session_access_modes(&modes)
-        .map_err(|error| error.to_string())
+    run_settings(state.settings.clone(), move |settings| {
+        settings.set_session_access_modes(&modes)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn get_ui_appearance(state: State<'_, AppState>) -> Result<UiAppearance, String> {
-    state
-        .settings
-        .ui_appearance()
-        .map_err(|error| error.to_string())
+pub async fn get_ui_appearance(state: State<'_, AppState>) -> Result<UiAppearance, String> {
+    run_settings(state.settings.clone(), |settings| settings.ui_appearance()).await
 }
 
 #[tauri::command]
-pub fn set_ui_appearance(
+pub async fn set_ui_appearance(
     state: State<'_, AppState>,
     appearance: UiAppearance,
 ) -> Result<UiAppearance, String> {
-    state
-        .settings
-        .set_ui_appearance(appearance)
-        .map_err(|error| error.to_string())
+    run_settings(state.settings.clone(), move |settings| {
+        settings.set_ui_appearance(appearance)
+    })
+    .await
 }

@@ -12,12 +12,13 @@ use sage_domain::harness::{ModelOption, OfferedAuthMethod};
 
 use crate::{
     acp::bindings::release_version::ReleaseVersion,
-    harness_discovery::{InstalledHarness, authentic_regular_file, sha256_file},
+    harness_discovery::{InstalledHarness, authentic_regular_file, cached_sha256_file},
 };
 
 use super::{
     AdmittedStandardAcpBinding, StandardAcpArtifact, StandardAcpArtifactProvenance,
     StandardAcpCandidate, admit, antigravity_probe, profile_for,
+    registration::StandardAcpRegistrationCore,
 };
 
 pub(crate) const ANTIGRAVITY_BINDING_ID: &str = "antigravity-acp";
@@ -42,15 +43,6 @@ pub(crate) enum AntigravityAdmissionUnavailable {
     Drift,
 }
 
-#[derive(Debug)]
-enum RegistrationState {
-    Pending,
-    Unavailable(AntigravityAdmissionUnavailable),
-    Admitted {
-        binding: Arc<AdmittedStandardAcpBinding>,
-    },
-}
-
 #[derive(Debug, Default)]
 struct SignInState {
     notice: Option<String>,
@@ -58,14 +50,14 @@ struct SignInState {
 }
 
 pub(crate) struct AntigravityBindingRegistration {
-    state: Mutex<RegistrationState>,
+    core: StandardAcpRegistrationCore<AntigravityAdmissionUnavailable>,
     sign_in: Mutex<SignInState>,
 }
 
 impl std::fmt::Debug for AntigravityBindingRegistration {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AntigravityBindingRegistration")
-            .field("state", &self.state)
+            .field("core", &self.core)
             .field("sign_in", &self.sign_in)
             .finish()
     }
@@ -74,79 +66,44 @@ impl std::fmt::Debug for AntigravityBindingRegistration {
 impl AntigravityBindingRegistration {
     pub(crate) fn startup() -> Self {
         Self {
-            state: Mutex::new(RegistrationState::Pending),
+            core: StandardAcpRegistrationCore::startup(),
             sign_in: Mutex::new(SignInState::default()),
         }
     }
 
     pub(crate) fn apply_discovery(&self, discovered: Option<&InstalledHarness>) {
-        *self.lock_state() = discovered.map_or(
-            RegistrationState::Unavailable(AntigravityAdmissionUnavailable::Absent),
-            |discovered| match &discovered.version {
-                Some(version) => Self::admit_binary(&discovered.executable, version)
-                    .map_or_else(RegistrationState::Unavailable, |binding| {
-                        RegistrationState::Admitted { binding }
-                    }),
-                None => RegistrationState::Unavailable(
-                    AntigravityAdmissionUnavailable::VersionUnreadable,
-                ),
-            },
+        self.core.apply_discovery(
+            discovered,
+            AntigravityAdmissionUnavailable::Absent,
+            AntigravityAdmissionUnavailable::VersionUnreadable,
+            AntigravityAdmissionUnavailable::Drift,
+            Self::admit_binary,
         );
     }
 
     pub(crate) fn refresh(
         &self,
     ) -> Result<Arc<AdmittedStandardAcpBinding>, AntigravityAdmissionUnavailable> {
-        let binding = match &*self.lock_state() {
-            RegistrationState::Pending => {
-                return Err(AntigravityAdmissionUnavailable::DiscoveryPending);
-            }
-            RegistrationState::Unavailable(reason) => return Err(*reason),
-            RegistrationState::Admitted { binding } => Arc::clone(binding),
-        };
-        let refreshed = binding
-            .revalidate()
-            .map(|()| Arc::clone(&binding))
-            .map_err(|_| AntigravityAdmissionUnavailable::Drift);
-        let mut state = self.lock_state();
-        match &*state {
-            RegistrationState::Admitted { binding: current } if Arc::ptr_eq(current, &binding) => {
-                match refreshed {
-                    Ok(binding) => {
-                        *state = RegistrationState::Admitted {
-                            binding: Arc::clone(&binding),
-                        };
-                        Ok(binding)
-                    }
-                    Err(reason) => {
-                        *state = RegistrationState::Unavailable(reason);
-                        Err(reason)
-                    }
-                }
-            }
-            RegistrationState::Pending => Err(AntigravityAdmissionUnavailable::DiscoveryPending),
-            RegistrationState::Unavailable(reason) => Err(*reason),
-            RegistrationState::Admitted { .. } => Err(AntigravityAdmissionUnavailable::Drift),
-        }
+        self.core.refresh(
+            AntigravityAdmissionUnavailable::DiscoveryPending,
+            AntigravityAdmissionUnavailable::Drift,
+        )
     }
 
     pub(crate) fn is_available(&self) -> bool {
-        matches!(*self.lock_state(), RegistrationState::Admitted { .. })
+        self.core
+            .is_available(AntigravityAdmissionUnavailable::Drift)
     }
 
     pub(crate) fn admitted(&self) -> Option<Arc<AdmittedStandardAcpBinding>> {
-        match &*self.lock_state() {
-            RegistrationState::Admitted { binding } => Some(Arc::clone(binding)),
-            RegistrationState::Pending | RegistrationState::Unavailable(_) => None,
-        }
+        self.core.admitted(AntigravityAdmissionUnavailable::Drift)
     }
 
     pub(crate) fn unavailable(&self) -> Option<AntigravityAdmissionUnavailable> {
-        match *self.lock_state() {
-            RegistrationState::Pending => Some(AntigravityAdmissionUnavailable::DiscoveryPending),
-            RegistrationState::Unavailable(reason) => Some(reason),
-            RegistrationState::Admitted { .. } => None,
-        }
+        self.core.unavailable(
+            AntigravityAdmissionUnavailable::DiscoveryPending,
+            AntigravityAdmissionUnavailable::Drift,
+        )
     }
 
     pub(crate) fn refused_below(&self) -> Option<&'static str> {
@@ -200,7 +157,7 @@ impl AntigravityBindingRegistration {
         let binding =
             Self::admit_binary(executable, version).expect("test Antigravity binary must admit");
         Self {
-            state: Mutex::new(RegistrationState::Admitted { binding }),
+            core: StandardAcpRegistrationCore::admitted_with(binding),
             sign_in: Mutex::new(SignInState::default()),
         }
     }
@@ -231,8 +188,8 @@ impl AntigravityBindingRegistration {
         }
         let metadata = std::fs::metadata(&canonical)
             .map_err(|_| AntigravityAdmissionUnavailable::CandidateInvalid)?;
-        let sha256 =
-            sha256_file(&canonical).ok_or(AntigravityAdmissionUnavailable::CandidateInvalid)?;
+        let sha256 = cached_sha256_file(&canonical)
+            .ok_or(AntigravityAdmissionUnavailable::CandidateInvalid)?;
         let candidate = StandardAcpCandidate {
             runtime: StandardAcpArtifact {
                 path: canonical,
@@ -245,17 +202,6 @@ impl AntigravityBindingRegistration {
             reported_version: normalized_version,
         };
         admit(profile, candidate).map_err(|_| AntigravityAdmissionUnavailable::CandidateInvalid)
-    }
-
-    fn lock_state(&self) -> std::sync::MutexGuard<'_, RegistrationState> {
-        match self.state.lock() {
-            Ok(state) => state,
-            Err(poisoned) => {
-                let mut state = poisoned.into_inner();
-                *state = RegistrationState::Unavailable(AntigravityAdmissionUnavailable::Drift);
-                state
-            }
-        }
     }
 
     fn lock_sign_in(&self) -> std::sync::MutexGuard<'_, SignInState> {
@@ -359,6 +305,43 @@ mod tests {
             Some(AntigravityAdmissionUnavailable::Drift)
         );
         assert!(!registration.is_available());
+
+        std::fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
+    fn characterisation_distinguishes_tested_newer_and_earlier_admitted_versions() {
+        use sage_domain::harness::HarnessCharacterisation::{
+            Characterised, NewerThanTested, Uncharacterised,
+        };
+        let dir = temp_dir("characterise");
+        let binary_name = if cfg!(windows) { "agy.exe" } else { "agy" };
+        let binary = dir.join(binary_name);
+        write_test_executable(&binary, b"synthetic-agy-characterisation");
+
+        let registry = Arc::new(crate::acp::bindings::registry::BindingRegistry::new(
+            crate::acp::bindings::codex::CodexBindingRegistration::unavailable_for_test(),
+        ));
+        for (version, expected) in [
+            ("1.5.18", Uncharacterised),
+            (ANTIGRAVITY_TESTED_VERSION, Characterised),
+            ("1.5.20", NewerThanTested),
+        ] {
+            registry
+                .antigravity_admission()
+                .apply_discovery(Some(&InstalledHarness {
+                    id: "antigravity",
+                    executable: binary.clone(),
+                    version: Some(version.into()),
+                }));
+            let bound = registry
+                .route(ANTIGRAVITY_BINDING_ID)
+                .expect("route")
+                .bound_build()
+                .expect("bound build");
+            assert_eq!(bound.reported_version, version);
+            assert_eq!(bound.characterisation, expected, "{version}");
+        }
 
         std::fs::remove_dir_all(dir).expect("cleanup");
     }

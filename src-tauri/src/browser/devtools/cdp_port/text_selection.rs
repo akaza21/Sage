@@ -16,10 +16,9 @@ use super::{
 };
 
 /// Reads the user's active text selection on any web page (including rich
-/// `contenteditable` docs such as Claude Docs, Notion, Google Docs, TipTap,
-/// and accessible same-origin `<iframe>`s) while strictly blocking form
-/// controls (`<input>`, `<textarea>`, `<select>`) and password, hidden, card,
-/// and one-time-code fields.
+/// `contenteditable` documents and accessible same-origin `<iframe>`s) while
+/// strictly blocking form controls (`<input>`, `<textarea>`, `<select>`) and
+/// password, hidden, card, and one-time-code fields.
 pub(super) const READ_SELECTION: &str = r#"((viewportRelative) => {
   const MAX_DEPTH = 4;
   const MAX_FRAMES = 16;

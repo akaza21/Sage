@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::error::AppResult;
@@ -7,9 +7,9 @@ use crate::error::SqliteResultExt;
 
 use super::types::{
     DAY_MS, HarnessQuotaSummary, MAX_BACKFILL_ROWS, MAX_PROVIDER_SUMMARIES, MAX_QUOTA_HARNESSES,
-    MAX_QUOTA_WINDOWS_PER_HARNESS, MAX_SPEND_BUDGETS, MAX_SPEND_ROWS, ProviderSpendSummary,
-    ProviderUsageSummary, QuotaWindowSummary, SPEND_RETENTION_MS, SpendWindowTotals,
-    TurnSpendInput, WEEK_MS, provider_display_label,
+    MAX_QUOTA_WINDOWS_PER_HARNESS, MAX_SPEND_BUDGETS, ProviderSpendSummary, ProviderUsageSummary,
+    QuotaWindowSummary, SPEND_RETENTION_MS, SpendWindowTotals, TurnSpendInput, WEEK_MS,
+    provider_display_label,
 };
 
 pub(super) fn prune_quota_harnesses(tx: &Connection) -> AppResult<()> {
@@ -31,16 +31,6 @@ pub(super) fn prune_spend_rows(tx: &Connection, now_ms: i64) -> AppResult<()> {
     tx.execute(
         "DELETE FROM provider_turn_spend WHERE recorded_at_ms < ?1",
         params![min_keep_ms],
-    )
-    .db()?;
-    tx.execute(
-        "DELETE FROM provider_turn_spend
-         WHERE rowid NOT IN (
-           SELECT rowid FROM provider_turn_spend
-           ORDER BY recorded_at_ms DESC, rowid DESC
-           LIMIT ?1
-         )",
-        params![MAX_SPEND_ROWS as i64],
     )
     .db()?;
     Ok(())
@@ -172,33 +162,27 @@ fn load_quotas(conn: &Connection) -> AppResult<Vec<HarnessQuotaSummary>> {
     Ok(out)
 }
 
-struct ProviderAccumulator {
-    harnesses: BTreeSet<String>,
-    day: SpendWindowTotals,
-    week: SpendWindowTotals,
-    last_recorded_at_ms: i64,
-}
-
-fn add_spend_totals(
-    totals: &mut SpendWindowTotals,
-    input: i64,
-    output: i64,
-    cache_read: i64,
-    cache_write: i64,
+fn spend_totals(
+    input_tokens: i64,
+    output_tokens: i64,
+    cache_read_tokens: i64,
+    cache_write_tokens: i64,
     cost_usd: f64,
-) {
-    totals.input_tokens = totals.input_tokens.saturating_add(input);
-    totals.output_tokens = totals.output_tokens.saturating_add(output);
-    totals.cache_read_tokens = totals.cache_read_tokens.saturating_add(cache_read);
-    totals.cache_write_tokens = totals.cache_write_tokens.saturating_add(cache_write);
-    totals.total_tokens = totals
-        .total_tokens
-        .saturating_add(input)
-        .saturating_add(output)
-        .saturating_add(cache_read)
-        .saturating_add(cache_write);
-    totals.cost_usd += cost_usd;
-    totals.turn_count = totals.turn_count.saturating_add(1);
+    turn_count: i64,
+) -> SpendWindowTotals {
+    let total_tokens = input_tokens
+        .saturating_add(output_tokens)
+        .saturating_add(cache_read_tokens)
+        .saturating_add(cache_write_tokens);
+    SpendWindowTotals {
+        input_tokens,
+        output_tokens,
+        cache_read_tokens,
+        cache_write_tokens,
+        total_tokens,
+        cost_usd,
+        turn_count,
+    }
 }
 
 fn load_provider_spend(conn: &Connection, now_ms: i64) -> AppResult<Vec<ProviderSpendSummary>> {
@@ -226,75 +210,100 @@ fn load_provider_spend(conn: &Connection, now_ms: i64) -> AppResult<Vec<Provider
         budgets.insert(provider_id, (daily, weekly));
     }
 
-    let mut stmt = conn
+    let mut harnesses_by_provider: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut harness_stmt = conn
         .prepare(
-            "SELECT provider_id, harness_id, input_tokens, output_tokens,
-                    cache_read_tokens, cache_write_tokens, cost_usd, recorded_at_ms
+            "SELECT DISTINCT provider_id, harness_id
              FROM provider_turn_spend
              WHERE recorded_at_ms >= ?1
-             ORDER BY recorded_at_ms DESC
-             LIMIT ?2",
+             ORDER BY provider_id ASC, harness_id ASC",
+        )
+        .db()?;
+    let harness_rows = harness_stmt
+        .query_map(params![week_cutoff], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .db()?;
+    for item in harness_rows {
+        let (provider_id, harness_id) = item.db()?;
+        harnesses_by_provider
+            .entry(provider_id)
+            .or_default()
+            .push(harness_id);
+    }
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT
+               provider_id,
+               COALESCE(SUM(CASE WHEN recorded_at_ms >= ?2 THEN input_tokens ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN recorded_at_ms >= ?2 THEN output_tokens ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN recorded_at_ms >= ?2 THEN cache_read_tokens ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN recorded_at_ms >= ?2 THEN cache_write_tokens ELSE 0 END), 0),
+               COALESCE(SUM(CASE WHEN recorded_at_ms >= ?2 THEN cost_usd ELSE 0.0 END), 0.0),
+               COALESCE(SUM(CASE WHEN recorded_at_ms >= ?2 THEN 1 ELSE 0 END), 0),
+               COALESCE(SUM(input_tokens), 0),
+               COALESCE(SUM(output_tokens), 0),
+               COALESCE(SUM(cache_read_tokens), 0),
+               COALESCE(SUM(cache_write_tokens), 0),
+               COALESCE(SUM(cost_usd), 0.0),
+               COUNT(*),
+               MAX(recorded_at_ms)
+             FROM provider_turn_spend
+             WHERE recorded_at_ms >= ?1
+             GROUP BY provider_id
+             ORDER BY
+               COALESCE(SUM(cost_usd), 0.0) DESC,
+               COALESCE(SUM(input_tokens + output_tokens + cache_read_tokens + cache_write_tokens), 0) DESC,
+               provider_id ASC
+             LIMIT ?3",
         )
         .db()?;
     let rows = stmt
-        .query_map(params![week_cutoff, MAX_SPEND_ROWS as i64], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, i64>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, i64>(5)?,
-                row.get::<_, f64>(6)?,
-                row.get::<_, i64>(7)?,
-            ))
-        })
+        .query_map(
+            params![week_cutoff, day_cutoff, MAX_PROVIDER_SUMMARIES as i64],
+            |row| {
+                let provider_id: String = row.get(0)?;
+                let day = spend_totals(
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                    row.get(6)?,
+                );
+                let week = spend_totals(
+                    row.get(7)?,
+                    row.get(8)?,
+                    row.get(9)?,
+                    row.get(10)?,
+                    row.get(11)?,
+                    row.get(12)?,
+                );
+                let last_recorded_at_ms: i64 = row.get(13)?;
+                Ok((provider_id, day, week, last_recorded_at_ms))
+            },
+        )
         .db()?;
 
-    let mut map: BTreeMap<String, ProviderAccumulator> = BTreeMap::new();
-    for row in rows {
-        let (provider_id, harness_id, input, output, cr, cw, cost, recorded_at_ms) = row.db()?;
-        let entry = map
-            .entry(provider_id)
-            .or_insert_with(|| ProviderAccumulator {
-                harnesses: BTreeSet::new(),
-                day: SpendWindowTotals::default(),
-                week: SpendWindowTotals::default(),
-                last_recorded_at_ms: recorded_at_ms,
-            });
-        entry.harnesses.insert(harness_id);
-        entry.last_recorded_at_ms = entry.last_recorded_at_ms.max(recorded_at_ms);
-        add_spend_totals(&mut entry.week, input, output, cr, cw, cost);
-        if recorded_at_ms >= day_cutoff {
-            add_spend_totals(&mut entry.day, input, output, cr, cw, cost);
-        }
+    let mut summaries = Vec::new();
+    for item in rows {
+        let (provider_id, day, week, last_recorded_at_ms) = item.db()?;
+        let (daily_usd_cap, weekly_usd_cap) =
+            budgets.get(&provider_id).copied().unwrap_or((None, None));
+        let harnesses = harnesses_by_provider
+            .remove(&provider_id)
+            .unwrap_or_default();
+        summaries.push(ProviderSpendSummary {
+            label: provider_display_label(&provider_id),
+            provider_id,
+            harnesses,
+            day,
+            week,
+            daily_usd_cap,
+            weekly_usd_cap,
+            last_recorded_at_ms,
+        });
     }
-
-    let mut summaries: Vec<ProviderSpendSummary> = map
-        .into_iter()
-        .map(|(provider_id, acc)| {
-            let (daily_usd_cap, weekly_usd_cap) =
-                budgets.get(&provider_id).copied().unwrap_or((None, None));
-            ProviderSpendSummary {
-                label: provider_display_label(&provider_id),
-                provider_id,
-                harnesses: acc.harnesses.into_iter().collect(),
-                day: acc.day,
-                week: acc.week,
-                daily_usd_cap,
-                weekly_usd_cap,
-                last_recorded_at_ms: acc.last_recorded_at_ms,
-            }
-        })
-        .collect();
-    summaries.sort_by(|left, right| {
-        right
-            .week
-            .cost_usd
-            .total_cmp(&left.week.cost_usd)
-            .then_with(|| right.week.total_tokens.cmp(&left.week.total_tokens))
-            .then_with(|| left.provider_id.cmp(&right.provider_id))
-    });
-    summaries.truncate(MAX_PROVIDER_SUMMARIES);
     Ok(summaries)
 }

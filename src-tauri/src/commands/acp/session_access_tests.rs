@@ -307,23 +307,62 @@ fn a_chat_can_step_down_while_its_harness_is_unavailable() {
 #[test]
 fn every_mode_a_binding_admits_is_in_its_own_table() {
     use crate::acp::bindings::access_policy::{admitted_modes, lists_mode};
+    use crate::acp::bindings::standard_acp::CUSTOM_ACP_POLICY_ID;
     let registry = crate::acp::bindings::registry::BindingRegistry::default();
-    for binding in [
-        "claude-code-sdk",
-        "codex-app-server",
-        "opencode-acp",
-        "pi-rpc",
+    let custom_dir =
+        std::env::temp_dir().join(format!("sage-access-custom-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&custom_dir).unwrap();
+    let custom_exe = custom_dir.join(if cfg!(windows) { "agent.exe" } else { "agent" });
+    crate::acp::bindings::standard_acp::custom_executable::write_test_executable(
+        &custom_exe,
+        b"custom-acp",
+    );
+    registry.apply_custom_acp_agents(&[crate::settings_store::CustomAcpAgent {
+        id: "custom-acp-1".into(),
+        name: "Custom Agent".into(),
+        executable: custom_exe.to_string_lossy().into_owned(),
+        args: Vec::new(),
+        env: Vec::new(),
+    }]);
+    for (route_id, policy_id) in [
+        ("claude-code-sdk", "claude-code-sdk"),
+        ("codex-app-server", "codex-app-server"),
+        ("opencode-acp", "opencode-acp"),
+        ("antigravity-acp", "antigravity-acp"),
+        ("pi-rpc", "pi-rpc"),
+        ("custom-acp-1", CUSTOM_ACP_POLICY_ID),
     ] {
         for characterised in [true, false] {
-            for mode in admitted_modes(binding, characterised, Ok(())) {
+            let modes = admitted_modes(policy_id, characterised, Ok(()));
+            assert!(
+                !modes.is_empty(),
+                "{route_id} should admit at least one mode"
+            );
+            for mode in modes {
                 assert!(
-                    lists_mode(&registry, binding, mode.id),
-                    "{binding} {:?}",
+                    lists_mode(&registry, route_id, mode.id),
+                    "{route_id} ({policy_id}) {:?}",
                     mode.id
                 );
             }
         }
     }
+    assert!(lists_mode(
+        &registry,
+        "custom-acp-1",
+        SessionAccessMode::Ask
+    ));
+    assert!(lists_mode(
+        &registry,
+        "custom-acp-1",
+        SessionAccessMode::ReadOnly
+    ));
+    assert!(!lists_mode(
+        &registry,
+        "custom-acp-1",
+        SessionAccessMode::FullAccess
+    ));
+    let _ = std::fs::remove_dir_all(custom_dir);
 }
 
 async fn grant(

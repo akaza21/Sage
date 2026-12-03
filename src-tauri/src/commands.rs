@@ -18,8 +18,13 @@ use sage_domain::{
 const MAX_PROMPT_BYTES: usize = 100_000;
 
 #[tauri::command]
-pub fn list_harnesses(state: State<'_, AppState>) -> Vec<HarnessDefinition> {
-    state.harnesses.onboarding_definitions()
+pub async fn list_harnesses(app: tauri::AppHandle) -> Vec<HarnessDefinition> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppState>().harnesses.onboarding_definitions()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]

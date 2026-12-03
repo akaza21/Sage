@@ -7,18 +7,21 @@
 //! `LOW` memory target (and suspended when supported), and is closed on
 //! `browser_clear_data` and app exit.
 
-use std::sync::{
-    Mutex,
-    atomic::{AtomicU64, Ordering},
-};
+use std::sync::Mutex;
+#[cfg(windows)]
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use tauri::{
-    AppHandle, LogicalPosition, LogicalSize, Manager, Webview, WebviewBuilder, WebviewUrl,
-};
+use tauri::{AppHandle, Webview};
+#[cfg(windows)]
+use tauri::{LogicalPosition, LogicalSize, Manager, WebviewBuilder, WebviewUrl};
+#[cfg(windows)]
 use url::Url;
 
-use super::{BrowserState, lifecycle::close_webview_on_main_thread, memory_target};
+#[cfg(windows)]
+use super::memory_target;
+use super::{BrowserState, lifecycle::close_webview_on_main_thread};
 
+#[cfg(windows)]
 static NEXT_ANCHOR_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Default)]
@@ -33,6 +36,7 @@ impl SessionAnchor {
         }
     }
 
+    #[cfg(windows)]
     pub(super) fn has_live(&self) -> bool {
         self.webview.lock().ok().is_some_and(|slot| slot.is_some())
     }

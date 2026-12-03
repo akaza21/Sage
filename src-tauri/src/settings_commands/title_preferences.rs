@@ -3,22 +3,22 @@ use tauri::State;
 use crate::{settings_store::TitlePreferences, state::AppState};
 
 #[tauri::command]
-pub(crate) fn get_title_preferences(
+pub(crate) async fn get_title_preferences(
     state: State<'_, AppState>,
 ) -> Result<TitlePreferences, String> {
-    state
-        .settings
-        .title_preferences()
-        .map_err(|error| error.to_string())
+    super::run_settings(state.settings.clone(), |settings| {
+        settings.title_preferences()
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn set_title_preferences(
+pub(crate) async fn set_title_preferences(
     state: State<'_, AppState>,
     preferences: TitlePreferences,
 ) -> Result<TitlePreferences, String> {
-    state
-        .settings
-        .set_title_preferences(preferences)
-        .map_err(|error| error.to_string())
+    super::run_settings(state.settings.clone(), move |settings| {
+        settings.set_title_preferences(preferences)
+    })
+    .await
 }

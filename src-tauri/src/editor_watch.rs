@@ -8,7 +8,7 @@ use std::{
 };
 
 use sage_core::error::{AppError, AppResult};
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager};
 
 use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
@@ -266,37 +266,42 @@ pub(crate) fn editor_unix_watch_supported() -> bool {
 }
 
 #[tauri::command]
-pub fn watch_editor_document(
+pub async fn watch_editor_document(
     app: tauri::AppHandle,
-    state: State<'_, AppState>,
     resource: ResourceRef,
 ) -> Result<u32, String> {
-    let path = state
-        .database
-        .resolve_active_resource(&resource)
-        .and_then(|workspace| {
-            let relative_path = workspace.validate_resource(&resource, false)?;
-            workspace.resolve_existing_file(&relative_path)
-        })
-        .and_then(checked_file_path)
-        .map_err(|error| error.to_string())?;
-    let generation = start_watch(&resource).map_err(watch_command_error)?;
-    let Some(cancelled) = watch_control(&resource, generation) else {
-        return Err("editor watch was cancelled before it could start".into());
-    };
-    if let Err(error) = spawn_editor_watch(app, resource.clone(), path, generation, cancelled) {
-        let _ = stop_watch(&resource);
-        return Err(error.to_string());
-    }
-    Ok(generation)
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let path = state
+            .database
+            .resolve_active_resource(&resource)
+            .and_then(|workspace| {
+                let relative_path = workspace.validate_resource(&resource, false)?;
+                workspace.resolve_existing_file(&relative_path)
+            })
+            .and_then(checked_file_path)
+            .map_err(|error| error.to_string())?;
+        let generation = start_watch(&resource).map_err(watch_command_error)?;
+        let Some(cancelled) = watch_control(&resource, generation) else {
+            return Err("editor watch was cancelled before it could start".into());
+        };
+        if let Err(error) = spawn_editor_watch(app, resource.clone(), path, generation, cancelled) {
+            let _ = stop_watch(&resource);
+            return Err(error.to_string());
+        }
+        Ok(generation)
+    })
+    .await
+    .map_err(|_| "editor watch stopped unexpectedly".to_owned())?
 }
 
 #[tauri::command]
-pub fn unwatch_editor_document(
-    _state: State<'_, AppState>,
-    resource: ResourceRef,
-) -> Result<(), String> {
-    stop_watch(&resource).map_err(|error| error.to_string())
+pub async fn unwatch_editor_document(resource: ResourceRef) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        stop_watch(&resource).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|_| "editor unwatch stopped unexpectedly".to_owned())?
 }
 
 fn watch_command_error(error: AppError) -> String {

@@ -1,4 +1,4 @@
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use crate::acp::{
     process::{StdinEndpoint, TreeControl, TreeExit, ZeroProcessToken},
@@ -99,11 +99,7 @@ pub(crate) struct SystemDriverClock;
 
 impl DriverClock for SystemDriverClock {
     fn now_millis(&self) -> i64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|value| i64::try_from(value.as_millis()).ok())
-            .unwrap_or(i64::MAX)
+        sage_core::time::now_millis()
     }
 }
 

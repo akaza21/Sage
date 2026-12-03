@@ -5,7 +5,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
 use super::{
-    AnnotateChange, AnnotateMode, BrowserState, Exit, InspectOverlay, NativeOverlay, change,
+    AnnotateChange, AnnotateMode, BrowserState, Exit, InspectOverlay, change,
     element::{self, BrowserElement, ElementBox, Picked, Viewport},
     emit,
 };
@@ -80,7 +80,7 @@ pub(crate) fn escape(app: &AppHandle, label: &str) {
     let label = label.to_owned();
     std::thread::spawn(move || {
         let state = app.state::<BrowserState>();
-        let overlay = NativeOverlay(&state, &app);
+        let overlay = super::overlay_bridge(&state, &app);
         let _ = state.annotate.run(
             |change| emit(&app, change),
             |mode| mode.escape(&overlay, &label, state.annotate.is_covered(&label)),
@@ -101,7 +101,7 @@ pub(crate) fn trigger(app: &AppHandle, label: &str) {
     let label = label.to_owned();
     std::thread::spawn(move || {
         let state = app.state::<BrowserState>();
-        let overlay = NativeOverlay(&state, &app);
+        let overlay = super::overlay_bridge(&state, &app);
         let _ = state.annotate.run(
             |change| emit(&app, change),
             |mode| {
@@ -184,8 +184,7 @@ impl AnnotateMode {
         }
         let was_selection = std::mem::replace(&mut self.from_selection, false);
         let released = overlay.release(label, !covered, !was_selection);
-        // The page takes focus back, as in Codex, so the next Escape
-        // reaches it and leaves Annotate.
+        // Return focus to the page so the next Escape reaches it and leaves Annotate.
         if !covered {
             let _ = overlay.focus(label, true);
         }

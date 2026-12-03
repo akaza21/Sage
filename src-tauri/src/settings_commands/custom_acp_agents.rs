@@ -7,11 +7,13 @@ use crate::{
 };
 
 #[tauri::command]
-pub(crate) fn custom_acp_agents(state: State<'_, AppState>) -> Result<Vec<CustomAcpAgent>, String> {
-    state
-        .settings
-        .custom_acp_agents()
-        .map_err(|error| error.to_string())
+pub(crate) async fn custom_acp_agents(
+    state: State<'_, AppState>,
+) -> Result<Vec<CustomAcpAgent>, String> {
+    super::run_settings(state.settings.clone(), |settings| {
+        settings.custom_acp_agents()
+    })
+    .await
 }
 
 #[tauri::command]

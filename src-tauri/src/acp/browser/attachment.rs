@@ -5,9 +5,7 @@ use std::sync::{
 };
 
 use crate::acp::browser::{BrowserScope, permission::BrowserAuthority};
-use crate::{browser::BrowserState, state::AppState};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
-use tauri::State;
 
 const MAX_ATTACHMENTS: usize = 8;
 /// Authorities a settled navigation took out of a lease that Stop and Take
@@ -18,6 +16,7 @@ const MAX_RETIRED: usize = 4;
 pub(crate) const MAX_POPUP_TABS_PER_SESSION: usize = 2;
 pub(crate) const MAX_AGENT_TABS_PER_SESSION: usize = 4;
 mod agent;
+pub(crate) mod commands;
 mod control;
 #[cfg(test)]
 mod control_tests;
@@ -364,70 +363,6 @@ impl BrowserAttachments {
         }
         labels
     }
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct BrowserAttachmentStatus {
-    tab_id: String,
-    url: String,
-}
-
-#[tauri::command]
-pub(crate) fn attach_browser_tab(
-    app: State<'_, AppState>,
-    browser: State<'_, BrowserState>,
-    project_id: SageProjectId,
-    chat_id: SageChatId,
-    tab_id: String,
-) -> Result<BrowserAttachmentStatus, String> {
-    let (url, revision) = browser.settled_tab(&tab_id)?;
-    app.acp
-        .attach_browser_tab(project_id, chat_id, &tab_id, &url, revision)
-        .map_err(|_| "browser tab attachment unavailable".to_owned())?;
-    Ok(BrowserAttachmentStatus { tab_id, url })
-}
-
-#[tauri::command]
-pub(crate) fn detach_browser_tab(
-    app: State<'_, AppState>,
-    project_id: SageProjectId,
-    chat_id: SageChatId,
-) -> Result<(), String> {
-    app.acp
-        .detach_browser_tab(&project_id, &chat_id)
-        .map_err(|_| "browser tab attachment unavailable".to_owned())
-}
-
-#[tauri::command]
-pub(crate) fn stop_browser_tab(
-    app: State<'_, AppState>,
-    browser: State<'_, BrowserState>,
-    tab_id: String,
-) -> Result<(), String> {
-    if browser.webview_for_tab(&tab_id).is_none() {
-        return Err("browser tab unavailable".to_owned());
-    }
-    app.acp.revoke_browser_tab(&tab_id);
-    Ok(())
-}
-
-#[tauri::command]
-pub(crate) fn browser_attachment_status(
-    app: State<'_, AppState>,
-    browser: State<'_, BrowserState>,
-    project_id: SageProjectId,
-    chat_id: SageChatId,
-) -> Option<BrowserAttachmentStatus> {
-    let lease = app.acp.browser_attachment(&project_id, &chat_id)?;
-    let (url, revision) = browser.settled_tab(&lease.tab_label).ok()?;
-    if url != lease.url || revision != lease.tab_revision {
-        return None;
-    }
-    Some(BrowserAttachmentStatus {
-        tab_id: lease.tab_label,
-        url,
-    })
 }
 
 #[cfg(test)]

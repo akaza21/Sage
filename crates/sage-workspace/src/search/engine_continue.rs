@@ -116,8 +116,8 @@ impl SearchEngine {
             counters.partial = true;
             return;
         }
-        // Binary files are skipped like symlinks: counted, but the search stays
-        // complete, as in VS Code. Text that is not UTF-8 was not searched, so it
+        // Binary files are skipped like symlinks: counted, while the search stays
+        // complete. Text that is not UTF-8 was not searched, so it
         // still marks the root partial.
         if bytes
             .iter()

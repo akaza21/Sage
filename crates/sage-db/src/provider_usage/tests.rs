@@ -366,3 +366,87 @@ fn authoritative_turn_spend_replaces_context_snapshot_without_double_counting_ca
     assert_eq!(anthropic.day.total_tokens, 100_500);
     assert!((anthropic.day.cost_usd - 0.12).abs() < 1e-6);
 }
+
+#[test]
+fn aggregates_more_than_4096_weekly_turns_and_prunes_older_than_seven_days() {
+    let store = ProviderUsageStore::open_in_memory().expect("open memory");
+    let now_ms = 20 * DAY_MS;
+
+    // Seed an expired turn (> 7 days old) plus 4,500 turns inside the 7-day window
+    // (1,000 in the last 24h, 3,500 earlier in the week) directly via SQL, then
+    // trigger one `record_turn_spend` write to exercise retention pruning + SQL aggregation.
+    {
+        let conn = store.lock();
+        let tx = conn.unchecked_transaction().expect("tx");
+        tx.execute(
+            "INSERT INTO provider_turn_spend(
+               session_id, runtime_epoch, turn_id, harness_id, provider_id, model_id,
+               input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+               cost_usd, recorded_at_ms
+             ) VALUES ('expired', 1, 'old-turn', 'claude-code-sdk', 'anthropic', 'claude-sonnet-4-5',
+                       9999, 9999, 0, 0, 99.0, ?1)",
+            rusqlite::params![now_ms - WEEK_MS - 1_000],
+        )
+        .expect("insert expired");
+        let mut insert = tx
+            .prepare(
+                "INSERT INTO provider_turn_spend(
+                   session_id, runtime_epoch, turn_id, harness_id, provider_id, model_id,
+                   input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+                   cost_usd, recorded_at_ms
+                 ) VALUES ('bulk', 1, ?1, 'claude-code-sdk', 'anthropic', 'claude-sonnet-4-5',
+                           100, 50, 10, 5, 0.01, ?2)",
+            )
+            .expect("prepare");
+        for idx in 0..4_500_i64 {
+            let recorded_at_ms = if idx < 1_000 {
+                now_ms - 1_000 - idx
+            } else {
+                now_ms - 2 * DAY_MS - idx
+            };
+            insert
+                .execute(rusqlite::params![format!("t-{idx}"), recorded_at_ms])
+                .expect("insert bulk turn");
+        }
+        drop(insert);
+        tx.commit().expect("commit bulk");
+    }
+
+    store
+        .record_turn_spend(&TurnSpendInput {
+            session_id: "bulk".into(),
+            runtime_epoch: 1,
+            turn_id: "t-final".into(),
+            harness_id: "claude-code-sdk".into(),
+            provider_hint: Some("anthropic".into()),
+            model_id: Some("claude-sonnet-4-5".into()),
+            input_tokens: 100,
+            output_tokens: 50,
+            cache_read_tokens: 10,
+            cache_write_tokens: 5,
+            cost_usd: 0.01,
+            recorded_at_ms: now_ms,
+        })
+        .expect("record final turn");
+
+    let summary = store.query_summary(now_ms).expect("query summary");
+    assert_eq!(summary.providers.len(), 1);
+    let anthropic = &summary.providers[0];
+    assert_eq!(anthropic.provider_id, "anthropic");
+    assert_eq!(anthropic.harnesses, vec!["claude-code-sdk".to_owned()]);
+    assert_eq!(anthropic.day.turn_count, 1_001);
+    assert_eq!(anthropic.day.total_tokens, 1_001 * 165);
+    assert!((anthropic.day.cost_usd - 10.01).abs() < 1e-4);
+    assert_eq!(anthropic.week.turn_count, 4_501);
+    assert_eq!(anthropic.week.total_tokens, 4_501 * 165);
+    assert!((anthropic.week.cost_usd - 45.01).abs() < 1e-4);
+
+    // Confirm the expired row was pruned by `record_turn_spend`.
+    let total_rows: i64 = store
+        .lock()
+        .query_row("SELECT COUNT(*) FROM provider_turn_spend", [], |row| {
+            row.get(0)
+        })
+        .expect("count rows");
+    assert_eq!(total_rows, 4_501);
+}

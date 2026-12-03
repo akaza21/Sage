@@ -2,7 +2,7 @@
 //! switch is unavailable.
 //! Main webview only: the guard in `ipc_commands.rs` rejects browser WebViews.
 
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::state::AppState;
 
@@ -17,13 +17,13 @@ pub(crate) struct BrowserDeveloperMode {
 }
 
 #[tauri::command]
-pub(crate) fn browser_developer_mode(
+pub(crate) async fn browser_developer_mode(
     state: State<'_, AppState>,
 ) -> Result<BrowserDeveloperMode, String> {
-    let enabled = state
-        .settings
-        .browser_developer_mode()
-        .map_err(|error| error.to_string())?;
+    let enabled = super::run_settings(state.settings.clone(), |settings| {
+        settings.browser_developer_mode()
+    })
+    .await?;
     Ok(BrowserDeveloperMode {
         available: AVAILABLE,
         enabled: AVAILABLE && enabled,
@@ -32,8 +32,8 @@ pub(crate) fn browser_developer_mode(
 }
 
 #[tauri::command]
-pub(crate) fn browser_set_developer_mode(
-    state: State<'_, AppState>,
+pub(crate) async fn browser_set_developer_mode(
+    app: AppHandle,
     enabled: bool,
 ) -> Result<BrowserDeveloperMode, String> {
     if !AVAILABLE {
@@ -41,11 +41,16 @@ pub(crate) fn browser_set_developer_mode(
     }
     // Calls already in flight, and cards already open, belong to the old
     // setting: they are refused from here on.
-    let enabled = crate::acp::browser::developer::with_switch_change(|| {
-        persist_after_revocation(&state.settings, enabled, || {
-            state.acp.end_browser_developer_mode();
+    let enabled = tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        crate::acp::browser::developer::with_switch_change(|| {
+            persist_after_revocation(&state.settings, enabled, || {
+                state.acp.end_browser_developer_mode();
+            })
         })
-    })?;
+    })
+    .await
+    .map_err(|_| "settings operation stopped unexpectedly".to_owned())??;
     Ok(BrowserDeveloperMode {
         available: AVAILABLE,
         enabled,

@@ -1,3 +1,5 @@
+#![cfg_attr(not(any(windows, test)), allow(dead_code))]
+
 pub(crate) mod mcp_tools;
 pub(crate) mod partial_json;
 pub(crate) mod schema;

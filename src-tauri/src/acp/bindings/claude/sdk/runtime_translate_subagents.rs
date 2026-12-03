@@ -115,11 +115,10 @@ impl SdkTranslator {
                 let diff_label = (!spec.diffs.is_empty())
                     .then(|| DiffStore::tool_label(&spec.diffs, resources))
                     .flatten();
-                let label = diff_label.unwrap_or_else(|| {
-                    normalized_label_text::<512>("toolLabel", &spec.label).unwrap_or_else(|_| {
-                        SafeText::new("toolLabel", &name).expect("fallback label")
-                    })
-                });
+                let label = match diff_label {
+                    Some(label) => label,
+                    None => safe_tool_label(&spec.label, &name)?,
+                };
                 let input_summary = spec
                     .command
                     .as_deref()
@@ -286,6 +285,16 @@ fn child_thread_event(
     })
 }
 
+fn safe_tool_label(spec_label: &str, raw_name: &str) -> Result<SafeText<512>, AdapterRuntimeError> {
+    if let Ok(label) = normalized_label_text::<512>("toolLabel", spec_label) {
+        return Ok(label);
+    }
+    if let Ok(label) = normalized_label_text::<512>("toolLabel", raw_name) {
+        return Ok(label);
+    }
+    SafeText::new("toolLabel", "Tool").map_err(|_| AdapterRuntimeError::Frame)
+}
+
 fn child_live(
     thread_key: &str,
     item_key: &str,
@@ -307,4 +316,20 @@ fn child_live(
         tool_state,
         payload,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe_tool_label;
+
+    #[test]
+    fn safe_tool_label_never_panics_on_hostile_wire_tool_names() {
+        let oversized = "x".repeat(2048);
+        let label = safe_tool_label("\0\x07\n", &oversized).expect("clipped label");
+        assert!(label.as_str().len() <= 512);
+        assert!(!label.as_str().is_empty());
+
+        let fallback = safe_tool_label("   ", "\0\x01\x1b").expect("fixed fallback");
+        assert_eq!(fallback.as_str(), "Tool");
+    }
 }

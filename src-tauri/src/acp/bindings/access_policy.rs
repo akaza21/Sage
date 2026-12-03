@@ -318,24 +318,12 @@ pub(crate) fn lists_mode(
     binding: &str,
     mode: SessionAccessMode,
 ) -> bool {
-    use SessionAccessMode::{Ask, FullAccess, ReadOnly, WorkspaceWrite};
     let Ok(record) = registry.route(binding) else {
         return false;
     };
-    let policy = record.access_policy_binding_id();
-    let native = native_access_modes(policy);
-    if !native.is_empty() {
-        return native.iter().any(|native| native.id == mode);
-    }
-    match policy {
-        "codex-app-server" => {
-            matches!(mode, ReadOnly | WorkspaceWrite | FullAccess)
-                || (mode == Ask && CODEX_ASK_NATIVE_APPROVAL_PROVEN)
-        }
-        "opencode-acp" => matches!(mode, ReadOnly | Ask | WorkspaceWrite),
-        "pi-rpc" => matches!(mode, ReadOnly | WorkspaceWrite),
-        _ => false,
-    }
+    admitted_modes(record.access_policy_binding_id(), true, Ok(()))
+        .iter()
+        .any(|entry| entry.id == mode)
 }
 
 /// When access is enforced through harness session modes, only the access path may change the
