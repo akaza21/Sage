@@ -154,17 +154,17 @@ export async function expectRunningComposerReadyToQueue(
 ) {
   const composer = owner.getByRole("combobox", { name: "Message agent" });
   await expect(composer).toBeEnabled();
-  // Wave 5 (Codex): the placeholder stays "Do anything"; queueing is
+  // The placeholder stays constant; queueing is
   // announced through the accessible description below.
-  await expect(composer).toHaveAttribute("placeholder", "Do anything");
+  await expect(composer).toHaveAttribute(
+    "placeholder",
+    "Ask anything, @ to mention, / for commands",
+  );
   await expect(composer).toHaveAccessibleDescription(
     /Enter queues a message while this turn runs/,
   );
   await expect(
-    owner.getByRole("button", { name: "Harness", exact: true }),
-  ).toBeDisabled();
-  await expect(
-    owner.getByRole("button", { name: "Model", exact: true }),
+    owner.getByRole("button", { name: "Harness and model", exact: true }),
   ).toBeDisabled();
   await expect(owner.locator(".composer__disabled-reason")).toHaveCount(0);
 }

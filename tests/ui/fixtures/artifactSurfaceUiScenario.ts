@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import {
   JOURNEY_IDS,
@@ -11,9 +11,7 @@ import {
 
 const ARTIFACT_ID = "art-ui-audit";
 
-async function openSeededMarkdownArtifact(
-  page: import("@playwright/test").Page,
-) {
+async function openSeededMarkdownArtifact(page: Page) {
   await page.evaluate(
     async ({ ids, artifactId }) => {
       const model = await import("/tests/ui/fixtures/agentTurnJourneyModel.ts");

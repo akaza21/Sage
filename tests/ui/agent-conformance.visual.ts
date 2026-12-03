@@ -945,7 +945,10 @@ test.describe("Agent Panel V1 conformance — composer", () => {
     await openScenario(page, "agent-single", "agent");
     await expect(composer(page)).toHaveCount(1);
     const input = page.getByRole("combobox", { name: "Message agent" });
-    await expect(input).toHaveAttribute("placeholder", "Do anything");
+    await expect(input).toHaveAttribute(
+      "placeholder",
+      "Ask anything, @ to mention, / for commands",
+    );
     await expect(input).toHaveAccessibleDescription(/Ctrl\+L|⌘L/);
   });
 

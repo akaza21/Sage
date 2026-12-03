@@ -43,9 +43,9 @@ export function registerAgentTurnActionScenarios() {
     await expect(alphaComposer).toHaveValue("");
     await expect(alphaComposer).toBeEnabled();
     await expect(alphaComposer).toBeFocused();
-    // The emptied composer shows the mic; retyping the prompt brings Send back,
-    // disabled while the first send is pending.
-    await expect(alphaSend).toHaveCount(0);
+    // The emptied composer disables Send while the first send is pending, and
+    // keeps Send disabled even after retyping the prompt.
+    await expect(alphaSend).toBeDisabled();
     await alphaComposer.fill("Run Alpha once");
     await expect(alphaSend).toBeDisabled();
     await expect(
@@ -110,7 +110,7 @@ export function registerAgentTurnActionScenarios() {
     await expectRunningComposerReadyToQueue(alpha);
     await alpha.getByRole("button", { name: "Cancel turn" }).click();
     await expect(alphaComposer).toBeEnabled();
-    await expect(alphaSend).toHaveCount(0);
+    await expect(alphaSend).toBeDisabled();
     await expect(
       alpha.getByRole("button", { name: "Cancel turn" }),
     ).toBeDisabled();

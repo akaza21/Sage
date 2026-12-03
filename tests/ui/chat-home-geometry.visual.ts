@@ -66,7 +66,10 @@ test("unavailable chat recovery silently selects the first usable harness in cat
   ).toHaveText("Usable model");
   await expect(
     draft.getByRole("combobox", { name: "Message agent" }),
-  ).toHaveAttribute("placeholder", "Do anything");
+  ).toHaveAttribute(
+    "placeholder",
+    "Ask anything, @ to mention, / for commands",
+  );
   await expect(issue).toHaveCount(0);
   await expect(duplicates).toHaveCount(0);
   await expect(
