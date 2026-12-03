@@ -355,6 +355,12 @@
   padding: 20px;
 }
 
+.agent-pane-launcher .browser-new-tab {
+  padding: 20px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+}
+
 .agent-pane-launcher__address {
   display: flex;
   height: 40px;
