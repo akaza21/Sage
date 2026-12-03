@@ -14,13 +14,12 @@ export function useBrowserPlacement(
   tabId: string,
   frame: RefObject<HTMLDivElement | null>,
   surface: RefObject<HTMLElement | null>,
-  onError: (message: string) => void,
+  onError: (message: string | null) => void,
   hidden = false,
 ): string | null {
-  const [coverSnapshot, setCoverSnapshot] = useState<{
-    tabId: string;
-    src: string;
-  } | null>(null);
+  const [coverSnapshot, setCoverSnapshot] = useState<[string, string] | null>(
+    null,
+  );
   // A page that replaces the browser for a while (History) hides it for
   // real, ending Annotate, as a tab switch does.
   const hiddenRef = useRef(hidden);
@@ -37,28 +36,32 @@ export function useBrowserPlacement(
     let active = true;
     let frameId = 0;
     let lastPlacement: string | undefined;
-    const reportError = (cause: unknown) => {
-      if (active) onError(browserErrorMessage(cause));
-    };
+    let failed = false;
     const update = (key: string, send: () => Promise<string | null | void>) => {
       if (lastPlacement === key) return;
       lastPlacement = key;
       if (key !== "covered") setCoverSnapshot(null);
       void send()
         .then((result) => {
+          if (!active) return;
+          if (failed) {
+            failed = false;
+            onError(null);
+          }
           if (
-            active &&
             key === "covered" &&
             lastPlacement === "covered" &&
             typeof result === "string" &&
             /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(result)
           ) {
-            setCoverSnapshot({ tabId, src: result });
+            setCoverSnapshot([tabId, result]);
           }
         })
         .catch((cause) => {
           if (lastPlacement === key) lastPlacement = undefined;
-          reportError(cause);
+          if (!active) return;
+          failed = true;
+          onError(browserErrorMessage(cause));
         });
     };
     const place = () => {
@@ -122,8 +125,7 @@ export function useBrowserPlacement(
         attributeFilter: ["aria-hidden"],
       });
     const unsubscribe = subscribeNativePageLayers(place);
-    const onScroll = (event: Event) => {
-      const target = event.target;
+    const onScroll = ({ target }: Event) => {
       if (
         target === window ||
         target === document ||
@@ -147,5 +149,5 @@ export function useBrowserPlacement(
       void hideBrowser(tabId).catch(() => undefined);
     };
   }, [tabId, frame, surface, onError]);
-  return coverSnapshot?.tabId === tabId ? coverSnapshot.src : null;
+  return coverSnapshot?.[0] === tabId ? coverSnapshot[1] : null;
 }

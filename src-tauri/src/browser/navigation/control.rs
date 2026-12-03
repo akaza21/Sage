@@ -22,12 +22,15 @@ pub(crate) async fn browser_control(
         "agentHandBack" => Some(Some(false)),
         _ => None,
     } {
+        super::super::state_query::wait_until_not_opening(&state, &tab_id).await?;
         return agent_control(&app, &state, &tab_id, change).map(Some);
     }
     if let Some(action) = super::super::annotate::action(&action) {
         return super::super::annotate::set(app, tab_id, action, comment, ordinal).await;
     }
-    history_control(state, tab_id, action).await.map(|()| None)
+    history_control(app, state, tab_id, action)
+        .await
+        .map(|()| None)
 }
 
 /// `take` takes over (`Some(true)`) or hands back (`Some(false)`) first.
@@ -38,7 +41,7 @@ fn agent_control(
     tab_id: &str,
     take: Option<bool>,
 ) -> Result<serde_json::Value, String> {
-    if state.webview_for_tab(tab_id).is_none() {
+    if !state.tab_exists(tab_id) {
         return Err("browser tab unavailable".into());
     }
     let acp = &app.state::<crate::state::AppState>().acp;
@@ -62,12 +65,27 @@ fn agent_control(
 }
 
 async fn history_control(
+    app: AppHandle,
     state: State<'_, BrowserState>,
     tab_id: String,
     action: String,
 ) -> Result<(), String> {
     if !matches!(action.as_str(), "back" | "forward" | "reload" | "stop") {
         return Err("unknown browser action".into());
+    }
+    if action == "stop" {
+        super::super::state_query::wait_until_not_opening(&state, &tab_id).await?;
+        let hibernated = state
+            .tabs
+            .lock()
+            .map_err(|error| error.to_string())?
+            .hibernated
+            .contains_key(&tab_id);
+        if hibernated {
+            return Ok(());
+        }
+    } else {
+        let _ = super::super::residency::ensure_live_tab(&app, &state, &tab_id).await?;
     }
     let (webview, target, native_aligned) = {
         let mut tabs = state.tabs.lock().map_err(|error| error.to_string())?;

@@ -139,4 +139,29 @@ describe("useBrowserPlacement", () => {
     rerender({ overlapped: false });
     await waitFor(() => expect(result.current).toBeNull());
   });
+
+  it("clears a transient placement error once a subsequent placement succeeds without clearing unrelated errors", async () => {
+    vi.mocked(positionBrowser)
+      .mockRejectedValueOnce("browser tab unavailable")
+      .mockResolvedValueOnce(undefined);
+    const frame = placeFrame();
+    const onError = vi.fn();
+    renderHook(() =>
+      useBrowserPlacement("browser-1", frame, { current: null }, onError),
+    );
+    await waitFor(() =>
+      expect(onError).toHaveBeenCalledWith("browser tab unavailable"),
+    );
+
+    setDevicePixelRatio(2);
+    for (const listener of [...queries[0].listeners]) listener();
+    await waitFor(() => expect(onError).toHaveBeenLastCalledWith(null));
+
+    // A later successful placement with no prior placement error does not call onError(null).
+    onError.mockClear();
+    setDevicePixelRatio(1);
+    for (const listener of [...queries[1].listeners]) listener();
+    await waitFor(() => expect(positionBrowser).toHaveBeenCalledTimes(3));
+    expect(onError).not.toHaveBeenCalled();
+  });
 });

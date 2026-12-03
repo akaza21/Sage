@@ -55,19 +55,20 @@ pub(crate) async fn browser_hide(
     cover: Option<bool>,
 ) -> Result<Option<String>, String> {
     let covering = cover == Some(true);
+    super::state_query::wait_until_not_opening(&state, &tab_id).await?;
     let webview = match active_webview(&state, &tab_id) {
         Ok(webview) => webview,
-        Err(_)
-            if !covering
-                && state
-                    .tabs
-                    .lock()
-                    .ok()
-                    .is_some_and(|tabs| tabs.hibernated.contains_key(&tab_id)) =>
-        {
-            return Ok(None);
+        Err(error) => {
+            let hibernated_snapshot = state.tabs.lock().ok().and_then(|tabs| {
+                tabs.hibernated
+                    .get(&tab_id)
+                    .map(|saved| covering.then(|| saved.cover_snapshot.clone()).flatten())
+            });
+            if let Some(snapshot) = hibernated_snapshot {
+                return Ok(snapshot);
+            }
+            return Err(error);
         }
-        Err(error) => return Err(error),
     };
     let visibility = state
         .page_visibility_for_tab(&tab_id)

@@ -26,7 +26,11 @@ import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { browserPageIdentity, resolveBrowserAddress } from "./browserAddress";
 import type { BrowserSuggestedSites } from "./browserSuggestions";
 import { BrowserToolbarPageActions } from "./BrowserAttachmentControls";
-import { browserErrorMessage, subscribeBrowserTab } from "./browserTabEvents";
+import {
+  browserErrorMessage,
+  subscribeBrowserTab,
+  useTabError,
+} from "./browserTabEvents";
 import { BrowserDownloadsControl } from "./BrowserDownloadsControl";
 import { BrowserSitePermissions } from "./BrowserSitePermissions";
 import { useAgentSettingsState } from "../settings/agentSettingsState";
@@ -84,12 +88,11 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
   const addressField = useRef<HTMLInputElement>(null);
   const findField = useRef<HTMLInputElement>(null);
   const [navigation, setNavigation] = useState<BrowserNavigation | null>(null);
-  const [suggestionResult, setSuggestionResult] = useState<{
-    scope: string;
-    sites: BrowserSuggestedSites;
-  } | null>(null);
+  const [suggestionResult, setSuggestionResult] = useState<
+    [string, BrowserSuggestedSites] | null
+  >(null);
   const [address, setAddress] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useTabError(tabId);
   const {
     status: screenshotStatus,
     setStatus: setScreenshotStatus,
@@ -109,7 +112,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
   const newTabVisible = newTab && !historyOpen;
   const suggestionScope = `${projectId ?? ""}\0${tabId}\0${navigation?.revision ?? ""}`;
   const suggestions =
-    suggestionResult?.scope === suggestionScope ? suggestionResult.sites : [];
+    suggestionResult?.[0] === suggestionScope ? suggestionResult[1] : [];
   if (!newTabVisible && suggestionResult !== null) setSuggestionResult(null);
   useEffect(() => {
     if (!newTabVisible) return;
@@ -117,11 +120,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
     void import("./browserSuggestions")
       .then((module) => (active ? module.browserSuggestions() : []))
       .then((sites) => {
-        if (active)
-          setSuggestionResult({
-            scope: suggestionScope,
-            sites,
-          });
+        if (active) setSuggestionResult([suggestionScope, sites]);
       })
       .catch(() => undefined);
     return () => {
@@ -162,7 +161,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
       screenshotEpoch.current += 1;
       stop();
     };
-  }, [tabId, screenshotEpoch, setScreenshotStatus]);
+  }, [tabId, screenshotEpoch, setScreenshotStatus, setError]);
   const coverSnapshot = useBrowserPlacement(
     tabId,
     viewport,
@@ -174,28 +173,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
   const device = useBrowserDeviceTrigger(tabId, status);
   const patchNav = (patch: Partial<BrowserNavigation>) =>
     setNavigation((c) => (c ? { ...c, ...patch } : c));
-  const runAction = (action: () => Promise<void>) => {
-    void pageAction(action);
-  };
-  function navigate() {
-    return pageAction(async () => {
-      setHistoryOpen(false);
-      setScreenshotStatus(null);
-      screenshotEpoch.current += 1;
-      const url = resolveBrowserAddress(address);
-      await browserNavigate(tabId, url);
-      patchNav({ loading: true });
-      addressField.current?.blur();
-    });
-  }
-  function control(action: BrowserControlAction) {
-    return pageAction(async () => {
-      if (action !== "stop") setHistoryOpen(false);
-      await browserControl(tabId, action);
-      if (action === "stop") patchNav({ loading: false });
-    });
-  }
-  async function pageAction(action: () => Promise<void>) {
+  async function runAction(action: () => Promise<void>) {
     try {
       setError(null);
       await action();
@@ -203,29 +181,43 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
       setError(browserErrorMessage(cause));
     }
   }
-  function navigateTo(url: string) {
+  const navigate = () =>
+    runAction(async () => {
+      setHistoryOpen(false);
+      setScreenshotStatus(null);
+      screenshotEpoch.current += 1;
+      await browserNavigate(tabId, resolveBrowserAddress(address));
+      patchNav({ loading: true });
+      addressField.current?.blur();
+    });
+  const control = (action: BrowserControlAction) =>
+    runAction(async () => {
+      if (action !== "stop") setHistoryOpen(false);
+      await browserControl(tabId, action);
+      if (action === "stop") patchNav({ loading: false });
+    });
+  const navigateTo = (url: string) => {
     setHistoryOpen(false);
-    runAction(() => browserNavigate(tabId, url));
-  }
-  function changeZoom(delta: number) {
+    void runAction(() => browserNavigate(tabId, url));
+  };
+  const changeZoom = (delta: number) =>
     setZoom(
       Math.max(50, Math.min(300, (navigation?.zoomPercent ?? 100) + delta)),
     );
-  }
 
   function setZoom(percent: number) {
     if (zoomPending) return;
     setZoomPending(true);
-    void pageAction(async () => {
+    void runAction(async () => {
       await browserZoom(tabId, percent);
       patchNav({ zoomPercent: percent });
     }).finally(() => setZoomPending(false));
   }
 
-  function closeFind() {
+  const closeFind = () => {
     setFindOpen(false);
-    runAction(() => browserFind(tabId, "stop"));
-  }
+    void runAction(() => browserFind(tabId, "stop"));
+  };
 
   const openNewTab = () =>
     void useWorkbenchStore

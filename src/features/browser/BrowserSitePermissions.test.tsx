@@ -197,3 +197,46 @@ it("warns while the page may still use access that was revoked", async () => {
     "Reload this page to end revoked access.",
   );
 });
+
+it("clears a transient availability error when a permissions snapshot arrives or the tab changes", async () => {
+  let deliver!: (payload: unknown) => void;
+  vi.mocked(listen).mockImplementationOnce(async (_name, handler) => {
+    deliver = (payload) =>
+      handler({ event: "browser:permissions", id: 1, payload });
+    return () => undefined;
+  });
+  status.mockRejectedValueOnce("browser tab unavailable");
+
+  const view = render(<BrowserSitePermissions tabId="browser-1" />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "browser tab unavailable",
+  );
+
+  // Once the tab wakes and emits a live snapshot, the stale error clears.
+  act(() =>
+    deliver({
+      tabId: "browser-1",
+      origin: "https://claude.ai",
+      pending: [],
+      decisions: [],
+      staleAccess: false,
+    }),
+  );
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+
+  // Switching away from a tab with an error never leaks the banner to the next tab.
+  status.mockRejectedValueOnce("browser tab unavailable");
+  view.rerender(<BrowserSitePermissions tabId="browser-2" />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "browser tab unavailable",
+  );
+  status.mockResolvedValueOnce({
+    tabId: "browser-3",
+    origin: "https://claude.ai",
+    pending: [],
+    decisions: [],
+    staleAccess: false,
+  });
+  view.rerender(<BrowserSitePermissions tabId="browser-3" />);
+  expect(screen.queryByRole("alert")).toBeNull();
+});

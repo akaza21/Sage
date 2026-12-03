@@ -376,12 +376,12 @@ pub(crate) async fn browser_downloads(
     state: State<'_, BrowserState>,
     tab_id: String,
 ) -> Result<Vec<DownloadView>, String> {
+    super::state_query::wait_until_not_opening(&state, &tab_id).await?;
     if !state
         .tabs
         .lock()
         .map_err(|error| error.to_string())?
-        .entries
-        .contains_key(&tab_id)
+        .has_known_tab(&tab_id)
     {
         return Err("browser tab unavailable".into());
     }

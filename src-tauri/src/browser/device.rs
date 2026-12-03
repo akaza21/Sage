@@ -2,7 +2,7 @@
 //! every CDP call itself; neither the page nor the Agent can reach this path.
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use super::BrowserState;
 
@@ -279,6 +279,7 @@ impl DeviceFailure {
 
 #[tauri::command]
 pub(crate) async fn browser_set_device(
+    app: AppHandle,
     state: State<'_, BrowserState>,
     tab_id: String,
     device: Option<DeviceRequest>,
@@ -295,11 +296,11 @@ pub(crate) async fn browser_set_device(
     };
     #[cfg(windows)]
     {
-        native::set(&state, tab_id, device).await
+        native::set(&app, &state, tab_id, device).await
     }
     #[cfg(not(windows))]
     {
-        let _ = (tab_id, device);
+        let _ = (app, tab_id, device);
         Err(DeviceFailure::new(
             UNAVAILABLE_REASON.unwrap_or_default(),
             DeviceHeld::default(),
