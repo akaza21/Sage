@@ -269,7 +269,10 @@ export async function openReviewInEditor(
     const all = session.chatFiles ?? session.files;
     const target =
       (payload.activeResource
-        ? findReviewFile(session, payload.activeResource)
+        ? (findReviewFile(session, payload.activeResource) ??
+          payload.files.find((file) =>
+            sameResource(file.resource, payload.activeResource!),
+          ) ?? { resource: payload.activeResource })
         : undefined) ??
       (session.activePath
         ? (scoped.find((f) => f.resource.relativePath === session.activePath) ??

@@ -278,6 +278,8 @@ const REQUIRED_DYNAMIC_FACADES = [
   "src/features/settings/AgentVoiceSettings.tsx",
   "src/features/settings/openEditorSettings.ts",
   "src/workbench/ActiveEditorCanvas.tsx",
+  // Option C Editor review lens, diff stepper, and chat popover load lazily on explicit entry.
+  "src/workbench/editorReviewLazy.ts",
   // The sidebar options menu loads on its first open.
   "src/workbench/AgentRailOptionsPopover.tsx",
   // The Create project dialog loads on the rail's first "+".

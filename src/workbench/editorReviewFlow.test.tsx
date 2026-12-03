@@ -17,6 +17,7 @@ import {
   clearEditorReviewSession,
   enterEditorReviewSession,
   MAX_EDITOR_REVIEW_FILES,
+  openReviewInEditor,
   useEditorReviewScopeStore,
 } from "../app/editorReviewScopeStore";
 import { useWorkbenchStore } from "../app/store";
@@ -777,5 +778,71 @@ describe("Option C Editor review flow", () => {
         visible.querySelector(".editor-chat-popover--docked"),
       ).not.toBeNull();
     });
+  });
+
+  it("opens an allGit-only activeResource when entering Editor review from All Git", async () => {
+    const openDiff = vi.fn(async () => undefined);
+    seedWorkbench({ openDiff });
+
+    await openReviewInEditor({
+      projectId: "proj-1",
+      chatId: "chat-1",
+      scope: "allGit",
+      files: [{ resource: FILE_A, inTurn: true }],
+      turnFiles: [{ resource: FILE_A, inTurn: true }],
+      chatFiles: [{ resource: FILE_A, inTurn: true }],
+      activeResource: FILE_UNRELATED,
+    });
+
+    expect(openDiff).toHaveBeenCalledWith(FILE_UNRELATED, undefined);
+    expect(useEditorReviewScopeStore.getState().session?.activePath).toBe(
+      FILE_UNRELATED.relativePath,
+    );
+  });
+
+  it("resets floating drag offset on dock/undock so resizing never strands the card", async () => {
+    seedWorkbench();
+    enterEditorReviewSession({
+      projectId: "proj-1",
+      chatId: "chat-1",
+      scope: "thisTurn",
+      files: [{ resource: FILE_A }],
+      popoverMode: "floating",
+    });
+
+    const { container } = render(<EditorChatPopover />);
+    const header = container.querySelector<HTMLElement>(
+      ".editor-chat-popover__header--draggable",
+    )!;
+    header.setPointerCapture = vi.fn();
+
+    fireEvent.pointerDown(header, {
+      button: 0,
+      pointerId: 1,
+      clientX: 1200,
+      clientY: 600,
+    });
+    fireEvent.pointerMove(header, {
+      pointerId: 1,
+      clientX: 700,
+      clientY: 450,
+    });
+    fireEvent.pointerUp(header, { pointerId: 1 });
+
+    const dragged = container.querySelector<HTMLElement>(
+      '[data-popover-mode="floating"]',
+    )!;
+    expect(dragged.style.getPropertyValue("--editor-chat-x")).not.toBe("0px");
+
+    fireEvent.click(screen.getByRole("button", { name: "Dock chat to right" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Undock chat to floating card" }),
+    );
+
+    const undocked = container.querySelector<HTMLElement>(
+      '[data-popover-mode="floating"]',
+    )!;
+    expect(undocked.style.getPropertyValue("--editor-chat-x")).toBe("0px");
+    expect(undocked.style.getPropertyValue("--editor-chat-y")).toBe("0px");
   });
 });

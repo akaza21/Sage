@@ -179,12 +179,13 @@ export function EditorChatPopover() {
     );
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (session?.popoverMode !== "floating") return;
-    const onResize = () =>
+    const clampNow = () =>
       setOffset((prev) => clampCurrentOffset(prev.x, prev.y));
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    clampNow();
+    window.addEventListener("resize", clampNow);
+    return () => window.removeEventListener("resize", clampNow);
   }, [clampCurrentOffset, session?.popoverMode]);
 
   if (
@@ -347,7 +348,10 @@ export function EditorChatPopover() {
               className="editor-chat-popover__icon-btn"
               aria-label="Undock chat to floating card"
               title="Float card"
-              onClick={() => setPopoverMode("floating")}
+              onClick={() => {
+                setOffset({ x: 0, y: 0 });
+                setPopoverMode("floating");
+              }}
             >
               <Maximize2 size={13} aria-hidden="true" />
             </button>
