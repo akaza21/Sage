@@ -174,8 +174,7 @@ impl Workspace {
                 ignored: false,
             });
         }
-        // Explorer dims (or hides) what the ignore files ignore, whatever
-        // `search.useIgnoreFiles` says, as VS Code dims Git-ignored entries.
+        // Explorer dims (or hides) ignored entries regardless of `search.useIgnoreFiles`.
         let rules = ignore_rules::IgnoreRules::load(
             &self.root,
             true,

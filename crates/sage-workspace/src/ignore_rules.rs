@@ -1,10 +1,10 @@
-//! Precedence follows ripgrep, which VS Code search runs: a `.ignore` match
+//! Precedence follows ripgrep rules: a `.ignore` match
 //! beats a `.gitignore` match, and within each kind the deepest folder wins.
 //! `.gitignore` files apply up to the nearest repository, then that
 //! repository's `.git/info/exclude`, then the user's global excludes file.
 //!
-//! Only `.ignore` and `.gitignore` files inside the root count (VS Code's
-//! `search.useParentIgnoreFiles` off), so a repository around the root, such as a
+//! Only `.ignore` and `.gitignore` files inside the root count (parent ignore
+//! files outside the root are disabled), so a repository around the root, such as a
 //! home-folder dotfiles repository ignoring `*`, cannot hide a Project. Those files
 //! are opened without following links, as Git 2.32 and later do. The global excludes
 //! file and the resolved repository exclude may lie outside the root and follow links.

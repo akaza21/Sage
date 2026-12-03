@@ -3,7 +3,6 @@ use super::{BrowserMcpError, BrowserMcpServer, BrowserMcpToken, read_bounded_lin
 use crate::acp::browser::BrowserCapability;
 use sage_core::limits::BROWSER_LIMITS;
 use std::io::{BufRead, Write};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const HELPER_ARGUMENT: &str = "--sage-browser-mcp-stdio";
 const NO_REPLY: &[u8] = b"\0";
@@ -16,10 +15,7 @@ pub(crate) enum BrowserMcpSessionState {
 }
 
 fn now_ms() -> Result<u64, BrowserMcpError> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| BrowserMcpError::Unavailable)?;
-    u64::try_from(elapsed.as_millis()).map_err(|_| BrowserMcpError::Unavailable)
+    u64::try_from(sage_core::time::now_millis()).map_err(|_| BrowserMcpError::Unavailable)
 }
 
 /// The pipe side is message-framed. A notification receives an internal sentinel,

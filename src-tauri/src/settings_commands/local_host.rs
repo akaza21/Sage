@@ -53,10 +53,14 @@ pub(crate) fn resolve_local_host_name() -> String {
 
 /// Returns the bounded local device name for display in the sidebar host badge.
 #[tauri::command]
-pub(crate) fn get_local_host_info() -> LocalHostInfo {
-    LocalHostInfo {
+pub(crate) async fn get_local_host_info() -> LocalHostInfo {
+    tauri::async_runtime::spawn_blocking(|| LocalHostInfo {
         host_name: resolve_local_host_name(),
-    }
+    })
+    .await
+    .unwrap_or_else(|_| LocalHostInfo {
+        host_name: FALLBACK_HOST_NAME.to_owned(),
+    })
 }
 
 #[cfg(test)]

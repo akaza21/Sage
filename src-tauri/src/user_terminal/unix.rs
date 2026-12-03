@@ -59,8 +59,8 @@ fn launch(
     let (reader, writer) = (clone(&master)?, clone(&master)?);
     let name = shell.declared.file_name().ok_or(TerminalError::Backend)?;
     let mut command = Command::new(&shell.executable);
-    // A leading "-" in argv[0] asks any POSIX shell for a login shell, as
-    // macOS Terminal and VS Code start one.
+    // A leading "-" in argv[0] requests a POSIX login shell so user profile
+    // scripts and PATH entries initialize normally.
     command
         .arg0(format!("-{}", name.to_string_lossy()))
         .env_clear()

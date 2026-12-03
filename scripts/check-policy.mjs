@@ -47,6 +47,10 @@ const reviewedSpawnModules = new Map([
     "Generic Standard ACP terminal sign-in launcher",
   ],
   [
+    "src-tauri/src/system_browser.rs",
+    "Validated HTTPS system browser opener on macOS and Linux",
+  ],
+  [
     "src-tauri/src/acp/bindings/claude/sdk/probe.rs",
     "Bounded Claude Code model probe",
   ],

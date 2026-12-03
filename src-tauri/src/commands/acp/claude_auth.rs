@@ -71,17 +71,23 @@ pub async fn get_claude_auth_status(
 }
 
 #[tauri::command]
-pub fn start_claude_auth_login(state: State<'_, AppState>) -> Result<(), &'static str> {
-    let path = state
-        .harnesses
-        .claude_cli_path()
-        .ok_or("Claude Code CLI is unavailable.")?;
-    let environment = state
-        .harnesses
-        .claude_auth_environment()
-        .ok_or("Claude Code binding is unavailable.")?;
-    let cwd = auth_cwd(&environment)?;
-    launch_login(&path, &environment, &cwd)
+pub async fn start_claude_auth_login(app: tauri::AppHandle) -> Result<(), &'static str> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let path = state
+            .harnesses
+            .claude_cli_path()
+            .ok_or("Claude Code CLI is unavailable.")?;
+        let environment = state
+            .harnesses
+            .claude_auth_environment()
+            .ok_or("Claude Code binding is unavailable.")?;
+        let cwd = auth_cwd(&environment)?;
+        launch_login(&path, &environment, &cwd)
+    })
+    .await
+    .map_err(|_| "Claude Code sign-in stopped unexpectedly.")?
 }
 
 fn auth_cwd(environment: &ClaudeEnvironment) -> Result<PathBuf, &'static str> {

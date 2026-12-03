@@ -5,7 +5,6 @@
 
 use sage_core::error::{AppError, AppResult};
 use serde::Serialize;
-use tauri::State;
 
 use crate::{
     harnesses::HarnessCatalog,
@@ -131,19 +130,31 @@ pub(crate) fn save_new_chat_defaults(
 }
 
 #[tauri::command]
-pub(crate) fn get_new_chat_defaults(
-    state: State<'_, AppState>,
+pub(crate) async fn get_new_chat_defaults(
+    app: tauri::AppHandle,
 ) -> Result<NewChatDefaultsState, String> {
-    read_new_chat_defaults(&state.settings, &state.harnesses).map_err(|error| error.to_string())
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        read_new_chat_defaults(&state.settings, &state.harnesses).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|_| "settings operation stopped unexpectedly".to_owned())?
 }
 
 #[tauri::command]
-pub(crate) fn set_new_chat_defaults(
-    state: State<'_, AppState>,
+pub(crate) async fn set_new_chat_defaults(
+    app: tauri::AppHandle,
     defaults: NewChatDefaults,
 ) -> Result<NewChatDefaultsState, String> {
-    save_new_chat_defaults(&state.settings, &state.harnesses, defaults)
-        .map_err(|error| error.to_string())
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        save_new_chat_defaults(&state.settings, &state.harnesses, defaults)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|_| "settings operation stopped unexpectedly".to_owned())?
 }
 
 #[cfg(test)]

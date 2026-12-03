@@ -623,9 +623,10 @@ mod tests {
             (OsString::from("PATH"), OsString::from("/usr/bin:/bin")),
         ];
         let started = std::time::Instant::now();
-        let (reply, settings) = run(&script, &environment).unwrap().unwrap();
+        let (reply, settings, usage) = run(&script, &environment).unwrap().unwrap();
         assert_eq!(reply["models"][0]["value"], "default");
         assert!(settings.is_none(), "unanswered settings stay unknown");
+        assert!(usage.is_none(), "unanswered usage stays unknown");
         assert!(started.elapsed() < Duration::from_secs(10));
         // A CLI that starts but never answers is abandoned at the deadline as unanswered;
         // one that cannot start is told apart from it.

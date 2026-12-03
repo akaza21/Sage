@@ -1,8 +1,11 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BrowserError {
     #[cfg_attr(
-        windows,
-        expect(dead_code, reason = "Windows always has a way to open the browser")
+        any(windows, target_os = "macos", target_os = "linux"),
+        expect(
+            dead_code,
+            reason = "Windows, macOS, and Linux each have a system browser opener"
+        )
     )]
     Unavailable,
     Failed,
@@ -23,7 +26,7 @@ pub(crate) fn open_https(url: &str) -> Result<(), BrowserError> {
 }
 
 pub(crate) const fn available() -> bool {
-    cfg!(windows)
+    cfg!(any(windows, target_os = "macos", target_os = "linux"))
 }
 
 #[cfg(all(feature = "browser-bridge", debug_assertions))]
@@ -60,7 +63,31 @@ fn open(url: &str) -> Result<(), BrowserError> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn open(url: &str) -> Result<(), BrowserError> {
+    spawn_opener("open", url)
+}
+
+#[cfg(target_os = "linux")]
+fn open(url: &str) -> Result<(), BrowserError> {
+    spawn_opener("xdg-open", url)
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn spawn_opener(program: &str, url: &str) -> Result<(), BrowserError> {
+    use std::process::{Command, Stdio};
+
+    Command::new(program)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| BrowserError::Failed)
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn open(_: &str) -> Result<(), BrowserError> {
     Err(BrowserError::Unavailable)
 }

@@ -19,10 +19,10 @@ use schema::{configure_connection, reject_sidecar_aliases};
 
 pub use types::{
     DAY_MS, HarnessQuotaRecord, HarnessQuotaSummary, MAX_BACKFILL_ROWS, MAX_PROVIDER_SUMMARIES,
-    MAX_QUOTA_HARNESSES, MAX_QUOTA_WINDOWS_PER_HARNESS, MAX_SPEND_BUDGETS, MAX_SPEND_ROWS,
-    ProviderSpendSummary, ProviderUsageSummary, QuotaWindowInput, QuotaWindowSummary,
-    SPEND_RETENTION_MS, SpendBudgetInput, SpendWindowTotals, TurnSpendInput, WEEK_MS,
-    derive_provider_from_model, provider_display_label,
+    MAX_QUOTA_HARNESSES, MAX_QUOTA_WINDOWS_PER_HARNESS, MAX_SPEND_BUDGETS, ProviderSpendSummary,
+    ProviderUsageSummary, QuotaWindowInput, QuotaWindowSummary, SPEND_RETENTION_MS,
+    SpendBudgetInput, SpendWindowTotals, TurnSpendInput, WEEK_MS, derive_provider_from_model,
+    provider_display_label,
 };
 
 use types::{clamp_percent, normalize_provider_alias, sanitize_cap, sanitize_usd, truncate_utf8};

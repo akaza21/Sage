@@ -3,22 +3,22 @@ use tauri::State;
 use crate::{settings_store::ArtifactPreferences, state::AppState};
 
 #[tauri::command]
-pub(crate) fn get_artifact_preferences(
+pub(crate) async fn get_artifact_preferences(
     state: State<'_, AppState>,
 ) -> Result<ArtifactPreferences, String> {
-    state
-        .settings
-        .artifact_preferences()
-        .map_err(|error| error.to_string())
+    super::run_settings(state.settings.clone(), |settings| {
+        settings.artifact_preferences()
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn set_artifact_preferences(
+pub(crate) async fn set_artifact_preferences(
     state: State<'_, AppState>,
     preferences: ArtifactPreferences,
 ) -> Result<ArtifactPreferences, String> {
-    state
-        .settings
-        .set_artifact_preferences(preferences)
-        .map_err(|error| error.to_string())
+    super::run_settings(state.settings.clone(), move |settings| {
+        settings.set_artifact_preferences(preferences)
+    })
+    .await
 }

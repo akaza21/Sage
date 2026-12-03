@@ -319,18 +319,23 @@ pub(super) async fn hand_off(
 }
 /// A discarded or retargeted draft lets go of its files.
 #[tauri::command]
-pub(crate) fn release_draft_prompt_files(
-    state: State<'_, AppState>,
+pub(crate) async fn release_draft_prompt_files(
+    app: AppHandle,
     draft: DraftOwner,
 ) -> Result<(), String> {
-    let (project, token, _) = draft.key()?;
-    state
-        .acp
-        .file_stages
-        .lock()
-        .map_err(|_| "Attachment state is unavailable.")?
-        .release_draft(&project, &token);
-    Ok(())
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (project, token, _) = draft.key()?;
+        app.state::<AppState>()
+            .acp
+            .file_stages
+            .lock()
+            .map_err(|_| "Attachment state is unavailable.")?
+            .release_draft(&project, &token);
+        Ok(())
+    })
+    .await
+    .map_err(|_| "Attachment state is unavailable.".to_owned())?
 }
 
 #[cfg(test)]

@@ -7,8 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Manager};
 
 use super::{
-    Annotate, AnnotateChange, AnnotateMode, BrowserState, Exit, InspectOverlay, NativeOverlay,
-    emit, tab_number,
+    Annotate, AnnotateChange, AnnotateMode, BrowserState, Exit, InspectOverlay, emit, tab_number,
 };
 
 fn clear(copy: &AtomicU64, label: &str) {
@@ -117,7 +116,7 @@ pub(crate) fn zoomed(app: &AppHandle, label: &str) {
     let label = label.to_owned();
     std::thread::spawn(move || {
         let state = app.state::<BrowserState>();
-        let overlay = NativeOverlay(&state, &app);
+        let overlay = super::overlay_bridge(&state, &app);
         let _ = state
             .annotate
             .zoomed(&overlay, &label, |change| emit(&app, change));

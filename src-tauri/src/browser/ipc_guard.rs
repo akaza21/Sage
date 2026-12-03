@@ -10,11 +10,16 @@ pub(crate) fn admits_main_invoke(label: &str, url: &Url, _dev_url: Option<&Url>)
     let packaged = packaged
         || (url.scheme() == "tauri" && url.host_str() == Some("localhost") && url.port().is_none());
     #[cfg(debug_assertions)]
-    let development = url.scheme() == "http"
-        && url.host_str() == Some("127.0.0.1")
-        && _dev_url
-            .and_then(Url::port_or_known_default)
-            .is_some_and(|port| url.port_or_known_default() == Some(port));
+    let development = _dev_url.is_some_and(|dev_url| {
+        dev_url.scheme() == "http"
+            && dev_url.host_str() == Some("127.0.0.1")
+            && dev_url.username().is_empty()
+            && dev_url.password().is_none()
+            && dev_url.port().is_some()
+            && url.scheme() == "http"
+            && url.host_str() == Some("127.0.0.1")
+            && url.port() == dev_url.port()
+    });
     #[cfg(not(debug_assertions))]
     let development = false;
     packaged || development
@@ -100,5 +105,45 @@ mod tests {
             Some(&dev_url)
         ));
         assert!(!admits_main_invoke("main", &configured, None));
+    }
+
+    #[test]
+    fn non_app_origin_urls_and_untrusted_dev_urls_are_rejected() {
+        let dev_url = Url::parse("http://127.0.0.1:1420/").unwrap();
+        for refused in [
+            "http://127.0.0.1:5173/",
+            "http://127.0.0.1:5173/index.html",
+            "http://localhost:5173/",
+            "http://[::1]:1420/",
+            "file:///C:/index.html",
+            "data:text/html,<h1>hi</h1>",
+            "about:blank",
+        ] {
+            let parsed = Url::parse(refused).unwrap();
+            assert!(
+                !admits_main_invoke("main", &parsed, Some(&dev_url)),
+                "unexpectedly admitted {refused}"
+            );
+            assert!(
+                !admits_main_invoke("main", &parsed, None),
+                "unexpectedly admitted {refused} without dev_url"
+            );
+        }
+
+        // A dev_url without an explicit port or on a non-loopback origin must never widen admission.
+        for bad_dev in [
+            "http://127.0.0.1/",
+            "https://127.0.0.1:5173/",
+            "http://localhost:5173/",
+            "http://example.com:5173/",
+            "http://user@127.0.0.1:5173/",
+        ] {
+            let bad = Url::parse(bad_dev).unwrap();
+            let candidate = Url::parse("http://127.0.0.1:5173/").unwrap();
+            assert!(
+                !admits_main_invoke("main", &candidate, Some(&bad)),
+                "unexpectedly admitted with bad dev_url {bad_dev}"
+            );
+        }
     }
 }

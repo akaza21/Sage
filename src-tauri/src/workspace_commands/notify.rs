@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
@@ -23,25 +23,34 @@ pub struct WorkspaceNotifyWatchAck {
 }
 
 #[tauri::command]
-pub fn watch_workspace_notify(
+pub async fn watch_workspace_notify(
     app: AppHandle,
-    state: State<'_, AppState>,
     value: Value,
 ) -> Result<WorkspaceNotifyWatchAck, String> {
-    let generation = crate::workspace_notify::watch_workspace_notify(
-        &value,
-        |project_id, root_ids| resolve_bound_root_paths(&state.database, project_id, root_ids),
-        Arc::new(move |batch| {
-            let _ = app.emit(WORKSPACE_NOTIFY_EVENT, batch);
-        }),
-    )
-    .map_err(|error| error.code().to_string())?;
-    Ok(WorkspaceNotifyWatchAck { generation })
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let emit_app = app.clone();
+        let generation = crate::workspace_notify::watch_workspace_notify(
+            &value,
+            |project_id, root_ids| resolve_bound_root_paths(&state.database, project_id, root_ids),
+            Arc::new(move |batch| {
+                let _ = emit_app.emit(WORKSPACE_NOTIFY_EVENT, batch);
+            }),
+        )
+        .map_err(|error| error.code().to_string())?;
+        Ok(WorkspaceNotifyWatchAck { generation })
+    })
+    .await
+    .map_err(|_| "notify-unavailable".to_owned())?
 }
 
 #[tauri::command]
-pub fn unwatch_workspace_notify(value: Value) -> Result<(), String> {
-    apply_unwatch_workspace_notify(&value).map_err(|error| error.code().to_string())
+pub async fn unwatch_workspace_notify(value: Value) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        apply_unwatch_workspace_notify(&value).map_err(|error| error.code().to_string())
+    })
+    .await
+    .map_err(|_| "notify-unavailable".to_owned())?
 }
 
 fn resolve_bound_root_paths(

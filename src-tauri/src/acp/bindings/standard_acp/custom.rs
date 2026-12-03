@@ -266,7 +266,7 @@ fn admit_agent(
         check_custom_executable(&path).map_err(|_| CustomAcpUnavailable::ExecutableInvalid)?;
     let candidate = StandardAcpCandidate {
         runtime: StandardAcpArtifact {
-            sha256: crate::harness_discovery::sha256_file(&path)
+            sha256: crate::harness_discovery::cached_sha256_file(&path)
                 .ok_or(CustomAcpUnavailable::ExecutableInvalid)?,
             byte_len: metadata.len(),
             path,

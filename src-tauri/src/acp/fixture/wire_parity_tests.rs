@@ -276,7 +276,7 @@ fn codex_subagent_list_case_keeps_one_child_done_and_one_running() {
         .map(|frame| frame["params"]["item"]["status"].clone())
         .collect();
     assert_eq!(states, [json!("completed"), json!("inProgress")]);
-    // Each child names itself by `agentPath`, as Codex's do (s4/f0244).
+    // Each child thread names itself by `agentPath`.
     let names: Vec<_> = frames
         .iter()
         .filter(|frame| frame["params"]["item"]["type"] == "subAgentActivity")

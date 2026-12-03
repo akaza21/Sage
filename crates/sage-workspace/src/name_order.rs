@@ -23,7 +23,7 @@ fn natural_cmp(left: &str, right: &str) -> Ordering {
                 left_run.trim_start_matches('0'),
                 right_run.trim_start_matches('0'),
             );
-            // Leading zeros don't count here, as in VS Code: `01` and `1` tie
+            // Leading zeros do not change numeric rank: `01` and `1` tie
             // and the exact-name tie-break orders them at the end.
             let order = left_value
                 .len()

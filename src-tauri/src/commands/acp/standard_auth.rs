@@ -262,6 +262,7 @@ fn launch_terminal_console(
     })
 }
 
+#[cfg(windows)]
 fn terminal_failed() -> AcpIpcError {
     AcpIpcError::Internal {
         message: safe_message("Could not launch terminal sign-in."),

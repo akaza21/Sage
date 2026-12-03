@@ -1,6 +1,6 @@
 //! The staged (index) version of a File, which the editor gutter compares the
-//! live document against (EP-14, AD-7). As in VS Code, the gutter shows what
-//! is not yet staged, so staging a hunk removes its marker.
+//! live document against (EP-14, AD-7). The gutter shows only unstaged changes,
+//! so staging a hunk removes its marker.
 
 use sage_core::error::AppResult;
 use serde::Serialize;

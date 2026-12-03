@@ -156,7 +156,7 @@ fn best_in<U: Unit>(
     base: usize,
     mut out: Option<&mut Vec<usize>>,
 ) -> Option<i32> {
-    // Shorter paths win ties, as in VS Code.
+    // Shorter paths win ties.
     let length_penalty = (hay.len() / 10) as i32;
     if let Some(score) = align(query, hay, base, out.as_deref_mut()) {
         return Some(score + BASENAME - length_penalty);

@@ -8,11 +8,11 @@ use crate::{
 };
 
 #[tauri::command]
-pub(crate) fn chat_read_marks(state: State<'_, AppState>) -> Result<ChatReadMarks, String> {
-    state
-        .settings
-        .chat_read_marks()
-        .map_err(|error| error.to_string())
+pub(crate) async fn chat_read_marks(state: State<'_, AppState>) -> Result<ChatReadMarks, String> {
+    super::run_settings(state.settings.clone(), |settings| {
+        settings.chat_read_marks()
+    })
+    .await
 }
 
 /// Finding the rail's chats reads the project database, so it runs off the
@@ -33,9 +33,12 @@ pub(crate) async fn chat_mark_read(
 }
 
 #[tauri::command]
-pub(crate) fn chat_mark_unread(state: State<'_, AppState>, chat_id: String) -> Result<(), String> {
-    state
-        .settings
-        .mark_chat_unread(&chat_id)
-        .map_err(|error| error.to_string())
+pub(crate) async fn chat_mark_unread(
+    state: State<'_, AppState>,
+    chat_id: String,
+) -> Result<(), String> {
+    super::run_settings(state.settings.clone(), move |settings| {
+        settings.mark_chat_unread(&chat_id)
+    })
+    .await
 }

@@ -74,11 +74,15 @@ fn chat_binding(
 /// The chat's own access mode, if it has one, with what its session
 /// inherits, as a prompt in it would run.
 #[tauri::command]
-pub(crate) fn get_chat_access(
-    state: State<'_, AppState>,
+pub(crate) async fn get_chat_access(
+    app: tauri::AppHandle,
     request: ChatAccessRequest,
 ) -> Result<Option<SessionAccessMode>, AcpIpcError> {
-    session_chat_access(&state, &request.session_id)
+    tauri::async_runtime::spawn_blocking(move || {
+        session_chat_access(&app.state::<AppState>(), &request.session_id)
+    })
+    .await
+    .map_err(|_| access_unreadable())?
 }
 
 /// Reaches the live session under the project transition lock `configure`
@@ -216,28 +220,33 @@ pub(super) fn apply_live_chat_access(
 }
 
 #[tauri::command]
-pub(crate) fn prepare_chat_access(
-    state: State<'_, AppState>,
+pub(crate) async fn prepare_chat_access(
+    app: tauri::AppHandle,
     request: ChooseChatAccessRequest,
 ) -> Result<AccessConfirmation, AcpIpcError> {
-    chat_binding(&state, &request.session_id, request.mode)?;
-    if !request.mode.needs_confirmation() {
-        return Err(AcpIpcError::InvalidRequest {
-            message: safe_message("This access mode needs no confirmation."),
-        });
-    }
-    let confirm_token = state
-        .settings
-        .prepare_chat_access(
-            request.session_id.as_str(),
-            request.mode,
-            sage_core::time::now_millis(),
-        )
-        .map_err(|_| access_unreadable())?;
-    Ok(AccessConfirmation {
-        confirm_token,
-        expires_in_ms: crate::settings_store::ACCESS_CONFIRMATION_MILLIS,
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        chat_binding(&state, &request.session_id, request.mode)?;
+        if !request.mode.needs_confirmation() {
+            return Err(AcpIpcError::InvalidRequest {
+                message: safe_message("This access mode needs no confirmation."),
+            });
+        }
+        let confirm_token = state
+            .settings
+            .prepare_chat_access(
+                request.session_id.as_str(),
+                request.mode,
+                sage_core::time::now_millis(),
+            )
+            .map_err(|_| access_unreadable())?;
+        Ok(AccessConfirmation {
+            confirm_token,
+            expires_in_ms: crate::settings_store::ACCESS_CONFIRMATION_MILLIS,
+        })
     })
+    .await
+    .map_err(|_| access_unreadable())?
 }
 
 /// Spends a confirmation to give the chat a permissive mode, once the person

@@ -2,19 +2,20 @@ use std::{
     collections::BTreeMap,
     io::Read,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::harness_discovery::{
-    InstalledHarness, authentic_harness_file, authentic_npm_global_descendant, sha256_file,
+    InstalledHarness, authentic_harness_file, authentic_npm_global_descendant, cached_sha256_file,
 };
 
 use super::{
     AdmittedStandardAcpBinding, NpmPackageManifestRequirement, StandardAcpAdmissionError,
     StandardAcpArtifact, StandardAcpArtifactProvenance, StandardAcpCandidate, admit, profile_for,
+    registration::StandardAcpRegistrationCore,
 };
 
 const OPENCODE_SHIM: &str = "opencode.cmd";
@@ -43,101 +44,56 @@ pub(crate) enum OpenCodeAdmissionUnavailable {
 }
 
 #[derive(Debug)]
-enum RegistrationState {
-    Pending,
-    Unavailable(OpenCodeAdmissionUnavailable),
-    Admitted {
-        binding: Arc<AdmittedStandardAcpBinding>,
-    },
-}
-
-#[derive(Debug)]
 pub(crate) struct OpenCodeBindingRegistration {
-    state: Mutex<RegistrationState>,
+    core: StandardAcpRegistrationCore<OpenCodeAdmissionUnavailable>,
 }
 
 impl OpenCodeBindingRegistration {
     pub(crate) fn startup() -> Self {
         Self {
-            state: Mutex::new(RegistrationState::Pending),
+            core: StandardAcpRegistrationCore::startup(),
         }
     }
 
     pub(crate) fn apply_discovery(&self, discovered: Option<&InstalledHarness>) {
-        *self.lock_state() = discovered.map_or(
-            RegistrationState::Unavailable(OpenCodeAdmissionUnavailable::Absent),
-            |discovered| match &discovered.version {
-                Some(version) => Self::admit_shim(&discovered.executable, version)
-                    .map_or_else(RegistrationState::Unavailable, |binding| {
-                        RegistrationState::Admitted { binding }
-                    }),
-                None => {
-                    RegistrationState::Unavailable(OpenCodeAdmissionUnavailable::CandidateInvalid)
-                }
-            },
+        self.core.apply_discovery(
+            discovered,
+            OpenCodeAdmissionUnavailable::Absent,
+            OpenCodeAdmissionUnavailable::CandidateInvalid,
+            OpenCodeAdmissionUnavailable::Drift,
+            Self::admit_shim,
         );
     }
 
     pub(crate) fn refresh(
         &self,
     ) -> Result<Arc<AdmittedStandardAcpBinding>, OpenCodeAdmissionUnavailable> {
-        let binding = match &*self.lock_state() {
-            RegistrationState::Pending => {
-                return Err(OpenCodeAdmissionUnavailable::DiscoveryPending);
-            }
-            RegistrationState::Unavailable(reason) => return Err(*reason),
-            RegistrationState::Admitted { binding } => Arc::clone(binding),
-        };
-        let refreshed = binding
-            .revalidate()
-            .map(|()| Arc::clone(&binding))
-            .map_err(|_| OpenCodeAdmissionUnavailable::Drift);
-        let mut state = self.lock_state();
-        match &*state {
-            RegistrationState::Admitted { binding: current } if Arc::ptr_eq(current, &binding) => {
-                match refreshed {
-                    Ok(binding) => {
-                        *state = RegistrationState::Admitted {
-                            binding: Arc::clone(&binding),
-                        };
-                        Ok(binding)
-                    }
-                    Err(reason) => {
-                        *state = RegistrationState::Unavailable(reason);
-                        Err(reason)
-                    }
-                }
-            }
-            RegistrationState::Pending => Err(OpenCodeAdmissionUnavailable::DiscoveryPending),
-            RegistrationState::Unavailable(reason) => Err(*reason),
-            RegistrationState::Admitted { .. } => Err(OpenCodeAdmissionUnavailable::Drift),
-        }
+        self.core.refresh(
+            OpenCodeAdmissionUnavailable::DiscoveryPending,
+            OpenCodeAdmissionUnavailable::Drift,
+        )
     }
 
     pub(crate) fn is_available(&self) -> bool {
-        matches!(*self.lock_state(), RegistrationState::Admitted { .. })
+        self.core.is_available(OpenCodeAdmissionUnavailable::Drift)
     }
 
     pub(crate) fn admitted(&self) -> Option<Arc<AdmittedStandardAcpBinding>> {
-        match &*self.lock_state() {
-            RegistrationState::Admitted { binding } => Some(Arc::clone(binding)),
-            RegistrationState::Pending | RegistrationState::Unavailable(_) => None,
-        }
+        self.core.admitted(OpenCodeAdmissionUnavailable::Drift)
     }
 
     pub(crate) fn unavailable(&self) -> Option<OpenCodeAdmissionUnavailable> {
-        match *self.lock_state() {
-            RegistrationState::Pending => Some(OpenCodeAdmissionUnavailable::DiscoveryPending),
-            RegistrationState::Unavailable(reason) => Some(reason),
-            RegistrationState::Admitted { .. } => None,
-        }
+        self.core.unavailable(
+            OpenCodeAdmissionUnavailable::DiscoveryPending,
+            OpenCodeAdmissionUnavailable::Drift,
+        )
     }
 
     #[cfg(test)]
     pub(crate) fn admitted_for_test(shim: &Path, version: &str) -> Self {
         let binding = Self::admit_shim(shim, version).expect("test OpenCode layout must admit");
         Self {
-            state: Mutex::new(RegistrationState::Admitted { binding }),
+            core: StandardAcpRegistrationCore::admitted_with(binding),
         }
     }
 
@@ -150,17 +106,6 @@ impl OpenCodeBindingRegistration {
         let candidate = candidate_from_global_npm_shim(shim, version.to_owned())
             .ok_or(OpenCodeAdmissionUnavailable::CandidateInvalid)?;
         admit(profile, candidate).map_err(|_| OpenCodeAdmissionUnavailable::CandidateInvalid)
-    }
-
-    fn lock_state(&self) -> std::sync::MutexGuard<'_, RegistrationState> {
-        match self.state.lock() {
-            Ok(state) => state,
-            Err(poisoned) => {
-                let mut state = poisoned.into_inner();
-                *state = RegistrationState::Unavailable(OpenCodeAdmissionUnavailable::Drift);
-                state
-            }
-        }
     }
 }
 
@@ -241,7 +186,7 @@ fn package_artifact(
 fn artifact(root: &Path, relative: &Path, path: PathBuf) -> Option<StandardAcpArtifact> {
     let metadata = std::fs::metadata(&path).ok()?;
     Some(StandardAcpArtifact {
-        sha256: sha256_file(&path)?,
+        sha256: cached_sha256_file(&path)?,
         byte_len: metadata.len(),
         path,
         provenance: StandardAcpArtifactProvenance::NpmGlobal {

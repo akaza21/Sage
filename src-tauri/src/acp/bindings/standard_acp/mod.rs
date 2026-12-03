@@ -13,6 +13,7 @@ mod launch;
 mod opencode;
 mod opencode_policy;
 mod profile;
+mod registration;
 mod runtime;
 pub(crate) mod sanitize;
 pub(crate) mod surface;
