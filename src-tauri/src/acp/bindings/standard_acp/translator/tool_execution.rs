@@ -12,7 +12,8 @@ use sage_core::limits::LIMITS;
 const OUTPUT_TAIL_BYTES: usize = 16_384;
 
 /// ACP updates are partial: a later frame that omits the exit code, cwd, MCP
-/// server, or terminal output keeps the earlier report instead of erasing it.
+/// server, canonical MCP tool name, or terminal output keeps the earlier report
+/// instead of erasing it.
 #[derive(Debug, Clone, Default)]
 pub(super) struct CommandOutcome {
     cwd: Option<SafeResourceLocation>,
@@ -20,9 +21,37 @@ pub(super) struct CommandOutcome {
     tail: Option<SafeText<16384>>,
     truncated: bool,
     mcp_server: Option<SafeText<128>>,
+    mcp_tool: Option<SafeText<128>>,
 }
 
 impl StandardAcpTranslator {
+    pub(crate) fn parse_mcp_tool_name(raw: &str) -> Option<(&str, &str)> {
+        if let Some(rest) = raw.strip_prefix("mcp__") {
+            let (server, tool) = rest.split_once("__")?;
+            return (!server.is_empty() && !tool.is_empty()).then_some((server, tool));
+        }
+        if let Some(rest) = raw.strip_prefix("mcp_") {
+            let (server, tool) = rest.split_once('_')?;
+            return (!server.is_empty() && !tool.is_empty()).then_some((server, tool));
+        }
+        None
+    }
+
+    pub(crate) fn tracked_mcp_tool(&self, id: &str) -> Option<(&str, &str)> {
+        if self.tool_categories.get(id) != Some(&ToolCategory::Mcp) {
+            return None;
+        }
+        let outcome = self.command_outcomes.get(id)?;
+        Some((
+            outcome.mcp_server.as_ref()?.as_str(),
+            outcome.mcp_tool.as_ref()?.as_str(),
+        ))
+    }
+
+    pub(crate) fn is_tool_terminal(&self, id: &str) -> bool {
+        self.tools.get(id).is_some_and(|state| state.is_terminal())
+    }
+
     pub(super) fn reports_new_exit_code(
         &self,
         id: &str,
@@ -59,11 +88,26 @@ impl StandardAcpTranslator {
         let mcp_server = (category == ToolCategory::Mcp)
             .then(|| mcp.map(|info| info.server.clone()))
             .flatten();
+        let effective_server = mcp_server.as_ref().map(SafeText::as_str).or_else(|| {
+            self.command_outcomes
+                .get(id)
+                .and_then(|outcome| outcome.mcp_server.as_ref())
+                .map(SafeText::as_str)
+        });
+        let mcp_tool = (category == ToolCategory::Mcp)
+            .then(|| effective_server.and_then(|server| canonical_mcp_tool_name(update, server)))
+            .flatten()
+            .and_then(|name| SafeText::<128>::new("mcpTool", name).ok());
         let tail = terminal_output
             .filter(|output| !output.is_empty())
             .map(output_tail)
             .transpose()?;
-        if cwd.is_none() && exit_code.is_none() && tail.is_none() && mcp_server.is_none() {
+        if cwd.is_none()
+            && exit_code.is_none()
+            && tail.is_none()
+            && mcp_server.is_none()
+            && mcp_tool.is_none()
+        {
             return Ok(());
         }
         let mut outcome = self.command_outcomes.get(id).cloned().unwrap_or_default();
@@ -75,6 +119,9 @@ impl StandardAcpTranslator {
         }
         if mcp_server.is_some() {
             outcome.mcp_server = mcp_server;
+        }
+        if mcp_tool.is_some() {
+            outcome.mcp_tool = mcp_tool;
         }
         if let Some((tail, truncated)) = tail {
             let previous = outcome.tail.as_ref().map_or(0, |tail| tail.as_str().len());
@@ -112,6 +159,51 @@ impl StandardAcpTranslator {
             ..Default::default()
         })
     }
+}
+
+fn canonical_mcp_tool_name<'a>(
+    update: &'a Map<String, Value>,
+    expected_server: &str,
+) -> Option<&'a str> {
+    let explicit_mcp = update.get("kind").and_then(Value::as_str) == Some("mcp");
+    let meta = update.get("_meta").and_then(Value::as_object);
+    for candidate in [
+        update.get("name"),
+        meta.and_then(|m| m.get("toolName")),
+        meta.and_then(|m| m.get("claudeCode"))
+            .and_then(|v| v.get("toolName")),
+        meta.and_then(|m| m.get("opencode"))
+            .and_then(|v| v.get("toolName")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_str)
+    {
+        if let Some((server, tool)) = StandardAcpTranslator::parse_mcp_tool_name(candidate) {
+            if server == expected_server {
+                return Some(tool);
+            }
+        } else if explicit_mcp {
+            let trimmed = candidate.trim();
+            if !trimmed.is_empty() && !trimmed.starts_with("mcp_") {
+                return Some(trimmed);
+            }
+        }
+    }
+    if !explicit_mcp {
+        return None;
+    }
+    let title = update.get("title").and_then(Value::as_str)?.trim();
+    let body = title
+        .strip_prefix("Run ")
+        .or_else(|| title.strip_prefix("run "))
+        .unwrap_or(title)
+        .trim();
+    if let Some((server, tool)) = StandardAcpTranslator::parse_mcp_tool_name(body) {
+        return (server == expected_server).then_some(tool);
+    }
+    (!body.is_empty() && !body.contains(char::is_whitespace) && !body.starts_with("mcp_"))
+        .then_some(body)
 }
 
 fn output_tail(output: &str) -> Result<(SafeText<16384>, bool), TranslationError> {

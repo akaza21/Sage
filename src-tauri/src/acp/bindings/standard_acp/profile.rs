@@ -53,7 +53,7 @@ impl StandardAcpCapabilityCeiling {
         native_session_import: true,
         native_session_compact: true,
         goal_set: true,
-        active_turn_steer: true,
+        active_turn_steer: false,
         prompt_images: true,
         dynamic_config: true,
         coalesce_streaming_deltas: true,

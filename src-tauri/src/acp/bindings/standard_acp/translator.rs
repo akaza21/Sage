@@ -427,6 +427,7 @@ impl StandardAcpTranslator {
         self.image_keys.clear();
         self.text_bytes = 0;
         self.open_items.clear();
+        self.permissions.clear();
         self.thought_block = 0;
         self.message_block = 0;
     }

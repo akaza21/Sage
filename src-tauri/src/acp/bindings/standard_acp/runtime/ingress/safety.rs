@@ -177,6 +177,11 @@ impl StandardAcpRuntime {
                     .elicitations
                     .values()
                     .any(|intent| intent.bound_to_tool(external_key.as_str())));
+            let is_builtin_sage_mcp = category == ToolCategory::Mcp
+                && super::permission::is_tracked_builtin_sage_mcp(
+                    &active.translator,
+                    external_key.as_str(),
+                );
             if self.profile.mode_governed_access {
                 match access_mode {
                     Some(sage_acp_protocol::access_mode::SessionAccessMode::Auto) => {
@@ -227,7 +232,7 @@ impl StandardAcpRuntime {
                     ) => true,
                     Some(sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite)
                     | Some(sage_acp_protocol::access_mode::SessionAccessMode::Ask) => {
-                        !has_written_approval
+                        !has_written_approval && !(is_builtin_sage_mcp && !unapproved_bound_request)
                     }
                     _ => false,
                 }
@@ -295,8 +300,9 @@ impl StandardAcpRuntime {
             return;
         };
         let tool_name = update
-            .get("title")
+            .get("name")
             .and_then(Value::as_str)
+            .or_else(|| update.get("title").and_then(Value::as_str))
             .or_else(|| update.pointer("/_meta/toolName").and_then(Value::as_str))
             .or_else(|| {
                 update

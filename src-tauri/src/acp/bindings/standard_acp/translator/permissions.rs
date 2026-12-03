@@ -62,6 +62,13 @@ impl StandardAcpTranslator {
                 Err(TranslationError::ForeignId)
             };
         }
+        self.permissions.retain(|_, tracked_tool| {
+            self.tools
+                .get(tracked_tool)
+                .copied()
+                .or_else(|| self.structural.collaborations.state(tracked_tool))
+                .is_some_and(|state| !state.is_terminal())
+        });
         if self.permissions.len() >= MAX_PERMISSION_REQUESTS
             || self.permissions.len() as u64 >= LIMITS.queues.server_requests_per_session
         {
@@ -328,10 +335,31 @@ impl StandardAcpTranslator {
         if self.resolved_permissions.contains_key(request_id) {
             return Ok(AdapterEvent::IgnoredDuplicate);
         }
+        self.settle_permission_committed(
+            request_id,
+            tool_id,
+            ToolState::Declined,
+            "Permission declined",
+        )
+    }
+
+    pub(crate) fn permission_allow_settled(&mut self, request_id: &str) {
+        if let Some(tool_id) = self.permissions.remove(request_id) {
+            self.record_resolved_permission(request_id, &tool_id);
+        }
+    }
+
+    fn settle_permission_committed(
+        &mut self,
+        request_id: &str,
+        tool_id: String,
+        target: ToolState,
+        outcome: &'static str,
+    ) -> Result<AdapterEvent, TranslationError> {
         if let Some(event) = self
             .structural
             .collaborations
-            .settle_permission(&tool_id, ToolState::Declined)?
+            .settle_permission(&tool_id, target)?
         {
             self.record_resolved_permission(request_id, &tool_id);
             return Ok(event);
@@ -343,19 +371,19 @@ impl StandardAcpTranslator {
             .ok_or(TranslationError::OrphanToolUpdate)?;
         let settled = current.is_terminal();
         if !settled {
-            transition_tool(current, ToolState::Declined)?;
-            self.tools.insert(tool_id.clone(), ToolState::Declined);
+            transition_tool(current, target)?;
+            self.tools.insert(tool_id.clone(), target);
         }
         self.record_resolved_permission(request_id, &tool_id);
-        self.park_settled_diffs(&tool_id, ToolState::Declined)?;
+        self.park_settled_diffs(&tool_id, target)?;
         if settled {
             return Ok(AdapterEvent::IgnoredDuplicate);
         }
-        let payload = self.settled_card_payload(&tool_id, "Permission declined")?;
+        let payload = self.settled_card_payload(&tool_id, outcome)?;
         Ok(AdapterEvent::Item {
             external_key: RequiredText::new("externalItemId", tool_id)?,
             lifecycle: ItemLifecycle::Completed,
-            tool_state: Some(ToolState::Declined),
+            tool_state: Some(target),
             payload,
         })
     }
@@ -379,35 +407,11 @@ impl StandardAcpTranslator {
             .permissions
             .remove(request_id)
             .ok_or(TranslationError::ForeignId)?;
-        if let Some(event) = self
-            .structural
-            .collaborations
-            .settle_permission(&tool_id, ToolState::Cancelled)?
-        {
-            self.record_resolved_permission(request_id, &tool_id);
-            return Ok(event);
-        }
-        let current = self
-            .tools
-            .get(&tool_id)
-            .copied()
-            .ok_or(TranslationError::OrphanToolUpdate)?;
-        let settled = current.is_terminal();
-        if !settled {
-            transition_tool(current, ToolState::Cancelled)?;
-            self.tools.insert(tool_id.clone(), ToolState::Cancelled);
-        }
-        self.record_resolved_permission(request_id, &tool_id);
-        self.park_settled_diffs(&tool_id, ToolState::Cancelled)?;
-        if settled {
-            return Ok(AdapterEvent::IgnoredDuplicate);
-        }
-        let payload = self.settled_card_payload(&tool_id, "Permission cancelled")?;
-        Ok(AdapterEvent::Item {
-            external_key: RequiredText::new("externalItemId", tool_id)?,
-            lifecycle: ItemLifecycle::Completed,
-            tool_state: Some(ToolState::Cancelled),
-            payload,
-        })
+        self.settle_permission_committed(
+            request_id,
+            tool_id,
+            ToolState::Cancelled,
+            "Permission cancelled",
+        )
     }
 }

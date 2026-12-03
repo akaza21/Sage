@@ -9,6 +9,7 @@ pub(crate) fn canonical_artifact_tool_name(name: &str) -> Option<&'static str> {
     ] {
         if trimmed == candidate
             || trimmed.ends_with(&format!("__{candidate}"))
+            || trimmed.ends_with(&format!("_{candidate}"))
             || trimmed.ends_with(&format!("/{candidate}"))
             || trimmed.ends_with(&format!(":{candidate}"))
             || trimmed.ends_with(&format!(".{candidate}"))
