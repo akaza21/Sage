@@ -48,7 +48,8 @@ describe("ComposerContext", () => {
       "aria-valuetext",
       `${(6_000).toLocaleString()} / ${(272_000).toLocaleString()} tokens used`,
     );
-    expect(meter).toHaveAttribute("title", "6k / 272k tokens · 2%");
+    expect(meter).toHaveAttribute("data-tooltip", "6k / 272k tokens · 2%");
+    expect(meter).not.toHaveAttribute("title");
     expect(meter).toHaveAttribute("tabindex", "0");
     expect(meter).toHaveAttribute(
       "aria-label",
@@ -105,6 +106,8 @@ describe("ComposerContext", () => {
     const trigger = await screen.findByRole("button", {
       name: "Context unknown. Show usage",
     });
+    expect(trigger).toHaveAttribute("data-tooltip", "Context unknown · Usage");
+    expect(trigger).not.toHaveAttribute("title");
     expect(trigger.style.getPropertyValue("--composer-context-usage")).toBe(
       "0%",
     );
@@ -132,7 +135,8 @@ describe("ComposerContext", () => {
       "aria-valuetext",
       `${(300_000).toLocaleString()} / ${(272_000).toLocaleString()} tokens used`,
     );
-    expect(meter).toHaveAttribute("title", "300k / 272k tokens · 110%");
+    expect(meter).toHaveAttribute("data-tooltip", "300k / 272k tokens · 110%");
+    expect(meter).not.toHaveAttribute("title");
     expect(meter).toHaveStyle({ "--composer-context-usage": "100%" });
   });
 

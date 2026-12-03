@@ -289,6 +289,47 @@ describe("TurnActivityItem", () => {
     ).toBeNull();
   });
 
+  it("keeps plan checklist done/dot icons strictly 15x15 without inheriting label flex: 1", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const css = readFileSync(
+      resolve(process.cwd(), "src/features/chat/acp/acp-activity-cards.css"),
+      "utf8",
+    ).replace(/\/\*[\s\S]*?\*\//g, "");
+    const plan = item("plan", {
+      entries: [
+        { label: "Inspect", state: "completed" },
+        { label: "Implement", state: "inProgress" },
+        { label: "Verify", state: "pending" },
+      ],
+    });
+    const { container } = render(<TurnActivityItem item={plan} />);
+    const done = container.querySelector<HTMLElement>(".acp-plan__done")!;
+    const dot = container.querySelector<HTMLElement>(".acp-plan__dot")!;
+    const label = [
+      ...container.querySelectorAll<HTMLElement>(".acp-plan ol > li > span"),
+    ].find((el) => el.textContent === "Inspect")!;
+
+    const rules = [...css.matchAll(/([^{}@]+)\{([^{}]+)\}/g)].map((m) => ({
+      selector: m[1].trim(),
+      body: m[2],
+    }));
+    const flexGrowRules = rules.filter((r) => /\bflex\s*:\s*1\b/.test(r.body));
+    expect(flexGrowRules.length).toBeGreaterThan(0);
+    for (const rule of flexGrowRules) {
+      expect(done.matches(rule.selector)).toBe(false);
+      expect(dot.matches(rule.selector)).toBe(false);
+    }
+    expect(flexGrowRules.some((r) => label.matches(r.selector))).toBe(true);
+
+    const iconRule = rules.find(
+      (r) => done.matches(r.selector) && dot.matches(r.selector),
+    );
+    expect(iconRule?.body).toMatch(/\bwidth\s*:\s*15px\b/);
+    expect(iconRule?.body).toMatch(/\bheight\s*:\s*15px\b/);
+    expect(iconRule?.body).toMatch(/\bflex\s*:\s*(?:0 0 15px|none)\b/);
+  });
+
   it("leaves a plan's running work to the Worked rows below it", () => {
     const plan = item("plan", {
       entries: [{ label: "Implement", state: "inProgress" }],

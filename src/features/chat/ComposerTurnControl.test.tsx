@@ -89,7 +89,7 @@ it("keeps mic muted/unready until the offline Parakeet model is downloaded and o
     name: "Offline voice model required",
   });
   expect(control).toHaveAttribute("data-voice-ready", "false");
-  expect(control).toHaveAttribute("aria-disabled", "true");
+  expect(control).not.toHaveAttribute("aria-disabled");
   expect(control).not.toBeDisabled();
   fireEvent.click(control);
   expect(

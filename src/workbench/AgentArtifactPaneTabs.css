@@ -1,7 +1,7 @@
 .workbench--agent .agent-artifact-surface {
   --agent-pane-summary-height: 44px;
   --agent-pane-tab-height: 28px;
-  --agent-pane-tab-min-width: 0;
+  --agent-pane-tab-min-width: 112px;
   --agent-pane-tab-max-width: 214px;
   --agent-pane-tab-close-width: 20px;
   --radius-agent-pane-tab: var(--radius-pill);
@@ -124,9 +124,11 @@
   border: 0;
   box-shadow: none;
 }
-.agent-artifact-pane .tab[data-resource-kind="changes"] {
+.workbench--agent .agent-artifact-pane .tab[data-resource-kind="changes"],
+.workbench--agent .agent-artifact-pane .tab[data-resource-kind="preview"] {
   width: auto;
-  flex-basis: auto;
+  min-width: max-content;
+  flex: 0 0 auto;
 }
 
 .agent-artifact-pane .changes-surface__toolbar {
@@ -245,6 +247,17 @@
     min-width: var(--agent-pane-tab-height);
     justify-content: center;
     padding: 0;
+    border-color: var(--color-hairline-strong);
+  }
+  .workbench--agent
+    .agent-artifact-pane
+    .agent-artifact-pane__follow[aria-pressed="true"] {
+    border-color: color-mix(
+      in srgb,
+      var(--color-accent) 34%,
+      var(--color-border-subtle)
+    );
+    color: var(--color-text-primary);
   }
   .workbench--agent .agent-artifact-pane .agent-artifact-pane__follow--pending {
     width: auto;

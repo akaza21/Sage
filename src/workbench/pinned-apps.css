@@ -62,6 +62,7 @@
 }
 .rail-popover.sp-pop {
   width: 296px;
+  max-height: calc(100vh - 16px);
   padding: var(--space-3);
 }
 .sp-fly,
@@ -254,7 +255,8 @@
 .sp-del {
   color: var(--color-danger);
 }
-.sp-menu {
+.sp-menu.menu-popover {
+  width: max-content;
   min-width: 176px;
 }
 .sp-sep {

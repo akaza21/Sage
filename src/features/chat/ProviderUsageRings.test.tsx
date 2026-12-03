@@ -202,18 +202,48 @@ it("renders footer quota ring and active local host button on the left rail", as
   expect(claudeButton).toBeEnabled();
   expect(codexButton).toBeEnabled();
 
-  fireEvent.click(codexButton);
-  await settleLazyModules();
-  expect(
-    await screen.findByRole("menu", { name: "Codex usage and sign-in" }),
-  ).toBeVisible();
-  expect(screen.getByText("Codex")).toBeVisible();
-  expect(screen.queryByText("Claude Code")).toBeNull();
+  const rail = document.querySelector<HTMLElement>(
+    ".project-sidebar__icon-rail",
+  )!;
+  const origRect = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    if (this === rail) {
+      return DOMRect.fromRect({ x: 0, y: 40, width: 48, height: 728 });
+    }
+    if (this === codexButton) {
+      return DOMRect.fromRect({ x: 7, y: 620, width: 34, height: 34 });
+    }
+    if (this === hostButton) {
+      return DOMRect.fromRect({ x: 7, y: 660, width: 34, height: 34 });
+    }
+    if (this.classList.contains("menu-popover")) {
+      return DOMRect.fromRect({ x: 0, y: 0, width: 344, height: 140 });
+    }
+    return origRect.call(this);
+  };
 
-  fireEvent.click(hostButton);
-  await settleLazyModules();
-  expect(
-    await screen.findByText("Local · Sessions run on this machine"),
-  ).toBeVisible();
-  expect(screen.getByText("SAGE-WORKSTATION")).toBeVisible();
+  try {
+    fireEvent.click(codexButton);
+    await settleLazyModules();
+    const codexMenu = await screen.findByRole("menu", {
+      name: "Codex usage and sign-in",
+    });
+    expect(codexMenu).toBeVisible();
+    expect(codexMenu.style.left).toBe("49px");
+    expect(screen.getByText("Codex")).toBeVisible();
+    expect(screen.queryByText("Claude Code")).toBeNull();
+
+    fireEvent.click(hostButton);
+    await settleLazyModules();
+    const hostMenu = await screen.findByRole("menu", {
+      name: "SAGE-WORKSTATION local host",
+    });
+    expect(hostMenu.style.left).toBe("49px");
+    expect(
+      await screen.findByText("Local · Sessions run on this machine"),
+    ).toBeVisible();
+    expect(screen.getByText("SAGE-WORKSTATION")).toBeVisible();
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = origRect;
+  }
 });

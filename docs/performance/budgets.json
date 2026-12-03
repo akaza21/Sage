@@ -71,9 +71,9 @@
       },
       {
         "entry": "src/ui/tooltips.ts",
-        "maxGzipBytes": 1040,
+        "maxGzipBytes": 1450,
         "maxCssGzipBytes": 420,
-        "reason": "Shared tooltip for icon buttons: one node and delegated listeners, installed once the window is idle, off the first-Chat path. Measured 982 B JS, 381 B CSS."
+        "reason": "Shared idle-lazy tooltip layer: rail right-placement, title-bar flip, resize/layout-shift hide, and popup/dialog suppression. Measured 1386 B JS, 381 B CSS."
       },
       {
         "entry": "src/features/chat/ComposerSlashController.tsx",

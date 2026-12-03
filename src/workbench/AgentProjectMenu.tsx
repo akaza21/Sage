@@ -2,25 +2,6 @@ import { useId, useRef, useState } from "react";
 import { MoreHorizontal } from "../ui/leanIcons";
 import { MenuPopover } from "../ui/MenuPopover";
 
-function ProjectMenuItem({
-  text,
-  onClick,
-}: {
-  text: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      className="menu-item"
-      type="button"
-      role="menuitem"
-      onClick={onClick}
-    >
-      {text}
-    </button>
-  );
-}
-
 export function AgentProjectMenu({
   projectId,
   name,
@@ -32,17 +13,31 @@ export function AgentProjectMenu({
   onCreateChat: () => void;
   onOpenProject: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  // Removal is permanent, so the menu asks again in place before it runs.
-  const [confirming, setConfirming] = useState(false);
+  // 0 = closed, 1 = actions menu, 2 = permanent removal confirmation.
+  const [mode, setMode] = useState<0 | 1 | 2>(0);
   const trigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const label = `Project actions for ${name}`;
-  const complete = (action?: () => void) => {
-    setOpen(false);
-    trigger.current?.focus();
-    action?.();
-  };
+  const noteId = mode === 2 ? `${menuId}n` : undefined;
+  const rows: readonly (
+    readonly [string, (() => void) | 2] | readonly [string]
+  )[] = noteId
+    ? [
+        ["Cancel"],
+        [
+          "Remove project",
+          () => {
+            void import("../app/chatArchiveActions").then((a) =>
+              a.cleanUpProjectData("remove_project", projectId),
+            );
+          },
+        ],
+      ]
+    : [
+        ["New chat in project", onCreateChat],
+        ["Open project", onOpenProject],
+        ["Remove project…", 2],
+      ];
   return (
     <div className="project-chat-actions">
       <button
@@ -51,58 +46,45 @@ export function AgentProjectMenu({
         className="project-chat__actions"
         aria-label={label}
         aria-haspopup="menu"
-        aria-expanded={open}
+        aria-expanded={mode > 0}
         aria-controls={menuId}
-        onClick={() => {
-          setConfirming(false);
-          setOpen(!open);
-        }}
+        onClick={() => setMode(mode ? 0 : 1)}
       >
-        <MoreHorizontal size={16} aria-hidden="true" />
+        <MoreHorizontal size={16} aria-hidden />
       </button>
       <MenuPopover
         id={menuId}
-        open={open}
+        open={mode > 0}
+        placement="below-start"
         triggerRef={trigger}
         ariaLabel={label}
-        ariaDescribedBy={confirming ? `${menuId}-note` : undefined}
-        focusKey={confirming}
-        onDismiss={() => setOpen(false)}
+        ariaDescribedBy={noteId}
+        focusKey={mode}
+        onDismiss={() => setMode(0)}
       >
-        {confirming ? (
-          <>
-            <p className="menu-item" role="none" id={`${menuId}-note`}>
-              Delete {name} and its chats? Files stay.
-            </p>
-            <ProjectMenuItem text="Cancel" onClick={() => complete()} />
-            <ProjectMenuItem
-              text="Remove project"
-              onClick={() =>
-                complete(
-                  () =>
-                    void import("../app/chatArchiveActions").then((actions) =>
-                      actions.cleanUpProjectData("remove_project", projectId),
-                    ),
-                )
-              }
-            />
-          </>
-        ) : (
-          <>
-            <ProjectMenuItem
-              text="New chat in project"
-              onClick={() => complete(onCreateChat)}
-            />
-            <ProjectMenuItem
-              text="Open project"
-              onClick={() => complete(onOpenProject)}
-            />
-            <ProjectMenuItem
-              text="Remove project…"
-              onClick={() => setConfirming(true)}
-            />
-          </>
+        {noteId && (
+          <p className="menu-item" role="none" id={noteId}>
+            {`Delete ${name} and its chats? Files stay.`}
+          </p>
         )}
+        {rows.map(([text, action]) => (
+          <button
+            key={text}
+            className="menu-item"
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              if (action === 2) setMode(2);
+              else {
+                setMode(0);
+                trigger.current?.focus();
+                action?.();
+              }
+            }}
+          >
+            {text}
+          </button>
+        ))}
       </MenuPopover>
     </div>
   );

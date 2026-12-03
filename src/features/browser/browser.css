@@ -342,7 +342,7 @@
   min-width: 34px;
   text-align: center;
 }
-.browser-clear-data--menu {
+.browser-clear-data.browser-clear-data--menu {
   display: block;
   padding: 0;
 }

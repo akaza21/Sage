@@ -25,33 +25,36 @@ export function AgentArtifactFollowButton({
 }) {
   if (!focusedOwner || !record || availableCount <= 1) return null;
   const following = record.mode !== "pinned";
-  const latestPending = pendingTargets.at(-1) ?? null;
+  const hasPending = pendingTargets.length > 0;
   const previewPending = pendingTargets.some((t) => t.kind === "preview");
   const fileOrDiffPending = pendingTargets.some((t) => t.kind === "tab");
   const followTitle = following
     ? "Following the newest resource from this chat"
-    : latestPending
+    : hasPending
       ? "A newer resource arrived. Select to follow it."
       : "Pinned to this resource. Select to follow the newest resource.";
+  const Icon = following ? Eye : Pin;
+  const pendingSuffix =
+    previewPending && fileOrDiffPending
+      ? ", new file, diff, and preview available"
+      : previewPending
+        ? ", new Preview available"
+        : fileOrDiffPending
+          ? ", new file or diff available"
+          : "";
   return (
     <button
       className={`agent-artifact-pane__follow agent-artifact-pane__follow--${record.mode}${
-        latestPending ? " agent-artifact-pane__follow--pending" : ""
+        hasPending ? " agent-artifact-pane__follow--pending" : ""
       }`}
       type="button"
       aria-label={
         following
           ? "Following latest resource"
-          : previewPending && fileOrDiffPending
-            ? "Pinned resource, new file, diff, and preview available"
-            : previewPending
-              ? "Pinned resource, new Preview available"
-              : fileOrDiffPending
-                ? "Pinned resource, new file or diff available"
-                : "Pinned resource"
+          : `Pinned resource${pendingSuffix}`
       }
       aria-pressed={following}
-      title={followTitle}
+      data-tooltip={followTitle}
       onClick={() => {
         clearPane();
         useAgentArtifactFollowStore.getState().followLatest(focusedOwner);
@@ -62,13 +65,9 @@ export function AgentArtifactFollowButton({
         });
       }}
     >
-      {following ? (
-        <Eye size={14} strokeWidth={1.9} aria-hidden="true" />
-      ) : (
-        <Pin size={14} strokeWidth={1.9} aria-hidden="true" />
-      )}
+      <Icon size={14} strokeWidth={1.9} aria-hidden="true" />
       <span>{following ? "Following latest" : "Pinned"}</span>
-      {pendingTargets.length > 0 ? (
+      {hasPending ? (
         <span className="agent-artifact-pane__follow-new" aria-hidden="true">
           New
         </span>

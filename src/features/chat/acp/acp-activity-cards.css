@@ -139,7 +139,10 @@
   font-size: var(--font-size-md);
 }
 
-.acp-plan ol > li > span:not(.sr-only) {
+.acp-plan
+  ol
+  > li
+  > span:not(.sr-only):not(.acp-plan__done):not(.acp-plan__dot) {
   min-width: 0;
   flex: 1;
   overflow-wrap: anywhere;
@@ -166,7 +169,7 @@
 .acp-plan__dot {
   width: 15px;
   height: 15px;
-  flex: none;
+  flex: 0 0 15px;
   border: 1.5px solid var(--color-text-muted);
   border-radius: var(--radius-circle);
 }

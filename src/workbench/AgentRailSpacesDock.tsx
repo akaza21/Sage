@@ -168,8 +168,8 @@ export function AgentRailSpacesDock() {
               }}
             >
               {contextMenu.app.scope === "global"
-                ? "This project only"
-                : "Global"}
+                ? "Pin to this project only"
+                : "Move to Global"}
             </button>
           ) : null}
           <button

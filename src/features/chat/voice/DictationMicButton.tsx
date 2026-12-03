@@ -49,7 +49,7 @@ export function DictationMicButton({
         data-voice-downloading={downloading || undefined}
         data-tooltip={error || label}
         disabled={disabled}
-        aria-disabled={disabled || unready || undefined}
+        aria-disabled={disabled || undefined}
         aria-pressed={listening}
         aria-haspopup={unready ? "dialog" : undefined}
         aria-expanded={unreadyOpen || undefined}

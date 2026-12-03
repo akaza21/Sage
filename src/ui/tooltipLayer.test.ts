@@ -227,6 +227,117 @@ describe("installTooltipLayer", () => {
     expect(tooltip().style.top).toBe("34px");
   });
 
+  it("places tooltips to the right of vertical icon rails without covering sibling icons", () => {
+    vi.spyOn(tooltip(), "getBoundingClientRect").mockReturnValue(
+      rect(0, 0, 96, 20),
+    );
+    const rail = document.createElement("nav");
+    rail.className = "project-sidebar__icon-rail";
+    rail.innerHTML = `<button data-tooltip="Spaces"></button>`;
+    document.body.append(rail);
+    const spaces = rail.querySelector("button")!;
+    vi.spyOn(spaces, "getBoundingClientRect").mockReturnValue(
+      rect(7, 220, 34, 34),
+    );
+
+    hoverShown("Spaces");
+    expect(tooltip().style.left).toBe("47px");
+    expect(tooltip().style.top).toBe("227px");
+
+    fireEvent.pointerDown(spaces);
+    const explicit = document.createElement("button");
+    explicit.dataset.tooltip = "Explorer";
+    explicit.dataset.tooltipPlacement = "right";
+    document.body.append(explicit);
+    vi.spyOn(explicit, "getBoundingClientRect").mockReturnValue(
+      rect(6, 752, 34, 34),
+    );
+    hoverShown("Explorer");
+    expect(tooltip().style.left).toBe("46px");
+    expect(Number.parseInt(tooltip().style.top, 10)).toBeLessThanOrEqual(
+      window.innerHeight - 8 - 20,
+    );
+  });
+
+  it("flips tooltips below controls near the title bar instead of overlapping it", () => {
+    vi.spyOn(tooltip(), "getBoundingClientRect").mockReturnValue(
+      rect(0, 0, 140, 20),
+    );
+    const bar = document.createElement("header");
+    bar.className = "title-bar";
+    vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(
+      rect(0, 0, 1024, 40),
+    );
+    document.body.append(bar);
+
+    const restore = document.createElement("button");
+    restore.dataset.tooltip = "Restore resource pane";
+    document.body.append(restore);
+    vi.spyOn(restore, "getBoundingClientRect").mockReturnValue(
+      rect(880, 44, 28, 28),
+    );
+
+    hoverShown("Restore resource pane");
+    expect(tooltip().style.top).toBe("78px");
+  });
+
+  it("hides immediately on window resize and anchor layout shifts", () => {
+    const attach = button("Attach files");
+    let anchorRect = rect(200, 300, 24, 24);
+    vi.spyOn(attach, "getBoundingClientRect").mockImplementation(
+      () => anchorRect,
+    );
+    hoverShown("Attach files");
+    expect(visible()).toBe("Attach files");
+
+    fireEvent(window, new Event("resize"));
+    expect(visible()).toBeNull();
+
+    vi.advanceTimersByTime(TOOLTIP_SKIP_DELAY_MS);
+    hoverShown("Attach files");
+    expect(visible()).toBe("Attach files");
+
+    // Initial ResizeObserver tick with unchanged coordinates keeps tooltip open.
+    resized?.();
+    expect(visible()).toBe("Attach files");
+
+    // Layout shift hides the tooltip so it cannot linger stranded.
+    anchorRect = rect(400, 300, 24, 24);
+    resized?.();
+    expect(visible()).toBeNull();
+  });
+
+  it("suppresses tooltips on expanded popup triggers and while an external popover is open", () => {
+    const trigger = document.createElement("button");
+    trigger.dataset.tooltip = "Composer options";
+    trigger.setAttribute("aria-haspopup", "menu");
+    trigger.setAttribute("aria-expanded", "true");
+    document.body.append(trigger);
+
+    hoverShown("Composer options");
+    expect(visible()).toBeNull();
+
+    // Non-popup expanded disclosures (e.g. sidebar toggle) still show tooltips.
+    const toggle = document.createElement("button");
+    toggle.dataset.tooltip = "Hide sidebar";
+    toggle.setAttribute("aria-expanded", "true");
+    document.body.append(toggle);
+    hoverShown("Hide sidebar");
+    expect(visible()).toBe("Hide sidebar");
+
+    // An open menu popover suppresses tooltips on controls outside the popover.
+    fireEvent.pointerDown(toggle);
+    const popover = document.createElement("div");
+    popover.className = "menu-popover";
+    popover.innerHTML = `<button data-tooltip="Inside popover"></button>`;
+    document.body.append(popover);
+
+    hoverShown("Attach files");
+    expect(visible()).toBeNull();
+    hoverShown("Inside popover");
+    expect(visible()).toBe("Inside popover");
+  });
+
   it("removes its node and listeners when uninstalled", () => {
     uninstall();
     expect(document.querySelector('[role="tooltip"]')).toBeNull();

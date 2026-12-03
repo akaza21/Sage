@@ -279,16 +279,29 @@ describe("Option C Far-Left Rail Spaces", () => {
     const spacesBtn = screen.getByRole("button", { name: "Spaces" });
     expect(spacesBtn).toHaveTextContent("+1");
 
-    // Right-click top-3 icon opens quick menu to toggle scope or unpin
+    // Right-click top-3 icon opens quick menu with clear verb labels to toggle scope or unpin
     fireEvent.contextMenu(ghBtn);
     const menu = await screen.findByRole("menu", { name: "GitHub actions" });
     fireEvent.click(
-      within(menu).getByRole("menuitem", { name: "This project only" }),
+      within(menu).getByRole("menuitem", { name: "Pin to this project only" }),
     );
     await waitFor(() => {
       expect(
         usePinnedAppsStore.getState().apps.find((a) => a.id === "app_1")?.scope,
       ).toBe("project");
+    });
+
+    fireEvent.contextMenu(ghBtn);
+    const menuProject = await screen.findByRole("menu", {
+      name: "GitHub actions",
+    });
+    fireEvent.click(
+      within(menuProject).getByRole("menuitem", { name: "Move to Global" }),
+    );
+    await waitFor(() => {
+      expect(
+        usePinnedAppsStore.getState().apps.find((a) => a.id === "app_1")?.scope,
+      ).toBe("global");
     });
 
     fireEvent.contextMenu(ghBtn);
@@ -320,6 +333,14 @@ describe("Option C Far-Left Rail Spaces", () => {
       ),
     ).toBeInTheDocument();
 
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add URL" }));
+    expect(
+      within(dialog).queryByRole("button", { name: "Add URL" }),
+    ).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(
+      within(dialog).getByRole("button", { name: "Add URL" }),
+    ).toBeVisible();
     fireEvent.click(within(dialog).getByRole("button", { name: "Add URL" }));
     fireEvent.change(within(dialog).getByLabelText("Space URL"), {
       target: { value: "docs.rs" },

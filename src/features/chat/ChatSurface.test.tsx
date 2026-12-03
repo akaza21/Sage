@@ -5964,7 +5964,7 @@ describe("ChatSurface composer context", () => {
     fireEvent(mic, mouseDown);
     expect(mouseDown.defaultPrevented).toBe(true);
     expect(mic).toHaveAttribute("data-voice-ready", "false");
-    expect(mic).toHaveAttribute("aria-disabled", "true");
+    expect(mic).not.toHaveAttribute("aria-disabled");
     expect(mic).toHaveAttribute(
       "data-tooltip",
       expect.stringMatching(/offline voice model required/i),

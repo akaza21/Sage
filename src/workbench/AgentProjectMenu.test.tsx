@@ -71,3 +71,36 @@ it("removes a project natively only after the permanent removal is confirmed", a
     }),
   );
 });
+
+it("anchors to the start of the project actions trigger so it clears the 48px icon rail", () => {
+  render(
+    <AgentProjectMenu
+      projectId="project-old"
+      name="Old"
+      onCreateChat={() => {}}
+      onOpenProject={() => {}}
+    />,
+  );
+  const trigger = screen.getByRole("button", {
+    name: "Project actions for Old",
+  });
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(
+    DOMRect.fromRect({ x: 196, y: 120, width: 24, height: 24 }),
+  );
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: HTMLElement) {
+      if (this === trigger) {
+        return DOMRect.fromRect({ x: 196, y: 120, width: 24, height: 24 });
+      }
+      if (this.classList.contains("menu-popover")) {
+        return DOMRect.fromRect({ x: 0, y: 0, width: 240, height: 120 });
+      }
+      return DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 });
+    },
+  );
+
+  fireEvent.click(trigger);
+  const menu = screen.getByRole("menu", { name: "Project actions for Old" });
+  expect(menu.style.left).toBe("196px");
+  vi.restoreAllMocks();
+});

@@ -97,6 +97,9 @@ describe("VoiceUnreadyPopover portaling and dismissal", () => {
     const trigger = screen.getByRole("button", {
       name: "Offline voice model required",
     });
+    expect(trigger).toBeEnabled();
+    expect(trigger).not.toHaveAttribute("aria-disabled");
+    expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
 
     fireEvent.click(trigger);
 
@@ -121,6 +124,9 @@ describe("VoiceUnreadyPopover portaling and dismissal", () => {
     const trigger = screen.getByRole("button", {
       name: "Offline voice model required",
     });
+    expect(trigger).toBeEnabled();
+    expect(trigger).not.toHaveAttribute("aria-disabled");
+    expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
 
     fireEvent.click(trigger);
     const dialog = await screen.findByRole("dialog", {
@@ -143,6 +149,9 @@ describe("VoiceUnreadyPopover portaling and dismissal", () => {
     const trigger = screen.getByRole("button", {
       name: "Offline voice model required",
     });
+    expect(trigger).toBeEnabled();
+    expect(trigger).not.toHaveAttribute("aria-disabled");
+    expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
 
     fireEvent.click(trigger);
     await screen.findByRole("dialog", { name: "Offline voice model required" });

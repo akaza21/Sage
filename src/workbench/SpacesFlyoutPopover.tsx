@@ -131,18 +131,19 @@ export function SpacesFlyoutPopover({
       <div className="sp-fly">
         <div className="sp-hd">
           <strong className="sp-ttl">Spaces</strong>
-          <button
-            type="button"
-            className="sp-b"
-            aria-expanded={addOpen}
-            onClick={() => {
-              clearError();
-              setAddOpen((value) => !value);
-            }}
-          >
-            <Plus size={12} aria-hidden="true" />
-            <span>Add URL</span>
-          </button>
+          {!addOpen ? (
+            <button
+              type="button"
+              className="sp-b"
+              onClick={() => {
+                clearError();
+                setAddOpen(true);
+              }}
+            >
+              <Plus size={12} aria-hidden="true" />
+              <span>Add URL</span>
+            </button>
+          ) : null}
         </div>
 
         {addOpen ? (
@@ -261,10 +262,10 @@ export function SpacesFlyoutPopover({
                             ? `Switch ${app.title} to this project only`
                             : `Switch ${app.title} to Global`
                         }
-                        title={
+                        data-tooltip={
                           app.scope === "global"
-                            ? "This project only"
-                            : "Global"
+                            ? "Pin to this project only"
+                            : "Move to Global"
                         }
                         onClick={() =>
                           void update(
@@ -287,7 +288,7 @@ export function SpacesFlyoutPopover({
                       type="button"
                       className="sp-ib sp-ib--del"
                       aria-label={`Unpin ${app.title} from Spaces`}
-                      title="Unpin from Spaces"
+                      data-tooltip="Unpin from Spaces"
                       onClick={() => void unpin(app.id, currentProjectId)}
                     >
                       <PinOff size={13} aria-hidden="true" />

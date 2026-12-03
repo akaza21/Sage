@@ -58,7 +58,7 @@ export default function UsageContext({
             ref={triggerRef}
             type="button"
             className="composer__context-usage"
-            title={`${tooltip} · Usage`}
+            data-tooltip={`${tooltip} · Usage`}
             aria-label={
               known
                 ? `${formattedTotal} / ${formattedCapacity} context tokens used. Show usage`
@@ -73,7 +73,7 @@ export default function UsageContext({
         ) : (
           <span
             className="composer__context-usage"
-            title={tooltip}
+            data-tooltip={tooltip}
             role="progressbar"
             aria-label={`${formattedTotal} used / ${formattedCapacity} total tokens`}
             tabIndex={0}
