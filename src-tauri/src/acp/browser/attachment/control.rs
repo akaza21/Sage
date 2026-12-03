@@ -58,15 +58,22 @@ impl BrowserAttachments {
                 lease.retire();
             }
         }
+        if let Ok(pinned) = self.pinned_entries.lock() {
+            for (_, _, _, lease) in pinned.values() {
+                lease.retire();
+            }
+        }
     }
 
     /// The user's attachment supplies the identity first, but tab-wide state
     /// comes from every live lease. In particular, adding a user attachment
     /// must not hide a grant or an Agent that can still drive the tab.
     pub(crate) fn agent_control(&self, tab_label: &str) -> Option<AgentControl> {
-        // Registry lock order: user entries, then Agent entries.
+        // Registry lock order: user entries -> Agent entries -> pinned entries -> pinned takeover.
         let entries = self.entries.lock().ok()?;
         let agent_entries = self.agent_entries.lock().ok()?;
+        let pinned_entries = self.pinned_entries.lock().ok()?;
+        let pinned_taken = self.pinned_user_control.lock().ok()?;
         let mut control = None;
         for (project, chat, lease) in entries
             .iter()
@@ -75,6 +82,11 @@ impl BrowserAttachments {
                 agent_entries
                     .iter()
                     .map(|((project, chat, _, _), lease)| (project, chat, lease)),
+            )
+            .chain(
+                pinned_entries
+                    .values()
+                    .map(|(project, chat, _, lease)| (project, chat, lease)),
             )
         {
             if lease.tab_label != tab_label || !lease.is_live() {
@@ -88,6 +100,16 @@ impl BrowserAttachments {
             });
             control.user_control &= lease.user_controls();
             control.developer_mode |= lease.developer_mode_active();
+        }
+        if control.is_none()
+            && let Some((project, chat)) = pinned_taken.get(tab_label)
+        {
+            control = Some(AgentControl {
+                project_id: project.clone(),
+                chat_id: chat.clone(),
+                user_control: true,
+                developer_mode: false,
+            });
         }
         control
     }
@@ -106,6 +128,12 @@ impl BrowserAttachments {
             entries
                 .iter()
                 .any(|((owner_project, owner_chat, _, _), lease)| {
+                    owner_project == project && owner_chat == chat && held(lease)
+                })
+        }) || self.pinned_entries.lock().is_ok_and(|entries| {
+            entries
+                .values()
+                .any(|(owner_project, owner_chat, _, lease)| {
                     owner_project == project && owner_chat == chat && held(lease)
                 })
         })
@@ -158,6 +186,28 @@ impl BrowserAttachments {
                     lease.set_user_control(on);
                 }
             }
+        }
+        if let Ok(pinned) = self.pinned_entries.lock() {
+            for (project, chat, _, lease) in pinned.values() {
+                if lease.tab_label == tab_label {
+                    lease.set_user_control(on);
+                    chats.push((project.clone(), chat.clone()));
+                    if on
+                        && let Ok(mut taken) = self.pinned_user_control.lock()
+                        && (taken.contains_key(tab_label)
+                            || taken.len() < pinned::MAX_PINNED_LEASES)
+                    {
+                        taken.insert(tab_label.to_owned(), (project.clone(), chat.clone()));
+                    }
+                }
+            }
+        }
+        if !on
+            && let Ok(mut taken) = self.pinned_user_control.lock()
+            && let Some(owner) = taken.remove(tab_label)
+            && !chats.contains(&owner)
+        {
+            chats.push(owner);
         }
         chats
     }

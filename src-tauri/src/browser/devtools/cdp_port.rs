@@ -7,13 +7,16 @@ use crate::acp::browser::{
 use sage_core::limits::BROWSER_LIMITS;
 
 use super::{
-    capability::DevtoolsPort,
+    capability::{DevtoolsPort, PageSnapshot},
     screenshot::{admit_jpeg, admit_png, capture_png_with_fallback, fit_factor, png_size},
     snapshot::{DocumentStamp, NativeNode, parse_ax_tree},
     transport::CdpTransport,
 };
 
 mod act;
+pub(super) mod embedded_frames;
+#[cfg(test)]
+mod embedded_frames_tests;
 pub(super) mod evaluate;
 pub(super) mod highlight;
 pub(super) mod inspect;
@@ -176,6 +179,25 @@ impl<T: CdpTransport> CdpPort<T> {
             _ => Err(BrowserFailure::Unavailable),
         }
     }
+    fn snapshot_ax_nodes(&self) -> Result<Vec<NativeNode>, BrowserFailure> {
+        for depth in [BROWSER_LIMITS.snapshot_depth, 8, 4] {
+            let params = json!({"depth": depth}).to_string();
+            match self
+                .call(
+                    "Accessibility.getFullAXTree",
+                    &params,
+                    1_048_576,
+                    Duration::from_secs(5),
+                )
+                .and_then(|payload| parse_ax_tree(&payload))
+            {
+                Ok(parsed) => return Ok(parsed),
+                Err(BrowserFailure::Capacity) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(BrowserFailure::Capacity)
+    }
 }
 
 /// Releases developer mode's object group without the dispatch permit:
@@ -269,31 +291,36 @@ impl<T: CdpTransport> DevtoolsPort for CdpPort<T> {
     }
     fn snapshot(&mut self) -> Result<(DocumentStamp, Vec<NativeNode>), BrowserFailure> {
         let before = self.stamp()?;
-        let mut nodes = None;
-        for depth in [BROWSER_LIMITS.snapshot_depth, 8, 4] {
-            let params = json!({"depth": depth}).to_string();
-            match self
-                .call(
-                    "Accessibility.getFullAXTree",
-                    &params,
-                    1_048_576,
-                    Duration::from_secs(5),
-                )
-                .and_then(|payload| parse_ax_tree(&payload))
-            {
-                Ok(parsed) => {
-                    nodes = Some(parsed);
-                    break;
-                }
-                Err(BrowserFailure::Capacity) => continue,
-                Err(error) => return Err(error),
-            }
-        }
-        let nodes = nodes.ok_or(BrowserFailure::Capacity)?;
+        let nodes = self.snapshot_ax_nodes()?;
         if self.stamp()? != before {
             return Err(BrowserFailure::StaleHandle);
         }
         Ok((before, nodes))
+    }
+
+    fn snapshot_page(&mut self) -> Result<PageSnapshot, BrowserFailure> {
+        let before = self.stamp()?;
+        let (nodes, fallback_text) = match self.snapshot_ax_nodes() {
+            Ok(nodes) => (nodes, None),
+            Err(BrowserFailure::Capacity) => {
+                let text = self.capture_fallback_visible_text(before.navigation_id)?;
+                (Vec::new(), Some(text))
+            }
+            Err(error) => return Err(error),
+        };
+        let embedded_text = self.capture_oopif_text(
+            BROWSER_LIMITS.snapshot_text_bytes,
+            Instant::now() + embedded_frames::OOPIF_CAPTURE_BUDGET,
+        );
+        if self.stamp()? != before {
+            return Err(BrowserFailure::StaleHandle);
+        }
+        Ok(PageSnapshot {
+            stamp: before,
+            nodes,
+            fallback_text,
+            embedded_text,
+        })
     }
     fn act(
         &mut self,

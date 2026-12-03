@@ -23,6 +23,9 @@ mod control_tests;
 #[cfg(test)]
 mod detach_tests;
 mod developer;
+mod pinned;
+#[cfg(test)]
+mod pinned_tests;
 mod popup;
 mod resources;
 pub(crate) use control::AgentControl;
@@ -168,6 +171,8 @@ pub(crate) struct BrowserAttachments {
     developer_registry: Arc<developer::DeveloperRegistry>,
     entries: Mutex<HashMap<(SageProjectId, SageChatId), AttachmentLease>>,
     agent_entries: Mutex<HashMap<(SageProjectId, SageChatId, String, u64), AttachmentLease>>,
+    pinned_entries: Mutex<HashMap<u64, (SageProjectId, SageChatId, String, AttachmentLease)>>,
+    pinned_user_control: Mutex<HashMap<String, (SageProjectId, SageChatId)>>,
     /// Tabs an Agent-driven tab opened, by child label, until they join.
     popup_children: Mutex<HashMap<String, String>>,
     /// Counts hand backs per chat, so a paused call resumes only after one
@@ -254,6 +259,17 @@ impl BrowserAttachments {
                 lease.set_user_control(false);
             }
         }
+        if let Ok(pinned) = self.pinned_entries.lock() {
+            for (_, _, _, lease) in pinned
+                .values()
+                .filter(|(_, _, _, lease)| lease.tab_label == tab_label)
+            {
+                lease.set_user_control(false);
+            }
+        }
+        if let Ok(mut taken) = self.pinned_user_control.lock() {
+            taken.remove(tab_label);
+        }
         Ok(())
     }
 
@@ -302,6 +318,19 @@ impl BrowserAttachments {
                 }
             });
         }
+        if let Ok(mut pinned) = self.pinned_entries.lock() {
+            pinned.retain(|_, (_, _, _, lease)| {
+                if lease.tab_label == tab_label {
+                    lease.stop();
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        if let Ok(mut taken) = self.pinned_user_control.lock() {
+            taken.remove(tab_label);
+        }
     }
 
     pub(crate) fn navigation_started(&self, tab_label: &str) {
@@ -317,6 +346,14 @@ impl BrowserAttachments {
             for lease in entries
                 .values()
                 .filter(|lease| lease.tab_label == tab_label)
+            {
+                lease.navigation_started();
+            }
+        }
+        if let Ok(pinned) = self.pinned_entries.lock() {
+            for (_, _, _, lease) in pinned
+                .values()
+                .filter(|(_, _, _, lease)| lease.tab_label == tab_label)
             {
                 lease.navigation_started();
             }
@@ -339,6 +376,17 @@ impl BrowserAttachments {
             for lease in entries
                 .values_mut()
                 .filter(|lease| lease.tab_label == tab_label)
+            {
+                lease.retire_slot_authority();
+                lease.end_developer_mode_unless_on(url);
+                lease.url = url.to_owned();
+                lease.tab_revision = revision;
+            }
+        }
+        if let Ok(mut pinned) = self.pinned_entries.lock() {
+            for (_, _, _, lease) in pinned
+                .values_mut()
+                .filter(|(_, _, _, lease)| lease.tab_label == tab_label)
             {
                 lease.retire_slot_authority();
                 lease.end_developer_mode_unless_on(url);

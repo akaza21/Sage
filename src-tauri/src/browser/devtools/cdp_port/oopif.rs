@@ -242,7 +242,7 @@ impl<T: CdpTransport> CdpPort<T> {
         Ok((meta.title, meta.viewport))
     }
 
-    fn oopif_world(
+    pub(super) fn oopif_world(
         &self,
         session_id: &str,
         known_frame_id: Option<&str>,

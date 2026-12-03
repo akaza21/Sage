@@ -20,8 +20,29 @@ use super::{
     wait::{WaitBudget, WaitStep},
 };
 
+pub(crate) struct PageSnapshot {
+    pub stamp: DocumentStamp,
+    /// Main-frame interactive accessibility nodes ONLY. Child-frame
+    /// `backendDOMNodeId`s must never be inserted here because `act` targets
+    /// the main frame.
+    pub nodes: Vec<NativeNode>,
+    /// Bounded visible-text fallback when the main-frame AX tree hits capacity.
+    pub fallback_text: Option<String>,
+    /// Bounded, redacted visible text captured from embedded OOPIF frames.
+    pub embedded_text: String,
+}
+
 pub(crate) trait DevtoolsPort {
     fn snapshot(&mut self) -> Result<(DocumentStamp, Vec<NativeNode>), BrowserFailure>;
+    fn snapshot_page(&mut self) -> Result<PageSnapshot, BrowserFailure> {
+        let (stamp, nodes) = self.snapshot()?;
+        Ok(PageSnapshot {
+            stamp,
+            nodes,
+            fallback_text: None,
+            embedded_text: String::new(),
+        })
+    }
     fn navigate(&mut self, _url: &str) -> Result<(String, u64), BrowserFailure> {
         Err(BrowserFailure::Unavailable)
     }
@@ -204,7 +225,7 @@ impl<P: DevtoolsPort> BrowserCapability for DevtoolsCapability<P> {
                 })
             }
             BrowserCommand::SnapshotPage {} => {
-                let (stamp, native_nodes) = self.port.snapshot()?;
+                let page = self.port.snapshot_page()?;
                 let mut handles = self
                     .handles
                     .lock()
@@ -213,12 +234,26 @@ impl<P: DevtoolsPort> BrowserCapability for DevtoolsCapability<P> {
                     return Err(BrowserFailure::Denied);
                 }
                 handles.clear();
-                let (text, nodes) = project(native_nodes)?;
+                let (projected_text, nodes) = project(page.nodes)?;
+                let text_cap = sage_core::limits::BROWSER_LIMITS.snapshot_text_bytes;
+                let main_text = match page.fallback_text {
+                    Some(fallback) => crate::acp::browser::safe_page_text(
+                        &crate::acp::browser::redact_console(&fallback),
+                        text_cap,
+                        true,
+                    ),
+                    None => projected_text,
+                };
+                let text = super::cdp_port::embedded_frames::combine_snapshot_text(
+                    main_text,
+                    &page.embedded_text,
+                    text_cap,
+                );
                 let nodes = nodes
                     .into_iter()
                     .map(|node| {
                         let token = uuid::Uuid::new_v4().simple().to_string();
-                        handles.insert(token.clone(), (stamp, node.backend_id));
+                        handles.insert(token.clone(), (page.stamp, node.backend_id));
                         SnapshotNode {
                             handle: ElementHandle::from_token(token),
                             role: node.role,
@@ -227,7 +262,7 @@ impl<P: DevtoolsPort> BrowserCapability for DevtoolsCapability<P> {
                     })
                     .collect();
                 Ok(BrowserResult::SnapshotPage {
-                    navigation_epoch: stamp.navigation_id,
+                    navigation_epoch: page.stamp.navigation_id,
                     text,
                     nodes,
                 })
