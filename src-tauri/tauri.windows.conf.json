@@ -23,7 +23,7 @@
     "security": { "capabilities": ["main", "main-window-controls"] }
   },
   "bundle": {
-    "targets": ["msi", "nsis"],
+    "targets": ["nsis"],
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper",

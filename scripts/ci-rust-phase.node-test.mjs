@@ -249,7 +249,7 @@ test("draft pull requests and schedules start only the security job", async () =
   const notDraft =
     "github.event_name != 'pull_request' || !github.event.pull_request.draft";
   assert.doesNotMatch(jobBlock(workflow, "security"), /^ {4}if:/m);
-  for (const job of ["frontend", "vitest", "rust"]) {
+  for (const job of ["frontend", "vitest", "playwright-smoke", "rust"]) {
     assert.ok(
       jobBlock(workflow, job).includes(`if: ${notScheduled} && (${notDraft})`),
       job,
@@ -276,6 +276,7 @@ test("every pull request runs every lane, and the merge gate requires them all",
     'require "Security" "$SECURITY"',
     'require "Frontend and policy" "$FRONTEND"',
     'require "Vitest" "$VITEST"',
+    'require "Playwright smoke" "$PLAYWRIGHT_SMOKE"',
     'require "Rust" "$RUST"',
   ]) {
     assert.ok(gate.includes(line), line);
@@ -350,4 +351,44 @@ test("after merge reports every other job through one issue each", async () => {
   );
   // The workflow writes issues only from this job.
   assert.equal(workflow.match(/issues: write/g).length, 1);
+});
+
+test("workflows pin third-party actions to full SHAs and disable checkout credential persistence", async () => {
+  const files = [
+    "actions/rust-setup/action.yml",
+    "workflows/ci.yml",
+    "workflows/rust.yml",
+    "workflows/main.yml",
+    "workflows/desktop-packages.yml",
+    "workflows/harness-protocol.yml",
+  ];
+  for (const file of files) {
+    const text = await workflowFile(file);
+    for (const match of text.matchAll(/uses:\s*([^\s#]+)/g)) {
+      const target = match[1];
+      if (target.startsWith("./")) continue;
+      assert.match(
+        target,
+        /@[0-9a-f]{40}$/,
+        `${file} must pin external action ${target} to a 40-character commit SHA`,
+      );
+    }
+    const checkouts = [...text.matchAll(/uses:\s*actions\/checkout@[^\n]+/g)];
+    for (const checkout of checkouts) {
+      const windowText = text.slice(checkout.index, checkout.index + 240);
+      assert.match(
+        windowText,
+        /persist-credentials:\s*false/,
+        `${file} checkout step must set persist-credentials: false`,
+      );
+    }
+  }
+  const setup = await workflowFile("actions/rust-setup/action.yml");
+  assert.doesNotMatch(setup, /dtolnay\/rust-toolchain/);
+  assert.match(setup, /rustup toolchain install/);
+
+  const harnessWorkflow = await workflowFile("workflows/harness-protocol.yml");
+  const report = jobBlock(harnessWorkflow, "report");
+  assert.match(report, /run: node scripts\/ci-failure-issues\.mjs/);
+  assert.match(report, /issues: write/);
 });

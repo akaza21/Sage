@@ -45,10 +45,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22.13.0"
           cache: npm
       - run: npm ci
       - name: Provision the bundled Chromium the app smoke CLI tests drive
@@ -65,7 +67,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/rust-setup
       - name: Run the WebView2 native lane
         run: npm run test:native-lane
@@ -75,7 +79,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/rust-setup
       # Ubuntu 24.04 blocks the unprivileged user namespaces that Chrome's
       # sandbox needs; the lane keeps the sandbox on.
@@ -86,7 +92,7 @@ jobs:
           SAGE_TEST_CHROMIUM: /usr/bin/google-chrome
         run: npm run test:cdp-lane
 
-  # Packages build nightly and on request, not per push (as Zed bundles).
+  # Packages build nightly and on request, rather than on every push.
   packages:
     name: Desktop packages
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -116,7 +122,7 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci-failure-issues.mjs

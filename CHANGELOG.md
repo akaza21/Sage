@@ -1,0 +1,31 @@
+# Changelog
+
+All notable changes to Sage are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and Sage uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Native Antigravity CLI (`agy acp`) harness integration with generic Standard ACP upgrades (`session/load`, `session/resume`, dynamic `configOptions`/`modes`, `elicitation/create`, bounded `fs/read_text_file`, mid-turn steering, streaming coalescing, and usage/quota reporting).
+- Interactive all-harness Progress timeline in the chat Overview surface with live step status and compact transcript chip.
+- Live real-time editorial built-in artifacts (`sage_create_artifact`, `sage_patch_artifact`, `sage_update_artifact`) across harnesses with Markdown, Mermaid diagram, and sandboxed HTML previews.
+- Agent right-pane multi-file `Changes` review lens with 1-click handoff to scoped Editor Source Control, diff review stepper, inline diff comments, and dismissible Editor review chat popover.
+- CI supply-chain hardening: SHA-pinned GitHub Actions, `persist-credentials: false`, Dependabot automation, `cargo-deny` license allow-list, Linux Playwright smoke lane, and `npm ci --dry-run` lockfile sync gate.
+- Open-source governance and documentation: `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `.github/CODEOWNERS`, `CHANGELOG.md`, and `docs/architecture.md`.
+
+### Changed
+
+- Raised minimum Node.js engine requirement to `>=22.13.0` and exact-pinned `mermaid` to `12.4.0`.
+- Reconciled Windows bundle configuration (`src-tauri/tauri.windows.conf.json`) to target NSIS with SHA-256 package checksums.
+
+## [0.1.0] - Initial Architecture Milestone
+
+### Added
+
+- Two-mode Agent / Editor desktop workbench built on Rust, SQLite (WAL), Tauri 2, React 19, Zustand, and CodeMirror 6.
+- Out-of-process harness execution and discovery for Claude Code, Codex, OpenCode (ACP), Pi, and user-configured Custom ACP harnesses with OS process containment.
+- Pure Editor mode with Explorer, Search & Replace, Git Source Control (via system `git` CLI), Syntax Outline, Quick Open, per-file Diff tabs, Settings tab, and integrated PTY terminal dock.
+- Offline voice dictation worker (`crates/sage-voice`) and in-app WebView2 browser preview on Windows.

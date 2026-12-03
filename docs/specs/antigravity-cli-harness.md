@@ -4,7 +4,7 @@
 - **Target Repo**: `d:\Sage`
 - **Primary Runtime**: Native `agy acp` (out-of-process Standard ACP v1+ stdio server)
 - **Characterised CLI Baseline**: `agy v1.5.19` (minimum admitted version `1.5.1` for unrestricted 3P model access; `1.5.16+` unlocks forwarded subagent elicitations and leading-`/` attachment preservation)
-- **Author**: `spec-author` (incorporating codebase audit #5, T3 Code reference research #6, Antigravity CLI/SDK/ACP live probe #7, and adversarial reviews #10 & #11)
+- **Author**: `spec-author` (incorporating codebase audit #5, protocol reference research #6, Antigravity CLI/SDK/ACP live probe #7, and adversarial reviews #10 & #11)
 
 ---
 
@@ -70,24 +70,6 @@ Two capabilities exist in `agy` CLI today that ACP v1 does **not** yet expose ov
 | **Bounded queues, scans, transcripts, lists** | `AGENTS.md`, `crates/sage-core/src/limits.rs` | Reuse `LIMITS` (`frame_bytes: 1 MiB`, `items_per_turn: 512`, `egress_frames: 64`, `frontend_retained_turns: 100`) plus strict caps on `configOptions` (max 16 options, 64 choices, 256-char labels), `fs/read_text_file` (512 KiB), `session/list` (200 sessions), quota windows (`MAX_USAGE_WINDOWS = 8`), and Phase 2 board reads. |
 | **WebView bundle & runtime budgets** | `docs/performance/budgets.json` | 0 B added to `initial` (`97,452 B` cap) or `agentOneChat` (`207,700 B` cap) static closures. New UI (`AcpAuthMethodPicker.tsx`, Phase 2 `MultiAgentBoardSurface.tsx`) loads behind `lazyParts` with explicit `lazyFeatureChunks` caps, respecting `HarnessSignInStatus.tsx` (`2790 B`), `AgentResourcesPopover.tsx` (`3680 B`, 219 B headroom), and `webTotalJsGzipBytes` (`461,200 B`); heavy inactive views unmount/sleep. |
 | **Agent / Editor mode separation** | `AGENTS.md` | Agent view keeps project/chat nav on left, 1–2 Chat panes center, chat-scoped files/diffs/Preview/artifacts/subagents/board on right. No Explorer/Search/Git/Problems/Outline chrome in Agent mode. |
-
-### 2.2 Reference Architecture Decisions: T3 Code Patterns Adopted vs. Rejected
-
-| Pattern from T3 Code (`pingdotgg/t3code`) | Disposition in Sage | Rationale |
-| --- | --- | --- |
-| Native `agy acp` stdio transport over custom SDK wrapper | **Adopted** | Preserves OAuth, 3P models, `/swarm`, and zero Python dependency. |
-| Capability-driven degradation & honest permissions (`OrchestrationV2ProviderCapabilities`) | **Adopted** | Matches Sage's `CapabilitySnapshotV1` and prevents fake feature/permission promises. |
-| Bounded ACP `configOptions` normalization (max 16 options, 64 choices, 256-char labels), `"Default"` sentinel, lazy `config_option_update` tolerance | **Adopted** | Protects WebView/SQLite from unbounded wire payloads and handles Antigravity's dynamic/lazy option updates cleanly. |
-| Canonical symlink-safe path containment (`realpath` ancestor checks, fail-closed on unknown paths) | **Adopted** | Extends `standard_acp/runtime/ingress/path.rs` to cover `fs/read_text_file` and multi-root workspaces. |
-| Streaming text delta coalescing (50ms flush cadence; immediate first chunk & terminal close) | **Adopted** | Prevents quadratic SQLite WAL churn while preserving Sage's cumulative-snapshot store contract. |
-| Slash-command hygiene: leading `/` context suppression + capability-gating `/compact` and `/goal` on `available_commands_update` | **Adopted** | Prevents injected context wrappers from breaking native `agy` slash commands; zero harness-name checks. |
-| Gemini `cachedReadTokens` accounting clamp & normalized `usage_limit` failure class with `resetAt` | **Adopted** | Ensures accurate token ledgers in `ProviderUsageStore` and clean rate-limit banners in `SessionNoticeStrip`. |
-| Deterministic NDJSON ACP replay fixtures (`<workspace>` placeholder) + frame barrier gates (`ProviderReplayGate`) | **Adopted** | Enables deterministic race/cancel/steer testing without sleeps or retries, faking only the process edge. |
-| 12,748-line `adapter.ts` monolith + 45 `AcpAdapterV2Flavor` hooks & 5,087-line schema file | **Rejected** | Violates Sage's `<= 400` non-comment line limit (`check-policy.mjs`) and smuggles harness-name branching back in. |
-| Per-agent shims inside generic ACP Registry (7 vendor shims + hardcoded error codes) | **Rejected** | Violates `AGENTS.md` ban on harness-name protocol branching. |
-| Scraping private on-disk protobuf session internals (`AntigravityChildWork.ts` reading `~/.gemini/antigravity*` protobufs) | **Rejected** | Brittle across CLI releases and violates Sage's protocol-boundary hygiene. |
-| Client-side permission emulation (`default` mode auto-answering to fake `full-access` / `auto-accept-edits`) | **Rejected** | Violates Sage's truthful `access_policy.rs` contract; never claim native enforcement that the harness rejected. |
-| Auto-downloading 1.25+ GiB managed `agy` binaries | **Rejected** | Violates `scripts/package-resource-policy.mjs` and Sage's user-installed CLI discovery model. |
 
 ---
 
@@ -194,7 +176,7 @@ Add `ANTIGRAVITY_ACCESS_MODES: &[NativeAccessMode]` (mirroring `CLAUDE_SDK_ACCES
 
 **Honest Enforcement Rules**:
 - **Dynamic `auto` gating**: `agy acp` omits `"auto"` from `session/new` `modes`/`configOptions` on business accounts or OSes lacking terminal sandbox support (Windows < 11 24H2 Aug 2026). Because `AccessModeCapability.session_mode_id` (`crates/sage-acp-protocol/src/access_mode.rs:46-48`) is already designed so *"the composer offers the mode only while the live session advertises this id"*, Sage hides `Auto` automatically whenever the live session does not advertise `"auto"`, falling back to `Ask` (`"default"`).
-- **No `FullAccess` emulation**: Do **not** advertise `FullAccess` unless `--dangerously-skip-permissions` is explicitly launched and verified; never emulate missing modes by auto-answering `default`-mode permission prompts (rejecting T3 Code anti-pattern #4).
+- **No `FullAccess` emulation**: Do **not** advertise `FullAccess` unless `--dangerously-skip-permissions` is explicitly launched and verified; never emulate missing modes by auto-answering `default`-mode permission prompts.
 - **Permissiveness ordering**: `plan` < `default` < `accept-edits` < `auto`. Spontaneous `current_mode_update` narrowing (e.g., `default` -> `plan`) is admitted; unexpected upward escalation from the harness without user consent fails closed.
 
 ### 3.5 Generic ACP Authentication Flow
@@ -503,7 +485,7 @@ If users want a live, structured **Swarm Overview / Board** view in Sage's right
 #### Two Strictly Bounded Rust Producer Paths (Priority Order)
 1. **Primary (Protocol-Native — Preferred)**: When `agy acp` (or any other ACP harness) advertises a standard/extension board notification capability in `initialize`, `StandardAcpRuntime` ingests bounded board updates directly over stdio JSON-RPC.
 2. **Secondary (Opt-In Curated Board Reader — Strictly Documented JSON/JSONL Only)**:
-   - Behind a generic Rust `trait MultiAgentBoardSource: Send + Sync` owned by the binding registration (never scraping private protobufs or undocumented binary stores, rejecting T3 Code anti-pattern #3).
+   - Behind a generic Rust `trait MultiAgentBoardSource: Send + Sync` owned by the binding registration (never scraping private protobufs or undocumented binary stores).
    - Reads **only** the documented text board directory `~/.gemini/antigravity-cli/brain/<sessionId>/.system_generated/swarm/` (respecting `--gemini-dir` / `--app-data-dir` if configured): `swarm.json`, `members.json`, `plan.json`, and tail of `board.jsonl`.
    - **Deterministic `members.json` state derivation** (verified against live `agy` schema `{ killed, phase, wake_mode, desired_state, applied_model, model }`):
      - `killed == true` -> `Killed`
@@ -531,7 +513,7 @@ If users want a live, structured **Swarm Overview / Board** view in Sage's right
 - If Sage later adds MCP Apps (`io.modelcontextprotocol/ui`) across harnesses:
   - Gate via `CapabilitySnapshotV1.mcp_apps: bool` (with matching updates to `src/domain/acp.ts` and `scripts/acp-transport-parity.mjs`) + Rust-mediated `read_mcp_resource` IPC.
   - Render `ui://` HTML strictly inside an isolated iframe matching `ArtifactHtmlView.tsx` (`sandbox="allow-scripts"`, `default-src 'none'`, main WebView CSP unchanged).
-  - Any iframe-to-host action (`callTool`, thread post, external link) MUST cross a typed, bounded `postMessage` bridge in Rust/WebView with explicit user confirmation before any mutating tool call (adopting T3 Code's `McpAppFrame` confirmation invariant).
+  - Any iframe-to-host action (`callTool`, thread post, external link) MUST cross a typed, bounded `postMessage` bridge in Rust/WebView with explicit user confirmation before any mutating tool call.
 
 ---
 

@@ -36,18 +36,23 @@ jobs:
   security:
     name: Security
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 22
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22.13.0"
+      - name: Install the pinned Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2
         with:
           tool: cargo-deny@0.20.2
-      - name: Audit Rust dependencies
-        run: cargo deny check advisories bans sources
+      - name: Audit Rust dependencies and licenses
+        run: cargo deny check
       - run: npm audit --omit=dev --audit-level=moderate
       - run: npm audit --audit-level=critical
       # Schedules and draft PRs run only this job, so it checks source
@@ -64,10 +69,12 @@ jobs:
     # `npm run check` in the same order.
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22.13.0"
           cache: npm
       - run: npm ci
       # The policy check reads the workspace through `cargo metadata`.
@@ -92,13 +99,34 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22.13.0"
           cache: npm
       - run: npm ci
       - run: npm run test -- --shard=${{ matrix.shard }}/3
+
+  playwright-smoke:
+    name: Playwright smoke
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22.13.0"
+          cache: npm
+      - run: npm ci
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run Playwright browser journey smoke tests
+        run: npx playwright test tests/ui/agent-turn-journeys.spec.ts
 
   # Lint, tests, and the browser-bridge and release builds, as three jobs.
   # After merge calls the same workflow for Windows and macOS.
@@ -118,6 +146,7 @@ jobs:
       - security
       - frontend
       - vitest
+      - playwright-smoke
       - rust
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -127,6 +156,7 @@ jobs:
           SECURITY: ${{ needs.security.result }}
           FRONTEND: ${{ needs.frontend.result }}
           VITEST: ${{ needs.vitest.result }}
+          PLAYWRIGHT_SMOKE: ${{ needs.playwright-smoke.result }}
           RUST: ${{ needs.rust.result }}
         run: |
           set -euo pipefail
@@ -136,12 +166,14 @@ jobs:
           require "Security" "$SECURITY"
           require "Frontend and policy" "$FRONTEND"
           require "Vitest" "$VITEST"
+          require "Playwright smoke" "$PLAYWRIGHT_SMOKE"
           require "Rust" "$RUST"
           {
             echo "### Verified in this run"
             echo "- Security: $SECURITY"
             echo "- Frontend and policy: $FRONTEND"
             echo "- Vitest: $VITEST"
+            echo "- Playwright smoke: $PLAYWRIGHT_SMOKE"
             echo "- Rust on Linux (lint, tests, bridge and release): $RUST"
             echo "- Windows, macOS, the Windows budget lane and the packages run after merge (main.yml)."
           } >> "$GITHUB_STEP_SUMMARY"

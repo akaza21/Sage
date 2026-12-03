@@ -22,14 +22,19 @@ jobs:
       CARGO_INCREMENTAL: "0"
       APPLE_SIGNING_IDENTITY: "-"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22.13.0"
           cache: npm
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Install pinned Rust toolchain and macOS targets
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustup show active-toolchain
       - run: npm ci
       - name: Build the universal installer
         run: npm run tauri build -- --target universal-apple-darwin --bundles dmg --ci -- --locked
@@ -84,7 +89,7 @@ jobs:
                           app.kill()
                           app.wait(timeout=5)
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Sage-macOS-universal-${{ github.sha }}
           path: work/macos-package/
@@ -98,26 +103,37 @@ jobs:
     env:
       CARGO_INCREMENTAL: "0"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22.13.0"
           cache: npm
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+      - name: Install pinned Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
       - run: npm ci
       - name: Build the Windows installer
         run: npm run tauri build -- --bundles nsis --ci -- --locked
       - name: Record the package checksum and source
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Path work/windows-package
-          Copy-Item target/release/bundle/nsis/*.exe work/windows-package/
-          Set-Content work/windows-package/source.txt $env:GITHUB_SHA
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path work/windows-package | Out-Null
+          $installers = Get-ChildItem target/release/bundle/nsis -Filter *.exe
+          if ($installers.Count -ne 1) {
+            throw "Expected exactly one NSIS installer, found $($installers.Count)"
+          }
+          Copy-Item $installers[0].FullName work/windows-package/
+          Set-Content -Encoding utf8NoBOM work/windows-package/source.txt $env:GITHUB_SHA
           Get-ChildItem work/windows-package -Filter *.exe | ForEach-Object {
-            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($_.Name)"
-          } | Set-Content work/windows-package/SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+          } | Set-Content -Encoding utf8NoBOM work/windows-package/SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Sage-Windows-${{ github.sha }}
           path: work/windows-package/
