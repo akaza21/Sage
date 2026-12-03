@@ -1,7 +1,7 @@
 name: Rust setup
 description: >-
   Prepares a runner for the Sage Rust jobs: the Linux Tauri system packages,
-  the stable toolchain with Clippy and rustfmt, the Cargo cache, and the empty
+  the pinned toolchain from rust-toolchain.toml, the Cargo cache, and the empty
   frontend directory that tauri::generate_context! needs.
 
 runs:
@@ -22,10 +22,12 @@ runs:
           libssl-dev \
           libayatana-appindicator3-dev \
           librsvg2-dev
-    - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-      with:
-        components: clippy,rustfmt
-    - uses: Swatinem/rust-cache@v2
+    - name: Install pinned Rust toolchain
+      shell: bash
+      run: |
+        rustup toolchain install
+        rustup show active-toolchain
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       with:
         workspaces: . -> target
         # Branches restore main's cache instead of each writing their own,

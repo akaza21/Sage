@@ -1,0 +1,72 @@
+# Sage Architecture
+
+Sage is a desktop workbench built on **Rust**, **SQLite (WAL)**, **Tauri 2**, **React 19**, **Zustand**, and **CodeMirror 6**. Durable state, filesystem/Git work, and agent process supervision live in the native Rust host; the WebView renders bounded projections and holds only disposable UI state.
+
+## 1. Two-Mode Workbench Model
+
+The title bar owns a two-mode **Agent / Editor** window toggle (`D0`):
+
+- **Agent Mode**
+  - Left rail: project switcher and persistent chat navigation.
+  - Center: one or two concurrent side-by-side Chat panes (bounded max 2).
+  - Right pane: chat-scoped files, transient `Changes` multi-file diff lens, artifacts (Markdown, Mermaid, sandboxed HTML), subagent transcripts, and in-app browser Preview.
+  - Explorer, Search, Git, Problems, and Outline chrome never appear in Agent mode.
+- **Editor Mode**
+  - Left tool rail: Explorer, Search & Replace, Source Control, Problems, and Syntax Outline.
+  - Center: a single File / Diff / Settings tab strip with no automatic splits (`Settings` is the only non-resource tab admitted).
+  - Bottom dock: integrated PTY terminal.
+  - Optional review handoff: when entering Editor mode from an Agent diff review, a bounded, dismissible single-chat review popover (floating card, right-edge drawer, or minimized pill) can accompany the active review scope without becoming a center tab or chat list.
+- **Shared Resources**
+  - Files, per-file diffs, and previews opened from Agent mode are the exact same workbench resources used in Editor mode.
+  - Agent edits summarize inline inside the originating Chat and open directly as per-file Diff tabs (no dedicated `review` tab kind exists in `workbench_tabs`).
+  - Explorer and Source Control follow the active File or Diff resource.
+
+## 2. Repository & Crate Layout
+
+```text
+src/                      React 19 + Zustand + CodeMirror 6 frontend (disposable UI state)
+src-tauri/                Tauri 2 native host, IPC commands, ACP runtime, browser, PTYs
+crates/
+  sage-core/              Shared foundation types, limits, path/time helpers
+  sage-domain/            Domain models (projects, resources, harnesses, workbench state)
+  sage-db/                SQLite (WAL) durable stores and migrations
+  sage-acp-protocol/      Normalized ACP wire contracts, capabilities, lifecycle DTOs
+  sage-process/           Out-of-process containment (Windows Job Objects / Unix process groups)
+  sage-git/               System Git CLI execution boundary and bounded repository queries
+  sage-workspace/         Bounded workspace walks, search helper, file watching
+  sage-images/            Bounded prompt/artifact image normalization and admission
+  sage-voice/             Out-of-process offline voice dictation worker
+  sage-test-support/      Test-only fixtures and helpers (excluded from production builds)
+scripts/                  Local validation gates, policy checks, bundle/performance budgets
+docs/                     Architecture notes, render contracts, engineering specs, budgets
+```
+
+## 3. Native Host vs. WebView Boundary
+
+- **Durable Truth in Rust & SQLite:** Projects, multi-root resource identities, sessions, turns, transcripts, file snapshots, dirty-buffer recovery, settings, and provider usage ledgers persist in SQLite (WAL) owned by Rust.
+- **Disposable WebView:** The WebView reads bounded projections over typed Tauri IPC commands and listens to normalized projection events (`acp-projection-changed-v1`). Heavy inactive views unmount or sleep automatically.
+- **No Generic Shell/FS IPC:** Every IPC command is narrowly typed, registered in `src-tauri/capabilities/main.json` for the `main` WebView only, and validates canonical path containment.
+
+## 4. ACP-First Agent Harness Runtime
+
+- **Protocol-First:** ACP (Agent Client Protocol) is the first-class agent protocol. Protocol behavior never branches on harness names outside curated installation/discovery metadata.
+- **Harness-First Model Derivation:** Users select an installed local harness first (`Claude Code`, `Codex`, `Antigravity`, `OpenCode`, `Pi`, or `Custom ACP`); available models and capabilities derive dynamically from that harness.
+- **Out-of-Process Execution:** Harnesses run out of process under `sage-process` containment:
+  - Windows: Job Objects (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) with bounded process limits.
+  - Unix (macOS / Linux): Process groups with bounded graceful-shutdown and reap deadlines.
+- **No Bundled Runtimes:** Sage never bundles Node.js, Chromium, Monaco, `libgit2`, a third-party IDE extension host, or built-in agent CLIs.
+
+## 5. Git & Workspace Bounds
+
+- **System Git CLI:** All Git staging, commits, diffs, branches, remotes, history, and gutters invoke the user's installed `git` binary through `crates/sage-git`.
+- **Hard Resource Caps:**
+  - Workspace and Git file walks admit at most **200,000** files, skip `.git` and `node_modules`, stream natively, and fail closed.
+  - WebView lists are strictly capped: Explorer (**500**), Search matches (**500**), Git changes (**300**).
+  - Worktrees are optional and never replace the project model.
+  - Queues, IPC frames, terminal buffers, transcripts, and config options are all statically bounded.
+
+## 6. Security & Performance Guardrails
+
+- **Strict Tauri CSP:** Production builds enforce `script-src 'self'`, exact loopback/Tauri `connect-src`, and `'none'` for `object-src`, `base-uri`, and `form-action`.
+- **Policy Enforcement (`scripts/check-policy.mjs`):** CI and local gates statically enforce module size (`<= 400` non-comment lines), reviewed process-spawn modules, forbidden dependencies/primitives (`git2`, `electron`, `monaco-editor`, `mpsc::unbounded_channel`, `dangerouslySetInnerHTML`, `eval`), CSP parity, and transport contract parity.
+- **Bundle & Runtime Budgets (`docs/performance/budgets.json`):** Verified on every build via `npm run test:web-bundle` and `npm run test:budgets` so startup chunks remain small and heavy features stay lazy-loaded.

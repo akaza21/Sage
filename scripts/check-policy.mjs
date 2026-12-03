@@ -296,7 +296,7 @@ if (
   fail("Development CSP must add only the exact loopback Vite origins.");
 }
 
-const expectedWindowsTargets = ["msi", "nsis"];
+const expectedWindowsTargets = ["nsis"];
 const windowsBundle = tauriWindowsConfig.bundle;
 const windowsWebview = windowsBundle?.windows?.webviewInstallMode;
 if (
@@ -306,7 +306,7 @@ if (
   windowsWebview?.silent !== true
 ) {
   fail(
-    "Windows production-default packaging must explicitly use MSI, NSIS, and the silent WebView2 download bootstrapper.",
+    "Windows production-default packaging must explicitly use NSIS and the silent WebView2 download bootstrapper.",
   );
 }
 

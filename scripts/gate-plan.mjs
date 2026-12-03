@@ -12,6 +12,7 @@ const cargoTest = ["cargo", "test", ...cargoConfiguration];
 const vitestExclude = ["--exclude", "tests/ui/**/*.spec.ts"];
 
 export const steps = {
+  lockfile: ["npm", "ci", "--dry-run"],
   policy: ["npm", "run", "check:policy"],
   prettier: ["npx", "prettier", "--check", "."],
   eslint: ["npx", "eslint", "."],
@@ -105,6 +106,7 @@ export const steps = {
 //            suite, which no CI job runs
 // The build step runs tsc, so no tier needs a separate typescript step.
 const pullRequestLanes = [
+  "lockfile",
   "policy",
   "prettier",
   "eslint",

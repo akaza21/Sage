@@ -6,8 +6,9 @@ name: Harness protocol
 # changed its protocol: admit it with `node scripts/harness-wire/contract.mjs
 # generate <harness> <version>`, recapture the corpus at that version and
 # review both diffs in one PR (steps in scripts/harness-wire/upgrade.mjs).
-# It runs published harness packages, so the job holds no secrets and keeps
-# no Git credentials.
+# It runs published harness packages, so the check job holds no secrets and
+# keeps no Git credentials; an isolated follow-up job opens or closes a
+# tracking issue on scheduled runs.
 
 on:
   schedule:
@@ -19,17 +20,44 @@ permissions:
 
 jobs:
   upgrade:
+    name: Harness protocol check
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 22
+          node-version: "22.13.0"
       - run: npm ci --ignore-scripts
       # An explicit bash runs with pipefail, so the script's exit code, not
       # tee's, decides the step.
       - shell: bash
         run: node scripts/harness-wire/upgrade.mjs 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+  report:
+    name: Report failures
+    needs:
+      - upgrade
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && github.repository == 'akaza21/Sage' }}
+    concurrency:
+      group: harness-protocol-report
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci-failure-issues.mjs
+          sparse-checkout-cone-mode: false
+      - name: Open, update or close issue on protocol drift
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORTER_NAME: Report failures
+        run: node scripts/ci-failure-issues.mjs

@@ -8,8 +8,8 @@
   splits” for Agent chat panes only.
 - Editor mode keeps one File / Diff / Settings tab strip and no automatic
   splits. Settings is the only non-resource tab admitted to this strip.
-- The title bar owns a two-mode Agent / Editor window toggle (Devin-style
-  D0). Do not reopen this decision.
+- The title bar owns a two-mode Agent / Editor window toggle (D0). Do not
+  reopen this decision.
 - Agent view: project and persistent chat navigation live on the left; the
   center is one or two concurrent Chat panes. The right pane shows only that
   chat’s files, diffs, and in-app browser Preview. There is no Explorer /

@@ -41,6 +41,7 @@ test("the local tiers follow the pull-request and after-merge split", () => {
   // fast is pull-request CI less the Rust tests; changed is all of it; full
   // adds this host's after-merge lanes and the visual suite.
   assert.deepEqual(plans.fast, [
+    "lockfile",
     "policy",
     "prettier",
     "eslint",
@@ -52,8 +53,14 @@ test("the local tiers follow the pull-request and after-merge split", () => {
   ]);
   assert.deepEqual(plans.changed, [...plans.fast, ...rustLane.slice(4)]);
   assert.deepEqual(plans.full, [...plans.changed, "ui"]);
-  // The policy step is CI's policy command, and the release check mirrors
+  // The lockfile step guards against package.json / package-lock.json drift,
+  // the policy step is CI's policy command, and the release check mirrors
   // CI's bridge-and-release job.
+  assert.deepEqual(stepConfiguration("lockfile").command, [
+    "npm",
+    "ci",
+    "--dry-run",
+  ]);
   assert.deepEqual(stepConfiguration("policy").command, [
     "npm",
     "run",
