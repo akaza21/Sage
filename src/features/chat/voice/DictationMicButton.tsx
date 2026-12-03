@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useId, useRef } from "react";
 import { Mic } from "../../../ui/leanIcons";
 import type { useFieldDictation } from "./useFieldDictation";
 
@@ -21,6 +21,8 @@ export function DictationMicButton({
     unreadyOpen,
     Popover,
   } = d;
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverId = useId();
   const stop = useRef(false);
   const down = (e: { type: string; key?: string; repeat?: boolean }) =>
     e.repeat ||
@@ -38,6 +40,7 @@ export function DictationMicButton({
   return (
     <span className="voice-mic-wrap">
       <button
+        ref={triggerRef}
         type="button"
         className={className}
         aria-label={label}
@@ -48,20 +51,29 @@ export function DictationMicButton({
         disabled={disabled}
         aria-disabled={disabled || unready || undefined}
         aria-pressed={listening}
+        aria-haspopup={unready ? "dialog" : undefined}
         aria-expanded={unreadyOpen || undefined}
+        aria-controls={unreadyOpen ? popoverId : undefined}
         onPointerDown={down}
         onKeyDown={down}
         onBlur={() => (stop.current = false)}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
-          if (stop.current || listening) d.stop();
+          if (unreadyOpen) d.closeUnready?.();
+          else if (stop.current || listening) d.stop();
           else void d.start();
           stop.current = false;
         }}
       >
         <Mic aria-hidden="true" />
       </button>
-      {unreadyOpen && Popover ? <Popover onClose={d.closeUnready!} /> : null}
+      {unreadyOpen && Popover ? (
+        <Popover
+          id={popoverId}
+          triggerRef={triggerRef}
+          onClose={d.closeUnready!}
+        />
+      ) : null}
       {error ? (
         <span className="sr-only" role="alert">
           {error}

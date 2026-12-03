@@ -48,6 +48,13 @@
   tickets need the desktop app). The TypeScript simulator
   (`tests/ui/simulator`, loaded only under Vite `--mode ui-fixture` by
   Playwright and by Vitest) is a test fixture and never counts as a live check.
+- Use-test every rendered UI element, popover, menu, modal, or interaction you
+  add or modify interactively in the rendered app before handing off — unit
+  tests and JSDOM checks alone are never sufficient. Click, hover, and open
+  every popover, menu, and visual state at both desktop and narrow widths;
+  verify there is no CSS ancestor clipping or viewport overflow, check
+  icon/text alignment, typography parity, and Dark/Light theme contrast, and
+  visually inspect screenshots of the rendered result.
 - Add tests for changed behavior. In new or rewritten tests, do not mock
   Sage's own modules; fake only the native IPC edge.
 - Run `npm run check` before handing off frontend or policy changes.

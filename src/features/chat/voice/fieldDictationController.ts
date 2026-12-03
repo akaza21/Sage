@@ -25,11 +25,17 @@ export interface FieldDictationOpts {
   copyOnDismiss?: boolean;
 }
 
+export interface VoiceUnreadyPopoverProps {
+  id?: string;
+  triggerRef: RefObject<HTMLElement | null>;
+  onClose: () => void;
+}
+
 export interface FieldDictationUiState {
   listening: boolean;
   error: string | null;
   unreadyOpen: boolean;
-  Popover: ComponentType<{ onClose: () => void }> | null;
+  Popover: ComponentType<VoiceUnreadyPopoverProps> | null;
   closeUnready: () => void;
 }
 
@@ -153,6 +159,7 @@ export function createFieldDictationHandle(
       opts = next;
       if (prevScope !== next.scope || (!prevSuspended && next.suspended)) {
         end(Boolean(next.copyOnDismiss));
+        if (ui.unreadyOpen) onUi({ unreadyOpen: false });
       }
       if (prevSuspended !== next.suspended) {
         bindElement();

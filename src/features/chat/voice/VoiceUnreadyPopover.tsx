@@ -1,4 +1,11 @@
-import { useEffect, useRef } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useState,
+  type RefObject,
+} from "react";
+import { MenuPopover } from "../../../ui/MenuPopover";
 import { useVoiceStatusStore } from "./voiceStatusStore";
 import {
   cancelVoiceModelDownload,
@@ -10,15 +17,28 @@ import {
 import "./voice-unready-popover.css";
 
 export default function VoiceUnreadyPopover({
+  id,
+  triggerRef,
   onClose,
 }: {
+  id?: string;
+  triggerRef: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
+  const fallbackId = useId();
+  const [portalTarget, setPortalTarget] = useState<
+    "document" | "closest-dialog"
+  >("document");
   const ready = useVoiceStatusStore((s) => s.ready);
   const downloading = useVoiceStatusStore((s) => s.downloading);
   const progress = useVoiceStatusStore((s) => s.downloadProgress);
   const snapshot = useVoiceStatusStore((s) => s.snapshot);
-  const ref = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    setPortalTarget(
+      triggerRef.current?.closest("dialog") ? "closest-dialog" : "document",
+    );
+  }, [triggerRef]);
 
   useEffect(() => {
     void ensureVoiceDownloadListener();
@@ -27,27 +47,6 @@ export default function VoiceUnreadyPopover({
   useEffect(() => {
     if (ready) onClose();
   }, [ready, onClose]);
-
-  useEffect(() => {
-    const onPointerDown = (event: PointerEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) {
-        onClose();
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [onClose]);
 
   const totalBytes =
     progress?.totalBytes || snapshot?.downloadBytes || 676_000_000;
@@ -58,68 +57,79 @@ export default function VoiceUnreadyPopover({
       : 0;
 
   return (
-    <div
-      ref={ref}
-      className="voice-unready-popover"
+    <MenuPopover
+      id={id ?? fallbackId}
+      open
       role="dialog"
-      aria-label="Offline voice model required"
+      ariaLabel="Offline voice model required"
+      className="composer__popover voice-unready-popover"
+      placement="above-end"
+      gap={8}
+      portalTarget={portalTarget}
+      triggerRef={triggerRef}
+      onDismiss={onClose}
     >
-      <div className="voice-unready-popover__title">
-        Offline voice model required
-      </div>
-      <p className="voice-unready-popover__copy">
-        Voice dictation runs 100% locally with NVIDIA Parakeet TDT (no audio is
-        sent to the cloud). Download the ~{formatBytesCompact(totalBytes)} model
-        once to start dictating.
-      </p>
-      {downloading && progress ? (
-        <div className="voice-unready-popover__progress">
-          <div className="voice-unready-popover__bar" aria-hidden="true">
-            <div style={{ width: `${pct}%` }} />
-          </div>
-          <div className="voice-unready-popover__meta">
-            <span>
-              {progress.stage === "verifying"
-                ? (progress.message ?? "Verifying SHA-256…")
-                : `${formatBytesCompact(doneBytes)} / ${formatBytesCompact(totalBytes)} (${pct}%)`}
-            </span>
-          </div>
+      <div
+        className="voice-unready-popover__body"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <div className="voice-unready-popover__title">
+          Offline voice model required
         </div>
-      ) : null}
-      {!downloading && progress?.stage === "error" && progress.message ? (
-        <p className="voice-unready-popover__error" role="alert">
-          {progress.message}
+        <p className="voice-unready-popover__copy">
+          Voice dictation runs 100% locally with NVIDIA Parakeet TDT (no audio
+          is sent to the cloud). Download the ~{formatBytesCompact(totalBytes)}{" "}
+          model once to start dictating.
         </p>
-      ) : null}
-      <div className="voice-unready-popover__actions">
-        {downloading ? (
+        {downloading && progress ? (
+          <div className="voice-unready-popover__progress">
+            <div className="voice-unready-popover__bar" aria-hidden="true">
+              <div style={{ width: `${pct}%` }} />
+            </div>
+            <div className="voice-unready-popover__meta">
+              <span>
+                {progress.stage === "verifying"
+                  ? (progress.message ?? "Verifying SHA-256…")
+                  : `${formatBytesCompact(doneBytes)} / ${formatBytesCompact(totalBytes)} (${pct}%)`}
+              </span>
+            </div>
+          </div>
+        ) : null}
+        {!downloading && progress?.stage === "error" && progress.message ? (
+          <p className="voice-unready-popover__error" role="alert">
+            {progress.message}
+          </p>
+        ) : null}
+        <div className="voice-unready-popover__actions">
+          {downloading ? (
+            <button
+              type="button"
+              className="button button--compact"
+              onClick={() => void cancelVoiceModelDownload()}
+            >
+              Cancel download
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="button button--compact button--primary"
+              onClick={() => void startVoiceModelDownload()}
+            >
+              Download offline model (~{formatBytesCompact(totalBytes)})
+            </button>
+          )}
           <button
             type="button"
             className="button button--compact"
-            onClick={() => void cancelVoiceModelDownload()}
+            onClick={() => {
+              onClose();
+              openVoiceSettings();
+            }}
           >
-            Cancel download
+            Voice settings
           </button>
-        ) : (
-          <button
-            type="button"
-            className="button button--compact button--primary"
-            onClick={() => void startVoiceModelDownload()}
-          >
-            Download offline model (~{formatBytesCompact(totalBytes)})
-          </button>
-        )}
-        <button
-          type="button"
-          className="button button--compact"
-          onClick={() => {
-            onClose();
-            openVoiceSettings();
-          }}
-        >
-          Voice settings
-        </button>
+        </div>
       </div>
-    </div>
+    </MenuPopover>
   );
 }
