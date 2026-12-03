@@ -7,13 +7,11 @@ import {
   useState,
 } from "react";
 import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
-import { openAgentArtifact } from "../../app/openAgentArtifact";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage } from "../../domain/acpProjection";
 import { resourceKey } from "../../domain/resourceIdentity";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
 import { useAgentChangesState } from "../../workbench/agentChangesState";
-import { enterEditorModeFromChat } from "../../workbench/workbenchWindowMode";
 import { useTurnWorkspaceChanges } from "../chat/acp/turnWorkspaceBridge";
 import {
   latestCurrentSessionTurn,
@@ -293,26 +291,17 @@ export const ChangesSurface = memo(function ChangesSurface({
       if (event.defaultPrevented) return;
     }
 
+    if (effectiveChatId) {
+      void import("../../workbench/editorReviewLazy").then(
+        ({ openReviewInEditor }) => openReviewInEditor(payload),
+      );
+      return;
+    }
+
     if (activeEntry) {
-      if (page && page.currentSessionId) {
-        void openAgentArtifact({
-          owner: {
-            projectId: page.projectId,
-            chatId: page.chatId,
-            sessionId: page.currentSessionId,
-          },
-          resource: activeEntry.resource,
-          target: activeEntry.diffRef ? "diff" : "workingTreeDiff",
-          diffRef: activeEntry.diffRef,
-        });
-        return;
-      }
       void useWorkbenchStore
         .getState()
         .openDiff(activeEntry.resource, undefined, activeEntry.diffRef);
-    }
-    if (effectiveChatId) {
-      enterEditorModeFromChat(effectiveProjectId, effectiveChatId);
     }
   };
 
