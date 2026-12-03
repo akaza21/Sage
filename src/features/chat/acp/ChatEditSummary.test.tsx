@@ -10,6 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { AcpItem, TurnProjection } from "../../../domain/acp";
 import { snapshotPage } from "../../../app/agentDiff.fixture";
 import { acpDesktop } from "../../../services/acpDesktop";
+import { useAgentChangesState } from "../../../workbench/agentChangesState";
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import * as fileChip from "./chatFileChip";
 
@@ -345,13 +346,15 @@ it("opens the originating saved Diff and records only the chosen retained Turn r
   );
 });
 
-it("shows the chat's changed files as a transcript card whose Review opens the diff", async () => {
+it("shows the chat's changed files as a transcript card whose Review opens the Changes pane", async () => {
+  useAgentChangesState.getState().close();
   const open = vi.fn();
   const dock = document.createElement("div");
   document.body.append(dock);
+  const page = snapshotPage();
   const { container } = render(
     <AcpChatPresentation
-      page={snapshotPage()}
+      page={page}
       hasEarlier={false}
       loadingEarlier={false}
       historyError={null}
@@ -369,11 +372,16 @@ it("shows the chat's changed files as a transcript card whose Review opens the d
     within(card).getByRole("button", { name: /1 file changed/ }),
   ).toBeVisible();
   fireEvent.click(within(card).getByRole("button", { name: "Review" }));
-  expect(open).toHaveBeenCalledWith(
-    expect.objectContaining({ relativePath: expect.stringMatching(/a\.ts$/) }),
-    "diff",
-    expect.anything(),
-    expect.anything(),
-  );
+  expect(open).not.toHaveBeenCalled();
+  expect(useAgentChangesState.getState()).toMatchObject({
+    selected: true,
+    options: { scope: "thisTurn", focusResourceKey: null },
+    owner: {
+      projectId: page.projectId,
+      chatId: page.chatId,
+      sessionId: page.currentSessionId,
+    },
+  });
+  useAgentChangesState.getState().close();
   dock.remove();
 });

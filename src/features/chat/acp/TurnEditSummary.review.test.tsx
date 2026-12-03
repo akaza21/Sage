@@ -91,6 +91,7 @@ it("uses thisChat scope when changed files span multiple turns", () => {
       page={multiTurnPage}
       rootLabels={{ "root-a": "Root" }}
       countIncomplete={false}
+      onOpenResource={vi.fn()}
     />,
   );
 

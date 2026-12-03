@@ -168,6 +168,12 @@ function ChangedFiles({
   const fileLabel = summaryIncomplete
     ? `Showing ${summary.changes.length} changed ${noun}`
     : `${summary.changes.length} ${noun} changed`;
+  // Review opens this chat's changes in the Agent right pane when reviewable.
+  const reviewable = onOpenResource
+    ? summary.changes.find(
+        (change) => sameSession(change) && editDiffAction(change).resource,
+      )
+    : undefined;
   const reviewTurns = [
     ...new Set(
       summary.changes
@@ -201,15 +207,17 @@ function ChangedFiles({
             incomplete={summaryIncomplete}
           />
         </button>
-        <button
-          type="button"
-          className="acp-file-changes__open"
-          title="Review changes in right pane"
-          onClick={() => openChanges(null)}
-        >
-          <FileText size={14} aria-hidden="true" />
-          Review
-        </button>
+        {reviewable ? (
+          <button
+            type="button"
+            className="acp-file-changes__open"
+            title="Review changes in right pane"
+            onClick={() => openChanges(null)}
+          >
+            <FileText size={14} aria-hidden="true" />
+            Review
+          </button>
+        ) : null}
       </div>
       {expanded ? (
         <ul>
@@ -239,7 +247,7 @@ function ChangedFiles({
               : null;
             return (
               <li key={key}>
-                {admitted ? (
+                {admitted && inSession && onOpenResource ? (
                   <button
                     type="button"
                     className="acp-resource-action"
@@ -268,9 +276,10 @@ function ChangedFiles({
                     className="acp-file-changes__preview-toggle"
                     aria-label={`Open diff ${qualifiedLabel}`}
                     title={action.title}
+                    data-tooltip="Open in Editor"
                     onClick={() => open(change)}
                   >
-                    Open in Editor
+                    <FileText size={12} aria-hidden="true" />
                   </button>
                 ) : null}
                 {admitted && diffKey && inSession ? (
@@ -313,14 +322,14 @@ function ChangedFiles({
                 disabled={recording !== null}
                 onClick={() => void recordDisposition("accepted", turn)}
               >
-                {recording === "accepted" ? "Recordingâ€¦" : "Mark reviewed"}
+                {recording === "accepted" ? "Recording…" : "Mark reviewed"}
               </button>
               <button
                 type="button"
                 disabled={recording !== null}
                 onClick={() => void recordDisposition("rejected", turn)}
               >
-                {recording === "rejected" ? "Recordingâ€¦" : "Needs follow-up"}
+                {recording === "rejected" ? "Recording…" : "Needs follow-up"}
               </button>
               <span>
                 This records review status only. It does not apply or revert
