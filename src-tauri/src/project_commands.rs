@@ -596,6 +596,7 @@ mod tests {
             assert!(!result.committed);
             assert_eq!(result.transition_epoch, 0);
             assert!(result.recovery_error.unwrap().contains("overlaps"));
+            drop(browser);
             std::fs::remove_dir_all(root).unwrap();
         });
     }
