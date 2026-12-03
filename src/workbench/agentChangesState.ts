@@ -1,8 +1,17 @@
 import { create } from "zustand";
+
 export type ChangesOwner = {
   projectId: string;
   chatId: string;
   sessionId: string | null;
+};
+
+export type RequestedChangesScope =
+  "thisTurn" | "thisChat" | "unstaged" | "staged";
+
+export type ShowChangesOptions = {
+  scope?: RequestedChangesScope;
+  focusResourceKey?: string | null;
 };
 
 export const useAgentChangesState = create<{
@@ -11,7 +20,12 @@ export const useAgentChangesState = create<{
   selected: boolean;
   /** Counts explicit open requests; adopting a session is not one. */
   request: number;
-  show: (owner: ChangesOwner, generation: number) => void;
+  options?: ShowChangesOptions;
+  show: (
+    owner: ChangesOwner,
+    generation: number,
+    options?: ShowChangesOptions,
+  ) => void;
   adopt: (owner: ChangesOwner) => void;
   select: (selected: boolean) => void;
   close: () => void;
@@ -20,12 +34,13 @@ export const useAgentChangesState = create<{
   generation: -1,
   selected: false,
   request: 0,
-  show: (owner, generation) =>
+  show: (owner, generation, options) =>
     set((state) => ({
       owner,
       generation,
       selected: true,
       request: state.request + 1,
+      options,
     })),
   adopt: (owner) =>
     set((state) =>
@@ -36,5 +51,5 @@ export const useAgentChangesState = create<{
         : state,
     ),
   select: (selected) => set({ selected }),
-  close: () => set({ owner: null, selected: false }),
+  close: () => set({ owner: null, selected: false, options: undefined }),
 }));

@@ -17,12 +17,17 @@
 - Editor view is a pure editor: Explorer, Search, Git, Problems, and Outline
   live on the left tool rail; the center is the File / Diff / Settings tab
   strip. There is no project/chat navigation and no persistent
-  chat-as-primary.
+  chat-as-primary. When entering Editor mode from an Agent review, a bounded,
+  dismissible single-chat review popover (floating card, right-edge drawer, or
+  minimized pill—never a center tab or chat list) may accompany the active
+  review scope.
 - Files, diffs, and previews opened in Agent are the same workbench
   resources as Editor mode.
 - Agent edits appear inside the originating Chat as a bounded file summary.
 - Selecting a changed file opens a per-file Diff tab; there is no dedicated
-  Review tab.
+  Review tab. No `review` tab kind is admitted to `workbench_tabs`; Agent
+  mode's transient `Changes` right-pane view is a disposable lens over
+  per-file diffs.
 - Explorer and Source Control follow the active File or Diff resource.
 - ACP is the first-class agent protocol.
 - Select harness first; derive models from that harness.

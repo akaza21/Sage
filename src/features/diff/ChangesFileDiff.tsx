@@ -1,15 +1,33 @@
 import { useEffect, useState } from "react";
 import { snapshotProjectionRevision } from "../../app/snapshotProjection";
 import { useWorkbenchStore } from "../../app/store";
-import type { FileDiff } from "../../domain/workbench";
+import type { DiffLineCommentContext } from "../../domain/attachedContext";
+import { resourceKey } from "../../domain/resourceIdentity";
+import type { DiffLine, FileDiff } from "../../domain/workbench";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { acpDesktop } from "../../services/acpDesktop";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
-import type { ChangesEntry } from "./agentChanges";
+import { provenanceLabel, type ChangesEntry } from "./agentChanges";
+import {
+  ChangesLineCommentComposer,
+  type WorkingTreeLineNote,
+} from "./ChangesLineCommentComposer";
+import type { ChangesDiffStyle } from "./ChangesToolbar";
 import { DiffHunks } from "./DiffHunks";
+import { DiffHunksSplit } from "./DiffHunksSplit";
 import { snapshotFileDiff } from "./snapshotDiff";
 
-export function ChangesFileDiff({ entry }: { entry: ChangesEntry }) {
+export function ChangesFileDiff({
+  entry,
+  diffStyle = "unified",
+  chatId = null,
+  showHeader = false,
+}: {
+  entry: ChangesEntry;
+  diffStyle?: ChangesDiffStyle;
+  chatId?: string | null;
+  showHeader?: boolean;
+}) {
   const key = entry.diffRef ? JSON.stringify(entry.diffRef) : entry;
   const [result, setResult] = useState<{
     key: string | ChangesEntry;
@@ -18,6 +36,40 @@ export function ChangesFileDiff({ entry }: { entry: ChangesEntry }) {
   } | null>(null);
   const diff = result?.key === key ? result.diff : null;
   const error = result?.key === key ? result.error : "";
+
+  const effectiveChatId = chatId ?? entry.diffRef?.chatId ?? null;
+  const commentBusy = useWorkbenchStore((state) =>
+    effectiveChatId
+      ? (state.chatUiById[effectiveChatId]?.sending ?? false)
+      : true,
+  );
+  const canComment = Boolean(
+    effectiveChatId &&
+    !commentBusy &&
+    (!entry.diffRef || entry.diffRef.chatId === effectiveChatId),
+  );
+
+  const addDiffComment = (context: DiffLineCommentContext) => {
+    if (!canComment || !effectiveChatId) return false;
+    const state = useWorkbenchStore.getState();
+    const intent = state.captureChatOwnership(effectiveChatId);
+    return intent ? state.attachChatContext(intent, context) : false;
+  };
+
+  const addWorkingTreeNote = (note: WorkingTreeLineNote) => {
+    if (!canComment || !effectiveChatId) return false;
+    const state = useWorkbenchStore.getState();
+    const intent = state.captureChatOwnership(effectiveChatId);
+    if (!intent) return false;
+    const existing = state.chatUiById[effectiveChatId]?.composerText ?? "";
+    const tag = note.side === "old" ? "old line" : "line";
+    const refLine = `\`${note.resource.relativePath}:${note.line}\` (${tag}): ${note.note}`;
+    const next = existing.trim()
+      ? `${existing.trimEnd()}\n${refLine}`
+      : refLine;
+    return state.setChatComposer(intent, next);
+  };
+
   useEffect(() => {
     let cancelled = false;
     const { getState } = useWorkbenchStore;
@@ -97,15 +149,101 @@ export function ChangesFileDiff({ entry }: { entry: ChangesEntry }) {
     // Saved snapshot descriptors are immutable; live Git entries retain refresh identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
-  return error ? (
+
+  const renderUnifiedComment = canComment
+    ? (line: DiffLine) => {
+        const lineNum = line.newLine ?? line.oldLine;
+        if (lineNum === null || line.kind === "meta") return null;
+        return (
+          <ChangesLineCommentComposer
+            diffRef={entry.diffRef}
+            resource={entry.resource}
+            side={line.newLine !== null ? "new" : "old"}
+            line={lineNum}
+            onAddDiffComment={addDiffComment}
+            onAddWorkingTreeNote={addWorkingTreeNote}
+          />
+        );
+      }
+    : undefined;
+
+  const renderSplitComment = canComment
+    ? (line: DiffLine, side: "old" | "new") => {
+        const lineNum = side === "old" ? line.oldLine : line.newLine;
+        if (lineNum === null || line.kind === "meta") return null;
+        return (
+          <ChangesLineCommentComposer
+            diffRef={entry.diffRef}
+            resource={entry.resource}
+            side={side}
+            line={lineNum}
+            onAddDiffComment={addDiffComment}
+            onAddWorkingTreeNote={addWorkingTreeNote}
+          />
+        );
+      }
+    : undefined;
+
+  const badge = entry.statusBadge ?? "M";
+  const body = error ? (
     <ResourceStateNotice
       state="error"
       title="Could not load this change"
       detail={error}
     />
   ) : diff ? (
-    <DiffHunks diff={diff} label="Unified file diff" />
+    diffStyle === "split" ? (
+      <DiffHunksSplit
+        diff={diff}
+        label="Split file diff"
+        renderComment={renderSplitComment}
+      />
+    ) : (
+      <DiffHunks
+        diff={diff}
+        label="Unified file diff"
+        renderComment={renderUnifiedComment}
+      />
+    )
   ) : (
     <ResourceStateNotice state="loading" title="Loading diff..." />
+  );
+
+  return (
+    <div
+      className="changes-file-diff"
+      data-changes-file-diff={resourceKey(entry.resource)}
+    >
+      {showHeader ? (
+        <header className="changes-file-diff__header">
+          <span
+            className={`changes-rail__badge changes-rail__badge--${badge}`}
+            aria-hidden="true"
+          >
+            {badge}
+          </span>
+          <span
+            className="changes-file-diff__path"
+            title={entry.resource.relativePath}
+          >
+            {entry.resource.relativePath}
+          </span>
+          <span className="changes-card__provenance">
+            {provenanceLabel(entry)}
+          </span>
+          {entry.additions !== null || entry.deletions !== null ? (
+            <span className="diff-header__counts">
+              <span>
+                {entry.additions !== null ? `+${entry.additions}` : ""}
+              </span>
+              <span>
+                {entry.deletions !== null ? `−${entry.deletions}` : ""}
+              </span>
+            </span>
+          ) : null}
+        </header>
+      ) : null}
+      {body}
+    </div>
   );
 }

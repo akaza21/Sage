@@ -130,8 +130,8 @@
       },
       {
         "entry": "src/features/chat/acp/TurnEditSummary.tsx",
-        "maxGzipBytes": 2630,
-        "reason": "Moves the current-chat edit disclosure off the first-Chat static path. Measured exclusive JS 2605 B; saved diff rendering stays click-lazy."
+        "maxGzipBytes": 2860,
+        "reason": "Current-chat edit disclosure with right-pane Changes routing, per-file focus and explicit Open in Editor; off first-Chat static path. Measured 2751 B JS."
       },
       {
         "entry": "src/features/chat/acp/turnWorkspaceChanges.ts",
@@ -165,9 +165,9 @@
       },
       {
         "entry": "src/features/diff/ChangesSurface.tsx",
-        "maxGzipBytes": 2471,
-        "maxCssGzipBytes": 426,
-        "reason": "Bounded Chat changes; added immutable snapshot identity and stable Last turn projection to avoid refetching after saves. Cap includes the small behavior-fix growth; inactive file diffs unmount."
+        "maxGzipBytes": 9800,
+        "maxCssGzipBytes": 2000,
+        "reason": "Agent right-pane multi-file Changes review (scopes, file rail, virtualized stacked diffs, zero-dep split diff, inline comments, Open in Editor). Measured 9527 B JS, 1859 B CSS."
       },
       {
         "entry": "src/features/diff/ChangesTab.tsx",

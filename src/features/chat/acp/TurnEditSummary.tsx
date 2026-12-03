@@ -13,6 +13,8 @@ import { agentDiffKey } from "../../../domain/agentDiff";
 import type { AgentArtifactOpenHandler } from "../../../domain/agentArtifact";
 import { resourceKey } from "../../../domain/resourceIdentity";
 import { isTauriRuntime } from "../../../ports/desktopRuntime";
+import { useWorkbenchStore } from "../../../app/store";
+import { useAgentChangesState } from "../../../workbench/agentChangesState";
 import { projectChatEditSummary } from "./chatEditSummary";
 import { chatFileChipBasename } from "./chatFileChip";
 import { DeferredInlineSavedDiff as InlineSavedDiff } from "./DeferredChatDetails";
@@ -140,15 +142,32 @@ function ChangedFiles({
         change.diffRef,
       );
   }
+  let latestTurnId: string | null = null;
+  for (let i = page.turns.length - 1; i >= 0; i -= 1) {
+    if (page.turns[i].sessionId === page.currentSessionId) {
+      latestTurnId = page.turns[i].id;
+      break;
+    }
+  }
+  const reviewScope =
+    latestTurnId &&
+    summary.changes.every((change) => change.turn.id === latestTurnId)
+      ? "thisTurn"
+      : "thisChat";
+  function openChanges(focusResourceKey: string | null = null) {
+    useAgentChangesState.getState().show(
+      {
+        projectId: page.projectId,
+        chatId: page.chatId,
+        sessionId: page.currentSessionId,
+      },
+      useWorkbenchStore.getState().projectGeneration,
+      { scope: reviewScope, focusResourceKey },
+    );
+  }
   const fileLabel = summaryIncomplete
     ? `Showing ${summary.changes.length} changed ${noun}`
     : `${summary.changes.length} ${noun} changed`;
-  // Review opens the first change this session can show as a Diff tab.
-  const reviewable = onOpenResource
-    ? summary.changes.find(
-        (change) => sameSession(change) && editDiffAction(change).resource,
-      )
-    : undefined;
   const reviewTurns = [
     ...new Set(
       summary.changes
@@ -182,17 +201,15 @@ function ChangedFiles({
             incomplete={summaryIncomplete}
           />
         </button>
-        {reviewable ? (
-          <button
-            type="button"
-            className="acp-file-changes__open"
-            title={editDiffAction(reviewable).title}
-            onClick={() => open(reviewable)}
-          >
-            <FileText size={14} aria-hidden="true" />
-            Review
-          </button>
-        ) : null}
+        <button
+          type="button"
+          className="acp-file-changes__open"
+          title="Review changes in right pane"
+          onClick={() => openChanges(null)}
+        >
+          <FileText size={14} aria-hidden="true" />
+          Review
+        </button>
       </div>
       {expanded ? (
         <ul>
@@ -200,6 +217,7 @@ function ChangedFiles({
             const action = editDiffAction(change);
             // The projection admits only changes that name a project file.
             const resource = projectChangeResource(change)!;
+            const key = resourceKey(resource);
             const rootName = rootDisplayName(rootLabels, resource.rootId);
             const qualifiedLabel = `${rootName} / ${resource.relativePath}`;
             const admitted = chatFileChipBasename(resource.relativePath);
@@ -220,14 +238,14 @@ function ChangedFiles({
               ? agentDiffKey(change.diffRef)
               : null;
             return (
-              <li key={resourceKey(resource)}>
-                {admitted && action.resource && inSession && onOpenResource ? (
+              <li key={key}>
+                {admitted ? (
                   <button
                     type="button"
                     className="acp-resource-action"
-                    aria-label={`Open diff ${qualifiedLabel}`}
-                    title={action.title}
-                    onClick={() => open(change)}
+                    aria-label={`Review ${qualifiedLabel} in Changes`}
+                    title="Inspect in Changes pane"
+                    onClick={() => openChanges(key)}
                   >
                     {chip}
                     <ChevronRight size={14} aria-hidden="true" />
@@ -244,6 +262,17 @@ function ChangedFiles({
                 {admitted && counted ? null : (
                   <FileChangeTotals changes={[change]} />
                 )}
+                {admitted && action.resource && inSession && onOpenResource ? (
+                  <button
+                    type="button"
+                    className="acp-file-changes__preview-toggle"
+                    aria-label={`Open diff ${qualifiedLabel}`}
+                    title={action.title}
+                    onClick={() => open(change)}
+                  >
+                    Open in Editor
+                  </button>
+                ) : null}
                 {admitted && diffKey && inSession ? (
                   <button
                     type="button"
