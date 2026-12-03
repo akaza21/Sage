@@ -1,7 +1,7 @@
 use serde::Serialize;
 #[cfg(windows)]
 use tauri::Manager;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use super::{BrowserState, BrowserTabs, page_context::valid_page_context_tab_id};
 
@@ -33,12 +33,14 @@ pub(super) fn capture_target<T: Clone>(
 
 #[tauri::command]
 pub(crate) async fn browser_capture_screenshot(
+    app: AppHandle,
     state: State<'_, BrowserState>,
     tab_id: String,
     expected_revision: String,
 ) -> Result<UserScreenshot, String> {
     #[cfg(windows)]
     {
+        let _ = super::residency::ensure_live_tab(&app, &state, &tab_id).await?;
         let webview = {
             let tabs = state.tabs.lock().map_err(|_| "browser unavailable")?;
             capture_target(&tabs, &tab_id, &expected_revision)?
@@ -58,7 +60,7 @@ pub(crate) async fn browser_capture_screenshot(
     }
     #[cfg(not(windows))]
     {
-        let _ = (state, tab_id, expected_revision);
+        let _ = (app, state, tab_id, expected_revision);
         Err("browser screenshot is only available on Windows".into())
     }
 }

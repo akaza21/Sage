@@ -322,6 +322,10 @@ pub(crate) async fn set(
     if !valid_page_context_tab_id(&tab_id) {
         return Err("invalid browser tab id".into());
     }
+    if action == Action::On {
+        let state = app.state::<BrowserState>();
+        let _ = super::residency::ensure_live_tab(&app, &state, &tab_id).await?;
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<BrowserState>();
         let overlay = overlay_bridge(&state, &app);

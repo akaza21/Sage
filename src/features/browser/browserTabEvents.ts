@@ -1,3 +1,4 @@
+import { useCallback, useState } from "react";
 import type {
   BrowserAnnotateChange,
   BrowserNavigation,
@@ -8,6 +9,18 @@ import type { BrowserShortcut } from "./browserShortcutRegistry";
 
 export const browserErrorMessage = (cause: unknown): string =>
   String(cause).slice(0, 512);
+
+/** Tab-scoped error state so switching tabs never leaks a stale banner. */
+export function useTabError(tabId: string) {
+  const [state, setState] = useState<[string, string] | null>(null);
+  return [
+    state?.[0] === tabId ? state[1] : null,
+    useCallback(
+      (message: string | null) => setState(message ? [tabId, message] : null),
+      [tabId],
+    ),
+  ] as const;
+}
 
 interface BrowserTabEvents {
   "browser:navigation": BrowserNavigation;

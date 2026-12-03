@@ -29,9 +29,7 @@ pub(super) fn snapshot(state: &BrowserState, tab_id: &str) -> Result<PermissionS
         .tabs
         .lock()
         .map_err(lock_error)?
-        .entries
-        .get(tab_id)
-        .map(|tab| tab.committed_url.clone())
+        .tab_url(tab_id)
         .ok_or("browser tab unavailable")?;
     let permissions = state.permissions.lock().map_err(lock_error)?;
     let pending = permissions.pending(tab_id);
@@ -190,6 +188,7 @@ pub(crate) async fn browser_permission_status(
     if tab_id.len() > MAX_TAB_ID_BYTES {
         return Err("browser tab unavailable".into());
     }
+    crate::browser::state_query::wait_until_not_opening(&state, &tab_id).await?;
     snapshot(&state, &tab_id)
 }
 

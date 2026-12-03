@@ -18,14 +18,40 @@ pub(crate) async fn browser_live_tabs(
         .collect())
 }
 
+pub(crate) async fn wait_until_not_opening(
+    state: &BrowserState,
+    tab_id: &str,
+) -> Result<(), String> {
+    for _ in 0..super::residency::WAKE_WAIT_ATTEMPTS {
+        let opening = state
+            .tabs
+            .lock()
+            .map_err(|error| error.to_string())?
+            .opening
+            .contains(tab_id);
+        if !opening {
+            return Ok(());
+        }
+        tokio::time::sleep(super::residency::WAKE_WAIT_INTERVAL).await;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn browser_history(
     state: State<'_, BrowserState>,
     tab_id: String,
 ) -> Result<Vec<String>, String> {
+    wait_until_not_opening(&state, &tab_id).await?;
     let tabs = state.tabs.lock().map_err(|error| error.to_string())?;
-    let tab = tabs.entries.get(&tab_id).ok_or("browser tab unavailable")?;
-    Ok(tab.history.recent().map(str::to_owned).collect())
+    let history = if let Some(tab) = tabs.entries.get(&tab_id) {
+        &tab.history
+    } else if let Some(saved) = tabs.hibernated.get(&tab_id) {
+        &saved.history
+    } else {
+        return Err("browser tab unavailable".into());
+    };
+    Ok(history.recent().map(str::to_owned).collect())
 }
 
 #[tauri::command]
@@ -87,6 +113,21 @@ impl BrowserState {
 }
 
 impl<T> BrowserTabs<T> {
+    pub(super) fn tab_url(&self, label: &str) -> Option<Option<String>> {
+        if let Some(tab) = self.entries.get(label) {
+            Some(tab.committed_url.clone())
+        } else {
+            self.hibernated.get(label).map(|saved| saved.url.clone())
+        }
+    }
+
+    pub(super) fn has_known_tab(&self, label: &str) -> bool {
+        self.entries.contains_key(label)
+            || self.hibernated.contains_key(label)
+            || self.opening.contains(label)
+            || self.hibernating.contains(label)
+    }
+
     fn settled_tab(&self, label: &str) -> Result<(String, u64), String> {
         let url = self.openable_url(label)?;
         let revision = self

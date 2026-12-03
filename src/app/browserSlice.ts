@@ -134,7 +134,11 @@ export const createBrowserSlice: StateCreator<
     url?: string,
     ownerChatId?: string,
   ): WorkbenchState["tabs"] => [
-    ...tabs,
+    ...tabs.map((tab, index) =>
+      tab.id === id && tab.kind === "browser" && tab.status === "closed"
+        ? { ...tab, id: `${tab.id}-closed-${index}` }
+        : tab,
+    ),
     {
       id,
       kind: "browser",

@@ -1076,3 +1076,71 @@ it("shows a failed attach in the surface's error row and clears it on a successf
     tabs: previous.tabs,
   });
 });
+
+it("clears a tab's error banner immediately when switching to another browser tab", async () => {
+  browserStatus.mockRejectedValueOnce("browser tab unavailable");
+  const view = render(<BrowserSurface tab={tab} />);
+  expect(await findWarning()).toHaveTextContent("browser tab unavailable");
+
+  browserStatus.mockResolvedValueOnce({
+    tabId: "browser-2",
+    url: "https://claude.ai/chat/2",
+    revision: "1",
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+    zoomPercent: 100,
+  });
+  view.rerender(<BrowserSurface tab={{ ...tab, id: "browser-2" }} />);
+  expect(queryWarning()).toBeNull();
+});
+
+it("avoids duplicate tab IDs when restoring a second persisted closed tab allocates an older closed tab ID", async () => {
+  const previous = useWorkbenchStore.getState();
+  const closedFirst: WorkbenchTab = {
+    ...tab,
+    id: "browser-1",
+    status: "closed",
+    browserUrl: "https://claude.ai/chat/1",
+  };
+  const closedSecond: WorkbenchTab = {
+    ...tab,
+    id: "browser-2",
+    position: 1,
+    status: "closed",
+    browserUrl: "https://claude.ai/chat/2",
+  };
+  openBrowser.mockResolvedValueOnce("browser-1");
+  useWorkbenchStore.setState({
+    project: { id: "project-1", name: "Sage", roots: [] },
+    projectTransitioning: false,
+    tabs: [closedFirst, closedSecond],
+    activeTabId: closedSecond.id,
+  });
+  try {
+    render(<BrowserSurface tab={closedSecond} />);
+    await waitFor(() =>
+      expect(openBrowser).toHaveBeenCalledWith("https://claude.ai/chat/2"),
+    );
+    await waitFor(() => {
+      const browserTabs = useWorkbenchStore
+        .getState()
+        .tabs.filter((item) => item.kind === "browser");
+      expect(new Set(browserTabs.map((item) => item.id)).size).toBe(2);
+      const restored = browserTabs.find((item) => item.id === "browser-1");
+      expect(restored).toMatchObject({
+        id: "browser-1",
+        browserUrl: "https://claude.ai/chat/2",
+      });
+      expect(restored?.status).toBeUndefined();
+      expect(browserTabs.find((item) => item.id !== "browser-1")).toMatchObject(
+        {
+          status: "closed",
+          browserUrl: "https://claude.ai/chat/1",
+        },
+      );
+    });
+  } finally {
+    useWorkbenchStore.setState(previous, true);
+  }
+});

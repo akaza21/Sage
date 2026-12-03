@@ -1,11 +1,12 @@
 #[cfg(windows)]
 use tauri::Manager;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use super::BrowserState;
 
 #[tauri::command]
 pub(crate) async fn browser_page_context(
+    app: AppHandle,
     state: State<'_, BrowserState>,
     tab_id: String,
     expected_revision: String,
@@ -15,13 +16,7 @@ pub(crate) async fn browser_page_context(
     }
     #[cfg(windows)]
     {
-        let webview = state
-            .tabs
-            .lock()
-            .map_err(|_| "browser unavailable")?
-            .handle(&tab_id)
-            .cloned()
-            .ok_or("browser tab unavailable")?;
+        let webview = super::residency::ensure_live_tab(&app, &state, &tab_id).await?;
         let result = tauri::async_runtime::spawn_blocking(move || {
             let browser_state = webview.app_handle().state::<BrowserState>();
             super::devtools::capture_page_context(&browser_state, &tab_id, &expected_revision)
@@ -32,7 +27,7 @@ pub(crate) async fn browser_page_context(
     }
     #[cfg(not(windows))]
     {
-        let _ = (state, tab_id, expected_revision);
+        let _ = (app, state, tab_id, expected_revision);
         Err("browser page capture is only available on Windows".into())
     }
 }

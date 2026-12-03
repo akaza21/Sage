@@ -40,7 +40,16 @@ async function reopenClosedBrowserTab(
       };
       delete nextTab.status;
       return {
-        tabs: state.tabs.map((tab) => (tab.id === closedTabId ? nextTab : tab)),
+        tabs: state.tabs.map((tab, index) => {
+          if (tab.id === closedTabId) return nextTab;
+          if (
+            tab.id === id &&
+            tab.kind === "browser" &&
+            tab.status === "closed"
+          )
+            return { ...tab, id: `${tab.id}-closed-${index}` };
+          return tab;
+        }),
         activeTabId: state.activeTabId === closedTabId ? id : state.activeTabId,
         userOpenedBrowserTabId: id,
         activeEditor: null,

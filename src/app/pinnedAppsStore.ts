@@ -180,7 +180,11 @@ export const usePinnedAppsStore = create<PinnedAppsState>((set, get) => ({
             ? (browserFaviconDataUrl(result.app.iconValue) ?? undefined)
             : undefined;
         useWorkbenchStore.setState((state) => {
-          const exists = state.tabs.some((tab) => tab.id === result.tabId);
+          const exists = state.tabs.some(
+            (tab) =>
+              tab.id === result.tabId &&
+              (!result.created || tab.status !== "closed"),
+          );
           const tabs = exists
             ? state.tabs.map((tab) =>
                 tab.id === result.tabId
@@ -194,7 +198,13 @@ export const usePinnedAppsStore = create<PinnedAppsState>((set, get) => ({
                   : tab,
               )
             : [
-                ...state.tabs,
+                ...state.tabs.map((tab, index) =>
+                  tab.id === result.tabId &&
+                  tab.kind === "browser" &&
+                  tab.status === "closed"
+                    ? { ...tab, id: `${tab.id}-closed-${index}` }
+                    : tab,
+                ),
                 {
                   id: result.tabId,
                   kind: "browser" as const,

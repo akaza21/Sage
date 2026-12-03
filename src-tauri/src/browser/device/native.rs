@@ -1,4 +1,4 @@
-use tauri::{Manager, State, Webview};
+use tauri::{AppHandle, Manager, State, Webview};
 
 use super::{DeviceEmulation, DeviceFailure, DeviceHeld, Left, held_after};
 use crate::browser::BrowserState;
@@ -7,12 +7,16 @@ use crate::browser::BrowserState;
 /// one that a later request overtook while it waited does nothing, so the
 /// page and what the tab records always end on the latest request.
 pub(super) async fn set(
+    app: &AppHandle,
     state: &State<'_, BrowserState>,
     tab_id: String,
     device: Option<DeviceEmulation>,
 ) -> Result<(), DeviceFailure> {
     // The page was not reached, so what it holds is not known here.
     let unavailable = |message: &str| DeviceFailure::new(message, DeviceHeld::Unconfirmed);
+    let _ = crate::browser::residency::ensure_live_tab(app, state, &tab_id)
+        .await
+        .map_err(|error| unavailable(&error))?;
     let (webview, request) = {
         let mut tabs = state
             .tabs

@@ -22,6 +22,7 @@ impl Lane {
             .transpose()
             .map_err(|error| error.to_string())?;
         tauri::async_runtime::block_on(device::browser_set_device(
+            self.app.clone(),
             self.state(),
             tab.to_owned(),
             request,

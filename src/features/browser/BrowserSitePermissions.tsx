@@ -12,6 +12,7 @@ import { SettingsRow } from "../settings/SettingsRow";
 import {
   browserErrorMessage,
   subscribeLatestBrowserTab,
+  useTabError,
 } from "./browserTabEvents";
 
 const labels: Record<BrowserPermissionKind, string> = {
@@ -29,29 +30,42 @@ export function BrowserSitePermissions({
   tabId: string;
   showEmpty?: boolean;
 }) {
-  const [snapshot, setSnapshot] = useState<BrowserPermissionSnapshot | null>(
+  const [reported, setSnapshot] = useState<BrowserPermissionSnapshot | null>(
     null,
   );
-  const [busy, setBusy] = useState<number | null>(null);
-  const [revokeBusy, setRevokeBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useTabError(tabId);
+  const snapshot = reported?.tabId === tabId ? reported : null;
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
     return subscribeLatestBrowserTab(
       "browser:permissions",
       tabId,
-      setSnapshot,
+      (next) => {
+        setError(null);
+        setSnapshot(next);
+      },
       () => browserPermissionStatus(tabId),
       setError,
     );
-  }, [tabId]);
+  }, [tabId, setError]);
 
-  async function decide(id: number, allow: boolean) {
-    setBusy(id);
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
     setError(null);
     try {
+      await action();
+    } catch (cause) {
+      setError(browserErrorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const decide = (id: number, allow: boolean) =>
+    run(async () => {
       await browserPermissionResolve(tabId, id, allow);
       setSnapshot((current) =>
         current
@@ -61,25 +75,11 @@ export function BrowserSitePermissions({
             }
           : current,
       );
-    } catch (cause) {
-      setError(browserErrorMessage(cause));
-    } finally {
-      setBusy(null);
-    }
-  }
+    });
 
-  async function revoke(origin: string, kind: BrowserPermissionKind) {
-    setRevokeBusy(`${origin}:${kind}`);
-    setError(null);
-    try {
-      // Rust sends every tab's fresh snapshot once the reset is saved.
-      await browserSiteSettingReset(origin, kind);
-    } catch (cause) {
-      setError(browserErrorMessage(cause));
-    } finally {
-      setRevokeBusy(null);
-    }
-  }
+  // Rust sends every tab's fresh snapshot once the reset is saved.
+  const revoke = (origin: string, kind: BrowserPermissionKind) =>
+    run(() => browserSiteSettingReset(origin, kind).then(() => undefined));
 
   if (
     !showEmpty &&
@@ -100,14 +100,14 @@ export function BrowserSitePermissions({
             </span>
             <button
               type="button"
-              disabled={busy !== null}
+              disabled={busy}
               onClick={() => void decide(prompt.id, false)}
             >
               Block {label}
             </button>
             <button
               type="button"
-              disabled={busy !== null}
+              disabled={busy}
               onClick={() => void decide(prompt.id, true)}
             >
               Allow {label}
@@ -139,7 +139,7 @@ export function BrowserSitePermissions({
                       <button
                         type="button"
                         aria-label={`Revoke ${label} for ${decision.origin}`}
-                        disabled={revokeBusy !== null}
+                        disabled={busy}
                         onClick={() =>
                           void revoke(decision.origin, decision.kind)
                         }
