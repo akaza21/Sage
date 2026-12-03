@@ -700,6 +700,10 @@ button {
   font-variant-ligatures: none;
 }
 
+:where(small) {
+  font-size: var(--font-size-xs);
+}
+
 :where(
   a,
   button,

@@ -87,6 +87,7 @@ export const KEYMAP_BINDINGS: readonly KeymapBinding[] = Object.freeze([
   keymapChord("agent.files", "Files", "Agent", "p", "rff"),
   keymapChord("agent.sideChat", "Side chat", "Agent", "s", "rfr"),
   keymapChord("agent.terminal", "Toggle terminal", "Global", "`", "rff"),
+  keymapChord("toggleBottomPanel", "Toggle bottom panel", "Editor", "j", "rff"),
   keymapChord("newTask", "New chat", "Global", "n", "rff"),
   keymapChord("toggleSidebar", "Toggle sidebar", "Global", "b", "rff"),
   keymapChord("openSettings", "Open settings", "Global", ",", "raa"),

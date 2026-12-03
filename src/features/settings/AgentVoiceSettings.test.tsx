@@ -147,4 +147,23 @@ describe("AgentVoiceSettings", () => {
       expect(native.invoke).toHaveBeenCalledWith("delete_voice_model"),
     );
   });
+
+  it("wraps voice sections in agent-settings cards and disables selects when unsupported", async () => {
+    const status = sampleStatus({ supported: false });
+    useVoiceStatusStore.setState({ supported: false, snapshot: status });
+    native.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_voice_status") return status;
+      if (cmd === "list_voice_input_devices") return [];
+      return undefined;
+    });
+
+    const { container } = render(<AgentVoiceSettings />);
+    expect(container.querySelectorAll(".agent-settings__card")).toHaveLength(3);
+    expect(
+      screen.getByRole("combobox", { name: "Microphone input device" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("combobox", { name: "Unload model after idle" }),
+    ).toBeDisabled();
+  });
 });

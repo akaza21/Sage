@@ -8,10 +8,11 @@ export const KEYMAP_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "agent.sideChat": "Open side chat for the focused chat.",
   "agent.terminal":
     "Shows or hides the terminal dock without ending its sessions.",
+  toggleBottomPanel: "Shows or hides the Editor bottom panel.",
   newTask: "Starts a new chat and switches to Agents.",
   toggleSidebar: "Shows or hides the current mode's sidebar.",
   openSettings: "Opens settings for the current mode.",
-  chatSearch: "Focuses the title bar chat search.",
+  chatSearch: "Opens the centered chat search palette.",
   "chat.findInChat": "Search the visible chat's messages.",
   focusComposer: "Moves the caret into the message composer.",
   "voice.toggleDictation": "Toggle voice dictation in the focused input.",

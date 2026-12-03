@@ -1,5 +1,5 @@
 import "./harness-config-drawer.css";
-import { useId, useState } from "react";
+import { useId, useState, type KeyboardEvent } from "react";
 import { errorMessage } from "../../domain/errors";
 import type { HarnessDefinition } from "../../domain/harness";
 import { Check, RotateCcw } from "../../ui/leanIcons";
@@ -11,6 +11,7 @@ import {
   type BinaryPathValidationResult,
   type HarnessOverride,
 } from "./harnessOverrides";
+import { keepsSettingsEscape } from "./settingsEscapeLayer";
 
 export interface HarnessConfigDrawerProps {
   harness: HarnessDefinition;
@@ -20,6 +21,7 @@ export interface HarnessConfigDrawerProps {
   showSignInHint: boolean;
   disabled: boolean;
   onOverridesChange: (next: HarnessOverride[]) => void;
+  onClose?: () => void;
 }
 
 function cleanField(value: string): string | null {
@@ -35,6 +37,7 @@ export default function HarnessConfigDrawer({
   showSignInHint,
   disabled,
   onOverridesChange,
+  onClose,
 }: HarnessConfigDrawerProps) {
   const binaryId = useId();
   const configId = useId();
@@ -103,8 +106,22 @@ export default function HarnessConfigDrawer({
       : validation.version
     : null;
 
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      !onClose ||
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      keepsSettingsEscape(event.target as Element | null)
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    onClose();
+  };
+
   return (
-    <div className="harness-drawer">
+    <div className="harness-drawer" onKeyDown={handleKeyDown}>
       {supportsOverrides ? (
         <>
           <div className="harness-drawer__section">

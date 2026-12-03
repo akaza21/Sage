@@ -10,6 +10,7 @@ import {
   HARNESS_BADGE_LABEL,
   type HarnessCardStatus,
 } from "./harnessCardStatus";
+import { useSettingsEscapeLayer } from "./settingsEscapeLayer";
 
 const loadHarnessConfigDrawer = () => import("./HarnessConfigDrawer");
 const preloadDrawer = () => void loadHarnessConfigDrawer();
@@ -92,11 +93,18 @@ export function HarnessCard({
 }) {
   const headingId = useId();
   const [open, setOpen] = useState(false);
+  const configureButtonRef = useRef<HTMLButtonElement | null>(null);
   const runnable =
     status.badge === "ready" ||
     status.badge === "available" ||
     status.badge === "signInNeeded";
   const detecting = harness.installState === "detecting";
+  const drawerOpen = open && !detecting;
+  const closeDrawer = () => {
+    setOpen(false);
+    configureButtonRef.current?.focus();
+  };
+  useSettingsEscapeLayer(drawerOpen, closeDrawer);
   const canLoginInline =
     status.badge === "signInNeeded" && Boolean(signInProvider(harness.id));
   const customBinary =
@@ -171,6 +179,7 @@ export function HarnessCard({
               />
             ) : null}
             <button
+              ref={configureButtonRef}
               className="agent-settings__action"
               type="button"
               aria-expanded={open}
@@ -246,7 +255,7 @@ export function HarnessCard({
         </div>
       ) : null}
 
-      {open && !detecting ? (
+      {drawerOpen ? (
         <LazyModuleBoundary
           label={`${harness.name} configuration`}
           fallback={
@@ -264,6 +273,7 @@ export function HarnessCard({
               showSignInHint={status.showSignInHint}
               disabled={disabled}
               onOverridesChange={onOverridesChange}
+              onClose={closeDrawer}
             />
           )}
         />

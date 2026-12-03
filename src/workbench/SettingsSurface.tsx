@@ -1,5 +1,5 @@
 import { Notice } from "../ui/Notice";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useEditorSettingsStore } from "../app/editorSettingsStore";
 import { useSettingsPageRequest } from "../app/settingsPageRequest";
@@ -22,34 +22,32 @@ export function SettingsSurface() {
     () => useSettingsPageRequest.getState().page ?? SETTINGS_PAGES[0].id,
   );
   useEffect(() => {
-    useSettingsPageRequest.setState({ page: null });
+    const clear = () => useSettingsPageRequest.setState({ page: null });
+    clear();
     return useSettingsPageRequest.subscribe(({ page }) => {
       if (!page) return;
       setActivePageId(page);
       setQuery("");
-      useSettingsPageRequest.setState({ page: null });
+      clear();
     });
   }, []);
-  const persistenceMessage = useEditorSettingsStore(
-    (state) => state.persistenceMessage,
-  );
-  const persistenceClosing = useEditorSettingsStore(
-    (state) => state.persistenceClosing,
-  );
-  const persistenceReady = useEditorSettingsStore(
-    (state) => state.persistenceReady,
-  );
-  const persistencePhase = useEditorSettingsStore(
-    (state) => state.persistencePhase,
-  );
-  const retryPersistence = useEditorSettingsStore(
-    (state) => state.retryPersistence,
-  );
-  const visible = useMemo(
-    () => matchingSettingsEntryIds(query, activePageId),
-    [query, activePageId],
-  );
-  const matchingPageIds = useMemo(() => pagesWithMatches(query), [query]);
+  const {
+    persistenceMessage,
+    persistenceClosing,
+    persistenceReady,
+    persistencePhase,
+    retryPersistence,
+  } = useEditorSettingsStore();
+  const visible = matchingSettingsEntryIds(query, activePageId);
+  const matchingPageIds = pagesWithMatches(query);
+  const handleQueryChange = (next: string) => {
+    setQuery(next);
+    const matches = pagesWithMatches(next);
+    if (!matches.has(activePageId)) {
+      const [first] = matches;
+      if (first) setActivePageId(first);
+    }
+  };
   const activePage = SETTINGS_PAGES.find((page) => page.id === activePageId);
   const controlsDisabled = !persistenceReady || persistenceClosing;
 
@@ -68,7 +66,7 @@ export function SettingsSurface() {
             className="input"
             type="search"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => handleQueryChange(event.target.value)}
             placeholder="Search settings"
           />
         </label>

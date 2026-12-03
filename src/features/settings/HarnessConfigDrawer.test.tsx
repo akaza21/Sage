@@ -187,3 +187,33 @@ it("hides configDir section when configDirEnvVar is absent", () => {
   );
   expect(screen.queryByLabelText("Config directory")).toBeNull();
 });
+
+it("dismisses on Escape from non-text controls without closing while typing in inputs", () => {
+  const onClose = vi.fn();
+  const parentKeyDown = vi.fn();
+  render(
+    <div onKeyDown={parentKeyDown}>
+      <HarnessConfigDrawer
+        harness={baseHarness}
+        selected={false}
+        available={true}
+        showSignInHint={false}
+        disabled={false}
+        onOverridesChange={vi.fn()}
+        onClose={onClose}
+      />
+    </div>,
+  );
+
+  const input = screen.getByLabelText("Binary path override");
+  input.focus();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(onClose).not.toHaveBeenCalled();
+
+  const verify = screen.getByRole("button", { name: "Verify" });
+  parentKeyDown.mockClear();
+  verify.focus();
+  fireEvent.keyDown(verify, { key: "Escape" });
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(parentKeyDown).not.toHaveBeenCalled();
+});

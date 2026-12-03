@@ -27,6 +27,10 @@ import {
   useAgentSettingsState,
   type AgentSettingsPage,
 } from "./agentSettingsState";
+import {
+  dismissNestedSettingsLayer,
+  keepsSettingsEscape,
+} from "./settingsEscapeLayer";
 
 const loadBrowserSettings = () =>
   import("./AgentBrowserSettings").then(({ AgentBrowserSettings }) => ({
@@ -66,7 +70,7 @@ export default AgentSettingsSurface;
 /** Agent settings only: editor and keybinding settings live in the Editor. */
 const pages: Readonly<Record<AgentSettingsPage, string>> = {
   Appearance:
-    "How the Agent window looks. Code font, tab size and keybindings are Editor settings.",
+    "Shared interface font size and density. Code font and editing settings live in Editor settings.",
   Harnesses: "Installed harnesses, sign-in and versions.",
   Chats: "Chat defaults and history.",
   Voice: "Offline speech-to-text model, microphone and idle unload.",
@@ -76,19 +80,6 @@ const pages: Readonly<Record<AgentSettingsPage, string>> = {
   Data: "Storage and local data.",
 };
 const pageNames = Object.keys(pages) as AgentSettingsPage[];
-
-const textEntry =
-  "input:not([type]), input[type=text], input[type=email], input[type=password], input[type=url], input[type=tel], input[type=number], input[type=date], input[type=time], input[type=datetime-local], input[type=month], input[type=week], textarea, [contenteditable=true]";
-
-/** Escape belongs to a field being typed in, not to the dialog. */
-function keepsEscape(target: Element | null) {
-  return Boolean(
-    target?.closest(textEntry) ||
-    (target instanceof HTMLInputElement &&
-      target.type === "search" &&
-      target.value),
-  );
-}
 
 function moveSectionFocus(event: KeyboardEvent<HTMLElement>) {
   if (hasNavigationModifier(event)) return;
@@ -180,7 +171,9 @@ export function AgentSettingsSurface({
         if (event.target === event.currentTarget) close();
       }}
       onDismiss={() => {
-        if (!keepsEscape(document.activeElement)) close();
+        if (keepsSettingsEscape(document.activeElement)) return;
+        if (dismissNestedSettingsLayer()) return;
+        close();
       }}
     >
       <span id="agent-settings-label" hidden>
@@ -191,7 +184,10 @@ export function AgentSettingsSurface({
         className="agent-settings__frame"
         onKeyDown={(event) => {
           // Left to the field, so the dialog's Escape does not take it.
-          if (event.key === "Escape" && keepsEscape(event.target as Element))
+          if (
+            event.key === "Escape" &&
+            keepsSettingsEscape(event.target as Element)
+          )
             event.stopPropagation();
         }}
       >

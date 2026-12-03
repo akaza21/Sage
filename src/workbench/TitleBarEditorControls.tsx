@@ -12,7 +12,6 @@ import {
   formatKeymapChords,
   keymapBinding,
   matchesPlatformChord,
-  type KeymapBinding,
 } from "../domain/keymapRegistry";
 import { openQuickOpen } from "../features/quickOpen/quickOpenState";
 import { shortcutLabel } from "../ui/shortcutLabel";
@@ -24,16 +23,6 @@ import {
   PanelLeftOpen,
   Search,
 } from "../ui/leanIcons";
-
-const TOGGLE_PANEL_BINDING: KeymapBinding = {
-  id: "toggleBottomPanel",
-  label: "Toggle Bottom Panel",
-  scope: "Editor",
-  key: "j",
-  ctrlOrMeta: "required",
-  shift: "forbidden",
-  alt: "forbidden",
-};
 
 function PanelBottomIcon() {
   return (
@@ -173,7 +162,11 @@ export function EditorTitleLayoutControls({
     apple,
   )[0];
   const sidebarTooltip = `Toggle Left Sidebar (${sidebarChord})`;
-  const panelTooltip = `Toggle Bottom Panel (${shortcutLabel("j", apple)})`;
+  const panelChord = formatKeymapChords(
+    keymapBinding("toggleBottomPanel"),
+    apple,
+  )[0];
+  const panelTooltip = `Toggle Bottom Panel (${panelChord})`;
 
   useEffect(() => {
     const onSwitchMode = (event: Event) => {
@@ -204,7 +197,9 @@ export function EditorTitleLayoutControls({
       ) {
         return;
       }
-      if (matchesPlatformChord(TOGGLE_PANEL_BINDING, event, apple)) {
+      if (
+        matchesPlatformChord(keymapBinding("toggleBottomPanel"), event, apple)
+      ) {
         event.preventDefault();
         togglePanel();
       }

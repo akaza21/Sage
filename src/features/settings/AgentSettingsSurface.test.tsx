@@ -631,3 +631,35 @@ it("allows Escape from a checkbox but keeps text-entry edits open", () => {
   fireEvent.keyDown(checkbox, { key: "Escape" });
   expect(useAgentSettingsState.getState().page).toBeNull();
 });
+
+it("collapses an expanded Harness Configure drawer on first Escape before closing Settings on second Escape", async () => {
+  render(<AgentSettingsSurface />);
+  fireEvent.click(screen.getByRole("button", { name: "Harnesses" }));
+  const configure = await screen.findByRole("button", { name: "Configure" });
+  expect(configure).toHaveAttribute("aria-expanded", "false");
+
+  fireEvent.click(configure);
+  expect(configure).toHaveAttribute("aria-expanded", "true");
+  await screen.findByLabelText("Binary path override");
+
+  // First Escape from the Configure button collapses only the drawer.
+  configure.focus();
+  fireEvent.keyDown(configure, { key: "Escape" });
+  expect(configure).toHaveAttribute("aria-expanded", "false");
+  expect(useAgentSettingsState.getState().page).toBe("Harnesses");
+  expect(screen.queryByLabelText("Binary path override")).toBeNull();
+
+  // Reopen, focus a button inside the drawer, and verify nested Escape works there too.
+  fireEvent.click(configure);
+  await screen.findByLabelText("Binary path override");
+  const verify = screen.getByRole("button", { name: "Verify" });
+  verify.focus();
+  fireEvent.keyDown(verify, { key: "Escape" });
+  expect(configure).toHaveAttribute("aria-expanded", "false");
+  expect(useAgentSettingsState.getState().page).toBe("Harnesses");
+  expect(configure).toHaveFocus();
+
+  // Second Escape with no open drawer closes the Settings modal.
+  fireEvent.keyDown(configure, { key: "Escape" });
+  expect(useAgentSettingsState.getState().page).toBeNull();
+});

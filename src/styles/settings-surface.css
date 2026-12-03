@@ -185,7 +185,7 @@
   font-weight: 600;
 }
 
-.settings-surface__keymap th small {
+.settings-surface__keymap small {
   color: var(--color-text-muted);
   font-size: var(--font-size-xs);
 }

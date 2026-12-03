@@ -171,7 +171,7 @@ describe("Q04 lazy surfaces", () => {
     await settleLazyModules();
     expect(evaluated.has("SettingsSurface")).toBe(false);
 
-    fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Editor settings" }));
     await settleLazyModules();
 
     expect(evaluated.has("SettingsSurface")).toBe(true);
@@ -376,7 +376,7 @@ describe("Q04 lazy surfaces", () => {
     render(createElement(Workbench));
     await settleLazyModules();
 
-    fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Editor settings" }));
     await settleLazyModules();
     await screen.findByRole("region", { name: "Settings" });
 

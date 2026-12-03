@@ -1,3 +1,4 @@
+import { useWorkbenchStore } from "../app/store";
 import type { RepositoryMutationError } from "../app/repositoryMutationSlice";
 import { resourceKey } from "../domain/resourceIdentity";
 import { Notice } from "../ui/Notice";
@@ -22,6 +23,9 @@ export function RepositoryMutationNotice({
       severity="blocking"
       message={`Source Control ${detail}.`}
       details={error.message}
+      onDismiss={() =>
+        useWorkbenchStore.getState().clearRepositoryMutationError()
+      }
     />
   );
 }

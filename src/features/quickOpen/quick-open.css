@@ -6,7 +6,6 @@
   justify-content: center;
   padding: calc((var(--chrome-row-height) - var(--control-height-compact)) / 2)
     var(--space-4) 0;
-  pointer-events: auto;
 }
 
 .quick-open {
@@ -27,7 +26,6 @@
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
-  color: var(--color-text-primary);
   background: var(--color-canvas);
   font: inherit;
 }
@@ -83,6 +81,10 @@
 
 .quick-open__row[aria-selected="true"] {
   background: var(--color-surface-selected);
+}
+
+.quick-open__row[aria-selected="true"] > * {
+  color: inherit;
 }
 
 .quick-open__name {

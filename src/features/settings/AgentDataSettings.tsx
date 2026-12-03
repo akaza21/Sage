@@ -1,17 +1,19 @@
 import { useState } from "react";
 import { useWorkbenchStore } from "../../app/store";
 import { errorMessage } from "../../domain/errors";
-import { invokeNative } from "../../ports/nativeInvoke";
+import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
 import { ConfirmDialog } from "../../ui/ConfirmDialog";
 import { Notice } from "../../ui/Notice";
 import { SettingsRow } from "./SettingsRow";
 
 const DAY = 86_400_000;
 const PRESETS = [30, 90, 180];
+const DESKTOP_ONLY = "Deleting old chats is available in the desktop app.";
 const chats = (count: number) => `${count} chat${count === 1 ? "" : "s"}`;
 
 /** Deletes, in every project, the chats not used since a chosen point. */
 export function AgentDataSettings() {
+  const native = isTauriRuntime();
   const transitioning = useWorkbenchStore(
     (state) => state.projectTransitioning,
   );
@@ -27,6 +29,7 @@ export function AgentDataSettings() {
   }>({});
 
   async function run(work: () => Promise<void>) {
+    if (!native) return setStatus({ message: DESKTOP_ONLY });
     setStatus({ busy: true });
     try {
       await work();
@@ -64,13 +67,14 @@ export function AgentDataSettings() {
       );
     });
 
+  const note = status.message ?? (native ? undefined : DESKTOP_ONLY);
+
   return (
     <>
-      <p>Clear out chats you no longer use. Pinned chats are always kept.</p>
       <div className="agent-settings__card">
         <SettingsRow
           title="Delete old chats"
-          description="Deletes chats in every project that have not been used in this long, with their history. Chats with a running turn are kept."
+          description="Deletes unused chats across all projects. Pinned and running chats are kept."
           notice={
             status.error ? (
               <Notice
@@ -104,11 +108,11 @@ export function AgentDataSettings() {
           </button>
         </SettingsRow>
       </div>
-      {status.message ? <p role="status">{status.message}</p> : null}
+      {note ? <p role="status">{note}</p> : null}
       {confirm ? (
         <ConfirmDialog
           title={`Delete ${chats(confirm.count)}?`}
-          description={`${chats(confirm.count)} not used in the last ${days} days will be permanently deleted from Sage with their history. This can't be undone.`}
+          description={`${chats(confirm.count)} not used in the last ${days} days will be permanently deleted. This can't be undone.`}
           confirmLabel={`Delete ${chats(confirm.count)}`}
           onCancel={() => setConfirm(null)}
           onConfirm={() => void remove(confirm.cutoff)}

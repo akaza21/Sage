@@ -159,9 +159,10 @@ describe("StatusBar repository truth", () => {
     expect(screen.queryByRole("button", { name: /word wrap/i })).toBeNull();
   });
 
-  it("names the Editor tool rail as the left sidebar", () => {
+  it("omits a duplicate left sidebar toggle (owned by TitleBar layout controls)", () => {
     render(<StatusBar />);
-    expect(screen.getByLabelText("Hide left sidebar")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Hide left sidebar")).toBeNull();
+    expect(screen.queryByLabelText("Show left sidebar")).toBeNull();
   });
 
   it("shows an admitted File language and hides Diff or plain paths", async () => {

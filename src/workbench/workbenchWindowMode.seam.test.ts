@@ -108,7 +108,7 @@ describe("D0 workbench window mode seam", () => {
     ).toBeChecked();
     act(() => useAgentSettingsState.getState().close());
     await switchWindowMode("Editor");
-    fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Editor settings" }));
     await settleLazyModules();
     expect(
       within(await screen.findByRole("navigation", { name: "Settings pages" }))
@@ -224,12 +224,12 @@ describe("D0 workbench window mode seam", () => {
     render(createElement(Workbench));
     await settleLazyModules();
 
-    fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Editor settings" }));
     await settleLazyModules();
     expect(
       await screen.findByRole("tab", { name: "Settings" }),
     ).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Editor settings" }));
     await settleLazyModules();
     expect(
       await screen.findByRole("region", { name: "Settings" }),

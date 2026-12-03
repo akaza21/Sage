@@ -29,6 +29,7 @@ export interface RepositoryMutationError extends RepositoryMutation {
 export interface RepositoryMutationSlice {
   repositoryMutation: RepositoryMutation | null;
   repositoryMutationError: RepositoryMutationError | null;
+  clearRepositoryMutationError: () => void;
   mutateRepositoryFile: (
     resource: ResourceRef,
     action: GitFileMutationAction,
@@ -79,6 +80,7 @@ export const createRepositoryMutationSlice: StateCreator<
 > = (set, get) => ({
   repositoryMutation: null,
   repositoryMutationError: null,
+  clearRepositoryMutationError: () => set({ repositoryMutationError: null }),
   mutateRepositoryPaths: async (
     resources,
     action,
