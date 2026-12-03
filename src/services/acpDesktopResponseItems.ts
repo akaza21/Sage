@@ -170,20 +170,16 @@ export function safeItem(value: unknown): AcpItem | null {
       const label = safeText(payload.label, 512);
       const summary = safeText(payload.summary, 65_536);
       const offeredOptionKinds =
-        Array.isArray(payload.offeredOptionKinds) &&
-        payload.offeredOptionKinds.length <= 8 &&
-        payload.offeredOptionKinds.every((kind) =>
-          isOneOf(kind, [
+        safeList(payload.offeredOptionKinds, 8, (k) =>
+          isOneOf(k, [
             "allow_once",
             "allow_always",
             "reject_once",
             "reject_always",
-          ] as const),
-        )
-          ? (payload.offeredOptionKinds as Array<
-              "allow_once" | "allow_always" | "reject_once" | "reject_always"
-            >)
-          : undefined;
+          ] as const)
+            ? k
+            : null,
+        ) ?? undefined;
       const source = isOneOf(payload.source, [
         "harness",
         "browser",
@@ -224,17 +220,17 @@ export function safeItem(value: unknown): AcpItem | null {
             summary,
             source,
             offeredOptionKinds,
-            ...(alwaysAllowScopes ? { alwaysAllowScopes } : {}),
-            ...(answers ? { answers } : {}),
-            ...(payload.acceptsDenyReason === true
-              ? { acceptsDenyReason: true }
-              : {}),
+            ...(alwaysAllowScopes && { alwaysAllowScopes }),
+            ...(answers && { answers }),
+            ...(payload.acceptsDenyReason === true && {
+              acceptsDenyReason: true,
+            }),
             category:
               typeof payload.category === "string"
                 ? (payload.category as ToolPresentation["kind"] | "extension")
                 : undefined,
             reason: safeNullableText(payload.reason ?? null, 2048) ?? null,
-            ...(userInput ? { userInput } : {}),
+            ...(userInput && { userInput }),
           });
     }
     case "error": {
@@ -247,9 +243,9 @@ export function safeItem(value: unknown): AcpItem | null {
             code,
             message,
             recoverable: payload.recoverable,
-            ...(payload.kind === "attempt" || payload.kind === "notice"
-              ? { kind: payload.kind }
-              : {}),
+            ...(isOneOf(payload.kind, ["attempt", "notice"] as const) && {
+              kind: payload.kind,
+            }),
           })
         : null;
     }

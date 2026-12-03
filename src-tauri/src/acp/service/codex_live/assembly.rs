@@ -10,11 +10,11 @@ impl Lane<'_> {
     ) -> Result<(), CodexSessionError> {
         let title_capability = admitted.title_capability();
         let binding_id = admitted.binding_id().to_owned();
-        let root = project_root.configured_resource_root();
+        let roots = project_root.configured_resource_roots();
         let (command, mut prepared) =
             self.prepare_session_activation(admitted, command, project_root)?;
         let abort = ActivationAbortIntent::from_prepared(&prepared);
-        let resources = NativeResourceMapper::new([root]).map_err(|_| CodexSessionError::Intent)?;
+        let resources = NativeResourceMapper::new(roots).map_err(|_| CodexSessionError::Intent)?;
         let (operation_deadline, cleanup_deadline) = deadlines;
         self.reclaim_zero_process_capacity(cleanup_deadline)
             .map_err(|_| CodexSessionError::Recovery)?;

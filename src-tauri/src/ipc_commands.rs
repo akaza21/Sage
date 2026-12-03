@@ -156,6 +156,7 @@ pub(crate) fn handle_main_invoke(invoke: tauri::ipc::Invoke) -> bool {
         commands::acp::codex_auth::login_codex_api_key,
         commands::acp::claude_auth::get_claude_auth_status,
         commands::acp::claude_auth::start_claude_auth_login,
+        commands::acp::standard_auth::authenticate_acp_harness,
         commands::acp::start_acp_session,
         commands::acp::activate_acp_session,
         commands::acp::send_acp_turn,

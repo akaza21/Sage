@@ -24,6 +24,7 @@ fn native_failure_preserves_the_notice_rendering_contract() {
                     reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
                     message: Some("The harness exited unexpectedly.".into()),
                     remediation: None,
+                    resets_at_ms: None,
                     now_millis: 7,
                 }),
                 AdapterInboundEvent::Turn {

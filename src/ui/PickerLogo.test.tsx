@@ -5,7 +5,7 @@ import { SageMark } from "./leanIconCore";
 
 afterEach(cleanup);
 
-it.each(["claude", "codex"])(
+it.each(["antigravity", "claude", "codex"])(
   "uses the published %s SVG mark as a decorative inline icon",
   (icon) => {
     const { container } = render(

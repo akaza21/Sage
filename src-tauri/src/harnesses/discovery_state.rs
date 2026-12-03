@@ -39,7 +39,7 @@ impl Default for DiscoveryState {
 
 /// The curated harnesses discovery admits; one absent from a discovery is
 /// admitted as absent when it settles.
-const DISCOVERED_HARNESSES: [&str; 4] = ["codex", "claude-code", "opencode", "pi"];
+const DISCOVERED_HARNESSES: [&str; 5] = ["codex", "claude-code", "opencode", "antigravity", "pi"];
 
 fn admit(registry: &BindingRegistry, id: &str, discovered: Option<&InstalledHarness>) {
     match id {
@@ -65,6 +65,7 @@ fn admit(registry: &BindingRegistry, id: &str, discovered: Option<&InstalledHarn
                 .as_ref(),
         ),
         "opencode" => registry.opencode_admission().apply_discovery(discovered),
+        "antigravity" => registry.antigravity_admission().apply_discovery(discovered),
         "pi" => registry
             .pi_admission()
             .apply_discovery(if let Some(candidate) = discovered {

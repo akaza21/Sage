@@ -36,6 +36,7 @@ impl PiRuntime {
                 .transpose()
                 .map_err(|_| AdapterRuntimeError::Frame)?,
             remediation,
+            resets_at_ms: None,
         })
     }
 

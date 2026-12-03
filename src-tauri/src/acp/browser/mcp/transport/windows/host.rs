@@ -28,21 +28,39 @@ pub(super) fn serve<P: BrowserCapability>(
 ) -> Result<(), BrowserMcpError> {
     let started = Instant::now();
     if let Err(error) = accept(&host.pipe, &session_state) {
-        tracing::warn!(
-            phase = "never_connected",
-            elapsed_ms = started.elapsed().as_millis() as u64,
-            status = ?error,
-            "Sage browser MCP pipe ended"
-        );
+        if session_state() == BrowserMcpSessionState::Ended {
+            tracing::debug!(
+                phase = "never_connected",
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                status = ?error,
+                "Sage browser MCP pipe ended"
+            );
+        } else {
+            tracing::warn!(
+                phase = "never_connected",
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                status = ?error,
+                "Sage browser MCP pipe ended"
+            );
+        }
         return Err(error);
     }
     let result = serve_connected(host, server, session_id, &session_state, &new_listener);
-    tracing::warn!(
-        phase = "connected",
-        elapsed_ms = started.elapsed().as_millis() as u64,
-        status = ?result.as_ref().err(),
-        "Sage browser MCP pipe ended"
-    );
+    if session_state() == BrowserMcpSessionState::Ended {
+        tracing::debug!(
+            phase = "connected",
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            status = ?result.as_ref().err(),
+            "Sage browser MCP pipe ended"
+        );
+    } else {
+        tracing::warn!(
+            phase = "connected",
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            status = ?result.as_ref().err(),
+            "Sage browser MCP pipe ended"
+        );
+    }
     result
 }
 

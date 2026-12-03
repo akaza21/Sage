@@ -61,6 +61,7 @@ pub(super) const VERSION_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HarnessExecutable {
+    Antigravity,
     Codex,
     Claude,
     Pi,
@@ -72,6 +73,7 @@ pub(crate) enum HarnessExecutable {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InstallLayout {
+    Antigravity,
     NpmGlobal,
     CursorAgent,
 }
@@ -90,6 +92,12 @@ pub(crate) struct KnownHarnessSpec {
 }
 
 type KnownCommands = fn() -> &'static crate::acp::command_placement::KnownCommandTable;
+
+#[cfg(windows)]
+const ANTIGRAVITY_INSTALL_COMMAND: &str = "irm https://antigravity.google/cli/install.ps1 | iex";
+#[cfg(not(windows))]
+const ANTIGRAVITY_INSTALL_COMMAND: &str =
+    "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 
 #[cfg(windows)]
 const CLAUDE_INSTALL_COMMAND: &str = "irm https://claude.ai/install.ps1 | iex";
@@ -192,6 +200,20 @@ pub(crate) const KNOWN_HARNESS_SPECS: &[KnownHarnessSpec] = &[
         brand: None,
         known_commands: None,
         install_command: CURSOR_AGENT_INSTALL_COMMAND,
+        config_dir_env_var: None,
+    },
+    KnownHarnessSpec {
+        id: "antigravity",
+        executable: HarnessExecutable::Antigravity,
+        install_layout: InstallLayout::Antigravity,
+        sign_in: Some(KnownHarnessSignIn {
+            command: "agy acp --login",
+            hint: "Sign in to your Google Antigravity account, or configure GEMINI_API_KEY / Vertex ADC.",
+            status_check: None,
+        }),
+        brand: Some(HarnessBrand::Antigravity),
+        known_commands: None,
+        install_command: Some(ANTIGRAVITY_INSTALL_COMMAND),
         config_dir_env_var: None,
     },
     KnownHarnessSpec {

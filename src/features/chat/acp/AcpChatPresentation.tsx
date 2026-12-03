@@ -82,7 +82,7 @@ export const Turn = memo(function Turn({
           {finalAnswer ? answer(finalAnswer) : null}
           {footer}
         </>,
-        true,
+        page.turns.indexOf(turn) + 1 || turn.ordinal + 1,
         compactHeader,
         !inherited && actions,
       )}

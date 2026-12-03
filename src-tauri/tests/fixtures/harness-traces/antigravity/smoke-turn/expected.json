@@ -1,0 +1,107 @@
+{
+  "scenario": "smoke-turn",
+  "harness": "antigravity",
+  "handshake": "session",
+  "turn": { "terminal": "completed" },
+  "events": [
+    { "event": "sessionReady", "loaded": false },
+    { "event": "turn", "state": "running" },
+    {
+      "event": "usage",
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "contextWindow": 1048576
+    },
+    {
+      "event": "item",
+      "externalItemId": "thought:3",
+      "kind": "thoughtSummary",
+      "lifecycle": "streaming",
+      "text": "Inspecting "
+    },
+    {
+      "event": "item",
+      "externalItemId": "thought:3",
+      "kind": "thoughtSummary",
+      "lifecycle": "completed",
+      "text": "Inspecting src/lib.rs."
+    },
+    {
+      "event": "item",
+      "externalItemId": "agent-message:3",
+      "kind": "text",
+      "lifecycle": "streaming",
+      "text": "Checking "
+    },
+    {
+      "event": "item",
+      "externalItemId": "agent-message:3",
+      "kind": "text",
+      "lifecycle": "streaming",
+      "text": "Checking src/lib.rs."
+    },
+    {
+      "event": "item",
+      "externalItemId": "read-1",
+      "kind": "toolCall",
+      "lifecycle": "streaming",
+      "toolState": "inProgress",
+      "category": "read",
+      "label": "Read src/lib.rs"
+    },
+    { "event": "clientRequest", "method": "fs/read_text_file" },
+    {
+      "event": "item",
+      "externalItemId": "read-1",
+      "kind": "toolCall",
+      "lifecycle": "completed",
+      "toolState": "completed",
+      "category": "read",
+      "label": "Read src/lib.rs",
+      "outputSummary": "pub fn answer() -> u32 {\n    41\n}\n"
+    },
+    {
+      "event": "item",
+      "externalItemId": "edit-1",
+      "kind": "toolCall",
+      "lifecycle": "started",
+      "toolState": "pending",
+      "category": "edit",
+      "label": "Edited file"
+    },
+    {
+      "event": "item",
+      "externalItemId": "edit-1",
+      "kind": "toolCall",
+      "lifecycle": "completed",
+      "toolState": "completed",
+      "category": "edit",
+      "label": "Edited file"
+    },
+    {
+      "event": "item",
+      "externalItemId": "edit-1:diff:0",
+      "kind": "fileChangeDiff",
+      "lifecycle": "completed"
+    },
+    {
+      "event": "item",
+      "externalItemId": "agent-message:3",
+      "kind": "text",
+      "lifecycle": "streaming",
+      "text": "Checking src/lib.rs.Updated "
+    },
+    {
+      "event": "item",
+      "externalItemId": "agent-message:3",
+      "kind": "text",
+      "lifecycle": "completed",
+      "text": "Checking src/lib.rs.Updated src/lib.rs."
+    },
+    { "event": "turn", "state": "completed" }
+  ],
+  "notes": [
+    "Sanitized Antigravity ACP v1.5.19 smoke turn using <workspace> placeholder materialization.",
+    "conformance_tests.rs replays the shared translator with ForeignResources; full workspace ResourceMapper FilePair emission, fs/read_text_file disk reads, available_commands_update catalog derivation, and TurnSpend Gemini cachedReadTokens clamping are verified in runtime/tests/antigravity_replay.rs."
+  ]
+}

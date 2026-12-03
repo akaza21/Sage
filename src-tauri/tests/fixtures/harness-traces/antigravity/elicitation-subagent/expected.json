@@ -1,0 +1,31 @@
+{
+  "scenario": "elicitation-subagent",
+  "harness": "antigravity",
+  "handshake": "session",
+  "turn": { "terminal": "completed" },
+  "events": [
+    { "event": "sessionReady", "loaded": false },
+    { "event": "clientRequest", "method": "elicitation/create" },
+    { "event": "clientRequest", "method": "elicitation/create" },
+    { "event": "turn", "state": "running" },
+    {
+      "event": "item",
+      "externalItemId": "agent-message:3",
+      "kind": "text",
+      "lifecycle": "streaming",
+      "text": "Applied "
+    },
+    {
+      "event": "item",
+      "externalItemId": "agent-message:3",
+      "kind": "text",
+      "lifecycle": "completed",
+      "text": "Applied answers."
+    },
+    { "event": "turn", "state": "completed" }
+  ],
+  "notes": [
+    "Verifies q0/q0_other multi-question form folding alongside a concurrent forwarded subagent elicitation/create request.",
+    "Full UserInputRequest form folding and independent resolution assertions run in runtime/tests/antigravity_replay.rs."
+  ]
+}

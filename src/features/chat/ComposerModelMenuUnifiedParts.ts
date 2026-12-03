@@ -194,7 +194,7 @@ export function resolveEffortControls({
   const listed = [DEFAULT_EFFORT_DRAFT, ...draftEffort.levels];
   return {
     choices: (listed.includes(current) ? listed : [...listed, current]).map(
-      (value) => ({ value, name: value }),
+      (value) => ({ value, name: value === "xhigh" ? "Extra" : value }),
     ),
     currentValue: current,
     onPick: (value) => {

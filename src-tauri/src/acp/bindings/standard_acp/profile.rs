@@ -33,6 +33,55 @@ pub(crate) struct StandardAcpClientCapabilities {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StandardAcpCapabilityCeiling {
+    pub(crate) resume_session: bool,
+    pub(crate) load_session: bool,
+    pub(crate) native_session_import: bool,
+    pub(crate) native_session_compact: bool,
+    pub(crate) goal_set: bool,
+    pub(crate) active_turn_steer: bool,
+    pub(crate) prompt_images: bool,
+    pub(crate) dynamic_config: bool,
+    pub(crate) coalesce_streaming_deltas: bool,
+    pub(crate) collaboration_event_projection: bool,
+}
+
+impl StandardAcpCapabilityCeiling {
+    pub(crate) const FULL: Self = Self {
+        resume_session: true,
+        load_session: true,
+        native_session_import: true,
+        native_session_compact: true,
+        goal_set: true,
+        active_turn_steer: true,
+        prompt_images: true,
+        dynamic_config: true,
+        coalesce_streaming_deltas: true,
+        collaboration_event_projection: true,
+    };
+
+    /// Full ACP capabilities except unverified mid-turn steering (for arbitrary
+    /// user-configured Custom ACP servers).
+    pub(crate) const CUSTOM: Self = Self {
+        active_turn_steer: false,
+        ..Self::FULL
+    };
+
+    pub(crate) const CORE_ONLY: Self = Self {
+        resume_session: false,
+        load_session: false,
+        native_session_import: false,
+        native_session_compact: false,
+        goal_set: false,
+        active_turn_steer: false,
+        prompt_images: false,
+        dynamic_config: false,
+        coalesce_streaming_deltas: false,
+        collaboration_event_projection: false,
+    };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NpmPackageManifestRequirement {
     pub(crate) package_dir: &'static str,
     pub(crate) name: &'static str,
@@ -56,6 +105,7 @@ pub(crate) struct StandardAcpProfile {
     pub(crate) passthrough_env: &'static [&'static str],
     pub(crate) remediation: &'static str,
     pub(crate) agent_label: &'static str,
+    pub(crate) refusal_label: &'static str,
     pub(crate) session_mode: Option<&'static str>,
     pub(crate) launch_policy: StandardAcpLaunchPolicy,
     pub(crate) elicitation: bool,
@@ -67,7 +117,27 @@ pub(crate) struct StandardAcpProfile {
     /// Characterisation proved `session/close` even where the agent does not
     /// advertise it; otherwise only an advertised close is used.
     pub(crate) close_characterised: bool,
+    /// Extra CLI flag appended when `McpAdmission` includes any HTTP/SSE MCP server.
+    pub(crate) http_mcp_arg: Option<&'static str>,
+    /// Extra CLI flag appended when OS sandbox launch option is enabled.
+    pub(crate) sandbox_arg: Option<&'static str>,
+    /// Extra CLI flag repeated for each secondary project root.
+    pub(crate) add_dir_arg: Option<&'static str>,
+    /// Whether access enforcement delegates to the harness's advertised ACP session modes.
+    pub(crate) mode_governed_access: bool,
+    /// Curated session-capability ceiling enforced at registry and `initialize` negotiation.
+    pub(crate) capability_ceiling: StandardAcpCapabilityCeiling,
 }
+
+const ANTIGRAVITY_PASSTHROUGH_ENV: &[&str] = &[
+    "GEMINI_API_KEY",
+    "GOOGLE_GEMINI_BASE_URL",
+    "AGY_ADC_AUTH",
+    "GOOGLE_CLOUD_PROJECT",
+    "GOOGLE_CLOUD_LOCATION",
+    "GOOGLE_CLOUD_QUOTA_PROJECT",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+];
 
 const GEMINI_PASSTHROUGH_ENV: &[&str] = &[
     "GOOGLE_CLOUD_PROJECT",
@@ -78,12 +148,6 @@ const GEMINI_PASSTHROUGH_ENV: &[&str] = &[
 ];
 
 const CLAUDE_VENDOR_UPDATES: &[(&str, UnmappedUpdate)] = &[
-    (
-        "config_option_update",
-        UnmappedUpdate::Surfaced(
-            "Claude reported a configuration option change; Sage reads session configuration from its own negotiated state and grants the harness no authority over it",
-        ),
-    ),
     (
         "claude_nested_transcript",
         UnmappedUpdate::Surfaced(
@@ -147,11 +211,17 @@ pub(crate) const PROFILES: &[StandardAcpProfile] = &[
         passthrough_env: &[],
         remediation: "Retry first: Claude Code reads its sign-in again for each request. If it fails again, run claude auth login.",
         agent_label: "Claude",
+        refusal_label: "Claude Code",
         session_mode: None,
         launch_policy: StandardAcpLaunchPolicy::Inherit,
         elicitation: false,
         authenticate_on_auth_required: false,
         close_characterised: true,
+        http_mcp_arg: None,
+        sandbox_arg: None,
+        add_dir_arg: None,
+        mode_governed_access: false,
+        capability_ceiling: StandardAcpCapabilityCeiling::FULL,
     },
     StandardAcpProfile {
         harness_id: "gemini-cli",
@@ -171,11 +241,17 @@ pub(crate) const PROFILES: &[StandardAcpProfile] = &[
         passthrough_env: GEMINI_PASSTHROUGH_ENV,
         remediation: "Sign in by running gemini, or set GOOGLE_CLOUD_PROJECT before starting Sage if the account is a Google Workspace account.",
         agent_label: "Gemini CLI",
+        refusal_label: "Gemini CLI",
         session_mode: None,
         launch_policy: StandardAcpLaunchPolicy::Inherit,
         elicitation: false,
         authenticate_on_auth_required: false,
         close_characterised: true,
+        http_mcp_arg: None,
+        sandbox_arg: None,
+        add_dir_arg: None,
+        mode_governed_access: false,
+        capability_ceiling: StandardAcpCapabilityCeiling::FULL,
     },
     StandardAcpProfile {
         harness_id: "cursor-agent",
@@ -195,11 +271,17 @@ pub(crate) const PROFILES: &[StandardAcpProfile] = &[
         passthrough_env: &[],
         remediation: "Sign in by running cursor-agent login.",
         agent_label: "Cursor Agent",
+        refusal_label: "Cursor",
         session_mode: None,
         launch_policy: StandardAcpLaunchPolicy::Inherit,
         elicitation: false,
         authenticate_on_auth_required: false,
         close_characterised: true,
+        http_mcp_arg: None,
+        sandbox_arg: None,
+        add_dir_arg: None,
+        mode_governed_access: false,
+        capability_ceiling: StandardAcpCapabilityCeiling::FULL,
     },
     StandardAcpProfile {
         harness_id: "opencode",
@@ -224,11 +306,47 @@ pub(crate) const PROFILES: &[StandardAcpProfile] = &[
         passthrough_env: &[],
         remediation: "OpenCode ACP is unavailable in Sage until its live characterization is complete.",
         agent_label: "OpenCode",
+        refusal_label: "OpenCode",
         session_mode: Some("build"),
         launch_policy: StandardAcpLaunchPolicy::OpenCodeAskConfig,
         elicitation: false,
         authenticate_on_auth_required: false,
         close_characterised: true,
+        http_mcp_arg: None,
+        sandbox_arg: None,
+        add_dir_arg: None,
+        mode_governed_access: false,
+        capability_ceiling: StandardAcpCapabilityCeiling::CORE_ONLY,
+    },
+    StandardAcpProfile {
+        harness_id: "antigravity",
+        binding_id: "antigravity-acp",
+        launch: StandardAcpLaunch::DirectExecutable,
+        fixed_args: &["acp"],
+        version_probe_args: &["--version"],
+        version_shape: StandardAcpVersionShape::DottedNumeric,
+        client_capabilities: StandardAcpClientCapabilities {
+            read_text_file: true,
+            write_text_file: false,
+        },
+        package_manifest: None,
+        other_tool_label: "Tool",
+        task_tool_lifecycle: true,
+        vendor_updates: &[],
+        passthrough_env: ANTIGRAVITY_PASSTHROUGH_ENV,
+        remediation: "Run agy acp --login in a terminal, or configure GEMINI_API_KEY / Vertex AI ADC.",
+        agent_label: "Antigravity",
+        refusal_label: "Antigravity",
+        session_mode: None,
+        launch_policy: StandardAcpLaunchPolicy::Inherit,
+        elicitation: true,
+        authenticate_on_auth_required: true,
+        close_characterised: true,
+        http_mcp_arg: Some("--process-per-session"),
+        sandbox_arg: Some("--sandbox"),
+        add_dir_arg: Some("--add-dir"),
+        mode_governed_access: true,
+        capability_ceiling: StandardAcpCapabilityCeiling::FULL,
     },
 ];
 

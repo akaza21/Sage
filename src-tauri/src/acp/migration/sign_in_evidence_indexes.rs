@@ -7,7 +7,8 @@ pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
     match fingerprint::classify_connection(connection)? {
         SchemaClass::CurrentSignInEvidenceIndexes
         | SchemaClass::CurrentAgentFileWrites
-        | SchemaClass::CurrentCatalogCapabilities => {
+        | SchemaClass::CurrentCatalogCapabilities
+        | SchemaClass::CurrentTurnUsageLimitReset => {
             return Ok(());
         }
         SchemaClass::CurrentPrivateProjects => {}
@@ -181,6 +182,7 @@ mod tests {
         );
         agent_file_writes::apply(&mut connection).unwrap();
         catalog_capabilities::apply(&mut connection).unwrap();
+        turn_usage_limit_reset::apply(&mut connection).unwrap();
         assert_eq!(retained_rows(&connection), before);
         let migrated = database_fingerprint(&connection).unwrap();
         post_v18::apply(&mut connection).unwrap();

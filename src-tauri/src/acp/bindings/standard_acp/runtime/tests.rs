@@ -32,6 +32,9 @@ use super::super::{CustomAcpRegistration, StandardAcpBindingSource, StandardAcpR
 
 const SESSION: &str = "agent-session-1";
 
+mod antigravity_replay;
+mod m2_protocol;
+mod m3_protocol;
 mod session_info;
 mod title_read;
 
@@ -244,6 +247,7 @@ fn initialize_advertises_what_sage_implements_and_reads_the_agent() {
         request["params"]["clientCapabilities"],
         json!({
             "fs": {"readTextFile": false, "writeTextFile": true},
+            "auth": {"terminal": true},
             "terminal": false,
             "elicitation": {"form": {}, "url": {}}
         })
@@ -577,6 +581,38 @@ fn a_failed_authenticate_is_a_sign_in_notice_without_a_second_attempt() {
     assert!(matches!(failed, Err(AdapterRuntimeError::SignInRequired)));
     let notice = fixture.registration.sign_in_notice().expect("notice");
     assert!(!notice.contains("Sage signs in for you"), "{notice}");
+}
+
+#[test]
+fn multiple_agent_auth_methods_refuse_without_guessing_and_record_offered_methods() {
+    let mut fixture = custom_runtime("auth-multi");
+    initialize(
+        &mut fixture,
+        json!({}),
+        json!([
+            {"id": "oauth-personal", "name": "Google Account", "description": "Personal account"},
+            {"id": "oauth-business", "name": "Gemini Enterprise", "description": "Workspace account"},
+            {"id": "terminal-login", "name": "Terminal Login", "type": "terminal", "args": ["--login"]}
+        ]),
+    );
+    open_session(&mut fixture);
+    let refused = fixture.runtime.ingest(
+        &frame(json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -32000, "message": "Authentication required"}})),
+        &Mapper,
+    );
+    assert!(matches!(refused, Err(AdapterRuntimeError::SignInRequired)));
+    let detail = fixture.runtime.refusal_detail().expect("refusal detail");
+    assert_eq!(detail.offered_auth_methods().len(), 3);
+    assert_eq!(detail.offered_auth_methods()[0].id, "oauth-personal");
+    assert_eq!(
+        detail.offered_auth_methods()[0].description.as_deref(),
+        Some("Personal account")
+    );
+    assert_eq!(fixture.registration.offered_auth_methods().len(), 3);
+    assert_eq!(
+        fixture.registration.offered_auth_methods()[2].terminal_args,
+        ["--login"]
+    );
 }
 
 #[test]

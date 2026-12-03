@@ -120,6 +120,7 @@
   --color-accent-text: var(--color-blue-200);
   --color-brand-claude: #eb8a60;
   --color-brand-codex: var(--color-blue-300);
+  --color-brand-antigravity: #a78bfa;
   --color-accent-foreground: var(--color-text-inverse);
   --color-focus-ring: var(--color-accent-hover);
   --color-success: #7aae66;
@@ -912,6 +913,7 @@ textarea:disabled,
     --color-accent: LinkText;
     --color-brand-claude: LinkText;
     --color-brand-codex: LinkText;
+    --color-brand-antigravity: LinkText;
     --color-accent-hover: LinkText;
     --color-accent-muted: Canvas;
     --color-accent-text: LinkText;

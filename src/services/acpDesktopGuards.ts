@@ -26,16 +26,11 @@ export function safeText(value: unknown, maximumBytes: number): string | null {
 }
 
 export function safeMessage(value: unknown): string | null {
-  if (typeof value !== "string" || value.length === 0 || value.length > 8192) {
-    return null;
-  }
-  return utf8ByteLength(value) <= 8192 ? value : null;
+  return safeText(value, 8192) || null;
 }
 
 export function safeTimestamp(value: unknown): number | null {
-  return typeof value === "number" && Number.isSafeInteger(value)
-    ? value
-    : null;
+  return Number.isSafeInteger(value) ? (value as number) : null;
 }
 
 export function safeNullableIdentifier(
@@ -63,11 +58,10 @@ export function safeInt(
   min: number,
   max: number,
 ): number | null {
-  return typeof value === "number" &&
-    Number.isSafeInteger(value) &&
-    value >= min &&
-    value <= max
-    ? value
+  return Number.isSafeInteger(value) &&
+    (value as number) >= min &&
+    (value as number) <= max
+    ? (value as number)
     : null;
 }
 

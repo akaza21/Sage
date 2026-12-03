@@ -152,6 +152,8 @@ impl RuntimeSlot {
                 };
                 self.config.publish(owner);
                 self.goal.publish(owner);
+                drop(state);
+                self.commands.publish(owner);
                 Ok(())
             }
             State::StartingRecovery { owner: current } | State::Recovery { owner: current, .. }

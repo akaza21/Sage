@@ -1,0 +1,36 @@
+{
+  "scenario": "cancel-steer-eof",
+  "harness": "antigravity",
+  "handshake": "session",
+  "turn": { "terminal": "cancelled" },
+  "events": [
+    { "event": "sessionReady", "loaded": false },
+    { "event": "turn", "state": "running" },
+    {
+      "event": "item",
+      "externalItemId": "agent-message:3",
+      "kind": "text",
+      "lifecycle": "streaming",
+      "text": "Starting full "
+    },
+    {
+      "event": "item",
+      "externalItemId": "agent-message:3",
+      "kind": "text",
+      "lifecycle": "streaming",
+      "text": "Starting full audit.Narrowing to "
+    },
+    {
+      "event": "item",
+      "externalItemId": "agent-message:3",
+      "kind": "text",
+      "lifecycle": "streaming",
+      "text": "Starting full audit.Narrowing to src-tauri."
+    },
+    { "event": "turn", "state": "cancelled" }
+  ],
+  "notes": [
+    "Verifies mid-turn steer session/prompt (id 4) non-terminal response, echoed user_message_chunk absorption, and session/cancel settling the primary turn as cancelled.",
+    "Barrier-gated defer_cancel, mid-turn Steer (closing pre-steer text before the steered user bubble), and unexpected EOF/crash coalesce drain via unfinished_replies() run in runtime/tests/antigravity_replay.rs."
+  ]
+}

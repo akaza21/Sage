@@ -52,7 +52,7 @@ fn restart_recovery_commits_delivery_unknown_and_converges_to_cold_zero_runtime(
          CREATE TABLE items(id TEXT PRIMARY KEY,session_id TEXT,runtime_epoch INTEGER,kind TEXT,lifecycle TEXT,tool_state TEXT,revision INTEGER,updated_at INTEGER,terminal_at INTEGER,turn_id TEXT,ordinal INTEGER,payload_json TEXT);
          CREATE TABLE session_activities(id TEXT PRIMARY KEY,session_id TEXT,runtime_epoch INTEGER,lifecycle TEXT,revision INTEGER,updated_at INTEGER,terminal_at INTEGER);
          CREATE TABLE server_requests(id TEXT PRIMARY KEY,session_id TEXT,runtime_epoch INTEGER,state TEXT,revision INTEGER,updated_at INTEGER,resolved_at INTEGER);
-         CREATE TABLE acp_turn_terminal_reasons(project_id TEXT,chat_id TEXT,session_id TEXT,turn_id TEXT,runtime_epoch INTEGER,kind TEXT,message TEXT,remediation TEXT,created_at INTEGER,PRIMARY KEY(session_id,runtime_epoch,turn_id));
+         CREATE TABLE acp_turn_terminal_reasons(project_id TEXT,chat_id TEXT,session_id TEXT,turn_id TEXT,runtime_epoch INTEGER,kind TEXT,message TEXT,remediation TEXT,resets_at_ms INTEGER,created_at INTEGER,PRIMARY KEY(session_id,runtime_epoch,turn_id));
          CREATE TABLE session_facts(project_id TEXT, chat_id TEXT, session_id TEXT, sequence INTEGER, turn_id TEXT, kind TEXT, payload_json TEXT, payload_bytes INTEGER, payload_digest TEXT, projection_revision INTEGER, created_at INTEGER, PRIMARY KEY(session_id,sequence));
          CREATE TABLE acp_session_usage(session_id TEXT PRIMARY KEY, fact_count INTEGER, fact_bytes INTEGER, payload_bytes INTEGER, revision INTEGER);
          CREATE TABLE acp_project_usage(project_id TEXT PRIMARY KEY, fact_count INTEGER, payload_bytes INTEGER, revision INTEGER);
@@ -202,7 +202,7 @@ fn recovery_connection() -> Connection {
          CREATE TABLE items(id TEXT PRIMARY KEY,session_id TEXT,runtime_epoch INTEGER,kind TEXT,lifecycle TEXT,tool_state TEXT,revision INTEGER,updated_at INTEGER,terminal_at INTEGER,turn_id TEXT,ordinal INTEGER,payload_json TEXT);
          CREATE TABLE session_activities(id TEXT PRIMARY KEY,session_id TEXT,runtime_epoch INTEGER,lifecycle TEXT,revision INTEGER,updated_at INTEGER,terminal_at INTEGER);
          CREATE TABLE server_requests(id TEXT PRIMARY KEY,session_id TEXT,runtime_epoch INTEGER,state TEXT,revision INTEGER,updated_at INTEGER,resolved_at INTEGER);
-         CREATE TABLE acp_turn_terminal_reasons(project_id TEXT,chat_id TEXT,session_id TEXT,turn_id TEXT,runtime_epoch INTEGER,kind TEXT,message TEXT,remediation TEXT,created_at INTEGER,PRIMARY KEY(session_id,runtime_epoch,turn_id));
+         CREATE TABLE acp_turn_terminal_reasons(project_id TEXT,chat_id TEXT,session_id TEXT,turn_id TEXT,runtime_epoch INTEGER,kind TEXT,message TEXT,remediation TEXT,resets_at_ms INTEGER,created_at INTEGER,PRIMARY KEY(session_id,runtime_epoch,turn_id));
          CREATE TABLE session_facts(project_id TEXT, chat_id TEXT, session_id TEXT, sequence INTEGER, turn_id TEXT, kind TEXT, payload_json TEXT, payload_bytes INTEGER, payload_digest TEXT, projection_revision INTEGER, created_at INTEGER, PRIMARY KEY(session_id,sequence));
          CREATE TABLE acp_session_usage(session_id TEXT PRIMARY KEY, fact_count INTEGER, fact_bytes INTEGER, payload_bytes INTEGER, revision INTEGER);
          CREATE TABLE acp_project_usage(project_id TEXT PRIMARY KEY, fact_count INTEGER, payload_bytes INTEGER, revision INTEGER);
@@ -377,6 +377,7 @@ fn replaying_a_zero_process_recovery_keeps_the_first_terminal_reason() {
         reason: TurnTerminalReason::HarnessExited,
         message: Some("harness process exited with code 1".to_owned()),
         remediation: None,
+        resets_at_ms: None,
     };
     recover_runtime_after_zero_process(&mut connection, zero_process_command(first)).unwrap();
     let replay = recover_runtime_after_zero_process(
@@ -401,8 +402,9 @@ fn a_reason_the_harness_reported_before_the_runtime_was_lost_is_kept() {
     let mut connection = recovery_connection();
     connection
         .execute(
-            "INSERT INTO acp_turn_terminal_reasons VALUES
-             ('project-one','chat-one','session-one','turn-one',1,'authRequired','Sign in',NULL,40)",
+            "INSERT INTO acp_turn_terminal_reasons
+             (project_id,chat_id,session_id,turn_id,runtime_epoch,kind,message,remediation,created_at)
+             VALUES ('project-one','chat-one','session-one','turn-one',1,'authRequired','Sign in',NULL,40)",
             [],
         )
         .unwrap();
@@ -483,6 +485,7 @@ fn a_runtime_loss_after_a_harness_error_keeps_that_error_as_the_message() {
         reason: TurnTerminalReason::HarnessExited,
         message: Some("harness process exited with code 1".to_owned()),
         remediation: None,
+        resets_at_ms: None,
     };
     recover_runtime_after_zero_process(&mut connection, zero_process_command(lost)).unwrap();
     assert_eq!(
@@ -507,6 +510,7 @@ fn a_retry_attempt_error_does_not_hide_the_runtime_loss_message() {
         reason: TurnTerminalReason::HarnessExited,
         message: Some("harness process exited with code 1".to_owned()),
         remediation: None,
+        resets_at_ms: None,
     };
     recover_runtime_after_zero_process(&mut connection, zero_process_command(lost)).unwrap();
     assert_eq!(
@@ -522,6 +526,7 @@ fn an_unrecordable_reason_text_never_aborts_recovery() {
         reason: TurnTerminalReason::Other,
         message: Some("é".repeat(5000)),
         remediation: Some(" \n ".to_owned()),
+        resets_at_ms: None,
     };
     let report =
         recover_runtime_after_zero_process(&mut connection, zero_process_command(malformed))
@@ -583,6 +588,7 @@ fn a_notice_on_the_turn_never_becomes_the_runtime_loss_message() {
         reason: TurnTerminalReason::HarnessExited,
         message: Some("harness process exited with code 1".to_owned()),
         remediation: None,
+        resets_at_ms: None,
     };
     recover_runtime_after_zero_process(&mut connection, zero_process_command(lost)).unwrap();
     assert_eq!(

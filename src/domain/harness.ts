@@ -50,12 +50,25 @@ export function harnessUnavailableReason(
 
 import type { SessionAccessModeCapability } from "./sessionAccessMode";
 
-export type HarnessBrand = "claude" | "codex" | "opencode" | "pi";
+export type HarnessBrand =
+  "antigravity" | "claude" | "codex" | "opencode" | "pi";
+
+export type OfferedAuthKind = "agent" | "envVar" | "terminal" | "other";
+
+export interface OfferedAuthMethod {
+  id: string;
+  name: string;
+  description?: string | null;
+  kind: OfferedAuthKind;
+  terminalArgs?: readonly string[];
+  envVar?: string | null;
+}
 
 export interface HarnessSignIn {
   command: string;
   hint: string;
   statusCheck?: "claudeCli";
+  offeredMethods?: readonly OfferedAuthMethod[];
 }
 
 export interface HarnessUpdate {
@@ -168,10 +181,9 @@ export interface ModelOption {
 export function harnessIconKind(
   name: string | null | undefined,
 ): HarnessBrand | undefined {
-  if (/claude/i.test(name ?? "")) return "claude";
-  if (/codex/i.test(name ?? "")) return "codex";
-  if (/opencode/i.test(name ?? "")) return "opencode";
+  if (!name) return undefined;
+  const match = /(antigravity|claude|codex|opencode)/i.exec(name);
+  if (match) return match[1].toLowerCase() as HarnessBrand;
   // Pi alone: forks such as Oh My Pi keep the generic mark.
-  if (/^pi$/i.test(name?.trim() ?? "")) return "pi";
-  return undefined;
+  return /^pi$/i.test(name.trim()) ? "pi" : undefined;
 }

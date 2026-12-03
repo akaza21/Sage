@@ -257,12 +257,8 @@ const STANDARD_UNMAPPED_UPDATES: &[(&str, UnmappedUpdate)] = &[
     ("user_message_chunk", UnmappedUpdate::Absorbed),
     ("available_commands_update", UnmappedUpdate::Absorbed),
     ("session_info_update", UnmappedUpdate::Absorbed),
-    (
-        "current_mode_update",
-        UnmappedUpdate::Surfaced(
-            "The harness reported a session mode change Sage does not yet project",
-        ),
-    ),
+    ("current_mode_update", UnmappedUpdate::Absorbed),
+    ("config_option_update", UnmappedUpdate::Absorbed),
 ];
 
 pub(crate) fn unmapped_update(profile: &StandardAcpProfile, kind: &str) -> UnmappedUpdate {
@@ -392,12 +388,10 @@ mod tests {
             "available_commands_update",
             "session_info_update",
             "user_message_chunk",
+            "current_mode_update",
+            "config_option_update",
         ] {
             assert_eq!(unmapped_update(claude, kind), UnmappedUpdate::Absorbed);
         }
-        assert!(matches!(
-            unmapped_update(claude, "current_mode_update"),
-            UnmappedUpdate::Surfaced(_)
-        ));
     }
 }

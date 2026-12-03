@@ -1361,6 +1361,46 @@ describe("safeAcpMutationResponse", () => {
       ),
     ).toBeNull();
   });
+
+  it("decodes usageLimit terminalReason with optional positive resetsAtMs", () => {
+    const decoded = safeAcpMutationResponse(
+      mutation({
+        turns: [
+          turn({
+            state: "failed",
+            terminalReason: {
+              kind: "usageLimit",
+              message: "Rate limited",
+              resetsAtMs: 1_796_292_000_000,
+            },
+          }),
+        ],
+      }),
+    );
+    expect(decoded?.projection.turns[0]?.terminalReason).toEqual({
+      kind: "usageLimit",
+      message: "Rate limited",
+      resetsAtMs: 1_796_292_000_000,
+    });
+
+    for (const badReset of [0, -1000, 12.5, "1796292000000"]) {
+      expect(
+        safeAcpMutationResponse(
+          mutation({
+            turns: [
+              turn({
+                state: "failed",
+                terminalReason: {
+                  kind: "usageLimit",
+                  resetsAtMs: badReset,
+                },
+              }),
+            ],
+          }),
+        ),
+      ).toBeNull();
+    }
+  });
 });
 
 it("decodes a native Goal notice and rejects an out-of-range runtime epoch", () => {

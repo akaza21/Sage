@@ -6,6 +6,7 @@ pub(super) fn normalize(
     reason: TurnTerminalReason,
     message: Option<SafeText<8192>>,
     remediation: Option<&'static str>,
+    resets_at_ms: Option<i64>,
     now_millis: i64,
 ) -> NormalizedFact {
     let message = message.map(|message| message.as_str().to_owned());
@@ -18,6 +19,7 @@ pub(super) fn normalize(
             reason,
             message,
             remediation,
+            resets_at_ms: resets_at_ms.filter(|ts| *ts > 0),
             now_millis,
         },
         bytes,

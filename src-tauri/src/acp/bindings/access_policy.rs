@@ -19,10 +19,38 @@ pub(crate) struct NativeAccessMode {
     pub(crate) session_mode: &'static str,
 }
 
+pub(crate) const ANTIGRAVITY_ACCESS_MODES: &[NativeAccessMode] = &[
+    NativeAccessMode {
+        id: SessionAccessMode::Ask,
+        label: "Ask each time",
+        description: "Review permission requests before tool execution.",
+        session_mode: "default",
+    },
+    NativeAccessMode {
+        id: SessionAccessMode::AcceptEdits,
+        label: "Accept edits",
+        description: "File edits apply automatically; commands and other tools still ask.",
+        session_mode: "accept-edits",
+    },
+    NativeAccessMode {
+        id: SessionAccessMode::Plan,
+        label: "Plan",
+        description: "Plan without modifying workspace files.",
+        session_mode: "plan",
+    },
+    NativeAccessMode {
+        id: SessionAccessMode::Auto,
+        label: "Auto",
+        description: "Antigravity runs actions judged safe inside the OS sandbox and asks for the rest.",
+        session_mode: "auto",
+    },
+];
+
 /// The curated binding's native access modes.
 fn native_access_modes(binding: &str) -> &'static [NativeAccessMode] {
     match binding {
         "claude-code-sdk" => super::claude::CLAUDE_SDK_ACCESS_MODES,
+        "antigravity-acp" => ANTIGRAVITY_ACCESS_MODES,
         _ => &[],
     }
 }
@@ -720,6 +748,61 @@ mod tests {
                 .map(|mode| mode.id)
                 .collect::<Vec<_>>(),
             vec![ReadOnly]
+        );
+    }
+
+    #[test]
+    fn antigravity_access_modes_govern_native_acp_modes_without_full_access() {
+        use SessionAccessMode::{
+            AcceptEdits, Ask, Auto, FullAccess, Plan, ReadOnly, WorkspaceWrite,
+        };
+        let registry = crate::acp::bindings::registry::BindingRegistry::default();
+        assert_eq!(
+            governs_session_modes(&registry, "antigravity-acp"),
+            Some(true)
+        );
+        let wire = serde_json::to_value(access_modes("antigravity-acp", "1.5.19", true)).unwrap();
+        assert_eq!(
+            wire.as_array()
+                .unwrap()
+                .iter()
+                .map(|mode| (
+                    mode["id"].clone(),
+                    mode["sessionModeId"].clone(),
+                    mode["fallback"].clone()
+                ))
+                .collect::<Vec<_>>(),
+            vec![
+                (json!("ask"), json!("default"), json!(false)),
+                (json!("acceptEdits"), json!("accept-edits"), json!(false)),
+                (json!("plan"), json!("plan"), json!(false)),
+                (json!("auto"), json!("auto"), json!(true)),
+            ]
+        );
+        for (mode, native) in [
+            (Ask, Some("default")),
+            (AcceptEdits, Some("accept-edits")),
+            (Plan, Some("plan")),
+            (Auto, Some("auto")),
+            (FullAccess, None),
+            (ReadOnly, None),
+            (WorkspaceWrite, None),
+        ] {
+            assert_eq!(session_mode("antigravity-acp", mode), native, "{mode:?}");
+        }
+        assert!(lists_mode(&registry, "antigravity-acp", Ask));
+        assert!(lists_mode(&registry, "antigravity-acp", AcceptEdits));
+        assert!(lists_mode(&registry, "antigravity-acp", Plan));
+        assert!(lists_mode(&registry, "antigravity-acp", Auto));
+        assert!(!lists_mode(&registry, "antigravity-acp", FullAccess));
+        assert!(!lists_mode(&registry, "antigravity-acp", ReadOnly));
+        assert_eq!(
+            effective_mode("antigravity-acp", "1.5.19", None, true),
+            Some(Auto)
+        );
+        assert_eq!(
+            effective_mode("antigravity-acp", "1.5.19", Some(FullAccess), true),
+            None
         );
     }
 }

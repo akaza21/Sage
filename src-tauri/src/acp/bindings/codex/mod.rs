@@ -46,7 +46,7 @@ pub(crate) use auth::{
     run_api_key_protocol, run_login_protocol, run_logout_protocol,
 };
 pub(crate) use child_transcript::{
-    NativeSessionsPage, NativeTurnsPage, normalize_child_user_message,
+    NativeSessionSummary, NativeSessionsPage, NativeTurnsPage, normalize_child_user_message,
 };
 pub(crate) use degrade::is_desktop_fixture_protocol;
 pub(crate) use discovery::{

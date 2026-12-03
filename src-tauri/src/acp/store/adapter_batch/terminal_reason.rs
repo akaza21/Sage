@@ -10,6 +10,7 @@ pub(crate) struct TurnTerminalReasonCommand {
     pub reason: TurnTerminalReason,
     pub message: Option<String>,
     pub remediation: Option<String>,
+    pub resets_at_ms: Option<i64>,
     pub now_millis: i64,
 }
 
@@ -18,12 +19,13 @@ pub(super) fn apply(
     owner: &AdapterStoreOwner,
     command: &TurnTerminalReasonCommand,
 ) -> Result<bool, StoreError> {
-    crate::acp::store::terminal_reason::record_in(
+    crate::acp::store::terminal_reason::record_in_with_reset(
         transaction,
         owner.into(),
         command.reason,
         command.message.as_deref(),
         command.remediation.as_deref(),
+        command.resets_at_ms,
         command.now_millis,
     )
 }

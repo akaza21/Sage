@@ -16,8 +16,8 @@ use super::{
     admission::{StandardAcpLaunchExtension, admit_extended},
     custom_executable::check_custom_executable,
     profile::{
-        StandardAcpClientCapabilities, StandardAcpLaunch, StandardAcpLaunchPolicy,
-        StandardAcpProfile, StandardAcpVersionShape,
+        StandardAcpCapabilityCeiling, StandardAcpClientCapabilities, StandardAcpLaunch,
+        StandardAcpLaunchPolicy, StandardAcpProfile, StandardAcpVersionShape,
     },
 };
 
@@ -43,11 +43,17 @@ const fn custom_profile(id: &'static str) -> StandardAcpProfile {
         passthrough_env: &[],
         remediation: "Complete the agent's sign-in outside Sage, then try again.",
         agent_label: "The agent",
+        refusal_label: "the harness",
         session_mode: None,
         launch_policy: StandardAcpLaunchPolicy::Inherit,
         elicitation: true,
         authenticate_on_auth_required: true,
         close_characterised: false,
+        http_mcp_arg: None,
+        sandbox_arg: None,
+        add_dir_arg: None,
+        mode_governed_access: false,
+        capability_ceiling: StandardAcpCapabilityCeiling::CUSTOM,
     }
 }
 
@@ -81,6 +87,7 @@ pub(crate) struct CustomAcpRegistration {
     profile: &'static StandardAcpProfile,
     state: Mutex<State>,
     sign_in: Mutex<Option<String>>,
+    sign_in_methods: Mutex<Vec<sage_domain::harness::OfferedAuthMethod>>,
 }
 
 impl CustomAcpRegistration {
@@ -89,6 +96,7 @@ impl CustomAcpRegistration {
             profile: CUSTOM_PROFILES.get(slot.checked_sub(1)?)?,
             state: Mutex::new(State::Pending),
             sign_in: Mutex::new(None),
+            sign_in_methods: Mutex::new(Vec::new()),
         })
     }
 
@@ -139,6 +147,10 @@ impl CustomAcpRegistration {
 
     fn clear_sign_in(&self) {
         *self.sign_in.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.sign_in_methods
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     pub(crate) fn display_name(&self) -> Option<String> {
@@ -189,6 +201,13 @@ impl CustomAcpRegistration {
             .clone()
     }
 
+    pub(crate) fn offered_auth_methods(&self) -> Vec<sage_domain::harness::OfferedAuthMethod> {
+        self.sign_in_methods
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     fn unavailable_of(&self, state: &State) -> CustomAcpUnavailable {
         match state {
             State::Pending => CustomAcpUnavailable::Pending,
@@ -213,6 +232,13 @@ impl StandardAcpBindingSource for CustomAcpRegistration {
     fn record_sign_in(&self, notice: &str) {
         let notice: String = notice.chars().take(NOTICE_CHARS).collect();
         *self.sign_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(notice);
+    }
+
+    fn record_sign_in_methods(&self, methods: Vec<sage_domain::harness::OfferedAuthMethod>) {
+        *self
+            .sign_in_methods
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = methods;
     }
 
     fn session_ready(&self) {

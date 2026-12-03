@@ -1,0 +1,12 @@
+{
+  "scenario": "auth-required",
+  "harness": "antigravity",
+  "handshake": "signInRequired",
+  "blocker": "session/new (id 2) returns -32000 Authentication required with 5 offered authMethods; the full multi-method refusal, authenticate, and follow-up session/new flow is replayed through StandardAcpRuntime in runtime/tests/antigravity_replay.rs",
+  "turn": { "terminal": "none" },
+  "events": [],
+  "notes": [
+    "Captures the live agy acp v1.5.19 initialize authMethods set (4 untyped agent methods plus terminal-login when clientCapabilities.auth.terminal is true).",
+    "Verifies that StandardAcpHandshake classifies -32000 as signInRequired and emits no transcript events."
+  ]
+}

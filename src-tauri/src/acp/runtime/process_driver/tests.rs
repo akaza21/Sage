@@ -1239,6 +1239,7 @@ fn malformed_pump_input_process_exit_and_mandatory_failure_all_request_teardown(
                     "harness sent a malformed protocol frame: invalid JSON syntax".to_owned()
                 ),
                 remediation: None,
+                resets_at_ms: None,
             })
         );
 
@@ -1263,6 +1264,7 @@ fn malformed_pump_input_process_exit_and_mandatory_failure_all_request_teardown(
                 reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
                 message: Some("harness process exited with code 17".to_owned()),
                 remediation: None,
+                resets_at_ms: None,
             })
         );
 
@@ -1314,6 +1316,7 @@ fn refused_protocol_version_reports_the_exact_observed_value() {
                     .to_owned(),
             ),
             remediation: None,
+            resets_at_ms: None,
         })
     );
 }
@@ -1380,6 +1383,7 @@ fn process_exit_admits_stdout_the_reader_has_not_delivered_yet() {
                 reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
                 message: Some("harness process exited with code 17".to_owned()),
                 remediation: None,
+                resets_at_ms: None,
             })
         );
     });
@@ -1413,6 +1417,7 @@ fn reader_eof_processed_before_watcher_exit_preserves_the_observed_exit_code() {
                 reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
                 message: Some("harness process exited with code 17".to_owned()),
                 remediation: None,
+                resets_at_ms: None,
             })
         );
     });
@@ -1502,6 +1507,7 @@ fn cancel_after_process_exit_never_writes_to_dead_stdin() {
                 reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
                 message: Some("harness process exited with code 17".to_owned()),
                 remediation: None,
+                resets_at_ms: None,
             })
         );
     });
@@ -1674,6 +1680,7 @@ fn final_drain_failure_cannot_replace_the_known_process_exit() {
                 reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
                 message: Some("harness process exited with code 17".to_owned()),
                 remediation: None,
+                resets_at_ms: None,
             })
         );
     });
@@ -1711,6 +1718,7 @@ fn delivery_unknown_after_process_exit_keeps_the_durable_harness_exited_reason()
                 reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
                 message: Some("harness process exited with code 17".to_owned()),
                 remediation: None,
+                resets_at_ms: None,
             })
         );
     });
@@ -1742,6 +1750,7 @@ fn failed_immediate_termination_retries_and_reports_the_failure_with_the_exit_de
                 reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
                 message: Some("harness process exited with code 17".to_owned()),
                 remediation: None,
+                resets_at_ms: None,
             })
         );
     });
@@ -1774,6 +1783,7 @@ fn close_session_after_process_exit_never_writes_to_dead_stdin() {
                 reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
                 message: Some("harness process exited with code 17".to_owned()),
                 remediation: None,
+                resets_at_ms: None,
             })
         );
     });
@@ -1833,6 +1843,7 @@ fn permission_resolution_after_process_exit_never_writes_to_dead_stdin() {
                 reason: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
                 message: Some("harness process exited with code 17".to_owned()),
                 remediation: None,
+                resets_at_ms: None,
             })
         );
     });

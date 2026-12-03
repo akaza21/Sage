@@ -21,20 +21,21 @@ const SESSION_KEYS = [
   "totalTokens",
 ] as const;
 
+const nonNeg = (v: unknown): v is number =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0;
+
 const okSession = (v: unknown) =>
   v === null ||
   (isRecord(v) &&
     SESSION_KEYS.every((k) => bounded(v[k], Number.MAX_SAFE_INTEGER)) &&
-    (v.costUsd === null ||
-      (typeof v.costUsd === "number" &&
-        Number.isFinite(v.costUsd) &&
-        v.costUsd >= 0)));
+    (v.costUsd === null || nonNeg(v.costUsd)));
 
 export function decodeUsageState(v: unknown): AcpUsageState | null {
   if (!isRecord(v)) return null;
   if (isOneOf(v.kind, ["unsupported", "offline", "unavailable"] as const))
     return { kind: v.kind };
   const s = v.snapshot;
+  const c = isRecord(s) ? s.remainingCredits : null;
   return v.kind === "usage" &&
     isRecord(s) &&
     (s.plan === null || safeText(s.plan, 128)) &&
@@ -42,7 +43,8 @@ export function decodeUsageState(v: unknown): AcpUsageState | null {
     Array.isArray(s.windows) &&
     s.windows.length <= 8 &&
     s.windows.every(okWin) &&
-    okSession(s.session)
+    okSession(s.session) &&
+    (c === undefined || nonNeg(c))
     ? ({
         kind: "usage",
         snapshot: {
@@ -50,6 +52,7 @@ export function decodeUsageState(v: unknown): AcpUsageState | null {
           limitReached: s.limitReached,
           windows: s.windows,
           session: s.session,
+          ...(c === undefined ? {} : { remainingCredits: c }),
         },
       } as AcpUsageState)
     : null;

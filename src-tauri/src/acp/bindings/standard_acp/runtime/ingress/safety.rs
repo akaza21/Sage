@@ -51,9 +51,27 @@ impl StandardAcpRuntime {
                 Vec::new(),
             );
         }
-        // Session metadata can arrive after the prompt has completed. Consume
-        // it before the turn translator, retaining the bound session identity.
-        if value["params"]["update"]["sessionUpdate"] == "session_info_update" {
+        // During `session/load`, buffer `available_commands_update` while
+        // absorbing replayed transcript chunks before the session opens.
+        if self.active.is_none()
+            && let Some(expected_id) = self.loading_session_id().map(str::to_owned)
+        {
+            let _ = crate::acp::bindings::standard_acp::surface::update_commands(
+                &value,
+                &expected_id,
+                &mut self.loading_commands,
+            )?;
+            return AdapterBatch::new(vec![SharedEvent::Absorbed], Vec::new());
+        }
+        // Session metadata and config updates can arrive outside or during a turn.
+        let update_kind = value["params"]["update"]["sessionUpdate"].as_str();
+        if update_kind == Some("config_option_update") {
+            return self.handle_config_option_update(&value);
+        }
+        if update_kind == Some("current_mode_update") {
+            return self.handle_current_mode_update(&value);
+        }
+        if update_kind == Some("session_info_update") {
             let active = self.active.as_ref().ok_or(AdapterRuntimeError::Frame)?;
             if value["params"]["sessionId"].as_str() != Some(active.external_id.as_str()) {
                 return Err(AdapterRuntimeError::Frame);
@@ -99,16 +117,33 @@ impl StandardAcpRuntime {
             .translator
             .translate_notification_value(value, &MapperBridge(resources))
             .map_err(map_translation)?;
+        let events = if self.profile.capability_ceiling.coalesce_streaming_deltas {
+            active.coalescer.push(events, std::time::Instant::now())
+        } else {
+            events
+        };
         let access_mode = active.turn.as_ref().map(|turn| turn.access_mode);
         let unexpected_completion = events.iter().any(|event| {
-            let StandardEvent::Item {
-                external_key,
-                tool_state: Some(ToolState::Completed),
-                payload: NormalizedPayload::ToolCall { category, .. },
-                ..
-            } = event
-            else {
-                return false;
+            let (external_key, category) = match event {
+                StandardEvent::Item {
+                    external_key,
+                    tool_state: Some(ToolState::Completed),
+                    payload: NormalizedPayload::ToolCall { category, .. },
+                    ..
+                } => (external_key, *category),
+                StandardEvent::Item {
+                    external_key,
+                    lifecycle: sage_acp_protocol::lifecycle::ItemLifecycle::Completed,
+                    payload: NormalizedPayload::Collaboration { agent_states, .. },
+                    ..
+                } if agent_states
+                    .as_slice()
+                    .iter()
+                    .any(|(_, state)| state.as_str() == "completed") =>
+                {
+                    (external_key, ToolCategory::Subagent)
+                }
+                _ => return false,
             };
             if matches!(
                 category,
@@ -116,35 +151,103 @@ impl StandardAcpRuntime {
             ) {
                 return false;
             }
-            match access_mode {
-                Some(
-                    sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
-                    | sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits
-                    | sage_acp_protocol::access_mode::SessionAccessMode::Plan
-                    | sage_acp_protocol::access_mode::SessionAccessMode::Auto
-                    | sage_acp_protocol::access_mode::SessionAccessMode::FullAccess,
-                ) => true,
-                Some(sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite)
-                | Some(sage_acp_protocol::access_mode::SessionAccessMode::Ask) => {
-                    !self.permissions.values().any(|record| {
-                        record.tool_id == external_key.as_str()
-                            && matches!(
-                                record.reply,
-                                PermissionReply::AllowOnce | PermissionReply::AllowAlways
+            let has_written_permission = self.permissions.values().any(|record| {
+                record.tool_id == external_key.as_str()
+                    && matches!(
+                        record.reply,
+                        PermissionReply::AllowOnce | PermissionReply::AllowAlways
+                    )
+                    && record.state == PermissionState::Written
+            });
+            let has_written_elicitation = category == ToolCategory::Other
+                && self.elicitations.values().any(|intent| {
+                    intent.admits_tool_completion(external_key.as_str(), turn_request_id)
+                });
+            let has_written_approval = has_written_permission || has_written_elicitation;
+            let unapproved_bound_request = self.permissions.values().any(|record| {
+                record.tool_id == external_key.as_str()
+                    && Some(record.turn_request_id) == turn_request_id
+                    && !(matches!(
+                        record.reply,
+                        PermissionReply::AllowOnce | PermissionReply::AllowAlways
+                    ) && record.state == PermissionState::Written)
+            }) || (!has_written_elicitation
+                && self
+                    .elicitations
+                    .values()
+                    .any(|intent| intent.bound_to_tool(external_key.as_str())));
+            if self.profile.mode_governed_access {
+                match access_mode {
+                    Some(sage_acp_protocol::access_mode::SessionAccessMode::Auto) => {
+                        unapproved_bound_request
+                    }
+                    Some(sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits) => {
+                        unapproved_bound_request
+                            || (matches!(
+                                category,
+                                ToolCategory::Delete | ToolCategory::Move | ToolCategory::Execute
+                            ) && !has_written_approval)
+                    }
+                    Some(sage_acp_protocol::access_mode::SessionAccessMode::Ask) => {
+                        unapproved_bound_request
+                            || (matches!(
+                                category,
+                                ToolCategory::Edit
+                                    | ToolCategory::Delete
+                                    | ToolCategory::Move
+                                    | ToolCategory::Execute
+                            ) && !has_written_approval)
+                    }
+                    Some(sage_acp_protocol::access_mode::SessionAccessMode::Plan) => {
+                        unapproved_bound_request
+                            || matches!(
+                                category,
+                                ToolCategory::Edit
+                                    | ToolCategory::Execute
+                                    | ToolCategory::Delete
+                                    | ToolCategory::Move
                             )
-                            && record.state == PermissionState::Written
-                    })
+                    }
+                    Some(
+                        sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+                        | sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite
+                        | sage_acp_protocol::access_mode::SessionAccessMode::FullAccess,
+                    ) => true,
+                    None => false,
                 }
-                _ => false,
+            } else {
+                match access_mode {
+                    Some(
+                        sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+                        | sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits
+                        | sage_acp_protocol::access_mode::SessionAccessMode::Plan
+                        | sage_acp_protocol::access_mode::SessionAccessMode::Auto
+                        | sage_acp_protocol::access_mode::SessionAccessMode::FullAccess,
+                    ) => true,
+                    Some(sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite)
+                    | Some(sage_acp_protocol::access_mode::SessionAccessMode::Ask) => {
+                        !has_written_approval
+                    }
+                    _ => false,
+                }
             }
         });
         if unexpected_completion {
+            if let Some(active) = self.active.as_mut() {
+                active.coalescer.clear();
+            }
             let cancel = self.cancel()?;
             self.safety_alerted = true;
             self.close_pending = true;
             let (code, mode) = match access_mode {
                 Some(sage_acp_protocol::access_mode::SessionAccessMode::WorkspaceWrite) => {
                     ("workspaceWriteSafetyViolation", "WorkspaceWrite")
+                }
+                Some(sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits) => {
+                    ("acceptEditsSafetyViolation", "AcceptEdits mode")
+                }
+                Some(sage_acp_protocol::access_mode::SessionAccessMode::Plan) => {
+                    ("planSafetyViolation", "Plan mode")
                 }
                 Some(sage_acp_protocol::access_mode::SessionAccessMode::Ask) => {
                     ("askSafetyViolation", "Ask mode")

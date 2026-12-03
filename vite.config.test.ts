@@ -223,6 +223,8 @@ const REQUIRED_DYNAMIC_FACADES = [
   "src/features/chat/acp/TurnEditSummary.tsx",
   // The background terminal strip loads only while one runs.
   "src/features/chat/acp/BackgroundTerminals.tsx",
+  // Multi-method ACP auth picker loads only when a harness offers >1 authMethods.
+  "src/features/harness/AcpAuthMethodPicker.tsx",
   "src/features/harness/HarnessSignInStatus.tsx",
   // The Chat search dialog loads on the first Search chats request.
   "src/features/chatSearch/ChatSearchControl.tsx",
@@ -275,11 +277,13 @@ const REQUIRED_DYNAMIC_FACADES = [
   "src/features/settings/AgentNotificationSettings.tsx",
   "src/features/settings/AgentSettingsExecution.tsx",
   "src/features/settings/AgentSettingsSurface.tsx",
+  "src/features/settings/AgentTitleSettings.tsx",
   "src/features/settings/AgentVoiceSettings.tsx",
   "src/features/settings/openEditorSettings.ts",
   "src/workbench/ActiveEditorCanvas.tsx",
   // Option C Editor review lens, diff stepper, and chat popover load lazily on explicit entry.
   "src/workbench/editorReviewLazy.ts",
+  "src/workbench/pinnedAppsLazy.ts",
   // The sidebar options menu loads on its first open.
   "src/workbench/AgentRailOptionsPopover.tsx",
   // The Create project dialog loads on the rail's first "+".
@@ -440,7 +444,6 @@ const CONSOLIDATED_AGENT_MODULES = [
   "src/features/chat/composerChrome.ts",
   "src/features/preview/useHarnessBrowseSession.ts",
   "src/workbench/AgentArtifactCollapsedPane.tsx",
-  "src/workbench/AgentArtifactFocusGuard.tsx",
   "src/workbench/AgentArtifactPane.tsx",
   "src/workbench/agentArtifactTabPresentation.ts",
   "src/workbench/AgentChatPanes.tsx",
@@ -457,7 +460,6 @@ const CONSOLIDATED_AGENT_MODULES = [
   "src/workbench/LeftSidebar.tsx",
   "src/workbench/useAgentArtifactFollowLifecycle.ts",
   "src/workbench/useAgentArtifactPaneFocus.ts",
-  "src/workbench/useSubagentPaneExpansion.ts",
 ].sort();
 
 // `@lezer/lr` is grouped with css/html/javascript in `lezer-shared`, so every

@@ -68,6 +68,7 @@ fn reason_text(reason: TurnTerminalReason) -> &'static str {
         TurnTerminalReason::CancelledByUser => "cancelledByUser",
         TurnTerminalReason::RefusedVersion => "refusedVersion",
         TurnTerminalReason::Timeout => "timeout",
+        TurnTerminalReason::UsageLimit => "usageLimit",
         TurnTerminalReason::Other => "other",
     }
 }
@@ -80,11 +81,13 @@ fn parse_reason(value: &str) -> Result<TurnTerminalReason, StoreError> {
         "cancelledByUser" => Ok(TurnTerminalReason::CancelledByUser),
         "refusedVersion" => Ok(TurnTerminalReason::RefusedVersion),
         "timeout" => Ok(TurnTerminalReason::Timeout),
+        "usageLimit" => Ok(TurnTerminalReason::UsageLimit),
         "other" => Ok(TurnTerminalReason::Other),
         _ => Err(StoreError::Corrupt("turn terminal reason")),
     }
 }
 
+#[cfg(test)]
 pub(super) fn record_in(
     transaction: &Transaction<'_>,
     owner: TerminalReasonOwner<'_>,
@@ -93,12 +96,33 @@ pub(super) fn record_in(
     remediation: Option<&str>,
     now_millis: i64,
 ) -> Result<bool, StoreError> {
+    record_in_with_reset(
+        transaction,
+        owner,
+        reason,
+        message,
+        remediation,
+        None,
+        now_millis,
+    )
+}
+
+pub(super) fn record_in_with_reset(
+    transaction: &Transaction<'_>,
+    owner: TerminalReasonOwner<'_>,
+    reason: TurnTerminalReason,
+    message: Option<&str>,
+    remediation: Option<&str>,
+    resets_at_ms: Option<i64>,
+    now_millis: i64,
+) -> Result<bool, StoreError> {
     bounded(message, "turnTerminalReasonMessage")?;
     bounded(remediation, "turnTerminalReasonRemediation")?;
+    let resets_at_ms = resets_at_ms.filter(|ts| *ts > 0);
     let changed = transaction.execute(
         "INSERT OR IGNORE INTO acp_turn_terminal_reasons
-         (project_id,chat_id,session_id,turn_id,runtime_epoch,kind,message,remediation,created_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+         (project_id,chat_id,session_id,turn_id,runtime_epoch,kind,message,remediation,resets_at_ms,created_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         params![
             owner.project_id,
             owner.chat_id,
@@ -108,6 +132,7 @@ pub(super) fn record_in(
             reason_text(reason),
             message,
             remediation,
+            resets_at_ms,
             now_millis
         ],
     )?;
@@ -121,6 +146,7 @@ pub(crate) fn recordable(outcome: TurnTerminalOutcome) -> TurnTerminalOutcome {
         reason: outcome.reason,
         message: recordable_text(outcome.message),
         remediation: recordable_text(outcome.remediation),
+        resets_at_ms: outcome.resets_at_ms.filter(|ts| *ts > 0),
     }
 }
 
@@ -143,6 +169,7 @@ pub(super) fn unsent() -> TurnTerminalOutcome {
         reason: TurnTerminalReason::Other,
         message: Some("harness process stopped before this message was sent".to_owned()),
         remediation: None,
+        resets_at_ms: None,
     }
 }
 
@@ -171,12 +198,13 @@ pub(super) fn record_recovered_in(
         .optional()?
         .flatten();
     let message = recordable_text(harness_error).or_else(|| outcome.message.clone());
-    record_in(
+    record_in_with_reset(
         transaction,
         owner,
         outcome.reason,
         message.as_deref(),
         outcome.remediation.as_deref(),
+        outcome.resets_at_ms,
         now_millis,
     )
 }
@@ -191,13 +219,20 @@ fn bounded(value: Option<&str>, resource: &'static str) -> Result<(), StoreError
     Ok(())
 }
 
+struct StoredTerminalReasonRow {
+    kind: String,
+    message: Option<String>,
+    remediation: Option<String>,
+    resets_at_ms: Option<i64>,
+}
+
 pub(super) fn load(
     connection: &rusqlite::Connection,
     turn: &TurnRow,
 ) -> Result<Option<TurnTerminalReasonProjection>, StoreError> {
-    let row: Option<(String, Option<String>, Option<String>)> = connection
+    let row = connection
         .query_row(
-            "SELECT kind,message,remediation FROM acp_turn_terminal_reasons
+            "SELECT kind,message,remediation,resets_at_ms FROM acp_turn_terminal_reasons
              WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4 AND runtime_epoch=?5",
             params![
                 turn.project_id,
@@ -206,14 +241,22 @@ pub(super) fn load(
                 turn.id,
                 turn.runtime_epoch
             ],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| {
+                Ok(StoredTerminalReasonRow {
+                    kind: row.get(0)?,
+                    message: row.get(1)?,
+                    remediation: row.get(2)?,
+                    resets_at_ms: row.get(3)?,
+                })
+            },
         )
         .optional()?;
-    row.map(|(kind, message, remediation)| {
+    row.map(|row| {
         Ok(TurnTerminalReasonProjection {
-            kind: parse_reason(&kind)?,
-            message,
-            remediation,
+            kind: parse_reason(&row.kind)?,
+            message: row.message,
+            remediation: row.remediation,
+            resets_at_ms: row.resets_at_ms,
         })
     })
     .transpose()

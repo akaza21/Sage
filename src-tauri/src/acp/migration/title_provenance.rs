@@ -20,7 +20,8 @@ pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
         | SchemaClass::CurrentPrivateProjects
         | SchemaClass::CurrentSignInEvidenceIndexes
         | SchemaClass::CurrentAgentFileWrites
-        | SchemaClass::CurrentCatalogCapabilities => {
+        | SchemaClass::CurrentCatalogCapabilities
+        | SchemaClass::CurrentTurnUsageLimitReset => {
             return Ok(());
         }
         SchemaClass::CurrentV19 => {}

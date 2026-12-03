@@ -9,6 +9,23 @@ pub(crate) fn rollback_to_version(connection: &Connection, version: u32) -> AppR
         return invalid("fixture rollback requires the exact current schema");
     }
     let transaction = connection.unchecked_transaction().db()?;
+    if version < 36 {
+        let table_sql = historical_object_sql(35, "table", "acp_turn_terminal_reasons")?;
+        transaction
+            .execute_batch(&format!(
+                "CREATE TEMP TABLE _rollback_terminal_reasons AS
+                  SELECT project_id,chat_id,session_id,turn_id,runtime_epoch,kind,message,remediation,created_at
+                  FROM acp_turn_terminal_reasons;
+                 DROP TABLE acp_turn_terminal_reasons;
+                 {table_sql};
+                 INSERT INTO acp_turn_terminal_reasons
+                  (project_id,chat_id,session_id,turn_id,runtime_epoch,kind,message,remediation,created_at)
+                 SELECT project_id,chat_id,session_id,turn_id,runtime_epoch,kind,message,remediation,created_at
+                 FROM _rollback_terminal_reasons;
+                 DROP TABLE _rollback_terminal_reasons;"
+            ))
+            .db()?;
+    }
     for (introduced, sql) in [
         (35, super::session_capabilities::SQL),
         (34, "DROP TABLE acp_agent_file_writes;"),
@@ -45,7 +62,8 @@ pub(crate) fn rollback_to_version(connection: &Connection, version: u32) -> AppR
         }
     }
     if version < 30 {
-        let trigger = historical_trigger_sql(version, "deny_agent_session_identity_mutation")?;
+        let trigger =
+            historical_object_sql(version, "trigger", "deny_agent_session_identity_mutation")?;
         transaction
             .execute_batch(&format!(
                 "DROP TRIGGER deny_agent_session_identity_mutation; {trigger};"

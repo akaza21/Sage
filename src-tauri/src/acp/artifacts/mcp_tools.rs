@@ -40,38 +40,38 @@ pub fn artifact_mcp_tools() -> Vec<Value> {
     vec![
         json!({
             "name": "sage_create_artifact",
-            "description": "Create a local rich artifact in Sage (markdown document/plan, mermaid diagram, or self-contained HTML interactive view). ALWAYS call sage_create_artifact instead of printing ASCII/Unicode box diagrams, raw flowchart art, or long multi-section walls of Markdown/plan text inline in chat replies.",
+            "description": "Create a local Sage artifact (markdown, Mermaid diagram, or self-contained HTML). Call sage_create_artifact instead of inline ASCII diagrams or long multi-section Markdown.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": {
                         "type": "string",
-                        "description": "Optional stable artifact slug id (1..=64 chars: ASCII letters, digits, '-' or '_'). Omit to generate a UUID. Supplying an existing id of the same kind adds a new immutable version."
+                        "description": "Optional slug id (1..=64 ASCII alnum/'-'/'_'); reusing an existing id adds a new version."
                     },
                     "title": {
                         "type": "string",
-                        "description": format!("Short descriptive single-line title (max {MAX_TITLE_BYTES} bytes).")
+                        "description": format!("Single-line title (max {MAX_TITLE_BYTES} B).")
                     },
                     "kind": {
                         "type": "string",
                         "enum": ["markdown", "diagram", "html"],
-                        "description": "Artifact format: 'markdown' for rich plans/reports/docs, 'diagram' for Mermaid syntax graphs (flowchart/sequence/state/class/er/architecture), 'html' for self-contained sandboxed interactive previews."
+                        "description": "markdown (docs/plans), diagram (Mermaid), or html (sandboxed preview)."
                     },
                     "content": {
                         "type": "string",
-                        "description": format!("Full UTF-8 artifact payload (max {MAX_CONTENT_BYTES} bytes / 512 KiB).")
+                        "description": format!("UTF-8 payload (max {MAX_CONTENT_BYTES} B).")
                     },
                     "summary": {
                         "type": "string",
-                        "description": format!("Concise 1-sentence summary shown on the compact chat card (max {MAX_SUMMARY_BYTES} bytes).")
+                        "description": format!("1-sentence card summary (max {MAX_SUMMARY_BYTES} B).")
                     },
                     "actionable": {
                         "type": "boolean",
-                        "description": "Set true for executable implementation plans so Sage shows a Proceed button on the card."
+                        "description": "True for executable plans to show a Proceed button."
                     },
                     "open": {
                         "type": "boolean",
-                        "description": "Auto-open in the right artifact pane (defaults to true)."
+                        "description": "Auto-open in right pane (default true)."
                     }
                 },
                 "required": ["title", "kind", "content", "summary"],
@@ -80,27 +80,27 @@ pub fn artifact_mcp_tools() -> Vec<Value> {
         }),
         json!({
             "name": "sage_update_artifact",
-            "description": "Create a new immutable version (v+1) of an existing Sage artifact in the current chat. Preserves earlier versions for diffing.",
+            "description": "Create version v+1 of an existing artifact in this chat, preserving prior versions.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "Existing artifact id." },
                     "content": {
                         "type": "string",
-                        "description": format!("Complete updated artifact payload (max {MAX_CONTENT_BYTES} bytes).")
+                        "description": format!("Updated UTF-8 payload (max {MAX_CONTENT_BYTES} B).")
                     },
                     "summary": {
                         "type": "string",
-                        "description": format!("Optional updated 1-sentence summary (max {MAX_SUMMARY_BYTES} bytes).")
+                        "description": format!("Optional 1-sentence summary (max {MAX_SUMMARY_BYTES} B).")
                     },
                     "title": {
                         "type": "string",
-                        "description": format!("Optional updated title (max {MAX_TITLE_BYTES} bytes).")
+                        "description": format!("Optional title (max {MAX_TITLE_BYTES} B).")
                     },
                     "resolvedAnnotationIds": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "Optional annotation ids addressed by this update to mark resolved."
+                        "description": "Annotation ids to mark resolved."
                     }
                 },
                 "required": ["id", "content"],
@@ -109,12 +109,12 @@ pub fn artifact_mcp_tools() -> Vec<Value> {
         }),
         json!({
             "name": "sage_read_artifact",
-            "description": "Read a Sage artifact's latest (or requested) version content AND all unresolved user highlight annotations so you can address review feedback.",
+            "description": "Read an artifact version's content and unresolved user highlight annotations.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string", "description": "Artifact id." },
-                    "version": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Optional specific version number (defaults to latest)." }
+                    "version": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Optional version (default latest)." }
                 },
                 "required": ["id"],
                 "additionalProperties": false
@@ -122,7 +122,7 @@ pub fn artifact_mcp_tools() -> Vec<Value> {
         }),
         json!({
             "name": "sage_list_artifacts",
-            "description": "List all artifacts stored in the current chat, including current version numbers and unresolved user annotation counts.",
+            "description": "List artifacts in this chat with current versions and unresolved annotation counts.",
             "inputSchema": {
                 "type": "object",
                 "properties": {},

@@ -8,9 +8,11 @@ use crate::acp::bindings::{
     standard_acp::{CustomAcpRegistration, StandardAcpRuntimeFactory},
 };
 use sage_acp_protocol::{
-    contract::{RequiredText, SchemaVersionV1},
+    contract::{BoundedVec, RequiredText, SafeText, SchemaVersionV1},
     intent::CapabilitySnapshotV1,
+    session_config::{Choice, Choices, ConfigId, ConfigKind, ConfigOption, Label},
 };
+use sage_domain::harness::ModelOption;
 
 use super::{
     Admission, AdmittedBinding, BindingProjectRoot, BindingRecord, BindingRegistry,
@@ -23,52 +25,60 @@ pub(super) fn launch_factory(
     root: BindingProjectRoot,
     mcp: crate::acp::mcp::McpAdmission,
 ) -> Box<dyn RuntimeFactory> {
-    let (AdmittedBinding::StandardAcp { source, binding }, BindingProjectRoot::StandardAcp(root)) =
+    let (AdmittedBinding::StandardAcp { source, binding }, BindingProjectRoot::StandardAcp(roots)) =
         (binding, root)
     else {
         unreachable!(
             "a standard ACP record receives only standard ACP admission and root authority"
         )
     };
-    Box::new(StandardAcpRuntimeFactory::with_mcp(
-        source, binding, root, mcp,
+    Box::new(StandardAcpRuntimeFactory::with_mcp_and_additional_roots(
+        source,
+        binding,
+        roots.primary,
+        roots.additional,
+        mcp,
     ))
 }
 
 pub(super) fn capabilities(
     binding: &AdmittedBinding,
 ) -> Result<CapabilitySnapshotV1, RegistryAdmissionUnavailable> {
-    let AdmittedBinding::StandardAcp { .. } = binding else {
+    let AdmittedBinding::StandardAcp { binding, .. } = binding else {
         return Err(RegistryAdmissionUnavailable::Drift);
     };
+    let ceiling = binding.profile().capability_ceiling;
     Ok(CapabilitySnapshotV1 {
         schema_version: SchemaVersionV1,
         protocol_version: RequiredText::new("protocolVersion", "1")
             .map_err(|_| RegistryAdmissionUnavailable::Drift)?,
         new_session: true,
-        resume_session: false,
-        load_session: false,
+        resume_session: ceiling.resume_session,
+        load_session: ceiling.load_session,
         close_session: true,
         prompt: true,
         cancel: true,
         rewind: sage_acp_protocol::intent::RewindCapability::latest_fork(false),
-        native_session_compact: false,
-        native_session_import: false,
+        native_session_compact: ceiling.native_session_compact,
+        native_session_import: ceiling.native_session_import,
         native_review: false,
         native_background_terminals: false,
         background_task_output_read: false,
-        goal: Default::default(),
-        active_turn_steer: false,
+        goal: sage_acp_protocol::intent::GoalCapabilities {
+            set: ceiling.goal_set,
+            ..Default::default()
+        },
+        active_turn_steer: ceiling.active_turn_steer,
         child_conversation_projection: false,
         child_transcript_read: false,
         permission_reject_reason: false,
         model_change_during_turn: false,
-        collaboration_event_projection: false,
+        collaboration_event_projection: ceiling.collaboration_event_projection,
         multi_root_extension_schema_id: None,
-        model_count: 0,
+        model_count: if ceiling.dynamic_config { 128 } else { 0 },
         prompt_resources: true,
-        prompt_images: false,
-        config_count: 0,
+        prompt_images: ceiling.prompt_images,
+        config_count: if ceiling.dynamic_config { 16 } else { 0 },
     })
 }
 
@@ -88,8 +98,54 @@ pub(super) fn custom_record(registration: Arc<CustomAcpRegistration>) -> Binding
         close_dispatch: crate::acp::service::AcpService::close_session,
         launch_effort: None,
         model_provider: ModelProvider::NoAccountModels,
-        auth_provider: AuthProvider::None,
+        auth_provider: AuthProvider::StandardAcp,
     }
+}
+
+/// Maps a pre-session effort choice on a curated Standard ACP model into a
+/// `thought_level` select `ConfigOption` offering the model's listed levels.
+pub(crate) fn launch_effort_option(model: &ModelOption, effort: &str) -> Option<ConfigOption> {
+    if !model.lists_effort(effort) {
+        return None;
+    }
+    let choices = model
+        .effort_levels
+        .as_ref()?
+        .iter()
+        .map(|level| {
+            let title = if level == "xhigh" {
+                "Extra".to_string()
+            } else {
+                let mut chars = level.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().chain(chars).collect()
+                })
+            };
+            Ok::<_, String>(Choice {
+                value: ConfigId::new("configValue", level).map_err(|e| e.to_string())?,
+                name: Label::new("configChoiceName", &title).map_err(|e| e.to_string())?,
+                description: None,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    Some(ConfigOption {
+        id: ConfigId::new("configId", "thought_level").ok()?,
+        name: Label::new("configName", "Effort").ok()?,
+        description: Some(
+            SafeText::new(
+                "configDescription",
+                "Available thinking effort levels for this model",
+            )
+            .ok()?,
+        ),
+        category: Some(ConfigId::new("configCategory", "thought_level").ok()?),
+        default_value: None,
+        kind: ConfigKind::Select {
+            current_value: ConfigId::new("currentValue", effort).ok()?,
+            options: Choices::Flat(BoundedVec::new("configChoices", choices).ok()?),
+        },
+    })
 }
 
 impl BindingRegistry {

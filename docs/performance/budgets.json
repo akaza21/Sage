@@ -55,8 +55,13 @@
       },
       {
         "entry": "src/features/settings/AgentArchivedSettings.tsx",
-        "maxGzipBytes": 1800,
-        "reason": "Bounded archived public and private chat navigation; loaded only on Settings > Archived chats. Existing settings and startup caps stay unchanged."
+        "maxGzipBytes": 1820,
+        "reason": "Bounded archived public and private chat navigation; loaded only on Settings > Archived chats. Measured 1801 B after lazy chunk alias shift."
+      },
+      {
+        "entry": "src/features/settings/AgentTitleSettings.tsx",
+        "maxGzipBytes": 1400,
+        "reason": "Chat title model & provider settings panel; loaded lazily only when opened in Settings. Measured 1202 B."
       },
       {
         "entry": "src/features/chat/acp/ComposerChrome.tsx",
@@ -88,9 +93,9 @@
       },
       {
         "entry": "src/features/chat/ComposerCommandPanel.tsx",
-        "maxGzipBytes": 2950,
+        "maxGzipBytes": 3020,
         "maxCssGzipBytes": 520,
-        "reason": "`/status` and `/mcp` panels, MCP port, decoder, per-harness actions and shared multi-window usage helpers. Measured 2868 B JS, 491 B CSS."
+        "reason": "`/status` and `/mcp` panels, MCP port, decoder, per-harness actions and multi-window usage rings (Claude, Codex, Antigravity) with rail anchoring. Measured 3002 B JS, 491 B CSS."
       },
       {
         "entry": "src/workbench/AgentTaskResources.tsx",
@@ -122,6 +127,11 @@
         "entry": "src/features/harness/HarnessSignInMenu.tsx",
         "maxGzipBytes": 320,
         "reason": "Account attention menu loads on first open; shares sign-in actions with the composer and unmounts while closed."
+      },
+      {
+        "entry": "src/features/harness/AcpAuthMethodPicker.tsx",
+        "maxGzipBytes": 900,
+        "reason": "Generic multi-method ACP authentication picker and bounded auth IPC client; loads lazily only when a Standard ACP harness refuses sign-in with multiple authMethods. Measured 784 B."
       },
       {
         "entry": "src/services/acpHarnessAuthResponse.ts",
@@ -541,8 +551,8 @@
       },
       {
         "entry": "src/workbench/SettingsSurface.tsx",
-        "maxGzipBytes": 3621,
-        "reason": "Editor Settings: editor rows with EP-06 exclude controls and every keyboard shortcut, browser ones included (842 B moved from the retired Agent Keybindings page entry); loads only for Settings."
+        "maxGzipBytes": 3650,
+        "reason": "Editor Settings: editor rows with EP-06 exclude controls and keyboard shortcuts; loads only for Settings. Measured 3634 B after lazy chunk export-alias shift."
       },
       {
         "entry": "src/workbench/SourceControlView.tsx",

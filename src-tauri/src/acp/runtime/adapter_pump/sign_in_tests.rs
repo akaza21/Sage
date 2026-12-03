@@ -142,6 +142,7 @@ fn a_sign_in_refusal_fails_the_durable_turn_through_the_migrated_store() {
                 kind: sage_acp_protocol::lifecycle::TurnTerminalReason::AuthRequired,
                 message: Some("authentication required".to_owned()),
                 remediation: Some("Sign in with your Claude account".to_owned()),
+                resets_at_ms: None,
             })
         );
     });

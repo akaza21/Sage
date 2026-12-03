@@ -243,6 +243,7 @@ impl SdkTranslator {
                     remediation: formatted.remediation.or(Some(
                         "Output reached the model's token limit. Ask the agent to continue.",
                     )),
+                    resets_at_ms: None,
                 });
                 out.push(AdapterEvent::Turn {
                     id: identity.turn_id()?,
@@ -259,6 +260,7 @@ impl SdkTranslator {
                     remediation: formatted.remediation.or(Some(
                         "Reached turn limit before finishing. Send another message to continue.",
                     )),
+                    resets_at_ms: None,
                 });
                 out.push(AdapterEvent::Turn {
                     id: identity.turn_id()?,
@@ -275,6 +277,7 @@ impl SdkTranslator {
                     remediation: formatted.remediation.or(Some(
                         "The model declined this request. Rephrase your prompt or switch models.",
                     )),
+                    resets_at_ms: None,
                 });
                 out.push(AdapterEvent::Turn {
                     id: identity.turn_id()?,
@@ -309,6 +312,7 @@ impl SdkTranslator {
                     reason: formatted.reason,
                     message: msg,
                     remediation: formatted.remediation,
+                    resets_at_ms: None,
                 });
                 out.push(AdapterEvent::Turn {
                     id: identity.turn_id()?,

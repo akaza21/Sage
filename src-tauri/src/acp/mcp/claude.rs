@@ -9,8 +9,9 @@ impl McpAdmission {
         let mut result = Vec::new();
         for server in &self.servers {
             let env = match server {
-                McpServerDescriptor::Stdio { env, .. } => env,
-                McpServerDescriptor::BrowserStdio(browser) => &browser.env,
+                McpServerDescriptor::Stdio { env, .. } => env.as_slice(),
+                McpServerDescriptor::BrowserStdio(browser) => browser.env.as_slice(),
+                McpServerDescriptor::Http { .. } | McpServerDescriptor::Sse { .. } => &[],
             };
             for item in env {
                 if result
@@ -47,6 +48,23 @@ impl McpAdmission {
                     &browser.env,
                     true,
                 ),
+                McpServerDescriptor::Http { name, url, headers }
+                | McpServerDescriptor::Sse { name, url, headers } => {
+                    // Never serialize raw HTTP/SSE header secrets into Claude's `--mcp-config` CLI argv.
+                    if name == "sage-browser"
+                        || servers.contains_key(name.as_str())
+                        || !headers.is_empty()
+                    {
+                        return Err(McpDescriptorError::Invalid);
+                    }
+                    let kind = if matches!(server, McpServerDescriptor::Http { .. }) {
+                        "http"
+                    } else {
+                        "sse"
+                    };
+                    servers.insert(name.to_owned(), json!({"type": kind, "url": url}));
+                    continue;
+                }
             };
             if name == "sage-browser" && !browser {
                 return Err(McpDescriptorError::Invalid);

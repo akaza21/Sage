@@ -50,7 +50,8 @@ impl AdmittedBindingRecord<'_> {
                 Ok(false)
             }
             (AdmittedBinding::ClaudeSdk(_), super::ModelProvider::ClaudeAdapter) => Ok(false),
-            (AdmittedBinding::StandardAcp { .. }, super::ModelProvider::NoAccountModels) => {
+            (AdmittedBinding::StandardAcp { .. }, super::ModelProvider::NoAccountModels)
+            | (AdmittedBinding::StandardAcp { .. }, super::ModelProvider::CuratedCliProbe) => {
                 Ok(false)
             }
             (AdmittedBinding::PiNative(_), super::ModelProvider::NoAccountModels) => Ok(false),

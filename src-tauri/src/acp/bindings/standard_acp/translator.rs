@@ -22,6 +22,8 @@ use super::{
     surface::{SessionUpdateKind, UNKNOWN_NOTIFICATION_REASON, UnmappedUpdate, unmapped_update},
 };
 
+mod coalesce;
+mod collaboration;
 mod decode;
 mod diff_content;
 mod diff_records;
@@ -30,12 +32,17 @@ mod images;
 mod open_items;
 mod permission_text;
 mod permissions;
+mod structural_tools;
 mod terminal;
 mod tool_execution;
 mod tool_input;
 mod tool_snapshots;
 mod tools;
+pub(crate) mod usage;
 
+pub(crate) use coalesce::StreamCoalescer;
+#[cfg(test)]
+pub(crate) use coalesce::{STREAM_COALESCE_MAX_DELTA_BYTES, STREAM_COALESCE_MS};
 use decode::{
     object, optional_external_key, plan_event, stated_context_window, string, unsupported_event,
     usage_object,
@@ -77,6 +84,8 @@ pub(crate) enum AdapterEvent {
         new_text: String,
     },
     Usage(NormalizedPayload),
+    TurnSpend(sage_acp_protocol::usage::TurnSpendReport),
+    UsageLimit(usage::UsageLimitClassification),
     TurnRunning,
     TurnTerminal(PromptTerminal),
     Absorbed,
@@ -88,6 +97,7 @@ pub(crate) struct StandardAcpTranslator {
     profile: &'static StandardAcpProfile,
     external_session_id: ExternalId,
     tools: BTreeMap<String, ToolState>,
+    structural: structural_tools::StructuralToolState,
     tool_categories: BTreeMap<String, ToolCategory>,
     tool_labels: BTreeMap<String, SafeText<512>>,
     tool_inputs: BTreeMap<String, SafeText<65536>>,
@@ -114,6 +124,7 @@ pub(crate) struct StandardAcpTranslator {
     context_window: Option<u32>,
     open_items: BTreeMap<String, (ExternalId, NormalizedPayload)>,
     thought_block: u32,
+    message_block: u32,
     terminal_request_id: Option<String>,
     terminal_ledger: BTreeMap<String, PromptTerminal>,
     terminal: Option<PromptTerminal>,
@@ -140,6 +151,7 @@ impl StandardAcpTranslator {
             profile,
             external_session_id: RequiredText::new("externalSessionId", external_session_id)?,
             tools: BTreeMap::new(),
+            structural: structural_tools::StructuralToolState::default(),
             tool_categories: BTreeMap::new(),
             tool_labels: BTreeMap::new(),
             tool_inputs: BTreeMap::new(),
@@ -160,6 +172,7 @@ impl StandardAcpTranslator {
             context_window: None,
             open_items: BTreeMap::new(),
             thought_block: 0,
+            message_block: 0,
             terminal_request_id: None,
             terminal_ledger: BTreeMap::new(),
             terminal: None,
@@ -340,7 +353,7 @@ impl StandardAcpTranslator {
             &if thought {
                 self.thought_base()
             } else {
-                "agent-message".to_owned()
+                self.message_base()
             },
         )?;
         let chunk = string(content, "text")?;
@@ -392,12 +405,14 @@ impl StandardAcpTranslator {
         self.text_snapshots
             .len()
             .saturating_add(self.tools.len())
+            .saturating_add(self.structural.collaboration_count())
             .saturating_add(self.image_keys.len())
             .saturating_add(self.open_plan_count())
     }
 
     fn clear_turn_items(&mut self) {
         self.tools.clear();
+        self.structural.clear();
         self.tool_categories.clear();
         self.tool_labels.clear();
         self.tool_inputs.clear();
@@ -413,5 +428,6 @@ impl StandardAcpTranslator {
         self.text_bytes = 0;
         self.open_items.clear();
         self.thought_block = 0;
+        self.message_block = 0;
     }
 }

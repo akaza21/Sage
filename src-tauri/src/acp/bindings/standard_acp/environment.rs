@@ -16,6 +16,21 @@ pub(crate) const WINDOWS_PROCESS_BASELINE_KEYS: [&str; 10] = [
     "WINDIR",
 ];
 
+#[cfg(any(not(windows), test))]
+pub(crate) const UNIX_PROCESS_BASELINE_KEYS: [&str; 11] = [
+    "DBUS_SESSION_BUS_ADDRESS",
+    "DISPLAY",
+    "HOME",
+    "LANG",
+    "PATH",
+    "TERM",
+    "TMPDIR",
+    "USER",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+];
+
 pub(crate) fn launch_environment(
     profile: &StandardAcpProfile,
     read: impl Fn(&str) -> Option<OsString>,
@@ -46,22 +61,27 @@ pub(crate) fn extend_passthrough(
     }
 }
 
-#[cfg(windows)]
-fn baseline(read: &impl Fn(&str) -> Option<OsString>) -> Option<Vec<(OsString, OsString)>> {
-    let entries: Vec<(OsString, OsString)> = WINDOWS_PROCESS_BASELINE_KEYS
-        .iter()
+fn collect_keys(
+    keys: &[&str],
+    read: &impl Fn(&str) -> Option<OsString>,
+) -> Vec<(OsString, OsString)> {
+    keys.iter()
         .filter_map(|key| {
             let value = read(key).filter(|value| !value.is_empty())?;
             Some((OsString::from(*key), value))
         })
-        .collect();
+        .collect()
+}
+
+#[cfg(windows)]
+fn baseline(read: &impl Fn(&str) -> Option<OsString>) -> Option<Vec<(OsString, OsString)>> {
+    let entries = collect_keys(&WINDOWS_PROCESS_BASELINE_KEYS, read);
     contains_key(&entries, std::ffi::OsStr::new("SystemRoot")).then_some(entries)
 }
 
 #[cfg(not(windows))]
 fn baseline(read: &impl Fn(&str) -> Option<OsString>) -> Option<Vec<(OsString, OsString)>> {
-    let _ = read;
-    Some(Vec::new())
+    Some(collect_keys(&UNIX_PROCESS_BASELINE_KEYS, read))
 }
 
 fn contains_key(entries: &[(OsString, OsString)], key: &std::ffi::OsStr) -> bool {
@@ -76,12 +96,37 @@ pub(crate) fn passthrough(
     profile: &StandardAcpProfile,
     read: impl Fn(&str) -> Option<OsString>,
 ) -> Vec<(OsString, OsString)> {
-    profile
-        .passthrough_env
-        .iter()
-        .filter_map(|key| {
-            let value = read(key).filter(|value| !value.is_empty())?;
-            Some((OsString::from(*key), value))
-        })
-        .collect()
+    collect_keys(profile.passthrough_env, &read)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unix_baseline_keys_forward_home_path_and_xdg_directories() {
+        let entries = collect_keys(&UNIX_PROCESS_BASELINE_KEYS, &|key| match key {
+            "HOME" => Some("/home/tester".into()),
+            "PATH" => Some("/usr/local/bin:/usr/bin".into()),
+            "XDG_CONFIG_HOME" => Some("/home/tester/.config".into()),
+            "SECRET_TOKEN" => Some("must-not-leak".into()),
+            _ => None,
+        });
+        assert!(
+            entries
+                .iter()
+                .any(|(k, v)| k == "HOME" && v == "/home/tester")
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|(k, v)| k == "PATH" && v == "/usr/local/bin:/usr/bin")
+        );
+        assert!(
+            entries
+                .iter()
+                .any(|(k, v)| k == "XDG_CONFIG_HOME" && v == "/home/tester/.config")
+        );
+        assert!(entries.iter().all(|(k, _)| k != "SECRET_TOKEN"));
+    }
 }

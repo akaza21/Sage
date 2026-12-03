@@ -1,15 +1,20 @@
 use serde_json::{Map, Value};
 
-use super::StandardAcpTranslator;
+use super::{ResourceMapper, StandardAcpTranslator};
 use crate::acp::bindings::command_summary::sanitize_command_summary;
-use sage_acp_protocol::{contract::SafeText, intent::ToolCategory};
+use sage_acp_protocol::{
+    contract::SafeText,
+    intent::{SafeResourceLocation, ToolCategory, UnavailableResourceReason},
+};
+use sage_core::limits::LIMITS;
 
-/// ACP leaves `rawInput` free-form; an execute tool's `command` string is the
-/// one shape agents share for the command line, so it is read for every
-/// agent rather than per harness.
+/// ACP leaves `rawInput` free-form; an execute tool's command string (`command`,
+/// `CommandLine`, or `cmd`) is read generically for every agent rather than per
+/// harness, with a non-generic `title` fallback when `rawInput` is absent.
 pub(super) fn command_input_patch(
     category: ToolCategory,
     update: &Map<String, Value>,
+    has_existing_input: bool,
 ) -> Option<Option<SafeText<65536>>> {
     if category == ToolCategory::WebSearch {
         return web_search_query(update).map(sanitized_command_input);
@@ -17,8 +22,56 @@ pub(super) fn command_input_patch(
     if category != ToolCategory::Execute {
         return None;
     }
-    let command = update.get("rawInput")?.as_object()?.get("command")?;
-    Some(command.as_str().and_then(sanitized_command_input))
+    if let Some(raw_input) = update.get("rawInput") {
+        let input = raw_input.as_object()?;
+        let command = input
+            .get("command")
+            .or_else(|| input.get("CommandLine"))
+            .or_else(|| input.get("cmd"))?;
+        return Some(command.as_str().and_then(sanitized_command_input));
+    }
+    if has_existing_input {
+        return None;
+    }
+    let title = update.get("title")?.as_str()?.trim();
+    if title.is_empty() || is_generic_execute_title(title) {
+        return None;
+    }
+    sanitized_command_input(title).map(Some)
+}
+
+/// Maps an execute tool's optional working directory (`cwd` / `Cwd` /
+/// `WorkingDirectory`) into a workspace-safe resource location, never retaining
+/// raw outside-workspace native paths.
+pub(super) fn command_cwd(
+    update: &Map<String, Value>,
+    resources: &impl ResourceMapper,
+) -> Option<SafeResourceLocation> {
+    let input = update.get("rawInput")?.as_object()?;
+    let path = input
+        .get("cwd")
+        .or_else(|| input.get("Cwd"))
+        .or_else(|| input.get("WorkingDirectory"))
+        .and_then(Value::as_str)
+        .filter(|path| {
+            !path.is_empty()
+                && path.len() <= LIMITS.wire.absolute_path_bytes_native_only as usize
+                && !path.contains('\0')
+        })?;
+    match resources.map_absolute(path) {
+        Ok(resource) => Some(SafeResourceLocation::Resource { resource }),
+        Err(UnavailableResourceReason::Missing) => resources
+            .map_missing_display(path)
+            .map(|resource| SafeResourceLocation::Resource { resource }),
+        Err(_) => None,
+    }
+}
+
+fn is_generic_execute_title(title: &str) -> bool {
+    matches!(
+        title.to_ascii_lowercase().as_str(),
+        "run" | "run command" | "command tool" | "powershell" | "bash" | "sh" | "terminal"
+    )
 }
 
 /// The exit status an execute tool reports in `rawOutput`, in the ACP

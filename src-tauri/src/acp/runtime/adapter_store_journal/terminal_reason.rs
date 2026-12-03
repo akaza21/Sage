@@ -26,12 +26,14 @@ pub(super) fn convert(
     reason: TurnTerminalReason,
     message: Option<String>,
     remediation: Option<String>,
+    resets_at_ms: Option<i64>,
     now_millis: i64,
 ) -> AdapterInboundEvent {
     AdapterInboundEvent::TerminalReason(TurnTerminalReasonCommand {
         reason,
         message,
         remediation,
+        resets_at_ms,
         now_millis,
     })
 }

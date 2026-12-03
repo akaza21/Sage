@@ -165,21 +165,22 @@ export function turnPropsUnchanged(
     onRetry?: unknown;
   },
 ): boolean {
+  const lp = left.page;
+  const rp = right.page;
   return (
     left.turn === right.turn &&
-    currentSession(left.page)?.runtimeEpoch ===
-      currentSession(right.page)?.runtimeEpoch &&
-    left.page.projectId === right.page.projectId &&
-    left.page.chatId === right.page.chatId &&
-    left.page.currentSessionId === right.page.currentSessionId &&
+    lp.turns.indexOf(left.turn) === rp.turns.indexOf(right.turn) &&
+    currentSession(lp)?.runtimeEpoch === currentSession(rp)?.runtimeEpoch &&
+    lp.projectId === rp.projectId &&
+    lp.chatId === rp.chatId &&
+    lp.currentSessionId === rp.currentSessionId &&
     left.rootLabels === right.rootLabels &&
     left.workspaceChanges === right.workspaceChanges &&
     left.workspaceIncomplete === right.workspaceIncomplete &&
     left.latest === right.latest &&
     (!(left.latest || right.latest) ||
-      left.page.sessionSurface === right.page.sessionSurface) &&
-    turnBindingId(left.page, left.turn) ===
-      turnBindingId(right.page, right.turn) &&
+      lp.sessionSurface === rp.sessionSurface) &&
+    turnBindingId(lp, left.turn) === turnBindingId(rp, right.turn) &&
     left.fileSummaryInDock === right.fileSummaryInDock &&
     left.onOpenResource === right.onOpenResource &&
     left.onRetry === right.onRetry

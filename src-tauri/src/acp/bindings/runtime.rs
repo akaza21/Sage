@@ -139,6 +139,7 @@ impl HarnessAdapter for NativeRuntime {
 
     fn receive_command_update(&mut self, frame: &Frame) -> Result<(), AdapterRuntimeError> {
         let result = self.0.receive_command_update(frame);
+        self.follow_catalog_capabilities(None);
         self.publish_config()?;
         result
     }
@@ -327,23 +328,14 @@ impl HarnessAdapter for NativeRuntime {
     fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
         self.0.capabilities()
     }
+    fn catalog_capabilities(&self) -> Option<CapabilitySnapshotV1> {
+        self.0.catalog_capabilities()
+    }
+    fn defer_cancel(&mut self) -> bool {
+        self.0.defer_cancel()
+    }
 
     fn command(&mut self, command: AdapterCommand) -> Result<AdapterEgress, AdapterRuntimeError> {
-        if let AdapterCommand::Prompt { prompt, .. } | AdapterCommand::Steer { prompt, .. } =
-            &command
-            && ((!prompt.resources.0.is_empty()
-                && !self.capabilities().is_some_and(|c| c.prompt_resources))
-                || (!prompt.images.is_empty()
-                    && !self.capabilities().is_some_and(|c| c.prompt_images)))
-        {
-            return Err(AdapterRuntimeError::UnsupportedCommand);
-        }
-        if let AdapterCommand::Prompt { prompt, .. } | AdapterCommand::Steer { prompt, .. } =
-            &command
-            && !prompt.action_admitted(self.capabilities().as_ref())
-        {
-            return Err(AdapterRuntimeError::UnsupportedCommand);
-        }
         self.command_with_refresh(command)
     }
 

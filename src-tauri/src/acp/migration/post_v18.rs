@@ -18,5 +18,6 @@ pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
     private_projects::apply(connection)?;
     sign_in_evidence_indexes::apply(connection)?;
     agent_file_writes::apply(connection)?;
-    catalog_capabilities::apply(connection)
+    catalog_capabilities::apply(connection)?;
+    turn_usage_limit_reset::apply(connection)
 }

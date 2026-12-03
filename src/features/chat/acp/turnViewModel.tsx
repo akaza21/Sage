@@ -51,7 +51,7 @@ export function renderTurnShell(
   turn: TurnProjection,
   inherited: boolean,
   children: ReactNode,
-  ariaLabeled = false,
+  turnNum = 0,
   before?: ReactNode,
   after?: ReactNode,
 ) {
@@ -60,9 +60,7 @@ export function renderTurnShell(
       className="acp-turn"
       inert={inherited}
       data-turn-state={turn.state}
-      aria-label={
-        ariaLabeled && !inherited ? `Turn ${turn.ordinal}` : undefined
-      }
+      aria-label={turnNum && !inherited ? `Turn ${turnNum}` : undefined}
       data-turn-id={turn.id}
       data-session-id={turn.sessionId}
       data-runtime-epoch={turn.runtimeEpoch}
@@ -141,8 +139,8 @@ export function buildTurnParts(
     tailItem?.kind === "text" && tailItem.payload.role === "assistant"
       ? tailItem
       : undefined;
-  const failureItem =
-    turn.state === "failed" ? turnReasonErrorItem(turn) : undefined;
+  const failed = turn.state === "failed";
+  const failureItem = failed ? turnReasonErrorItem(turn) : undefined;
   const workingItems = chrono.filter(
     (i) =>
       i.id !== failureItem?.id &&
@@ -164,16 +162,14 @@ export function buildTurnParts(
     turn,
     workingItems.length + (plan ? 1 : 0),
   );
-  const hasFooter = Boolean(
+  const hasFooter = !!(
     terminal ||
-    stopped ||
     finalAnswer?.payload.text ||
     editingFallback ||
-    turn.state === "failed" ||
     latest ||
     turn.items.some(
       (i) => i.origin === "harnessActivity" && i.activityId === null,
-    ),
+    )
   );
   const interactive = !inherited && turn.sessionId === page.currentSessionId;
   const retryHandler = latest ? onRetry : undefined;
@@ -217,7 +213,7 @@ export function buildTurnParts(
       page={page}
       forkable={latest}
     >
-      {retryHandler && turn.state !== "failed" ? (
+      {retryHandler && !failed ? (
         <AnswerActionButton label="Retry" onClick={retryHandler}>
           <RotateCcw size={14} aria-hidden="true" />
         </AnswerActionButton>

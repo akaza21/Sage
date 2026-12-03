@@ -2,8 +2,9 @@ import { useEffect } from "react";
 import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
 
 export interface RailProviderQuotas {
-  claude: number | null;
-  codex: number | null;
+  claude?: number | null;
+  codex?: number | null;
+  antigravity?: number | null;
 }
 
 const providerPct = (q: unknown, prefix: string): number | null => {
@@ -23,6 +24,7 @@ const readProviderQuotas = (d: unknown): RailProviderQuotas => {
   return {
     claude: providerPct(q, "claude-code"),
     codex: providerPct(q, "codex"),
+    antigravity: providerPct(q, "antigravity"),
   };
 };
 

@@ -14,8 +14,9 @@ impl HarnessCatalog {
         match self.registry.for_harness(harness_id) {
             Some(record) => match record.model_provider {
                 ModelProvider::CodexAccount => CuratedProtocol::account_models(record.binding_id()),
-                ModelProvider::ClaudeAdapter => CuratedProtocol::acp(Some(record.binding_id())),
-                ModelProvider::NoAccountModels => CuratedProtocol::acp(Some(record.binding_id())),
+                ModelProvider::ClaudeAdapter
+                | ModelProvider::CuratedCliProbe
+                | ModelProvider::NoAccountModels => CuratedProtocol::acp(Some(record.binding_id())),
             },
             None => CuratedProtocol::acp(None),
         }
@@ -76,6 +77,14 @@ impl HarnessCatalog {
                 self.registered_protocol("claude-code"),
             ),
             definition(
+                "antigravity",
+                "Antigravity",
+                "Launches the discovered local Antigravity CLI over its native ACP transport.",
+                self.install_state("antigravity").as_str(),
+                "builtIn",
+                self.registered_protocol("antigravity"),
+            ),
+            definition(
                 "oh-my-pi",
                 "Oh My Pi",
                 "Local CLI discovery; launch integration remains pending.",
@@ -131,6 +140,7 @@ impl HarnessCatalog {
                     command: sign_in.command.into(),
                     hint: sign_in.hint.into(),
                     status_check: sign_in.status_check,
+                    offered_methods: None,
                 }
             });
             if let Some(discovered) = self.discovered(&definition.id) {
@@ -150,9 +160,37 @@ impl HarnessCatalog {
                 definition.sign_in = None;
             }
             catalog_definition::annotate_binding(definition, record);
-            self.annotate_custom_sign_in(definition);
+            self.annotate_standard_acp_sign_in(definition, record);
         }
         definitions
+    }
+
+    fn annotate_standard_acp_sign_in(
+        &self,
+        definition: &mut HarnessDefinition,
+        record: &crate::acp::bindings::registry::BindingRecord,
+    ) {
+        let (notice, methods) = record.recorded_sign_in();
+        if notice.is_none() && methods.is_empty() {
+            return;
+        }
+        let offered = (!methods.is_empty()).then_some(methods);
+        match &mut definition.sign_in {
+            Some(sign_in) => {
+                if let Some(notice) = notice {
+                    sign_in.hint = notice;
+                }
+                sign_in.offered_methods = offered;
+            }
+            None => {
+                definition.sign_in = Some(sage_domain::harness::HarnessSignIn {
+                    command: String::new(),
+                    hint: notice.unwrap_or_default(),
+                    status_check: None,
+                    offered_methods: offered,
+                });
+            }
+        }
     }
 }
 
@@ -176,6 +214,7 @@ mod tests {
         );
         let definitions = catalog.definitions();
         for (id, brand) in [
+            ("antigravity", Some(HarnessBrand::Antigravity)),
             ("claude-code", Some(HarnessBrand::Claude)),
             ("codex", Some(HarnessBrand::Codex)),
             ("opencode", Some(HarnessBrand::OpenCode)),
@@ -188,6 +227,9 @@ mod tests {
         }
         let wire = serde_json::to_value(by_id(&definitions, "opencode")).unwrap();
         assert_eq!(wire["brand"], "opencode");
+        let agy_wire = serde_json::to_value(by_id(&definitions, "antigravity")).unwrap();
+        assert_eq!(agy_wire["brand"], "antigravity");
+        assert_eq!(agy_wire["bindingId"], "antigravity-acp");
     }
 
     #[test]
@@ -210,6 +252,7 @@ mod tests {
                 "opencode",
                 "cursor-agent",
                 "claude-code",
+                "antigravity",
                 "oh-my-pi",
                 SIMULATOR_ID,
             ]
@@ -232,6 +275,7 @@ mod tests {
             "opencode",
             "cursor-agent",
             "claude-code",
+            "antigravity",
             "oh-my-pi",
         ] {
             let entry = by_id(&definitions, id);
@@ -256,6 +300,7 @@ mod tests {
         for (id, required) in [
             ("codex", true),
             ("claude-code", false),
+            ("antigravity", false),
             ("opencode", false),
             ("pi", false),
             ("gemini-cli", false),
@@ -329,6 +374,7 @@ mod tests {
                 "opencode",
                 "cursor-agent",
                 "claude-code",
+                "antigravity",
                 "oh-my-pi",
             ]
             .into_iter()
@@ -369,6 +415,7 @@ mod tests {
             "opencode",
             "cursor-agent",
             "claude-code",
+            "antigravity",
             "oh-my-pi",
         ] {
             let entry = by_id(&snapshot.harnesses, id);
@@ -430,6 +477,12 @@ mod tests {
             Some("opencode-acp")
         );
         assert_eq!(
+            by_id(&snapshot.harnesses, "antigravity")
+                .binding_id
+                .as_deref(),
+            Some("antigravity-acp")
+        );
+        assert_eq!(
             by_id(&snapshot.harnesses, "pi").binding_id.as_deref(),
             Some("pi-rpc")
         );
@@ -459,6 +512,11 @@ mod tests {
             .expect("Cursor sign-in guidance");
         assert_eq!(cursor.command, "cursor-agent login");
         assert_eq!(cursor.hint, "Sign in to Cursor Agent.");
+        let antigravity = by_id(&definitions, "antigravity")
+            .sign_in
+            .expect("Antigravity sign-in guidance");
+        assert_eq!(antigravity.command, "agy acp --login");
+        assert!(antigravity.hint.contains("Google Antigravity"));
         assert!(by_id(&definitions, "oh-my-pi").sign_in.is_none());
     }
 

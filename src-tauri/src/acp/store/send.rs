@@ -169,12 +169,13 @@ pub(super) fn record_send_observation_in(
     ) && (mutation.disposition == MutationDisposition::Applied || outcome.is_some())
     {
         let outcome = outcome.unwrap_or_else(|| TurnTerminalReason::Other.into());
-        terminal_reason::record_in(
+        terminal_reason::record_in_with_reset(
             transaction,
             (&command).into(),
             outcome.reason,
             outcome.message.as_deref(),
             outcome.remediation.as_deref(),
+            outcome.resets_at_ms,
             command.now_millis,
         )?;
     }

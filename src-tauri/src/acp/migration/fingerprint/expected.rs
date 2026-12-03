@@ -17,14 +17,14 @@ static EXPECTED: [OnceLock<String>; MAX_SCHEMA_VERSION + 1] =
     [const { OnceLock::new() }; MAX_SCHEMA_VERSION + 1];
 static EXPECTED_LEGACY_V10_SESSION_EVENTS: OnceLock<String> = OnceLock::new();
 
-/// Historic fixtures must restore the trigger belonging to their version,
-/// rather than retaining a trigger installed by a later migration.
+/// Historic fixtures must restore the exact DDL belonging to their version,
+/// rather than retaining a table or trigger rewritten by a later migration.
 #[cfg(test)]
-pub(crate) fn historical_trigger_sql(version: u32, name: &str) -> AppResult<String> {
+pub(crate) fn historical_object_sql(version: u32, kind: &str, name: &str) -> AppResult<String> {
     expected_schema_connection(version)?
         .query_row(
-            "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name=?1",
-            [name],
+            "SELECT sql FROM sqlite_schema WHERE type=?1 AND name=?2",
+            rusqlite::params![kind, name],
             |row| row.get(0),
         )
         .db()
@@ -377,6 +377,10 @@ fn expected_schema_connection(version: u32) -> AppResult<Connection> {
         (
             super::super::catalog_capabilities::VERSION,
             super::super::catalog_capabilities::SQL,
+        ),
+        (
+            super::super::turn_usage_limit_reset::VERSION,
+            super::super::turn_usage_limit_reset::SQL,
         ),
     ] {
         if version >= migration_version {

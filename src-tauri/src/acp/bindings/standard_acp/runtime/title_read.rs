@@ -188,7 +188,7 @@ fn select_title(value: &Value, session: &str, bytes: usize) -> Selection {
     let Some(sessions) = value
         .pointer("/result/sessions")
         .and_then(Value::as_array)
-        .filter(|rows| rows.len() <= 100)
+        .filter(|rows| rows.len() <= 200)
     else {
         return Selection::Rejected;
     };

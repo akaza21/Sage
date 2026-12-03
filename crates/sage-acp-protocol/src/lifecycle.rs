@@ -96,6 +96,7 @@ pub enum TurnTerminalReason {
     CancelledByUser,
     RefusedVersion,
     Timeout,
+    UsageLimit,
     Other,
 }
 
@@ -104,6 +105,7 @@ pub struct TurnTerminalOutcome {
     pub reason: TurnTerminalReason,
     pub message: Option<String>,
     pub remediation: Option<String>,
+    pub resets_at_ms: Option<i64>,
 }
 
 impl From<TurnTerminalReason> for TurnTerminalOutcome {
@@ -112,6 +114,7 @@ impl From<TurnTerminalReason> for TurnTerminalOutcome {
             reason,
             message: None,
             remediation: None,
+            resets_at_ms: None,
         }
     }
 }

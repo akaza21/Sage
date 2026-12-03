@@ -16,14 +16,14 @@ const TOOLS: [&str; 9] = [
 pub(super) fn tools(developer: bool) -> Vec<Value> {
     TOOLS.into_iter().chain(developer.then_some("cdp"))
         .map(|name| {
-            let scope = json!({"type":"object","description":"Optional. Omit scope to use this session's attached browser tab. Pass tabId (N for browser-N) for an open tab, or appId (from listSurfaces) to target an authenticated sidebar Pinned App in the background.","properties":{
-                "tabId":{"type":"integer","minimum":1,"description":"Numeric N from canonical browser-N, such as 2 for browser-2. Omit to use the attached tab."},
-                "appId":{"type":"string","minLength":1,"maxLength":64,"description":"Pinned browser app ID returned by listSurfaces (e.g. app_...). Mutually exclusive with tabId."}},
+            let scope = json!({"type":"object","description":"Optional target: omit for attached tab, or set tabId (N from browser-N) or appId (from listSurfaces).","properties":{
+                "tabId":{"type":"integer","minimum":1},
+                "appId":{"type":"string","minLength":1,"maxLength":64}},
                 "additionalProperties":false});
             let (fields, required) = match name {
                 "listSurfaces" => (json!({
-                    "includeChatTabs":{"type":"boolean","description":"Include this chat's attached browser tabs (default true)."},
-                    "includePinnedApps":{"type":"boolean","description":"Include permitted authenticated sidebar Pinned Apps (default true)."}
+                    "includeChatTabs":{"type":"boolean","description":"Include chat tabs (default true)."},
+                    "includePinnedApps":{"type":"boolean","description":"Include pinned apps (default true)."}
                 }), vec![]),
                 "openTab" | "navigate" => (json!({"url":{"type":"string","maxLength":BROWSER_LIMITS.url_bytes}}), vec!["url"]),
                 "act" => (json!({"action":action_schema()}), vec!["action"]),
@@ -38,16 +38,16 @@ pub(super) fn tools(developer: bool) -> Vec<Value> {
                 properties.insert("scope".into(), scope);
             }
             let description = match name {
-                "listSurfaces" => "Zero-RAM discovery of authenticated Sage sidebar Pinned Apps and open browser tabs available to this chat. Call this before opening a new tab or asking the user to copy web app data. Never wakes dormant WebViews.",
-                "openTab" => "Open a visible Sage browser tab for this session. Call openTab when no tab is attached and no matching pinned app exists in listSurfaces, then use the returned tabId for snapshotPage and other browser tools. HTTP(S) URL only; Sage asks permission before opening.",
-                "navigate" => "Navigate the target browser tab or interactive pinned app (same-origin only for pinned apps) to an HTTP(S) URL.",
-                "snapshotPage" => "Capture a bounded accessibility snapshot (page text and interactive element handles) from the target browser tab or pinned app. Wakes a cold pinned app in the background without stealing focus.",
-                "act" => "Act on a handle from snapshotPage. Put kind and its fields directly in action; for filling, use action.kind=fill, action.handle, and action.value (not a nested action.fill object). Requires interactive access on pinned apps.",
-                "waitFor" => "Wait until specific text or an element handle appears on the target tab or pinned app.",
-                "screenshot" => "Capture a bounded JPEG screenshot of the target browser tab or pinned app.",
-                "readConsole" => "Read bounded recent console messages from the target browser tab or pinned app.",
-                "readNetwork" => "Read bounded recent network request metadata (URLs redacted, no cookies/bodies) from the target browser tab or pinned app.",
-                "cdp" => "Developer mode: send one allowlisted Chrome DevTools Protocol command from the method enum to this session's browser tab. Only listed top-level params are admitted. Scripts run as the signed-in user and can access data available to the page. Approval is required for this tab and site; Stop, Take over or leaving the site ends it. Params are at most 12 KiB of JSON; results over 256 KiB fail. Runtime.evaluate returns plain objects (including collection members) as {kind:\"object\",preview:false,reason:\"not-inspectable-within-budget\"} without enumerating keys. Request specific properties by path in another Runtime.evaluate expression, such as app.state.count, or [app.state.count, app.state.ready] for a bounded selection.",
+                "listSurfaces" => "List available chat browser tabs and authenticated sidebar Pinned Apps without waking dormant WebViews.",
+                "openTab" => "Open a visible HTTP(S) browser tab when no tab is attached and no matching pinned app exists in listSurfaces.",
+                "navigate" => "Navigate the target tab or interactive pinned app (same-origin only) to an HTTP(S) URL.",
+                "snapshotPage" => "Capture bounded page text and interactive element handles from the target tab or pinned app.",
+                "act" => "Act on a snapshotPage handle with flat action fields (action.kind, handle, ...). Needs interactive access on pinned apps.",
+                "waitFor" => "Wait for text or an element handle on the target tab or pinned app.",
+                "screenshot" => "Capture a bounded JPEG screenshot of the target tab or pinned app.",
+                "readConsole" => "Read recent console messages from the target tab or pinned app.",
+                "readNetwork" => "Read recent redacted network request metadata from the target tab or pinned app.",
+                "cdp" => "Developer mode: run one allowlisted CDP method on this tab (approval required; params <=12 KiB, result <=256 KiB). Plain objects in Runtime.evaluate return a stub; select specific paths like app.state.count.",
                 _ => "",
             };
             json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
@@ -56,11 +56,11 @@ pub(super) fn tools(developer: bool) -> Vec<Value> {
 
 fn action_schema() -> Value {
     let handle = json!({"type":"string","maxLength":BROWSER_LIMITS.handle_bytes});
-    json!({"description":"Replace the example handle with a handle returned by snapshotPage. Each action is a flat object selected by kind.","examples":[
-        {"kind":"click","handle":"HANDLE_FROM_SNAPSHOT"},
-        {"kind":"fill","handle":"HANDLE_FROM_SNAPSHOT","value":"Ada"},
-        {"kind":"key","handle":"HANDLE_FROM_SNAPSHOT","key":"A"},
-        {"kind":"scroll","handle":"HANDLE_FROM_SNAPSHOT","deltaX":0,"deltaY":1}
+    json!({"description":"Flat action selected by kind using a snapshotPage handle.","examples":[
+        {"kind":"click","handle":"h1"},
+        {"kind":"fill","handle":"h1","value":"Ada"},
+        {"kind":"key","handle":"h1","key":"A"},
+        {"kind":"scroll","handle":"h1","deltaX":0,"deltaY":1}
     ],"oneOf":[
         {"type":"object","properties":{"kind":{"const":"click"},"handle":handle},"required":["kind","handle"],"additionalProperties":false},
         {"type":"object","properties":{"kind":{"const":"fill"},"handle":handle,"value":{"type":"string","maxLength":BROWSER_LIMITS.fill_bytes}},"required":["kind","handle","value"],"additionalProperties":false},

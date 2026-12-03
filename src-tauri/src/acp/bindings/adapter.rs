@@ -145,6 +145,8 @@ pub(crate) enum AdapterEvent {
         message: Option<sage_acp_protocol::contract::SafeText<8192>>,
         /// What the user can do about it, in Sage's fixed words.
         remediation: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        resets_at_ms: Option<i64>,
     },
     Item {
         id: AdapterIdentity,

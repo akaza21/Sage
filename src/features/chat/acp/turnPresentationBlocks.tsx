@@ -43,16 +43,18 @@ export function splitMarkdownChunks(
   return chunks.length ? chunks : [text];
 }
 
+const isLongAnswer = (
+  item: TurnProjection["items"][number],
+): item is Extract<TurnProjection["items"][number], { kind: "text" }> =>
+  item.kind === "text" &&
+  item.payload.role === "assistant" &&
+  item.payload.text.length > ANSWER_SPLIT_THRESHOLD;
+
 export function estimateTurnBlockCount(turn: TurnProjection): number {
   let count = 1 + Math.max(0, turn.items.length - 6);
   for (const item of turn.items) {
-    if (
-      item.kind === "text" &&
-      item.payload.role === "assistant" &&
-      item.payload.text.length > ANSWER_SPLIT_THRESHOLD
-    ) {
+    if (isLongAnswer(item))
       count += Math.ceil(item.payload.text.length / ANSWER_CHUNK_CHARS);
-    }
   }
   return count + Math.max(0, turn.activities.length - 4);
 }
@@ -79,12 +81,7 @@ export function projectTurnBlocks(
       turn.activities.length > ROLLUP_SPLIT_THRESHOLD ||
       (!terminalTurnStates.has(turn.state) &&
         turn.items.length > ROLLUP_SPLIT_THRESHOLD) ||
-      turn.items.some(
-        (i) =>
-          i.kind === "text" &&
-          i.payload.role === "assistant" &&
-          i.payload.text.length > ANSWER_SPLIT_THRESHOLD,
-      );
+      turn.items.some(isLongAnswer);
     const compact = () =>
       blocks.push([
         turn.id,
@@ -138,10 +135,10 @@ export function projectTurnBlocks(
 
     const shell = (
       children: ReactNode,
-      ariaLabeled = false,
+      turnNum = 0,
       before?: ReactNode,
       after?: ReactNode,
-    ) => renderTurnShell(turn, inherited, children, ariaLabeled, before, after);
+    ) => renderTurnShell(turn, inherited, children, turnNum, before, after);
 
     const push = (
       suffix: string,
@@ -161,7 +158,7 @@ export function projectTurnBlocks(
     if (dayTs != null) {
       push("day", 36, () => <TurnDaySeparator timestamp={dayTs} />);
     }
-    push("head", 96, () => shell(head, true, compactHeader));
+    push("head", 96, () => shell(head, turnIndex + 1, compactHeader));
 
     if (splitLive) {
       const grouped = groupPrimaryActivities(workingItems);
@@ -198,7 +195,7 @@ export function projectTurnBlocks(
     if (hasFooter) {
       push("foot", 68, () => (
         <>
-          {shell(footer, false, undefined, !inherited && actions)}
+          {shell(footer, 0, undefined, !inherited && actions)}
           {inherited && actions}
         </>
       ));

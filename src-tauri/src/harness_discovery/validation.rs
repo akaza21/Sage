@@ -10,6 +10,7 @@ pub(super) fn expected_basenames(harness: HarnessExecutable) -> &'static [&'stat
     #[cfg(windows)]
     {
         match harness {
+            HarnessExecutable::Antigravity => &["agy.exe"],
             HarnessExecutable::Codex => &["codex.exe", "codex.cmd"],
             HarnessExecutable::Claude => &["claude.exe", "claude.cmd"],
             HarnessExecutable::Pi => &["pi.exe", "pi.cmd"],
@@ -22,6 +23,7 @@ pub(super) fn expected_basenames(harness: HarnessExecutable) -> &'static [&'stat
     #[cfg(not(windows))]
     {
         match harness {
+            HarnessExecutable::Antigravity => &["agy"],
             HarnessExecutable::Codex => &["codex"],
             HarnessExecutable::Claude => &["claude"],
             HarnessExecutable::Pi => &["pi"],

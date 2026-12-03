@@ -41,23 +41,29 @@ function truncatePreview(value: string, limit: number) {
 const prompts = new WeakMap<TurnProjection, string>();
 
 // Avoid Markdown parsing when labeling up to 60 navigator dashes.
-export function turnPrompt(turn: TurnProjection): string {
-  const cached = prompts.get(turn);
-  if (cached !== undefined) return cached;
-  let text = "";
-  for (const item of turn.items) {
-    if (item.kind !== "text" || item.origin !== "primary") continue;
-    if (item.payload.role !== "user") continue;
-    text +=
-      (text ? " " : "") + item.payload.text.slice(0, 4 * PROMPT_PREVIEW_CHARS);
-    if (text.length > 4 * PROMPT_PREVIEW_CHARS) break;
+export function turnPrompt(turn: TurnProjection, num?: number): string {
+  let value = prompts.get(turn);
+  if (value === undefined) {
+    let text = "";
+    for (const item of turn.items) {
+      if (
+        item.kind === "text" &&
+        item.origin === "primary" &&
+        item.payload.role === "user"
+      ) {
+        text +=
+          (text ? " " : "") +
+          item.payload.text.slice(0, 4 * PROMPT_PREVIEW_CHARS);
+        if (text.length > 4 * PROMPT_PREVIEW_CHARS) break;
+      }
+    }
+    value = truncatePreview(
+      text.replace(/\s+/gu, " ").trim(),
+      PROMPT_PREVIEW_CHARS,
+    );
+    prompts.set(turn, value);
   }
-  const value = truncatePreview(
-    text.replace(/\s+/gu, " ").trim() || `Turn ${turn.ordinal}`,
-    PROMPT_PREVIEW_CHARS,
-  );
-  prompts.set(turn, value);
-  return value;
+  return value || `Turn ${num ?? turn.ordinal + 1}`;
 }
 
 export function turnAnswerPreview(turn: TurnProjection): string {
