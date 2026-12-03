@@ -235,7 +235,7 @@ export function Workbench() {
   const bodyStyle = compact
     ? undefined
     : {
-        // A hidden side bar gives its width back to the editor, as in VS Code.
+        // A hidden side bar returns its width to the editor canvas.
         gridTemplateColumns: sidebarOpen
           ? `${editorToolRailWidth + EDITOR_ACTIVITY_BAR_WIDTH}px 8px minmax(0, 1fr)`
           : `${EDITOR_ACTIVITY_BAR_WIDTH}px 0 minmax(0, 1fr)`,

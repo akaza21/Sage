@@ -128,7 +128,7 @@ test("CP-17(d) refs 07/13/17: Subagent row opens a bounded right-pane tab at 560
   await expectSurfaceRendered(page);
 });
 
-test("Codex s4/f0485: hovering the second grouped name lights only that name", async ({
+test("hovering the second grouped subagent name lights only that name", async ({
   page,
 }) => {
   await seedChildren(page, counting, ["math", "readme"]);
@@ -155,9 +155,7 @@ test("Codex s4/f0485: hovering the second grouped name lights only that name", a
   await expectSurfaceRendered(row);
 });
 
-test("Codex s4/f0244: the Subagents tab lists Active · 1 and Done · 1", async ({
-  page,
-}) => {
+test("the Subagents tab lists Active · 1 and Done · 1", async ({ page }) => {
   await seedChildren(
     page,
     [
@@ -166,11 +164,11 @@ test("Codex s4/f0244: the Subagents tab lists Active · 1 and Done · 1", async 
     ],
     [],
   );
-  // Codex s4/f0244: one row names both children while one still works.
+  // One row names both children while one still works.
   const row = page.locator(".acp-subagent-row");
   await expect(row).toHaveCount(1);
   await expect(row).toHaveText("Count math and Count readme started working");
-  // Each child is its 14 px coloured shape, 8 px apart (f0485), not a letter.
+  // Each child is its 14 px coloured shape, 8 px apart, not a letter.
   const glyphs = await row
     .locator(".acp-subagent-row__glyph")
     .evaluateAll((nodes) =>
@@ -193,7 +191,7 @@ test("Codex s4/f0244: the Subagents tab lists Active · 1 and Done · 1", async 
   }
   expect(glyphs[1].left - glyphs[0].right).toBe(8);
   expect(glyphs[0].clip).not.toBe(glyphs[1].clip);
-  // Codex s4: the list is reached from a child view's back arrow; the tab
+  // The list is reached from a child view's back arrow; the tab
   // exists only once a child has been opened.
   await page
     .getByRole("button", { name: "Open subagent Count readme" })
@@ -212,13 +210,13 @@ test("Codex s4/f0244: the Subagents tab lists Active · 1 and Done · 1", async 
   await expect(done).toContainText("Count math");
   await expect(done).toContainText("just now");
   await expect(rightPane).not.toContainText("private-");
-  // s4/f0244: the right pane takes about 57% beside the sidebar, the tab
+  // The right pane takes about 57% beside the sidebar, the tab
   // label sits beside its icon, and list avatars are 20 px discs.
   const chat = await page.locator(".agent-chat-panes").boundingBox();
   const pane = await rightPane.boundingBox();
   expect(pane!.width / (pane!.width + chat!.width)).toBeCloseTo(0.57, 1);
   // The label's text, not its stretched box, starts just after the person
-  // icon (f0244), which is drawn in CSS rather than shipped as an SVG.
+  // icon, which is drawn in CSS rather than shipped as an SVG.
   const gap = await rightPane
     .getByRole("tab", { name: "Subagents" })
     .evaluate((tab) => {
@@ -236,7 +234,7 @@ test("Codex s4/f0244: the Subagents tab lists Active · 1 and Done · 1", async 
   await expectSurfaceRendered(rightPane);
 });
 
-test("Codex s4/f0487: clicking a grouped name opens that child's header", async ({
+test("clicking a grouped subagent name opens that child's header", async ({
   page,
 }) => {
   await seedChildren(page, counting, ["math", "readme"]);

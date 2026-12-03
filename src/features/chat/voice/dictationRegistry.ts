@@ -59,17 +59,28 @@ function triggerFocusedDictationToggle(): boolean {
   return false;
 }
 
+function onGlobalDictationKeyDown(event: KeyboardEvent) {
+  if (event.repeat) return;
+  if (!matchesKeymapChord(keymapBinding("voice.toggleDictation"), event)) {
+    return;
+  }
+  if (triggerFocusedDictationToggle()) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}
+
 function ensureGlobalDictationHotkey() {
   if (globalHotkeyInstalled || typeof window === "undefined") return;
   globalHotkeyInstalled = true;
-  window.addEventListener("keydown", (event) => {
-    if (event.repeat) return;
-    if (!matchesKeymapChord(keymapBinding("voice.toggleDictation"), event)) {
-      return;
-    }
-    if (triggerFocusedDictationToggle()) {
-      event.preventDefault();
-      event.stopPropagation();
+  window.addEventListener("keydown", onGlobalDictationKeyDown);
+}
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    if (globalHotkeyInstalled && typeof window !== "undefined") {
+      window.removeEventListener("keydown", onGlobalDictationKeyDown);
+      globalHotkeyInstalled = false;
     }
   });
 }

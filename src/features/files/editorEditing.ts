@@ -151,9 +151,9 @@ const toggleWordWrapKey: KeyBinding = {
   },
 };
 
-/** VS Code recomputes folding ranges once typing pauses. */
+/** Debounce delay before recomputing folding ranges after typing pauses. */
 export const FOLD_ARROW_DELAY_MS = 200;
-/** VS Code's `editor.occurrencesHighlightDelay` default. */
+/** Debounce delay before highlighting matching symbol occurrences. */
 export const OCCURRENCE_DELAY_MS = 250;
 
 const refreshFoldArrows = StateEffect.define<null>();
@@ -283,7 +283,7 @@ function treeMoved(update: ViewUpdate) {
 function foldGutter(): Extension {
   return [
     foldArrows,
-    // Low precedence puts the arrows after the line numbers, as in VS Code.
+    // Low precedence places fold arrows after the line numbers.
     Prec.low(
       gutter({
         class: "cm-foldGutter",

@@ -40,7 +40,7 @@ test("CP-42: temporary seeded right split, close confirmation, persisted opt-out
   await expect(current).not.toHaveAccessibleName(/Side chat/);
   await expect(right.locator(".chat-home__scope")).toHaveCount(0);
   const homeIcon = (await right.locator(".side-chat-home svg").boundingBox())!;
-  // Codex s2/f0244 draws the empty-state icon at about 23 px; Sage uses 24.
+  // Empty-state icon renders at 24 px.
   expect(homeIcon.width).toBe(24);
   await expect(
     right.getByRole("button", { name: "1 selection", exact: true }),
@@ -68,7 +68,7 @@ test("CP-42: temporary seeded right split, close confirmation, persisted opt-out
   await expect(right).toContainText(
     "This is a temporary discussion of the selected phrase.",
   );
-  // A side chat can't fork, so its "…" offers only Copy (s2/f0244).
+  // A side chat can't fork, so its "…" offers only Copy.
   await expect(
     right.getByRole("button", { name: "More actions", exact: true }),
   ).toBeVisible();
@@ -88,7 +88,7 @@ test("CP-42: temporary seeded right split, close confirmation, persisted opt-out
     .getByRole("checkbox", { name: "Don't ask again" })
     .boundingBox())!;
   expect(checkbox.width).toBe(14);
-  // Codex s2/f0352: an unfilled outline box on the #2a2a2a dialog.
+  // Unfilled outline checkbox on the #2a2a2a dialog.
   const box = dialog.getByRole("checkbox", { name: "Don't ask again" });
   await expect(box).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(box).toHaveCSS("border-top-color", "rgb(133, 133, 133)");

@@ -84,7 +84,7 @@ export function useWorkbenchKeys({
             );
         }
         // A terminal keeps Ctrl+W as its own delete-word: xterm consumes it
-        // before it bubbles here. Cmd+W on macOS reaches here, as in VS Code.
+        // before it bubbles here, while Cmd+W on macOS closes the editor.
         if (!event.defaultPrevented && hit("closeEditor")) {
           event.preventDefault();
           closeActiveEditor();

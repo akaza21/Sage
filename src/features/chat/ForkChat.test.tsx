@@ -134,7 +134,7 @@ describe("answer More actions", () => {
     ["a pointer or scripted click", false, "true"],
     ["Enter on the menu item", true, null],
   ])(
-    "pre-fills the dialog option only when Enter or Space opened it, not after %s (s2/f0055)",
+    "pre-fills the dialog option only when Enter or Space opened it, not after %s",
     async (_, byKey, fresh) => {
       await renderActions(forkablePage());
       fireEvent.click(screen.getByRole("button", { name: "More actions" }));
@@ -212,7 +212,7 @@ describe("Fork chat from here", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("opens on the 12% scrim with its first option focused but not pre-filled (Codex s2/f0055)", () => {
+  it("opens on the 12% scrim with its first option focused but not pre-filled", () => {
     render(
       <ForkChatDialog
         chatId="chat-1"
@@ -232,7 +232,7 @@ describe("Fork chat from here", () => {
     expect(option).not.toHaveAttribute("data-fresh");
   });
 
-  it("gives the committed fork the parent's confirmed model and effort (Codex s2/f0066)", async () => {
+  it("gives the committed fork the parent's confirmed model and effort", async () => {
     useWorkbenchStore.setState({
       project: { id: "project-1" } as never,
       tabs: [

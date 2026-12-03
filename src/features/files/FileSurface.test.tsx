@@ -911,7 +911,7 @@ describe("FileSurface Find and Replace", () => {
     expect(marks()).toBe(2);
   });
 
-  it("only selects the next match when Replace finds no match selected, as VS Code does", async () => {
+  it("only selects the next match when Replace finds no match selected", async () => {
     setReadyEditor(tab, "cat cat");
     render(<FileSurface tab={tab} />);
     const editor = await screen.findByRole("textbox", { name: `Edit ${path}` });

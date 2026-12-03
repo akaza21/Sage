@@ -254,14 +254,14 @@ test("CP-46 approval replaces the composer slot, opens its menu above, and yield
   await applyApproval(page, "received");
 
   // The composer-slot card; once settled, the transcript keeps its own
-  // compact "Permission request" record (Codex s6/f0569 keeps the turn).
+  // compact "Permission request" record on the turn.
   const prompt = page
     .locator(".acp-permission-prompt")
     .and(page.getByRole("group", { name: "Permission request" }));
   await expect(prompt).toBeVisible();
   await expect(composer).toBeHidden();
   await expect(prompt.getByRole("button", { name: /Deny/ })).toBeVisible();
-  // Codex s6/f0526: Deny reads in primary white, not muted.
+  // Deny reads in primary white, not muted.
   await expect(prompt.getByRole("button", { name: /Deny/ })).toHaveCSS(
     "color",
     "rgb(255, 255, 255)",
@@ -278,12 +278,12 @@ test("CP-46 approval replaces the composer slot, opens its menu above, and yield
   await expect(prompt.locator(".acp-permission-prompt__reason")).toContainText(
     "Agent's reason:",
   );
-  // Stop stays for safety, as a quiet header control (s6/f0526 has none).
+  // Stop stays for safety, as a quiet header control.
   const stop = prompt.getByRole("button", { name: "Stop turn" });
   await expect(stop).toBeVisible();
   await expect(prompt.locator("header")).toContainText("Stop");
   await expect(stop).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  // Allow once holds focus on arrival and shows Codex's 2 px ring: a 1 px
+  // Allow once holds focus on arrival with a 2 px focus ring: a 1 px
   // accent outline plus a 1 px accent spread (no 2 px outlines by policy).
   await expect(allow).toHaveCSS("outline-style", "solid");
   await expect(allow).toHaveCSS("outline-color", "rgb(76, 157, 243)");

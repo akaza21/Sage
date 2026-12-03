@@ -8,7 +8,7 @@ import {
 // Editor parity ticket 5: Quick Open placement and density, and the Editor
 // menus' density, measured in Chromium against the browser runtime.
 test.describe("Editor popups", () => {
-  test("Quick Open opens over the title bar's Search files at VS Code's width", async ({
+  test("Quick Open opens over the title bar's Search files at the standard desktop width", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1380, height: 880 });
@@ -26,7 +26,7 @@ test.describe("Editor popups", () => {
     expect(Math.abs(wide.y - searchBox.y)).toBeLessThanOrEqual(1);
     expect(wide.x + wide.width / 2).toBeCloseTo(1380 / 2, 0);
 
-    // Narrower windows give it 62% of their width, as VS Code does.
+    // Narrower windows size Quick Open to 62% of the viewport width.
     await page.setViewportSize({ width: 800, height: 700 });
     const narrow = (await dialog.boundingBox())!;
     expect(narrow.width).toBeCloseTo(800 * 0.62, 0);

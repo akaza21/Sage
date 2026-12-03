@@ -181,7 +181,7 @@ it("creates a temporary Chat on the parent's harness and model, seeded with the 
   expect(useSideChatState.getState().pairedId).toBe("side-test");
 });
 
-it("labels the side composer only with the model it actually starts on (Codex s2/f0244)", async () => {
+it("labels the side composer only with the model it actually starts on", async () => {
   await openSideChat("parent", quote);
   expect(fake.inherit).toHaveBeenCalledWith(
     "side-test",

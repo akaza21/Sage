@@ -216,3 +216,26 @@ it("renders header metadata, copies output, and stops a running stoppable task",
   expect(screen.getByText("Done")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
 });
+
+it("cancels the Copied timer cleanly when unmounted before it fires", async () => {
+  const clearSpy = vi.spyOn(globalThis, "clearTimeout");
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.assign(navigator, { clipboard: { writeText } });
+  acpProjectionStoreFor("chat-1").setState({ page: page("completed") });
+  native.output = "hello\n";
+  const { unmount } = render(
+    <BackgroundTaskOutput chatId="chat-1" taskId={TASK} />,
+  );
+  await act(() => vi.advanceTimersByTimeAsync(0));
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Copy output" }));
+  });
+  expect(screen.getByRole("button", { name: "Copy output" })).toHaveTextContent(
+    "Copied",
+  );
+  clearSpy.mockClear();
+  unmount();
+  expect(clearSpy).toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+});

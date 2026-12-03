@@ -1,7 +1,7 @@
 import { WidgetType, type EditorView } from "@codemirror/view";
 import type { HunkKind } from "./gitGutterState";
 
-/** Staged lines drawn in the peek; the rest are counted, as VS Code caps its peek height. */
+/** Maximum staged lines drawn in the peek; any additional lines are summarized as a count. */
 export const MAX_PEEK_LINES = 200;
 
 export interface PeekActions {

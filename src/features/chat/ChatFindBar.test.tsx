@@ -182,7 +182,7 @@ it("jumps by index to a match in an unmounted virtual turn, and again on a repea
   expect(controller.scrollToTurn).toHaveBeenCalledTimes(2);
 });
 
-it("words the status like Codex", () => {
+it("formats match count and zero-match status cleanly", () => {
   const base = { pending: false, index: 0, capped: false };
   expect(chatFindStatus({ ...base, count: 0 })).toBe("0 results");
   expect(chatFindStatus({ ...base, pending: true, count: 4 })).toBe(

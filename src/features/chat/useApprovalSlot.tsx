@@ -30,12 +30,28 @@ let lastKeyAt = Number.NEGATIVE_INFINITY;
 let lastFocused: Element | null = null;
 let tracking = false;
 
+const onTypingKeyDown = () => {
+  lastKeyAt = Date.now();
+};
+
+const onTypingFocusIn = (event: FocusEvent) => {
+  lastFocused = event.target instanceof Element ? event.target : null;
+};
+
 function trackTyping() {
   if (tracking || typeof document === "undefined") return;
   tracking = true;
-  document.addEventListener("keydown", () => (lastKeyAt = Date.now()), true);
-  document.addEventListener("focusin", (event) => {
-    lastFocused = event.target instanceof Element ? event.target : null;
+  document.addEventListener("keydown", onTypingKeyDown, true);
+  document.addEventListener("focusin", onTypingFocusIn);
+}
+
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    if (tracking && typeof document !== "undefined") {
+      document.removeEventListener("keydown", onTypingKeyDown, true);
+      document.removeEventListener("focusin", onTypingFocusIn);
+      tracking = false;
+    }
   });
 }
 
@@ -54,7 +70,7 @@ export function approvalFocusInReach(pane: Element | null) {
       : active;
   if (!from || from === document.body) return true;
   if (typesInto(from) || !pane?.contains(from)) return false;
-  return Boolean(from.closest(".message-list, .acp-permission-prompt"));
+  return !!from.closest(".message-list, .acp-permission-prompt");
 }
 
 function approvalFocusAllowed(composer: HTMLElement | null) {
@@ -169,9 +185,9 @@ export function useApprovalSlot(
   trackTyping();
   const pending = turn?.items.filter(awaitingPermission) ?? [];
   const first = pending[0];
-  const awaiting = Boolean(first);
+  const awaiting = !!first;
   const [failedFor, setFailedFor] = useState<string | null>(null);
-  const failed = Boolean(first) && failedFor === first.id;
+  const failed = awaiting && failedFor === first.id;
   const wasAwaiting = useRef(false);
   const canTakeFocus = useCallback(
     () => approvalFocusAllowed(composerRef.current),
@@ -184,7 +200,7 @@ export function useApprovalSlot(
     },
     [composerRef],
   );
-  const awaitingInput = Boolean(first?.payload.userInput);
+  const awaitingInput = !!first?.payload.userInput;
   const awaitingApproval = awaiting && !awaitingInput;
   useEffect(() => {
     if (!chatId) return;
@@ -206,6 +222,9 @@ export function useApprovalSlot(
     wasAwaiting.current = holdsSlot;
   }, [holdsSlot, composerRef]);
   const giveWay = () => first && setFailedFor(first.id);
+  const fallback = (
+    <ApprovalFallback item={first!} onCancelTurn={onCancelTurn} />
+  );
   return {
     awaiting: holdsSlot,
     slot: !first ? null : failed ? (
@@ -219,9 +238,7 @@ export function useApprovalSlot(
         {first.payload.userInput ? (
           <QuestionPart
             part="UserInputPrompt"
-            fallback={
-              <ApprovalFallback item={first} onCancelTurn={onCancelTurn} />
-            }
+            fallback={fallback}
             onLoadFailed={giveWay}
             item={first}
             userInput={first.payload.userInput}
@@ -233,9 +250,7 @@ export function useApprovalSlot(
         ) : (
           <ApprovalPart
             part="PermissionPrompt"
-            fallback={
-              <ApprovalFallback item={first} onCancelTurn={onCancelTurn} />
-            }
+            fallback={fallback}
             onLoadFailed={giveWay}
             items={pending}
             focused={focused}

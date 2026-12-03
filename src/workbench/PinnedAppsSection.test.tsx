@@ -651,3 +651,78 @@ describe("Browser Tab Pinning Paths (Hover Pin, Right-Click Menu, Pointer Drag-t
     ).toBeInTheDocument();
   });
 });
+
+describe("usePinnedAppsStore project-switch race protection (FE-1)", () => {
+  it("ignores stale refresh and reorder responses from an earlier project after switching A -> B", async () => {
+    const appA = makePinnedApp({
+      id: "app_a",
+      title: "Alpha App",
+      scope: "project",
+      projectId: "proj-a",
+    });
+    const appB = makePinnedApp({
+      id: "app_b",
+      title: "Beta App",
+      scope: "project",
+      projectId: "proj-b",
+    });
+
+    const pendingList = new Map<string, (apps: PinnedAppView[]) => void>();
+    let resolveReorderA!: (apps: PinnedAppView[]) => void;
+
+    Object.assign(window, {
+      __TAURI_INTERNALS__: {
+        invoke: (cmd: string, args: Record<string, unknown> = {}) => {
+          if (cmd === "plugin:event|listen") return Promise.resolve(1);
+          if (cmd === "browser_pinned_apps_list") {
+            const projectId = String(args.projectId ?? "__none__");
+            return new Promise<PinnedAppView[]>((resolve) => {
+              pendingList.set(projectId, resolve);
+            });
+          }
+          if (cmd === "browser_pinned_app_reorder") {
+            return new Promise<PinnedAppView[]>((resolve) => {
+              resolveReorderA = resolve;
+            });
+          }
+          return Promise.resolve(null);
+        },
+        transformCallback: () => 1,
+        unregisterCallback: () => undefined,
+        metadata: {
+          currentWindow: { label: "main" },
+          currentWebview: { label: "main" },
+        },
+      },
+    });
+
+    const store = usePinnedAppsStore.getState();
+    const refreshA = store.refresh("proj-a");
+    const reorderA = store.reorder(["app_a"], "proj-a");
+    const refreshB = store.refresh("proj-b");
+
+    await waitFor(() => {
+      expect(pendingList.has("proj-a")).toBe(true);
+      expect(pendingList.has("proj-b")).toBe(true);
+      expect(resolveReorderA).toBeDefined();
+    });
+
+    // Project B resolves first.
+    pendingList.get("proj-b")?.([appB]);
+    await refreshB;
+    expect(usePinnedAppsStore.getState().apps.map((a) => a.id)).toEqual([
+      "app_b",
+    ]);
+    expect(usePinnedAppsStore.getState().loadedProjectKey).toBe("proj-b");
+
+    // Stale refresh and reorder for Project A resolve afterwards — must NOT overwrite B!
+    pendingList.get("proj-a")?.([appA]);
+    resolveReorderA([appA]);
+    await Promise.all([refreshA, reorderA]);
+
+    expect(usePinnedAppsStore.getState().apps.map((a) => a.id)).toEqual([
+      "app_b",
+    ]);
+    expect(usePinnedAppsStore.getState().loadedProjectKey).toBe("proj-b");
+  });
+});

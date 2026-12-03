@@ -1,5 +1,5 @@
 /*
- * Editor-only finish derived from docs/design/EDITOR-VSCODE-REFERENCE.md.
+ * Editor-only finish and compact workbench geometry.
  * The mode boundary is intentional: Editor keeps its compact geometry and
  * explicit document-role projection while Agent shares the neutral foundation.
  */
@@ -14,7 +14,7 @@
   font-family: var(--font-family-agent);
 }
 
-/* VS Code's measured geometry in Sage's palette: 35 px title and tab rows,
+/* Editor chrome geometry in Sage's palette: 35 px tab rows,
    a 48 px activity bar of 48 px items, a 22 px status bar, and flat panes
    split by hairlines with the editor group on the darker card. */
 .workbench.workbench--editor {
@@ -152,7 +152,7 @@
   border-width: 0 0 0 var(--border-width);
 }
 
-/* The file's path row reads as VS Code's 22 px breadcrumbs. */
+/* Compact 22 px breadcrumb row for the active file path. */
 .workbench--editor .file-surface {
   --resource-document-header-height: 22px;
 }
@@ -319,8 +319,8 @@
   background: var(--color-fill-soft);
 }
 
-/* The terminal is VS Code's bottom panel: a 35 px header whose selected
-   tab is underlined in the text colour. */
+/* Bottom terminal panel: a 35 px header whose selected
+   tab is underlined in the primary text colour. */
 .workbench--editor .terminal-dock {
   --terminal-dock-header-height: 35px;
 }

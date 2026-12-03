@@ -104,8 +104,7 @@ export const KEYMAP_BINDINGS: readonly KeymapBinding[] = Object.freeze([
   keymapChord("sendMessage", "Send message", "Agent", "enter", "aff"),
   keymapChord("newline", "Insert a line break", "Agent", "enter", "frf"),
   keymapChord("save", "Save file", "Editor", "s", "raf"),
-  // VS Code's Save All is the two-step Ctrl+K S; this keymap has no
-  // two-step chords, so it takes VS Code's macOS chord on every platform.
+  // This keymap uses single-step chords, so Save All binds to Alt+Mod+S on every platform.
   keymapChord("saveAll", "Save all files", "Editor", "s", "rfr"),
   keymapChord("closeEditor", "Close editor", "Editor", "w", "rff"),
   keymapChord("find", "Find in file", "Editor", "f", "rff"),

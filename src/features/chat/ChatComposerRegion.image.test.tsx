@@ -633,7 +633,7 @@ describe("composer image input", () => {
     expect(onRemoveContext).toHaveBeenCalledWith(image);
   });
 
-  it("enables Send with only an attachment and no text (Codex s2/f0095)", async () => {
+  it("enables Send with only an attachment and no text", async () => {
     const image = {
       kind: "image" as const,
       artifactId: "00000000-0000-4000-8000-000000000000",

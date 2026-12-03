@@ -36,7 +36,7 @@
   background: var(--activity-button-hover-fill, var(--color-surface-hover));
 }
 
-/* Source Control's pending-change count, after VS Code's activity badge. */
+/* Source Control's pending-change count badge on the activity rail. */
 .activity-rail__badge {
   position: absolute;
   right: 7px;
@@ -96,7 +96,7 @@
   grid-template-columns: var(--editor-activity-width);
 }
 
-/* VS Code's side bar: flat beside the activity bar, a 35 px view title. */
+/* Editor side bar: flat beside the activity bar with a 35 px view title. */
 .workbench--editor .sidebar {
   margin: 0;
   overflow: auto;

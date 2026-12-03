@@ -23,7 +23,7 @@ function intersects(
   );
 }
 
-describe("annotation comment field (Codex s2/f0095)", () => {
+describe("annotation comment field", () => {
   it("keeps a short selection's badge visible beside the field at 1888", () => {
     const selected = line(826, 938, 310);
     const scrollport = { left: 391, top: 92, right: 1888, bottom: 920 };
@@ -87,7 +87,7 @@ describe("annotation comment field (Codex s2/f0095)", () => {
   });
 });
 
-describe("annotation badge (Codex s2/f0113)", () => {
+describe("annotation badge", () => {
   it("places the badge above the range end in field and chip states (R3-01)", () => {
     expect(
       annotationBadgeOrigin({ right: 938, top: 310, bottom: 331 }),

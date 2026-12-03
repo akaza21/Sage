@@ -105,7 +105,7 @@ afterEach(() => {
   useWorkbenchStore.setState(initialWorkbenchState, true);
 });
 
-describe("inherited composer model (Codex s2/f0244, s2/f0066)", () => {
+describe("inherited composer model", () => {
   it("keeps only the parent's confirmed model and effort labels", () => {
     expect(confirmedComposerModel(parentConfig())).toEqual({
       model: "Synthetic replay",

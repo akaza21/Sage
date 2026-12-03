@@ -1,4 +1,4 @@
-// Codex-parity Chat states and per-harness admission. Data only:
+// Chat parity states and per-harness admission. Data only:
 // acp-native-cases.mjs derives each harness's replay cases from this table.
 
 const SUPPORTED = "supported";

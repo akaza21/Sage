@@ -131,8 +131,9 @@ export async function writeUserTerminal(
   handle: UserTerminalHandle,
   text: string,
 ): Promise<void> {
-  if (!text || utf8ByteLength(text) > TERMINAL_INPUT_BYTES) {
-    bad("input");
+  if (!text) bad("input");
+  if (utf8ByteLength(text) > TERMINAL_INPUT_BYTES) {
+    bad(`input: exceeds ${TERMINAL_INPUT_BYTES}-byte limit`);
   }
   return send<void>("write", scope, handle, { text });
 }

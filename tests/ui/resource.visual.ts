@@ -442,7 +442,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
         const query = node.querySelector<HTMLElement>(".editor-find__query");
         const status = node.querySelector<HTMLElement>(".editor-find__status");
         const buttons = Array.from(node.querySelectorAll("button"));
-        // The Replace chevron leads the row, as in VS Code.
+        // The Replace toggle chevron leads the find row.
         const expand = node.querySelector(".editor-find__expand");
         if (!query || !status || buttons[0] !== expand) return null;
         const queryBounds = query.getBoundingClientRect();

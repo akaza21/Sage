@@ -16,7 +16,7 @@ test("CP-28 regular tool summary uses the chat surface's adadad 400 text", async
   // Expanded rollups nest per-command rows; measure the outer summary.
   const row = page.locator(".acp-tool-rollup").first();
   await revealWorkedContent(row);
-  // Worked reveals its rows closed (Codex s2/f0012-f0015).
+  // Worked reveals its rows closed.
   await expect(row).not.toHaveAttribute("open", "");
   const label = row.locator(":scope > summary .acp-tool-rollup__label");
   await expect(label).toHaveText("Ran commands");

@@ -470,7 +470,7 @@ it("keeps a finished child readable and stops refreshing once it settles", async
   expect(screen.getByText("Worked for 25s")).toBeVisible();
 });
 
-it("offers Copy under a settled child's answer and only for that answer (s4/f0485)", async () => {
+it("offers Copy under a settled child's answer and only for that answer", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   readChild.mockResolvedValueOnce(

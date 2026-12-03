@@ -106,7 +106,7 @@ describe("integration results", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("shows a web result only as a plaintext code block, with no query line (Codex s5/f0405)", () => {
+  it("shows a web result only as a plaintext code block, with no query line", () => {
     const { container } = render(
       <ToolItem
         compact

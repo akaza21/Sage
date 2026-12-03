@@ -57,7 +57,7 @@ test("CP-45 find stays labelled and readable in forced colours and reduced motio
   await expect(alpha.locator(".chat-find [role=status]")).toHaveText(
     "1 / 6 results",
   );
-  // The box overlays the pane header (s6/f0676), so the shot includes it.
+  // The find box overlays the pane header, so the shot includes it.
   await expectSurfaceRendered(page.locator(".agent-chat-center"));
   await expect(input).toBeFocused();
   await input.press("Escape");

@@ -1016,7 +1016,7 @@ describe("AgentChatPanes temporary side chat routing", () => {
     expect(useWorkbenchStore.getState().tabs).toEqual(before);
   });
 
-  it("keeps the parent's own header and puts the side tab in the same row (Codex s2/f0244)", async () => {
+  it("keeps the parent's own header and puts the side tab in the same row", async () => {
     const { container } = render(<AgentChatPanes />);
     reportCenterWidth(1_000);
     const header = container.querySelector(".agent-chat-center__header")!;

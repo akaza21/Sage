@@ -398,7 +398,7 @@ test.describe("Tool activity rollup disclosure", () => {
     const summary = rollup.locator("summary");
     const items = rollup.locator(".acp-tool-rollup__items");
 
-    // Wave 9 (Codex s2/f0012-f0015): opening Worked reveals the rollup
+    // Opening Worked reveals the rollup
     // closed; it opens on its own click.
     await expect(rollup).not.toHaveAttribute("open", "");
     await expect(items).toHaveCount(0);
@@ -1443,7 +1443,7 @@ test.describe("Wave 2 accessibility and responsive states", () => {
       ),
     ).toBe(true);
     // Codex draws no focus border on the composer; the caret shows focus
-    // there (w9 B9, s2/f0113). Forced colors keep a system outline below.
+    // there. Forced colors keep a system outline below.
     await expect
       .poll(
         () =>

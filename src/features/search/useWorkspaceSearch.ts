@@ -89,7 +89,7 @@ function expandBraces(
 }
 
 /**
- * Reads one include or exclude piece as VS Code does, in Sage's whole-path
+ * Reads one include or exclude glob piece in Sage's whole-path
  * dialect: a name with no `/` matches at any depth (and, without wildcards,
  * everything below it too), a trailing `/` means the folder's contents and a
  * leading `./` anchors to the root. A piece that names a path is unchanged.

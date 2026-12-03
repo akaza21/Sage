@@ -323,7 +323,7 @@ describe("AcpChatProjection", () => {
       undefined,
     );
   });
-  it("renders messages without an author row, as Codex does", async () => {
+  it("renders messages without a separate author header row", async () => {
     await renderProjection(
       <AcpChatProjection page={page("completed")} active />,
     );

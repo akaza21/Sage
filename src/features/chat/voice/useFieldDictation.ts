@@ -1,51 +1,65 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   FieldDictationHandle,
   FieldDictationOpts,
   FieldDictationUiState,
 } from "../composerDictationRuntime";
+import { whenIdle } from "../../../ui/whenIdle";
 import { loadVoiceRuntime, useVoiceStatusStore } from "./voiceStatusStore";
 
 export type UseFieldDictationOptions = FieldDictationOpts;
 
-export function useFieldDictation(opts: FieldDictationOpts) {
-  const vs = useVoiceStatusStore();
-  const [ui, setUi] = useState<Partial<FieldDictationUiState>>({});
-  const r = useRef<{ o: FieldDictationOpts; h?: FieldDictationHandle }>({
-    o: opts,
-  });
-  const off = opts.suspended;
+export function useFieldDictation(options: FieldDictationOpts) {
+  const supported = useVoiceStatusStore((state) => state.supported);
+  const ready = useVoiceStatusStore((state) => state.ready);
+  const downloading = useVoiceStatusStore((state) => state.downloading);
+  const [uiState, setUiState] = useState<Partial<FieldDictationUiState>>({});
+  const optionsRef = useRef(options);
+  const handleRef = useRef<FieldDictationHandle | null>(null);
+  const disposedRef = useRef(true);
+  const suspended = options.suspended;
 
   useEffect(() => {
-    r.current.o = opts;
-    r.current.h?.sync(opts);
+    optionsRef.current = options;
+    handleRef.current?.sync(options);
   });
 
-  const init = () =>
-    loadVoiceRuntime().then(
-      (m) => (r.current.h ??= m.mountVoice(r.current.o, setUi)),
-    );
+  const ensureHandle = useCallback(
+    () =>
+      loadVoiceRuntime().then((runtime) =>
+        disposedRef.current
+          ? null
+          : (handleRef.current ??= runtime.mountVoice(
+              optionsRef.current,
+              setUiState,
+            )),
+      ),
+    [],
+  );
 
   useEffect(() => {
-    if (off) return;
-    let live = true;
-    window.requestIdleCallback?.(() => live && init());
+    if (suspended) return;
+    disposedRef.current = false;
+    const cancelIdle = whenIdle(ensureHandle);
     return () => {
-      live = false;
-      r.current.h?.dispose();
-      r.current.h = undefined;
+      disposedRef.current = true;
+      cancelIdle();
+      handleRef.current?.dispose();
+      handleRef.current = null;
     };
-  }, [off]);
+  }, [ensureHandle, suspended]);
 
-  const disabled = !vs.supported || off;
+  const disabled = !supported || suspended;
   return {
-    ...vs,
-    ...ui,
+    supported,
+    ready,
+    downloading,
+    ...uiState,
     disabled,
-    listening: !!ui.listening && !off,
+    listening: !!uiState.listening && !suspended,
     start: async () => {
-      if (!disabled) await (await init()).start();
+      if (!disabled) await (await ensureHandle())?.start();
     },
-    stop: () => r.current.h?.stop(),
+    stop: () => handleRef.current?.stop(),
   };
 }

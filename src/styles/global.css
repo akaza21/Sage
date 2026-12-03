@@ -291,7 +291,7 @@
   --doc-caret: #e1e7df;
   --doc-selection-background: var(--color-blue-700);
   --doc-selection-foreground: #f4f7fb;
-  /* Editing marks, after VS Code's dark defaults. */
+  /* Dark-theme bracket and occurrence editing marks. */
   --doc-bracket-match-border: #888888;
   --doc-bracket-match-background: rgb(0 100 0 / 0.1);
   --doc-occurrence-background: color-mix(
@@ -548,14 +548,14 @@
   --motion-duration-pulse: 1.4s;
   --motion-duration-spin: 900ms;
 
-  --motion-duration-shimmer: 4s; /* s8/f0124, f0149, f0174 sweep starts */
-  --motion-duration-stream: 300ms; /* s5/f0299-f0309 word fade */
-  --motion-duration-chevron: 120ms; /* s2/f0039-f0041 */
-  --motion-duration-row: 200ms; /* s2/f0012-f0015 row fade */
-  --motion-stagger: 80ms; /* s2/f0012-f0015: about one row per frame */
-  --motion-duration-exit: 50ms; /* s3/f0004-f0005: closed within one 60 ms frame */
-  --motion-duration-fade: 150ms; /* s3/f0021-f0024 send; s2/f0048 jump */
-  --motion-duration-bounce: 1s; /* s6/f0056, f0064, f0072 dot cycle */
+  --motion-duration-shimmer: 4s; /* shimmer sweep cycle */
+  --motion-duration-stream: 300ms; /* streamed word fade */
+  --motion-duration-chevron: 120ms; /* disclosure chevron rotation */
+  --motion-duration-row: 200ms; /* activity row reveal fade */
+  --motion-stagger: 80ms; /* per-row reveal stagger */
+  --motion-duration-exit: 50ms; /* fast dismiss fade */
+  --motion-duration-fade: 150ms; /* send and scroll-control fade */
+  --motion-duration-bounce: 1s; /* typing indicator dot cycle */
   --motion-duration-indicator: 200ms;
 
   --bg: var(--color-canvas);

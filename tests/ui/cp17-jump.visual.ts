@@ -60,14 +60,14 @@ test("CP-17(c) refs 15/17: Jump to latest floats over a 560 px pane column", asy
   ]);
   expect(transcriptBox && buttonBox && composerBox).toBeTruthy();
   if (transcriptBox && buttonBox && composerBox) {
-    // CP-47 (Codex s2/f0001): the control overlays the transcript's bottom
+    // The jump-to-latest control overlays the transcript's bottom
     // edge instead of reserving a row, centred on the reading column.
     expect(buttonBox.y).toBeGreaterThanOrEqual(transcriptBox.y);
     expect(buttonBox.y + buttonBox.height).toBeLessThanOrEqual(
       transcriptBox.y + transcriptBox.height - 16,
     );
     expect(buttonBox.y + buttonBox.height).toBeLessThan(composerBox.y);
-    // The reading column is the Turn's first grid track (s2/f0046).
+    // The reading column is the Turn's first grid track.
     const column = await alpha.locator(".acp-turn__items").last().boundingBox();
     expect(
       Math.abs(

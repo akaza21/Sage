@@ -61,7 +61,7 @@ it("removes dead partial chrome and turns the always-visible row chevron when op
 });
 
 it("shows no rows under a collapsed Worked and reveals its groups collapsed", async () => {
-  // Codex s2/f0011 (collapsed: answer only) and f0012-f0015 (groups closed).
+  // Collapsed Worked shows answer only; expanding Worked reveals groups closed.
   const projection = page("completed");
   projection.turns[0].items = [
     {

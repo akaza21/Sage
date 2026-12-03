@@ -133,7 +133,7 @@ describe("TitleBar center chrome", () => {
     ).toBeEnabled();
   });
 
-  it("shows Back and Forward in Agent, VS Code Command Center and navigation in Editor, and no chat title (Codex)", async () => {
+  it("shows Back and Forward in Agent, Command Center and navigation in Editor, and no chat title", async () => {
     seedChats();
     const { rerender } = render(
       <TitleBar mode="agent" onModeChange={vi.fn()} />,

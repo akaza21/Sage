@@ -19,7 +19,7 @@ export const PARITY_BASE = Object.freeze({
   "fork-thread": "turn-completed",
   "approval-card": "approval-pending",
   "subagent-child-header": "child-opened",
-  // The cited live frames (s8/f0130, f0175) shimmer a running tool label.
+  // Live running tool rows shimmer their active tool label.
   "motion-thinking-shimmer": "tool-running",
   "motion-worked-expand": "worked-expanded",
   "motion-jump-pill": "jump-to-latest",
@@ -52,7 +52,7 @@ export const STREAM_BLOCKS = Object.freeze([
 /**
  * The stream as it reaches the client: the first two blocks whole, then one
  * word per chunk (leading whitespace kept), so the newest words trail in a
- * native capture as Codex's do (s5/f0309) and every case stays within the
+ * native capture and every case stays within the
  * 64-step native catalogue bound. Joined, it is STREAM_BLOCKS.
  */
 export const STREAM_CHUNKS = Object.freeze([
@@ -201,8 +201,8 @@ function claudeCommand(id) {
 }
 
 /**
- * One spawned child and its own activity, named by `agentPath` as Codex
- * names it (s4/f0244 "Count math and Count readme started working").
+ * One spawned child and its own activity, named by `agentPath` (e.g.,
+ * "Count math and Count readme started working").
  */
 function codexChild(index, finished, agentPath) {
   const child = "fixture-child-" + index;
@@ -239,8 +239,8 @@ function codexChild(index, finished, agentPath) {
 
 /**
  * Three command rows, each after its own commentary message, so the opened
- * Worked group has sibling rows whose 60 ms stagger a capture can measure
- * (s2/f0015 shows three rows). Codex names each message by `itemId`; Claude
+ * Worked group has three sibling rows whose 60 ms stagger a capture can measure.
+ * Codex names each message by `itemId`; Claude
  * and Pi merge a Turn's prose into one message, so they keep the shared
  * worked-expanded replay.
  */
@@ -280,8 +280,8 @@ function streamed(harness) {
 }
 
 /**
- * Two named, finished children (s4/f0485 "Count math and Count readme
- * finished"): each spawn, then the child's own completed activity naming it
+ * Two named, finished children ("Count math and Count readme finished"):
+ * each spawn, then the child's own completed activity naming it
  * by `agentPath`, so every name is a button bound to its child.
  */
 function codexNamedChildren() {

@@ -84,8 +84,7 @@ for (const width of [1872, 720, 480]) {
     const toolbar = (await page
       .getByRole("toolbar", { name: "Selection actions" })
       .boundingBox())!;
-    // Codex s2/f0093: 13 px labels with 7 px padding (172 x 29 there; Sage's
-    // UI face sets the same labels about 15 px wider).
+    // Compact 13 px action labels with 7 px padding fit within 164-190 px.
     expect(toolbar.width).toBeGreaterThanOrEqual(164);
     expect(toolbar.width).toBeLessThanOrEqual(190);
     const column = (await page

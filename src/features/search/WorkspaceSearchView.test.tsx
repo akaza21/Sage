@@ -448,7 +448,7 @@ describe("Workspace Search view", () => {
     ).toBeVisible();
   });
 
-  describe("VS Code style include and exclude patterns", () => {
+  describe("glob include and exclude patterns", () => {
     const projectFiles = [
       "README.md",
       "main.ts",
@@ -590,7 +590,7 @@ describe("Workspace Search view", () => {
         ["main.ts", "packages/web/src/index.ts", "src/lib/util.ts"],
       ],
     ])(
-      "reads include %j and exclude %j as VS Code does",
+      "reads include %j and exclude %j glob patterns",
       async (include, exclude, includePatterns, excludePatterns, shown) => {
         const search = filteringGateway();
         searchWithFilters(search, include, exclude);

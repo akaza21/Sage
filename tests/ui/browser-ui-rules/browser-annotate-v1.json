@@ -91,7 +91,7 @@
     },
     {
       "id": "badge-fill",
-      "source": "M1b sampled Codex's accent fill rgb(51, 156, 255) at x1110 y718; Sage fills the badge with its own accent",
+      "source": "Sage fills the annotation badge with its accent colour token",
       "selector": ".browser-annotate__badge",
       "measure": "background-color",
       "expected": "rgb(76, 157, 243)"

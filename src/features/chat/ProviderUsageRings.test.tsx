@@ -161,12 +161,143 @@ it("shows only Claude Code and Codex quotas with 5h/Weekly toggle and no API spe
   expect(screen.queryByText("Set cap")).toBeNull();
   expect(screen.queryByText("Anthropic")).toBeNull();
 
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.refresh).not.toBe(true);
+
   fireEvent.click(
-    screen.getAllByRole("button", { name: "Refresh provider usage" })[0],
+    screen.getByRole("button", { name: "Refresh Claude Code usage" }),
   );
+  expect(
+    screen.getByRole("button", { name: "Refresh Codex usage" }),
+  ).toBeInTheDocument();
   await waitFor(() =>
     expect(calls.some((entry) => entry.refresh === true)).toBe(true),
   );
+});
+
+it("ignores stale reads, clears errors on recovery, and never gets stuck busy outside Tauri", async () => {
+  let resolveMount: ((value: unknown) => void) | undefined;
+  let resolveRefresh: ((value: unknown) => void) | undefined;
+  let callIndex = 0;
+
+  mockIPC((command) => {
+    if (command === "get_acp_provider_usage") {
+      callIndex += 1;
+      if (callIndex === 1) {
+        return new Promise((resolve) => {
+          resolveMount = resolve;
+        });
+      }
+      if (callIndex === 2) {
+        return new Promise((resolve) => {
+          resolveRefresh = resolve;
+        });
+      }
+      if (callIndex === 3) {
+        return Promise.reject(new Error("Temporary quota probe failure"));
+      }
+      return {
+        quotas: [
+          {
+            harnessId: "claude-code",
+            plan: "Max",
+            limitReached: false,
+            updatedAtMs: Date.now(),
+            windows: [
+              {
+                windowMinutes: 300,
+                usedPercent: 10,
+                resetsAtMs: null,
+                updatedAtMs: Date.now(),
+              },
+            ],
+          },
+        ],
+        providers: [],
+        updatedAtMs: Date.now(),
+      };
+    }
+    return undefined;
+  });
+
+  useWorkbenchStore.setState({
+    harnesses: [harness("claude-code", "Claude Code")],
+  });
+  const { unmount } = render(<ProviderUsageRings providerId="claude-code" />);
+
+  // Click Refresh while mount probe is still in flight.
+  const refreshBtn = screen.getByRole("button", {
+    name: "Refresh Claude Code usage",
+  });
+  await waitFor(() => expect(resolveMount).toBeDefined());
+  fireEvent.click(refreshBtn);
+  await waitFor(() => expect(resolveRefresh).toBeDefined());
+
+  // Newer refresh resolves first with 25% used (75% left).
+  resolveRefresh!({
+    quotas: [
+      {
+        harnessId: "claude-code",
+        plan: "Max",
+        limitReached: false,
+        updatedAtMs: Date.now(),
+        windows: [
+          {
+            windowMinutes: 300,
+            usedPercent: 25,
+            resetsAtMs: null,
+            updatedAtMs: Date.now(),
+          },
+        ],
+      },
+    ],
+    providers: [],
+    updatedAtMs: Date.now(),
+  });
+  expect(await screen.findByText("75% left")).toBeVisible();
+
+  // Stale mount probe resolves later with 90% used — must NOT overwrite 75% left!
+  resolveMount!({
+    quotas: [
+      {
+        harnessId: "claude-code",
+        plan: "Max",
+        limitReached: false,
+        updatedAtMs: Date.now(),
+        windows: [
+          {
+            windowMinutes: 300,
+            usedPercent: 90,
+            resetsAtMs: null,
+            updatedAtMs: Date.now(),
+          },
+        ],
+      },
+    ],
+    providers: [],
+    updatedAtMs: Date.now(),
+  });
+  await waitFor(() => expect(screen.getByText("75% left")).toBeVisible());
+
+  // Third call fails -> shows error, then fourth call succeeds -> clears error.
+  fireEvent.click(refreshBtn);
+  expect(
+    await screen.findByText("The ACP request failed safely."),
+  ).toBeVisible();
+  fireEvent.click(refreshBtn);
+  expect(await screen.findByText("90% left")).toBeVisible();
+  expect(screen.queryByText("The ACP request failed safely.")).toBeNull();
+  unmount();
+
+  // Outside Tauri runtime, clicking Refresh must NOT leave the button stuck disabled.
+  clearMocks();
+  delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  render(<ProviderUsageRings providerId="claude-code" />);
+  const nonTauriBtn = screen.getByRole("button", {
+    name: "Refresh Claude Code usage",
+  });
+  fireEvent.click(nonTauriBtn);
+  expect(nonTauriBtn).toBeEnabled();
 });
 
 it("renders footer quota ring and active local host button on the left rail", async () => {

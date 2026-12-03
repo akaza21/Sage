@@ -89,7 +89,7 @@ function itemFile(presentation: ToolPresentation): string | null {
     : null;
 }
 
-/** Latest live call includes waiting/unstarted calls unless the Turn ended (s6/f0526). */
+/** Latest live call includes waiting/unstarted calls unless the Turn ended. */
 export function liveToolItem(
   items: readonly ToolProjectionItem[],
   turnEnded = false,

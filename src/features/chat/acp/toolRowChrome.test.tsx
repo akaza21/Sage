@@ -83,7 +83,7 @@ it.each([
   },
 );
 
-it("opens a Searched the web row through its Web run row to the plaintext result (s5/f0405)", () => {
+it("opens a Searched the web row through its Web run row to the plaintext result", () => {
   const web = tool({ kind: "webSearch", label: "Web search" });
   web.payload.inputSummary = "synthetic native replay";
   const { container } = render(
@@ -118,7 +118,7 @@ it("opens a Searched the web row through its Web run row to the plaintext result
   expect(result).toHaveTextContent("synthetic native replay");
 });
 
-it("draws a right chevron that turns down when the row opens (s5/f0390)", () => {
+it("draws a right chevron that turns down when the row opens", () => {
   const { container } = render(
     <ToolActivityRollup
       rollup={{ kind: "mcp", commandActivity: "ordinary", items: [tool(mcp)] }}
@@ -146,7 +146,7 @@ it.each([
   ["pending", "Running"],
   ["waitingForApproval", "Awaiting approval to run"],
 ] as const)(
-  "names a %s command with the live %s label and shimmer (s6/f0526)",
+  "names a %s command with the live %s label and shimmer",
   (toolState, verb) => {
     const { container } = render(
       <ToolActivityRollup
