@@ -18,62 +18,56 @@ export {
   type SubagentReadValue,
 } from "./subagentTranscriptParts";
 
-function PromptBubble({ text }: { text: string }) {
-  return (
+const assistantText = (item: AcpItem | undefined) =>
+  item?.kind === "text" && item.payload.role === "assistant"
+    ? item.payload.text
+    : "";
+
+const renderChild = (child: AcpItem) => (
+  <ItemView key={child.id} item={child} interactive={false} />
+);
+
+const promptNode = (
+  promptItems: readonly AcpItem[],
+  promptText?: string | null,
+) =>
+  promptItems.length > 0 ? (
+    promptItems.map(renderChild)
+  ) : promptText ? (
     <article className="acp-message acp-message--user subagent-surface__prompt">
-      <p className="acp-user-prompt">{text}</p>
+      <p className="acp-user-prompt">{promptText}</p>
     </article>
-  );
-}
+  ) : null;
 
-function renderChildItem(child: AcpItem) {
-  return <ItemView key={child.id} item={child} interactive={false} />;
-}
+const renderActivityList = (
+  items: readonly AcpItem[],
+  settled: boolean,
+  live: boolean,
+  className: string,
+  ariaLabel?: string,
+) => (
+  <div className={className} aria-label={ariaLabel}>
+    <WorkedTurnTerminal.Provider value={settled}>
+      <PrimaryActivities
+        items={items.map(normalizeChildItem)}
+        running={live}
+        interactive={false}
+        renderItem={renderChild}
+      />
+    </WorkedTurnTerminal.Provider>
+  </div>
+);
 
-function ChildActivityList({
-  items,
-  settled,
-  live,
-  className,
-  ariaLabel,
-}: {
-  items: readonly AcpItem[];
-  settled: boolean;
-  live: boolean;
-  className: string;
-  ariaLabel?: string;
-}) {
-  return (
-    <div className={className} aria-label={ariaLabel}>
-      <WorkedTurnTerminal.Provider value={settled}>
-        <PrimaryActivities
-          items={items.map(normalizeChildItem)}
-          running={live}
-          interactive={false}
-          renderItem={renderChildItem}
-        />
-      </WorkedTurnTerminal.Provider>
-    </div>
-  );
-}
-
-function SubagentWorkDisclosure({
-  items,
-  label,
-  ariaLabel,
-  settled,
-  live,
-  expanded,
-  onToggle,
-}: {
-  items: readonly AcpItem[];
-  label: string;
-  ariaLabel: string;
-  settled: boolean;
-  live: boolean;
-  expanded: boolean;
-  onToggle: () => void;
-}) {
+const renderWorkDisclosure = (
+  items: readonly AcpItem[],
+  label: string,
+  ariaLabel: string,
+  settled: boolean,
+  live: boolean,
+  expanded: boolean,
+  onToggle: () => void,
+) => {
+  const Icon = expanded ? ChevronDown : ChevronRight;
   return (
     <div className="chat-transcript-work subagent-surface__work">
       <button
@@ -83,24 +77,20 @@ function SubagentWorkDisclosure({
         onClick={onToggle}
       >
         <span>{label}</span>
-        {expanded ? (
-          <ChevronDown size={14} aria-hidden="true" />
-        ) : (
-          <ChevronRight size={14} aria-hidden="true" />
-        )}
+        <Icon size={14} aria-hidden="true" />
       </button>
-      {expanded ? (
-        <ChildActivityList
-          items={items}
-          settled={settled}
-          live={live}
-          className="acp-turn__items chat-transcript-work__groups"
-          ariaLabel={ariaLabel}
-        />
-      ) : null}
+      {expanded
+        ? renderActivityList(
+            items,
+            settled,
+            live,
+            "acp-turn__items chat-transcript-work__groups",
+            ariaLabel,
+          )
+        : null}
     </div>
   );
-}
+};
 
 const TRANSCRIPT_ERROR_MESSAGES = {
   tooLarge: "Child transcript is too large to display.",
@@ -136,25 +126,22 @@ export function SubagentReadableTranscript({
     visible,
     settled,
   );
+  const retentionLimited =
+    typeof state === "object" && "turns" in state && state.retentionLimited;
   const last =
-    settled && !isRetentionLimited(state) && rows.length === visible.length
+    settled && !retentionLimited && rows.length === visible.length
       ? rows.at(-1)
       : undefined;
-  const answer =
-    last?.kind === "text" && last.payload.role === "assistant"
-      ? last.payload.text
-      : "";
+  const answer = assistantText(last);
 
   return (
     <div className="subagent-surface__transcript" aria-live="polite">
-      {promptItems.length === 0 && promptText ? (
-        <PromptBubble text={promptText} />
-      ) : null}
+      {promptItems.length === 0 ? promptNode([], promptText) : null}
       {state === "loading" ? (
         <p className="load-delay">Loading child transcript…</p>
       ) : null}
       {state === "error" ? (
-        <p>Child transcript is unavailable. Try reopening this view.</p>
+        <p>{TRANSCRIPT_ERROR_MESSAGES.unavailable}</p>
       ) : null}
       {typeof state === "object" && !("turns" in state) ? (
         <p>{TRANSCRIPT_ERROR_MESSAGES[state.kind]}</p>
@@ -176,19 +163,17 @@ export function SubagentReadableTranscript({
             <p>No child activity was captured.</p>
           ) : (
             <>
-              {promptItems.map((child) => (
-                <ItemView key={child.id} item={child} interactive={false} />
-              ))}
+              {promptItems.map(renderChild)}
               {workItems.length > 0 ? (
-                <SubagentWorkDisclosure
-                  items={workItems}
-                  label={duration ?? (live ? "Working" : "Worked")}
-                  ariaLabel="Child transcript"
-                  settled={settled}
-                  live={live}
-                  expanded={workExpanded}
-                  onToggle={onToggleWork}
-                />
+                renderWorkDisclosure(
+                  workItems,
+                  duration ?? (live ? "Working" : "Worked"),
+                  "Child transcript",
+                  settled,
+                  live,
+                  workExpanded,
+                  onToggleWork,
+                )
               ) : duration ? (
                 <div
                   className={`subagent-surface__duration subagent-surface__duration--row${live ? " acp-live-shimmer" : ""}`}
@@ -196,31 +181,23 @@ export function SubagentReadableTranscript({
                   <span>{duration}</span>
                 </div>
               ) : null}
-              {remainderItems.length > 0 ? (
-                <ChildActivityList
-                  items={remainderItems}
-                  settled={settled}
-                  live={live}
-                  className="acp-turn__items"
-                  ariaLabel={
+              {remainderItems.length > 0
+                ? renderActivityList(
+                    remainderItems,
+                    settled,
+                    live,
+                    "acp-turn__items",
                     workItems.length === 0 && promptItems.length === 0
                       ? "Child transcript"
-                      : undefined
-                  }
-                />
-              ) : null}
+                      : undefined,
+                  )
+                : null}
             </>
           )}
           {answer ? <AnswerActions text={answer} /> : null}
         </>
       ) : null}
     </div>
-  );
-}
-
-function isRetentionLimited(state: SubagentReadValue): boolean {
-  return (
-    typeof state === "object" && "turns" in state && state.retentionLimited
   );
 }
 
@@ -243,62 +220,43 @@ export function SubagentCapturedTranscript({
     childItems,
     !live,
   );
-  const workRows: AcpItem[] = [...workItems];
-  const answerRows: AcpItem[] = [];
-  let trailingAnswer = -1;
-  for (let i = remainderItems.length - 1; i >= 0; i -= 1) {
+  let cut = remainderItems.length;
+  for (let i = cut - 1; i >= 0; i -= 1) {
     const c = remainderItems[i];
     if (
       c.kind === "text" &&
       c.payload.role === "assistant" &&
-      c.payload.text.trim().length > 0
+      c.payload.text.trim()
     ) {
-      trailingAnswer = i;
+      cut = i;
       break;
     }
   }
-  remainderItems.forEach((entry, index) => {
-    if (trailingAnswer >= 0 && index >= trailingAnswer) answerRows.push(entry);
-    else workRows.push(entry);
-  });
-  const answerItem = !live ? answerRows.at(-1) : undefined;
-  const answer =
-    answerItem?.kind === "text" && answerItem.payload.role === "assistant"
-      ? answerItem.payload.text
-      : "";
+  const workRows = [...workItems, ...remainderItems.slice(0, cut)];
+  const answerRows = remainderItems.slice(cut);
+  const answer = !live ? assistantText(answerRows.at(-1)) : "";
 
   return (
     <div className="subagent-surface__transcript">
-      {promptItems.length > 0 ? (
-        promptItems.map((child) => (
-          <ItemView key={child.id} item={child} interactive={false} />
-        ))
-      ) : promptText ? (
-        <PromptBubble text={promptText} />
-      ) : null}
+      {promptNode(promptItems, promptText)}
       {childItems.length === 0 ? (
         <p>No separate child activity was captured for this row.</p>
       ) : (
         <>
-          {workRows.length > 0 ? (
-            <SubagentWorkDisclosure
-              items={workRows}
-              label={duration ?? (live ? "Working" : "Captured child activity")}
-              ariaLabel="Captured child activity"
-              settled={!live}
-              live={live}
-              expanded={workExpanded}
-              onToggle={onToggleWork}
-            />
-          ) : null}
-          {answerRows.length > 0 ? (
-            <ChildActivityList
-              items={answerRows}
-              settled={!live}
-              live={live}
-              className="acp-turn__items"
-            />
-          ) : null}
+          {workRows.length > 0
+            ? renderWorkDisclosure(
+                workRows,
+                duration ?? (live ? "Working" : "Captured child activity"),
+                "Captured child activity",
+                !live,
+                live,
+                workExpanded,
+                onToggleWork,
+              )
+            : null}
+          {answerRows.length > 0
+            ? renderActivityList(answerRows, !live, live, "acp-turn__items")
+            : null}
           {answer ? <AnswerActions text={answer} /> : null}
         </>
       )}

@@ -1,14 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { openSubagentTab } from "../app/openSubagentTab";
+import { useWorkbenchStore } from "../app/store";
 import type { AcpChatPage } from "../domain/acpProjection";
 import { Check, Circle, CircleX, LoaderCircle } from "../ui/leanIcons";
+import { PickerLogo } from "../ui/PickerLogo";
 import { focusPopoverDialog } from "../ui/menuPopoverDialogFocus";
 import { liveAgent, type RecentAgent } from "./agentArtifactTabPresentation";
 
 export type SubagentTime = { startedAt: number; updatedAt: number };
 
-const statusText = {
+export const statusText = {
   starting: "Starting",
   working: "Working",
   done: "Done",
@@ -149,8 +151,10 @@ export function SubagentResourceRows({
   onSelect: () => void;
 }) {
   const [showAll, setShowAll] = useState(false);
+  const harnesses = useWorkbenchStore((s) => s.harnesses);
   const now = useNow(agents.some((a) => liveAgent(a.status)));
   const times = page ? subagentTimes(page, agents) : null;
+  const sessions = page?.sessions ?? [];
   const listRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const dialog = listRef.current?.closest<HTMLElement>('[role="dialog"]');
@@ -160,7 +164,6 @@ export function SubagentResourceRows({
     <div ref={listRef} className="agent-task-header__agent-list">
       {(showAll ? agents : agents.slice(0, 4)).map((agent, i) => {
         const { target, status } = agent;
-        const Row = target ? "button" : "p";
         const time = times?.get(agent.id);
         const age =
           time && liveAgent(status)
@@ -170,11 +173,19 @@ export function SubagentResourceRows({
           agent.label === "Subagent" && agents.length > 1
             ? `Subagent ${i + 1}`
             : agent.label;
+        const bid = sessions.find(
+          (s) => s.id === target?.owner.sessionId,
+        )?.bindingId;
+        const harness =
+          bid && sessions.some((s) => s.bindingId !== bid)
+            ? harnesses.find((h) => h.bindingId === bid)
+            : undefined;
+        const Row = target ? "button" : "p";
         return (
           <Row
             className="agent-overview__row agent-task-header__agent agent-task-header__resource-row"
             key={agent.id}
-            title={label}
+            title={harness ? `${label} · ${harness.name}` : label}
             {...(target
               ? {
                   type: "button" as const,
@@ -188,6 +199,9 @@ export function SubagentResourceRows({
           >
             <span className="agent-subagent-row__main">
               <SubagentStatusIcon status={status} />
+              {harness ? (
+                <PickerLogo icon={harness.brand ?? "generic"} />
+              ) : null}
               <span className="agent-subagent-row__label">{label}</span>
             </span>
             <span className="agent-subagent-row__status">

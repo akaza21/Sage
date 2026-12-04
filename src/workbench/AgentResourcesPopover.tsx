@@ -1,14 +1,13 @@
 import { useMemo, type ReactNode, type RefObject } from "react";
-import { useStore } from "zustand";
-import { Bot, FileText, Folder, GitBranch, Globe2 } from "../ui/leanIcons";
-import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
+import { FileText, Folder, GitBranch, Globe2 } from "../ui/leanIcons";
+import { PickerLogo } from "../ui/PickerLogo";
 import { useWorkbenchStore } from "../app/store";
-import { validFocusedSubagentPage } from "../app/subagentPaneStore";
 import { MenuPopover } from "../ui/MenuPopover";
 import { openPaneBrowser } from "./openPaneBrowser";
 import { useChatArtifacts } from "./chatArtifactsStore";
 import {
   AgentOverviewEntries,
+  useOverviewPage,
   type OverviewRenderContext,
 } from "./AgentPaneLauncher";
 import {
@@ -19,21 +18,13 @@ import {
   overviewRowButton,
   sessionBelongsToChat,
 } from "./ChatOverviewSections";
-import { lazyParts } from "../features/chat/lazyParts";
-import type * as DelegatedChunk from "./DelegatedSubthreads";
 import { OverviewProgressSection } from "./OverviewProgressSection";
 import { projectTaskProgress } from "./taskResourceProjection";
-
-const DelegatedPart = lazyParts<
-  Pick<typeof DelegatedChunk, "OverviewSubthreadsSection">
->(() => import("./DelegatedSubthreads"));
 
 export { AgentPaneLauncher } from "./AgentPaneLauncher";
 export { AgentPaneAskPill } from "./AgentPaneAskPill";
 export { AgentPaneViewCanvas } from "./AgentPaneViewCanvas";
 export { PlanSummaryChip } from "./OverviewProgressSection";
-
-const MAX_INLINE_CHANGES = 8;
 
 export function AgentResourcesPopover({
   chatId,
@@ -51,22 +42,8 @@ export function AgentResourcesPopover({
   onDismiss: () => void;
 }) {
   const chatArtifacts = useChatArtifacts(chatId);
-  const project = useWorkbenchStore((state) => state.project);
-  const generation = useWorkbenchStore((state) => state.projectGeneration);
-  const transitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
   const harnesses = useWorkbenchStore((state) => state.harnesses);
-  const page = useStore(acpProjectionStoreFor(chatId), (state) => state.page);
-  const scope = useStore(acpProjectionStoreFor(chatId), (state) => state.scope);
-  const validPage = validFocusedSubagentPage(
-    page,
-    scope,
-    project?.id ?? null,
-    chatId,
-    generation,
-    transitioning,
-  );
+  const { page, validPage, project } = useOverviewPage(chatId);
   const progress = useMemo(
     () => projectTaskProgress(validPage ? page : null, chatId),
     [chatId, page, validPage],
@@ -75,7 +52,7 @@ export function AgentResourcesPopover({
   const renderSections = ({
     page: renderPage,
     validPage: renderValidPage,
-    projected: { changes, outputs, prs, sources, sessionContext },
+    projected: { changes, outputs, prs, sources, sessionContext: sc },
     finish,
     launch,
   }: OverviewRenderContext): [ReactNode, ReactNode] => {
@@ -85,16 +62,7 @@ export function AgentResourcesPopover({
         {body}
       </section>
     );
-    const harnessLabels = sessionContext.harnesses.map((entry) =>
-      [
-        harnesses.find((h) => h.bindingId === entry.bindingId)?.name ??
-          entry.bindingId,
-        entry.modelId,
-      ]
-        .filter(Boolean)
-        .join(" · "),
-    );
-    const workspaceLabel = project?.name || project?.roots[0]?.name;
+    const ws = project?.name || project?.roots[0]?.name;
     const row = (
       key: string,
       icon: ReactNode,
@@ -118,7 +86,7 @@ export function AgentResourcesPopover({
           validPage={renderValidPage}
           page={renderPage}
           finish={finish}
-          maxInline={MAX_INLINE_CHANGES}
+          maxInline={8}
           onViewAll={() => finish(() => launch("changes", chatId))}
         />
         {outputs[0]
@@ -188,26 +156,32 @@ export function AgentResourcesPopover({
               </>,
             )
           : null}
-        {harnessLabels[0] || workspaceLabel || sessionContext.tools[0]
+        {sc.harnesses[0] || ws || sc.tools[0]
           ? section(
               "Used in this session",
               <>
-                {harnessLabels.map((label) =>
-                  row(label, <Bot size={15} aria-hidden="true" />, label),
-                )}
-                {workspaceLabel
+                {sc.harnesses.map((e) => {
+                  const h = harnesses.find((x) => x.bindingId === e.bindingId);
+                  const n = h?.name ?? e.bindingId;
+                  return row(
+                    `${e.bindingId}:${e.modelId ?? ""}`,
+                    <PickerLogo icon={h?.brand ?? "generic"} />,
+                    e.modelId ? `${n} · ${e.modelId}` : n,
+                  );
+                })}
+                {ws
                   ? row(
                       "workspace",
                       <Folder size={15} aria-hidden="true" />,
-                      workspaceLabel,
+                      ws,
                     )
                   : null}
-                {sessionContext.tools[0] ? (
+                {sc.tools[0] ? (
                   <div
                     className="overview-session__chips"
                     aria-label="Tools used in this session"
                   >
-                    {sessionContext.tools.map((tool) => (
+                    {sc.tools.map((tool) => (
                       <span key={tool} className="overview-session__chip">
                         {tool}
                       </span>
@@ -238,14 +212,6 @@ export function AgentResourcesPopover({
         progress={progress}
         onDone={onDismiss}
       />
-      {project?.id ? (
-        <DelegatedPart
-          part="OverviewSubthreadsSection"
-          projectId={project.id}
-          parentChatId={chatId}
-          onDone={onDismiss}
-        />
-      ) : null}
       <AgentOverviewEntries
         chatId={chatId}
         onDone={onDismiss}

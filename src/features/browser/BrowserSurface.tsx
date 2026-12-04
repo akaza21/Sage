@@ -149,6 +149,10 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
     historyOpen,
     liveSnapshotRef,
   );
+  const zoomPercent = navigation?.zoomPercent ?? 100;
+  const [baseZoom, setBaseZoom] = useState(0);
+  if (Boolean(coverSnapshot) !== Boolean(baseZoom))
+    setBaseZoom(coverSnapshot ? zoomPercent : 0);
   const status = navigation?.tabId === tabId ? navigation : null;
   const device = useBrowserDeviceTrigger(tabId, status);
   const patchNav = (patch: Partial<BrowserNavigation>) =>
@@ -182,7 +186,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
   };
   const { setZoom, changeZoom } = useBrowserZoomController(
     tabId,
-    navigation?.zoomPercent ?? 100,
+    zoomPercent,
     liveSnapshotRef,
     (zoomPercent) => patchNav({ zoomPercent }),
     setError,
@@ -210,7 +214,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
       findOpen: () => setFindOpen(true),
       history: () => setHistoryOpen(true),
       zoom: changeZoom,
-      zoomPercent: navigation?.zoomPercent ?? 100,
+      zoomPercent,
       newTab: openNewTab,
       closeTab: () => useWorkbenchStore.getState().closeTab(tabId),
     }),
@@ -360,6 +364,11 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
             <img
               className="browser-surface__snapshot"
               src={coverSnapshot}
+              style={
+                baseZoom && baseZoom !== zoomPercent
+                  ? { scale: zoomPercent / baseZoom }
+                  : undefined
+              }
               alt=""
               draggable={false}
             />

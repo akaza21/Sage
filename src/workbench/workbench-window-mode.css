@@ -593,7 +593,13 @@
   font-size: var(--font-size-xs);
 }
 .subagent-surface__work {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-1);
   margin: var(--space-1) 0 var(--space-2);
+}
+.subagent-surface__work > .chat-transcript-work__groups {
+  width: 100%;
 }
 .subagent-surface__duration {
   color: var(--color-text-muted);

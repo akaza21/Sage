@@ -29,6 +29,8 @@ export function normalizeChildItem(item: AcpItem): AcpItem {
   if (item.kind !== "toolCall") return item;
   const raw = item.payload.presentation as Partial<ToolPresentation> & {
     summary?: string | null;
+    resources?: unknown[];
+    originalResources?: unknown[];
   };
   const kind = raw.kind;
   const lifecycle = (item as { lifecycle?: string }).lifecycle;
@@ -39,39 +41,23 @@ export function normalizeChildItem(item: AcpItem): AcpItem {
       : lifecycle === "failed" || lifecycle === "cancelled"
         ? "failed"
         : "running");
-  let presentation: ToolPresentation;
-  if (!kind) {
-    presentation = {
-      kind: "other",
-      rawKind: null,
-      label: raw.label ?? "Tool call",
-      summary: raw.summary ?? null,
-    };
-  } else if (
-    kind === "read" ||
-    kind === "edit" ||
-    kind === "delete" ||
-    kind === "imageView" ||
-    kind === "execute" ||
-    kind === "search"
-  ) {
-    presentation = {
-      ...raw,
-      kind,
-      resources: raw.resources ?? [],
-    } as ToolPresentation;
-  } else if (kind === "move") {
-    presentation = {
-      ...raw,
-      kind,
-      resources: raw.resources ?? [],
-      originalResources:
-        (raw as Extract<ToolPresentation, { kind: "move" }>)
-          .originalResources ?? [],
-    } as ToolPresentation;
-  } else {
-    presentation = raw as ToolPresentation;
-  }
+  const presentation: ToolPresentation = !kind
+    ? {
+        kind: "other",
+        rawKind: null,
+        label: raw.label ?? "Tool call",
+        summary: raw.summary ?? null,
+      }
+    : kind === "move"
+      ? ({
+          ...raw,
+          kind,
+          resources: raw.resources ?? [],
+          originalResources: raw.originalResources ?? [],
+        } as ToolPresentation)
+      : /^(read|edit|delete|imageView|execute|search)$/.test(kind)
+        ? ({ ...raw, kind, resources: raw.resources ?? [] } as ToolPresentation)
+        : (raw as ToolPresentation);
   return {
     ...item,
     toolState,

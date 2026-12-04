@@ -36,6 +36,7 @@ import {
   AgentToolsPart,
   type AgentTool,
 } from "./AgentToolsProvider";
+import type * as DelegatedChunk from "./DelegatedSubthreads";
 import { loadSubagentSurface } from "./loadSubagentSurface";
 import { projectTaskResources } from "./taskResourceProjection";
 import {
@@ -48,8 +49,11 @@ import {
 } from "./ChatOverviewSections";
 
 const SubagentPart = lazyParts(loadSubagentSurface);
+const DelegatedPart = lazyParts<
+  Pick<typeof DelegatedChunk, "OverviewSubthreadsSection">
+>(() => import("./DelegatedSubthreads"));
 
-function useOverviewPage(chatId: string) {
+export function useOverviewPage(chatId: string) {
   const project = useWorkbenchStore((state) => state.project);
   const generation = useWorkbenchStore((state) => state.projectGeneration);
   const transitioning = useWorkbenchStore(
@@ -65,7 +69,7 @@ function useOverviewPage(chatId: string) {
     generation,
     transitioning,
   );
-  return { page, validPage };
+  return { page, validPage, project };
 }
 
 const NO_SUGGESTIONS: never[] = [];
@@ -98,7 +102,8 @@ export function AgentOverviewEntries({
   openEntries?: boolean;
   renderSections?: (ctx: OverviewRenderContext) => [ReactNode, ReactNode];
 }) {
-  const { page, validPage } = useOverviewPage(chatId);
+  const { page, validPage, project } = useOverviewPage(chatId);
+  const projectId = project?.id ?? null;
   const { launch, terminalAvailable } = useContext(AgentToolsContext);
   const tabs = useWorkbenchStore((state) => state.tabs);
   const projected = useMemo(
@@ -180,6 +185,14 @@ export function AgentOverviewEntries({
               )
             : null}
         </section>
+      ) : null}
+      {chatId && projectId ? (
+        <DelegatedPart
+          part="OverviewSubthreadsSection"
+          projectId={projectId}
+          parentChatId={chatId}
+          onDone={onDone}
+        />
       ) : null}
       {recentAgents.length > 0 ? (
         <SubagentPart

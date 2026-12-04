@@ -101,3 +101,46 @@ it("does not move focus from Sources when lazy rows arrive", () => {
   );
   expect(screen.getByRole("button", { name: "Sources" })).toHaveFocus();
 });
+
+it("shows the harness logo on subagent rows from another harness in Overview", async () => {
+  const { useWorkbenchStore } = await import("../app/store");
+  useWorkbenchStore.setState({
+    harnesses: [
+      {
+        bindingId: "claude-sdk",
+        name: "Claude Code",
+        brand: "claude",
+      } as never,
+      {
+        bindingId: "antigravity",
+        name: "Antigravity",
+        brand: "antigravity",
+      } as never,
+    ],
+  });
+  const page = {
+    projectId: "project-a",
+    chatId: "chat:a",
+    currentSessionId: "session-2",
+    sessions: [
+      { id: "session-1", bindingId: "claude-sdk" },
+      { id: "session-2", bindingId: "antigravity" },
+    ],
+    turns: [
+      {
+        id: "t1",
+        sessionId: "session-1",
+        items: [{ id: "spawn", kind: "collaboration", payload: {} }],
+      },
+    ],
+  } as unknown as AcpChatPage;
+  const { container } = render(
+    <SubagentResourceRows agents={agents} page={page} onSelect={() => {}} />,
+  );
+  expect(
+    container.querySelector('[data-harness-icon="claude"]'),
+  ).not.toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Open subagent Reviewer" }),
+  ).toHaveAttribute("title", "Reviewer · Claude Code");
+});

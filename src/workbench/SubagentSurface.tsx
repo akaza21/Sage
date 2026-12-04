@@ -11,6 +11,7 @@ import { liveAgent, projectRecentAgents } from "./agentArtifactTabPresentation";
 import {
   choiceName,
   invocationOf,
+  statusText,
   subagentTimes,
   useNow,
 } from "./SubagentResourceRows";
@@ -38,14 +39,6 @@ type ReadState = {
   value: ChildTranscript | "error";
   good?: ChildRead;
   stale: number;
-};
-
-const STATUS_LABELS: Record<string, string> = {
-  working: "Working",
-  starting: "Starting",
-  done: "Done",
-  stopped: "Stopped",
-  failed: "Failed",
 };
 
 export function SubagentSurface({
@@ -201,9 +194,10 @@ export function SubagentSurface({
     rawSummary && rawSummary !== label && rawSummary !== item.payload.label
       ? rawSummary
       : null;
-  const statusLabel = observed
-    ? (STATUS_LABELS[observed.status] ?? null)
-    : null;
+  const statusLabel =
+    observed && observed.status !== "unknown"
+      ? statusText[observed.status]
+      : null;
 
   return (
     <section className="subagent-surface" aria-label="Subagent activity">

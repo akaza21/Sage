@@ -450,6 +450,7 @@
 .browser-surface__snapshot {
   object-fit: cover;
   pointer-events: none;
+  transform-origin: top;
 }
 .browser-annotate {
   overflow: hidden;
