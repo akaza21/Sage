@@ -481,8 +481,11 @@ button.agent-overview__row:disabled {
   color: var(--color-danger);
 }
 
+.agent-pane-launcher section[aria-label="Artifacts"],
 .agent-pane-launcher section[aria-label="Subagents"],
-.agent-pane-launcher section[aria-label="Background tasks"] {
+.agent-pane-launcher section[aria-label="Background tasks"],
+.agent-pane-launcher section[aria-label="Changed files"],
+.agent-pane-launcher section[aria-label="Active background chats"] {
   margin-top: 14px;
 }
 

@@ -77,14 +77,19 @@ fn open(url: &str) -> Result<(), BrowserError> {
 fn spawn_opener(program: &str, url: &str) -> Result<(), BrowserError> {
     use std::process::{Command, Stdio};
 
-    Command::new(program)
+    let mut child = Command::new(program)
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map(|_| ())
-        .map_err(|_| BrowserError::Failed)
+        .map_err(|_| BrowserError::Failed)?;
+    let _ = std::thread::Builder::new()
+        .name("system-browser-reap".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    Ok(())
 }
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]

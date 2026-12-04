@@ -2,7 +2,7 @@ import { memo, useId } from "react";
 import { openSubagentTab } from "../../../app/openSubagentTab";
 import { attributedSubagentKey } from "../../../app/subagentPaneStore";
 import { ChevronRight } from "../../../ui/leanIcons";
-import { LazyModuleBoundary } from "../../../ui/LazyModuleBoundary";
+import { renderMarkdown } from "./lazyMarkdown";
 import {
   collaborationRows,
   subagentMessages,
@@ -13,10 +13,6 @@ import {
 } from "./subagentActivity";
 
 const INLINE_SUBAGENT_LIMIT = 8;
-const loadMarkdown = () =>
-  import("./ChatMarkdown").then(({ ChatMarkdown }) => ({
-    default: ChatMarkdown,
-  }));
 
 const collaborationStateLabels = {
   started: "Observed",
@@ -220,17 +216,7 @@ function CollaborationItemContent({
               />
             </summary>
             <div className="acp-subagent-message__body">
-              <LazyModuleBoundary
-                label="Markdown renderer"
-                load={loadMarkdown}
-                fallback={<p>{message.text}</p>}
-                render={(ChatMarkdown) => (
-                  <ChatMarkdown
-                    text={message.text}
-                    fileReferenceOwner={owner}
-                  />
-                )}
-              />
+              {renderMarkdown(message.text, false, owner)}
             </div>
           </details>
         ))}
@@ -278,29 +264,24 @@ function CollaborationItemContent({
   );
 }
 
-export const CollaborationItem = memo(
-  CollaborationItemContent,
-  (left, right) => {
-    if (
-      left.item.id !== right.item.id ||
-      left.item.revision !== right.item.revision
-    ) {
-      return false;
-    }
-    const leftItems = left.items ?? [left.item];
-    const rightItems = right.items ?? [right.item];
-    return (
-      leftItems.length === rightItems.length &&
-      leftItems.every(
-        (item, index) =>
-          item.id === rightItems[index].id &&
-          item.revision === rightItems[index].revision &&
-          item.payload.operation === rightItems[index].payload.operation &&
-          item.payload.label === rightItems[index].payload.label &&
-          item.payload.summary === rightItems[index].payload.summary &&
-          item.payload.receiverLabels.join("\0") ===
-            rightItems[index].payload.receiverLabels.join("\0"),
-      )
-    );
-  },
-);
+export const CollaborationItem = memo(CollaborationItemContent, (l, r) => {
+  const a = l.items ?? [l.item];
+  const b = r.items ?? [r.item];
+  return (
+    l.item.id === r.item.id &&
+    l.item.revision === r.item.revision &&
+    a.length === b.length &&
+    a.every((x, i) => {
+      const y = b[i]!;
+      return (
+        x.id === y.id &&
+        x.revision === y.revision &&
+        x.payload.operation === y.payload.operation &&
+        x.payload.label === y.payload.label &&
+        x.payload.summary === y.payload.summary &&
+        x.payload.receiverLabels.join("\0") ===
+          y.payload.receiverLabels.join("\0")
+      );
+    })
+  );
+});

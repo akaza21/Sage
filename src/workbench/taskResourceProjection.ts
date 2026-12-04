@@ -51,9 +51,15 @@ export type TaskProgressSummary = {
   hasFailed: boolean;
 };
 
+export type TaskSessionHarness = {
+  bindingId: string;
+  modelId: string | null;
+};
+
 export type TaskSessionContext = {
   bindingId: string | null;
   modelId: string | null;
+  harnesses: readonly TaskSessionHarness[];
   tools: readonly string[];
 };
 
@@ -74,6 +80,7 @@ const EMPTY_PROGRESS: TaskProgressSummary = {
 const EMPTY_SESSION_CONTEXT: TaskSessionContext = {
   bindingId: null,
   modelId: null,
+  harnesses: [],
   tools: [],
 };
 
@@ -209,6 +216,17 @@ export function projectTaskProgress(
   };
 }
 
+const CAPABILITY_LABELS: Record<string, string> = {
+  webSearch: "Web search",
+  fetch: "Web fetch",
+  execute: "Shell",
+  edit: "File edit",
+  delete: "File edit",
+  read: "Code search",
+  search: "Code search",
+  subagent: "Subagents",
+};
+
 function addSessionTool(set: Set<string>, label: string | null | undefined) {
   if (!label || set.size >= MAX_SESSION_TOOLS) return;
   const trimmed = label.trim();
@@ -301,18 +319,8 @@ export function projectTaskResources(
           prioritizedTools,
           source.serverLabel !== "MCP" ? source.serverLabel : source.toolLabel,
         );
-      } else if (source.kind === "webSearch") {
-        addSessionTool(capabilityTools, "Web search");
-      } else if (source.kind === "fetch") {
-        addSessionTool(capabilityTools, "Web fetch");
-      } else if (source.kind === "execute") {
-        addSessionTool(capabilityTools, "Shell");
-      } else if (source.kind === "edit" || source.kind === "delete") {
-        addSessionTool(capabilityTools, "File edit");
-      } else if (source.kind === "read" || source.kind === "search") {
-        addSessionTool(capabilityTools, "Code search");
-      } else if (source.kind === "subagent") {
-        addSessionTool(capabilityTools, "Subagents");
+      } else {
+        addSessionTool(capabilityTools, CAPABILITY_LABELS[source.kind]);
       }
       const label =
         source.kind === "fetch"
@@ -333,15 +341,20 @@ export function projectTaskResources(
     page.sessions?.find((entry) => entry.id === page.currentSessionId) ??
     page.sessions?.at(-1) ??
     null;
-  const tools: string[] = [];
-  for (const tool of prioritizedTools) {
-    if (tools.length >= MAX_SESSION_TOOLS) break;
-    tools.push(tool);
-  }
-  for (const tool of capabilityTools) {
-    if (tools.length >= MAX_SESSION_TOOLS) break;
-    if (!prioritizedTools.has(tool)) tools.push(tool);
-  }
+  const harnesses = [
+    ...new Map(
+      (page.sessions ?? [])
+        .filter((s) => s.bindingId)
+        .map((s) => [
+          `${s.bindingId}\0${s.modelId ?? ""}`,
+          { bindingId: s.bindingId, modelId: s.modelId ?? null },
+        ]),
+    ).values(),
+  ];
+  const tools = [...new Set([...prioritizedTools, ...capabilityTools])].slice(
+    0,
+    MAX_SESSION_TOOLS,
+  );
   return {
     changes: allChanges,
     outputs: allChanges.filter((c) => c.operation === "created"),
@@ -352,6 +365,7 @@ export function projectTaskResources(
     sessionContext: {
       bindingId: activeSession?.bindingId ?? null,
       modelId: activeSession?.modelId ?? null,
+      harnesses,
       tools,
     },
   };

@@ -951,3 +951,17 @@ fn starting_tokens_at_punctuation_or_a_script_hides_all_that_spaces_alone_hide()
         );
     }
 }
+
+#[test]
+fn prose_redaction_preserves_normal_english_and_placeholder_json() {
+    let prose = "When refreshing a token, it can corrupt the session if basic retry logic fails.";
+    assert_eq!(super::reply_text(prose), prose);
+
+    let json_example = r#"{"token": "<token>", "auth": true, "session": null, "key": "string"}"#;
+    assert_eq!(super::reply_text(json_example), json_example);
+
+    // Real secrets in prose remain redacted.
+    let secret = "Authorization: Bearer super-secret-canary";
+    let redacted = super::reply_text(secret);
+    assert!(!redacted.contains("super-secret-canary"), "{redacted}");
+}

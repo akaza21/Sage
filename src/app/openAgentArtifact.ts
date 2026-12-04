@@ -57,7 +57,8 @@ export function agentArtifactOwnerIsCurrent(
     page &&
     page.projectId === owner.projectId &&
     page.chatId === owner.chatId &&
-    page.currentSessionId === owner.sessionId,
+    (page.currentSessionId === owner.sessionId ||
+      page.sessions.some((session) => session.id === owner.sessionId)),
   );
 }
 

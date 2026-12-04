@@ -1458,7 +1458,7 @@ fn unresolved_permission_requests_are_bounded_at_exact_and_plus_one() {
     adapter
         .ingest(&serde_json::to_vec(&turn).unwrap(), &Mapper)
         .unwrap();
-    for index in 0..8 {
+    for index in 0..sage_core::limits::LIMITS.queues.server_requests_per_session {
         let request = json!({"id":format!("approval-{index}"),
         "method":"item/commandExecution/requestApproval","params":{
             "threadId":"thread-1","turnId":"turn-1","itemId":format!("item-{index}")

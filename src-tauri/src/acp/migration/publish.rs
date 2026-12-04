@@ -92,7 +92,8 @@ pub(super) fn recover_or_publish(paths: &MigrationPaths) -> AppResult<bool> {
         | SchemaClass::CurrentSignInEvidenceIndexes
         | SchemaClass::CurrentAgentFileWrites
         | SchemaClass::CurrentCatalogCapabilities
-        | SchemaClass::CurrentTurnUsageLimitReset => {
+        | SchemaClass::CurrentTurnUsageLimitReset
+        | SchemaClass::CurrentDelegationAndLimits => {
             verify_replacement(&paths.live, &manifest)?;
             if paths.replacement_stage.exists() {
                 return invalid("published current schema coexists with a replacement stage");

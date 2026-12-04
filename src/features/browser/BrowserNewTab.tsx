@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   FileDiff,
   FileText,
@@ -20,6 +20,7 @@ export { AgentToolHost } from "../../workbench/AgentToolPanel";
 
 type NewTabProps = {
   suggestions: BrowserSuggestedSites;
+  children?: ReactNode;
   onNavigate: (url: string) => void;
   onNewTab: () => void;
   onOpenArtifacts?: () => void;
@@ -35,6 +36,7 @@ type NewTabProps = {
 
 export function BrowserNewTab({
   suggestions,
+  children,
   onNavigate,
   onNewTab,
   onOpenArtifacts,
@@ -171,7 +173,8 @@ export function BrowserNewTab({
           Open terminal dock
         </button>
       </MenuPopover>
-      {suggestions.length > 0 ? (
+      {children}
+      {!children && suggestions.length > 0 ? (
         <section aria-labelledby={suggestedId}>
           <h2 id={suggestedId}>Suggested</h2>
           <div className="browser-new-tab__suggestions">

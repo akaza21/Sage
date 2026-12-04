@@ -3,8 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import type { AcpItem, PermissionDecision } from "../../../domain/acp";
 import { approvalHold, resolveApproval } from "../useApprovalSlot";
 import { LazyFieldMic } from "../voice/LazyFieldMic";
-import { ApprovalCard, runCardArrival, useCardKeyGuard } from "./approvalCard";
+import {
+  ApprovalCard,
+  approvalCardCopy,
+  runCardArrival,
+  useCardKeyGuard,
+} from "./approvalCard";
 import { leavePlanAccess } from "./leavePlanAccess";
+import { renderMarkdown } from "./lazyMarkdown";
 
 type PermissionProjectionItem = Extract<AcpItem, { kind: "permissionRequest" }>;
 
@@ -94,21 +100,6 @@ export function PermissionPrompt({
   const choices: Choice[] = [];
   const push = (decision: PermissionDecision, label: string, scope?: string) =>
     choices.push({ decision, label, scope });
-  for (const kind of developer
-    ? ["developer"]
-    : browser
-      ? ["allow_once", "origin"]
-      : new Set(payload.offeredOptionKinds)) {
-    if (kind === "developer")
-      push("allowDeveloperMode", "Allow developer mode");
-    else if (kind === "allow_once") push("allowOnce", "Allow once");
-    else if (kind === "origin")
-      push("allowForOriginSession", "Allow for this tab and origin");
-    else if (kind === "allow_always" && !payload.alwaysAllowScopes?.length)
-      push("allowAlways", execute ? "Allow similar commands" : "Always allow");
-  }
-  for (const scope of browser ? [] : (payload.alwaysAllowScopes ?? []))
-    push("allowAlways", scope.label, scope.id);
   const offered = payload.offeredOptionKinds;
   const canDeny =
     browser ||
@@ -116,8 +107,24 @@ export function PermissionPrompt({
     offered.includes("reject_once") ||
     offered.includes("reject_always");
   const writeIn = canDeny && !browser && !!payload.acceptsDenyReason;
-  const denyChoice: Choice = { decision: "deny", label: "Deny" };
-  if (canDeny) push("deny", writeIn ? "No" : "Deny");
+  const copy = approvalCardCopy(plan, browser, execute, writeIn);
+  for (const kind of developer
+    ? ["developer"]
+    : browser
+      ? ["allow_once", "origin"]
+      : new Set(payload.offeredOptionKinds)) {
+    if (kind === "developer")
+      push("allowDeveloperMode", "Allow developer mode");
+    else if (kind === "allow_once") push("allowOnce", copy.allowOnce);
+    else if (kind === "origin")
+      push("allowForOriginSession", "Allow for this tab and origin");
+    else if (kind === "allow_always" && !payload.alwaysAllowScopes?.length)
+      push("allowAlways", copy.allowAlways);
+  }
+  for (const scope of browser ? [] : (payload.alwaysAllowScopes ?? []))
+    push("allowAlways", copy.scope(scope.label), scope.id);
+  const denyChoice: Choice = { decision: "deny", label: copy.deny };
+  if (canDeny) push("deny", copy.denyOption);
   const current = Math.min(picked, choices.length - 1);
   const pending =
     sent?.[0] === item.id ? sent[1] : approvalHold.denies.has(item.id);
@@ -147,7 +154,7 @@ export function PermissionPrompt({
   return (
     <ApprovalCard
       cardRef={sectionRef}
-      ariaLabel={browser ? "Browser permission" : "Permission request"}
+      ariaLabel={copy.ariaLabel}
       itemId={item.id}
       keyGuard={keyGuard}
       onKeyDown={(event) => {
@@ -215,11 +222,13 @@ export function PermissionPrompt({
         </p>
       ) : null}
       {detail ? (
-        <Detail
-          className={`acp-permission-prompt__detail${plan ? " acp-permission-prompt__detail--plan" : ""}`}
-        >
-          {detail}
-        </Detail>
+        plan ? (
+          <div className="acp-permission-prompt__detail acp-permission-prompt__detail--plan">
+            {renderMarkdown(detail)}
+          </div>
+        ) : (
+          <Detail className="acp-permission-prompt__detail">{detail}</Detail>
+        )
       ) : null}
       {developer ? (
         <p className="acp-permission-prompt__risk">
@@ -262,7 +271,7 @@ export function PermissionPrompt({
             ref={reasonRef}
             className="acp-permission-prompt__write-in"
             aria-label="What the agent should do instead"
-            placeholder="(tell the agent what to do instead)"
+            placeholder={copy.placeholder}
             rows={1}
             maxLength={2000}
             disabled={pending}

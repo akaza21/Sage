@@ -7,7 +7,8 @@ pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
     match fingerprint::classify_connection(connection)? {
         SchemaClass::CurrentAgentFileWrites
         | SchemaClass::CurrentCatalogCapabilities
-        | SchemaClass::CurrentTurnUsageLimitReset => {
+        | SchemaClass::CurrentTurnUsageLimitReset
+        | SchemaClass::CurrentDelegationAndLimits => {
             return Ok(());
         }
         SchemaClass::CurrentSignInEvidenceIndexes => {}

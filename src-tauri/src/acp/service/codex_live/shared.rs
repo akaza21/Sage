@@ -11,5 +11,5 @@ pub(in crate::acp::service) use pool::CodexSharedHostPool;
 pub(in crate::acp::service) use transport::CodexStdin;
 pub(super) use transport::CodexStdout;
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests;

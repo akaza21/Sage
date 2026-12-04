@@ -339,6 +339,13 @@ impl ClaudeSdkRuntime {
                     BridgeEvent::ToolRunning { id } => {
                         self.translator.tool_running_update(&id, &ids, &mut out)?;
                     }
+                    BridgeEvent::ToolProgress {
+                        id,
+                        output,
+                        progress,
+                    } => self
+                        .translator
+                        .translate_tool_progress(&id, output, progress, &ids, &mut out)?,
                     BridgeEvent::ToolFinish {
                         id,
                         name: _,

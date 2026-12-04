@@ -3,7 +3,7 @@ use sage_workspace::{Workspace, open_workspace_text_file};
 use serde::Deserialize;
 use std::{io::Read, path::Path};
 
-pub(crate) const MAX_BYTES: usize = 262_144;
+pub(crate) const MAX_BYTES: usize = 1_048_576;
 pub(crate) const MAX_COMMAND_BYTES: usize = 16_384;
 #[derive(Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

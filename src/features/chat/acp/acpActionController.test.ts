@@ -1504,3 +1504,50 @@ it("queues a choice made before a live runtime reports its config instead of dro
   );
   expect(test.commands.setSessionConfigOption).not.toHaveBeenCalled();
 });
+
+it("passes replaceHead: true when submitting on a chat whose head session belongs to another harness", async () => {
+  const initial = page("10", session("hot", "2", null));
+  const test = harness(initial);
+  const switchedCold = {
+    ...session("cold", null, "1"),
+    id: "session-claude" as AgentSessionProjection["id"],
+    bindingId: "claude-code-sdk" as CuratedBindingId,
+    modelId: "opus-5.5" as CuratedModelId,
+  };
+  const switchedHot = {
+    ...switchedCold,
+    residency: "hot" as const,
+    runtimeEpoch: "1" as AgentSessionProjection["runtimeEpoch"],
+    nextRuntimeEpoch: null,
+  };
+  vi.mocked(test.commands.startSession).mockResolvedValue({
+    projection: page("11", switchedCold),
+  });
+  vi.mocked(test.commands.activateSession).mockResolvedValue({
+    projection: page("12", switchedHot),
+  });
+  vi.mocked(test.commands.sendTurn).mockResolvedValue({
+    projection: page("13", switchedHot),
+  });
+  await expect(
+    test.controller.submit(
+      "Continue in Claude",
+      [],
+      "claude-code-sdk" as CuratedBindingId,
+      "opus-5.5" as CuratedModelId,
+    ),
+  ).resolves.toBe("applied");
+  expect(test.commands.startSession).toHaveBeenCalledWith(
+    expect.objectContaining({
+      bindingId: "claude-code-sdk",
+      modelId: "opus-5.5",
+      replaceHead: true,
+    }),
+  );
+  expect(test.commands.sendTurn).toHaveBeenCalledWith(
+    expect.objectContaining({
+      sessionId: "session-claude",
+      prompt: "Continue in Claude",
+    }),
+  );
+});

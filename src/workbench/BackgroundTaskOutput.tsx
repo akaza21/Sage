@@ -170,7 +170,7 @@ export function BackgroundTaskOutput({
           {current.waiting
             ? running
               ? "Output shows when the task finishes."
-              : "No output was reported for this task."
+              : "No output was reported."
             : running
               ? "Waiting for output…"
               : "No output."}

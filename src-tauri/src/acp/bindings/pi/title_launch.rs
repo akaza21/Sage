@@ -81,7 +81,7 @@ impl TitleLaunch {
 fn fingerprint(path: &PathBuf) -> Option<Option<String>> {
     match std::fs::metadata(path) {
         Ok(metadata) if metadata.len() <= 256 * 1024 => {
-            crate::harness_discovery::sha256_file(path).map(Some)
+            crate::harness_discovery::cached_sha256_file(path).map(Some)
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
         _ => None,

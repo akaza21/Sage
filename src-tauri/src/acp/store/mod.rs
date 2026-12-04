@@ -48,6 +48,7 @@ mod session_notice;
 mod session_restart;
 mod session_resume;
 pub(crate) mod session_surface;
+mod session_switch;
 pub(crate) use session_notice::SessionNoticeCommand;
 mod sessions;
 mod snapshots;
@@ -137,6 +138,7 @@ pub(crate) use session_resume::{
     ResumeEarlierSessionCommand, link_resumed_session, unstarted_continuation,
 };
 pub(crate) use session_surface::SessionEventCommand;
+pub(crate) use session_switch::{ReplaceSessionHeadCommand, replace_session_head};
 pub(crate) use sessions::{
     ActivateSessionCommand, CloseSessionCommand, SessionMutation, StartSessionCommand,
     activate_session, start_session,

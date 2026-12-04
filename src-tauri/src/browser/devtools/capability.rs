@@ -244,11 +244,7 @@ impl<P: DevtoolsPort> BrowserCapability for DevtoolsCapability<P> {
                     ),
                     None => projected_text,
                 };
-                let text = super::cdp_port::embedded_frames::combine_snapshot_text(
-                    main_text,
-                    &page.embedded_text,
-                    text_cap,
-                );
+                let text = combine_snapshot_text(main_text, &page.embedded_text, text_cap);
                 let nodes = nodes
                     .into_iter()
                     .map(|node| {
@@ -339,4 +335,47 @@ impl<P: DevtoolsPort> BrowserCapability for DevtoolsCapability<P> {
             }
         }
     }
+}
+
+/// Combines main-frame text and already-redacted embedded-frame text within
+/// `max_bytes`, reserving up to half the budget for embedded frames only when
+/// embedded-frame text is non-empty.
+pub(crate) fn combine_snapshot_text(main: String, embedded: &str, max_bytes: usize) -> String {
+    if embedded.is_empty() {
+        return truncate_utf8(&main, max_bytes).to_owned();
+    }
+    let sep = if main.is_empty() { "" } else { "\n\n" };
+    let reserve = embedded.len().saturating_add(sep.len()).min(max_bytes / 2);
+    let main_cap = max_bytes.saturating_sub(reserve);
+    let mut out = if main.len() > main_cap {
+        truncate_utf8(&main, main_cap).to_owned()
+    } else {
+        main
+    };
+    append_embedded_text(&mut out, embedded, max_bytes);
+    out
+}
+
+fn append_embedded_text(base: &mut String, embedded: &str, max_bytes: usize) {
+    if embedded.is_empty() || base.len() >= max_bytes {
+        return;
+    }
+    let sep = if base.is_empty() { "" } else { "\n\n" };
+    let remaining = max_bytes.saturating_sub(base.len().saturating_add(sep.len()));
+    if remaining == 0 {
+        return;
+    }
+    let slice = truncate_utf8(embedded, remaining);
+    if !slice.is_empty() {
+        base.push_str(sep);
+        base.push_str(slice);
+    }
+}
+
+fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
+    let mut end = value.len().min(max_bytes);
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
 }

@@ -16,7 +16,7 @@ use sage_acp_protocol::{
 use super::super::sanitize::normalized_label_text;
 
 pub(super) const MAX_STANDARD_ACP_CONFIG_OPTIONS: usize = 16;
-pub(super) const MAX_STANDARD_ACP_CHOICES: usize = 64;
+pub(super) const MAX_STANDARD_ACP_CHOICES: usize = 96;
 const MAX_STANDARD_ACP_LABEL_CHARS: usize = 256;
 
 pub(super) fn parse_session_config(
@@ -245,7 +245,7 @@ fn parse_config_option(entry: &Value) -> Option<ConfigOption> {
         Some("select") => {
             let current_value =
                 ConfigId::new("currentValue", obj.get("currentValue")?.as_str()?).ok()?;
-            let options = parse_choices(obj.get("options")?)?;
+            let options = parse_choices(obj.get("options")?, Some(&current_value))?;
             if !all_choices(&options).any(|c| c.value == current_value) {
                 return None;
             }
@@ -269,7 +269,7 @@ fn parse_config_option(entry: &Value) -> Option<ConfigOption> {
     })
 }
 
-fn parse_choices(value: &Value) -> Option<Choices> {
+fn parse_choices(value: &Value, preferred: Option<&ConfigId>) -> Option<Choices> {
     let array = value.as_array()?;
     let mut seen_values = HashSet::new();
     if array
@@ -325,44 +325,58 @@ fn parse_choices(value: &Value) -> Option<Choices> {
             })
             .flatten()
     } else {
-        let choices: Vec<Choice> = array
-            .iter()
-            .filter_map(|opt| {
-                let (value, name, description) =
-                    parse_triple(opt, "value", "choice", &mut seen_values)?;
-                Some(Choice {
-                    value,
-                    name,
-                    description,
-                })
-            })
-            .take(MAX_STANDARD_ACP_CHOICES)
-            .collect();
+        let choices = collect_flat_choices(array, "value", "choice", preferred);
         (!choices.is_empty())
             .then(|| BoundedVec::new("choices", choices).ok().map(Choices::Flat))
             .flatten()
     }
 }
 
+fn collect_flat_choices(
+    raw: &[Value],
+    id_key: &str,
+    field: &'static str,
+    preferred: Option<&ConfigId>,
+) -> Vec<Choice> {
+    let mut seen = HashSet::new();
+    let mut choices: Vec<Choice> = Vec::new();
+    let mut preferred_choice: Option<Choice> = None;
+    for entry in raw {
+        let Some((value, name, description)) = parse_triple(entry, id_key, field, &mut seen) else {
+            continue;
+        };
+        let is_preferred = preferred.is_some_and(|target| target == &value);
+        let choice = Choice {
+            value,
+            name,
+            description,
+        };
+        if choices.len() < MAX_STANDARD_ACP_CHOICES {
+            choices.push(choice);
+        } else if is_preferred {
+            preferred_choice = Some(choice);
+            break;
+        }
+    }
+    if let Some(active) = preferred_choice
+        && !choices.iter().any(|c| c.value == active.value)
+        && let Some(last) = choices.last_mut()
+    {
+        *last = active;
+    }
+    choices
+}
+
 fn parse_models_as_option(models: Option<&Value>) -> Option<ConfigOption> {
     let obj = models?.as_object()?;
     let current_value =
         ConfigId::new("currentModelId", obj.get("currentModelId")?.as_str()?).ok()?;
-    let mut seen = HashSet::new();
-    let choices: Vec<Choice> = obj
-        .get("availableModels")?
-        .as_array()?
-        .iter()
-        .take(MAX_STANDARD_ACP_CHOICES)
-        .filter_map(|entry| {
-            let (value, name, description) = parse_triple(entry, "modelId", "model", &mut seen)?;
-            Some(Choice {
-                value,
-                name,
-                description,
-            })
-        })
-        .collect();
+    let choices = collect_flat_choices(
+        obj.get("availableModels")?.as_array()?,
+        "modelId",
+        "model",
+        Some(&current_value),
+    );
     if !choices.iter().any(|c| c.value == current_value) {
         return None;
     }
@@ -390,20 +404,15 @@ fn parse_triple(
         return None;
     }
     let id = ConfigId::new(field, id_str).ok()?;
-    let name = bounded_label(
-        field,
-        entry.get("name").and_then(Value::as_str).unwrap_or(id_str),
-    )
-    .ok()?;
+    let raw_name = entry.get("name").and_then(Value::as_str).unwrap_or(id_str);
+    let name = bounded_label(field, raw_name).ok()?;
     let description = parse_description(entry.get("description"), field);
     Some((id, name, description))
 }
 
 fn parse_description(value: Option<&Value>, field: &'static str) -> Option<SafeText<16384>> {
-    value
-        .and_then(Value::as_str)
-        .and_then(|d| normalized_label_text::<512>(field, d).ok())
-        .and_then(|d| SafeText::new(field, d.as_str()).ok())
+    let text = normalized_label_text::<512>(field, value?.as_str()?).ok()?;
+    SafeText::new(field, text.as_str()).ok()
 }
 
 fn bounded_label(field: &'static str, raw: &str) -> Result<Label, String> {

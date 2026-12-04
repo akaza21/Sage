@@ -858,7 +858,7 @@ fn subagent_and_parallel_approvals_past_the_card_limit_keep_the_session() {
         json!({"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"task","name":"Task","input":{"prompt":"look"}}]}}),
     );
     let mut cards = Vec::new();
-    for n in 0..10 {
+    for n in 0..34 {
         let (events, egress) = runtime
             .ingest(
                 &frame(json!({"type":"control_request","request_id":format!("cli-{n}"),"request":{
@@ -876,13 +876,13 @@ fn subagent_and_parallel_approvals_past_the_card_limit_keep_the_session() {
         }) {
             Some(card) => cards.push(card),
             None => {
-                assert!(n >= 8, "approval {n} has a card");
+                assert!(n >= 32, "approval {n} has a card");
                 let denial: Value = serde_json::from_slice(egress[0].frame().payload()).unwrap();
                 assert_eq!(denial["response"]["response"]["behavior"], "deny");
             }
         }
     }
-    assert_eq!(cards.len(), 8);
+    assert_eq!(cards.len(), 32);
     let finished = feed(
         &mut runtime,
         json!({"type":"user","parent_tool_use_id":"task","message":{"content":[{"type":"tool_result","tool_use_id":"sub-0","content":"page"}]}}),

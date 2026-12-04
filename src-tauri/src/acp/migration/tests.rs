@@ -1356,6 +1356,7 @@ fn fresh_schema_equals_a_v6_schema_upgraded_in_place() {
     agent_file_writes::apply(&mut upgraded).unwrap();
     catalog_capabilities::apply(&mut upgraded).unwrap();
     turn_usage_limit_reset::apply(&mut upgraded).unwrap();
+    delegation_and_limits::apply(&mut upgraded).unwrap();
     let upgraded_fingerprint = database_fingerprint(&upgraded).unwrap();
 
     assert_eq!(

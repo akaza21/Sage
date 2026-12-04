@@ -47,7 +47,10 @@ export interface ChatHarnessControlsProps {
     configId: string,
     value: AcpConfigValue,
   ) => Promise<unknown>;
-  onSelectHarness: (harnessId: string) => Promise<void>;
+  onSelectHarness: (
+    harnessId: string,
+    modelId?: string | null,
+  ) => Promise<void>;
   onSelectModel: (modelId: string) => void;
   onModeRemoved: () => void;
 }

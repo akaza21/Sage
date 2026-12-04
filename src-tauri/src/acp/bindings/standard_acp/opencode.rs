@@ -1921,7 +1921,7 @@ mod tests {
                 &frame(serde_json::json!({
                     "jsonrpc":"2.0","id":10,"method":"fs/write_text_file","params":{
                         "sessionId":"synthetic-session", "path":target.to_str().expect("path"),
-                        "content":"X".repeat(256 * 1024 + 1)
+                        "content":"X".repeat(512 * 1024 + 1)
                     }
                 })),
                 &Mapper,

@@ -22,7 +22,9 @@ pub(crate) mod commands;
 mod store;
 mod writer;
 
-pub(crate) use store::{Cursor, MAX_PAGE, MAX_REMOVE, MAX_SEARCH_CHARS, VisitPage};
+pub(crate) use store::{
+    Cursor, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE, MAX_REMOVE, MAX_SEARCH_CHARS, VisitPage,
+};
 use writer::{Write, Writer};
 
 pub(crate) const FILE_NAME: &str = "browsing-history.db";
@@ -47,6 +49,11 @@ enum Read {
         before: Option<Cursor>,
         limit: u32,
         reply: Reply<VisitPage>,
+    },
+    Highlights {
+        frequent_limit: u32,
+        recent_limit: u32,
+        reply: Reply<HistoryHighlights>,
     },
     Remove {
         ids: Vec<i64>,
@@ -143,6 +150,19 @@ impl BrowsingHistory {
             search,
             before,
             limit,
+            reply,
+        })
+    }
+
+    /// Blocks until the worker answers; call it off the UI thread.
+    pub(crate) fn highlights(
+        &self,
+        frequent_limit: u32,
+        recent_limit: u32,
+    ) -> Result<HistoryHighlights, String> {
+        self.ask(|reply| Read::Highlights {
+            frequent_limit,
+            recent_limit,
             reply,
         })
     }
@@ -296,6 +316,15 @@ fn answer(path: &std::path::Path, connection: &mut Option<Connection>, read: Rea
         } => {
             let _ = reply.send(opened.and_then(|connection| {
                 store::page(connection, &search, before, limit).map_err(failed)
+            }));
+        }
+        Read::Highlights {
+            frequent_limit,
+            recent_limit,
+            reply,
+        } => {
+            let _ = reply.send(opened.and_then(|connection| {
+                store::highlights(connection, frequent_limit, recent_limit).map_err(failed)
             }));
         }
         Read::Remove { ids, reply } => {

@@ -388,6 +388,28 @@ impl SessionSurface {
         }
     }
 
+    /// Background tasks retained from an earlier or non-live session/epoch in
+    /// the same chat. Never stoppable; any non-terminal row from a superseded
+    /// session is reported as cancelled.
+    pub fn historical_background_tasks(&self) -> Vec<SessionActivityView> {
+        self.activities
+            .iter()
+            .filter(|activity| activity.kind.as_str() == "backgroundTask")
+            .map(|activity| SessionActivityView {
+                key: activity_key(&activity.id),
+                kind: activity.kind.clone(),
+                label: activity.label.clone(),
+                state: if activity.state.is_terminal() {
+                    activity.state
+                } else {
+                    SessionActivityState::Cancelled
+                },
+                progress: activity.progress.clone(),
+                stoppable: false,
+            })
+            .collect()
+    }
+
     pub fn activity_id(&self, key: &str) -> Option<&ExternalId> {
         self.activities
             .iter()

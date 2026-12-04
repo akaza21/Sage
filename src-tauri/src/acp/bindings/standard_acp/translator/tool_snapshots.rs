@@ -49,11 +49,10 @@ impl StandardAcpTranslator {
         &self,
         id: &str,
         snapshot: CommandSnapshot,
-        command: bool,
+        _command: bool,
     ) -> Result<CommandSnapshot, TranslationError> {
         match self.validate_command_snapshot(id, &snapshot) {
             Ok(()) => Ok(snapshot),
-            Err(error) if command => Err(error),
             Err(_) => Ok((None, Default::default())),
         }
     }
@@ -143,11 +142,9 @@ pub(super) fn path_locations(
         None => Ok(None),
         Some(Value::Null) => Ok(Some(Default::default())),
         Some(Value::Array(locations)) => {
-            if locations.len() > COMMAND_RESOURCE_LIMIT {
-                return Err(TranslationError::ToolLimit);
-            }
-            let mut mapped = Vec::with_capacity(locations.len());
-            for location in locations {
+            let cap = locations.len().min(COMMAND_RESOURCE_LIMIT);
+            let mut mapped = Vec::with_capacity(cap);
+            for location in locations.iter().take(cap) {
                 let path = location
                     .get("path")
                     .and_then(Value::as_str)
@@ -417,7 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn over_budget_execute_output_still_fails_the_turn() {
+    fn over_budget_execute_output_degrades_gracefully_without_failing_turn() {
         let mut translator = saturated_translator("claude-execute-cap");
         translator
             .tool_call(
@@ -430,17 +427,17 @@ mod tests {
                 &NoResources,
             )
             .expect("execute tool call admitted at the cap");
-        assert!(matches!(
-            translator.tool_update(
+        let degraded = translator
+            .tool_update(
                 &frame(json!({
                     "toolCallId": "run-1",
                     "status": "completed",
                     "content": [{"type": "text", "text": "command harness probe"}]
                 })),
                 &NoResources,
-            ),
-            Err(TranslationError::ItemLimit)
-        ));
+            )
+            .expect("over-budget execute output degrades gracefully without failing turn");
+        assert_eq!(tool_output(&degraded), None);
     }
 
     #[test]

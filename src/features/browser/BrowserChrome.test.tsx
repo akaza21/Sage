@@ -20,7 +20,10 @@ const browserStatus = vi.fn();
 const openBrowser = vi.fn(async (_url?: string) => "browser-new");
 const browserPageContext = vi.fn();
 const browserZoom = vi.fn(
-  async (_tabId: string, _percent: number) => undefined,
+  async (
+    _tabId: string,
+    _percent: number,
+  ): Promise<string | null | undefined> => undefined,
 );
 const browserFind = vi.fn(
   async (_tabId: string, _action: string, _query?: string) => undefined,
@@ -36,6 +39,9 @@ const browserCaptureScreenshot = vi.fn(
 );
 const browserNavigate = vi.fn(
   async (_tabId: string, _url: string) => undefined,
+);
+const coverBrowser = vi.fn(
+  async (_tabId: string): Promise<string | null | undefined> => undefined,
 );
 const hideBrowser = vi.fn(async (_tabId: string) => undefined);
 const positionBrowser = vi.fn(
@@ -125,7 +131,7 @@ vi.mock("../../ports/nativeBrowserPort", () => ({
   browserAgentControl: vi.fn(async () => null),
   browserNavigate: (tabId: string, url: string) => browserNavigate(tabId, url),
   hideBrowser: (tabId: string) => hideBrowser(tabId),
-  coverBrowser: vi.fn(async () => undefined),
+  coverBrowser: (tabId: string) => coverBrowser(tabId),
   positionBrowser: (tabId: string, bounds: unknown) =>
     positionBrowser(tabId, bounds),
 }));
@@ -162,7 +168,7 @@ it("shows an inert new tab with Sage tools and suggested sites", async () => {
   });
   render(<BrowserSurface tab={tab} />);
   expect(await screen.findByText("Tools")).toBeInTheDocument();
-  expect(screen.getByText("Suggested")).toBeInTheDocument();
+  expect(await screen.findByText("Suggested")).toBeInTheDocument();
   expect(
     screen.getByPlaceholderText("Search or enter a URL"),
   ).toBeInTheDocument();
@@ -959,4 +965,57 @@ it("pins and unpins the current page via the More options menu (Pin to Spaces)",
   fireEvent.click(unpinItem);
 
   await waitFor(() => expect(unpinBrowserApp).toHaveBeenCalledWith("app_1"));
+});
+
+it("auto-syncs typed custom zoom percentages and refreshes the covered snapshot live without closing the menu", async () => {
+  coverBrowser.mockResolvedValue("data:image/jpeg;base64,OLD");
+  browserZoom.mockResolvedValue("data:image/jpeg;base64,NEW75");
+  const rectSpy = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("browser-surface__viewport")) {
+        return new DOMRect(0, 44, 800, 600);
+      }
+      if (this.classList.contains("browser-surface__menu")) {
+        return new DOMRect(500, 44, 240, 320);
+      }
+      return new DOMRect(0, 0, 0, 0);
+    });
+  try {
+    const { container } = render(<BrowserSurface tab={tab} />);
+    await screen.findByLabelText("Secure connection");
+
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
+    await waitFor(() =>
+      expect(
+        container.querySelector<HTMLImageElement>(".browser-surface__snapshot")
+          ?.src,
+      ).toBe("data:image/jpeg;base64,OLD"),
+    );
+
+    const zoomInput = screen.getByRole("textbox", { name: "Zoom percent" });
+    expect(zoomInput).toHaveValue("100");
+    fireEvent.focus(zoomInput);
+    fireEvent.change(zoomInput, { target: { value: "77" } });
+
+    // Syncs automatically after debounce without blurring or closing the menu.
+    await waitFor(() => expect(browserZoom).toHaveBeenCalledWith(tab.id, 77));
+    await waitFor(() =>
+      expect(
+        container.querySelector<HTMLImageElement>(".browser-surface__snapshot")
+          ?.src,
+      ).toBe("data:image/jpeg;base64,NEW75"),
+    );
+    expect(screen.getByRole("menu", { name: "Browser menu" })).toBeVisible();
+
+    // Preset stepping from a custom value (77%) snaps to adjacent stops (75%, then 100%).
+    fireEvent.click(screen.getByRole("menuitem", { name: "Zoom out" }));
+    await waitFor(() => expect(browserZoom).toHaveBeenCalledWith(tab.id, 75));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Zoom in" }));
+    await waitFor(() => expect(browserZoom).toHaveBeenCalledWith(tab.id, 100));
+  } finally {
+    rectSpy.mockRestore();
+    coverBrowser.mockResolvedValue(undefined);
+    browserZoom.mockResolvedValue(undefined);
+  }
 });

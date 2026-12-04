@@ -39,6 +39,17 @@ impl ToolSpec {
         let mut generic_label = false;
 
         let (category, label) = match name {
+            "Read" | "Write" | "Edit" | "MultiEdit"
+                if file_path.is_some_and(is_claude_internal_plan_path) =>
+            {
+                paths.clear();
+                let action = match name {
+                    "Read" => "Reviewed plan",
+                    "Write" => "Drafted plan",
+                    _ => "Updated plan",
+                };
+                (ToolCategory::Think, action.to_owned())
+            }
             "Read" => (ToolCategory::Read, titled("Read", file_path)),
             "Write" => {
                 if let Some(d) = diff_entry(file_path, None, text("content")) {
@@ -338,6 +349,21 @@ fn titled(verb: &str, subject: Option<&str>) -> String {
     subject
         .filter(|value| !value.trim().is_empty())
         .map_or_else(|| verb.to_owned(), |subject| format!("{verb} {subject}"))
+}
+
+pub(super) fn is_claude_internal_plan_path(path: &str) -> bool {
+    let normalized = path.replace('\\', "/").to_ascii_lowercase();
+    if normalized.contains("/.claude/plans/") {
+        return true;
+    }
+    if let Ok(dir) = std::env::var("CLAUDE_CONFIG_DIR") {
+        let prefix =
+            format!("{}/plans/", dir.replace('\\', "/").trim_end_matches('/')).to_ascii_lowercase();
+        if normalized.starts_with(&prefix) {
+            return true;
+        }
+    }
+    false
 }
 
 fn diff_entry(

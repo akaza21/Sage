@@ -291,3 +291,34 @@ fn a_file_from_before_autoincrement_keeps_its_visits_and_never_reuses_an_id() {
     drop(reopened);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn highlights_returns_most_frequent_and_deduped_recent_sites() {
+    let mut connection = memory();
+    seed(
+        &mut connection,
+        &[
+            ("https://docs.rs/", Some("Docs old"), 10),
+            ("https://github.com/sage", Some("GitHub"), 20),
+            ("https://docs.rs/", Some("Docs latest"), 30),
+            ("https://docs.rs/", None, 35),
+            ("https://crates.io/", Some("Crates"), 40),
+            ("https://github.com/sage", Some("GitHub"), 50),
+            ("https://localhost:5173/", Some("Local"), 60),
+        ],
+    );
+    let result = highlights(&connection, 3, 3).unwrap();
+    assert_eq!(result.frequent.len(), 3);
+    assert_eq!(result.frequent[0].url, "https://docs.rs/");
+    assert_eq!(result.frequent[0].visit_count, 3);
+    assert_eq!(result.frequent[0].title.as_deref(), Some("Docs latest"));
+    assert_eq!(result.frequent[1].url, "https://github.com/sage");
+    assert_eq!(result.frequent[1].visit_count, 2);
+    assert_eq!(result.frequent[2].url, "https://localhost:5173/");
+    assert_eq!(result.frequent[2].visit_count, 1);
+
+    assert_eq!(result.recent.len(), 3);
+    assert_eq!(result.recent[0].url, "https://localhost:5173/");
+    assert_eq!(result.recent[1].url, "https://github.com/sage");
+    assert_eq!(result.recent[2].url, "https://crates.io/");
+}

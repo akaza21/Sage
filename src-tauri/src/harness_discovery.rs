@@ -26,7 +26,9 @@ mod hash_tests;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use claude::{cached_sha256_file, sha256_file};
+pub(crate) use claude::cached_sha256_file;
+#[cfg(test)]
+pub(crate) use claude::sha256_file;
 #[cfg(test)]
 pub(crate) use display_versions::enrich_installed_harness_versions;
 pub(crate) use display_versions::{

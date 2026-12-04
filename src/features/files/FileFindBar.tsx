@@ -75,7 +75,6 @@ const TOGGLES = [
   ["Use regular expression", Regex, "regex", "KeyR"],
 ] as const;
 
-const ORIGIN = { start: 0, end: 0 };
 // Past the ceiling a File is refused before any scan.
 const large = (text: string) =>
   text.length > 64 * 1024 && text.length <= MAX_EDITABLE_CONTENT_BYTES;
@@ -107,9 +106,13 @@ export function FileFindBar({
   const [moves, setMoves] = useState(0);
   const [found, setFound] = useState<Found | null>(null);
   const replaceRef = useRef<HTMLInputElement>(null);
-  const client = useMemo(() => createFindWorkerClient(spawnWorker), []);
-  // Its own worker, so a Replace never displaces a waiting search.
-  const replacer = useMemo(() => createFindWorkerClient(spawnWorker), []);
+  const [client, replacer] = useMemo(
+    () => [
+      createFindWorkerClient(spawnWorker),
+      createFindWorkerClient(spawnWorker),
+    ],
+    [],
+  );
   if (request !== shownRequest) {
     setShownRequest(request);
     if (request.seed !== null) setQuery(request.seed);
@@ -146,9 +149,9 @@ export function FileFindBar({
   const shown = matches ?? last?.matches ?? null;
   const ranges = useMemo(() => shown?.ranges ?? [], [shown]);
   const count = ranges.length / 2;
-  let index = count > 0 ? 0 : -1;
-  while (index >= 0 && index < count && ranges[index * 2]! < anchor) index++;
-  if (index === count) index = 0;
+  let index = 0;
+  while (index < count && ranges[index * 2]! < anchor) index++;
+  index = count === 0 ? -1 : index % count;
 
   useEffect(() => {
     Object.assign(remembered, { query, replacement, options });
@@ -163,32 +166,36 @@ export function FileFindBar({
     });
     return () => void (live = false);
   }, [client, inWorker, options, query, text]);
+  const focus = (el: HTMLInputElement | null) => {
+    el?.focus();
+    el?.select();
+  };
   useEffect(() => {
     const box = replaceRef.current;
-    const findValue = inputRef.current?.value ?? "";
-    const target =
-      shownRequest.replace && findValue && box && !box.disabled
+    focus(
+      shownRequest.replace && query && box && !box.disabled
         ? box
-        : inputRef.current;
-    target?.focus();
-    target?.select();
+        : inputRef.current,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inputRef, shownRequest]);
 
   // Keyed on the search, not the content, so typing in the editor with the bar
   // open keeps the caret.
   const selectKey = `${anchor}\0${moves}\0${query}\0${Object.values(options).join()}`;
-  const selectedRef = useRef({ key: "", start: -1, end: -1 });
+  const selectedRef = useRef<[string, number, number]>(["", -1, -1]);
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor || !matches || !fresh) return;
     showMatches(editor.view(), ranges, index);
-    if (selectedRef.current.key === selectKey) return;
-    const previous = selectedRef.current;
+    const [prevKey, prevStart, prevEnd] = selectedRef.current;
+    if (prevKey === selectKey) return;
     const { start, end } = editor.selection();
-    const at = index >= 0 ? ranges.slice(index * 2, index * 2 + 2) : [-1, -1];
-    selectedRef.current = { key: selectKey, start: at[0]!, end: at[1]! };
-    if (index >= 0) editor.setSelection(at[0]!, at[1]!);
-    else if (start === previous.start && end === previous.end)
+    const from = index < 0 ? -1 : ranges[index * 2]!;
+    const to = index < 0 ? -1 : ranges[index * 2 + 1]!;
+    selectedRef.current = [selectKey, from, to];
+    if (index >= 0) editor.setSelection(from, to);
+    else if (start === prevStart && end === prevEnd)
       editor.setSelection(start, start);
   }, [editorRef, fresh, index, matches, ranges, selectKey]);
   useEffect(
@@ -205,12 +212,18 @@ export function FileFindBar({
     pendingMove.current = matches && fresh ? null : direction;
     if (!fresh) setSearched((s) => ({ ...s, content }));
     if (pendingMove.current || count === 0) return;
-    const { start, end } = editorRef.current?.selection() ?? ORIGIN;
-    const starts = Array.from({ length: count }, (_, at) => ranges[at * 2]!);
-    const after = starts.findIndex((from) => from >= end);
-    const before = starts.filter((from) => from < start).length - 1;
-    const next =
-      direction === 1 ? Math.max(after, 0) : before < 0 ? count - 1 : before;
+    const { start, end } = editorRef.current?.selection() ?? {
+      start: 0,
+      end: 0,
+    };
+    let next = direction === 1 ? 0 : count - 1;
+    for (let at = 0; at < count; at++) {
+      const from = ranges[at * 2]!;
+      if (direction === 1 ? from >= end : from < start) {
+        next = at;
+        if (direction === 1) break;
+      }
+    }
     setAnchor(ranges[next * 2]!);
     setMoves((value) => value + 1);
   };
@@ -222,8 +235,9 @@ export function FileFindBar({
 
   async function replace(all: boolean) {
     const view = editorRef.current?.view();
-    if (!canReplace || !view || view.state.readOnly) return;
-    const doc = view.state.doc;
+    if (!canReplace || !view) return;
+    const { doc, readOnly, selection } = view.state;
+    if (readOnly) return;
     const content = doc.toString();
     const request = { content, query, options, replacement, limit: Infinity };
     const result =
@@ -234,7 +248,7 @@ export function FileFindBar({
     if (result.error)
       return setFound({ key: [text, query, options], matches: result });
     const hits = result.ranges;
-    const { from, to } = view.state.selection.main;
+    const { from, to } = selection.main;
     let first = 0;
     let end = hits.length / 2;
     if (!all) {
@@ -256,7 +270,7 @@ export function FileFindBar({
       changes,
       effects: all ? clearMatches() : [],
       annotations: isolateHistory.of("full"),
-      userEvent: all ? "input.replace.all" : "input.replace",
+      userEvent: `input.replace${all ? ".all" : ""}`,
     });
     replaced.current = true;
     if (!all) setAnchor(changes[0]!.from + changes[0]!.insert.length);
@@ -265,8 +279,32 @@ export function FileFindBar({
   const toggle = (option: keyof FindOptions) =>
     setOptions((value) => ({ ...value, [option]: !value[option] }));
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const { altKey, metaKey, ctrlKey, shiftKey, key, target } = event;
+    const find = inputRef.current;
+    const [from, to] = shiftKey
+      ? [replaceRef.current, find]
+      : [find, replaceRef.current];
+    if (
+      key === "Tab" &&
+      !(altKey || metaKey || ctrlKey) &&
+      target === from &&
+      to &&
+      !to.disabled
+    ) {
+      event.preventDefault();
+      return focus(to);
+    }
+    if (key === "Enter" && (target === from || target === to)) {
+      event.preventDefault();
+      if (target === find) move(shiftKey ? -1 : 1);
+      else
+        void replace(
+          !shiftKey &&
+            (usesMetaModifier() ? metaKey && !altKey : ctrlKey && altKey),
+        );
+      return;
+    }
     const option = TOGGLES.find((entry) => entry[3] === event.code)?.[2];
-    const { altKey, metaKey, ctrlKey, shiftKey } = event;
     if (!option || !altKey || ctrlKey || shiftKey) return;
     if (metaKey !== usesMetaModifier()) return;
     event.preventDefault();
@@ -274,18 +312,19 @@ export function FileFindBar({
   }
 
   const truncated = shown?.truncated === true;
-  const status =
-    query.length === 0
-      ? "No query"
-      : !shown
-        ? "Searching…"
-        : shown.error
-          ? ERRORS[shown.error]
-          : shown.contentLimitExceeded
-            ? "File exceeds the 1 MiB Find limit"
-            : count === 0
-              ? "No matches"
-              : `${index + 1} of ${count}${truncated ? "+" : ""} ${count === 1 && !truncated ? "match" : "matches"}`;
+  const noMatches = count === 0;
+  const noReplace = !canReplace || noMatches;
+  const status = !query
+    ? "No query"
+    : !shown
+      ? "Searching…"
+      : shown.error
+        ? ERRORS[shown.error]
+        : shown.contentLimitExceeded
+          ? "File exceeds the 1 MiB Find limit"
+          : noMatches
+            ? "No matches"
+            : `${index + 1} of ${count}${truncated ? "+" : ""} ${count === 1 && !truncated ? "match" : "matches"}`;
   const button = (
     label: string,
     Icon: ComponentType<{ size: number; "aria-hidden": "true" }>,
@@ -305,6 +344,7 @@ export function FileFindBar({
     </button>
   );
 
+  const Expand = replaceOpen ? ChevronDown : ChevronRight;
   return (
     <div
       className={`editor-find editor-find--overlay${replaceOpen ? " editor-find--replacing" : ""}`}
@@ -319,11 +359,7 @@ export function FileFindBar({
         aria-expanded={replaceOpen}
         onClick={() => setReplaceOpen((open) => !open)}
       >
-        {replaceOpen ? (
-          <ChevronDown size={14} aria-hidden="true" />
-        ) : (
-          <ChevronRight size={14} aria-hidden="true" />
-        )}
+        <Expand size={14} aria-hidden="true" />
       </button>
       <div className="editor-find__field">
         <label className="editor-find__query">
@@ -335,12 +371,6 @@ export function FileFindBar({
             maxLength={MAX_FIND_QUERY_LENGTH}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                move(event.shiftKey ? -1 : 1);
-              }
-            }}
           />
         </label>
         {TOGGLES.map(([label, Icon, option]) =>
@@ -353,10 +383,10 @@ export function FileFindBar({
         {status}
       </span>
       {button("Previous match", ChevronUp, () => move(-1), {
-        disabled: count === 0,
+        disabled: noMatches,
       })}
       {button("Next match", ChevronDown, () => move(1), {
-        disabled: count === 0,
+        disabled: noMatches,
       })}
       {button("Close find", X, onClose)}
       {replaceOpen ? (
@@ -371,25 +401,15 @@ export function FileFindBar({
                 disabled={!canReplace}
                 value={replacement}
                 onChange={(event) => setReplacement(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter") return;
-                  event.preventDefault();
-                  void replace(
-                    !event.shiftKey &&
-                      (usesMetaModifier()
-                        ? event.metaKey && !event.altKey
-                        : event.ctrlKey && event.altKey),
-                  );
-                }}
               />
             </label>
           </div>
           <div className="editor-find__actions">
             {button("Replace", Replace, () => void replace(false), {
-              disabled: !canReplace || count === 0,
+              disabled: noReplace,
             })}
             {button("Replace all", ReplaceAll, () => void replace(true), {
-              disabled: !canReplace || count === 0,
+              disabled: noReplace,
             })}
           </div>
         </div>

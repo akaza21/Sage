@@ -1,4 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -550,11 +556,11 @@ describe("SubagentSurface", () => {
     expect(screen.getByText("Legacy note")).toBeVisible();
     // Settled reasoning folds into a closed "Thought" row.
     expect(screen.getByText("Reviewing")).not.toBeVisible();
-    expect(screen.getByRole("region", { name: "Agent plan" })).toHaveAttribute(
-      "data-activity-kind",
-      "plan",
+    const plan = await screen.findByRole("region", { name: "Agent plan" });
+    expect(plan).toHaveAttribute("data-activity-kind", "plan");
+    expect(within(plan).getByRole("status")).toHaveTextContent(
+      "1 of 1 complete",
     );
-    expect(screen.getByText("Inspect child output")).toBeVisible();
     const rollup = document.querySelector<HTMLDetailsElement>(
       '.acp-tool-rollup[data-activity-kind="execute"]',
     )!;

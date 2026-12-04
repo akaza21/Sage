@@ -110,6 +110,8 @@ fn run(case: CharacterizationCase, expected_terminal: TurnState) {
                 binding_id: BindingId::new("bindingId", CHARACTERIZATION_BINDING_ID).unwrap(),
                 model_id: None,
                 effort: None,
+                replace_head: false,
+                carry_context: true,
             },
         )
         .await

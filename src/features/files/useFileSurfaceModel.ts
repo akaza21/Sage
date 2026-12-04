@@ -146,7 +146,18 @@ export function useFileSurfaceModel(
       ?.closest(".editor-find")
       ?.contains(document.activeElement);
     const { from, to } = view?.state.selection.main ?? { from: 0, to: 0 };
-    const selected = typing ? "" : (view?.state.sliceDoc(from, to) ?? "");
+    let raw = typing ? "" : (view?.state.sliceDoc(from, to) ?? "");
+    const sel = !typing && !raw && view ? getSelection() : null;
+    if (
+      sel &&
+      !sel.isCollapsed &&
+      sel.anchorNode &&
+      sel.focusNode &&
+      view!.contentDOM.contains(sel.anchorNode) &&
+      view!.contentDOM.contains(sel.focusNode)
+    )
+      raw = sel.toString();
+    const selected = raw.replace(/\r?\n$/, "");
     const oneLine =
       selected.length <= MAX_FIND_QUERY_LENGTH && !selected.includes("\n");
     setFindRequest({ replace, seed: selected && oneLine ? selected : null });

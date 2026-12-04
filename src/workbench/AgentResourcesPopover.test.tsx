@@ -94,40 +94,39 @@ afterEach(() => {
   useWorkbenchStore.setState(initial, true);
 });
 
-it("disables retained Outputs from an earlier session with an explanation", async () => {
+it("keeps Outputs from earlier sessions of this chat enabled and disables unregistered foreign sessions", async () => {
   const projection = seedSnapshotOwner();
   const { page, scope } = projection.getState();
   if (!page || !scope) throw new Error("Missing page");
   const item = page.turns[0].items[0];
   if (item.kind !== "fileChangeDiff") throw new Error("Missing changes");
+  const createdTurn = {
+    ...page.turns[0],
+    items: [
+      {
+        ...item,
+        payload: {
+          ...item.payload,
+          changes: item.payload.changes.map((change) => ({
+            ...change,
+            operation: "created",
+          })),
+        },
+      } as AcpItem,
+    ],
+  };
+  const nextSession = {
+    ...page.sessions[0],
+    id: "next-session" as AcpChatPage["sessions"][number]["id"],
+    bindingId: "claude-code" as AcpChatPage["sessions"][number]["bindingId"],
+    modelId: "claude-opus" as AcpChatPage["sessions"][number]["modelId"],
+  };
   projection.getState().applyAuthoritativePage(scope, {
     ...page,
-    currentSessionId: "next-session" as AcpChatPage["currentSessionId"],
+    currentSessionId: nextSession.id,
     projectionRevision: "2" as AcpChatPage["projectionRevision"],
-    sessions: [
-      ...page.sessions,
-      {
-        ...page.sessions[0],
-        id: "next-session" as AcpChatPage["sessions"][number]["id"],
-      },
-    ],
-    turns: [
-      {
-        ...page.turns[0],
-        items: [
-          {
-            ...item,
-            payload: {
-              ...item.payload,
-              changes: item.payload.changes.map((change) => ({
-                ...change,
-                operation: "created",
-              })),
-            },
-          } as AcpItem,
-        ],
-      },
-    ],
+    sessions: [...page.sessions, nextSession],
+    turns: [createdTurn],
   } as AcpChatPage);
   render(
     <AgentTaskHeader
@@ -144,14 +143,24 @@ it("disables retained Outputs from an earlier session with an explanation", asyn
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Overview" }));
-  const output = await screen.findByRole("button", {
+  const sameChatOutput = await screen.findByRole("button", {
     name: "Open output src/a.ts",
   });
-  expect(output).toBeDisabled();
-  expect(output).toHaveAttribute(
-    "title",
-    "This output belongs to an earlier session and cannot be opened here.",
-  );
+  expect(sameChatOutput).toBeEnabled();
+
+  // If a turn belongs to a session not registered on this chat, Overview drops it.
+  act(() => {
+    projection.getState().applyAuthoritativePage(scope, {
+      ...page,
+      currentSessionId: nextSession.id,
+      projectionRevision: "3" as AcpChatPage["projectionRevision"],
+      sessions: [nextSession],
+      turns: [createdTurn],
+    } as AcpChatPage);
+  });
+  expect(
+    screen.queryByRole("button", { name: "Open output src/a.ts" }),
+  ).toBeNull();
 });
 it("lists edited files through Changes rather than pretending updates are created outputs", async () => {
   seedSnapshotOwner();
@@ -817,4 +826,111 @@ it("shows live Step X of Y header pill, interactive Progress timeline, keyboard 
   } finally {
     turnEl.remove();
   }
+});
+
+it("aggregates subagents and harnesses across multiple sessions in the same chat with top-4 See all collapse", async () => {
+  const projection = seedSnapshotOwner();
+  const { page, scope } = projection.getState();
+  if (!page || !scope) throw new Error("Missing page");
+  const spawnItem = (
+    id: string,
+    sessionId: string,
+    key: string,
+    label: string,
+  ): AcpItem =>
+    ({
+      id,
+      projectId: page.projectId,
+      chatId: page.chatId,
+      sessionId,
+      turnId: `turn-${id}`,
+      ordinal: 1,
+      kind: "collaboration",
+      createdAt: 100,
+      updatedAt: 120,
+      payload: {
+        operation: "spawnAgent",
+        agentKeys: [key],
+        receiverLabels: [label],
+        agentStates: [[key, "completed"]],
+      },
+    }) as unknown as AcpItem;
+
+  projection.getState().applyAuthoritativePage(scope, {
+    ...page,
+    currentSessionId: "session-claude" as AcpChatPage["currentSessionId"],
+    projectionRevision: "6" as AcpChatPage["projectionRevision"],
+    sessions: [
+      {
+        ...page.sessions[0],
+        id: "session-agy" as AcpChatPage["sessions"][number]["id"],
+        bindingId:
+          "antigravity" as AcpChatPage["sessions"][number]["bindingId"],
+        modelId: "gemini-4-neon" as AcpChatPage["sessions"][number]["modelId"],
+      },
+      {
+        ...page.sessions[0],
+        id: "session-claude" as AcpChatPage["sessions"][number]["id"],
+        bindingId:
+          "claude-code" as AcpChatPage["sessions"][number]["bindingId"],
+        modelId: "opus-5.5" as AcpChatPage["sessions"][number]["modelId"],
+      },
+    ],
+    turns: [
+      {
+        ...page.turns[0],
+        id: "turn-agy" as AcpChatPage["turns"][number]["id"],
+        sessionId: "session-agy" as AcpChatPage["turns"][number]["sessionId"],
+        items: [
+          spawnItem("s1", "session-agy", "a1", "AGY Auditor 1"),
+          spawnItem("s2", "session-agy", "a2", "AGY Auditor 2"),
+          spawnItem("s3", "session-agy", "a3", "AGY Auditor 3"),
+        ],
+      },
+      {
+        ...page.turns[0],
+        id: "turn-claude" as AcpChatPage["turns"][number]["id"],
+        sessionId:
+          "session-claude" as AcpChatPage["turns"][number]["sessionId"],
+        items: [
+          spawnItem("s4", "session-claude", "c1", "Claude Reviewer 1"),
+          spawnItem("s5", "session-claude", "c2", "Claude Reviewer 2"),
+        ],
+      },
+    ],
+  } as AcpChatPage);
+
+  render(
+    <AgentTaskHeader
+      tab={{
+        id: snapshotRef.chatId,
+        kind: "chat",
+        title: "Chat",
+        position: 0,
+        pinned: false,
+        dirty: false,
+      }}
+      chatCount={1}
+      snapshot={null}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+  const subagentsRegion = await screen.findByRole("region", {
+    name: "Subagents",
+  });
+  expect(
+    await within(subagentsRegion).findByText("AGY Auditor 1"),
+  ).toBeVisible();
+  expect(within(subagentsRegion).getByText("Claude Reviewer 1")).toBeVisible();
+  expect(within(subagentsRegion).queryByText("Claude Reviewer 2")).toBeNull();
+  fireEvent.click(
+    within(subagentsRegion).getByRole("button", { name: "See all" }),
+  );
+  expect(within(subagentsRegion).getByText("Claude Reviewer 2")).toBeVisible();
+
+  const sessionRegion = screen.getByRole("region", {
+    name: "Used in this session",
+  });
+  expect(within(sessionRegion).getByText(/gemini-4-neon/)).toBeVisible();
+  expect(within(sessionRegion).getByText(/opus-5\.5/)).toBeVisible();
 });

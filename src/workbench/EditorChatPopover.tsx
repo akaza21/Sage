@@ -33,6 +33,17 @@ import {
 } from "../app/editorReviewScopeStore";
 import { useWorkbenchStore } from "../app/store";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
+import {
+  applyFloatingBoxStyle,
+  clampFloatingBox,
+  FLOATING_DEFAULT_HEIGHT,
+  FLOATING_DEFAULT_WIDTH,
+  RESIZE_EDGES,
+  resizeFloatingBox,
+  resizeHandleStyle,
+  type FloatingBox,
+  type ResizeEdge,
+} from "./editorChatPopoverResize";
 
 const loadChatSurface = () =>
   import("../features/chat/ChatSurface").then(({ ChatSurface }) => ({
@@ -49,36 +60,12 @@ const TERMINAL_TURN_STATES = new Set([
   "deliveryUnknown",
 ]);
 
-const FLOATING_DEFAULT_WIDTH = 380;
-const FLOATING_DEFAULT_HEIGHT = 480;
-const EDGE_MARGIN = 12;
-const TITLE_BAR_HEIGHT = 40;
-const STATUS_BAR_HEIGHT = 24;
-
-function clampFloatingOffset(
-  x: number,
-  y: number,
-  cardWidth: number,
-  cardHeight: number,
-): { x: number; y: number } {
-  if (typeof window === "undefined") return { x: 0, y: 0 };
-  const maxLeftShift = Math.max(
-    0,
-    window.innerWidth - cardWidth - EDGE_MARGIN * 2,
-  );
-  const maxUpShift = Math.max(
-    0,
-    window.innerHeight -
-      TITLE_BAR_HEIGHT -
-      STATUS_BAR_HEIGHT -
-      cardHeight -
-      EDGE_MARGIN * 2,
-  );
-  return {
-    x: Math.min(0, Math.max(-maxLeftShift, Math.round(x))),
-    y: Math.min(0, Math.max(-maxUpShift, Math.round(y))),
-  };
-}
+const DEFAULT_BOX: FloatingBox = {
+  x: 0,
+  y: 0,
+  w: FLOATING_DEFAULT_WIDTH,
+  h: FLOATING_DEFAULT_HEIGHT,
+};
 
 function EditorChatPopoverBody({ chatId }: { chatId: string }) {
   useLayoutEffect(() => {
@@ -160,33 +147,33 @@ export function EditorChatPopover() {
   );
 
   const cardRef = useRef<HTMLElement>(null);
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
-  const dragRef = useRef<{
+  const [box, setBox] = useState<FloatingBox>(DEFAULT_BOX);
+  const liveBoxRef = useRef<FloatingBox>(DEFAULT_BOX);
+  const gestureRef = useRef<{
     pointerId: number;
+    edge: ResizeEdge | null;
     startX: number;
     startY: number;
-    originX: number;
-    originY: number;
+    origin: FloatingBox;
   } | null>(null);
 
-  const clampCurrentOffset = useCallback((x: number, y: number) => {
-    const rect = cardRef.current?.getBoundingClientRect();
-    return clampFloatingOffset(
-      x,
-      y,
-      rect?.width || FLOATING_DEFAULT_WIDTH,
-      rect?.height || FLOATING_DEFAULT_HEIGHT,
-    );
+  const syncBox = useCallback((next: FloatingBox) => {
+    liveBoxRef.current = next;
+    applyFloatingBoxStyle(cardRef.current, next);
   }, []);
 
   useLayoutEffect(() => {
     if (session?.popoverMode !== "floating") return;
     const clampNow = () =>
-      setOffset((prev) => clampCurrentOffset(prev.x, prev.y));
+      setBox((prev) => {
+        const next = clampFloatingBox(prev);
+        liveBoxRef.current = next;
+        return next;
+      });
     clampNow();
     window.addEventListener("resize", clampNow);
     return () => window.removeEventListener("resize", clampNow);
-  }, [clampCurrentOffset, session?.popoverMode]);
+  }, [session?.popoverMode]);
 
   if (
     !session ||
@@ -259,30 +246,48 @@ export function EditorChatPopover() {
 
   const isFloating = session.popoverMode === "floating";
 
-  const onHeaderPointerDown = (event: PointerEvent<HTMLElement>) => {
+  const startGesture = (
+    event: PointerEvent<HTMLElement>,
+    edge: ResizeEdge | null,
+  ) => {
     if (!isFloating || event.button !== 0) return;
-    if ((event.target as HTMLElement).closest("button")) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    dragRef.current = {
+    if (!edge && (event.target as HTMLElement).closest("button")) return;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    const rect = cardRef.current?.getBoundingClientRect();
+    const origin: FloatingBox = {
+      x: liveBoxRef.current.x,
+      y: liveBoxRef.current.y,
+      w: rect?.width || liveBoxRef.current.w,
+      h: rect?.height || liveBoxRef.current.h,
+    };
+    gestureRef.current = {
       pointerId: event.pointerId,
+      edge,
       startX: event.clientX,
       startY: event.clientY,
-      originX: offset.x,
-      originY: offset.y,
+      origin,
     };
   };
 
-  const onHeaderPointerMove = (event: PointerEvent<HTMLElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    const nextX = drag.originX + (event.clientX - drag.startX);
-    const nextY = drag.originY + (event.clientY - drag.startY);
-    setOffset(clampCurrentOffset(nextX, nextY));
+  const onGestureMove = (event: PointerEvent<HTMLElement>) => {
+    const g = gestureRef.current;
+    if (!g || g.pointerId !== event.pointerId) return;
+    const dx = event.clientX - g.startX;
+    const dy = event.clientY - g.startY;
+    const next = g.edge
+      ? resizeFloatingBox(g.origin, g.edge, dx, dy)
+      : clampFloatingBox({
+          ...g.origin,
+          x: g.origin.x + dx,
+          y: g.origin.y + dy,
+        });
+    syncBox(next);
   };
 
-  const onHeaderPointerUp = (event: PointerEvent<HTMLElement>) => {
-    if (dragRef.current?.pointerId === event.pointerId) {
-      dragRef.current = null;
+  const onGestureEnd = (event: PointerEvent<HTMLElement>) => {
+    if (gestureRef.current?.pointerId === event.pointerId) {
+      gestureRef.current = null;
+      setBox(liveBoxRef.current);
     }
   };
 
@@ -295,8 +300,10 @@ export function EditorChatPopover() {
 
   const floatingStyle: CSSProperties | undefined = isFloating
     ? ({
-        "--editor-chat-x": `${offset.x}px`,
-        "--editor-chat-y": `${offset.y}px`,
+        "--editor-chat-x": `${box.x}px`,
+        "--editor-chat-y": `${box.y}px`,
+        "--editor-chat-w": `${box.w}px`,
+        "--editor-chat-h": `${box.h}px`,
       } as CSSProperties)
     : undefined;
 
@@ -312,10 +319,10 @@ export function EditorChatPopover() {
     >
       <header
         className={`editor-chat-popover__header${isFloating ? " editor-chat-popover__header--draggable" : ""}`}
-        onPointerDown={onHeaderPointerDown}
-        onPointerMove={onHeaderPointerMove}
-        onPointerUp={onHeaderPointerUp}
-        onPointerCancel={onHeaderPointerUp}
+        onPointerDown={(e) => startGesture(e, null)}
+        onPointerMove={onGestureMove}
+        onPointerUp={onGestureEnd}
+        onPointerCancel={onGestureEnd}
       >
         <div className="editor-chat-popover__title-group">
           <span
@@ -349,7 +356,11 @@ export function EditorChatPopover() {
               aria-label="Undock chat to floating card"
               title="Float card"
               onClick={() => {
-                setOffset({ x: 0, y: 0 });
+                setBox((prev) => {
+                  const next = clampFloatingBox({ ...prev, x: 0, y: 0 });
+                  liveBoxRef.current = next;
+                  return next;
+                });
                 setPopoverMode("floating");
               }}
             >
@@ -377,6 +388,21 @@ export function EditorChatPopover() {
         </div>
       </header>
       <EditorChatPopoverBody chatId={session.chatId} />
+      {isFloating
+        ? RESIZE_EDGES.map((edge) => (
+            <div
+              key={edge}
+              className="editor-chat-popover__resize"
+              data-resize-edge={edge}
+              style={resizeHandleStyle(edge)}
+              aria-hidden="true"
+              onPointerDown={(e) => startGesture(e, edge)}
+              onPointerMove={onGestureMove}
+              onPointerUp={onGestureEnd}
+              onPointerCancel={onGestureEnd}
+            />
+          ))
+        : null}
     </aside>
   );
 

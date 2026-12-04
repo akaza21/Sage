@@ -1,12 +1,34 @@
-import type { ArtifactSummary } from "../features/artifacts/types";
+import type {
+  ArtifactKind,
+  ArtifactSummary,
+} from "../features/artifacts/types";
 import { Bot, FileText, Globe2, TerminalSquare, X } from "../ui/leanIcons";
 import { Workflow } from "../ui/leanIconNodesLazy";
-import { paneViewArtifactMeta } from "./agentArtifactTabPresentation";
 import {
   closeAgentPaneView,
   selectAgentPaneView,
   type AgentPaneView,
 } from "./agentPaneViews";
+
+function paneViewArtifactMeta(
+  view: AgentPaneView,
+  chatArtifacts: readonly ArtifactSummary[],
+): { artifactKind?: ArtifactKind; badge: string | null } {
+  const s =
+    view.kind === "artifact" && view.source
+      ? chatArtifacts.find((item) => item.id === view.source)
+      : undefined;
+  return s
+    ? {
+        artifactKind: s.kind,
+        badge:
+          `v${s.version}` +
+          (s.unresolvedAnnotationCount
+            ? ` · ${s.unresolvedAnnotationCount}`
+            : ""),
+      }
+    : { badge: null };
+}
 
 const VIEW_ICON = {
   artifact: FileText,

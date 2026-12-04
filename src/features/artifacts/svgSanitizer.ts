@@ -21,6 +21,16 @@ function safeStyleValue(value: string): boolean {
   return !UNSAFE_CSS_RE.test(value);
 }
 
+function sanitizeCssText(cssText: string): string {
+  const withoutAtImports = cssText.replace(/@import\b[^;{}]*(?:;|$)/giu, "");
+  const withoutUnsafeDecls = withoutAtImports.replace(
+    /[a-zA-Z_-]+\s*:\s*[^;{}]*(?:javascript:|vbscript:|expression\s*\(|-moz-binding|behavior\s*:|url\s*\(\s*['"]?\s*(?!#)[^)]*\))[^;{}]*;?/giu,
+    "",
+  );
+  const cleaned = withoutUnsafeDecls.trim();
+  return safeStyleValue(cleaned) ? cleaned : "";
+}
+
 function safeUrlAttrValue(value: string): boolean {
   const trimmed = value.trim();
   if (/^url\s*\(/iu.test(trimmed)) {
@@ -52,8 +62,8 @@ function sanitizeNode(
   }
 
   if (tag === "style") {
-    const cssText = source.textContent ?? "";
-    if (!safeStyleValue(cssText)) return null;
+    const cssText = sanitizeCssText(source.textContent ?? "");
+    if (!cssText) return null;
     clean.appendChild(doc.createTextNode(cssText));
     return clean;
   }

@@ -166,7 +166,7 @@ describe("inherited composer model", () => {
       // controls wait inside the popover. Transitions and turns lock it.
       if (state === "pending") expect(model).toBeEnabled();
       else expect(model).toBeDisabled();
-      expect(model.getAttribute("title")).toMatch(
+      expect(model.getAttribute("data-tooltip")).toMatch(
         /^Fixture\. Synthetic replay/,
       );
       if (state === "locked")
@@ -188,7 +188,9 @@ describe("inherited composer model", () => {
     });
     const model = screen.getByRole("button", { name: "Harness and model" });
     expect(model).toBeEnabled();
-    expect(model.getAttribute("title")).toMatch(/^Fixture\. Synthetic replay/);
+    expect(model.getAttribute("data-tooltip")).toMatch(
+      /^Fixture\. Synthetic replay/,
+    );
     expect(model).not.toHaveAttribute("data-readonly-label", "true");
   });
 

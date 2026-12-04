@@ -135,7 +135,7 @@ impl CodexRuntime {
         Ok(runtime)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, windows))]
     pub(crate) fn launch_environment(&self) -> Result<&[(String, String)], AdapterRuntimeError> {
         self.launch_authority
             .binding()

@@ -44,7 +44,7 @@ pub(super) fn tool_images(result: Option<&Value>) -> Result<Vec<AdapterOutput>, 
             continue;
         }
         if images.len() >= 4 {
-            return Err(AdapterError::Limit("images per tool result"));
+            break;
         }
         let media_type = block
             .get("mimeType")

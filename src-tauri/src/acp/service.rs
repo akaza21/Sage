@@ -71,6 +71,7 @@ mod chat_fork;
 pub(crate) mod chat_title;
 mod child_transcript;
 mod goal;
+pub(crate) mod handoff_context;
 mod harness_access;
 pub(crate) use harness_access::HarnessTurnAccess;
 mod native_import;
@@ -137,6 +138,7 @@ pub(crate) struct AcpService {
     browser_attachments: crate::acp::browser::attachment::BrowserAttachments,
     #[cfg(windows)]
     browser_app: Mutex<Option<tauri::AppHandle>>,
+    agents_app: Mutex<Option<tauri::AppHandle>>,
     registry: Arc<BindingRegistry>,
     title_admission: Arc<chat_title::TitleAdmission>,
     title_settings: Mutex<Option<crate::settings_store::SettingsStore>>,
@@ -206,6 +208,12 @@ impl AcpService {
 
     pub(crate) fn binding_registry(&self) -> &Arc<BindingRegistry> {
         &self.registry
+    }
+
+    pub(crate) fn set_agents_app(&self, app: tauri::AppHandle) {
+        if let Ok(mut slot) = self.agents_app.lock() {
+            *slot = Some(app);
+        }
     }
 
     #[cfg(all(test, windows))]

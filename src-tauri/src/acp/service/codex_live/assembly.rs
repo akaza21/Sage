@@ -341,6 +341,9 @@ impl Lane<'_> {
         if let Some(guard) = prepared.browser_mcp_guard.as_mut() {
             guard.commit();
         }
+        if let Some(guard) = prepared.agents_mcp_guard.as_mut() {
+            guard.commit();
+        }
         Ok(())
     }
 }

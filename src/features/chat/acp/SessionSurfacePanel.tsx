@@ -45,7 +45,7 @@ function SessionStatus({
   ) : null;
 }
 
-const MAX_COLLAPSED_BG_TASKS = 3;
+const MAX_COLLAPSED_BG_TASKS = 4;
 
 /** The session's background processes, with Stop where the harness offers it. */
 export function BackgroundProcesses({

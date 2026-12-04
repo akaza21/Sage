@@ -10,7 +10,8 @@ use sage_acp_protocol::{
     intent::{
         ExternalId,
         session_event::{
-            SessionNotice, SessionScopedEvent, SessionSurface, SessionSurfaceView, SurfaceChange,
+            SESSION_ACTIVITIES_MAX, SessionNotice, SessionScopedEvent, SessionSurface,
+            SessionSurfaceView, SurfaceChange,
         },
     },
 };
@@ -211,6 +212,62 @@ pub(crate) fn view(
     runtime_epoch: Option<u64>,
 ) -> Result<Option<SessionSurfaceView>, StoreError> {
     Ok(read(connection, project, chat, session)?.map(|(surface, _)| surface.view(runtime_epoch)))
+}
+
+/// Composes the active session's live surface view together with retained
+/// background tasks from earlier sessions in the same chat so Overview and `+`
+/// keep background task visibility across harness switches.
+pub(crate) fn chat_view(
+    connection: &rusqlite::Connection,
+    project: &str,
+    chat: &str,
+    current_session: &str,
+    runtime_epoch: Option<u64>,
+) -> Result<Option<SessionSurfaceView>, StoreError> {
+    let mut base = view(connection, project, chat, current_session, runtime_epoch)?;
+    let mut statement = connection.prepare(
+        "SELECT session_id, surface_json FROM acp_session_surfaces
+         WHERE project_id=?1 AND chat_id=?2 AND session_id!=?3
+         ORDER BY updated_at DESC, session_id DESC
+         LIMIT 32",
+    )?;
+    let rows = statement
+        .query_map(params![project, chat, current_session], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (session_id, json) in rows {
+        let Ok(surface) = serde_json::from_str::<SessionSurface>(&json) else {
+            continue;
+        };
+        if !surface.is_bounded() {
+            continue;
+        }
+        let archived = surface.historical_background_tasks();
+        if archived.is_empty() {
+            continue;
+        }
+        let target = base.get_or_insert_with(SessionSurfaceView::default);
+        for mut activity in archived {
+            if target.activities.len() >= SESSION_ACTIVITIES_MAX {
+                break;
+            }
+            // Namespace historical keys by session so two harnesses with the
+            // same task id never collide in the merged list.
+            activity.key = format!("{session_id}:{}", activity.key);
+            if !target
+                .activities
+                .iter()
+                .any(|existing| existing.key == activity.key)
+            {
+                target.activities.push(activity);
+            }
+        }
+        if target.activities.len() >= SESSION_ACTIVITIES_MAX {
+            break;
+        }
+    }
+    Ok(base)
 }
 
 /// Whether the session's live runtime still runs background work: a

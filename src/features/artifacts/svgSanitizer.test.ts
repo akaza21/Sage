@@ -37,6 +37,26 @@ describe("sanitizeSvgMarkup", () => {
     expect(result?.svgMarkup).not.toContain("onmouseover");
     expect(result?.svgMarkup).not.toContain("evil.test");
     expect(result?.svgMarkup).not.toContain("javascript:");
+    expect(result?.svgMarkup).toContain("rect { fill: red; }");
+  });
+
+  it("preserves safe Mermaid style rules while stripping unsafe CSS imports or external URLs", () => {
+    const raw = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">
+      <style>
+        @import url("https://fonts.example.test/font.css");
+        #d1 .node rect { fill: #1a2433; stroke: #4c9df3; }
+        #d1 .label { color: #f3f4f6; background-image: url("https://evil.test/bg.png"); }
+        #d1 .marker { marker-end: url(#arrow); }
+      </style>
+      <rect x="0" y="0" width="100" height="50" />
+    </svg>`;
+    const result = sanitizeSvgMarkup(raw);
+    expect(result).not.toBeNull();
+    expect(result?.svgMarkup).not.toContain("fonts.example.test");
+    expect(result?.svgMarkup).not.toContain("evil.test");
+    expect(result?.svgMarkup).toContain("fill: #1a2433");
+    expect(result?.svgMarkup).toContain("stroke: #4c9df3");
+    expect(result?.svgMarkup).toContain("url(#arrow)");
   });
 
   it("rejects non-svg roots, malformed xml, and oversized payloads", () => {

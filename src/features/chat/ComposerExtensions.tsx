@@ -39,6 +39,7 @@ export function ExtensionsPopover({
       className="composer__popover composer__options"
       placement="above-start"
       open
+      sharedTrigger
       triggerRef={triggerRef}
       onDismiss={onClose}
     >

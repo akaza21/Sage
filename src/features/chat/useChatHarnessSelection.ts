@@ -67,7 +67,10 @@ export function useChatHarnessSelection(chatId?: string): {
   selectedHarnessId: string | null;
   selectedModelId: string | null;
   discoveryPhase: HarnessDiscoveryPhase;
-  chooseHarness: (harnessId: string) => Promise<void>;
+  chooseHarness: (
+    harnessId: string,
+    preferredModel?: string | null,
+  ) => Promise<void>;
   chooseModel: (modelId: string) => void;
 } {
   const harnesses = useWorkbenchStore((state) => state.harnesses);
@@ -168,7 +171,7 @@ export function useChatHarnessSelection(chatId?: string): {
   ]);
   const selectionRequest = useRef(0);
   const chooseHarness = useCallback(
-    async (harnessId: string) => {
+    async (harnessId: string, preferredModel?: string | null) => {
       const request = ++selectionRequest.current;
       const ownership = captureChatOwnership(chatId);
       if (ownership) {
@@ -178,20 +181,22 @@ export function useChatHarnessSelection(chatId?: string): {
             true,
           );
         }
-        setChatHarnessSelection(ownership, { harnessId, modelId: null });
+        setChatHarnessSelection(ownership, {
+          harnessId,
+          modelId: preferredModel ?? null,
+        });
       }
-      await selectHarness(harnessId);
+      await selectHarness(harnessId, false, preferredModel ?? undefined);
       const state = useWorkbenchStore.getState();
       if (
-        !ownership ||
-        request !== selectionRequest.current ||
-        state.selectedHarnessId !== harnessId
+        ownership &&
+        request === selectionRequest.current &&
+        state.selectedHarnessId === harnessId
       )
-        return;
-      setChatHarnessSelection(ownership, {
-        harnessId,
-        modelId: state.selectedModelId,
-      });
+        setChatHarnessSelection(ownership, {
+          harnessId,
+          modelId: preferredModel ?? state.selectedModelId,
+        });
     },
     [
       captureChatOwnership,

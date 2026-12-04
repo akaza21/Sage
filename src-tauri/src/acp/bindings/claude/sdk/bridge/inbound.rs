@@ -45,6 +45,7 @@ impl SdkBridge {
             Some("auth_status") => self.auth_status(sdk, &mut inbound),
             Some("system") => self.system(sdk, &mut inbound),
             Some("stream_event") => self.stream_event(&sdk["event"], &mut inbound),
+            Some("tool_progress") => self.tool_progress(sdk, &mut inbound),
             Some("assistant") => self.assistant(sdk, &mut inbound),
             Some("rate_limit_event") => Self::rate_limit(sdk, &mut inbound),
             Some("command_lifecycle") => self.lifecycle(sdk, &mut inbound),
@@ -194,6 +195,7 @@ impl SdkBridge {
                     self.streamed.push_back(id.to_owned());
                 }
             }
+            Some("content_block_start") => self.stream_tool_block_start(event, inbound),
             Some("content_block_delta") => {
                 let delta = &event["delta"];
                 match delta.get("type").and_then(Value::as_str) {

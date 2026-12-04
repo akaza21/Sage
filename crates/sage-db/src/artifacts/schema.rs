@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS chat_artifacts (
     kind TEXT NOT NULL CHECK(kind IN ('markdown', 'diagram', 'html')),
     summary TEXT NOT NULL,
     actionable INTEGER NOT NULL DEFAULT 0 CHECK(actionable IN (0, 1)),
-    version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1 AND version <= 20),
+    version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1 AND version <= 200),
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (project_id, chat_id, id)
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS artifact_versions (
     project_id TEXT NOT NULL,
     chat_id TEXT NOT NULL,
     artifact_id TEXT NOT NULL,
-    version INTEGER NOT NULL CHECK(version >= 1 AND version <= 20),
+    version INTEGER NOT NULL CHECK(version >= 1 AND version <= 200),
     title TEXT NOT NULL,
     summary TEXT NOT NULL,
     content TEXT NOT NULL,
@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS artifact_annotations (
     project_id TEXT NOT NULL,
     chat_id TEXT NOT NULL,
     artifact_id TEXT NOT NULL,
-    version INTEGER NOT NULL CHECK(version >= 1 AND version <= 20),
+    version INTEGER NOT NULL CHECK(version >= 1 AND version <= 200),
     quote TEXT NOT NULL,
     anchor TEXT NOT NULL,
     comment TEXT NOT NULL,
@@ -77,6 +77,55 @@ pub(super) fn configure_connection(connection: &Connection) -> AppResult<()> {
         )
         .db()?;
     connection.execute_batch(SCHEMA_SQL).db()?;
+    upgrade_legacy_version_cap(connection)?;
+    Ok(())
+}
+
+/// Existing artifact databases created before version 200 carry a `<= 20`
+/// SQLite `CHECK` constraint on `version`. Rebuild the 3 tables in place once
+/// when detected so older artifacts keep updating smoothly past v20.
+fn upgrade_legacy_version_cap(connection: &Connection) -> AppResult<()> {
+    let legacy: bool = connection
+        .query_row(
+            "SELECT EXISTS(
+               SELECT 1 FROM sqlite_master
+               WHERE type='table' AND name='chat_artifacts' AND sql LIKE '%version <= 20%'
+             )",
+            [],
+            |row| row.get(0),
+        )
+        .db()?;
+    if !legacy {
+        return Ok(());
+    }
+    connection
+        .execute_batch("PRAGMA foreign_keys = OFF;")
+        .db()?;
+    let step = (|| -> rusqlite::Result<()> {
+        connection.execute_batch(
+            "BEGIN IMMEDIATE;
+             ALTER TABLE chat_artifacts RENAME TO chat_artifacts_old;
+             ALTER TABLE artifact_versions RENAME TO artifact_versions_old;
+             ALTER TABLE artifact_annotations RENAME TO artifact_annotations_old;
+             DROP INDEX IF EXISTS idx_chat_artifacts_chat_updated;
+             DROP INDEX IF EXISTS idx_artifact_annotations_unresolved;",
+        )?;
+        connection.execute_batch(SCHEMA_SQL)?;
+        connection.execute_batch(
+            "INSERT INTO chat_artifacts SELECT * FROM chat_artifacts_old;
+             INSERT INTO artifact_versions SELECT * FROM artifact_versions_old;
+             INSERT INTO artifact_annotations SELECT * FROM artifact_annotations_old;
+             DROP TABLE artifact_annotations_old;
+             DROP TABLE artifact_versions_old;
+             DROP TABLE chat_artifacts_old;
+             COMMIT;",
+        )
+    })();
+    if let Err(err) = step {
+        let _ = connection.execute_batch("ROLLBACK; PRAGMA foreign_keys = ON;");
+        return Err(err).db();
+    }
+    connection.execute_batch("PRAGMA foreign_keys = ON;").db()?;
     Ok(())
 }
 

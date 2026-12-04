@@ -344,7 +344,7 @@ it("makes a lazily loaded child row keyboard reachable and returns Tab focus", a
   expect(trigger).toHaveFocus();
 });
 
-it("drops old-session counts and dismisses an open popover on session replacement", () => {
+it("retains prior-session subagents in Overview and dismisses an open popover on session replacement", () => {
   render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
   const trigger = screen.getByRole("button", { name: "Overview" });
   fireEvent.click(trigger);
@@ -356,7 +356,7 @@ it("drops old-session counts and dismisses an open popover on session replacemen
   );
   expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
   fireEvent.click(trigger);
-  expect(screen.queryByRole("region", { name: "Subagents" })).toBeNull();
+  expect(screen.getByRole("region", { name: "Subagents" })).toBeVisible();
 });
 
 it("omits unsupported subagent chrome instead of inventing empty counts", () => {
@@ -390,6 +390,7 @@ it.each([
     render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     const section = await screen.findByRole("region", { name: "Subagents" });
+    fireEvent.click(within(section).getByRole("button", { name: "See all" }));
     expect(
       within(section).getByLabelText("Recent subagents working: 2"),
     ).toHaveTextContent("2 working");
@@ -402,8 +403,9 @@ it.each([
       ).toBeInTheDocument();
     }
     const list = section.querySelector(".agent-task-header__agent-list")!;
-    expect(list.children).toHaveLength(5);
-    for (const [index, row] of Array.from(list.children).entries()) {
+    const rows = Array.from(list.querySelectorAll(".agent-task-header__agent"));
+    expect(rows).toHaveLength(5);
+    for (const [index, row] of rows.entries()) {
       expect(row.firstElementChild).toHaveTextContent(
         names[index] || "Subagent",
       );
@@ -435,10 +437,13 @@ it("bounds 300 child observations to 128 selectable rows and truthful retained c
   render(<AgentTaskHeader tab={tab} chatCount={1} snapshot={null} />);
   fireEvent.click(screen.getByRole("button", { name: "Overview" }));
   const section = await screen.findByRole("region", { name: "Subagents" });
+  fireEvent.click(within(section).getByRole("button", { name: "See all" }));
   expect(
     within(section).getByRole("heading", { name: "Subagents" }),
   ).toBeVisible();
-  const rows = await within(section).findAllByRole("button");
+  const rows = (await within(section).findAllByRole("button")).filter(
+    (button) => button.getAttribute("aria-label")?.startsWith("Open subagent "),
+  );
   expect(rows).toHaveLength(128);
   expect(rows[0]).toHaveAccessibleName("Open subagent Agent 172");
   expect(rows.at(-1)).toHaveAccessibleName("Open subagent Subagent 128, done");

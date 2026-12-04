@@ -153,8 +153,8 @@ pub(crate) async fn browser_navigate(
 }
 
 fn admitted_zoom(percent: u16) -> Result<f64, String> {
-    if !(50..=300).contains(&percent) || !percent.is_multiple_of(25) {
-        return Err("browser zoom must be 50–300% in 25% steps".into());
+    if !(25..=500).contains(&percent) {
+        return Err("browser zoom must be between 25% and 500%".into());
     }
     Ok(f64::from(percent) / 100.0)
 }
@@ -165,20 +165,41 @@ pub(crate) async fn browser_zoom(
     state: State<'_, BrowserState>,
     tab_id: String,
     percent: u16,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let scale = admitted_zoom(percent)?;
     let webview = super::residency::ensure_live_tab(&app, &state, &tab_id).await?;
     webview.set_zoom(scale).map_err(|error| error.to_string())?;
-    let updated = state
-        .tabs
-        .lock()
-        .map_err(|error| error.to_string())?
-        .set_zoom_percent(&tab_id, percent);
-    if updated {
-        Ok(())
-    } else {
-        Err("browser tab unavailable".into())
+    let (updated, covered) = {
+        let mut tabs = state.tabs.lock().map_err(|error| error.to_string())?;
+        let updated = tabs.set_zoom_percent(&tab_id, percent);
+        let covered = tabs.entries.get(&tab_id).is_some_and(|tab| tab.covered);
+        (updated, covered)
+    };
+    if !updated {
+        return Err("browser tab unavailable".into());
     }
+    if !covered {
+        return Ok(None);
+    }
+    // Give the renderer a beat to apply the new zoom factor before capturing
+    // the refreshed cover snapshot behind an open toolbar menu.
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let snap_view = webview.clone();
+    let captured = tauri::async_runtime::spawn_blocking(move || {
+        platform::bridge().capture_cover_snapshot(&snap_view)
+    })
+    .await
+    .ok()
+    .flatten();
+    if let Some(ref data_url) = captured
+        && let Ok(mut tabs) = state.tabs.lock()
+        && let Some(tab) = tabs.entries.get_mut(&tab_id)
+        && tab.covered
+        && tab.zoom_percent == percent
+    {
+        tab.cover_snapshot = Some(data_url.clone());
+    }
+    Ok(captured)
 }
 
 #[tauri::command]
@@ -272,14 +293,27 @@ mod tests {
     }
 
     #[test]
-    fn zoom_is_bounded_to_supported_steps() {
+    fn zoom_is_bounded_to_supported_range() {
+        assert_eq!(admitted_zoom(25).unwrap(), 0.25);
         assert_eq!(admitted_zoom(50).unwrap(), 0.5);
+        assert_eq!(admitted_zoom(77).unwrap(), 0.77);
         assert_eq!(admitted_zoom(100).unwrap(), 1.0);
         assert_eq!(admitted_zoom(200).unwrap(), 2.0);
-        assert_eq!(admitted_zoom(300).unwrap(), 3.0);
-        for invalid in [0, 49, 51, 101, 301, u16::MAX] {
+        assert_eq!(admitted_zoom(500).unwrap(), 5.0);
+        for invalid in [0, 24, 501, u16::MAX] {
             assert!(admitted_zoom(invalid).is_err());
         }
+    }
+
+    #[test]
+    fn changing_zoom_invalidates_cached_cover_snapshot() {
+        let mut tabs = BrowserTabs::<usize>::new();
+        tabs.insert("browser-1".into(), 1, false);
+        tabs.entries.get_mut("browser-1").unwrap().cover_snapshot =
+            Some("data:image/jpeg;base64,AAAA".into());
+        assert!(tabs.set_zoom_percent("browser-1", 75));
+        assert_eq!(tabs.entries["browser-1"].zoom_percent, 75);
+        assert!(tabs.entries["browser-1"].cover_snapshot.is_none());
     }
 
     #[test]

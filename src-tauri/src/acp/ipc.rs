@@ -204,6 +204,18 @@ pub struct StartAcpSessionRequest {
     /// session before its first prompt.
     #[serde(default)]
     pub effort: Option<EffortId>,
+    /// When true and the Chat already has an idle head session, close that head
+    /// cleanly and install the new session in place on the same Chat.
+    #[serde(default)]
+    pub replace_head: bool,
+    /// When `replace_head` switches harnesses, carry a bounded, redacted summary
+    /// of prior turns onto Turn 1 of the new session.
+    #[serde(default = "default_carry_context")]
+    pub carry_context: bool,
+}
+
+fn default_carry_context() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -269,9 +269,9 @@
   z-index: var(--z-popover);
   right: var(--space-3);
   bottom: calc(var(--status-bar-height, 24px) + var(--space-3));
-  width: min(380px, calc(100vw - var(--space-6)));
+  width: min(var(--editor-chat-w, 380px), calc(100vw - var(--space-6)));
   height: min(
-    480px,
+    var(--editor-chat-h, 480px),
     calc(
       100vh - var(--chrome-row-height) - var(--status-bar-height, 24px) -
         var(--space-6)
@@ -291,6 +291,12 @@
   .workbench__body[data-editor-tools] {
   grid-auto-flow: column;
   grid-auto-columns: clamp(260px, 29vw, 360px);
+}
+
+.editor-chat-popover__resize {
+  position: absolute;
+  z-index: var(--z-raised);
+  touch-action: none;
 }
 
 .editor-chat-popover--docked {

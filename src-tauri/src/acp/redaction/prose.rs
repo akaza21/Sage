@@ -109,11 +109,17 @@ fn redact_secrets(
                 ""
             };
             let prefix = &body[..body.len() - suffix.len()];
-            let secret = secrets.redact(prefix, "", continued);
+            let secret = secrets.redact(prefix, "", continued, PathMode::Prose);
             let path = path_display == ProsePaths::Redacted
                 && paths.redact(prefix, "", tail, PathMode::Prose).is_some();
             if !continued {
-                let replacement = if secret || path || quoted {
+                let keep_quoted_placeholder = quoted
+                    && value.quote.is_none()
+                    && opening == Some(0)
+                    && suffix
+                        .trim_start_matches([',', ';', '}', ']', ')'])
+                        .is_empty();
+                let replacement = if secret || path || (quoted && !keep_quoted_placeholder) {
                     REDACTED
                 } else {
                     prefix
@@ -131,7 +137,7 @@ fn redact_secrets(
                 field,
             )?;
         }
-        secrets.redact("", whitespace, false);
+        secrets.redact("", whitespace, false, PathMode::Prose);
         paths.end_span(token);
         if !whitespace.is_empty() {
             value.escaped = false;

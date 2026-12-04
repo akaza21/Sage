@@ -26,10 +26,7 @@ import {
   countBackgroundActivities,
   projectRecentAgents,
 } from "./agentArtifactTabPresentation";
-import {
-  openPaneBrowser,
-  useBrowserPaneDisabled,
-} from "./AgentArtifactPaneControls";
+import { openPaneBrowser, useBrowserPaneDisabled } from "./openPaneBrowser";
 import { useAgentChangesState } from "./agentChangesState";
 import { openAgentPaneView } from "./agentPaneViewOpen";
 import { selectAgentPaneView } from "./agentPaneViews";
@@ -41,6 +38,14 @@ import {
 } from "./AgentToolsProvider";
 import { loadSubagentSurface } from "./loadSubagentSurface";
 import { projectTaskResources } from "./taskResourceProjection";
+import {
+  ChatArtifactsSection,
+  ChatChangesSection,
+  countBadge,
+  diffStatsNode,
+  overviewHeading,
+  overviewRowButton,
+} from "./ChatOverviewSections";
 
 const SubagentPart = lazyParts(loadSubagentSurface);
 
@@ -66,58 +71,6 @@ function useOverviewPage(chatId: string) {
 const NO_SUGGESTIONS: never[] = [];
 
 const clearChanges = () => useAgentChangesState.getState().select(false);
-
-const countBadge = (count: number) => (
-  <span className="agent-overview__badge">{count}</span>
-);
-
-export const overviewHeading = (text: string, count?: number) => (
-  <strong className="agent-overview__heading">
-    {text}
-    {count !== undefined ? countBadge(count) : null}
-  </strong>
-);
-
-export function diffStatsNode(a: number | null, d: number | null) {
-  if (a === null && d === null) return null;
-  return (
-    <span className="agent-overview__diff-stats">
-      {a !== null && <span data-s="+">+{a}</span>}
-      {a !== null && d !== null && " "}
-      {d !== null && <span data-s="-">-{d}</span>}
-    </span>
-  );
-}
-
-export function overviewRowButton(
-  label: string,
-  icon: ReactNode,
-  onClick: () => void,
-  opts?: {
-    key?: string;
-    ariaLabel?: string;
-    detail?: ReactNode;
-    disabled?: boolean;
-    title?: string;
-    cls?: string;
-  },
-) {
-  return (
-    <button
-      key={opts?.key ?? label}
-      className={`agent-overview__row${opts?.cls ? ` ${opts.cls}` : ""}`}
-      type="button"
-      aria-label={opts?.ariaLabel ?? label}
-      disabled={opts?.disabled}
-      title={opts?.title}
-      onClick={onClick}
-    >
-      {icon}
-      <span>{label}</span>
-      {opts?.detail}
-    </button>
-  );
-}
 
 export type OverviewRenderContext = {
   page: AcpChatPage | null;
@@ -308,6 +261,13 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
       setError(failure instanceof Error ? failure.message : String(failure));
     }
   };
+  const openArtifactsList = chatId
+    ? () =>
+        openAgentPaneView(
+          { chatId, kind: "artifactsList", title: "Artifacts" },
+          "list",
+        )
+    : undefined;
   return (
     <section className="agent-pane-launcher" aria-label="New tab">
       <form
@@ -336,19 +296,7 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
         onNavigate={browse}
         onNewTab={() => browse()}
         artifactsCount={artifacts.length}
-        onOpenArtifacts={
-          chatId
-            ? () =>
-                openAgentPaneView(
-                  {
-                    chatId,
-                    kind: "artifactsList",
-                    title: "Artifacts",
-                  },
-                  "list",
-                )
-            : undefined
-        }
+        onOpenArtifacts={openArtifactsList}
         onTool={(tool: AgentTool) => {
           clearChanges();
           launch(tool, tool === "sideChat" ? undefined : chatId || undefined);
@@ -357,10 +305,35 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
       />
       {/* Agent opens Terminal here, so its dock errors show here too. */}
       {terminalError ? <p role="status">{terminalError}</p> : null}
+      {chatId ? (
+        <ChatArtifactsSection
+          chatId={chatId}
+          artifacts={artifacts}
+          onSelect={(run) => {
+            clearChanges();
+            run();
+          }}
+          onOpenAll={openArtifactsList}
+        />
+      ) : null}
       <AgentOverviewEntries
         chatId={chatId ?? ""}
         onDone={done}
         openEntries={false}
+        renderSections={({ page, validPage, projected, finish }) => [
+          <ChatChangesSection
+            key="changes"
+            changes={projected.changes}
+            validPage={validPage}
+            page={page}
+            finish={finish}
+            onViewAll={() =>
+              finish(() => launch("changes", chatId || undefined))
+            }
+            seeAllLabel="See all"
+          />,
+          null,
+        ]}
       />
     </section>
   );

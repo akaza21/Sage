@@ -13,7 +13,10 @@ use sage_core::limits::LIMITS;
 use super::{
     MutationDisposition, StoreError,
     facts::{append_fact_payload, entity_revision_from_i64, next_projection_revision},
-    sessions::{PENDING_CAPABILITIES_JSON, SessionMutation, ensure_one, update_chat, valid_digest},
+    sessions::{
+        PENDING_CAPABILITIES_JSON, SessionMutation, ensure_one, update_chat_projection,
+        valid_digest,
+    },
     state::session_state_text,
 };
 
@@ -168,12 +171,11 @@ pub(crate) fn complete_activation(
         projection,
         command.now_millis,
     )?;
-    update_chat(
+    update_chat_projection(
         &transaction,
         &command.project_id,
         &command.chat_id,
         projection,
-        command.now_millis,
     )?;
     transaction
         .commit()
@@ -275,12 +277,11 @@ pub(crate) fn fail_activation(
         )?,
         "session",
     )?;
-    update_chat(
+    update_chat_projection(
         &transaction,
         &command.project_id,
         &command.chat_id,
         projection,
-        command.now_millis,
     )?;
     transaction
         .commit()

@@ -459,7 +459,7 @@ test.describe("Tool activity rollup summary containment", () => {
     expect(geometry.summaryHeight).toBeLessThanOrEqual(geometry.lineHeight * 2);
     expect(geometry.cardOverflow).toBeLessThanOrEqual(1);
     expect(geometry.labelOverflow).toBeLessThanOrEqual(1);
-    // AP-E1: rows name the program Codex-style, without the shell wrapper.
+    // AP-E1: rows name the program directly, without the shell wrapper.
     await expect(rollup).toContainText(
       "Ran Get-Content -Path alpha.txt -TotalCount 40",
     );

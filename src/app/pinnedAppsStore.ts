@@ -169,10 +169,14 @@ export const usePinnedAppsStore = create<PinnedAppsState>((set, get) => ({
     try {
       const apps = await reorderPinnedApps(orderedIds, projectId);
       if (!isCurrentRequest(seq, projectId)) return;
-      set({ apps: apps.slice(0, MAX_SIDEBAR_PINNED_APPS), error: null });
+      set({
+        apps: apps.slice(0, MAX_SIDEBAR_PINNED_APPS),
+        loading: false,
+        error: null,
+      });
     } catch (cause) {
       if (!isCurrentRequest(seq, projectId)) return;
-      set({ error: String(cause).slice(0, 240) });
+      set({ loading: false, error: String(cause).slice(0, 240) });
     }
   },
   unpin: async (appId, projectId) => {

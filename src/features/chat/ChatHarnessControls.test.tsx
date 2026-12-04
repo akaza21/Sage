@@ -1152,7 +1152,7 @@ describe("last confirmed model label", () => {
       "Native policy fixture. Confirmed session model · High",
     );
     expect(trigger).toHaveAttribute(
-      "title",
+      "data-tooltip",
       "Native policy fixture. Confirmed session model · High",
     );
   });
@@ -2710,4 +2710,65 @@ it("keeps the send binding's access modes when switching between Access and Add"
   fireEvent.keyDown(menu, { key: "Escape" });
   expect(screen.queryByRole("menu")).toBeNull();
   expect(access).toHaveFocus();
+});
+
+it("keeps Thinking effort selectable and displays switching notice when switching harness mid-chat", async () => {
+  const baseHarness = useWorkbenchStore.getState().harnesses[0]!;
+  useWorkbenchStore.setState({
+    selectedHarnessId: "claude-switch",
+    models: [
+      {
+        id: "opus-5.5",
+        name: "Opus 5.5",
+        isDefault: true,
+        effortLevels: ["low", "medium", "high", "max"],
+      },
+    ],
+    harnesses: [
+      {
+        ...baseHarness,
+        transport: "acp",
+        installState: "available",
+        id: "agy-active",
+        name: "Antigravity",
+        bindingId: "antigravity-acp",
+      },
+      {
+        ...baseHarness,
+        transport: "acp",
+        installState: "available",
+        id: "claude-switch",
+        name: "Claude Code",
+        bindingId: "claude-code-sdk",
+      },
+    ],
+  });
+  renderControls({
+    sessionHarnessId: "agy-active",
+    sessionModelId: "gemini-4-neon",
+    selectedHarnessId: "claude-switch",
+    selectedModelId: "opus-5.5",
+    accessTarget: {
+      bindingId: "claude-code-sdk",
+      draftChatId: "chat-existing",
+    },
+  });
+  const dialog = await openModelPopover();
+  expect(
+    within(dialog).getByText(
+      "Switching to Claude Code · carries prior context",
+    ),
+  ).toBeInTheDocument();
+  const group = within(dialog).getByRole("radiogroup", {
+    name: "Thinking effort",
+  });
+  expect(
+    within(group).getByRole("radio", { name: "High" }),
+  ).toBeInTheDocument();
+  expect(within(group).getByRole("radio", { name: "Max" })).toBeInTheDocument();
+  await pickEffort("Max");
+  expect(within(group).getByRole("radio", { name: "Max" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
 });

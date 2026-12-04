@@ -725,4 +725,63 @@ describe("usePinnedAppsStore project-switch race protection (FE-1)", () => {
     ]);
     expect(usePinnedAppsStore.getState().loadedProjectKey).toBe("proj-b");
   });
+
+  it("clears loading when reorder supersedes an in-flight refresh", async () => {
+    const app1 = makePinnedApp({ id: "app_1", title: "One" });
+    const app2 = makePinnedApp({ id: "app_2", title: "Two" });
+    let resolveList!: (apps: PinnedAppView[]) => void;
+    let resolveReorder!: (apps: PinnedAppView[]) => void;
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      configurable: true,
+      writable: true,
+      value: {
+        invoke: vi.fn((cmd: string) => {
+          if (cmd === "plugin:event|listen") return Promise.resolve(1);
+          if (cmd === "browser_pinned_apps_list") {
+            return new Promise<PinnedAppView[]>((resolve) => {
+              resolveList = resolve;
+            });
+          }
+          if (cmd === "browser_pinned_app_reorder") {
+            return new Promise<PinnedAppView[]>((resolve) => {
+              resolveReorder = resolve;
+            });
+          }
+          return Promise.resolve([]);
+        }),
+        transformCallback: () => 1,
+        unregisterCallback: () => undefined,
+        metadata: {
+          currentWindow: { label: "main" },
+          currentWebview: { label: "main" },
+        },
+      },
+    });
+
+    const store = usePinnedAppsStore.getState();
+    const pendingRefresh = store.refresh("proj-1");
+    expect(usePinnedAppsStore.getState().loading).toBe(true);
+    const pendingReorder = store.reorder(["app_2", "app_1"], "proj-1");
+
+    await waitFor(() => {
+      expect(resolveList).toBeDefined();
+      expect(resolveReorder).toBeDefined();
+    });
+
+    resolveReorder([app2, app1]);
+    await pendingReorder;
+    expect(usePinnedAppsStore.getState().loading).toBe(false);
+    expect(usePinnedAppsStore.getState().apps.map((a) => a.id)).toEqual([
+      "app_2",
+      "app_1",
+    ]);
+
+    resolveList([app1, app2]);
+    await pendingRefresh;
+    expect(usePinnedAppsStore.getState().loading).toBe(false);
+    expect(usePinnedAppsStore.getState().apps.map((a) => a.id)).toEqual([
+      "app_2",
+      "app_1",
+    ]);
+  });
 });

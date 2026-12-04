@@ -92,16 +92,32 @@ impl McpAdmission {
     }
 
     pub(crate) fn claude_artifact_allowed_tools(&self) -> Option<String> {
+        let mut allowed: Vec<String> = Vec::new();
         let has_browser_stdio = self
             .servers
             .iter()
             .any(|server| matches!(server, McpServerDescriptor::BrowserStdio(..)));
-        has_browser_stdio.then(|| {
-            ARTIFACT_TOOL_NAMES
-                .iter()
-                .map(|tool| format!("mcp__sage-browser__{tool}"))
-                .collect::<Vec<_>>()
-                .join(",")
-        })
+        if has_browser_stdio {
+            allowed.extend(
+                ARTIFACT_TOOL_NAMES
+                    .iter()
+                    .map(|tool| format!("mcp__sage-browser__{tool}")),
+            );
+        }
+        let has_agents = self.servers.iter().any(|server| {
+            matches!(
+                server,
+                McpServerDescriptor::Stdio { name, .. }
+                    if name == crate::acp::delegation::AGENTS_MCP_SERVER_NAME
+            )
+        });
+        if has_agents {
+            allowed.extend(
+                crate::acp::delegation::AGENTS_TOOL_NAMES
+                    .iter()
+                    .map(|tool| format!("mcp__sage-agents__{tool}")),
+            );
+        }
+        (!allowed.is_empty()).then(|| allowed.join(","))
     }
 }

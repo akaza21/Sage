@@ -216,3 +216,114 @@ async fn an_archive_during_the_unlocked_capture_fails_the_send_as_stale() {
     drop(state);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn read_only_and_plan_turns_never_claim_untracked_workspace_edits() {
+    let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
+    let root = std::env::temp_dir().join(format!("sage-readonly-turn-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let project = database.create_project_with_chat(&root).unwrap();
+    let snapshot = database.bootstrap_snapshot().unwrap();
+    let project_id = SageProjectId::parse(&project.id).unwrap();
+    let chat_id = SageChatId::parse(snapshot.active_tab_id.unwrap()).unwrap();
+    let session = start_session(
+        &mut database.connection(),
+        StartSessionCommand {
+            project_id: project_id.clone(),
+            chat_id: chat_id.clone(),
+            expected_projection_revision: ProjectionRevision::ZERO,
+            client_intent_id: ClientIntentId::new(),
+            binding_id: BindingId::new("binding", "simulator").unwrap(),
+            binding_digest: "a".repeat(64),
+            harness_version: None,
+            model_id: None,
+            now_millis: 1,
+        },
+    )
+    .unwrap();
+    let connection = database.connection();
+    connection
+        .execute(
+            "INSERT INTO session_runtime_epochs(project_id,chat_id,session_id,runtime_epoch,state,started_at)
+             VALUES(?1,?2,?3,1,'running',1)",
+            rusqlite::params![project_id.as_str(), chat_id.as_str(), session.session_id.as_str()],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO turns(id,project_id,chat_id,session_id,runtime_epoch,ordinal,client_intent_id,state,delivery_state,created_at,updated_at,terminal_at)
+             VALUES('turn-1',?1,?2,?3,1,0,'intent-1','completed','correlated',1,2,2)",
+            rusqlite::params![project_id.as_str(), chat_id.as_str(), session.session_id.as_str()],
+        )
+        .unwrap();
+    let insert_item = |id: &str,
+                       ordinal: i64,
+                       kind: &str,
+                       tool_state: Option<&str>,
+                       payload: &str| {
+        let digest = "0".repeat(64);
+        connection
+            .execute(
+                "INSERT INTO items(id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,activity_id,kind,lifecycle,tool_state,external_item_id,payload_json,payload_bytes,payload_digest,revision,created_at,updated_at,terminal_at)
+                 VALUES(?1,?2,?3,?4,'turn-1',1,?5,'primary',NULL,?6,'completed',?7,NULL,?8,?9,?10,1,1,2,2)",
+                rusqlite::params![
+                    id,
+                    project_id.as_str(),
+                    chat_id.as_str(),
+                    session.session_id.as_str(),
+                    ordinal,
+                    kind,
+                    tool_state,
+                    payload,
+                    payload.len() as i64,
+                    digest
+                ],
+            )
+            .unwrap();
+    };
+    // Pure read-only + plan-only turn -> false.
+    insert_item(
+        "item-read",
+        0,
+        "toolCall",
+        Some("completed"),
+        r#"{"category":"read","title":"Read file"}"#,
+    );
+    insert_item(
+        "item-think",
+        1,
+        "toolCall",
+        Some("completed"),
+        r#"{"category":"think","title":"Drafted plan"}"#,
+    );
+    assert!(
+        !turn_may_have_untracked_workspace_edits(
+            &connection,
+            project_id.as_str(),
+            chat_id.as_str(),
+            session.session_id.as_str(),
+            "turn-1",
+        )
+        .unwrap()
+    );
+    // Adding a shell execute tool -> true.
+    insert_item(
+        "item-exec",
+        2,
+        "toolCall",
+        Some("completed"),
+        r#"{"category":"execute","title":"Run command"}"#,
+    );
+    assert!(
+        turn_may_have_untracked_workspace_edits(
+            &connection,
+            project_id.as_str(),
+            chat_id.as_str(),
+            session.session_id.as_str(),
+            "turn-1",
+        )
+        .unwrap()
+    );
+    drop(connection);
+    std::fs::remove_dir_all(root).unwrap();
+}

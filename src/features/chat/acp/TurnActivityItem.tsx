@@ -11,6 +11,7 @@ import type {
 import { LazyModuleBoundary } from "../../../ui/LazyModuleBoundary";
 import { CollaborationItem } from "./CollaborationItem";
 import { ImageItem } from "./ImageItem";
+import { renderMarkdown } from "./lazyMarkdown";
 import { PermissionItem } from "./PermissionItem";
 import { ToolItem } from "./ToolItem";
 import { UnknownItem } from "./UnknownItem";
@@ -19,32 +20,6 @@ import { terminalItemLifecycles } from "./statusSemantics";
 import { liveThinking, PlanActivity } from "./WorkedRows";
 
 const loadExtensionMessage = () => import("./ExtensionMessage");
-
-const loadMarkdown = () =>
-  import("./ChatMarkdown").then(({ ChatMarkdown }) => ({
-    default: ChatMarkdown,
-  }));
-
-function renderMarkdown(
-  text: string,
-  streaming = false,
-  fileReferenceOwner?: AgentArtifactOwner,
-) {
-  return (
-    <LazyModuleBoundary
-      label="Markdown renderer"
-      load={loadMarkdown}
-      fallback={<p>{text}</p>}
-      render={(ChatMarkdown) => (
-        <ChatMarkdown
-          text={text}
-          streaming={streaming}
-          fileReferenceOwner={fileReferenceOwner}
-        />
-      )}
-    />
-  );
-}
 
 const commandSourceLabels: Partial<Record<AcpTurnCommand["source"], string>> = {
   builtin: "Built-in",
@@ -193,41 +168,17 @@ export const ItemView = memo(
     left.onOpenResource === right.onOpenResource,
 );
 
-function ErrorActivity({
-  item,
-}: {
-  item: Extract<AcpItem, { kind: "error" }>;
-}) {
-  return (
-    <article
-      className="acp-activity acp-activity-card acp-error"
-      role="alert"
-      aria-live="off"
-      data-activity-kind="error"
-      data-activity-state="failed"
-    >
-      <header>
-        <strong>
-          {item.payload.kind === "attempt"
-            ? item.payload.code
-            : item.payload.code === "browserMcpUnavailable"
-              ? "Browser tools unavailable"
-              : item.payload.code === "clientFileWriteRefused"
-                ? "File write unavailable"
-                : "Agent notice"}
-        </strong>
-        <span className="acp-state">
-          {item.payload.kind === "attempt"
-            ? "Automatic retry"
-            : item.payload.recoverable
-              ? "Retry available"
-              : "Needs attention"}
-        </span>
-      </header>
-      <p>{item.payload.message}</p>
-    </article>
-  );
-}
+const COMPACTION_LABELS: Record<string, string> = {
+  completed: "Context automatically compacted",
+  started: "Compacting context…",
+  streaming: "Compacting context…",
+  failed: "Context compaction failed",
+};
+
+const ERROR_TITLES: Record<string, string> = {
+  browserMcpUnavailable: "Browser tools unavailable",
+  clientFileWriteRefused: "File write unavailable",
+};
 
 export function TurnActivityItem({
   item,
@@ -262,8 +213,7 @@ export function TurnActivityItem({
     case "plan":
       return <PlanActivity item={item} />;
     case "compactionNotice":
-      if (item.lifecycle === "unsupported") return null;
-      return (
+      return item.lifecycle === "unsupported" ? null : (
         <div
           className="acp-activity-row acp-compaction-notice acp-compaction-divider"
           data-activity-kind="compactionNotice"
@@ -272,17 +222,37 @@ export function TurnActivityItem({
         >
           <Archive size={12} aria-hidden="true" />
           <span>
-            {item.lifecycle === "completed"
-              ? "Context automatically compacted"
-              : item.lifecycle === "started" || item.lifecycle === "streaming"
-                ? "Compacting context…"
-                : item.lifecycle === "failed"
-                  ? "Context compaction failed"
-                  : "Context compaction cancelled"}
+            {COMPACTION_LABELS[item.lifecycle] ??
+              "Context compaction cancelled"}
           </span>
         </div>
       );
-    case "error":
-      return <ErrorActivity item={item} />;
+    case "error": {
+      const p = item.payload;
+      const attempt = p.kind === "attempt";
+      return (
+        <article
+          className="acp-activity acp-activity-card acp-error"
+          role="alert"
+          aria-live="off"
+          data-activity-kind="error"
+          data-activity-state="failed"
+        >
+          <header>
+            <strong>
+              {attempt ? p.code : (ERROR_TITLES[p.code] ?? "Agent notice")}
+            </strong>
+            <span className="acp-state">
+              {attempt
+                ? "Automatic retry"
+                : p.recoverable
+                  ? "Retry available"
+                  : "Needs attention"}
+            </span>
+          </header>
+          <p>{p.message}</p>
+        </article>
+      );
+    }
   }
 }

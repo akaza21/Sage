@@ -4,6 +4,7 @@ mod build_intent;
 mod catalog_capabilities;
 mod child_thread_states;
 mod config_choices;
+mod delegation_and_limits;
 mod file_artifact;
 mod fingerprint;
 mod identity;

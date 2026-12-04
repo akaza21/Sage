@@ -100,6 +100,7 @@ impl AcpService {
             browser_attachments: crate::acp::browser::attachment::BrowserAttachments::default(),
             #[cfg(windows)]
             browser_app: std::sync::Mutex::new(None),
+            agents_app: std::sync::Mutex::new(None),
             database,
             journal,
             journal_thread: std::sync::Mutex::new(Some(journal_thread)),

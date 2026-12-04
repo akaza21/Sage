@@ -24,7 +24,6 @@ import type { WorkbenchTab } from "../domain/workbench";
 import { FileKindIcon } from "../features/files/FileKindIcon";
 import { BrowserFavicon } from "../features/browser/browserFavicon";
 import { artifactChipStatsForTab } from "./artifactChipStats";
-import { artifactTabParts } from "./agentArtifactTabPresentation";
 import {
   clearPaneOverlays,
   selectAgentPaneView,
@@ -118,7 +117,12 @@ export function AgentArtifactTabStrip({
               tab,
               focusedOwner ? focusedPage : null,
             );
-            const [fullPath, basename, directory] = artifactTabParts(tab);
+            const fullPath = tab.resource?.relativePath ?? tab.title;
+            const basename = fullPath.split("/").at(-1) ?? fullPath;
+            const directory = fullPath.slice(
+              0,
+              fullPath.length - basename.length,
+            );
             const isBrowser = tab.kind === "browser";
             const kindLabel =
               tab.kind === "file" ? "File" : isBrowser ? "Browser" : "Diff";

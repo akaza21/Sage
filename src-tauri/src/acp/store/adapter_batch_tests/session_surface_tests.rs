@@ -316,3 +316,134 @@ fn only_the_latest_finished_turn_of_its_session_can_be_undone() {
     assert!(!undoable(&fixture, "session-other", &turn_id));
     assert!(!undoable(&fixture, &session, "turn-other"));
 }
+
+#[test]
+fn chat_view_merges_background_tasks_across_sessions_and_marks_prior_non_stoppable() {
+    let mut fixture = fixture();
+    let make_activity =
+        |id: &str, kind: &str, label: &str, state: SessionActivityState, stoppable: bool| {
+            let mut row = activity_fixture(id, state, "step");
+            row.kind = RequiredText::new("activityKind", kind).unwrap();
+            row.label = RequiredText::new("activityLabel", label).unwrap();
+            row.stoppable = stoppable;
+            SessionScopedEvent::Activity(row)
+        };
+    apply_adapter_inbound_batch(
+        &mut fixture.connection,
+        batch(
+            &fixture.owner,
+            vec![
+                session(
+                    make_activity(
+                        "bg-old-done",
+                        "backgroundTask",
+                        "Earlier harness build",
+                        SessionActivityState::Completed,
+                        false,
+                    ),
+                    10,
+                ),
+                session(
+                    make_activity(
+                        "bg-old-orphaned",
+                        "backgroundTask",
+                        "Earlier harness watcher",
+                        SessionActivityState::Running,
+                        true,
+                    ),
+                    11,
+                ),
+                session(
+                    make_activity(
+                        "sub-old",
+                        "subagent",
+                        "Earlier subagent",
+                        SessionActivityState::Running,
+                        true,
+                    ),
+                    12,
+                ),
+            ],
+        ),
+    )
+    .unwrap();
+
+    // Insert a second session in the same chat simulating a mid-chat harness switch.
+    let second_session = "session-second-harness";
+    fixture
+        .connection
+        .execute(
+            "INSERT INTO agent_sessions
+               (id,project_id,chat_id,ordinal,binding_id,binding_digest,external_session_id,
+                capabilities_json,state,residency,legacy,revision,projection_revision,created_at,updated_at)
+             VALUES (?1,?2,?3,1,'binding-two',?4,'ext-two','{}','active','hot',0,0,0,15,15)",
+            rusqlite::params![
+                second_session,
+                fixture.owner.project_id.as_str(),
+                fixture.owner.chat_id.as_str(),
+                "b".repeat(64),
+            ],
+        )
+        .unwrap();
+    let mut second_surface = SessionSurface::default();
+    second_surface.apply(
+        1,
+        &make_activity(
+            "bg-current",
+            "backgroundTask",
+            "Current harness test run",
+            SessionActivityState::Running,
+            true,
+        ),
+    );
+    fixture
+        .connection
+        .execute(
+            "INSERT INTO acp_session_surfaces
+               (session_id,project_id,chat_id,surface_json,revision,updated_at)
+             VALUES (?1,?2,?3,?4,1,20)",
+            rusqlite::params![
+                second_session,
+                fixture.owner.project_id.as_str(),
+                fixture.owner.chat_id.as_str(),
+                serde_json::to_string(&second_surface).unwrap(),
+            ],
+        )
+        .unwrap();
+
+    let merged = super::super::session_surface::chat_view(
+        &fixture.connection,
+        fixture.owner.project_id.as_str(),
+        fixture.owner.chat_id.as_str(),
+        second_session,
+        Some(1),
+    )
+    .unwrap()
+    .expect("merged view");
+
+    let labels: Vec<_> = merged
+        .activities
+        .iter()
+        .map(|row| (row.label.as_str(), row.state, row.stoppable))
+        .collect();
+    assert_eq!(
+        labels,
+        vec![
+            (
+                "Current harness test run",
+                SessionActivityState::Running,
+                true
+            ),
+            (
+                "Earlier harness build",
+                SessionActivityState::Completed,
+                false
+            ),
+            (
+                "Earlier harness watcher",
+                SessionActivityState::Cancelled,
+                false
+            ),
+        ]
+    );
+}

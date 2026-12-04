@@ -6,13 +6,6 @@ import {
 } from "../app/subagentPaneStore";
 import { sameAgentArtifactOwner } from "../domain/agentArtifact";
 import type { AcpItem, TurnProjection } from "../domain/acp";
-import type {
-  ArtifactKind,
-  ArtifactSummary,
-} from "../features/artifacts/types";
-import type { AgentPaneView } from "./agentPaneViews";
-
-type ArtifactTab = { resource?: { relativePath?: string }; title: string };
 
 const MAX_RESOURCE_TURNS = 128;
 export const MAX_RECENT_RESOURCE_ITEMS = 256;
@@ -107,15 +100,16 @@ export function projectRecentAgents(
   const agents = new Map<string, RecentAgent>();
   const latestInvocation = new Map<string, string>();
   const current = new Set<string>();
-  const activeSessionId = page.currentSessionId ?? page.turns.at(-1)?.sessionId;
   for (const turn of recentResourceTurns(page)) {
-    if (activeSessionId && turn.sessionId !== activeSessionId) continue;
+    const sid = `${turn.sessionId}\0`;
     for (const item of turn.items) {
       if (item.kind === "collaboration") {
         const { payload } = item;
-        if (payload.operation !== "spawnAgent" && payload.agentKey) {
-          const { agentKey, operation } = payload;
-          const invocation = latestInvocation.get(agentKey);
+        const { agentKey, operation, receiverLabels } = payload;
+        const keys = payload.agentKeys ?? [];
+        if (operation !== "spawnAgent" && agentKey) {
+          const scopedKey = sid + agentKey;
+          const invocation = latestInvocation.get(scopedKey);
           const agent = invocation ? agents.get(invocation) : null;
           const target = childTarget(page, turn.sessionId, item, agentKey);
           const label = payload.label?.trim();
@@ -123,13 +117,11 @@ export function projectRecentAgents(
           if (invocation && agent) {
             agents.set(invocation, {
               ...agent,
-              ...(target
-                ? {
-                    target,
-                    label:
-                      agent.label === "Subagent" && label ? label : agent.label,
-                  }
-                : {}),
+              ...(target && {
+                target,
+                label:
+                  agent.label === "Subagent" && label ? label : agent.label,
+              }),
               status:
                 current.has(invocation) || !next
                   ? agent.status
@@ -137,15 +129,15 @@ export function projectRecentAgents(
                     ? next
                     : agent.status,
             });
-          } else if (!payload.agentKeys?.length && next) {
+          } else if (!keys.length && next) {
             const id = `${item.id}:${agentKey}`;
-            latestInvocation.set(agentKey, id);
+            latestInvocation.set(scopedKey, id);
             agents.set(id, {
               id,
               label: label || "Subagent",
               status: next,
               agentKey,
-              ...(target ? { target } : {}),
+              ...(target && { target }),
             });
           }
         }
@@ -153,29 +145,27 @@ export function projectRecentAgents(
           0,
           MAX_RESOURCE_DETAILS_PER_ITEM,
         );
-        if (payload.operation === "spawnAgent") {
-          for (const [index, key] of (payload.agentKeys ?? [])
+        if (operation === "spawnAgent") {
+          for (const [index, key] of keys
             .slice(0, MAX_RESOURCE_DETAILS_PER_ITEM)
             .entries()) {
             const invocation = `${item.id}:${key}`;
-            latestInvocation.set(key, invocation);
+            latestInvocation.set(sid + key, invocation);
             if (payload.currentAgents?.includes(key)) current.add(invocation);
-            const status = agentStatus(
-              states.find(([agent]) => agent === key)?.[1],
-            );
+            const status = agentStatus(states.find(([a]) => a === key)?.[1]);
             const target = childTarget(page, turn.sessionId, item, key);
             if (status)
               agents.set(invocation, {
                 id: invocation,
-                label: payload.receiverLabels[index]?.trim() || "Subagent",
+                label: receiverLabels[index]?.trim() || "Subagent",
                 status,
                 agentKey: key,
-                ...(target ? { target } : {}),
+                ...(target && { target }),
               });
           }
         } else {
           for (const [key, state] of states) {
-            const invocation = latestInvocation.get(key);
+            const invocation = latestInvocation.get(sid + key);
             if (!invocation || current.has(invocation)) continue;
             const agent = agents.get(invocation);
             const status = agentStatus(state);
@@ -188,9 +178,7 @@ export function projectRecentAgents(
                 ...agent,
                 id: invocation,
                 label:
-                  payload.receiverLabels[
-                    (payload.agentKeys ?? []).indexOf(key)
-                  ]?.trim() ||
+                  receiverLabels[keys.indexOf(key)]?.trim() ||
                   agent?.label ||
                   "Subagent",
                 status,
@@ -215,50 +203,21 @@ export function projectRecentAgents(
   return [...agents.values()].slice(-MAX_RESOURCE_ENTRIES);
 }
 
-export function artifactTabParts(tab: ArtifactTab) {
-  const full = tab.resource?.relativePath ?? tab.title;
-  const base = full.split("/").at(-1) ?? full;
-  return [full, base, full.slice(0, full.length - base.length)];
-}
-
 export function countBackgroundActivities(
   page: AcpChatPage | null | undefined,
 ): number {
-  const activities = (
-    page?.sessionSurface as { activities?: unknown } | undefined
+  const list = (
+    page?.sessionSurface as
+      | {
+          activities?: { kind?: string; state?: string; stoppable?: boolean }[];
+        }
+      | undefined
   )?.activities;
-  return Array.isArray(activities)
-    ? activities.filter(
-        (activity: { kind?: string; state?: string; stoppable?: boolean }) =>
-          activity?.kind === "backgroundTask" ||
-          (activity?.kind === "subagent" &&
-            activity.state === "running" &&
-            activity.stoppable === true),
-      ).length
-    : 0;
-}
-
-export function activeArtifactForTarget<T extends { id: string }>(
-  artifacts: readonly T[],
-  target: { kind: string; tabId?: string } | null,
-): T | null {
-  return target?.kind === "tab"
-    ? (artifacts.find((artifact) => artifact.id === target.tabId) ?? null)
-    : null;
-}
-
-export function paneViewArtifactMeta(
-  view: AgentPaneView,
-  chatArtifacts: readonly ArtifactSummary[],
-): { artifactKind?: ArtifactKind; badge: string | null } {
-  const summary =
-    view.kind === "artifact" && view.source
-      ? chatArtifacts.find((item) => item.id === view.source)
-      : undefined;
-  if (!summary) return { badge: null };
-  const badge =
-    summary.unresolvedAnnotationCount > 0
-      ? `v${summary.version} · ${summary.unresolvedAnnotationCount}`
-      : `v${summary.version}`;
-  return { artifactKind: summary.kind, badge };
+  return (
+    list?.filter(
+      (a) =>
+        a.kind === "backgroundTask" ||
+        (a.kind === "subagent" && a.state === "running" && a.stoppable),
+    ).length ?? 0
+  );
 }

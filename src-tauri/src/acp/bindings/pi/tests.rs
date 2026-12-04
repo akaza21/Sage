@@ -618,20 +618,24 @@ fn pending_commands_are_bounded_at_exact_and_plus_one() {
 }
 
 #[test]
-fn model_pages_reject_plus_one() {
+fn model_pages_truncate_at_cap() {
     let mut translator = PiTranslator::unavailable(4);
     let models_command = translator.begin(Operation::Initialize).unwrap().remove(1);
     let models = (0..129)
         .map(|index| json!({"provider":"p","id":format!("m-{index}")}))
         .collect::<Vec<_>>();
-    assert_eq!(
-        translator.ingest(&response(
+    let output = translator
+        .ingest(&response(
             &models_command.command_id,
             "get_available_models",
-            json!({"models":models})
-        )),
-        Err(AdapterError::Limit("model count"))
-    );
+            json!({"models":models}),
+        ))
+        .expect("over-cap model page truncates cleanly");
+    assert!(matches!(
+        output.as_slice(),
+        [AdapterOutput::Models(models), AdapterOutput::InitializationProgress]
+            if models.len() == 128
+    ));
 }
 
 #[test]
@@ -666,14 +670,18 @@ fn model_byte_budgets_accept_exact_and_reject_plus_one() {
         .collect::<Vec<_>>();
     let mut translator = PiTranslator::unavailable(23);
     let command = translator.begin(Operation::Initialize).unwrap().remove(1);
-    assert_eq!(
-        translator.ingest(&response(
+    let output = translator
+        .ingest(&response(
             &command.command_id,
             "get_available_models",
-            json!({"models":plus_one_models})
-        )),
-        Err(AdapterError::Limit("model bytes"))
-    );
+            json!({"models":plus_one_models}),
+        ))
+        .expect("over-budget model catalog truncates cleanly");
+    assert!(matches!(
+        output.as_slice(),
+        [AdapterOutput::Models(models), AdapterOutput::InitializationProgress]
+            if models.len() == 31
+    ));
 }
 
 #[test]

@@ -1,9 +1,12 @@
 use std::{
+    collections::BTreeMap,
     future::Future,
     pin::Pin,
     sync::{Arc, Mutex},
     time::Duration,
 };
+
+const MAX_PENDING_TUPLES: usize = 32;
 
 use tokio::{sync::Notify, task::JoinHandle};
 
@@ -50,21 +53,13 @@ pub(crate) enum PublishError {
     InvalidRevision,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ProjectionKey {
-    project_id: sage_acp_protocol::contract::SageProjectId,
-    chat_id: sage_acp_protocol::contract::SageChatId,
-    session_id: sage_acp_protocol::contract::SageAgentSessionId,
-}
+type TupleKey = (String, String);
 
-impl ProjectionKey {
-    fn from_event(event: &ProjectionChangedV1) -> Self {
-        Self {
-            project_id: event.project_id.clone(),
-            chat_id: event.chat_id.clone(),
-            session_id: event.session_id.clone(),
-        }
-    }
+fn tuple_key(event: &ProjectionChangedV1) -> TupleKey {
+    (
+        event.chat_id.as_str().to_owned(),
+        event.session_id.as_str().to_owned(),
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,9 +73,9 @@ enum Lifecycle {
 struct State {
     lifecycle: Lifecycle,
     active_project: Option<sage_acp_protocol::contract::SageProjectId>,
-    active_key: Option<ProjectionKey>,
-    greatest_revision: Option<(ProjectionRevision, u64)>,
-    pending: Option<ProjectionChangedV1>,
+    active_stream_project: Option<sage_acp_protocol::contract::SageProjectId>,
+    greatest_revisions: BTreeMap<TupleKey, (ProjectionRevision, u64)>,
+    pending: BTreeMap<TupleKey, ProjectionChangedV1>,
     in_flight: bool,
     bootstrap_ack_pending: bool,
     wake_scheduled: bool,
@@ -91,9 +86,9 @@ impl Default for State {
         Self {
             lifecycle: Lifecycle::Running,
             active_project: None,
-            active_key: None,
-            greatest_revision: None,
-            pending: None,
+            active_stream_project: None,
+            greatest_revisions: BTreeMap::new(),
+            pending: BTreeMap::new(),
             in_flight: false,
             bootstrap_ack_pending: false,
             wake_scheduled: false,
@@ -162,7 +157,7 @@ impl ProjectionNotifier {
         if turn_notice == TurnNotice::Possible {
             self.inner.sink.observe_turn_notice(&event);
         }
-        let key = ProjectionKey::from_event(&event);
+        let key = tuple_key(&event);
         let mut notify = false;
         let outcome = {
             let mut state = lock(&self.inner.state);
@@ -177,35 +172,38 @@ impl ProjectionNotifier {
                 {
                     PublishOutcome::SuppressedInactive
                 }
-                Lifecycle::Running if state.active_key.as_ref().is_some_and(|it| it != &key) => {
+                Lifecycle::Running
+                    if state
+                        .active_stream_project
+                        .as_ref()
+                        .is_some_and(|project| project != &event.project_id)
+                        || (!state.pending.contains_key(&key)
+                            && state.pending.len() >= MAX_PENDING_TUPLES) =>
+                {
                     state.lifecycle =
                         Lifecycle::RecoveryRequired(NotificationRecovery::TupleContention);
-                    state.pending = None;
-                    state.greatest_revision = None;
+                    state.pending.clear();
+                    state.greatest_revisions.clear();
                     state.bootstrap_ack_pending = false;
                     PublishOutcome::BootstrapRequired
                 }
                 Lifecycle::Running => {
-                    state.active_key.get_or_insert(key);
-                    let outcome = match state.greatest_revision {
-                        Some(revision)
-                            if (event.projection_revision, event.child_projection_epoch)
-                                <= revision =>
-                        {
-                            PublishOutcome::Coalesced
-                        }
+                    state
+                        .active_stream_project
+                        .get_or_insert_with(|| event.project_id.clone());
+                    let incoming = (event.projection_revision, event.child_projection_epoch);
+                    let outcome = match state.greatest_revisions.get(&key) {
+                        Some(&revision) if incoming <= revision => PublishOutcome::Coalesced,
                         _ => {
-                            state.greatest_revision =
-                                Some((event.projection_revision, event.child_projection_epoch));
-                            let replacing_pending = state.pending.replace(event).is_some();
-                            if replacing_pending {
+                            state.greatest_revisions.insert(key.clone(), incoming);
+                            if state.pending.insert(key, event).is_some() {
                                 PublishOutcome::Coalesced
                             } else {
                                 PublishOutcome::Scheduled
                             }
                         }
                     };
-                    if state.pending.is_some() && !state.wake_scheduled {
+                    if !state.pending.is_empty() && !state.wake_scheduled {
                         state.wake_scheduled = true;
                         notify = true;
                     }
@@ -236,13 +234,13 @@ impl ProjectionNotifier {
         let mut state = lock(&self.inner.state);
         state.active_project = Some(project_id.clone());
         if state
-            .active_key
+            .active_stream_project
             .as_ref()
-            .is_some_and(|key| key.project_id != project_id)
+            .is_some_and(|project| project != &project_id)
         {
-            state.pending = None;
-            state.active_key = None;
-            state.greatest_revision = None;
+            state.pending.clear();
+            state.active_stream_project = None;
+            state.greatest_revisions.clear();
             if !state.in_flight {
                 state.wake_scheduled = false;
             }
@@ -317,10 +315,10 @@ impl ProjectionNotifier {
         {
             let mut state = lock(&self.inner.state);
             state.lifecycle = Lifecycle::Shutdown;
-            state.pending = None;
+            state.pending.clear();
             state.active_project = None;
-            state.active_key = None;
-            state.greatest_revision = None;
+            state.active_stream_project = None;
+            state.greatest_revisions.clear();
             state.bootstrap_ack_pending = false;
             state.wake_scheduled = false;
         }
@@ -339,10 +337,10 @@ impl Drop for ProjectionNotifier {
         {
             let mut state = lock(&self.inner.state);
             state.lifecycle = Lifecycle::Shutdown;
-            state.pending = None;
+            state.pending.clear();
             state.active_project = None;
-            state.active_key = None;
-            state.greatest_revision = None;
+            state.active_stream_project = None;
+            state.greatest_revisions.clear();
             state.bootstrap_ack_pending = false;
             state.wake_scheduled = false;
         }
@@ -361,16 +359,22 @@ async fn run(inner: Arc<Inner>) {
                 if state.lifecycle == Lifecycle::Shutdown {
                     return;
                 }
-                match state.pending.take() {
-                    Some(event) if state.lifecycle == Lifecycle::Running => {
-                        state.in_flight = true;
-                        Some(event)
+                if state.lifecycle == Lifecycle::Running {
+                    match state.pending.pop_first() {
+                        Some((_, event)) => {
+                            state.in_flight = true;
+                            Some(event)
+                        }
+                        None => {
+                            state.in_flight = false;
+                            state.wake_scheduled = false;
+                            None
+                        }
                     }
-                    _ => {
-                        state.in_flight = false;
-                        state.wake_scheduled = false;
-                        None
-                    }
+                } else {
+                    state.in_flight = false;
+                    state.wake_scheduled = false;
+                    None
                 }
             };
             let Some(event) = event else { break };
@@ -379,9 +383,9 @@ async fn run(inner: Arc<Inner>) {
             state.in_flight = false;
             if result.is_err() {
                 state.lifecycle = Lifecycle::RecoveryRequired(NotificationRecovery::SinkFailure);
-                state.pending = None;
-                state.active_key = None;
-                state.greatest_revision = None;
+                state.pending.clear();
+                state.active_stream_project = None;
+                state.greatest_revisions.clear();
                 state.bootstrap_ack_pending = false;
                 state.wake_scheduled = false;
                 drop(state);
@@ -396,10 +400,10 @@ async fn run(inner: Arc<Inner>) {
             } else {
                 false
             };
-            if state.lifecycle != Lifecycle::Running || state.pending.is_none() {
+            if state.lifecycle != Lifecycle::Running || state.pending.is_empty() {
                 let recovery_ready = matches!(state.lifecycle, Lifecycle::RecoveryRequired(_));
-                state.active_key = None;
-                state.greatest_revision = None;
+                state.active_stream_project = None;
+                state.greatest_revisions.clear();
                 state.wake_scheduled = false;
                 drop(state);
                 if recovery_settled {
@@ -415,8 +419,8 @@ async fn run(inner: Arc<Inner>) {
 
 fn finish_authoritative_bootstrap(state: &mut State) {
     state.lifecycle = Lifecycle::Running;
-    state.active_key = None;
-    state.greatest_revision = None;
+    state.active_stream_project = None;
+    state.greatest_revisions.clear();
     state.bootstrap_ack_pending = false;
 }
 

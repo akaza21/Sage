@@ -18,8 +18,8 @@ use sage_core::error::{AppError, AppResult};
 pub(super) use super::file_artifact::{FileFingerprint, file_fingerprint, open_read_only};
 
 pub(super) const V10_LEGACY_SESSION_EVENTS: &str = "CREATE TABLE session_events (\n  id TEXT PRIMARY KEY,\n  session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,\n  sequence INTEGER NOT NULL,\n  kind TEXT NOT NULL,\n  payload_json TEXT NOT NULL,\n  created_at INTEGER NOT NULL,\n  UNIQUE (session_id, sequence)\n) STRICT;\nCREATE INDEX idx_session_events_order\n  ON session_events(session_id, sequence);";
-const MAX_SCHEMA_VERSION: usize = super::turn_usage_limit_reset::VERSION as usize;
-const MAX_SCHEMA_OBJECTS: usize = 128;
+const MAX_SCHEMA_VERSION: usize = super::delegation_and_limits::VERSION as usize;
+const MAX_SCHEMA_OBJECTS: usize = 192;
 const MAX_SCHEMA_BYTES: usize = 1_048_576;
 const MAX_COLUMNS: usize = 128;
 const MAX_LOGICAL_ROWS: usize = 200_000;
@@ -90,13 +90,17 @@ pub(super) enum SchemaClass {
     /// optional `resets_at_ms`; its version lives in
     /// `turn_usage_limit_reset::VERSION`.
     CurrentTurnUsageLimitReset,
+    /// The turn usage limit reset schema with widened durable usage CHECK
+    /// ceilings and `delegated_subthreads`; its version lives in
+    /// `delegation_and_limits::VERSION`.
+    CurrentDelegationAndLimits,
 }
 
 #[cfg(test)]
-pub(super) const CURRENT_SCHEMA: SchemaClass = SchemaClass::CurrentTurnUsageLimitReset;
+pub(super) const CURRENT_SCHEMA: SchemaClass = SchemaClass::CurrentDelegationAndLimits;
 
 #[cfg(test)]
-pub(crate) const CURRENT_SCHEMA_VERSION: u32 = super::turn_usage_limit_reset::VERSION;
+pub(crate) const CURRENT_SCHEMA_VERSION: u32 = super::delegation_and_limits::VERSION;
 
 impl SchemaClass {
     /// Every schema from v18 on, which opens and verifies in place: the
@@ -121,6 +125,7 @@ impl SchemaClass {
                 | Self::CurrentAgentFileWrites
                 | Self::CurrentCatalogCapabilities
                 | Self::CurrentTurnUsageLimitReset
+                | Self::CurrentDelegationAndLimits
                 | Self::CurrentPrivateProjects
                 | Self::CurrentChildThreadStates
         )

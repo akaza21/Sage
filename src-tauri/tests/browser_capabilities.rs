@@ -77,6 +77,7 @@ fn every_browser_command_is_registered_once_behind_the_main_invoke_guard() {
         "browser::state_query::browser_live_tabs",
         "browser::state_query::browser_history",
         "browser::browsing_history::commands::browser_history_page",
+        "browser::browsing_history::commands::browser_history_highlights",
         "browser::browsing_history::commands::browser_history_remove",
         "browser::state_query::browser_suggested_sites",
         "browser::page_controls::browser_navigate",
@@ -109,10 +110,10 @@ fn every_browser_command_is_registered_once_behind_the_main_invoke_guard() {
         "browser::site_permissions::commands::browser_permission_reset",
         "browser::site_permissions::commands::browser_site_settings_reset_all",
         "browser::site_permissions::commands::browser_site_reload_tabs",
-        "acp::browser::attachment::attach_browser_tab",
-        "acp::browser::attachment::detach_browser_tab",
-        "acp::browser::attachment::stop_browser_tab",
-        "acp::browser::attachment::browser_attachment_status",
+        "acp::browser::attachment::commands::attach_browser_tab",
+        "acp::browser::attachment::commands::detach_browser_tab",
+        "acp::browser::attachment::commands::stop_browser_tab",
+        "acp::browser::attachment::commands::browser_attachment_status",
     ];
     for command in expected {
         assert_eq!(

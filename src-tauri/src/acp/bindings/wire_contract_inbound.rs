@@ -182,9 +182,10 @@ fn classify_claude_inbound(kind: ClaudeInboundType) -> WireDisposition {
         | T::Result
         | T::StreamEvent
         | T::System
+        | T::ToolProgress
         | T::User => Projected,
         T::KeepAlive => Absorbed(TransportOrEcho),
-        T::ConversationReset | T::PromptSuggestion | T::ToolProgress | T::ToolUseSummary => {
+        T::ConversationReset | T::PromptSuggestion | T::ToolUseSummary => {
             Absorbed(UnimplementedFeature)
         }
     }

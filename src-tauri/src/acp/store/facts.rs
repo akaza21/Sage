@@ -149,20 +149,27 @@ pub(crate) fn publish_send_neutral_projection(
     chat_id: &str,
     session_id: &str,
     revision: ProjectionRevision,
-    now_millis: i64,
+    _now_millis: i64,
 ) -> Result<(), StoreError> {
     let intent: i64 = transaction.query_row(
         "SELECT intent_revision FROM chats WHERE project_id=?1 AND id=?2",
         params![project_id, chat_id],
         |row| row.get(0),
     )?;
-    publish_projection(
-        transaction,
-        project_id,
-        chat_id,
-        session_id,
-        revision,
-        now_millis,
+    ensure_one(
+        transaction.execute(
+            "UPDATE chats SET projection_revision=?3 WHERE project_id=?1 AND id=?2 AND projection_revision<?3",
+            params![project_id, chat_id, revision.get() as i64],
+        )?,
+        "chat projection",
+    )?;
+    crate::turn_workspace::settle_terminal(transaction, session_id)?;
+    ensure_one(
+        transaction.execute(
+            "UPDATE agent_sessions SET projection_revision=?2 WHERE id=?1 AND projection_revision<?2",
+            params![session_id, revision.get() as i64],
+        )?,
+        "session projection",
     )?;
     ensure_one(
         transaction.execute(

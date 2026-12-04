@@ -1,15 +1,83 @@
 import mermaid from "mermaid";
 import { sanitizeSvgMarkup, type SanitizedSvg } from "./svgSanitizer";
 
-let initialized = false;
+let initializedTheme: "dark" | "light" | null = null;
 let renderCounter = 0;
 
+const MERMAID_FONT = 'Inter, "Segoe UI", system-ui, -apple-system, sans-serif';
+
+function activeMermaidTheme(): "dark" | "light" {
+  return document.documentElement.getAttribute("data-theme") === "light"
+    ? "light"
+    : "dark";
+}
+
+function themeVariablesFor(mode: "dark" | "light") {
+  if (mode === "light") {
+    return {
+      darkMode: false,
+      background: "#ffffff",
+      primaryColor: "#eef4fc",
+      primaryTextColor: "#14161a",
+      primaryBorderColor: "#2d6cdf",
+      lineColor: "#525866",
+      textColor: "#14161a",
+      mainBkg: "#eef4fc",
+      nodeBorder: "#2d6cdf",
+      clusterBkg: "#f5f7fa",
+      clusterBorder: "#c5ccd8",
+      edgeLabelBackground: "#ffffff",
+      secondaryColor: "#f3f5f8",
+      secondaryTextColor: "#1f232b",
+      tertiaryColor: "#eef0f4",
+      noteBkgColor: "#f5f8ff",
+      noteTextColor: "#1f232b",
+      noteBorderColor: "#b8c7e0",
+      actorBkg: "#eef4fc",
+      actorBorder: "#2d6cdf",
+      actorTextColor: "#14161a",
+      signalColor: "#374151",
+      signalTextColor: "#14161a",
+      labelTextColor: "#14161a",
+      fontFamily: MERMAID_FONT,
+    };
+  }
+  return {
+    darkMode: true,
+    background: "#111114",
+    primaryColor: "#1a2433",
+    primaryTextColor: "#f3f4f6",
+    primaryBorderColor: "#4c9df3",
+    lineColor: "#8c93a3",
+    textColor: "#f3f4f6",
+    mainBkg: "#1a2433",
+    nodeBorder: "#4c9df3",
+    clusterBkg: "#15171e",
+    clusterBorder: "#3a455a",
+    edgeLabelBackground: "#15171e",
+    secondaryColor: "#1b1d24",
+    secondaryTextColor: "#e5e7eb",
+    tertiaryColor: "#15171e",
+    noteBkgColor: "#1c2330",
+    noteTextColor: "#e5e7eb",
+    noteBorderColor: "#3a455a",
+    actorBkg: "#1a2433",
+    actorBorder: "#4c9df3",
+    actorTextColor: "#f3f4f6",
+    signalColor: "#c8cfdc",
+    signalTextColor: "#f3f4f6",
+    labelTextColor: "#f3f4f6",
+    fontFamily: MERMAID_FONT,
+  };
+}
+
 function ensureInitialized() {
-  if (initialized) return;
+  const mode = activeMermaidTheme();
+  if (initializedTheme === mode) return;
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
-    theme: "dark",
+    theme: "base",
     htmlLabels: false,
     flowchart: {
       htmlLabels: false,
@@ -28,23 +96,9 @@ function ensureInitialized() {
     class: {
       useMaxWidth: false,
     },
-    themeVariables: {
-      darkMode: true,
-      background: "#111114",
-      primaryColor: "#1a2433",
-      primaryTextColor: "#f3f4f6",
-      primaryBorderColor: "#4c9df3",
-      lineColor: "#8c93a3",
-      secondaryColor: "#1b1d24",
-      secondaryTextColor: "#e5e7eb",
-      tertiaryColor: "#15171e",
-      noteBkgColor: "#1c2330",
-      noteTextColor: "#e5e7eb",
-      noteBorderColor: "#3a455a",
-      fontFamily: "var(--font-family-ui, system-ui, sans-serif)",
-    },
+    themeVariables: themeVariablesFor(mode),
   });
-  initialized = true;
+  initializedTheme = mode;
 }
 
 export async function renderMermaidToSvg(

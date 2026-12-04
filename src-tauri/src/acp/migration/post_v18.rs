@@ -19,5 +19,6 @@ pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
     sign_in_evidence_indexes::apply(connection)?;
     agent_file_writes::apply(connection)?;
     catalog_capabilities::apply(connection)?;
-    turn_usage_limit_reset::apply(connection)
+    turn_usage_limit_reset::apply(connection)?;
+    delegation_and_limits::apply(connection)
 }

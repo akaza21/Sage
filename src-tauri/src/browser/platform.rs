@@ -57,7 +57,7 @@ impl BrowserPlatformBridge for NativePlatformBridge {
             "Page.captureScreenshot",
             r#"{"format":"jpeg","quality":50,"fromSurface":true}"#,
             262_144,
-            Duration::from_millis(200),
+            Duration::from_millis(350),
         )
         .ok()?;
         parse_cover_snapshot_json(&raw)

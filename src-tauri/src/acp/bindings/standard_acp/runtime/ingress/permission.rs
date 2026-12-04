@@ -67,7 +67,9 @@ impl StandardAcpRuntime {
         let turn_request_id = active.turn.as_ref().expect("active turn").request_id;
         let approved_path = workspace_edit_path(&value, &self.workspace_root);
         let created_file_content = created_file_content(&value, approved_path.as_deref());
-        if self.permissions.len() >= 8 {
+        if self.permissions.len()
+            >= sage_core::limits::LIMITS.queues.server_requests_per_session as usize
+        {
             let retired = self
                 .permissions
                 .iter()
@@ -244,9 +246,11 @@ const BUILTIN_SAGE_BROWSER_TOOLS: [&str; 10] = [
 ];
 
 fn is_builtin_sage_mcp_tool(server: &str, tool: &str) -> bool {
-    server == BUILTIN_SAGE_MCP_SERVER
+    (server == BUILTIN_SAGE_MCP_SERVER
         && (crate::acp::artifacts::is_artifact_tool(tool)
-            || BUILTIN_SAGE_BROWSER_TOOLS.contains(&tool))
+            || BUILTIN_SAGE_BROWSER_TOOLS.contains(&tool)))
+        || (server == crate::acp::delegation::AGENTS_MCP_SERVER_NAME
+            && crate::acp::delegation::is_agents_tool(tool))
 }
 
 pub(super) fn is_tracked_builtin_sage_mcp(

@@ -9,14 +9,18 @@ pub(super) fn append_snapshot(
     delta: &str,
 ) -> Result<String, AdapterRuntimeError> {
     let mut stream = snapshot.take().ok_or(AdapterRuntimeError::Operation)?;
-    stream
-        .len()
-        .checked_add(delta.len())
-        .filter(|size| within_item_limits(*size))
-        .ok_or(AdapterRuntimeError::BatchBytes)?;
-    stream
-        .push(delta)
-        .map_err(|_| AdapterRuntimeError::BatchBytes)?;
+    let max_bytes =
+        (LIMITS.wire.normalized_item_bytes as usize).min(LIMITS.wire.item_bytes_per_turn as usize);
+    let room = max_bytes.saturating_sub(stream.len());
+    if room > 0 {
+        let mut end = delta.len().min(room);
+        while end > 0 && !delta.is_char_boundary(end) {
+            end -= 1;
+        }
+        if end > 0 {
+            let _ = stream.push(&delta[..end]);
+        }
+    }
     let shown = bounded(stream.streaming())?;
     *snapshot = Some(stream);
     Ok(shown)

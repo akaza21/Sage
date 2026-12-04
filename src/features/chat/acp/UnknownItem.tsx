@@ -4,10 +4,14 @@ import type { AcpItem } from "../../../domain/acp";
 
 type UnknownProjectionItem = Extract<AcpItem, { kind: "unsupported" }>;
 
-export function UnknownItem({ item }: { item: UnknownProjectionItem }) {
+export function UnknownItem({
+  item: { lifecycle, payload },
+}: {
+  item: UnknownProjectionItem;
+}) {
   const descriptionId = useId();
-  const dialogNotice = item.payload.category === "pi_dialog_cancelled";
-  if (dialogNotice && item.lifecycle === "cancelled") {
+  const dialogNotice = payload.category === "pi_dialog_cancelled";
+  if (dialogNotice && lifecycle === "cancelled") {
     return (
       <p
         className="acp-unknown acp-lifecycle-notice"
@@ -15,7 +19,7 @@ export function UnknownItem({ item }: { item: UnknownProjectionItem }) {
         data-activity-state="cancelled"
         role="status"
       >
-        {item.payload.summary}
+        {payload.summary}
       </p>
     );
   }
@@ -33,9 +37,7 @@ export function UnknownItem({ item }: { item: UnknownProjectionItem }) {
       </span>
       <header>
         <strong>
-          {dialogNotice && item.payload.summary
-            ? item.payload.summary
-            : "Unsupported activity"}
+          {(dialogNotice && payload.summary) || "Unsupported activity"}
         </strong>
         <span
           className="acp-state"
@@ -48,9 +50,9 @@ export function UnknownItem({ item }: { item: UnknownProjectionItem }) {
       </header>
       <details className="acp-details">
         <summary>Activity details</summary>
-        {!dialogNotice ? <p>{item.payload.summary}</p> : null}
-        <span className="acp-unknown__category">{item.payload.category}</span>
-        {item.payload.truncated ? <span>Summary truncated</span> : null}
+        {!dialogNotice && <p>{payload.summary}</p>}
+        <span className="acp-unknown__category">{payload.category}</span>
+        {payload.truncated && <span>Summary truncated</span>}
       </details>
     </article>
   );

@@ -42,7 +42,7 @@ export function projectRootLabelKey(roots: readonly SummaryRoot[]): string {
 }
 
 export const MAX_AGENT_EDIT_SUMMARY_FILES = MAX_AGENT_DIFFS_PER_TURN;
-const MAX_PROJECTED_ITEMS_PER_TURN = 1_000;
+const MAX_PROJECTED_ITEMS_PER_TURN = 2_048;
 const MAX_CHANGES_PER_ITEM = MAX_AGENT_DIFFS_PER_TURN;
 const MAX_PATH_BYTES = 16 * 1024;
 const MAX_SUMMARY_BYTES = 64 * 1024;

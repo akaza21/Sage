@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { BrowserNewTab } from "./BrowserNewTab";
+import { BrowserNewTabHistorySections } from "./BrowserNewTabHistory";
 
 afterEach(cleanup);
 
@@ -82,4 +83,59 @@ it("disables chat-bound launchers on a draft while keeping Terminal and New page
   }
   expect(screen.getByRole("button", { name: "Terminal" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Browser tab" })).toBeEnabled();
+});
+
+it("renders frequently visited and recently visited history with navigation and Full history action", async () => {
+  const onNavigate = vi.fn();
+  const onOpenHistory = vi.fn();
+  const now = Date.now();
+  render(
+    <BrowserNewTab
+      suggestions={[{ url: "https://fallback.example/", title: "Fallback" }]}
+      onNavigate={onNavigate}
+      onNewTab={vi.fn()}
+      onTool={vi.fn()}
+      chatAvailable
+      sideChatAvailable
+      terminalAvailable
+    >
+      <BrowserNewTabHistorySections
+        history={{
+          frequent: [
+            {
+              url: "https://docs.rs/tokio",
+              title: "Tokio Docs",
+              favicon: null,
+              visitCount: 7,
+              lastVisitedAt: now - 60_000,
+            },
+          ],
+          recent: [
+            {
+              id: 42,
+              url: "https://github.com/sage/app",
+              title: "Sage Repo",
+              favicon: null,
+              visitedAt: now - 5 * 60_000,
+            },
+          ],
+        }}
+        onNavigate={onNavigate}
+        onOpenHistory={onOpenHistory}
+      />
+    </BrowserNewTab>,
+  );
+  expect(await screen.findByText("Frequently visited")).toBeTruthy();
+  expect(screen.getByText("Recently visited")).toBeTruthy();
+  expect(screen.queryByText("Suggested")).toBeNull();
+  expect(screen.getByLabelText("7 visits")).toHaveTextContent("7×");
+
+  fireEvent.click(screen.getByTitle("Tokio Docs — https://docs.rs/tokio"));
+  expect(onNavigate).toHaveBeenCalledWith("https://docs.rs/tokio");
+
+  fireEvent.click(screen.getByTitle("https://github.com/sage/app"));
+  expect(onNavigate).toHaveBeenCalledWith("https://github.com/sage/app");
+
+  fireEvent.click(screen.getByRole("button", { name: "Full history" }));
+  expect(onOpenHistory).toHaveBeenCalledOnce();
 });

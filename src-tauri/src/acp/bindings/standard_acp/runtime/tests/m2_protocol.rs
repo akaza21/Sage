@@ -1007,9 +1007,16 @@ fn config_options_bounds_cap_options_choices_and_labels() {
     let first = &cfg.config_options.as_slice()[0];
     assert!(first.name.as_str().chars().count() <= 256);
 
-    // 2. >64 choices in one option are capped to MAX_STANDARD_ACP_CHOICES (64) with labels <= 256 chars.
-    let many_choices: Vec<Value> = (0..80)
-        .map(|i| json!({"value": format!("val-{i}"), "name": format!("Choice {i} {long_label}")}))
+    // 2. >96 choices in one option are capped to MAX_STANDARD_ACP_CHOICES (96) with labels <= 256 chars.
+    let many_choices: Vec<Value> = (0..110)
+        .map(|i| {
+            let name = if i == 0 {
+                format!("Choice {i} {long_label}")
+            } else {
+                format!("Choice {i}")
+            };
+            json!({"value": format!("val-{i}"), "name": name})
+        })
         .collect();
     fix.runtime
         .ingest(
@@ -1039,7 +1046,7 @@ fn config_options_bounds_cap_options_choices_and_labels() {
     match &wide.config_options.as_slice()[0].kind {
         sage_acp_protocol::session_config::ConfigKind::Select { options, .. } => match options {
             sage_acp_protocol::session_config::Choices::Flat(choices) => {
-                assert_eq!(choices.as_slice().len(), 64);
+                assert_eq!(choices.as_slice().len(), 96);
                 assert!(choices.as_slice()[0].name.as_str().chars().count() <= 256);
             }
             _ => panic!("expected flat choices"),

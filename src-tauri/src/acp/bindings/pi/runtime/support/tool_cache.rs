@@ -31,17 +31,20 @@ impl PiRuntime {
         } else {
             payload_bytes(&payload)?
         };
-        let Some(bytes) = turn
+        let budget = LIMITS.wire.item_bytes_per_turn as usize;
+        let bytes = turn
             .tool_snapshot_bytes
-            .checked_sub(previous)
-            .and_then(|bytes| bytes.checked_add(next))
-            .filter(|bytes| *bytes <= LIMITS.wire.item_bytes_per_turn as usize)
-        else {
+            .saturating_sub(previous)
+            .saturating_add(next);
+        if bytes > budget {
             turn.tools.clear();
             turn.tool_snapshot_bytes = 0;
-            self.poisoned = true;
-            return Err(AdapterRuntimeError::BatchBytes);
-        };
+            if next <= budget && !terminal {
+                turn.tools.insert(external_id, payload);
+                turn.tool_snapshot_bytes = next;
+            }
+            return Ok(());
+        }
         if terminal {
             turn.tools.remove(&external_id);
         } else {

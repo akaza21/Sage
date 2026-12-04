@@ -182,6 +182,11 @@ pub(in crate::acp::bindings::claude::sdk) enum BridgeEvent {
     ToolRunning {
         id: String,
     },
+    ToolProgress {
+        id: String,
+        output: Option<String>,
+        progress: Option<String>,
+    },
     ToolFinish {
         id: String,
         name: String,

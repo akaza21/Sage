@@ -21,7 +21,6 @@ import {
 } from "./AgentArtifactPaneControls";
 import { showAgentPaneLauncher, useAgentPaneViewsFor } from "./agentPaneViews";
 import { lazyParts } from "../features/chat/lazyParts";
-import { activeArtifactForTarget } from "./agentArtifactTabPresentation";
 import { agentPreviewControllerOwner } from "./agentPreviewControllerOwner";
 import { loadSubagentSurface } from "./loadSubagentSurface";
 import {
@@ -79,8 +78,7 @@ export function AgentArtifactPane({
   const userOpenedBrowserTabId = useWorkbenchStore(
     (state) => state.userOpenedBrowserTabId,
   );
-  const activateTab = useWorkbenchStore((state) => state.activateTab);
-  const closeTab = useWorkbenchStore((state) => state.closeTab);
+  const { activateTab, closeTab } = useWorkbenchStore.getState();
   const paneRef = useRef<HTMLElement | null>(null);
   const [canvasNode, setCanvasNode] = useRetainedElement<HTMLDivElement>();
   const [localMaximized, setLocalMaximized] = useState(false);
@@ -204,9 +202,10 @@ export function AgentArtifactPane({
         container={canvasNode}
       />
     ) : null;
-  const activeArtifact = otherSelected
-    ? null
-    : activeArtifactForTarget(artifacts, selectedTarget);
+  const activeArtifact =
+    !otherSelected && selectedTarget?.kind === "tab"
+      ? (artifacts.find((a) => a.id === selectedTarget.tabId) ?? null)
+      : null;
   const activeArtifactAdmitted = Boolean(
     activeArtifact &&
     agentArtifactAdmitted(admissions, focusedOwner, activeArtifact.id),

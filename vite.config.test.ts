@@ -133,7 +133,6 @@ const REQUEST_ONLY_DYNAMIC_FACADES = [
   // File and folder rename load with the first rename.
   "src/app/fileRenameActions.ts",
   "src/features/files/resourceTrashContract.ts",
-  "src/features/browser/browserSuggestions.ts",
   "src/features/browser/browserClipboard.ts",
   "src/features/browser/BrowserFindControls.tsx",
   "src/features/browser/BrowserAnnotatePopover.tsx",
@@ -178,6 +177,7 @@ const REQUIRED_DYNAMIC_FACADES = [
   "src/features/browser/BrowserHistoryPage.tsx",
   // The Agent New tab page and its chat resource picker load on first use.
   "src/features/browser/BrowserNewTab.tsx",
+  "src/features/browser/BrowserNewTabHistory.tsx",
   "src/features/browser/BrowserSurface.tsx",
   // A live chat's own access loads beside its composer.
   "src/features/chat/ChatAccessSelection.tsx",
@@ -288,6 +288,7 @@ const REQUIRED_DYNAMIC_FACADES = [
   "src/workbench/AgentRailOptionsPopover.tsx",
   // The Create project dialog loads on the rail's first "+".
   "src/workbench/CreateProjectDialog.tsx",
+  "src/workbench/DelegatedSubthreads.tsx",
   "src/workbench/AgentTaskResources.tsx",
   "src/workbench/AgentArtifactHeader.tsx",
   "src/workbench/AgentArtifactOpenMenu.tsx",
@@ -316,6 +317,7 @@ const REQUIRED_DYNAMIC_FACADES = [
   "src/workbench/SourceControlView.tsx",
   "src/workbench/StatusBarDetails.tsx",
   "src/workbench/SubagentSurface.tsx",
+  "src/workbench/TerminalContextMenu.tsx",
   "src/workbench/TerminalDock.tsx",
   "src/workbench/TerminalDockShell.tsx",
   // Terminal controls load outside the shared workbench.
@@ -381,7 +383,6 @@ const DEFERRED_JS_FOLDED_FACADES = [
   "src/features/browser/ClosedBrowserSurface.tsx",
   "src/features/browser/attachBrowserPageContext.ts",
   "src/features/browser/browserClipboard.ts",
-  "src/features/browser/browserSuggestions.ts",
   "src/features/chat/ChatQueueRuntime.tsx",
   "src/features/files/FileConflictCompare.tsx",
   "src/features/files/FileMarkdownPreview.tsx",

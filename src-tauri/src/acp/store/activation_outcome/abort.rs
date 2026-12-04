@@ -7,8 +7,8 @@ use sage_acp_protocol::{
 
 use super::{
     MutationDisposition, SessionMutation, StoreError, activation_row, append_fact_payload,
-    duplicate, ensure_one, entity_revision_from_i64, next_projection_revision, update_chat,
-    valid_digest, verify_digests,
+    duplicate, ensure_one, entity_revision_from_i64, next_projection_revision,
+    update_chat_projection, valid_digest, verify_digests,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,12 +153,11 @@ pub(crate) fn abort_activation(
         projection,
         command.now_millis,
     )?;
-    update_chat(
+    update_chat_projection(
         &transaction,
         &command.project_id,
         &command.chat_id,
         projection,
-        command.now_millis,
     )?;
     transaction
         .commit()

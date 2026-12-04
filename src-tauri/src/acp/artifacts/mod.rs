@@ -1,4 +1,4 @@
-#![cfg_attr(not(any(windows, test)), allow(dead_code))]
+#![cfg_attr(not(windows), allow(dead_code))]
 
 pub(crate) mod mcp_tools;
 pub(crate) mod partial_json;
@@ -13,6 +13,7 @@ pub(crate) use mcp_tools::{
     ARTIFACT_MCP_FRAME_BYTES, ARTIFACT_STREAM_EVENT, ARTIFACT_TOOL_NAMES, ARTIFACT_UPDATED_EVENT,
     ArtifactCapability, ArtifactToolError, artifact_mcp_tools, is_artifact_tool,
 };
+#[cfg(windows)]
 pub(crate) use service::SessionArtifactCapability;
 pub(crate) use stream::{ArtifactStreamTracker, canonical_artifact_tool_name};
 pub(crate) use types::{

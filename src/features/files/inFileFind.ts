@@ -40,24 +40,16 @@ const NO_MATCHES: FindMatches = {
   truncated: false,
   contentLimitExceeded: false,
 };
+const fail = (error: FindError): FindMatches => ({ ...NO_MATCHES, error });
+
 const WORD = /[\p{L}\p{N}_]/u;
+const wordAt = (content: string, index: number) =>
+  WORD.test(content[index] ?? "");
 
-function escapeRegularExpression(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-}
-
-function wordAt(content: string, index: number): boolean {
-  return index >= 0 && index < content.length && WORD.test(content[index]!);
-}
-
-/**
- * In-file find regex rules on the WebView's engine: the request's case setting
- * wins, so inline flag groups such as `(?i:…)` are refused, and a pattern that
- * can match empty text is refused rather than yielding endless empty matches.
- */
 function compile(query: string, options: FindOptions): RegExp | FindError {
   const flags = options.caseSensitive ? "gu" : "giu";
-  if (!options.regex) return new RegExp(escapeRegularExpression(query), flags);
+  if (!options.regex)
+    return new RegExp(query.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), flags);
   if (/\(\?[a-z-]+:/u.test(query.replace(/\\./gu, ""))) return "inlineFlag";
   try {
     const expression = new RegExp(query, flags);
@@ -85,25 +77,23 @@ function expand(replacement: string, match: RegExpExecArray): string {
 export function findMatches(request: FindRequest): FindMatches {
   const { content, query, options, replacement } = request;
   const limit = request.limit ?? MAX_FIND_MATCHES;
-  // Check UTF-16 length first so exact UTF-8 validation never copies an
-  // unbounded string.
-  if (content.length > MAX_EDITABLE_CONTENT_BYTES) {
+  if (
+    content.length > MAX_EDITABLE_CONTENT_BYTES ||
+    utf8ByteLength(content) > MAX_EDITABLE_CONTENT_BYTES
+  ) {
     return { ...NO_MATCHES, contentLimitExceeded: true };
   }
-  if (query.length === 0 || query.length > MAX_FIND_QUERY_LENGTH) {
+  if (!query || query.length > MAX_FIND_QUERY_LENGTH) {
     return NO_MATCHES;
   }
-  if (utf8ByteLength(content) > MAX_EDITABLE_CONTENT_BYTES) {
-    return { ...NO_MATCHES, contentLimitExceeded: true };
-  }
   const expression = compile(query, options);
-  if (typeof expression === "string") {
-    return { ...NO_MATCHES, error: expression };
-  }
+  if (typeof expression === "string") return fail(expression);
   const ranges: number[] = [];
   const inserts: string[] = [];
-  const result = () =>
-    replacement === undefined ? { ranges } : { ranges, inserts };
+  const out = (truncated = false): FindMatches =>
+    replacement === undefined
+      ? { ...NO_MATCHES, ranges, truncated }
+      : { ...NO_MATCHES, ranges, inserts, truncated };
   // A literal query holds no line break, so it scans the text in one pass.
   for (let lineStart = 0; lineStart <= content.length;) {
     const newline = options.regex ? content.indexOf("\n", lineStart) : -1;
@@ -117,16 +107,14 @@ export function findMatches(request: FindRequest): FindMatches {
     for (const match of line.matchAll(expression)) {
       const from = lineStart + match.index;
       const to = from + match[0].length;
-      if (from === to) return { ...NO_MATCHES, error: "empty" };
+      if (from === to) return fail("empty");
       if (
         options.wholeWord &&
         (wordAt(content, from - 1) || wordAt(content, to))
       ) {
         continue;
       }
-      if (ranges.length === limit * 2) {
-        return { ...NO_MATCHES, ...result(), truncated: true };
-      }
+      if (ranges.length === limit * 2) return out(true);
       ranges.push(from, to);
       if (replacement !== undefined) {
         inserts.push(options.regex ? expand(replacement, match) : replacement);
@@ -135,7 +123,7 @@ export function findMatches(request: FindRequest): FindMatches {
     if (newline < 0) break;
     lineStart = newline + 1;
   }
-  return { ...NO_MATCHES, ...result() };
+  return out();
 }
 
 type Settle = (result: FindMatches | null) => void;
@@ -152,6 +140,10 @@ export function createFindWorkerClient(
   let running: { settle: Settle; timer: ReturnType<typeof setTimeout> } | null =
     null;
   let waiting: { request: FindRequest; settle: Settle } | null = null;
+  const dropWaiting = () => {
+    waiting?.settle(null);
+    waiting = null;
+  };
   const finish = (result: FindMatches | null) => {
     if (!running) return;
     clearTimeout(running.timer);
@@ -168,21 +160,21 @@ export function createFindWorkerClient(
     finish(result);
   };
   function start(request: FindRequest, settle: Settle) {
-    const timer = setTimeout(
-      () => stop({ ...NO_MATCHES, error: "timeout" }),
-      timeoutMs,
-    );
-    running = { settle, timer };
+    running = {
+      settle,
+      timer: setTimeout(() => stop(fail("timeout")), timeoutMs),
+    };
+    const unavailable = () => stop(fail("unavailable"));
     try {
       if (!worker) {
         worker = spawn();
         worker.onmessage = (event: MessageEvent<FindMatches>) =>
           finish(event.data);
-        worker.onerror = () => stop({ ...NO_MATCHES, error: "unavailable" });
+        worker.onerror = unavailable;
       }
       worker.postMessage(request);
     } catch {
-      stop({ ...NO_MATCHES, error: "unavailable" });
+      unavailable();
     }
   }
   return {
@@ -190,13 +182,12 @@ export function createFindWorkerClient(
     run(request: FindRequest): Promise<FindMatches | null> {
       return new Promise((settle) => {
         if (!running) return start(request, settle);
-        waiting?.settle(null);
+        dropWaiting();
         waiting = { request, settle };
       });
     },
     dispose() {
-      waiting?.settle(null);
-      waiting = null;
+      dropWaiting();
       stop(null);
     },
   };

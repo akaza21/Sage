@@ -145,34 +145,57 @@
     {
       "id": "frame-lf-split-every-byte",
       "steps": [
-        { "op": "awaitClient", "kind": "initialize" },
+        {
+          "op": "awaitClient",
+          "kind": "initialize"
+        },
         {
           "op": "emitKnownFrame",
           "shape": "initializeSuccess",
           "delimiter": "lf",
           "split": "everyByte"
         },
-        { "op": "exit", "code": 0 }
+        {
+          "op": "exit",
+          "code": 0
+        }
       ],
-      "oracle": { "terminal": "ready", "protocolViolation": false }
+      "oracle": {
+        "terminal": "ready",
+        "protocolViolation": false
+      }
     },
     {
       "id": "frame-crlf-accepted",
       "steps": [
-        { "op": "awaitClient", "kind": "initialize" },
+        {
+          "op": "awaitClient",
+          "kind": "initialize"
+        },
         {
           "op": "emitKnownFrame",
           "shape": "initializeSuccess",
           "delimiter": "crlf",
           "split": "none"
         },
-        { "op": "exit", "code": 0 }
+        {
+          "op": "exit",
+          "code": 0
+        }
       ],
-      "oracle": { "terminal": "ready", "protocolViolation": false }
+      "oracle": {
+        "terminal": "ready",
+        "protocolViolation": false
+      }
     },
     {
       "id": "frame-invalid-utf8",
-      "steps": [{ "op": "emitMalformed", "shape": "invalidUtf8" }],
+      "steps": [
+        {
+          "op": "emitMalformed",
+          "shape": "invalidUtf8"
+        }
+      ],
       "oracle": {
         "terminal": "failed",
         "protocolViolation": true,
@@ -181,7 +204,12 @@
     },
     {
       "id": "frame-nul",
-      "steps": [{ "op": "emitMalformed", "shape": "embeddedNul" }],
+      "steps": [
+        {
+          "op": "emitMalformed",
+          "shape": "embeddedNul"
+        }
+      ],
       "oracle": {
         "terminal": "failed",
         "protocolViolation": true,
@@ -191,7 +219,11 @@
     {
       "id": "frame-exact-1048576",
       "steps": [
-        { "op": "emitSizedFrame", "bytes": 1048576, "validJson": true }
+        {
+          "op": "emitSizedFrame",
+          "bytes": 1048576,
+          "validJson": true
+        }
       ],
       "oracle": {
         "protocolViolation": false,
@@ -201,7 +233,11 @@
     {
       "id": "frame-over-1048576",
       "steps": [
-        { "op": "emitSizedFrame", "bytes": 1048577, "validJson": true }
+        {
+          "op": "emitSizedFrame",
+          "bytes": 1048577,
+          "validJson": true
+        }
       ],
       "oracle": {
         "terminal": "failed",
@@ -212,32 +248,66 @@
     {
       "id": "frame-partial-eof",
       "steps": [
-        { "op": "emitMalformed", "shape": "partialJsonWithoutDelimiter" },
-        { "op": "closeStdout" }
+        {
+          "op": "emitMalformed",
+          "shape": "partialJsonWithoutDelimiter"
+        },
+        {
+          "op": "closeStdout"
+        }
       ],
-      "oracle": { "terminal": "failed", "protocolViolation": true }
+      "oracle": {
+        "terminal": "failed",
+        "protocolViolation": true
+      }
     },
     {
       "id": "frame-json-batch",
-      "steps": [{ "op": "emitMalformed", "shape": "topLevelArray" }],
-      "oracle": { "terminal": "failed", "protocolViolation": true }
+      "steps": [
+        {
+          "op": "emitMalformed",
+          "shape": "topLevelArray"
+        }
+      ],
+      "oracle": {
+        "terminal": "failed",
+        "protocolViolation": true
+      }
     },
     {
       "id": "frame-trailing-json",
-      "steps": [{ "op": "emitMalformed", "shape": "twoObjectsOneFrame" }],
-      "oracle": { "terminal": "failed", "protocolViolation": true }
+      "steps": [
+        {
+          "op": "emitMalformed",
+          "shape": "twoObjectsOneFrame"
+        }
+      ],
+      "oracle": {
+        "terminal": "failed",
+        "protocolViolation": true
+      }
     },
     {
       "id": "json-depth-32",
       "steps": [
-        { "op": "emitBoundedJson", "shape": "nestedObject", "depth": 32 }
+        {
+          "op": "emitBoundedJson",
+          "shape": "nestedObject",
+          "depth": 32
+        }
       ],
-      "oracle": { "structuralValidation": "accepted" }
+      "oracle": {
+        "structuralValidation": "accepted"
+      }
     },
     {
       "id": "json-depth-33",
       "steps": [
-        { "op": "emitBoundedJson", "shape": "nestedObject", "depth": 33 }
+        {
+          "op": "emitBoundedJson",
+          "shape": "nestedObject",
+          "depth": 33
+        }
       ],
       "oracle": {
         "terminal": "failed",
@@ -247,14 +317,24 @@
     {
       "id": "json-object-members-256",
       "steps": [
-        { "op": "emitBoundedJson", "shape": "objectMembers", "count": 256 }
+        {
+          "op": "emitBoundedJson",
+          "shape": "objectMembers",
+          "count": 256
+        }
       ],
-      "oracle": { "structuralValidation": "accepted" }
+      "oracle": {
+        "structuralValidation": "accepted"
+      }
     },
     {
       "id": "json-object-members-257",
       "steps": [
-        { "op": "emitBoundedJson", "shape": "objectMembers", "count": 257 }
+        {
+          "op": "emitBoundedJson",
+          "shape": "objectMembers",
+          "count": 257
+        }
       ],
       "oracle": {
         "terminal": "failed",
@@ -264,14 +344,24 @@
     {
       "id": "json-array-entries-512",
       "steps": [
-        { "op": "emitBoundedJson", "shape": "arrayEntries", "count": 512 }
+        {
+          "op": "emitBoundedJson",
+          "shape": "arrayEntries",
+          "count": 512
+        }
       ],
-      "oracle": { "structuralValidation": "accepted" }
+      "oracle": {
+        "structuralValidation": "accepted"
+      }
     },
     {
       "id": "json-array-entries-513",
       "steps": [
-        { "op": "emitBoundedJson", "shape": "arrayEntries", "count": 513 }
+        {
+          "op": "emitBoundedJson",
+          "shape": "arrayEntries",
+          "count": 513
+        }
       ],
       "oracle": {
         "terminal": "failed",
@@ -280,8 +370,16 @@
     },
     {
       "id": "json-duplicate-decoded-key",
-      "steps": [{ "op": "emitMalformed", "shape": "duplicateDecodedKey" }],
-      "oracle": { "terminal": "failed", "protocolViolation": true }
+      "steps": [
+        {
+          "op": "emitMalformed",
+          "shape": "duplicateDecodedKey"
+        }
+      ],
+      "oracle": {
+        "terminal": "failed",
+        "protocolViolation": true
+      }
     },
     {
       "id": "rpc-unknown-bounded-notification",
@@ -293,7 +391,10 @@
           "split": "none"
         }
       ],
-      "oracle": { "normalizedItem": "unsupported", "capabilityChange": false }
+      "oracle": {
+        "normalizedItem": "unsupported",
+        "capabilityChange": false
+      }
     },
     {
       "id": "rpc-unknown-request",
@@ -305,12 +406,18 @@
           "split": "none"
         }
       ],
-      "oracle": { "terminal": "failed", "permissionGranted": false }
+      "oracle": {
+        "terminal": "failed",
+        "permissionGranted": false
+      }
     },
     {
       "id": "turn-text-success",
       "steps": [
-        { "op": "awaitClient", "kind": "prompt" },
+        {
+          "op": "awaitClient",
+          "kind": "prompt"
+        },
         {
           "op": "emitKnownFrame",
           "shape": "textStart",
@@ -345,7 +452,10 @@
     {
       "id": "item-identical-terminal-duplicate",
       "steps": [
-        { "op": "awaitClient", "kind": "prompt" },
+        {
+          "op": "awaitClient",
+          "kind": "prompt"
+        },
         {
           "op": "emitKnownFrame",
           "shape": "toolCompletedA",
@@ -359,12 +469,19 @@
           "split": "none"
         }
       ],
-      "oracle": { "tool": "completed", "secondUpdate": "noOp", "factCount": 1 }
+      "oracle": {
+        "tool": "completed",
+        "secondUpdate": "noOp",
+        "factCount": 1
+      }
     },
     {
       "id": "item-conflicting-terminal-duplicate",
       "steps": [
-        { "op": "awaitClient", "kind": "prompt" },
+        {
+          "op": "awaitClient",
+          "kind": "prompt"
+        },
         {
           "op": "emitKnownFrame",
           "shape": "toolCompletedA",
@@ -387,7 +504,10 @@
     {
       "id": "item-late-delta-after-terminal",
       "steps": [
-        { "op": "awaitClient", "kind": "prompt" },
+        {
+          "op": "awaitClient",
+          "kind": "prompt"
+        },
         {
           "op": "emitKnownFrame",
           "shape": "textComplete",
@@ -401,7 +521,10 @@
           "split": "none"
         }
       ],
-      "oracle": { "lateUpdate": "discarded", "terminalReopened": false }
+      "oracle": {
+        "lateUpdate": "discarded",
+        "terminalReopened": false
+      }
     },
     {
       "id": "permission-identical-live-duplicate",
@@ -418,7 +541,10 @@
           "delimiter": "lf",
           "split": "none"
         },
-        { "op": "awaitClient", "kind": "permissionDecline" }
+        {
+          "op": "awaitClient",
+          "kind": "permissionDecline"
+        }
       ],
       "oracle": {
         "permission": "declined",
@@ -456,7 +582,10 @@
           "delimiter": "lf",
           "split": "none"
         },
-        { "op": "exit", "code": 7 }
+        {
+          "op": "exit",
+          "code": 7
+        }
       ],
       "oracle": {
         "session": "failed",
@@ -467,52 +596,94 @@
     {
       "id": "send-zero-byte-failure",
       "steps": [
-        { "op": "closeNativeStdin" },
+        {
+          "op": "closeNativeStdin"
+        },
         {
           "op": "emitKnownFrame",
           "shape": "stdinClosedBarrier",
           "delimiter": "lf",
           "split": "none"
         },
-        { "op": "exit", "code": 8 }
+        {
+          "op": "exit",
+          "code": 8
+        }
       ],
-      "oracle": { "retryCount": 1, "deliveryUnknown": false }
+      "oracle": {
+        "retryCount": 1,
+        "deliveryUnknown": false
+      }
     },
     {
       "id": "send-partial-write-failure",
       "steps": [
-        { "op": "injectStdinFailure", "afterBytes": 1 },
-        { "op": "sendPrompt", "bytes": 2 }
+        {
+          "op": "injectStdinFailure",
+          "afterBytes": 1
+        },
+        {
+          "op": "sendPrompt",
+          "bytes": 2
+        }
       ],
-      "oracle": { "turn": "deliveryUnknown", "automaticReplay": false }
+      "oracle": {
+        "turn": "deliveryUnknown",
+        "automaticReplay": false
+      }
     },
     {
       "id": "send-complete-uncorrelated-exit",
       "steps": [
-        { "op": "awaitClient", "kind": "prompt" },
-        { "op": "exit", "code": 10 }
+        {
+          "op": "awaitClient",
+          "kind": "prompt"
+        },
+        {
+          "op": "exit",
+          "code": 10
+        }
       ],
-      "oracle": { "turn": "deliveryUnknown", "automaticReplay": false }
+      "oracle": {
+        "turn": "deliveryUnknown",
+        "automaticReplay": false
+      }
     },
     {
       "id": "send-correlated-then-exit",
       "steps": [
-        { "op": "awaitClient", "kind": "prompt" },
+        {
+          "op": "awaitClient",
+          "kind": "prompt"
+        },
         {
           "op": "emitKnownFrame",
           "shape": "textStart",
           "delimiter": "lf",
           "split": "none"
         },
-        { "op": "exit", "code": 11 }
+        {
+          "op": "exit",
+          "code": 11
+        }
       ],
-      "oracle": { "turn": "interrupted", "deliveryUnknown": false }
+      "oracle": {
+        "turn": "interrupted",
+        "deliveryUnknown": false
+      }
     },
     {
       "id": "cancel-dispatch-at-capacity",
       "steps": [
-        { "op": "fillDriverData", "messages": 256, "bytes": 256 },
-        { "op": "dispatchCancel", "deadlineMs": 100 }
+        {
+          "op": "fillDriverData",
+          "messages": 256,
+          "bytes": 256
+        },
+        {
+          "op": "dispatchCancel",
+          "deadlineMs": 100
+        }
       ],
       "oracle": {
         "cancelDispatchMsMaximum": 100,
@@ -522,7 +693,10 @@
     {
       "id": "resume-success-once",
       "steps": [
-        { "op": "awaitClient", "kind": "initialize" },
+        {
+          "op": "awaitClient",
+          "kind": "initialize"
+        },
         {
           "op": "emitKnownFrame",
           "shape": "initializeSuccess",
@@ -554,7 +728,10 @@
     {
       "id": "resume-failure-no-second-attempt",
       "steps": [
-        { "op": "awaitClient", "kind": "initialize" },
+        {
+          "op": "awaitClient",
+          "kind": "initialize"
+        },
         {
           "op": "emitKnownFrame",
           "shape": "initializeSuccess",
@@ -585,14 +762,28 @@
     {
       "id": "descendants-exact-32",
       "steps": [
-        { "op": "spawnFixtureChildren", "count": 32 },
-        { "op": "awaitClient", "kind": "cancel" }
+        {
+          "op": "spawnFixtureChildren",
+          "count": 128
+        },
+        {
+          "op": "awaitClient",
+          "kind": "cancel"
+        }
       ],
-      "oracle": { "launchAccepted": true, "survivors": 0 }
+      "oracle": {
+        "launchAccepted": true,
+        "survivors": 0
+      }
     },
     {
       "id": "descendants-over-32",
-      "steps": [{ "op": "spawnFixtureChildren", "count": 33 }],
+      "steps": [
+        {
+          "op": "spawnFixtureChildren",
+          "count": 129
+        }
+      ],
       "oracle": {
         "terminal": "failed",
         "launchAccepted": false,
@@ -602,8 +793,13 @@
     {
       "id": "stale-project-generation-completion",
       "steps": [
-        { "op": "awaitClient", "kind": "prompt" },
-        { "op": "delayUntilIntentChanges" },
+        {
+          "op": "awaitClient",
+          "kind": "prompt"
+        },
+        {
+          "op": "delayUntilIntentChanges"
+        },
         {
           "op": "emitKnownFrame",
           "shape": "turnComplete",
@@ -619,7 +815,10 @@
     {
       "id": "native-activity-child-text",
       "steps": [
-        { "op": "awaitClient", "kind": "prompt" },
+        {
+          "op": "awaitClient",
+          "kind": "prompt"
+        },
         {
           "op": "emitKnownFrame",
           "shape": "parentToolStart",
@@ -636,7 +835,10 @@
           "delimiter": "lf",
           "split": "none"
         },
-        { "op": "awaitClient", "kind": "close" }
+        {
+          "op": "awaitClient",
+          "kind": "close"
+        }
       ],
       "oracle": {
         "itemOrigin": "harnessActivity",
@@ -654,7 +856,10 @@
           "split": "none"
         }
       ],
-      "oracle": { "projection": "accepted", "depth": 4 }
+      "oracle": {
+        "projection": "accepted",
+        "depth": 4
+      }
     },
     {
       "id": "native-activity-depth-5",
@@ -666,7 +871,10 @@
           "split": "none"
         }
       ],
-      "oracle": { "projection": "unsupported", "capabilityChange": false }
+      "oracle": {
+        "projection": "unsupported",
+        "capabilityChange": false
+      }
     },
     {
       "id": "native-activity-foreign-parent",
@@ -679,7 +887,10 @@
           "delimiter": "lf",
           "split": "none"
         },
-        { "op": "awaitClient", "kind": "close" }
+        {
+          "op": "awaitClient",
+          "kind": "close"
+        }
       ],
       "oracle": {
         "terminal": "failed",
@@ -689,7 +900,12 @@
     },
     {
       "id": "native-fork-capability-absent",
-      "steps": [{ "op": "awaitClient", "kind": "nativeFork" }],
+      "steps": [
+        {
+          "op": "awaitClient",
+          "kind": "nativeFork"
+        }
+      ],
       "oracle": {
         "result": "CapabilityUnavailable",
         "newChat": false,
@@ -699,9 +915,17 @@
     {
       "id": "native-fork-partial-write",
       "steps": [
-        { "op": "awaitClient", "kind": "nativeFork" },
-        { "op": "readRequestBytes", "bytes": 1 },
-        { "op": "closeStdin" }
+        {
+          "op": "awaitClient",
+          "kind": "nativeFork"
+        },
+        {
+          "op": "readRequestBytes",
+          "bytes": 1
+        },
+        {
+          "op": "closeStdin"
+        }
       ],
       "oracle": {
         "result": "deliveryUnknown",
@@ -712,7 +936,10 @@
     {
       "id": "native-fork-correlated-success",
       "steps": [
-        { "op": "awaitClient", "kind": "nativeFork" },
+        {
+          "op": "awaitClient",
+          "kind": "nativeFork"
+        },
         {
           "op": "emitKnownFrame",
           "shape": "nativeForkSuccess",
@@ -728,8 +955,16 @@
     },
     {
       "id": "native-steer-stale-turn",
-      "steps": [{ "op": "awaitClient", "kind": "nativeSteerStaleTurn" }],
-      "oracle": { "result": "IntentMismatch", "transportWrite": false }
+      "steps": [
+        {
+          "op": "awaitClient",
+          "kind": "nativeSteerStaleTurn"
+        }
+      ],
+      "oracle": {
+        "result": "IntentMismatch",
+        "transportWrite": false
+      }
     },
     {
       "id": "collaboration-unknown-operation",
@@ -748,12 +983,27 @@
     },
     {
       "id": "driver-data-messages-256",
-      "steps": [{ "op": "fillDriverData", "messages": 256, "bytes": 256 }],
-      "oracle": { "accepted": true, "retainedMessages": 256 }
+      "steps": [
+        {
+          "op": "fillDriverData",
+          "messages": 256,
+          "bytes": 256
+        }
+      ],
+      "oracle": {
+        "accepted": true,
+        "retainedMessages": 256
+      }
     },
     {
       "id": "driver-data-messages-257",
-      "steps": [{ "op": "fillDriverData", "messages": 257, "bytes": 257 }],
+      "steps": [
+        {
+          "op": "fillDriverData",
+          "messages": 257,
+          "bytes": 257
+        }
+      ],
       "oracle": {
         "accepted": false,
         "error": "RuntimeCapacity",
@@ -765,17 +1015,26 @@
       "steps": [
         {
           "op": "fillDriverData",
-          "repeatedMessageBytes": { "bytes": 8192, "count": 256 }
+          "repeatedMessageBytes": {
+            "bytes": 8192,
+            "count": 256
+          }
         }
       ],
-      "oracle": { "accepted": true, "retainedBytes": 2097152 }
+      "oracle": {
+        "accepted": true,
+        "retainedBytes": 2097152
+      }
     },
     {
       "id": "driver-data-bytes-2097153",
       "steps": [
         {
           "op": "fillDriverData",
-          "repeatedMessageBytes": { "bytes": 8192, "count": 255 },
+          "repeatedMessageBytes": {
+            "bytes": 8192,
+            "count": 255
+          },
           "additionalMessageBytes": [8193],
           "additionalMessageKinds": ["prompt"]
         }
@@ -790,8 +1049,16 @@
     {
       "id": "egress-frames-64",
       "steps": [
-        { "op": "fillEgressData", "frames": 56, "bytes": 168 },
-        { "op": "fillEgressControl", "frames": 8, "bytes": 24 }
+        {
+          "op": "fillEgressData",
+          "frames": 56,
+          "bytes": 168
+        },
+        {
+          "op": "fillEgressControl",
+          "frames": 8,
+          "bytes": 24
+        }
       ],
       "oracle": {
         "accepted": true,
@@ -802,8 +1069,16 @@
     {
       "id": "egress-frames-65",
       "steps": [
-        { "op": "fillEgressData", "frames": 56, "bytes": 168 },
-        { "op": "fillEgressControl", "frames": 9, "bytes": 27 }
+        {
+          "op": "fillEgressData",
+          "frames": 56,
+          "bytes": 168
+        },
+        {
+          "op": "fillEgressControl",
+          "frames": 9,
+          "bytes": 27
+        }
       ],
       "oracle": {
         "accepted": false,
@@ -813,7 +1088,13 @@
     },
     {
       "id": "egress-data-cannot-consume-control-reserve",
-      "steps": [{ "op": "fillEgressData", "frames": 57, "bytes": 1835011 }],
+      "steps": [
+        {
+          "op": "fillEgressData",
+          "frames": 57,
+          "bytes": 1835011
+        }
+      ],
       "oracle": {
         "accepted": false,
         "dataFramesMaximum": 56,
@@ -837,7 +1118,10 @@
           "bytes": 262144
         }
       ],
-      "oracle": { "accepted": true, "totalBytes": 2097152 }
+      "oracle": {
+        "accepted": true,
+        "totalBytes": 2097152
+      }
     },
     {
       "id": "egress-bytes-2097153",
@@ -855,13 +1139,22 @@
           "bytes": 262144
         }
       ],
-      "oracle": { "accepted": false, "totalBytesMaximum": 2097152 }
+      "oracle": {
+        "accepted": false,
+        "totalBytesMaximum": 2097152
+      }
     },
     {
       "id": "journal-batches-128",
       "steps": [
-        { "op": "fillJournalData", "batches": 120 },
-        { "op": "fillJournalControl", "batches": 8 }
+        {
+          "op": "fillJournalData",
+          "batches": 120
+        },
+        {
+          "op": "fillJournalControl",
+          "batches": 8
+        }
       ],
       "oracle": {
         "accepted": true,
@@ -872,14 +1165,28 @@
     {
       "id": "journal-batches-129",
       "steps": [
-        { "op": "fillJournalData", "batches": 120 },
-        { "op": "fillJournalControl", "batches": 9 }
+        {
+          "op": "fillJournalData",
+          "batches": 120
+        },
+        {
+          "op": "fillJournalControl",
+          "batches": 9
+        }
       ],
-      "oracle": { "accepted": false, "totalBatchesMaximum": 128 }
+      "oracle": {
+        "accepted": false,
+        "totalBatchesMaximum": 128
+      }
     },
     {
       "id": "journal-data-cannot-consume-control-reserve",
-      "steps": [{ "op": "fillJournalData", "batches": 121 }],
+      "steps": [
+        {
+          "op": "fillJournalData",
+          "batches": 121
+        }
+      ],
       "oracle": {
         "accepted": false,
         "dataBatchesMaximum": 120,
@@ -902,7 +1209,10 @@
           "bytes": 262144
         }
       ],
-      "oracle": { "accepted": true, "totalBytes": 4194304 }
+      "oracle": {
+        "accepted": true,
+        "totalBytes": 4194304
+      }
     },
     {
       "id": "journal-bytes-4194305",
@@ -920,40 +1230,70 @@
           "bytes": 262144
         }
       ],
-      "oracle": { "accepted": false, "totalBytesMaximum": 4194304 }
+      "oracle": {
+        "accepted": false,
+        "totalBytesMaximum": 4194304
+      }
     },
     {
       "id": "rpc-session-16-global-32",
       "steps": [
-        { "op": "reserveRpc", "sessions": 2, "perSession": 16, "global": 32 }
+        {
+          "op": "reserveRpc",
+          "sessions": 2,
+          "perSession": 16,
+          "global": 32
+        }
       ],
-      "oracle": { "accepted": true }
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "rpc-session-17",
       "steps": [
-        { "op": "reserveRpc", "sessions": 1, "perSession": 17, "global": 17 }
+        {
+          "op": "reserveRpc",
+          "sessions": 1,
+          "perSession": 17,
+          "global": 17
+        }
       ],
-      "oracle": { "accepted": false, "scope": "session", "maximum": 16 }
+      "oracle": {
+        "accepted": false,
+        "scope": "session",
+        "maximum": 16
+      }
     },
     {
       "id": "rpc-global-33",
       "steps": [
-        { "op": "reserveRpc", "sessions": 3, "perSession": 11, "global": 33 }
+        {
+          "op": "reserveRpc",
+          "sessions": 3,
+          "perSession": 11,
+          "global": 33
+        }
       ],
-      "oracle": { "accepted": false, "scope": "global", "maximum": 32 }
+      "oracle": {
+        "accepted": false,
+        "scope": "global",
+        "maximum": 32
+      }
     },
     {
       "id": "server-requests-session-8-global-16",
       "steps": [
         {
           "op": "reserveServerRequests",
-          "sessions": 2,
-          "perSession": 8,
-          "global": 16
+          "sessions": 4,
+          "perSession": 32,
+          "global": 128
         }
       ],
-      "oracle": { "accepted": true }
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "server-requests-session-9",
@@ -961,23 +1301,31 @@
         {
           "op": "reserveServerRequests",
           "sessions": 1,
-          "perSession": 9,
-          "global": 9
+          "perSession": 33,
+          "global": 33
         }
       ],
-      "oracle": { "accepted": false, "scope": "session", "maximum": 8 }
+      "oracle": {
+        "accepted": false,
+        "scope": "session",
+        "maximum": 32
+      }
     },
     {
       "id": "server-requests-global-17",
       "steps": [
         {
           "op": "reserveServerRequests",
-          "sessions": 3,
-          "perSession": 6,
-          "global": 17
+          "sessions": 5,
+          "perSession": 26,
+          "global": 129
         }
       ],
-      "oracle": { "accepted": false, "scope": "global", "maximum": 16 }
+      "oracle": {
+        "accepted": false,
+        "scope": "global",
+        "maximum": 128
+      }
     },
     {
       "id": "runtime-tasks-session-16-global-64",
@@ -989,7 +1337,9 @@
           "global": 64
         }
       ],
-      "oracle": { "accepted": true }
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "runtime-tasks-session-17",
@@ -1001,7 +1351,11 @@
           "global": 17
         }
       ],
-      "oracle": { "accepted": false, "scope": "session", "maximum": 16 }
+      "oracle": {
+        "accepted": false,
+        "scope": "session",
+        "maximum": 16
+      }
     },
     {
       "id": "runtime-tasks-global-65",
@@ -1013,34 +1367,40 @@
           "global": 65
         }
       ],
-      "oracle": { "accepted": false, "scope": "global", "maximum": 64 }
+      "oracle": {
+        "accepted": false,
+        "scope": "global",
+        "maximum": 64
+      }
     },
     {
       "id": "items-per-turn-512",
       "steps": [
         {
           "op": "persistItems",
-          "count": 512,
+          "count": 2048,
           "serializedPayloadBytesEach": 37,
-          "aggregateBytes": 18944
+          "aggregateBytes": 75776
         }
       ],
-      "oracle": { "accepted": true }
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "items-per-turn-513",
       "steps": [
         {
           "op": "persistItems",
-          "count": 513,
+          "count": 2049,
           "serializedPayloadBytesEach": 37,
-          "aggregateBytes": 18981
+          "aggregateBytes": 75813
         }
       ],
       "oracle": {
         "accepted": false,
         "error": "DatabaseCapacity",
-        "maximum": 512
+        "maximum": 2048
       }
     },
     {
@@ -1048,17 +1408,25 @@
       "steps": [
         {
           "op": "persistItems",
-          "repeatedItemBytes": { "bytes": 262144, "count": 32 }
+          "repeatedItemBytes": {
+            "bytes": 262144,
+            "count": 32
+          }
         }
       ],
-      "oracle": { "accepted": true }
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "item-bytes-per-turn-8388609",
       "steps": [
         {
           "op": "persistItems",
-          "repeatedItemBytes": { "bytes": 262144, "count": 31 },
+          "repeatedItemBytes": {
+            "bytes": 262144,
+            "count": 31
+          },
           "additionalItemBytes": [262108, 37]
         }
       ],
@@ -1072,26 +1440,52 @@
     },
     {
       "id": "activity-groups-32",
-      "steps": [{ "op": "persistActivities", "groups": 32, "nodes": 32 }],
-      "oracle": { "accepted": true }
+      "steps": [
+        {
+          "op": "persistActivities",
+          "groups": 128,
+          "nodes": 128
+        }
+      ],
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "activity-groups-33",
-      "steps": [{ "op": "persistActivities", "groups": 33, "nodes": 33 }],
+      "steps": [
+        {
+          "op": "persistActivities",
+          "groups": 129,
+          "nodes": 129
+        }
+      ],
       "oracle": {
         "accepted": false,
         "error": "DatabaseCapacity",
-        "maximum": 32
+        "maximum": 128
       }
     },
     {
       "id": "collaboration-receivers-32",
-      "steps": [{ "op": "persistCollaboration", "receivers": 32 }],
-      "oracle": { "accepted": true }
+      "steps": [
+        {
+          "op": "persistCollaboration",
+          "receivers": 32
+        }
+      ],
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "collaboration-receivers-33",
-      "steps": [{ "op": "persistCollaboration", "receivers": 33 }],
+      "steps": [
+        {
+          "op": "persistCollaboration",
+          "receivers": 33
+        }
+      ],
       "oracle": {
         "accepted": false,
         "error": "ProtocolLimit",
@@ -1100,25 +1494,51 @@
     },
     {
       "id": "activity-page-nodes-128",
-      "steps": [{ "op": "readActivityPage", "requestedNodes": 128 }],
-      "oracle": { "returnedNodesMaximum": 128, "continuationRequired": false }
+      "steps": [
+        {
+          "op": "readActivityPage",
+          "requestedNodes": 128
+        }
+      ],
+      "oracle": {
+        "returnedNodesMaximum": 128,
+        "continuationRequired": false
+      }
     },
     {
       "id": "activity-page-nodes-129",
-      "steps": [{ "op": "readActivityPage", "requestedNodes": 129 }],
-      "oracle": { "returnedNodesMaximum": 128, "continuationRequired": true }
+      "steps": [
+        {
+          "op": "readActivityPage",
+          "requestedNodes": 129
+        }
+      ],
+      "oracle": {
+        "returnedNodesMaximum": 128,
+        "continuationRequired": true
+      }
     },
     {
       "id": "activity-label-bytes-512",
       "steps": [
-        { "op": "persistActivity", "labelBytes": 512, "messageBytes": 0 }
+        {
+          "op": "persistActivity",
+          "labelBytes": 512,
+          "messageBytes": 0
+        }
       ],
-      "oracle": { "accepted": true }
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "activity-label-bytes-513",
       "steps": [
-        { "op": "persistActivity", "labelBytes": 513, "messageBytes": 0 }
+        {
+          "op": "persistActivity",
+          "labelBytes": 513,
+          "messageBytes": 0
+        }
       ],
       "oracle": {
         "accepted": false,
@@ -1129,14 +1549,24 @@
     {
       "id": "activity-message-bytes-16384",
       "steps": [
-        { "op": "persistActivity", "labelBytes": 1, "messageBytes": 16384 }
+        {
+          "op": "persistActivity",
+          "labelBytes": 1,
+          "messageBytes": 16384
+        }
       ],
-      "oracle": { "accepted": true }
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "activity-message-bytes-16385",
       "steps": [
-        { "op": "persistActivity", "labelBytes": 1, "messageBytes": 16385 }
+        {
+          "op": "persistActivity",
+          "labelBytes": 1,
+          "messageBytes": 16385
+        }
       ],
       "oracle": {
         "accepted": false,
@@ -1163,7 +1593,11 @@
     {
       "id": "runtime-epoch-request-mismatch",
       "steps": [
-        { "op": "insertServerRequest", "turnEpoch": 2, "requestEpoch": 1 }
+        {
+          "op": "insertServerRequest",
+          "turnEpoch": 2,
+          "requestEpoch": 1
+        }
       ],
       "oracle": {
         "accepted": false,
@@ -1188,7 +1622,13 @@
     },
     {
       "id": "runtime-epoch-activity-mismatch",
-      "steps": [{ "op": "insertActivity", "turnEpoch": 2, "activityEpoch": 1 }],
+      "steps": [
+        {
+          "op": "insertActivity",
+          "turnEpoch": 2,
+          "activityEpoch": 1
+        }
+      ],
       "oracle": {
         "accepted": false,
         "sqlite": "foreign-key",
@@ -1198,8 +1638,14 @@
     {
       "id": "runtime-epoch-reuse",
       "steps": [
-        { "op": "insertRuntimeEpoch", "runtimeEpoch": 1 },
-        { "op": "insertRuntimeEpoch", "runtimeEpoch": 1 }
+        {
+          "op": "insertRuntimeEpoch",
+          "runtimeEpoch": 1
+        },
+        {
+          "op": "insertRuntimeEpoch",
+          "runtimeEpoch": 1
+        }
       ],
       "oracle": {
         "accepted": false,
@@ -1210,9 +1656,18 @@
     {
       "id": "runtime-epoch-delete-reuse",
       "steps": [
-        { "op": "insertRuntimeEpoch", "runtimeEpoch": 1 },
-        { "op": "deleteRuntimeEpoch", "runtimeEpoch": 1 },
-        { "op": "insertRuntimeEpoch", "runtimeEpoch": 1 }
+        {
+          "op": "insertRuntimeEpoch",
+          "runtimeEpoch": 1
+        },
+        {
+          "op": "deleteRuntimeEpoch",
+          "runtimeEpoch": 1
+        },
+        {
+          "op": "insertRuntimeEpoch",
+          "runtimeEpoch": 1
+        }
       ],
       "oracle": {
         "deleteAccepted": false,
@@ -1223,8 +1678,16 @@
     {
       "id": "agent-session-nonterminal-chat-conflict",
       "steps": [
-        { "op": "insertAgentSession", "chatId": "chat-a", "state": "ready" },
-        { "op": "insertAgentSession", "chatId": "chat-a", "state": "created" }
+        {
+          "op": "insertAgentSession",
+          "chatId": "chat-a",
+          "state": "ready"
+        },
+        {
+          "op": "insertAgentSession",
+          "chatId": "chat-a",
+          "state": "created"
+        }
       ],
       "oracle": {
         "accepted": false,
@@ -1257,9 +1720,15 @@
           "state": "closed",
           "terminalAt": 2
         },
-        { "op": "updateAgentSession", "terminalAt": 3 }
+        {
+          "op": "updateAgentSession",
+          "terminalAt": 3
+        }
       ],
-      "oracle": { "accepted": false, "terminalAt": 2 }
+      "oracle": {
+        "accepted": false,
+        "terminalAt": 2
+      }
     },
     {
       "id": "turn-delivery-regression",
@@ -1268,17 +1737,33 @@
           "op": "advanceDelivery",
           "states": ["notWritten", "writing", "possibleBytes"]
         },
-        { "op": "advanceDelivery", "states": ["notWritten"] }
+        {
+          "op": "advanceDelivery",
+          "states": ["notWritten"]
+        }
       ],
-      "oracle": { "accepted": false, "deliveryState": "possibleBytes" }
+      "oracle": {
+        "accepted": false,
+        "deliveryState": "possibleBytes"
+      }
     },
     {
       "id": "terminal-turn-mutation",
       "steps": [
-        { "op": "insertTerminalTurn", "state": "completed", "terminalAt": 2 },
-        { "op": "updateTurn", "terminalAt": 3 }
+        {
+          "op": "insertTerminalTurn",
+          "state": "completed",
+          "terminalAt": 2
+        },
+        {
+          "op": "updateTurn",
+          "terminalAt": 3
+        }
       ],
-      "oracle": { "accepted": false, "terminalAt": 2 }
+      "oracle": {
+        "accepted": false,
+        "terminalAt": 2
+      }
     },
     {
       "id": "resolved-request-mutation",
@@ -1309,7 +1794,11 @@
           "resolvedAt": 2
         }
       ],
-      "oracle": { "accepted": false, "sqlite": "check", "durableRowsAdded": 0 }
+      "oracle": {
+        "accepted": false,
+        "sqlite": "check",
+        "durableRowsAdded": 0
+      }
     },
     {
       "id": "external-item-id-epoch-kind-conflict",
@@ -1327,14 +1816,24 @@
           "kind": "text"
         }
       ],
-      "oracle": { "accepted": false, "sqlite": "unique", "durableRowsAdded": 1 }
+      "oracle": {
+        "accepted": false,
+        "sqlite": "unique",
+        "durableRowsAdded": 1
+      }
     },
     {
       "id": "chat-lineage-mutation-delete",
       "steps": [
-        { "op": "insertChatLineage" },
-        { "op": "updateChatLineage" },
-        { "op": "deleteChatLineage" }
+        {
+          "op": "insertChatLineage"
+        },
+        {
+          "op": "updateChatLineage"
+        },
+        {
+          "op": "deleteChatLineage"
+        }
       ],
       "oracle": {
         "updateAccepted": false,
@@ -1345,14 +1844,28 @@
     {
       "id": "activity-identity-mutation",
       "steps": [
-        { "op": "insertActivity", "externalActivityId": "activity-a" },
-        { "op": "updateActivity", "externalActivityId": "activity-b" }
+        {
+          "op": "insertActivity",
+          "externalActivityId": "activity-a"
+        },
+        {
+          "op": "updateActivity",
+          "externalActivityId": "activity-b"
+        }
       ],
-      "oracle": { "accepted": false, "externalActivityId": "activity-a" }
+      "oracle": {
+        "accepted": false,
+        "externalActivityId": "activity-a"
+      }
     },
     {
       "id": "native-activity-foreign-parent-item",
-      "steps": [{ "op": "insertActivity", "parentItemOwner": "foreign-turn" }],
+      "steps": [
+        {
+          "op": "insertActivity",
+          "parentItemOwner": "foreign-turn"
+        }
+      ],
       "oracle": {
         "accepted": false,
         "sqlite": "foreign-key",
@@ -1362,8 +1875,16 @@
     {
       "id": "native-activity-conflicting-terminal",
       "steps": [
-        { "op": "terminalizeActivity", "state": "completed", "revision": 2 },
-        { "op": "terminalizeActivity", "state": "failed", "revision": 3 }
+        {
+          "op": "terminalizeActivity",
+          "state": "completed",
+          "revision": 2
+        },
+        {
+          "op": "terminalizeActivity",
+          "state": "failed",
+          "revision": 3
+        }
       ],
       "oracle": {
         "accepted": false,
@@ -1374,14 +1895,20 @@
     {
       "id": "chat-head-update-terminal-session",
       "steps": [
-        { "op": "insertChatHead", "sessionState": "ready" },
+        {
+          "op": "insertChatHead",
+          "sessionState": "ready"
+        },
         {
           "op": "terminalizeSession",
           "state": "closed",
           "via": "closing",
           "atomic": true
         },
-        { "op": "updateChatHead", "sameSession": true }
+        {
+          "op": "updateChatHead",
+          "sameSession": true
+        }
       ],
       "oracle": {
         "accepted": false,
@@ -1400,7 +1927,11 @@
           "childProject": "project-b"
         }
       ],
-      "oracle": { "accepted": false, "sqlite": "check", "durableRowsAdded": 0 }
+      "oracle": {
+        "accepted": false,
+        "sqlite": "check",
+        "durableRowsAdded": 0
+      }
     },
     {
       "id": "harness-version-round-trip",
@@ -1410,7 +1941,9 @@
           "bindingId": "simulator",
           "harnessVersion": "fixture-1.2.3"
         },
-        { "op": "reloadSession" }
+        {
+          "op": "reloadSession"
+        }
       ],
       "oracle": {
         "harnessVersion": "fixture-1.2.3",
@@ -1456,9 +1989,15 @@
     {
       "id": "verified-artifact-replacement-race",
       "steps": [
-        { "op": "openVerifiedArtifact" },
-        { "op": "replaceArtifactPath" },
-        { "op": "spawnFromVerifiedHandle" }
+        {
+          "op": "openVerifiedArtifact"
+        },
+        {
+          "op": "replaceArtifactPath"
+        },
+        {
+          "op": "spawnFromVerifiedHandle"
+        }
       ],
       "oracle": {
         "spawnedBytes": "original-verified",
@@ -1512,8 +2051,13 @@
     {
       "id": "permission-decline-persist-failure",
       "steps": [
-        { "op": "receivePermissionRequest" },
-        { "op": "injectSqliteFailure", "at": "declineCommit" }
+        {
+          "op": "receivePermissionRequest"
+        },
+        {
+          "op": "injectSqliteFailure",
+          "at": "declineCommit"
+        }
       ],
       "oracle": {
         "responseQueued": false,
@@ -1524,9 +2068,16 @@
     {
       "id": "permission-decline-queue-failure",
       "steps": [
-        { "op": "receivePermissionRequest" },
-        { "op": "commitDecline" },
-        { "op": "injectQueueFailure", "at": "declineResponse" }
+        {
+          "op": "receivePermissionRequest"
+        },
+        {
+          "op": "commitDecline"
+        },
+        {
+          "op": "injectQueueFailure",
+          "at": "declineResponse"
+        }
       ],
       "oracle": {
         "declineDurable": true,
@@ -1538,9 +2089,16 @@
     {
       "id": "permission-decline-encoding-failure",
       "steps": [
-        { "op": "receivePermissionRequest" },
-        { "op": "commitDecline" },
-        { "op": "injectEncodingFailure", "at": "declineResponse" }
+        {
+          "op": "receivePermissionRequest"
+        },
+        {
+          "op": "commitDecline"
+        },
+        {
+          "op": "injectEncodingFailure",
+          "at": "declineResponse"
+        }
       ],
       "oracle": {
         "declineDurable": true,
@@ -1609,7 +2167,9 @@
         {
           "op": "persistCapabilitySnapshot",
           "document": "canonicalLegacyDenyAll",
-          "replace": { "cancel": "false" }
+          "replace": {
+            "cancel": "false"
+          }
         }
       ],
       "oracle": {
@@ -1656,7 +2216,10 @@
           "removeKey": "sourceKind"
         }
       ],
-      "oracle": { "accepted": false, "durableRowsAdded": 0 }
+      "oracle": {
+        "accepted": false,
+        "durableRowsAdded": 0
+      }
     },
     {
       "id": "activity-provenance-wrong-type",
@@ -1664,22 +2227,37 @@
         {
           "op": "persistActivityProvenance",
           "document": "knownTool",
-          "replace": { "safeLabel": 1 }
+          "replace": {
+            "safeLabel": 1
+          }
         }
       ],
-      "oracle": { "accepted": false, "durableRowsAdded": 0 }
+      "oracle": {
+        "accepted": false,
+        "durableRowsAdded": 0
+      }
     },
     {
       "id": "json-nodes-16384",
       "steps": [
-        { "op": "emitBoundedJson", "shape": "nodeCount", "count": 16384 }
+        {
+          "op": "emitBoundedJson",
+          "shape": "nodeCount",
+          "count": 16384
+        }
       ],
-      "oracle": { "structuralValidation": "accepted" }
+      "oracle": {
+        "structuralValidation": "accepted"
+      }
     },
     {
       "id": "json-nodes-16385",
       "steps": [
-        { "op": "emitBoundedJson", "shape": "nodeCount", "count": 16385 }
+        {
+          "op": "emitBoundedJson",
+          "shape": "nodeCount",
+          "count": 16385
+        }
       ],
       "oracle": {
         "structuralValidation": "limitExceeded",
@@ -1689,14 +2267,24 @@
     {
       "id": "decoded-key-bytes-256",
       "steps": [
-        { "op": "emitBoundedJson", "shape": "decodedKeyBytes", "bytes": 256 }
+        {
+          "op": "emitBoundedJson",
+          "shape": "decodedKeyBytes",
+          "bytes": 256
+        }
       ],
-      "oracle": { "structuralValidation": "accepted" }
+      "oracle": {
+        "structuralValidation": "accepted"
+      }
     },
     {
       "id": "decoded-key-bytes-257",
       "steps": [
-        { "op": "emitBoundedJson", "shape": "decodedKeyBytes", "bytes": 257 }
+        {
+          "op": "emitBoundedJson",
+          "shape": "decodedKeyBytes",
+          "bytes": 257
+        }
       ],
       "oracle": {
         "structuralValidation": "limitExceeded",
@@ -1705,12 +2293,24 @@
     },
     {
       "id": "method-bytes-128",
-      "steps": [{ "op": "emitRpcMethod", "bytes": 128 }],
-      "oracle": { "structuralValidation": "accepted" }
+      "steps": [
+        {
+          "op": "emitRpcMethod",
+          "bytes": 128
+        }
+      ],
+      "oracle": {
+        "structuralValidation": "accepted"
+      }
     },
     {
       "id": "method-bytes-129",
-      "steps": [{ "op": "emitRpcMethod", "bytes": 129 }],
+      "steps": [
+        {
+          "op": "emitRpcMethod",
+          "bytes": 129
+        }
+      ],
       "oracle": {
         "structuralValidation": "limitExceeded",
         "terminal": "failed"
@@ -1719,14 +2319,24 @@
     {
       "id": "numeric-token-bytes-64",
       "steps": [
-        { "op": "emitBoundedJson", "shape": "numericTokenBytes", "bytes": 64 }
+        {
+          "op": "emitBoundedJson",
+          "shape": "numericTokenBytes",
+          "bytes": 64
+        }
       ],
-      "oracle": { "structuralValidation": "accepted" }
+      "oracle": {
+        "structuralValidation": "accepted"
+      }
     },
     {
       "id": "numeric-token-bytes-65",
       "steps": [
-        { "op": "emitBoundedJson", "shape": "numericTokenBytes", "bytes": 65 }
+        {
+          "op": "emitBoundedJson",
+          "shape": "numericTokenBytes",
+          "bytes": 65
+        }
       ],
       "oracle": {
         "structuralValidation": "limitExceeded",
@@ -1735,45 +2345,102 @@
     },
     {
       "id": "external-id-bytes-512",
-      "steps": [{ "op": "emitExternalId", "bytes": 512 }],
-      "oracle": { "accepted": true }
+      "steps": [
+        {
+          "op": "emitExternalId",
+          "bytes": 512
+        }
+      ],
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "external-id-bytes-513",
-      "steps": [{ "op": "emitExternalId", "bytes": 513 }],
-      "oracle": { "accepted": false, "error": "ProtocolLimit" }
+      "steps": [
+        {
+          "op": "emitExternalId",
+          "bytes": 513
+        }
+      ],
+      "oracle": {
+        "accepted": false,
+        "error": "ProtocolLimit"
+      }
     },
     {
       "id": "page-cursor-bytes-512",
-      "steps": [{ "op": "readPage", "cursorBytes": 512 }],
-      "oracle": { "accepted": true }
+      "steps": [
+        {
+          "op": "readPage",
+          "cursorBytes": 512
+        }
+      ],
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "page-cursor-bytes-513",
-      "steps": [{ "op": "readPage", "cursorBytes": 513 }],
-      "oracle": { "accepted": false, "error": "ProtocolLimit" }
+      "steps": [
+        {
+          "op": "readPage",
+          "cursorBytes": 513
+        }
+      ],
+      "oracle": {
+        "accepted": false,
+        "error": "ProtocolLimit"
+      }
     },
     {
       "id": "metadata-entries-64",
-      "steps": [{ "op": "emitMetadata", "entries": 64, "aggregateBytes": 128 }],
-      "oracle": { "accepted": true }
+      "steps": [
+        {
+          "op": "emitMetadata",
+          "entries": 64,
+          "aggregateBytes": 128
+        }
+      ],
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "metadata-entries-65",
-      "steps": [{ "op": "emitMetadata", "entries": 65, "aggregateBytes": 130 }],
-      "oracle": { "accepted": false, "error": "ProtocolLimit" }
+      "steps": [
+        {
+          "op": "emitMetadata",
+          "entries": 65,
+          "aggregateBytes": 130
+        }
+      ],
+      "oracle": {
+        "accepted": false,
+        "error": "ProtocolLimit"
+      }
     },
     {
       "id": "metadata-bytes-65536",
       "steps": [
-        { "op": "emitMetadata", "entries": 1, "aggregateBytes": 65536 }
+        {
+          "op": "emitMetadata",
+          "entries": 1,
+          "aggregateBytes": 65536
+        }
       ],
-      "oracle": { "accepted": true }
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "metadata-bytes-65537",
       "steps": [
-        { "op": "emitMetadata", "entries": 2, "entryBytes": [32768, 32769] }
+        {
+          "op": "emitMetadata",
+          "entries": 2,
+          "entryBytes": [32768, 32769]
+        }
       ],
       "oracle": {
         "accepted": false,
@@ -1783,12 +2450,24 @@
     },
     {
       "id": "prompt-bytes-100000",
-      "steps": [{ "op": "sendPrompt", "bytes": 100000 }],
-      "oracle": { "accepted": true }
+      "steps": [
+        {
+          "op": "sendPrompt",
+          "bytes": 100000
+        }
+      ],
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "prompt-bytes-100001",
-      "steps": [{ "op": "sendPrompt", "bytes": 100001 }],
+      "steps": [
+        {
+          "op": "sendPrompt",
+          "bytes": 100001
+        }
+      ],
       "oracle": {
         "accepted": false,
         "error": "ProtocolLimit",
@@ -1797,13 +2476,30 @@
     },
     {
       "id": "models-entries-128",
-      "steps": [{ "op": "emitModels", "entries": 128, "aggregateBytes": 256 }],
-      "oracle": { "accepted": true }
+      "steps": [
+        {
+          "op": "emitModels",
+          "entries": 128,
+          "aggregateBytes": 256
+        }
+      ],
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "models-entries-129",
-      "steps": [{ "op": "emitModels", "entries": 129, "aggregateBytes": 258 }],
-      "oracle": { "accepted": false, "error": "ProtocolLimit" }
+      "steps": [
+        {
+          "op": "emitModels",
+          "entries": 129,
+          "aggregateBytes": 258
+        }
+      ],
+      "oracle": {
+        "accepted": false,
+        "error": "ProtocolLimit"
+      }
     },
     {
       "id": "models-bytes-131072",
@@ -1811,10 +2507,16 @@
         {
           "op": "emitModels",
           "entries": 128,
-          "repeatedEntry": { "idBytes": 512, "nameBytes": 512, "count": 128 }
+          "repeatedEntry": {
+            "idBytes": 512,
+            "nameBytes": 512,
+            "count": 128
+          }
         }
       ],
-      "oracle": { "accepted": true }
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "models-bytes-131073",
@@ -1822,7 +2524,11 @@
         {
           "op": "emitModels",
           "entries": 129,
-          "repeatedEntry": { "idBytes": 512, "nameBytes": 512, "count": 127 },
+          "repeatedEntry": {
+            "idBytes": 512,
+            "nameBytes": 512,
+            "count": 127
+          },
           "entryBytes": [1023, 2]
         }
       ],
@@ -1834,12 +2540,24 @@
     },
     {
       "id": "normalized-item-bytes-262144",
-      "steps": [{ "op": "normalizeItem", "bytes": 262144 }],
-      "oracle": { "accepted": true }
+      "steps": [
+        {
+          "op": "normalizeItem",
+          "bytes": 262144
+        }
+      ],
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "normalized-item-bytes-262145",
-      "steps": [{ "op": "normalizeItem", "bytes": 262145 }],
+      "steps": [
+        {
+          "op": "normalizeItem",
+          "bytes": 262145
+        }
+      ],
       "oracle": {
         "accepted": false,
         "error": "ProtocolLimit",
@@ -1849,32 +2567,65 @@
     {
       "id": "tool-input-output-bytes-65536",
       "steps": [
-        { "op": "normalizeTool", "inputBytes": 65536, "outputBytes": 65536 }
+        {
+          "op": "normalizeTool",
+          "inputBytes": 65536,
+          "outputBytes": 65536
+        }
       ],
-      "oracle": { "accepted": true }
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "tool-input-bytes-65537",
       "steps": [
-        { "op": "normalizeTool", "inputBytes": 65537, "outputBytes": 1 }
+        {
+          "op": "normalizeTool",
+          "inputBytes": 65537,
+          "outputBytes": 1
+        }
       ],
-      "oracle": { "accepted": false, "error": "ProtocolLimit" }
+      "oracle": {
+        "accepted": false,
+        "error": "ProtocolLimit"
+      }
     },
     {
       "id": "tool-output-bytes-65537",
       "steps": [
-        { "op": "normalizeTool", "inputBytes": 1, "outputBytes": 65537 }
+        {
+          "op": "normalizeTool",
+          "inputBytes": 1,
+          "outputBytes": 65537
+        }
       ],
-      "oracle": { "accepted": false, "error": "ProtocolLimit" }
+      "oracle": {
+        "accepted": false,
+        "error": "ProtocolLimit"
+      }
     },
     {
       "id": "permission-payload-bytes-65536",
-      "steps": [{ "op": "emitPermissionPayload", "bytes": 65536 }],
-      "oracle": { "accepted": true, "permissionGranted": false }
+      "steps": [
+        {
+          "op": "emitPermissionPayload",
+          "bytes": 65536
+        }
+      ],
+      "oracle": {
+        "accepted": true,
+        "permissionGranted": false
+      }
     },
     {
       "id": "permission-payload-bytes-65537",
-      "steps": [{ "op": "emitPermissionPayload", "bytes": 65537 }],
+      "steps": [
+        {
+          "op": "emitPermissionPayload",
+          "bytes": 65537
+        }
+      ],
       "oracle": {
         "accepted": false,
         "permissionGranted": false,
@@ -1883,46 +2634,93 @@
     },
     {
       "id": "error-bytes-8192",
-      "steps": [{ "op": "normalizeError", "bytes": 8192 }],
-      "oracle": { "accepted": true }
+      "steps": [
+        {
+          "op": "normalizeError",
+          "bytes": 8192
+        }
+      ],
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "error-bytes-8193",
-      "steps": [{ "op": "normalizeError", "bytes": 8193 }],
-      "oracle": { "accepted": false, "retainedBytesMaximum": 8192 }
+      "steps": [
+        {
+          "op": "normalizeError",
+          "bytes": 8193
+        }
+      ],
+      "oracle": {
+        "accepted": false,
+        "retainedBytesMaximum": 8192
+      }
     },
     {
       "id": "unsupported-summary-bytes-16384",
-      "steps": [{ "op": "normalizeUnsupported", "bytes": 16384 }],
-      "oracle": { "accepted": true }
+      "steps": [
+        {
+          "op": "normalizeUnsupported",
+          "bytes": 16384
+        }
+      ],
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "unsupported-summary-bytes-16385",
-      "steps": [{ "op": "normalizeUnsupported", "bytes": 16385 }],
-      "oracle": { "accepted": false, "retainedBytesMaximum": 16384 }
+      "steps": [
+        {
+          "op": "normalizeUnsupported",
+          "bytes": 16385
+        }
+      ],
+      "oracle": {
+        "accepted": false,
+        "retainedBytesMaximum": 16384
+      }
     },
     {
       "id": "windows-job-processes-33",
-      "steps": [{ "op": "spawnTree", "roots": 1, "descendants": 32 }],
+      "steps": [
+        {
+          "op": "spawnTree",
+          "roots": 1,
+          "descendants": 128
+        }
+      ],
       "oracle": {
         "accepted": true,
-        "jobActiveProcesses": 33,
-        "descendantLedger": 32
+        "jobActiveProcesses": 129,
+        "descendantLedger": 128
       }
     },
     {
       "id": "windows-job-processes-34",
-      "steps": [{ "op": "spawnTree", "roots": 1, "descendants": 33 }],
+      "steps": [
+        {
+          "op": "spawnTree",
+          "roots": 1,
+          "descendants": 129
+        }
+      ],
       "oracle": {
         "accepted": false,
         "treeMustExit": true,
-        "jobActiveProcessMaximum": 33,
-        "descendantLedgerMaximum": 32
+        "jobActiveProcessMaximum": 129,
+        "descendantLedgerMaximum": 128
       }
     },
     {
       "id": "absolute-path-bytes-32768",
-      "steps": [{ "op": "mapNativePath", "absolutePathBytes": 32768 }],
+      "steps": [
+        {
+          "op": "mapNativePath",
+          "absolutePathBytes": 32768
+        }
+      ],
       "oracle": {
         "preFilesystemByteValidationAccepted": true,
         "webviewAbsolutePath": false
@@ -1930,7 +2728,12 @@
     },
     {
       "id": "absolute-path-bytes-32769",
-      "steps": [{ "op": "mapNativePath", "absolutePathBytes": 32769 }],
+      "steps": [
+        {
+          "op": "mapNativePath",
+          "absolutePathBytes": 32769
+        }
+      ],
       "oracle": {
         "accepted": false,
         "error": "ResourceLimit",
@@ -1939,12 +2742,25 @@
     },
     {
       "id": "relative-path-bytes-16384",
-      "steps": [{ "op": "mapNativePath", "relativePathBytes": 16384 }],
-      "oracle": { "accepted": true, "resourceRef": true }
+      "steps": [
+        {
+          "op": "mapNativePath",
+          "relativePathBytes": 16384
+        }
+      ],
+      "oracle": {
+        "accepted": true,
+        "resourceRef": true
+      }
     },
     {
       "id": "relative-path-bytes-16385",
-      "steps": [{ "op": "mapNativePath", "relativePathBytes": 16385 }],
+      "steps": [
+        {
+          "op": "mapNativePath",
+          "relativePathBytes": 16385
+        }
+      ],
       "oracle": {
         "accepted": false,
         "error": "ResourceLimit",
@@ -1954,38 +2770,74 @@
     {
       "id": "process-arguments-32",
       "steps": [
-        { "op": "launchShape", "argumentCount": 32, "argumentBytesTotal": 32 }
+        {
+          "op": "launchShape",
+          "argumentCount": 32,
+          "argumentBytesTotal": 32
+        }
       ],
-      "oracle": { "accepted": true }
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "process-arguments-33",
       "steps": [
-        { "op": "launchShape", "argumentCount": 33, "argumentBytesTotal": 33 }
+        {
+          "op": "launchShape",
+          "argumentCount": 33,
+          "argumentBytesTotal": 33
+        }
       ],
-      "oracle": { "accepted": false, "processCreated": false }
+      "oracle": {
+        "accepted": false,
+        "processCreated": false
+      }
     },
     {
       "id": "process-argument-bytes-8192",
-      "steps": [{ "op": "launchShape", "argumentBytes": [8192] }],
-      "oracle": { "accepted": true }
+      "steps": [
+        {
+          "op": "launchShape",
+          "argumentBytes": [8192]
+        }
+      ],
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "process-argument-bytes-8193",
-      "steps": [{ "op": "launchShape", "argumentBytes": [8193] }],
-      "oracle": { "accepted": false, "processCreated": false }
+      "steps": [
+        {
+          "op": "launchShape",
+          "argumentBytes": [8193]
+        }
+      ],
+      "oracle": {
+        "accepted": false,
+        "processCreated": false
+      }
     },
     {
       "id": "process-argument-total-32768",
       "steps": [
-        { "op": "launchShape", "argumentBytes": [8192, 8192, 8192, 8192] }
+        {
+          "op": "launchShape",
+          "argumentBytes": [8192, 8192, 8192, 8192]
+        }
       ],
-      "oracle": { "accepted": true }
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "process-argument-total-32769",
       "steps": [
-        { "op": "launchShape", "argumentBytes": [8192, 8192, 8192, 8192, 1] }
+        {
+          "op": "launchShape",
+          "argumentBytes": [8192, 8192, 8192, 8192, 1]
+        }
       ],
       "oracle": {
         "accepted": false,
@@ -2002,7 +2854,9 @@
           "environmentBytesTotal": 128
         }
       ],
-      "oracle": { "accepted": true }
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "environment-entries-65",
@@ -2013,7 +2867,10 @@
           "environmentBytesTotal": 130
         }
       ],
-      "oracle": { "accepted": false, "processCreated": false }
+      "oracle": {
+        "accepted": false,
+        "processCreated": false
+      }
     },
     {
       "id": "environment-key-bytes-256",
@@ -2024,7 +2881,9 @@
           "environmentValueBytes": 1
         }
       ],
-      "oracle": { "accepted": true }
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "environment-key-bytes-257",
@@ -2035,7 +2894,10 @@
           "environmentValueBytes": 1
         }
       ],
-      "oracle": { "accepted": false, "processCreated": false }
+      "oracle": {
+        "accepted": false,
+        "processCreated": false
+      }
     },
     {
       "id": "environment-value-bytes-8192",
@@ -2046,7 +2908,9 @@
           "environmentValueBytes": 8192
         }
       ],
-      "oracle": { "accepted": true }
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "environment-value-bytes-8193",
@@ -2057,7 +2921,10 @@
           "environmentValueBytes": 8193
         }
       ],
-      "oracle": { "accepted": false, "processCreated": false }
+      "oracle": {
+        "accepted": false,
+        "processCreated": false
+      }
     },
     {
       "id": "environment-total-bytes-32768",
@@ -2067,7 +2934,9 @@
           "environmentPairBytes": [8192, 8192, 8192, 8192]
         }
       ],
-      "oracle": { "accepted": true }
+      "oracle": {
+        "accepted": true
+      }
     },
     {
       "id": "environment-total-bytes-32769",
@@ -2085,12 +2954,25 @@
     },
     {
       "id": "stderr-line-bytes-16384",
-      "steps": [{ "op": "emitStderrLine", "bytes": 16384 }],
-      "oracle": { "accepted": true, "retainedLineBytes": 16384 }
+      "steps": [
+        {
+          "op": "emitStderrLine",
+          "bytes": 16384
+        }
+      ],
+      "oracle": {
+        "accepted": true,
+        "retainedLineBytes": 16384
+      }
     },
     {
       "id": "stderr-line-bytes-16385",
-      "steps": [{ "op": "emitStderrLine", "bytes": 16385 }],
+      "steps": [
+        {
+          "op": "emitStderrLine",
+          "bytes": 16385
+        }
+      ],
       "oracle": {
         "accepted": false,
         "retainedLineBytesMaximum": 16384,
@@ -2102,37 +2984,68 @@
       "steps": [
         {
           "op": "fillStderrRing",
-          "repeatedLineBytes": { "bytes": 16383, "count": 16 }
+          "repeatedLineBytes": {
+            "bytes": 16383,
+            "count": 16
+          }
         }
       ],
-      "oracle": { "retainedBytes": 262144 }
+      "oracle": {
+        "retainedBytes": 262144
+      }
     },
     {
       "id": "stderr-ring-bytes-262145",
       "steps": [
         {
           "op": "fillStderrRing",
-          "repeatedLineBytes": { "bytes": 16383, "count": 16 },
+          "repeatedLineBytes": {
+            "bytes": 16383,
+            "count": 16
+          },
           "finalLineBytes": 0
         }
       ],
-      "oracle": { "retainedBytesMaximum": 262144, "oldestBytesEvicted": 1 }
+      "oracle": {
+        "retainedBytesMaximum": 262144,
+        "oldestBytesEvicted": 1
+      }
     },
     {
       "id": "terminal-tail-bytes-32768",
-      "steps": [{ "op": "retainTerminalTail", "bytes": 32768 }],
-      "oracle": { "retainedBytes": 32768 }
+      "steps": [
+        {
+          "op": "retainTerminalTail",
+          "bytes": 32768
+        }
+      ],
+      "oracle": {
+        "retainedBytes": 32768
+      }
     },
     {
       "id": "terminal-tail-bytes-32769",
-      "steps": [{ "op": "retainTerminalTail", "bytes": 32769 }],
-      "oracle": { "retainedBytesMaximum": 32768, "oldestBytesEvicted": 1 }
+      "steps": [
+        {
+          "op": "retainTerminalTail",
+          "bytes": 32769
+        }
+      ],
+      "oracle": {
+        "retainedBytesMaximum": 32768,
+        "oldestBytesEvicted": 1
+      }
     },
     {
       "id": "migration-backup-failpoint-rollback",
       "steps": [
-        { "op": "runMigrationFailpoint", "at": "replacement-build" },
-        { "op": "restart" }
+        {
+          "op": "runMigrationFailpoint",
+          "at": "replacement-build"
+        },
+        {
+          "op": "restart"
+        }
       ],
       "oracle": {
         "oldSchemaReadable": true,
@@ -2170,7 +3083,12 @@
     },
     {
       "id": "migration-recovery-insufficient-space",
-      "steps": [{ "op": "runMigration", "freeBytes": 2254857830 }],
+      "steps": [
+        {
+          "op": "runMigration",
+          "freeBytes": 2254857830
+        }
+      ],
       "oracle": {
         "accepted": false,
         "error": "ResourceLimit",

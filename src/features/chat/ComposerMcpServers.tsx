@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useWorkbenchStore } from "../../app/store";
 import {
   mcpReconnectOffered,
   mcpSignInOffered,
@@ -204,6 +205,35 @@ export function ComposerMcpServers({
                 ) : (
                   <span className="composer-command-panel__detail">
                     Sign in to this server from a terminal.
+                    {request ? (
+                      <>
+                        {" "}
+                        <button
+                          type="button"
+                          className="pill-button pill-button--inline"
+                          onClick={() => {
+                            const wb = useWorkbenchStore;
+                            const handoff = {
+                              projectId: request.projectId,
+                              projectGeneration: String(
+                                wb.getState().projectGeneration,
+                              ),
+                              chatId: request.chatId,
+                              run: (
+                                type: ((text: string) => Promise<void>) | null,
+                              ) => {
+                                if (wb.getState().terminalHandoff === handoff)
+                                  wb.setState({ terminalHandoff: null });
+                                void type?.("claude mcp");
+                              },
+                            };
+                            wb.setState({ terminalHandoff: handoff });
+                          }}
+                        >
+                          Open terminal
+                        </button>
+                      </>
+                    ) : null}
                   </span>
                 )
               ) : actions?.reconnect && mcpReconnectOffered(server) ? (

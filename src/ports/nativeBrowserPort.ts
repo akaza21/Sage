@@ -218,7 +218,10 @@ export function browserAgentControl(
   return invokeNative("browser_control", { tabId, action });
 }
 
-export function browserZoom(tabId: string, percent: number): Promise<void> {
+export function browserZoom(
+  tabId: string,
+  percent: number,
+): Promise<string | null | void> {
   return invokeNative("browser_zoom", { tabId, percent });
 }
 

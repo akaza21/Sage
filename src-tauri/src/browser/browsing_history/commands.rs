@@ -4,7 +4,10 @@
 use serde::Deserialize;
 use tauri::State;
 
-use super::{BrowsingHistory, Cursor, MAX_PAGE, MAX_REMOVE, MAX_SEARCH_CHARS, VisitPage};
+use super::{
+    BrowsingHistory, Cursor, HistoryHighlights, MAX_HIGHLIGHTS, MAX_PAGE, MAX_REMOVE,
+    MAX_SEARCH_CHARS, VisitPage,
+};
 use crate::browser::BrowserState;
 
 #[derive(Debug, Deserialize)]
@@ -53,6 +56,34 @@ pub(crate) async fn browser_history_page(
     let query = admit_query(query)?;
     off_ui(state.browsing_history.clone(), move |history| {
         history.page(query.search, query.before, query.limit)
+    })
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct HighlightsQuery {
+    frequent_limit: u32,
+    recent_limit: u32,
+}
+
+fn admit_highlights_query(query: HighlightsQuery) -> Result<HighlightsQuery, String> {
+    if !(1..=MAX_HIGHLIGHTS).contains(&query.frequent_limit)
+        || !(1..=MAX_HIGHLIGHTS).contains(&query.recent_limit)
+    {
+        return Err("history highlights limit is out of range".into());
+    }
+    Ok(query)
+}
+
+#[tauri::command]
+pub(crate) async fn browser_history_highlights(
+    state: State<'_, BrowserState>,
+    query: HighlightsQuery,
+) -> Result<HistoryHighlights, String> {
+    let query = admit_highlights_query(query)?;
+    off_ui(state.browsing_history.clone(), move |history| {
+        history.highlights(query.frequent_limit, query.recent_limit)
     })
     .await
 }
@@ -116,5 +147,33 @@ mod tests {
         assert!(admit_ids(Vec::new()).is_err());
         assert!(admit_ids((0..=MAX_REMOVE as i64).collect()).is_err());
         assert_eq!(admit_ids(vec![3, 4]).unwrap(), vec![3, 4]);
+    }
+
+    #[test]
+    fn highlights_queries_are_bounded_and_closed() {
+        let query = |value| serde_json::from_value::<HighlightsQuery>(value);
+        assert!(
+            query(serde_json::json!({ "frequentLimit": 6, "recentLimit": 6, "extra": 1 })).is_err()
+        );
+        for bad in [0, MAX_HIGHLIGHTS + 1] {
+            assert!(
+                admit_highlights_query(
+                    query(serde_json::json!({ "frequentLimit": bad, "recentLimit": 4 })).unwrap()
+                )
+                .is_err()
+            );
+            assert!(
+                admit_highlights_query(
+                    query(serde_json::json!({ "frequentLimit": 4, "recentLimit": bad })).unwrap()
+                )
+                .is_err()
+            );
+        }
+        let admitted = admit_highlights_query(
+            query(serde_json::json!({ "frequentLimit": 6, "recentLimit": 8 })).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(admitted.frequent_limit, 6);
+        assert_eq!(admitted.recent_limit, 8);
     }
 }

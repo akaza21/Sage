@@ -122,35 +122,20 @@ export function subagentAge(updatedAt: number, now: number, active: boolean) {
 }
 
 function SubagentStatusIcon({ status }: { status: RecentAgent["status"] }) {
-  if (status === "starting" || status === "working") {
-    return (
-      <LoaderCircle
-        size={13}
-        className="agent-subagent-row__icon agent-subagent-row__spinner"
-        aria-hidden="true"
-      />
-    );
-  }
-  if (status === "done") {
-    return (
-      <Check
-        size={13}
-        className="agent-subagent-row__icon agent-subagent-row__check"
-        aria-hidden="true"
-      />
-    );
-  }
-  if (status === "stopped" || status === "failed") {
-    return (
-      <CircleX
-        size={13}
-        className="agent-subagent-row__icon agent-subagent-row__error"
-        aria-hidden="true"
-      />
-    );
-  }
+  const [Icon, mod] =
+    status === "starting" || status === "working"
+      ? [LoaderCircle, " agent-subagent-row__spinner"]
+      : status === "done"
+        ? [Check, " agent-subagent-row__check"]
+        : status === "stopped" || status === "failed"
+          ? [CircleX, " agent-subagent-row__error"]
+          : [Circle, ""];
   return (
-    <Circle size={13} className="agent-subagent-row__icon" aria-hidden="true" />
+    <Icon
+      size={13}
+      className={`agent-subagent-row__icon${mod}`}
+      aria-hidden="true"
+    />
   );
 }
 
@@ -163,56 +148,64 @@ export function SubagentResourceRows({
   page?: AcpChatPage | null;
   onSelect: () => void;
 }) {
-  const hasLive = agents.some((a) => liveAgent(a.status));
-  const now = useNow(hasLive);
+  const [showAll, setShowAll] = useState(false);
+  const now = useNow(agents.some((a) => liveAgent(a.status)));
   const times = page ? subagentTimes(page, agents) : null;
   const listRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const dialog = listRef.current?.closest<HTMLElement>('[role="dialog"]');
-    if (dialog && dialog === document.activeElement) {
-      focusPopoverDialog(dialog);
-    }
+    if (dialog && dialog === document.activeElement) focusPopoverDialog(dialog);
   }, []);
   return (
     <div ref={listRef} className="agent-task-header__agent-list">
-      {agents.map((agent, index) => {
-        const target = agent.target;
+      {(showAll ? agents : agents.slice(0, 4)).map((agent, i) => {
+        const { target, status } = agent;
         const Row = target ? "button" : "p";
         const time = times?.get(agent.id);
-        const age = time
-          ? `${Math.max(0, Math.floor(((liveAgent(agent.status) ? now : time.updatedAt) - time.startedAt) / 1_000))}s`
-          : null;
-        const displayLabel =
+        const age =
+          time && liveAgent(status)
+            ? ` · ${Math.max(0, Math.floor((now - time.startedAt) / 1_000))}s`
+            : null;
+        const label =
           agent.label === "Subagent" && agents.length > 1
-            ? `Subagent ${index + 1}`
+            ? `Subagent ${i + 1}`
             : agent.label;
         return (
           <Row
             className="agent-overview__row agent-task-header__agent agent-task-header__resource-row"
             key={agent.id}
-            title={displayLabel}
+            title={label}
             {...(target
               ? {
                   type: "button" as const,
-                  "aria-label": `Open subagent ${agent.label === "Subagent" ? `Subagent ${index + 1}, ${agent.status}` : agent.label}`,
+                  "aria-label": `Open subagent ${agent.label === "Subagent" ? `${label}, ${status}` : label}`,
                   onClick: () => {
-                    openSubagentTab({ ...target, label: displayLabel });
+                    openSubagentTab({ ...target, label });
                     onSelect();
                   },
                 }
               : {})}
           >
             <span className="agent-subagent-row__main">
-              <SubagentStatusIcon status={agent.status} />
-              <span className="agent-subagent-row__label">{displayLabel}</span>
+              <SubagentStatusIcon status={status} />
+              <span className="agent-subagent-row__label">{label}</span>
             </span>
             <span className="agent-subagent-row__status">
-              <span>{statusText[agent.status]}</span>
-              {age && liveAgent(agent.status) ? ` · ${age}` : null}
+              <span>{statusText[status]}</span>
+              {age}
             </span>
           </Row>
         );
       })}
+      {agents.length > 4 ? (
+        <button
+          type="button"
+          className="acp-ss-see-all"
+          onClick={() => setShowAll((v) => !v)}
+        >
+          {showAll ? "Show less" : "See all"}
+        </button>
+      ) : null}
     </div>
   );
 }

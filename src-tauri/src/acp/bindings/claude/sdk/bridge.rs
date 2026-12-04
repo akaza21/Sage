@@ -27,6 +27,7 @@ mod questions;
 mod runs;
 mod steer;
 mod stream_artifact;
+mod stream_tool;
 mod subagents;
 mod task_plan;
 mod tasks;

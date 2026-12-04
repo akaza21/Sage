@@ -9,8 +9,8 @@ use super::{
     MutationDisposition, StoreError,
     facts::{entity_revision_from_i64, next_projection_revision},
     sessions::{
-        CloseSessionCommand, SessionMutation, append_intent_fact, ensure_one, update_chat,
-        validate_chat_revision,
+        CloseSessionCommand, SessionMutation, append_intent_fact, ensure_one,
+        update_chat_projection, validate_chat_revision,
     },
     terminalize::terminalize_epoch,
 };
@@ -99,12 +99,11 @@ pub(crate) fn close_session(
         next_projection,
         command.now_millis,
     )?;
-    update_chat(
+    update_chat_projection(
         &transaction,
         &command.project_id,
         &command.chat_id,
         next_projection,
-        command.now_millis,
     )?;
     transaction
         .commit()
@@ -187,12 +186,11 @@ pub(crate) fn finalize_close_after_zero_process(
         .next()
         .map_err(|_| StoreError::CounterExhausted)?;
     ensure_one(transaction.execute("UPDATE agent_sessions SET state='closed',residency='cold',revision=?2,projection_revision=?3,updated_at=?4,terminal_at=?4 WHERE id=?1 AND state='closing'",params![command.session_id.as_str(),next.get() as i64,next_projection.get() as i64,command.now_millis])?,"session")?;
-    update_chat(
+    update_chat_projection(
         &transaction,
         &command.project_id,
         &command.chat_id,
         next_projection,
-        command.now_millis,
     )?;
     transaction
         .commit()

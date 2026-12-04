@@ -1,10 +1,7 @@
 use serde_json::Value;
 
 use crate::acp::bindings::pi::{
-    decode::{
-        EXTERNAL_ID_BYTES, MODEL_BYTES, MODEL_ENTRIES, MODEL_NAME_BYTES, bounded_string, opaque_id,
-        validate_opaque_text,
-    },
+    decode::{MODEL_BYTES, MODEL_ENTRIES, MODEL_NAME_BYTES, bounded_string, opaque_id},
     protocol::{AdapterError, ModelSummary, StateSnapshot},
 };
 
@@ -13,11 +10,22 @@ pub(in crate::acp::bindings::pi) fn parse_models(
 ) -> Result<Vec<ModelSummary>, AdapterError> {
     let models = value.get("models").unwrap_or(value);
     let models = models.as_array().ok_or(AdapterError::Malformed)?;
-    if models.len() > MODEL_ENTRIES {
-        return Err(AdapterError::Limit("model count"));
+    let mut admitted = Vec::with_capacity(models.len().min(MODEL_ENTRIES));
+    let mut total = 0_usize;
+    for model in models.iter().take(MODEL_ENTRIES) {
+        let parsed = parse_model(model)?;
+        let entry_bytes = parsed
+            .provider
+            .len()
+            .saturating_add(parsed.id.len())
+            .saturating_add(parsed.name.len());
+        if total.saturating_add(entry_bytes) > MODEL_BYTES {
+            break;
+        }
+        total = total.saturating_add(entry_bytes);
+        admitted.push(parsed);
     }
-    preflight_models(models)?;
-    models.iter().map(parse_model).collect()
+    Ok(admitted)
 }
 
 pub(super) fn parse_model(model: &Value) -> Result<ModelSummary, AdapterError> {
@@ -93,52 +101,4 @@ pub(in crate::acp::bindings::pi) fn parse_state(
             .unwrap_or(false),
         auto_compaction: value.get("autoCompactionEnabled").and_then(Value::as_bool),
     })
-}
-
-fn preflight_models(models: &[Value]) -> Result<(), AdapterError> {
-    let mut total = 0_usize;
-    for model in models {
-        let provider = optional_opaque(model.get("provider"))?;
-        let id = required_opaque(model.get("id").or_else(|| model.get("modelId")))?;
-        let name = model
-            .get("name")
-            .map(|value| required_text(Some(value)))
-            .transpose()?
-            .unwrap_or(id);
-        if name.len() > MODEL_NAME_BYTES {
-            return Err(AdapterError::Limit("text bytes"));
-        }
-        total = total
-            .checked_add(provider.len())
-            .and_then(|value| value.checked_add(id.len()))
-            .and_then(|value| value.checked_add(name.len()))
-            .ok_or(AdapterError::Limit("model bytes"))?;
-        if total > MODEL_BYTES {
-            return Err(AdapterError::Limit("model bytes"));
-        }
-    }
-    Ok(())
-}
-
-fn optional_opaque(value: Option<&Value>) -> Result<&str, AdapterError> {
-    let Some(value) = value else { return Ok("") };
-    let text = required_text(Some(value))?;
-    validate_opaque_text(text, EXTERNAL_ID_BYTES)?;
-    Ok(text)
-}
-
-fn required_opaque(value: Option<&Value>) -> Result<&str, AdapterError> {
-    let text = required_text(value)?;
-    validate_opaque_text(text, EXTERNAL_ID_BYTES)?;
-    Ok(text)
-}
-
-fn required_text(value: Option<&Value>) -> Result<&str, AdapterError> {
-    let text = value
-        .and_then(Value::as_str)
-        .ok_or(AdapterError::Malformed)?;
-    if text.contains('\0') {
-        return Err(AdapterError::Limit("text bytes"));
-    }
-    Ok(text)
 }

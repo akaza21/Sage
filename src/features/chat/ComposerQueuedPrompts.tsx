@@ -104,6 +104,7 @@ export function ComposerQueuedPrompts({
                     aria-label={`Retry queued message: ${prompt.text}`}
                     data-tooltip="Retry when ready"
                     disabled={disabled}
+                    onMouseDown={(event) => event.preventDefault()}
                     onClick={() => onRetry?.(prompt.id)}
                   >
                     <RotateCcw size={14} aria-hidden="true" />
@@ -125,6 +126,7 @@ export function ComposerQueuedPrompts({
                         : "Send now, without interrupting the agent"
                     }
                     disabled={disabled}
+                    onMouseDown={(event) => event.preventDefault()}
                     onClick={() => onSteer?.(prompt.id)}
                   >
                     <ArrowUp size={14} aria-hidden="true" />
@@ -137,6 +139,7 @@ export function ComposerQueuedPrompts({
                     aria-label={`Edit queued message: ${prompt.text}`}
                     data-tooltip="Edit"
                     disabled={disabled || busy}
+                    onMouseDown={(event) => event.preventDefault()}
                     onClick={() => {
                       onEdit(prompt.text);
                       onDelete?.(prompt.id);
@@ -158,6 +161,7 @@ export function ComposerQueuedPrompts({
                   disabled={
                     prompt.status === "saving" || prompt.status === "deleting"
                   }
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={() => deletePrompt(prompt.id)}
                 >
                   <Trash2 size={14} aria-hidden="true" />

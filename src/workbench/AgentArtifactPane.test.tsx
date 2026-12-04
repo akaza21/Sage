@@ -3405,4 +3405,53 @@ describe("Agent pane launcher, diagram views and Ask pill", () => {
     act(() => pinAgentChatOwner("chat-focused"));
     expect(onExpandedChange).not.toHaveBeenCalled();
   });
+
+  it("shows Artifacts (top 4 + See all), Changed files, and Subagents inside the + New tab launcher", async () => {
+    const { setChatArtifacts } =
+      await import("../features/artifacts/artifactStoreActions");
+    render(<AgentArtifactPane expanded />);
+    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    const launcher = await screen.findByRole("region", { name: "New tab" });
+    act(() => {
+      acpProjectionStoreFor("chat-focused").getState().applyAuthoritativePage(
+        {
+          projectId: focusedOwner.projectId,
+          chatId: focusedOwner.chatId,
+          projectGeneration: previewOwner.projectGeneration,
+        },
+        pageWithEdit(),
+      );
+      setChatArtifacts(
+        "chat-focused",
+        Array.from({ length: 5 }, (_, index) => ({
+          id: `art-${index + 1}`,
+          projectId: "project-a",
+          chatId: "chat-focused",
+          turnId: null,
+          title: `Artifact ${index + 1}`,
+          kind: index % 2 === 0 ? "markdown" : "html",
+          version: 1,
+          summary: `Summary ${index + 1}`,
+          actionable: true,
+          unresolvedAnnotationCount: 0,
+          resolvedAnnotationCount: 0,
+          createdAt: 1000 + index,
+          updatedAt: 2000 + index,
+          filePath: null,
+        })),
+      );
+    });
+    const artifactsSection = await within(launcher).findByRole("region", {
+      name: "Artifacts",
+    });
+    expect(within(artifactsSection).getByText("Artifact 5")).toBeVisible();
+    expect(within(artifactsSection).getByText("Artifact 2")).toBeVisible();
+    expect(within(artifactsSection).queryByText("Artifact 1")).toBeNull();
+    expect(
+      within(artifactsSection).getByRole("button", { name: "See all" }),
+    ).toBeVisible();
+    expect(
+      within(launcher).getByRole("region", { name: "Changed files" }),
+    ).toBeVisible();
+  });
 });

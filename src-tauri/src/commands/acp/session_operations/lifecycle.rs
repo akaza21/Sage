@@ -48,6 +48,11 @@ pub(crate) async fn close_acp_session_inner(
             },
         )
         .map_err(dispatch_error)?;
+    crate::acp::delegation::host::cancel_delegated_descendants(
+        state,
+        project_id.as_str(),
+        chat_id.as_str(),
+    );
     mutation_response(state, project_id, chat_id)
 }
 

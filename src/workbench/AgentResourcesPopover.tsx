@@ -1,34 +1,32 @@
 import { useMemo, type ReactNode, type RefObject } from "react";
 import { useStore } from "zustand";
-import {
-  Bot,
-  FileDiff,
-  FileText,
-  Folder,
-  GitBranch,
-  Globe2,
-} from "../ui/leanIcons";
-import { Workflow } from "../ui/leanIconNodesLazy";
+import { Bot, FileText, Folder, GitBranch, Globe2 } from "../ui/leanIcons";
 import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
-import { openAgentArtifact } from "../app/openAgentArtifact";
 import { useWorkbenchStore } from "../app/store";
-import {
-  useSubagentPaneStore,
-  validFocusedSubagentPage,
-} from "../app/subagentPaneStore";
+import { validFocusedSubagentPage } from "../app/subagentPaneStore";
 import { MenuPopover } from "../ui/MenuPopover";
-import { openAgentPaneView } from "./agentPaneViewOpen";
-import { openPaneBrowser } from "./AgentArtifactPaneControls";
+import { openPaneBrowser } from "./openPaneBrowser";
 import { useChatArtifacts } from "./chatArtifactsStore";
 import {
   AgentOverviewEntries,
-  diffStatsNode,
-  overviewHeading,
-  overviewRowButton,
   type OverviewRenderContext,
 } from "./AgentPaneLauncher";
+import {
+  ChatArtifactsSection,
+  ChatChangesSection,
+  openTaskChangeItem,
+  overviewHeading,
+  overviewRowButton,
+  sessionBelongsToChat,
+} from "./ChatOverviewSections";
+import { lazyParts } from "../features/chat/lazyParts";
+import type * as DelegatedChunk from "./DelegatedSubthreads";
 import { OverviewProgressSection } from "./OverviewProgressSection";
-import { projectTaskProgress, type TaskChange } from "./taskResourceProjection";
+import { projectTaskProgress } from "./taskResourceProjection";
+
+const DelegatedPart = lazyParts<
+  Pick<typeof DelegatedChunk, "OverviewSubthreadsSection">
+>(() => import("./DelegatedSubthreads"));
 
 export { AgentPaneLauncher } from "./AgentPaneLauncher";
 export { AgentPaneAskPill } from "./AgentPaneAskPill";
@@ -73,23 +71,6 @@ export function AgentResourcesPopover({
     () => projectTaskProgress(validPage ? page : null, chatId),
     [chatId, page, validPage],
   );
-  const clearSubagent = () => useSubagentPaneStore.getState().select(false);
-  const openItem = (
-    item: TaskChange,
-    target: "file" | "diff" | "workingTreeDiff",
-    finish: (run: () => void) => void,
-  ) =>
-    void openAgentArtifact({
-      owner: item.owner,
-      target,
-      resource: item.resource,
-      ...(item.diffRef ? { diffRef: item.diffRef } : {}),
-    }).then((opened) => {
-      if (opened) {
-        clearSubagent();
-        finish(() => {});
-      }
-    });
 
   const renderSections = ({
     page: renderPage,
@@ -98,198 +79,145 @@ export function AgentResourcesPopover({
     finish,
     launch,
   }: OverviewRenderContext): [ReactNode, ReactNode] => {
-    const visibleChanges = changes.slice(0, MAX_INLINE_CHANGES);
-    const isStale = (item: TaskChange) =>
-      !renderValidPage || item.owner.sessionId !== renderPage?.currentSessionId;
-    const itemKey = (item: TaskChange) =>
-      `${item.resource.rootId}:${item.label}`;
-    const harnessName = sessionContext.bindingId
-      ? (harnesses.find((entry) => entry.bindingId === sessionContext.bindingId)
-          ?.name ?? sessionContext.bindingId)
-      : null;
-    const harnessModelLabel = [harnessName, sessionContext.modelId]
-      .filter(Boolean)
-      .join(" · ");
-    const workspaceLabel = project?.name || project?.roots[0]?.name || "";
-    const hasSessionContext = Boolean(
-      harnessModelLabel || workspaceLabel || sessionContext.tools.length > 0,
+    const section = (label: string, body: ReactNode, className?: string) => (
+      <section aria-label={label} className={className}>
+        {overviewHeading(label)}
+        {body}
+      </section>
+    );
+    const harnessLabels = sessionContext.harnesses.map((entry) =>
+      [
+        harnesses.find((h) => h.bindingId === entry.bindingId)?.name ??
+          entry.bindingId,
+        entry.modelId,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );
+    const workspaceLabel = project?.name || project?.roots[0]?.name;
+    const row = (
+      key: string,
+      icon: ReactNode,
+      label: string,
+      title = label,
+    ) => (
+      <span key={key} className="agent-overview__row" title={title}>
+        {icon}
+        <span>{label}</span>
+      </span>
     );
     return [
       <>
-        {chatArtifacts.length > 0 ? (
-          <section aria-label="Artifacts">
-            {overviewHeading("Artifacts", chatArtifacts.length)}
-            {chatArtifacts.map((artifact) => {
-              const Icon =
-                artifact.kind === "diagram"
-                  ? Workflow
-                  : artifact.kind === "html"
-                    ? Globe2
-                    : FileText;
-              const detail =
-                artifact.unresolvedAnnotationCount > 0
-                  ? `v${artifact.version} · ${artifact.unresolvedAnnotationCount} open`
-                  : `v${artifact.version}`;
-              return overviewRowButton(
-                artifact.title,
-                <Icon size={15} aria-hidden="true" />,
-                () =>
-                  finish(() => {
-                    clearSubagent();
-                    openAgentPaneView(
-                      {
-                        chatId,
-                        kind: "artifact",
-                        title: artifact.title,
-                        source: artifact.id,
-                      },
-                      artifact.id,
-                    );
-                  }),
-                {
-                  key: artifact.id,
-                  ariaLabel: `Open artifact ${artifact.title}`,
-                  title: artifact.summary || artifact.title,
-                  detail,
-                },
-              );
-            })}
-          </section>
-        ) : null}
-        {visibleChanges.length > 0 ? (
-          <section aria-label="Changed files">
-            {overviewHeading("Changed files", changes.length)}
-            {visibleChanges.map((change) =>
-              overviewRowButton(
-                change.label,
-                <FileDiff size={15} aria-hidden="true" />,
-                () =>
-                  openItem(
-                    change,
-                    change.diffRef ? "diff" : "workingTreeDiff",
-                    finish,
-                  ),
-                {
-                  key: itemKey(change),
-                  cls: "agent-overview__change",
-                  ariaLabel: `Diff ${change.label}`,
-                  disabled: isStale(change),
-                  title: change.label,
-                  detail: diffStatsNode(change.additions, change.deletions),
-                },
-              ),
-            )}
-            {changes.length > MAX_INLINE_CHANGES ? (
-              <button
-                className="agent-task-header__view-all"
-                type="button"
-                onClick={() => finish(() => launch("changes", chatId))}
-              >
-                {`View all ${changes.length} changes`}
-              </button>
-            ) : null}
-          </section>
-        ) : null}
-        {outputs.length > 0 ? (
-          <section aria-label="Outputs">
-            {overviewHeading("Outputs")}
-            {outputs.map((output) => {
-              const stale = isStale(output);
-              return overviewRowButton(
-                output.label,
-                <FileText size={16} aria-hidden="true" />,
-                () => openItem(output, output.target, finish),
-                {
-                  key: itemKey(output),
-                  ariaLabel: `Open output ${output.label}`,
-                  disabled: stale,
-                  title: stale
-                    ? "This output belongs to an earlier session and cannot be opened here."
-                    : output.label,
-                },
-              );
-            })}
-          </section>
-        ) : null}
+        <ChatArtifactsSection
+          chatId={chatId}
+          artifacts={chatArtifacts}
+          onSelect={finish}
+        />
+        <ChatChangesSection
+          changes={changes}
+          validPage={renderValidPage}
+          page={renderPage}
+          finish={finish}
+          maxInline={MAX_INLINE_CHANGES}
+          onViewAll={() => finish(() => launch("changes", chatId))}
+        />
+        {outputs[0]
+          ? section(
+              "Outputs",
+              outputs.map((output) => {
+                const stale =
+                  !renderValidPage ||
+                  !sessionBelongsToChat(renderPage, output.owner.sessionId);
+                return overviewRowButton(
+                  output.label,
+                  <FileText size={16} aria-hidden="true" />,
+                  () => openTaskChangeItem(output, output.target, finish),
+                  {
+                    key: `${output.resource.rootId}:${output.label}`,
+                    ariaLabel: `Open output ${output.label}`,
+                    disabled: stale,
+                    title: stale
+                      ? "This output belongs to an earlier session and cannot be opened here."
+                      : output.label,
+                  },
+                );
+              }),
+            )
+          : null}
       </>,
       <>
-        {prs.length > 0 ? (
-          <section aria-label="Pull requests">
-            {overviewHeading("Pull requests")}
-            {prs.map((pr) =>
-              overviewRowButton(
-                pr.label,
-                <GitBranch size={15} aria-hidden="true" />,
-                () => finish(() => openPaneBrowser(pr.url, chatId)),
-                {
-                  key: pr.url,
-                  ariaLabel: `Open PR ${pr.label}`,
-                  title: pr.url,
-                },
+        {prs[0]
+          ? section(
+              "Pull requests",
+              prs.map((pr) =>
+                overviewRowButton(
+                  pr.label,
+                  <GitBranch size={15} aria-hidden="true" />,
+                  () => finish(() => openPaneBrowser(pr.url, chatId)),
+                  {
+                    key: pr.url,
+                    ariaLabel: `Open PR ${pr.label}`,
+                    title: pr.url,
+                  },
+                ),
               ),
-            )}
-          </section>
-        ) : null}
-        {sources.length > 0 ? (
-          <section aria-label="Sources">
-            {overviewHeading("Sources")}
-            {(showAllSources ? sources : sources.slice(-3)).map(
-              (source, index) => (
-                <span
-                  key={source.label + ":" + index}
-                  className="agent-overview__row"
-                  title={
-                    source.label + " - Recorded source; not a live browser link"
-                  }
-                >
-                  <Globe2 size={16} aria-hidden="true" />
-                  <span>{source.label}</span>
-                </span>
-              ),
-            )}
-            {sources.length > 3 ? (
-              <button
-                className="agent-task-header__view-all"
-                type="button"
-                onClick={onToggleSources}
-              >
-                {showAllSources ? "Show less" : "View all"}
-              </button>
-            ) : null}
-          </section>
-        ) : null}
-        {hasSessionContext ? (
-          <section
-            aria-label="Used in this session"
-            className="overview-session"
-          >
-            {overviewHeading("Used in this session")}
-            {harnessModelLabel ? (
-              <span className="agent-overview__row" title={harnessModelLabel}>
-                <Bot size={15} aria-hidden="true" />
-                <span>{harnessModelLabel}</span>
-              </span>
-            ) : null}
-            {workspaceLabel ? (
-              <span className="agent-overview__row" title={workspaceLabel}>
-                <Folder size={15} aria-hidden="true" />
-                <span>{workspaceLabel}</span>
-              </span>
-            ) : null}
-            {sessionContext.tools.length > 0 ? (
-              <div
-                className="overview-session__chips"
-                aria-label="Tools used in this session"
-              >
-                {sessionContext.tools.map((tool) => (
-                  <span key={tool} className="overview-session__chip">
-                    {tool}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-          </section>
-        ) : null}
+            )
+          : null}
+        {sources[0]
+          ? section(
+              "Sources",
+              <>
+                {(showAllSources ? sources : sources.slice(-3)).map(
+                  (source, index) =>
+                    row(
+                      `${source.label}:${index}`,
+                      <Globe2 size={16} aria-hidden="true" />,
+                      source.label,
+                      `${source.label} - Recorded source; not a live browser link`,
+                    ),
+                )}
+                {sources.length > 3 ? (
+                  <button
+                    className="agent-task-header__view-all"
+                    type="button"
+                    onClick={onToggleSources}
+                  >
+                    {showAllSources ? "Show less" : "View all"}
+                  </button>
+                ) : null}
+              </>,
+            )
+          : null}
+        {harnessLabels[0] || workspaceLabel || sessionContext.tools[0]
+          ? section(
+              "Used in this session",
+              <>
+                {harnessLabels.map((label) =>
+                  row(label, <Bot size={15} aria-hidden="true" />, label),
+                )}
+                {workspaceLabel
+                  ? row(
+                      "workspace",
+                      <Folder size={15} aria-hidden="true" />,
+                      workspaceLabel,
+                    )
+                  : null}
+                {sessionContext.tools[0] ? (
+                  <div
+                    className="overview-session__chips"
+                    aria-label="Tools used in this session"
+                  >
+                    {sessionContext.tools.map((tool) => (
+                      <span key={tool} className="overview-session__chip">
+                        {tool}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+              </>,
+              "overview-session",
+            )
+          : null}
       </>,
     ];
   };
@@ -310,6 +238,14 @@ export function AgentResourcesPopover({
         progress={progress}
         onDone={onDismiss}
       />
+      {project?.id ? (
+        <DelegatedPart
+          part="OverviewSubthreadsSection"
+          projectId={project.id}
+          parentChatId={chatId}
+          onDone={onDismiss}
+        />
+      ) : null}
       <AgentOverviewEntries
         chatId={chatId}
         onDone={onDismiss}

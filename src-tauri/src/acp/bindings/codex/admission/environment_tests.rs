@@ -10,6 +10,7 @@ use super::{AdmittedCodexBinding, CodexAdmissionUnavailable, ObservedLaunchInput
 struct LaunchState {
     variables: BTreeMap<String, String>,
     config: Result<Option<Vec<u8>>, CodexAdmissionUnavailable>,
+    #[cfg_attr(not(windows), allow(dead_code))]
     node: Option<PathBuf>,
 }
 
@@ -70,6 +71,7 @@ impl AdmittedCodexBinding {
         Self::admit_observed_with_inputs(executable, version, Arc::new(TestLaunchInputs::default()))
     }
 
+    #[cfg(windows)]
     pub(super) fn admit_observed_with_node_for_test(
         executable: PathBuf,
         version: String,
@@ -94,6 +96,7 @@ impl super::CodexBindingRegistration {
         )
     }
 
+    #[cfg(windows)]
     pub(crate) fn authenticate_observed_with_node_for_test(
         &self,
         executable: PathBuf,

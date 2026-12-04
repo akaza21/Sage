@@ -727,7 +727,8 @@ mod tests {
     #[test]
     fn exact_count_and_turn_byte_limits_reject_plus_one_without_committing() {
         let mut snapshots = CommandItemSnapshots::default();
-        let aggregate = "x ".repeat(8_192);
+        let aggregate = "x "
+            .repeat((LIMITS.wire.item_bytes_per_turn / LIMITS.wire.items_per_turn / 2) as usize);
         for index in 0..LIMITS.wire.items_per_turn {
             let item = command(json!({"aggregatedOutput":aggregate}));
             let id = format!("command-{index}");

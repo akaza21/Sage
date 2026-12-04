@@ -19,6 +19,18 @@ export interface BrowserHistoryPage {
   next: BrowserHistoryCursor | null;
 }
 
+export interface BrowserFrequentSite {
+  url: string;
+  title: string | null;
+  visitCount: number;
+  lastVisitedAt: number;
+}
+
+export interface BrowserHistoryHighlights {
+  frequent: BrowserFrequentSite[];
+  recent: BrowserVisit[];
+}
+
 export function browserHistoryPage(query: {
   search: string;
   before: BrowserHistoryCursor | null;

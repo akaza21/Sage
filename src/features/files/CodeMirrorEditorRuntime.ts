@@ -6,6 +6,7 @@ import {
 } from "@codemirror/language";
 import {
   Compartment,
+  EditorSelection,
   EditorState,
   Transaction,
   type Extension,
@@ -372,7 +373,10 @@ export function createCodeMirrorEditorRuntime(
       const head = Math.max(anchor, Math.min(end, view.state.doc.length));
       view.dispatch({
         selection: { anchor, head },
-        scrollIntoView: true,
+        effects: EditorView.scrollIntoView(
+          EditorSelection.range(anchor, head),
+          { y: "center" },
+        ),
       });
     },
     update: (props) => {

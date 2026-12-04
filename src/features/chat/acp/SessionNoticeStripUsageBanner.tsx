@@ -1,6 +1,6 @@
 // Named under SessionNoticeStrip so the bundler keeps it in that lazy chunk,
 // not the Agent workbench chunk (see vite.config.ts).
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type { AcpChatPage } from "../../../domain/acpProjection";
 import { CircleAlert, TriangleAlert } from "../../../ui/leanIcons";
@@ -89,7 +89,8 @@ export function UsageLimitBanner({ page }: { page: AcpChatPage }) {
 
 /** Quiet toolbar chip for MCP connection failures; lives in the bottom composer bar. */
 export function McpStatusChip({ page }: { page: AcpChatPage }) {
-  const [mcpBtn, setMcpBtn] = useState<HTMLButtonElement | null>(null);
+  const [mcpOpen, setMcpOpen] = useState(false);
+  const mcpBtnRef = useRef<HTMLButtonElement | null>(null);
   const all = page.sessionNotices ?? [];
   const mcp = all.filter(
     (n) =>
@@ -101,24 +102,25 @@ export function McpStatusChip({ page }: { page: AcpChatPage }) {
   return (
     <>
       <button
+        ref={mcpBtnRef}
         type="button"
         className="mcp-status-chip"
         data-level={mcp.some((n) => n.level === "error") ? "error" : undefined}
         aria-haspopup="dialog"
-        aria-expanded={!!mcpBtn}
+        aria-expanded={mcpOpen}
         aria-label={label}
         data-tooltip={`${mcp.length} MCP ${mcp.length === 1 ? "server" : "servers"} failed to connect`}
-        onClick={(e) => setMcpBtn(mcpBtn ? null : e.currentTarget)}
+        onClick={() => setMcpOpen((open) => !open)}
       >
         MCP {mcp.length}
       </button>
-      {mcpBtn && (
+      {mcpOpen && (
         <CommandPanelPart
           part="McpStatusPopover"
           boundChatId={page.chatId}
           notices={mcp}
-          triggerRef={{ current: mcpBtn }}
-          onClose={() => setMcpBtn(null)}
+          triggerRef={mcpBtnRef}
+          onClose={() => setMcpOpen(false)}
         />
       )}
     </>

@@ -63,6 +63,28 @@ function dispatchLive(state: ArtifactLiveState): void {
   window.dispatchEvent(new CustomEvent(LIVE_EVENT, { detail: state }));
 }
 
+function dropLive(key: string): void {
+  liveByKey.delete(key);
+  const timer = clearTimers.get(key);
+  if (timer !== undefined) clearTimeout(timer);
+  clearTimers.delete(key);
+}
+
+function isCurrentProject(projectId: string): boolean {
+  return useWorkbenchStore.getState().project?.id === projectId;
+}
+
+function maybeOpenArtifact(
+  open: boolean,
+  chatId: string,
+  title: string,
+  id: string,
+): void {
+  if (open && useChatArtifactsStore.getState().autoOpenArtifacts) {
+    openAgentPaneView({ chatId, kind: "artifact", title, source: id }, id);
+  }
+}
+
 function scheduleClear(key: string, delayMs: number): void {
   const existing = clearTimers.get(key);
   if (existing !== undefined) clearTimeout(existing);
@@ -72,14 +94,13 @@ function scheduleClear(key: string, delayMs: number): void {
       clearTimers.delete(key);
       const current = liveByKey.get(key);
       if (!current) return;
-      const settled: ArtifactLiveState = {
+      liveByKey.delete(key);
+      dispatchLive({
         ...current,
         streaming: false,
         activeBlockText: null,
         activeSectionOffset: null,
-      };
-      liveByKey.delete(key);
-      dispatchLive(settled);
+      });
     }, delayMs),
   );
 }
@@ -88,12 +109,7 @@ function publishLive(state: ArtifactLiveState, ttlMs: number): void {
   const key = liveKey(state.chatId, state.artifactId);
   if (!liveByKey.has(key) && liveByKey.size >= MAX_LIVE_ENTRIES) {
     const oldest = liveByKey.keys().next().value;
-    if (oldest !== undefined) {
-      liveByKey.delete(oldest);
-      const timer = clearTimers.get(oldest);
-      if (timer !== undefined) clearTimeout(timer);
-      clearTimers.delete(oldest);
-    }
+    if (oldest !== undefined) dropLive(oldest);
   }
   liveByKey.set(key, state);
   scheduleClear(key, ttlMs);
@@ -103,21 +119,17 @@ function publishLive(state: ArtifactLiveState, ttlMs: number): void {
 function reconcileSyntheticStream(artifact: ArtifactSummary): void {
   const chatItems =
     useChatArtifactsStore.getState().artifactsByChat[artifact.chatId] ?? [];
-  const synthetic = chatItems.filter((item) => item.id.startsWith("stream:"));
+  const synthetic: ArtifactSummary[] = [];
+  const remaining: ArtifactSummary[] = [];
+  for (const item of chatItems)
+    (item.id.startsWith("stream:") ? synthetic : remaining).push(item);
   if (synthetic.length === 0) return;
-  const remaining = chatItems.filter((item) => !item.id.startsWith("stream:"));
   setChatArtifacts(artifact.chatId, remaining);
   const views = useAgentPaneViews.getState().views;
   for (const item of synthetic) {
-    const key = liveKey(artifact.chatId, item.id);
-    liveByKey.delete(key);
-    const timer = clearTimers.get(key);
-    if (timer !== undefined) clearTimeout(timer);
-    clearTimers.delete(key);
+    dropLive(liveKey(artifact.chatId, item.id));
     const viewId = `${artifact.chatId}\u0000artifact\u0000${item.id}`;
-    if (views.some((view) => view.id === viewId)) {
-      closeAgentPaneView(viewId);
-    }
+    if (views.some((view) => view.id === viewId)) closeAgentPaneView(viewId);
   }
 }
 
@@ -138,8 +150,7 @@ function handleUpdatedPayload(raw: unknown): void {
   ) {
     return;
   }
-  const workbench = useWorkbenchStore.getState();
-  if (workbench.project?.id !== artifact.projectId) return;
+  if (!isCurrentProject(artifact.projectId)) return;
   if (raw.isNew) reconcileSyntheticStream(artifact);
   upsertChatArtifact(artifact);
 
@@ -167,19 +178,7 @@ function handleUpdatedPayload(raw: unknown): void {
     );
   }
 
-  const shouldOpen =
-    raw.open && useChatArtifactsStore.getState().autoOpenArtifacts;
-  if (shouldOpen) {
-    openAgentPaneView(
-      {
-        chatId: artifact.chatId,
-        kind: "artifact",
-        title: artifact.title,
-        source: artifact.id,
-      },
-      artifact.id,
-    );
-  }
+  maybeOpenArtifact(raw.open, artifact.chatId, artifact.title, artifact.id);
 }
 
 function handleStreamPayload(raw: unknown): void {
@@ -192,8 +191,7 @@ function handleStreamPayload(raw: unknown): void {
   ) {
     return;
   }
-  const workbench = useWorkbenchStore.getState();
-  if (workbench.project?.id !== raw.projectId) return;
+  if (!isCurrentProject(raw.projectId)) return;
 
   const title = optionalString(raw.title) ?? "Untitled Artifact";
   const kind: ArtifactKind = isKind(raw.kind) ? raw.kind : "markdown";
@@ -243,49 +241,42 @@ function handleStreamPayload(raw: unknown): void {
     STREAM_STALE_MS,
   );
 
-  const open = raw.open !== false;
-  if (open && useChatArtifactsStore.getState().autoOpenArtifacts) {
-    openAgentPaneView(
-      {
-        chatId: raw.chatId,
-        kind: "artifact",
-        title: existing?.title ?? title,
-        source: raw.artifactId,
-      },
-      raw.artifactId,
-    );
-  }
+  maybeOpenArtifact(
+    raw.open !== false,
+    raw.chatId,
+    existing?.title ?? title,
+    raw.artifactId,
+  );
 }
 
 async function subscribeNativeArtifactEvents(): Promise<() => void> {
+  const dropWin = () =>
+    typeof window !== "undefined" &&
+    window.removeEventListener(LIVE_QUERY_EVENT, handleQueryEvent);
   if (typeof window !== "undefined") {
     window.addEventListener(LIVE_QUERY_EVENT, handleQueryEvent);
   }
-  if (!isTauriRuntime()) {
+  if (!isTauriRuntime()) return dropWin;
+  try {
+    const [unlistenUpdated, unlistenStream] = await Promise.all([
+      listenNative<unknown>(ARTIFACT_UPDATED_EVENT, (e) =>
+        handleUpdatedPayload(e.payload),
+      ),
+      listenNative<unknown>(ARTIFACT_STREAM_EVENT, (e) =>
+        handleStreamPayload(e.payload),
+      ),
+    ]);
     return () => {
-      if (typeof window !== "undefined") {
-        window.removeEventListener(LIVE_QUERY_EVENT, handleQueryEvent);
-      }
+      unlistenUpdated();
+      unlistenStream();
+      dropWin();
+      for (const timer of clearTimers.values()) clearTimeout(timer);
+      clearTimers.clear();
+      liveByKey.clear();
     };
+  } catch {
+    return dropWin;
   }
-  const [unlistenUpdated, unlistenStream] = await Promise.all([
-    listenNative<unknown>(ARTIFACT_UPDATED_EVENT, (event) =>
-      handleUpdatedPayload(event.payload),
-    ),
-    listenNative<unknown>(ARTIFACT_STREAM_EVENT, (event) =>
-      handleStreamPayload(event.payload),
-    ),
-  ]);
-  return () => {
-    unlistenUpdated();
-    unlistenStream();
-    if (typeof window !== "undefined") {
-      window.removeEventListener(LIVE_QUERY_EVENT, handleQueryEvent);
-    }
-    for (const timer of clearTimers.values()) clearTimeout(timer);
-    clearTimers.clear();
-    liveByKey.clear();
-  };
 }
 
 export async function syncArtifactsForChat(
@@ -300,7 +291,7 @@ export async function syncArtifactsForChat(
       ? null
       : artifactsDesktop.getArtifactPreferences();
     const [items, prefs] = await Promise.all([listPromise, prefPromise]);
-    if (useWorkbenchStore.getState().project?.id !== projectId) return;
+    if (!isCurrentProject(projectId)) return;
     setChatArtifacts(chatId, items);
     if (prefs) {
       setArtifactOpenPreference(prefs.autoOpenArtifacts, true);

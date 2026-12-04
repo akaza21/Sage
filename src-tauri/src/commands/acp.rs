@@ -8,6 +8,7 @@ pub(crate) mod child_transcript;
 pub(crate) mod claude_auth;
 pub(crate) mod codex_auth;
 pub(crate) mod codex_discovery;
+pub(crate) mod delegation;
 pub(crate) mod edit_disposition;
 mod errors;
 pub(crate) mod file_reference;

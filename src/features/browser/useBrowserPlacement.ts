@@ -10,12 +10,15 @@ import {
   positionBrowser,
 } from "../../ports/nativeBrowserPort";
 
+const COVER_SNAPSHOT_RE = /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/;
+
 export function useBrowserPlacement(
   tabId: string,
   frame: RefObject<HTMLDivElement | null>,
   surface: RefObject<HTMLElement | null>,
   onError: (message: string | null) => void,
   hidden = false,
+  liveSnapshotRef?: RefObject<((snapshot: string) => void) | null>,
 ): string | null {
   const [coverSnapshot, setCoverSnapshot] = useState<[string, string] | null>(
     null,
@@ -52,7 +55,7 @@ export function useBrowserPlacement(
             key === "covered" &&
             lastPlacement === "covered" &&
             typeof result === "string" &&
-            /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(result)
+            COVER_SNAPSHOT_RE.test(result)
           ) {
             setCoverSnapshot([tabId, result]);
           }
@@ -113,6 +116,16 @@ export function useBrowserPlacement(
       place();
     };
     placeRef.current = place;
+    if (liveSnapshotRef) {
+      liveSnapshotRef.current = (snapshot: string) => {
+        if (
+          active &&
+          lastPlacement === "covered" &&
+          COVER_SNAPSHOT_RE.test(snapshot)
+        )
+          setCoverSnapshot([tabId, snapshot]);
+      };
+    }
     watchResolution();
     const observer = new ResizeObserver(place);
     observer.observe(element);
@@ -139,6 +152,7 @@ export function useBrowserPlacement(
     return () => {
       active = false;
       placeRef.current = () => undefined;
+      if (liveSnapshotRef) liveSnapshotRef.current = null;
       cancelAnimationFrame(frameId);
       observer.disconnect();
       unsubscribe();
@@ -148,6 +162,6 @@ export function useBrowserPlacement(
       window.removeEventListener("scroll", onScroll, true);
       void hideBrowser(tabId).catch(() => undefined);
     };
-  }, [tabId, frame, surface, onError]);
+  }, [tabId, frame, surface, onError, liveSnapshotRef]);
   return coverSnapshot?.[0] === tabId ? coverSnapshot[1] : null;
 }

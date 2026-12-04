@@ -116,16 +116,12 @@ export function AgentTaskHeader({
           liveAgent(a.status),
         ).length
       : 0;
-    const bgTasks = validOverviewPage
-      ? countBackgroundActivities(validOverviewPage)
-      : 0;
+    const bgTasks = countBackgroundActivities(validOverviewPage);
     const bgChats = tabs.filter(
       (t) =>
         t.kind === "chat" &&
         t.id !== overviewChatId &&
-        (t.status === "working" ||
-          t.status === "recovering" ||
-          t.status === "waiting"),
+        ["working", "recovering", "waiting"].includes(t.status ?? ""),
     ).length;
     const seen = new Set<string>();
     let hasPlan = false;
@@ -135,15 +131,16 @@ export function AgentTaskHeader({
           for (const c of it.payload.changes)
             if (c.resource.kind === "resource")
               seen.add(c.resource.resource.relativePath);
-        } else if (it.kind === "plan" && it.payload.entries.length > 0) {
+        } else if (it.kind === "plan" && it.payload.entries.length) {
           hasPlan = true;
         }
       }
     const count = seen.size + activeAgents + bgTasks + bgChats;
-    const active = Boolean(
-      snapshot?.working || activeAgents || bgTasks || bgChats,
-    );
-    return { count, active, hasPlan };
+    return {
+      count,
+      active: !!(snapshot?.working || activeAgents || bgTasks || bgChats),
+      hasPlan,
+    };
   }, [overviewChatId, snapshot?.working, tabs, validOverviewPage]);
   const overviewBadged =
     overviewStatus.hasPlan || overviewStatus.count > 0 || overviewStatus.active;

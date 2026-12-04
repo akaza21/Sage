@@ -171,6 +171,8 @@ async fn open_journey() -> Journey {
             binding_id: BindingId::new("bindingId", AGENT).unwrap(),
             model_id: None,
             effort: None,
+            replace_head: false,
+            carry_context: true,
         },
     )
     .await

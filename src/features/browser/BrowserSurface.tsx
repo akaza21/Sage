@@ -18,13 +18,11 @@ import {
   browserOpenExternal,
   browserPrint,
   browserStatus,
-  browserZoom,
   type BrowserControlAction,
   type BrowserNavigation,
 } from "../../ports/nativeBrowserPort";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { browserPageIdentity, resolveBrowserAddress } from "./browserAddress";
-import type { BrowserSuggestedSites } from "./browserSuggestions";
 import { BrowserToolbarPageActions } from "./BrowserAttachmentControls";
 import {
   browserErrorMessage,
@@ -36,6 +34,7 @@ import { BrowserSitePermissions } from "./BrowserSitePermissions";
 import { useAgentSettingsState } from "../settings/agentSettingsState";
 import { BrowserClearData } from "./BrowserClearData";
 import { BrowserNavigationControls } from "./BrowserNavigationControls";
+import { useBrowserZoomController } from "./BrowserZoomControl";
 import {
   performBrowserShortcut,
   useBrowserShortcuts,
@@ -58,8 +57,8 @@ const BrowserFindControls = lazyComponent(() =>
 const BrowserDeviceController = lazyComponent(() =>
   import("./BrowserDeviceController").then((m) => m.BrowserDeviceController),
 );
-const BrowserNewTab = lazyComponent(() =>
-  import("./BrowserNewTab").then((m) => m.BrowserNewTab),
+const BrowserNewTabPage = lazyComponent(() =>
+  import("./BrowserNewTabHistory").then((m) => m.BrowserNewTabPage),
 );
 const BrowserHistoryPage = lazyComponent(() =>
   import("./BrowserHistoryPage").then((m) => m.BrowserHistoryPage),
@@ -88,9 +87,6 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
   const addressField = useRef<HTMLInputElement>(null);
   const findField = useRef<HTMLInputElement>(null);
   const [navigation, setNavigation] = useState<BrowserNavigation | null>(null);
-  const [suggestionResult, setSuggestionResult] = useState<
-    [string, BrowserSuggestedSites] | null
-  >(null);
   const [address, setAddress] = useState("");
   const [error, setError] = useTabError(tabId);
   const {
@@ -103,30 +99,13 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [findText, setFindText] = useState("");
-  const [zoomPending, setZoomPending] = useState(false);
+  const liveSnapshotRef = useRef<((snapshot: string) => void) | null>(null);
   const [attachmentEpoch, setAttachmentEpoch] = useState(0);
   const agentPresence = useBrowserAgentPresence(projectId, tabId);
   const ready = navigation?.loading === false;
   const page = ready ? browserPageIdentity(navigation.url) : null;
   const newTab = ready && navigation.url === "" && !navigation.error;
-  const newTabVisible = newTab && !historyOpen;
   const suggestionScope = `${projectId ?? ""}\0${tabId}\0${navigation?.revision ?? ""}`;
-  const suggestions =
-    suggestionResult?.[0] === suggestionScope ? suggestionResult[1] : [];
-  if (!newTabVisible && suggestionResult !== null) setSuggestionResult(null);
-  useEffect(() => {
-    if (!newTabVisible) return;
-    let active = true;
-    void import("./browserSuggestions")
-      .then((module) => (active ? module.browserSuggestions() : []))
-      .then((sites) => {
-        if (active) setSuggestionResult([suggestionScope, sites]);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [newTabVisible, suggestionScope]);
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let latestNavigationRevision = -1n;
@@ -168,6 +147,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
     surface,
     setError,
     historyOpen,
+    liveSnapshotRef,
   );
   const status = navigation?.tabId === tabId ? navigation : null;
   const device = useBrowserDeviceTrigger(tabId, status);
@@ -200,19 +180,13 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
     setHistoryOpen(false);
     void runAction(() => browserNavigate(tabId, url));
   };
-  const changeZoom = (delta: number) =>
-    setZoom(
-      Math.max(50, Math.min(300, (navigation?.zoomPercent ?? 100) + delta)),
-    );
-
-  function setZoom(percent: number) {
-    if (zoomPending) return;
-    setZoomPending(true);
-    void runAction(async () => {
-      await browserZoom(tabId, percent);
-      patchNav({ zoomPercent: percent });
-    }).finally(() => setZoomPending(false));
-  }
+  const { setZoom, changeZoom } = useBrowserZoomController(
+    tabId,
+    navigation?.zoomPercent ?? 100,
+    liveSnapshotRef,
+    (zoomPercent) => patchNav({ zoomPercent }),
+    setError,
+  );
 
   const closeFind = () => {
     setFindOpen(false);
@@ -263,6 +237,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
           onPrint={() => runAction(() => browserPrint(tabId))}
           onScreenshot={() => void copyScreenshot(navigation?.revision)}
           onZoom={changeZoom}
+          onZoomSet={setZoom}
           onZoomReset={() => setZoom(100)}
           deviceOpen={device.open}
           onDevice={() => device.setOpen(!device.open)}
@@ -365,10 +340,11 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
         </Suspense>
       ) : newTab ? (
         <Suspense fallback={<p role="status">Loading new tab…</p>}>
-          <BrowserNewTab
-            suggestions={suggestions}
+          <BrowserNewTabPage
+            scope={suggestionScope}
             onNavigate={navigateTo}
             onNewTab={openNewTab}
+            onOpenHistory={() => setHistoryOpen(true)}
             onTool={tools.launch}
             chatAvailable={tools.chatAvailable}
             terminalAvailable={tools.terminalAvailable}

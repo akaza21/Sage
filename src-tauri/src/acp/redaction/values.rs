@@ -1,5 +1,6 @@
 use super::credentials::{
-    attached_short_value, is_sensitive_prose_flag, sensitive_assignment, sensitive_key,
+    attached_short_value, is_non_secret_prose_literal, is_sensitive_prose_flag,
+    sensitive_assignment, sensitive_key,
 };
 use super::paths::PathMode;
 use super::secrets::{REDACTED, append};
@@ -72,6 +73,11 @@ pub(crate) fn redact_values<'a>(
             && quoted_fragment(bytes, value)
             && !closed
             && !exhausted
+        {
+            index = end.max(index + 1);
+            continue;
+        }
+        if mode == PathMode::Prose && !exhausted && is_non_secret_prose_literal(&input[value..end])
         {
             index = end.max(index + 1);
             continue;

@@ -20,6 +20,7 @@ import type { WorkbenchTab } from "../../domain/workbench";
 import { BrowserMenuPinControl } from "../chat/lazyParts";
 import { useAddressText, type BrowserPageIdentity } from "./browserAddressText";
 import { BrowserAnnotateControl } from "./BrowserAnnotateControl";
+import { BrowserZoomMenuRow } from "./BrowserZoomControl";
 import {
   browserMenuKeyDown,
   consumeEscape,
@@ -42,6 +43,7 @@ export interface BrowserNavigationProps {
   onPrint: () => void;
   onScreenshot: () => void;
   onZoom: (delta: number) => void;
+  onZoomSet?: (percent: number) => void;
   onZoomReset: () => void;
   deviceOpen: boolean;
   onDevice: () => void;
@@ -114,22 +116,6 @@ export function BrowserNavigationControls(p: BrowserNavigationProps) {
       onClick={() => run(action)}
     >
       {label}
-    </button>
-  );
-  const zoomButton = (
-    label: string,
-    text: string,
-    disabled: boolean,
-    onClick: () => void,
-  ) => (
-    <button
-      type="button"
-      role="menuitem"
-      aria-label={label}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      {text}
     </button>
   );
   const onMenuClickCapture = (event: MouseEvent<HTMLDivElement>) => {
@@ -242,17 +228,16 @@ export function BrowserNavigationControls(p: BrowserNavigationProps) {
                 onRun={run}
               />
             )}
-            <div className="browser-surface__menu-zoom">
-              <span>Zoom</span>
-              {zoomButton("Zoom out", "−", !page || zoom <= 50, () =>
-                p.onZoom(-25),
-              )}
-              <span>{zoom}%</span>
-              {zoomButton("Zoom in", "+", !page || zoom >= 300, () =>
-                p.onZoom(25),
-              )}
-              {zoomButton("Reset zoom", "↺", !page, p.onZoomReset)}
-            </div>
+            <BrowserZoomMenuRow
+              zoom={zoom}
+              disabled={!page}
+              menuOpen={menuOpen}
+              onStep={p.onZoom}
+              onSet={(next) =>
+                p.onZoomSet ? p.onZoomSet(next) : p.onZoom(next - zoom)
+              }
+              onReset={p.onZoomReset}
+            />
             {menuItem(
               p.deviceOpen ? "Hide device toolbar" : "Show device toolbar",
               p.onDevice,

@@ -7,6 +7,10 @@ pub fn run_browser_mcp_helper_if_requested() {
     crate::acp::browser::mcp::transport::run_stdio_helper_if_requested();
 }
 
+pub fn run_agents_mcp_helper_if_requested() {
+    crate::acp::delegation::mcp::run_agents_mcp_bridge_if_requested();
+}
+
 pub fn run_voice_worker_if_requested() {
     sage_voice::run_stdio_worker_if_requested();
 }

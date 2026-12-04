@@ -130,6 +130,8 @@ fn claude_slash_commands_run_through_the_command_route_with_the_live_revision() 
                 binding_id: BindingId::new("bindingId", "claude-code-sdk").unwrap(),
                 model_id: None,
                 effort: None,
+                replace_head: false,
+                carry_context: true,
             },
         )
         .await

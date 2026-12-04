@@ -22,6 +22,8 @@ pub(super) mod diffs;
 mod permission_text;
 #[path = "runtime_translate_permissions.rs"]
 pub(super) mod permissions;
+#[path = "runtime_translate_progress.rs"]
+mod progress;
 #[path = "runtime_translate_subagents.rs"]
 mod subagents;
 #[path = "runtime_translate_turn.rs"]
@@ -31,7 +33,7 @@ pub(in crate::acp::bindings::claude::sdk) use permission_text::select_allow_alwa
 pub(in crate::acp::bindings::claude::sdk) use turn::auth_refusal_detail;
 use turn::{map_locations, turn_scoped_key};
 
-pub(super) const MAX_TRACKED_TOOLS: usize = 128;
+pub(super) const MAX_TRACKED_TOOLS: usize = 1_024;
 const MAX_OPEN_PLANS_AT_END: usize = 4;
 
 #[derive(Clone, Copy)]
@@ -192,24 +194,32 @@ impl SdkTranslator {
             .text_snapshots
             .get(key.as_str())
             .map_or(0, ReplyStream::len);
-        let item_bytes = current
-            .checked_add(chunk.len())
-            .filter(|bytes| *bytes <= LIMITS.wire.normalized_item_bytes as usize)
-            .ok_or(AdapterRuntimeError::BatchBytes)?;
-        let aggregate = self
-            .text_bytes
-            .checked_add(chunk.len())
-            .filter(|bytes| *bytes <= LIMITS.wire.item_bytes_per_turn as usize)
-            .ok_or(AdapterRuntimeError::BatchBytes)?;
-        let _ = item_bytes;
+        let item_limit = LIMITS.wire.normalized_item_bytes as usize;
+        let turn_limit = LIMITS.wire.item_bytes_per_turn as usize;
+        let max_add = item_limit
+            .saturating_sub(current)
+            .min(turn_limit.saturating_sub(self.text_bytes));
+        if max_add == 0 {
+            return Ok(());
+        }
+        let clipped_chunk = if chunk.len() > max_add {
+            let mut end = max_add;
+            while end > 0 && !chunk.is_char_boundary(end) {
+                end -= 1;
+            }
+            &chunk[..end]
+        } else {
+            chunk
+        };
+        let aggregate = self.text_bytes.saturating_add(clipped_chunk.len());
         self.close_superseded_text(key.as_str(), is_thought, identity, out)?;
         let snapshot = self
             .text_snapshots
             .entry(key.as_str().to_owned())
             .or_default();
-        snapshot
-            .push(chunk)
-            .map_err(|_| AdapterRuntimeError::BatchBytes)?;
+        if snapshot.push(clipped_chunk).is_err() {
+            return Ok(());
+        }
         self.text_bytes = aggregate;
         let shown = if complete {
             snapshot.finished()

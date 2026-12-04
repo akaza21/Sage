@@ -85,17 +85,23 @@ describe("PermissionPrompt plan approval", () => {
     expect(screen.getByText("Switch mode requested")).toBeTruthy();
   });
 
-  it("asks the plan's question over the plan it approves", () => {
+  it("asks the plan's question over the rendered markdown plan it approves", async () => {
     render(<PermissionPrompt items={[planCard()]} />);
     expect(screen.getByText("Ready to code?")).toBeTruthy();
     expect(screen.queryByText("Allow this action?")).toBeNull();
-    const plan = document.querySelector(".acp-permission-prompt__detail--plan");
-    expect(plan?.textContent).toBe(PLAN);
+    expect(
+      await screen.findByRole("heading", { name: "Plan" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Edit greet.js")).toBeInTheDocument();
+    expect(screen.getByText("Run it")).toBeInTheDocument();
+    expect(
+      screen.getByRole("radio", { name: "Keep planning" }),
+    ).toBeInTheDocument();
   });
 
   it.each([
-    ["Allow once", "ask"],
-    ["Always allow", "acceptEdits"],
+    ["Approve plan", "ask"],
+    ["Approve plan and accept edits", "acceptEdits"],
   ])("approving with %s moves a Plan chat to %s", async (label, mode) => {
     resolved();
     render(<PermissionPrompt items={[planCard()]} />);

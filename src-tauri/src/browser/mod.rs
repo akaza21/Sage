@@ -355,6 +355,7 @@ impl<T> BrowserTabs<T> {
             return false;
         };
         tab.zoom_percent = percent;
+        tab.cover_snapshot = None;
         tab.revision = tab.revision.wrapping_add(1);
         true
     }

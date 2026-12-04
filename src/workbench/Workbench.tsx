@@ -124,16 +124,10 @@ export function Workbench() {
       setNavigationOverlayOpen(!agentLayout.navigationOverlay);
       return;
     }
-    const collapsed = !agentLayout.navigationCollapsed;
-    if (!collapsed && !agentLayout.navigationFits) changeAgentArtifact(false);
-    setNavigationCollapsed(collapsed);
-  }, [
-    agentLayout.artifactOverlay,
-    agentLayout.navigationAutoHidden,
-    agentLayout.navigationCollapsed,
-    agentLayout.navigationFits,
-    agentLayout.navigationOverlay,
-  ]);
+    if (agentLayout.navigationCollapsed && !agentLayout.navigationFits)
+      changeAgentArtifact(false);
+    setNavigationCollapsed(!agentLayout.navigationCollapsed);
+  }, [agentLayout]);
   const agentVisible = windowMode === "agent" && !agentSettingsPage;
   const agentCenterVisible = !agentLayout.artifactOverlay && !artifactMaximized;
   const resourceModal = agentVisible && agentLayout.artifactModal;
@@ -150,7 +144,7 @@ export function Workbench() {
   }, []);
   // The shared tooltip is not needed to paint the first frame.
   useEffect(
-    () => whenIdle(() => void import("../ui/tooltips").catch(() => undefined)),
+    () => whenIdle(() => void import("../ui/tooltips").catch(() => {})),
     [],
   );
   useWorkbenchKeys({
@@ -162,15 +156,17 @@ export function Workbench() {
   useHistoryKeys(agentSettingsPage ? null : windowMode);
   useRepositoryAutoRefresh();
   useEffect(() => {
-    writeWorkbenchLayout({
-      editorToolRailWidth,
-      windowMode,
-    });
+    const timer = setTimeout(() => {
+      writeWorkbenchLayout({
+        editorToolRailWidth,
+        windowMode,
+      });
+    }, 150);
+    return () => clearTimeout(timer);
   }, [editorToolRailWidth, windowMode]);
   const enterEditor = useCallback(() => setWindowMode("editor"), []);
   const enterNotificationChat = useCallback(() => {
     changeAgentArtifact(false);
-    setArtifactMaximized(false);
     setWindowMode("agent");
   }, []);
   useNotificationNavigation(enterNotificationChat);
@@ -179,11 +175,13 @@ export function Workbench() {
     useRetainedElement<HTMLDivElement>();
   const [terminalContainer, terminalSlotRef] =
     useRetainedElement<HTMLDivElement>();
-  const dockSlot = useMemo(
-    () => <div className="center-region__dock" ref={terminalSlotRef} />,
-    [terminalSlotRef],
+  const terminalDockSlot = useMemo(
+    () =>
+      terminalVisited ? (
+        <div className="center-region__dock" ref={terminalSlotRef} />
+      ) : null,
+    [terminalVisited, terminalSlotRef],
   );
-  const terminalDockSlot = terminalVisited ? dockSlot : null;
   // Keep the sleeping presentation's props stable across visibility changes.
   const agentBodyProps = useMemo(
     () => ({
@@ -236,9 +234,7 @@ export function Workbench() {
     ? undefined
     : {
         // A hidden side bar returns its width to the editor canvas.
-        gridTemplateColumns: sidebarOpen
-          ? `${editorToolRailWidth + EDITOR_ACTIVITY_BAR_WIDTH}px 8px minmax(0, 1fr)`
-          : `${EDITOR_ACTIVITY_BAR_WIDTH}px 0 minmax(0, 1fr)`,
+        gridTemplateColumns: `${sidebarOpen ? `${editorToolRailWidth + EDITOR_ACTIVITY_BAR_WIDTH}px 8px` : `${EDITOR_ACTIVITY_BAR_WIDTH}px 0`} minmax(0, 1fr)`,
       };
   return (
     <main
@@ -294,7 +290,7 @@ export function Workbench() {
               onOpenEditorSettings={() => {
                 pendingSettingsOpen(true);
                 useAgentSettingsState.getState().close();
-                setWindowMode("editor");
+                enterEditor();
                 void useWorkbenchStore.getState().openSettings();
               }}
             />

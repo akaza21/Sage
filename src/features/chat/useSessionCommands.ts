@@ -20,7 +20,7 @@ export type SessionCommandsLoad =
   | { kind: "ready"; owner: string; list: AcpCommandList }
   | { kind: "error"; owner: string; message: string };
 
-function liveOwnerKey(page: AcpChatPage | null): string {
+export function liveOwnerKey(page: AcpChatPage | null): string {
   const session = page?.sessions.find(
     (item) => item.id === page.currentSessionId,
   );

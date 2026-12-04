@@ -148,6 +148,13 @@ pub(super) async fn send_acp_turn(
             message: safe_message("The prompt and attached context exceed the native byte limit."),
         })
         .map_err(prompt_not_dispatched)?;
+    prompt = crate::acp::service::handoff_context::attach_harness_switch_context(
+        &state.database.connection(),
+        project_id.as_str(),
+        chat_id.as_str(),
+        session_id.as_str(),
+        prompt,
+    );
     let sent_images = prompt_images::attach(
         state,
         &mut prompt,
@@ -347,6 +354,11 @@ pub(crate) async fn cancel_acp_turn_inner(
             },
         )
         .map_err(dispatch_error)?;
+    crate::acp::delegation::host::cancel_delegated_descendants(
+        state,
+        project_id.as_str(),
+        chat_id.as_str(),
+    );
     mutation_response(state, project_id, chat_id)
 }
 

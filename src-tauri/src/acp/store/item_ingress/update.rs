@@ -78,7 +78,14 @@ pub(super) fn update_existing(
     super::super::item_usage::update(transaction, command, 0, delta)?;
     let item_id =
         SageItemId::parse(existing.item_id).map_err(|_| StoreError::Corrupt("item id"))?;
-    super::super::item_usage::append_fact(transaction, command, &item_id, projection)?;
+    // Skip redundant `session_facts` rows on intermediate streaming text/thought
+    // deltas; always record lifecycle/tool-state transitions and terminal commits.
+    if command.lifecycle.is_terminal()
+        || current != command.lifecycle
+        || current_tool != command.tool_state
+    {
+        super::super::item_usage::append_fact(transaction, command, &item_id, projection)?;
+    }
     publish_projection(
         transaction,
         command.project_id.as_str(),

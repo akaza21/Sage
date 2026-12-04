@@ -164,9 +164,11 @@ export function installTooltipLayer(): () => void {
   ) => doc.addEventListener(type, listener, options);
   on("pointerover", (event) => {
     if (event.pointerType === "touch") return;
-    const next = anchorOf(event.target);
+    const t = event.target as Node;
+    const next = anchorOf(t);
     if (next) open(next, false);
-    else if (node.contains(event.target as Node)) clearTimeout(timer);
+    else if (node.contains(t)) clearTimeout(timer);
+    else if (anchor && !anchor.contains(t)) leave();
   });
   on("pointerout", (event) => {
     const to = event.relatedTarget as Node | null;
@@ -178,6 +180,7 @@ export function installTooltipLayer(): () => void {
     )
       leave();
   });
+  doc.documentElement.addEventListener("pointerleave", hide, { signal });
   on("focusin", (event) => {
     const next = anchorOf(event.target);
     if (next && focusVisible(next)) open(next, true);

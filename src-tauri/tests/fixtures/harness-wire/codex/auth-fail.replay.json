@@ -26,7 +26,7 @@
     "Error {\"kind\":\"error\",\"payload\":{\"code\":\"codex\",\"message\":\"Reconnecting... 3/5\",\"retryable\":true}}",
     "Error {\"kind\":\"error\",\"payload\":{\"code\":\"codex\",\"message\":\"Reconnecting... 4/5\",\"retryable\":true}}",
     "Error {\"kind\":\"error\",\"payload\":{\"code\":\"codex\",\"message\":\"Reconnecting... 5/5\",\"retryable\":true}}",
-    "Session {\"id\":\"#1\",\"event\":{\"kind\":\"notice\",\"level\":\"warning\",\"diagnostic\":false,\"text\":\"<222 chars>\",\"source\":\"codex\"}}",
+    "Session {\"id\":\"#1\",\"event\":{\"kind\":\"notice\",\"level\":\"warning\",\"diagnostic\":false,\"text\":\"<226 chars>\",\"source\":\"codex\"}}",
     "Error {\"kind\":\"error\",\"payload\":{\"code\":\"codex\",\"message\":\"Reconnecting... 1/5\",\"retryable\":true}}",
     "Error {\"kind\":\"error\",\"payload\":{\"code\":\"codex\",\"message\":\"Reconnecting... 2/5\",\"retryable\":true}}",
     "Error {\"kind\":\"error\",\"payload\":{\"code\":\"codex\",\"message\":\"Reconnecting... 3/5\",\"retryable\":true}}",

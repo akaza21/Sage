@@ -48,3 +48,6 @@ npm-debug.log*
 
 # Old in-checkout throwaway profile from npm run dev (now kept outside the checkout)
 /.sage-dev/
+
+# NVIDIA WebView2 driver logs written into cwd on Windows
+/NVIDIA Corporation/

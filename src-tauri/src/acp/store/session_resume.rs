@@ -22,7 +22,7 @@ use super::{
     session_head::{HeadSession, install_head_session},
     sessions::{
         PENDING_CAPABILITIES_JSON, SessionMutation, ensure_one, ensure_session_capacity,
-        update_chat, valid_digest, validate_chat_revision,
+        update_chat_projection, valid_digest, validate_chat_revision,
     },
     terminal::append_entity_fact,
 };
@@ -147,12 +147,11 @@ pub(crate) fn link_resumed_session(
         projection,
         command.now_millis,
     )?;
-    update_chat(
+    update_chat_projection(
         &transaction,
         &command.project_id,
         &command.chat_id,
         projection,
-        command.now_millis,
     )?;
     transaction
         .commit()

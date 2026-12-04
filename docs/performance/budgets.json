@@ -197,6 +197,12 @@
         "reason": "Overview card with unified taskResourceProjection, interactive Progress timeline, compact PlanSummaryChip, session context, launcher, Ask pill and canvas. Measured 7032 B JS, 1418 B CSS."
       },
       {
+        "entry": "src/workbench/DelegatedSubthreads.tsx",
+        "maxGzipBytes": 2400,
+        "maxCssGzipBytes": 900,
+        "reason": "Nested sidebar delegated sub-threads and parent Overview Sub-threads rollup; loads only when a Chat owns delegated sub-threads."
+      },
+      {
         "entry": "src/workbench/BackgroundTaskOutput.tsx",
         "maxGzipBytes": 1450,
         "reason": "Background task streamed output reader; loads only when a readable background task tab opens."
@@ -275,6 +281,17 @@
         "maxGzipBytes": 3820,
         "maxCssGzipBytes": 966,
         "reason": "New-tab tools (Changes, Terminal, Files, Artifacts, Side chat, New page) and chat resource picker; loads on New tab. Measured 3727 B JS, 898 B CSS."
+      },
+      {
+        "entry": "src/features/browser/BrowserNewTabHistory.tsx",
+        "maxGzipBytes": 1500,
+        "maxCssGzipBytes": 800,
+        "reason": "Browser New Tab frequent and recent browsing history highlights (with full history link); loads only when opening a New Tab in the Browser surface."
+      },
+      {
+        "entry": "src/workbench/TerminalContextMenu.tsx",
+        "maxGzipBytes": 1500,
+        "reason": "Terminal clipboard shortcuts, theme sync, and right-click context menu (Copy, Paste, Clear, Kill); loads lazily with TerminalDock."
       },
       {
         "entry": "src/features/chat/ChatNavigation.tsx",

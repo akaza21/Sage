@@ -100,7 +100,7 @@ pub(super) fn ensure_request_capacity(
     let live_session: i64 = transaction.query_row(
         "SELECT COUNT(*) FROM (
            SELECT 1 FROM server_requests
-           WHERE session_id=?1 AND state NOT IN ('resolvedAllowed','resolvedDeclined','cancelled') LIMIT 9
+           WHERE session_id=?1 AND state NOT IN ('resolvedAllowed','resolvedDeclined','cancelled') LIMIT 33
          )",
         [intent.session_id.as_str()],
         |row| row.get(0),
@@ -108,7 +108,7 @@ pub(super) fn ensure_request_capacity(
     let live_global: i64 = transaction.query_row(
         "SELECT COUNT(*) FROM (
            SELECT 1 FROM server_requests
-           WHERE state NOT IN ('resolvedAllowed','resolvedDeclined','cancelled') LIMIT 17
+           WHERE state NOT IN ('resolvedAllowed','resolvedDeclined','cancelled') LIMIT 129
          )",
         [],
         |row| row.get(0),
@@ -266,10 +266,11 @@ mod tests {
     #[test]
     fn resolved_history_uses_durable_capacity_but_not_the_live_request_slots() {
         let mut connection = setup();
+        let session_limit = usize::try_from(LIMITS.queues.server_requests_per_session).unwrap();
         for index in 0..8 {
             insert_request(&connection, index, "session-one", "resolvedDeclined");
         }
-        for index in 8..15 {
+        for index in 8..(8 + session_limit - 1) {
             insert_request(&connection, index, "session-one", "received");
         }
         let intent = permission(&SageAgentSessionId::parse("session-one").unwrap());
@@ -278,13 +279,18 @@ mod tests {
         ensure_request_capacity(&transaction, &intent, bytes).unwrap();
         transaction.rollback().unwrap();
 
-        insert_request(&connection, 15, "session-one", "received");
+        insert_request(
+            &connection,
+            8 + session_limit - 1,
+            "session-one",
+            "received",
+        );
         let transaction = connection.transaction().unwrap();
         assert!(matches!(
             ensure_request_capacity(&transaction, &intent, bytes),
             Err(StoreError::Capacity {
                 resource: "liveSessionRequests",
-                limit: 8
+                limit: 32
             })
         ));
     }
@@ -292,7 +298,8 @@ mod tests {
     #[test]
     fn live_global_request_limit_is_independent_of_session_history() {
         let mut connection = setup();
-        for index in 0..16 {
+        let global_limit = usize::try_from(LIMITS.queues.server_requests_global).unwrap();
+        for index in 0..global_limit {
             insert_request(&connection, index, &format!("session-{index}"), "received");
         }
         let intent = permission(&SageAgentSessionId::parse("session-new").unwrap());
@@ -302,7 +309,7 @@ mod tests {
             ensure_request_capacity(&transaction, &intent, bytes),
             Err(StoreError::Capacity {
                 resource: "liveGlobalRequests",
-                limit: 16
+                limit: 128
             })
         ));
     }

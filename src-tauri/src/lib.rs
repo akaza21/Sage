@@ -359,7 +359,22 @@ pub fn run() {
                 }
                 None => main_window,
             };
-            main_window.build()?;
+            let _main_window = main_window.build()?;
+            #[cfg(windows)]
+            {
+                let _ = _main_window.with_webview(|platform| {
+                    use webview2_com_sys::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+                    use windows_core::Interface;
+                    unsafe {
+                        if let Ok(core) = platform.controller().CoreWebView2()
+                            && let Ok(settings) = core.Settings()
+                            && let Ok(settings3) = settings.cast::<ICoreWebView2Settings3>()
+                        {
+                            let _ = settings3.SetAreBrowserAcceleratorKeysEnabled(false);
+                        }
+                    }
+                });
+            }
             launch_trace::mark(launch_trace::LaunchMilestone::WindowBuilt);
             #[cfg(all(feature = "browser-bridge", debug_assertions))]
             dev_bridge::start(
@@ -391,6 +406,6 @@ pub fn run() {
 }
 
 pub use helper_entrypoints::{
-    run_browser_mcp_helper_if_requested, run_voice_worker_if_requested,
-    run_workspace_search_helper_if_requested,
+    run_agents_mcp_helper_if_requested, run_browser_mcp_helper_if_requested,
+    run_voice_worker_if_requested, run_workspace_search_helper_if_requested,
 };

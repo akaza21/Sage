@@ -152,12 +152,13 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
     dependencies.createIntentId ?? createClientIntentFactory();
   const activeScopes = new Set<string>();
 
+  const { getContext } = dependencies;
   const emitState = (
     captured: AcpActionContext,
     origin: AcpActionOrigin,
     presentation: AcpActionPresentation,
   ) => {
-    const emitted: AcpActionState = {
+    dependencies.onStateChange?.({
       bindingId: currentSession(captured.page)?.bindingId,
       scope: captured.scope,
       ownershipEpoch: captured.ownershipEpoch,
@@ -165,8 +166,15 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
       origin,
       configOwner: origin === "mode" ? configOwner(captured.page) : null,
       ...presentation,
-    };
-    dependencies.onStateChange?.(emitted);
+    });
+  };
+  const emitError = (
+    captured: AcpActionContext,
+    origin: AcpActionOrigin,
+    error: AcpDesktopError,
+  ): AcpActionOutcome => {
+    emitState(captured, origin, { busy: false, cancellingTurnId: null, error });
+    return "rejected";
   };
 
   const apply = createActionProjectionCommit(dependencies);
@@ -182,26 +190,26 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
     const key = scopeKey(captured);
     const scopeBusy = activeScopes.has(key);
     if (scopeBusy || activeScopes.size >= MAX_CONCURRENT_CHAT_ACTIONS) {
-      const error = new AcpDesktopError({
-        kind: "capacity",
-        resource: "queue",
-        limit: scopeBusy ? 1 : MAX_CONCURRENT_CHAT_ACTIONS,
-        message: scopeBusy
-          ? "Another action is already in progress for this chat."
-          : "Too many chat actions are already in progress.",
-      });
-      emitState(captured, origin, {
-        busy: false,
-        cancellingTurnId: null,
-        error,
-      });
-      return Promise.resolve("rejected");
+      return Promise.resolve(
+        emitError(
+          captured,
+          origin,
+          new AcpDesktopError({
+            kind: "capacity",
+            resource: "queue",
+            limit: scopeBusy ? 1 : MAX_CONCURRENT_CHAT_ACTIONS,
+            message: scopeBusy
+              ? "Another action is already in progress for this chat."
+              : "Too many chat actions are already in progress.",
+          }),
+        ),
+      );
     }
     let presentation: AcpActionPresentation = {
       busy: true,
       cancellingTurnId: null,
       error: null,
-      ...(initialPendingPrompt ? { pendingPrompt: initialPendingPrompt } : {}),
+      ...(initialPendingPrompt && { pendingPrompt: initialPendingPrompt }),
     };
     const updateState = (next: Partial<AcpActionPresentation>) => {
       presentation = { ...presentation, ...next };
@@ -209,16 +217,16 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
     };
     activeScopes.add(key);
     emitState(captured, origin, presentation);
-    const result = Promise.resolve().then(async () => {
-      if (!sameScope(dependencies.getContext(), captured)) {
-        return "ignoredStale" as const;
-      }
-      return action(updateState);
-    });
-    return result.finally(() => {
-      activeScopes.delete(key);
-      updateState({ busy: false, pendingPrompt: null });
-    });
+    return Promise.resolve()
+      .then(() =>
+        sameScope(getContext(), captured)
+          ? action(updateState)
+          : ("ignoredStale" as const),
+      )
+      .finally(() => {
+        activeScopes.delete(key);
+        updateState({ busy: false, pendingPrompt: null });
+      });
   };
 
   const submit = async (
@@ -230,18 +238,13 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
     // A new chat's first send naming a curated built-in command.
     firstCommand?: FirstCommandHold,
   ): Promise<AcpActionOutcome> => {
-    const captured = dependencies.getContext();
+    const captured = getContext();
     const normalizedPrompt = prompt.trim();
     // Refused before anything is sent; a scoped chat shows why.
-    const refuse = (message: string): AcpActionOutcome => {
-      if (captured)
-        emitState(captured, "chat", {
-          busy: false,
-          cancellingTurnId: null,
-          error: localFailure(message),
-        });
-      return "rejected";
-    };
+    const refuse = (message: string): AcpActionOutcome =>
+      captured
+        ? emitError(captured, "chat", localFailure(message))
+        : "rejected";
     let boundedContext: readonly AttachedContext[];
     try {
       boundedContext = validateAttachedContexts(attachedContext);
@@ -268,16 +271,16 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
       captured,
       "chat",
       async (updateState) => {
-        let page = dependencies.getContext()?.page ?? captured.page;
+        let page = getContext()?.page ?? captured.page;
         let promptCallStarted = false;
         try {
-          if (dependencies.settleAccessMode) {
-            const settled = await dependencies.settleAccessMode();
-            if (!settled) {
-              throw localFailure(
-                "The permission mode could not be confirmed, so nothing was sent.",
-              );
-            }
+          if (
+            dependencies.settleAccessMode &&
+            !(await dependencies.settleAccessMode())
+          ) {
+            throw localFailure(
+              "The permission mode could not be confirmed, so nothing was sent.",
+            );
           }
           const baseRequest = () => ({
             ...captured.scope,
@@ -287,22 +290,20 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
           });
           const advanceSession = (result: Parameters<typeof apply>[1]) => {
             const applied = apply(captured, result);
-            if (!applied) return null;
-            page = applied;
-            return requireSelectedSession(page, bindingId, modelId);
+            return applied
+              ? requireSelectedSession((page = applied), bindingId, modelId)
+              : null;
           };
           let session = currentSession(page);
           if (
             session?.bindingId !== bindingId ||
             session?.modelId !== modelId
           ) {
-            session = null;
-          }
-          if (!session) {
             const started = await commands.startSession({
               ...baseRequest(),
               bindingId,
               modelId,
+              ...(session && { replaceHead: true }),
               ...chatAccessDraftPort.effort?.(
                 captured.scope,
                 bindingId,
@@ -310,9 +311,7 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
               ),
             });
             chatAccessDraftPort.spendEffort?.(captured.scope.chatId);
-            const next = advanceSession(started);
-            if (!next) return "ignoredStale";
-            session = next;
+            if (!(session = advanceSession(started))) return "ignoredStale";
             // Access chosen before the session existed is given to it first.
             await chatAccessDraftPort.spend?.(captured.scope.chatId, session);
           }
@@ -326,9 +325,7 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
               sessionId: session.id,
               runtimeEpoch: session.nextRuntimeEpoch,
             });
-            const next = advanceSession(activated);
-            if (!next) return "ignoredStale";
-            session = next;
+            if (!(session = advanceSession(activated))) return "ignoredStale";
           }
 
           // Every path above already checked the session against the selection.
@@ -390,7 +387,7 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
   return {
     submit,
     runSessionAction: createSessionActionRunner({
-      getContext: dependencies.getContext,
+      getContext,
       enqueue,
       apply,
       nextIntentId,
@@ -399,7 +396,7 @@ export function createAcpActionController(dependencies: AcpActionDependencies) {
     ...createAcpSessionActions({
       ...commands,
       steerTurn: commands.steerTurn ?? acpDesktop.steerTurn,
-      getContext: dependencies.getContext,
+      getContext,
       enqueue,
       apply,
       sameScope,

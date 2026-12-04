@@ -1,11 +1,10 @@
-import { useWorkbenchStore } from "../../app/store";
 import { PickerLogo } from "../../ui/PickerLogo";
 import { lucideIcon } from "../../ui/leanIconCore";
 import { Check } from "../../ui/leanIcons";
 import { toggleModelStarred } from "./starredModelsStore";
 import type { StarredModelEntry } from "./ComposerModelMenuUnifiedParts";
 
-const Star = lucideIcon("star", [
+export const StarIcon = lucideIcon("star", [
   "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z",
 ]);
 
@@ -17,6 +16,7 @@ export function ComposerStarredModelsList({
   selectedHarnessId,
   selectedModelId,
   disabled,
+  onSelectHarness,
   onSelectModel,
   onDismiss,
 }: {
@@ -26,6 +26,7 @@ export function ComposerStarredModelsList({
   selectedHarnessId: string | null;
   selectedModelId: string | null;
   disabled: boolean;
+  onSelectHarness: (harnessId: string, modelId?: string | null) => void;
   onSelectModel: (modelId: string) => void;
   onDismiss: () => void;
 }) {
@@ -64,9 +65,7 @@ export function ComposerStarredModelsList({
                 if (entry.harness.id === selectedHarnessId) {
                   onSelectModel(entry.modelId);
                 } else {
-                  void useWorkbenchStore
-                    .getState()
-                    .selectHarness(entry.harness.id, false, entry.modelId);
+                  onSelectHarness(entry.harness.id, entry.modelId);
                   onDismiss();
                 }
               }}
@@ -97,7 +96,7 @@ export function ComposerStarredModelsList({
                 toggleModelStarred(entry.bindingKey, entry.modelId);
               }}
             >
-              <Star size={13} aria-hidden="true" />
+              <StarIcon size={13} aria-hidden="true" />
             </button>
           </div>
         );

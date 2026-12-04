@@ -216,6 +216,23 @@ impl Prompt {
         self.context = Some(Box::new((original.as_str().to_owned(), context.clone())));
         self
     }
+    /// Prepends bounded machine-generated context (such as a cross-harness
+    /// handoff summary) to the text dispatched to the adapter while keeping
+    /// the user's own text as `display_text()` for the transcript bubble.
+    pub(crate) fn with_preamble(self, preamble: &str) -> Result<Self, ContractError> {
+        let display = self.display_text().to_owned();
+        let existing_attached = self
+            .context
+            .as_ref()
+            .map(|context| context.1.clone())
+            .unwrap_or_default();
+        let combined = format!("{preamble}\n\n{}", self.as_str());
+        Ok(Self {
+            text: RequiredText::new("prompt", combined)?,
+            context: Some(Box::new((display, existing_attached))),
+            ..self
+        })
+    }
     /// The text the user wrote, before Sage attached any quoted context.
     pub(crate) fn display_text(&self) -> &str {
         self.context
@@ -224,9 +241,10 @@ impl Prompt {
     }
     pub(crate) fn user_payload(&self) -> serde_json::Value {
         let mut payload = match &self.context {
-            Some(context) => {
+            Some(context) if !context.1.as_slice().is_empty() => {
                 serde_json::json!({ "role": "user", "text": context.0, "attachedContext": context.1 })
             }
+            Some(context) => serde_json::json!({ "role": "user", "text": context.0 }),
             None => serde_json::json!({ "role": "user", "text": self.as_str() }),
         };
         // Only the count is durable, so a Retry after a restart can tell a

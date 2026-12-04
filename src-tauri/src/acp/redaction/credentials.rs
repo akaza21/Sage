@@ -277,17 +277,71 @@ fn classify_scheme(value: &str) -> Option<AuthScheme> {
 }
 
 pub(crate) fn auth_marker(value: &str, mode: Mode) -> bool {
-    let value = if mode == Mode::Permission {
-        value
-    } else {
-        value.trim_matches(['"', '\'', '\x60', '(', ')', '[', ']', '{', '}', ',', ';'])
-    };
-    let scheme = classify_scheme(value.trim_end_matches(':'));
     if mode == Mode::Permission {
-        matches!(scheme, Some(AuthScheme::Bearer | AuthScheme::Basic))
-    } else {
-        scheme.is_some()
+        let scheme = classify_scheme(value.trim_end_matches(':'));
+        return matches!(scheme, Some(AuthScheme::Bearer | AuthScheme::Basic));
     }
+    if mode == Mode::CommandOutput {
+        let trimmed =
+            value.trim_matches(['"', '\'', '\x60', '(', ')', '[', ']', '{', '}', ',', ';']);
+        return classify_scheme(trimmed.trim_end_matches(':')).is_some();
+    }
+    let full_trimmed =
+        value.trim_matches(['"', '\'', '\x60', '(', ')', '[', ']', '{', '}', ',', ';']);
+    if matches!(
+        classify_scheme(full_trimmed.trim_end_matches(':')),
+        Some(AuthScheme::Bearer)
+    ) {
+        return true;
+    }
+    let trimmed = value
+        .trim_start_matches(['"', '\'', '\x60', '(', '[', '{', ',', ';'])
+        .trim_end_matches(['"', '\'', '\x60']);
+    if trimmed.ends_with([',', ';', '.', '!', '?', ')', ']', '}']) {
+        return false;
+    }
+    let has_colon = trimmed.ends_with(':');
+    let bare = trimmed.trim_end_matches(':');
+    let scheme = classify_scheme(bare);
+    (matches!(scheme, Some(AuthScheme::Basic))
+        && bare.as_bytes().first().is_some_and(u8::is_ascii_uppercase))
+        || (has_colon && scheme.is_some())
+}
+
+/// Literals that routinely appear as schema types or placeholders in assistant
+/// prose JSON examples (e.g. `"token": null`, `"auth": true`, `"token": "<token>"`).
+pub(crate) fn is_non_secret_prose_literal(value: &str) -> bool {
+    let trimmed = value.trim();
+    if matches!(
+        trimmed,
+        "true" | "false" | "null" | "undefined" | "\"\"" | "''"
+    ) {
+        return true;
+    }
+    let unquoted = trimmed
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| {
+            trimmed
+                .strip_prefix('\'')
+                .and_then(|s| s.strip_suffix('\''))
+        });
+    let Some(inner) = unquoted else {
+        return false;
+    };
+    if inner.is_empty()
+        || matches!(
+            inner,
+            "..." | "string" | "number" | "boolean" | "object" | "array" | "null"
+        )
+    {
+        return true;
+    }
+    inner.starts_with('<')
+        && inner.ends_with('>')
+        && inner.len() <= 48
+        && !inner.contains(char::is_whitespace)
+        && !contains_token(inner)
 }
 
 pub(crate) fn auth_continuation(value: &str, mode: Mode) -> bool {

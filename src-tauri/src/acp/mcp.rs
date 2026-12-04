@@ -12,7 +12,7 @@ pub(crate) mod inventory;
 pub(crate) use channel::{McpChangedV1, McpChannel, McpNoticeSink};
 pub(crate) use http::McpHeader;
 
-const MAX_SERVERS: usize = 16;
+const MAX_SERVERS: usize = 32;
 const MAX_NAME: usize = 128;
 const MAX_COMMAND: usize = 16_384;
 const MAX_ARGS: usize = 64;
@@ -25,6 +25,12 @@ const MAX_ENV_VALUE: usize = 4_096;
 pub(crate) struct McpEnv {
     name: String,
     value: String,
+}
+
+impl McpEnv {
+    pub(crate) fn new(name: String, value: String) -> Self {
+        Self { name, value }
+    }
 }
 
 impl fmt::Debug for McpEnv {
@@ -245,6 +251,23 @@ impl McpAdmission {
 
     pub(crate) fn artifact_capability(&self) -> Option<&Arc<dyn ArtifactCapability>> {
         self.artifact_capability.as_ref()
+    }
+
+    pub(crate) fn push_server(
+        &mut self,
+        descriptor: McpServerDescriptor,
+    ) -> Result<(), McpDescriptorError> {
+        descriptor.validate()?;
+        if self.servers.len() >= MAX_SERVERS
+            || self
+                .servers
+                .iter()
+                .any(|existing| existing.name() == descriptor.name())
+        {
+            return Err(McpDescriptorError::Invalid);
+        }
+        self.servers.push(descriptor);
+        Ok(())
     }
     #[cfg(all(windows, feature = "acp-fixture", debug_assertions))]
     pub(crate) fn is_empty(&self) -> bool {

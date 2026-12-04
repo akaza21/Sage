@@ -14,7 +14,10 @@ import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import { forScope } from "./terminalScope";
 import { ChevronDown, Plus, TerminalSquare, X } from "../ui/leanIcons";
 
-const loadTerminalView = () => import("./TerminalDock");
+const loadTerminalView = () => {
+  void import("./TerminalContextMenu");
+  return import("./TerminalDock");
+};
 
 type SessionEntry = readonly [
   session: UserTerminalSession,
@@ -116,9 +119,7 @@ export function TerminalDockPanel({
     const o = ownerRef.current;
     const epoch = o.e;
     // A tab in flight holds `create`; one that lands changes `entries` first.
-    queueMicrotask(() => {
-      if (o.e === epoch) void autoCreate();
-    });
+    queueMicrotask(() => o.e === epoch && void autoCreate());
   }, [visible, count, handoff]);
 
   const close = (sessionId: string) =>
@@ -169,13 +170,13 @@ export function TerminalDockPanel({
                 >
                   <TerminalSquare size={14} />
                   <span>
-                    {session.shellPath.split(/[\\/]/).at(-1)}
+                    {session.shellPath.split(/[\\/]/).pop()}
                     {count > 1 && ` ${index + 1}`}
                   </span>
                 </button>
                 <IconButton
                   aria-label="Close terminal tab"
-                  disabled={Boolean(busy & 2)}
+                  disabled={!!(busy & 2)}
                   onClick={() => void close(id)}
                 >
                   <X size={14} />
@@ -187,7 +188,7 @@ export function TerminalDockPanel({
         <div className="terminal-dock__actions">
           <IconButton
             aria-label="New terminal"
-            disabled={Boolean(busy & 1) || count >= limit}
+            disabled={!!(busy & 1) || count >= limit}
             onClick={create}
           >
             <Plus size={16} />
@@ -205,9 +206,9 @@ export function TerminalDockPanel({
           {status}
         </p>
       )}
-      {count > 0 && (
+      {!!count && (
         <LazyModuleBoundary
-          label="Terminal view"
+          label="Terminal"
           load={loadTerminalView}
           fallback={null}
           render={(TerminalView) =>

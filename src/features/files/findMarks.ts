@@ -11,14 +11,9 @@ import {
 const setMarks = StateEffect.define<DecorationSet>();
 const marks = StateField.define<DecorationSet>({
   create: () => Decoration.none,
-  update: (value, transaction) => {
-    // Marks set by this transaction replace the old ones unmapped, so a Replace
-    // all never maps thousands of marks through thousands of changes.
-    let next: DecorationSet | null = null;
-    for (const effect of transaction.effects)
-      if (effect.is(setMarks)) next = effect.value;
-    return next ?? value.map(transaction.changes);
-  },
+  update: (value, transaction) =>
+    transaction.effects.find((effect) => effect.is(setMarks))?.value ??
+    value.map(transaction.changes),
 });
 
 const VISIBLE_MARK_MARGIN = 250;

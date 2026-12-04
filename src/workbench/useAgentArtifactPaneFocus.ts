@@ -74,6 +74,7 @@ export function useAgentArtifactPaneFocus({
     if (!expanded || !pane || event.defaultPrevented) return;
     if (event.key === "Escape") {
       if (isEditableTextTarget(event.target)) return;
+      if (document.querySelector(".chat-find")) return;
       event.preventDefault();
       event.stopPropagation();
       onExpandedChange?.(false);

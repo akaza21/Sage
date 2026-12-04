@@ -35,9 +35,10 @@ export interface UnifiedHarnessPickerProps {
   discoveryPhase?: HarnessDiscoveryPhase;
   attention: boolean;
   canContinueInNewChat?: boolean;
+  switchingHarness?: boolean;
   harnessSwitchDisabled: boolean;
   modelsLoading?: boolean;
-  onSelectHarness: (harnessId: string) => void;
+  onSelectHarness: (harnessId: string, modelId?: string | null) => void;
 }
 
 /**
@@ -151,22 +152,18 @@ export function ComposerModelControls({
       : harnessName && (label === "Default" || label === "Loading…")
         ? `${harnessName} · ${label}`
         : label;
-  const modelDescription = unified
-    ? [
-        harnessName,
-        modelLabel !== "Model"
-          ? `${modelLabel}${levelText ? ` · ${levelText}` : ""}`
-          : levelText,
-        restored,
-        notice,
-      ]
-        .filter(Boolean)
-        .join(". ") || undefined
-    : modelLabel === "Model"
-      ? undefined
-      : [`${modelLabel}${levelText ? ` ${levelText}` : ""}`, restored, notice]
+  const modelPart =
+    modelLabel !== "Model"
+      ? `${modelLabel}${levelText ? `${unified ? " · " : " "}${levelText}` : ""}`
+      : unified
+        ? levelText
+        : null;
+  const modelDescription =
+    (unified || modelPart
+      ? [unified && harnessName, modelPart, restored, notice]
           .filter(Boolean)
-          .join(". ");
+          .join(". ")
+      : "") || undefined;
   useEffect(() => {
     if (open && !openable) onDismiss();
   }, [openable, onDismiss, open]);
@@ -181,7 +178,7 @@ export function ComposerModelControls({
           aria-description={modelDescription}
           data-selected-id={selectedId ?? undefined}
           data-selected-harness-id={unified?.selectedHarnessId ?? undefined}
-          title={modelDescription}
+          data-tooltip={modelDescription}
           data-readonly-label={(readOnlyLabel && !pending) || undefined}
           data-restored={restored ? true : undefined}
           aria-controls={panelId + "-popover"}

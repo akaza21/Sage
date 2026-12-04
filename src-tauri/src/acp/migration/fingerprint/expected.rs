@@ -382,9 +382,24 @@ fn expected_schema_connection(version: u32) -> AppResult<Connection> {
             super::super::turn_usage_limit_reset::VERSION,
             super::super::turn_usage_limit_reset::SQL,
         ),
+        (
+            super::super::delegation_and_limits::VERSION,
+            super::super::delegation_and_limits::SQL,
+        ),
     ] {
         if version >= migration_version {
-            expected.execute_batch(sql).db()?;
+            let needs_legacy_alter =
+                migration_version == super::super::delegation_and_limits::VERSION;
+            if needs_legacy_alter {
+                expected
+                    .pragma_update(None, "legacy_alter_table", true)
+                    .db()?;
+            }
+            let batch_result = expected.execute_batch(sql).db();
+            if needs_legacy_alter {
+                let _ = expected.pragma_update(None, "legacy_alter_table", false);
+            }
+            batch_result?;
             expected
                 .execute(
                     "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, 0)",

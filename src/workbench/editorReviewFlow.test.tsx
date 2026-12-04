@@ -845,4 +845,61 @@ describe("Option C Editor review flow", () => {
     expect(undocked.style.getPropertyValue("--editor-chat-x")).toBe("0px");
     expect(undocked.style.getPropertyValue("--editor-chat-y")).toBe("0px");
   });
+
+  it("resizes floating EditorChatPopover from corners and edges within viewport bounds", () => {
+    seedWorkbench();
+    enterEditorReviewSession({
+      projectId: "proj-1",
+      chatId: "chat-1",
+      scope: "thisTurn",
+      files: [{ resource: FILE_A }],
+      popoverMode: "floating",
+    });
+
+    const { container } = render(<EditorChatPopover />);
+    const nw = container.querySelector<HTMLElement>('[data-resize-edge="nw"]')!;
+    expect(nw).toBeTruthy();
+    expect(
+      container.querySelectorAll(".editor-chat-popover__resize"),
+    ).toHaveLength(8);
+    nw.setPointerCapture = vi.fn();
+
+    fireEvent.pointerDown(nw, {
+      button: 0,
+      pointerId: 2,
+      clientX: 600,
+      clientY: 400,
+    });
+    fireEvent.pointerMove(nw, {
+      pointerId: 2,
+      clientX: 480,
+      clientY: 320,
+    });
+    fireEvent.pointerUp(nw, { pointerId: 2 });
+
+    const card = container.querySelector<HTMLElement>(
+      '[data-popover-mode="floating"]',
+    )!;
+    expect(card.style.getPropertyValue("--editor-chat-w")).toBe("500px");
+    expect(card.style.getPropertyValue("--editor-chat-h")).toBe("560px");
+
+    // Dragging inward past min size clamps to 300x260.
+    const wEdge = container.querySelector<HTMLElement>(
+      '[data-resize-edge="w"]',
+    )!;
+    wEdge.setPointerCapture = vi.fn();
+    fireEvent.pointerDown(wEdge, {
+      button: 0,
+      pointerId: 3,
+      clientX: 400,
+      clientY: 400,
+    });
+    fireEvent.pointerMove(wEdge, {
+      pointerId: 3,
+      clientX: 900,
+      clientY: 400,
+    });
+    fireEvent.pointerUp(wEdge, { pointerId: 3 });
+    expect(card.style.getPropertyValue("--editor-chat-w")).toBe("300px");
+  });
 });

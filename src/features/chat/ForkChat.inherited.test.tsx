@@ -118,3 +118,62 @@ it("inherited history mounts no second navigator, find or virtual list", async (
   await act(async () => {});
   expect(screen.getAllByLabelText("Search chat")).toHaveLength(1);
 });
+
+it("normalizes descending parent turns into chronological order", async () => {
+  const ascending = turns("chat-parent", 4, "Parent answer");
+  const descending = ascending.slice().reverse();
+  getGoalChatPage.mockResolvedValue({
+    ...page("completed"),
+    chatId: "chat-parent",
+    turns: descending,
+  });
+  useWorkbenchStore.setState({
+    project: { id: "project-1", name: "P", roots: [] } as never,
+    nativeTransitionEpoch: 3,
+    tabs: [{ id: "chat-parent", kind: "chat" }] as never,
+  });
+  const fork: AcpChatPage = {
+    ...page("completed"),
+    chatId: "chat-fork" as AcpChatPage["chatId"],
+    turns: turns("chat-fork", 1, "Fork answer"),
+    forkedFrom: "chat-parent" as AcpChatPage["chatId"],
+    forkedFromTurnId: "chat-parent-turn-3" as AcpChatPage["forkedFromTurnId"],
+  };
+  render(
+    <section className="chat-surface" aria-label="Fork pane">
+      <ChatTranscript
+        transcriptRef={{ current: null }}
+        contentRef={{ current: null }}
+        endRef={{ current: null }}
+        onScroll={vi.fn()}
+        projectTransitioning={false}
+        useNativeAcp
+        page={fork}
+        focused
+        projectRoots={[]}
+        retentionIncomplete={false}
+        onOpenResource={vi.fn()}
+        hasEarlier={false}
+        loadingEarlier={false}
+        historyError={null}
+        onLoadEarlier={vi.fn()}
+        messages={[]}
+        developmentSimulator={false}
+        showJumpToLatest={false}
+        onJumpToLatest={vi.fn()}
+      />
+    </section>,
+  );
+  await settleLazyModules();
+  const history = screen.getByRole("group", {
+    name: "History from the parent chat",
+  });
+  const rendered = Array.from(history.querySelectorAll(".chat-fork-turn")).map(
+    (node) => node.textContent ?? "",
+  );
+  expect(rendered).toHaveLength(4);
+  expect(rendered[0]).toContain("Parent answer 0");
+  expect(rendered[1]).toContain("Parent answer 1");
+  expect(rendered[2]).toContain("Parent answer 2");
+  expect(rendered[3]).toContain("Parent answer 3");
+});

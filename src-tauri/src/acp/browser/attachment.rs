@@ -14,7 +14,7 @@ const MAX_RETIRED: usize = 4;
 /// Tabs that Agent-driven tabs opened and that joined, per session. They
 /// never count against `openTab`'s cap and never become the default tab.
 pub(crate) const MAX_POPUP_TABS_PER_SESSION: usize = 2;
-pub(crate) const MAX_AGENT_TABS_PER_SESSION: usize = 4;
+pub(crate) const MAX_AGENT_TABS_PER_SESSION: usize = 8;
 mod agent;
 pub(crate) mod commands;
 mod control;
@@ -431,7 +431,7 @@ mod tests {
                 1,
             )
             .unwrap();
-        for number in 8..12 {
+        for number in 8..16 {
             assert!(
                 registry
                     .attach_agent(
@@ -451,7 +451,7 @@ mod tests {
                     project.clone(),
                     chat.clone(),
                     "session-1",
-                    "browser-12",
+                    "browser-16",
                     "https://example.com/",
                     1
                 )
@@ -493,7 +493,7 @@ mod tests {
                     project,
                     chat,
                     "session-1",
-                    "browser-12",
+                    "browser-16",
                     "https://example.com/",
                     1
                 )

@@ -145,9 +145,8 @@ pub async fn get_acp_turn_workspace_changes(
             reason: crate::acp::ipc::AcpUnavailableReason::CapabilityUnavailable,
             message: safe_message("The selected project root is unavailable."),
         })?;
-    let turn: Option<(String, String)> = state
-        .database
-        .connection()
+    let connection = state.database.connection();
+    let turn: Option<(String, String)> = connection
         .query_row(
             concat!(
                 "SELECT t.client_intent_id,t.session_id FROM turns t
@@ -164,13 +163,24 @@ pub async fn get_acp_turn_workspace_changes(
         .optional()
         .map_err(|error| store_error(crate::acp::store::StoreError::Database(error)))?;
     let changes = match turn {
-        Some((key, session)) => turn_workspace::load(
-            &state.database.connection(),
-            &session,
-            &key,
-            root.scope().2.as_str(),
-        )
-        .map_err(store_error)?,
+        Some((key, session))
+            if turn_may_have_untracked_workspace_edits(
+                &connection,
+                request.project_id.as_str(),
+                request.chat_id.as_str(),
+                &session,
+                request.turn_id.as_str(),
+            )
+            .map_err(store_error)? =>
+        {
+            turn_workspace::load(&connection, &session, &key, root.scope().2.as_str())
+                .map_err(store_error)?
+        }
+        Some(_) => turn_workspace::TurnWorkspaceChanges {
+            tracked: true,
+            truncated: false,
+            changes: Vec::new(),
+        },
         _ => turn_workspace::TurnWorkspaceChanges::untracked(),
     };
     Ok(TurnWorkspaceChangesResponse {
@@ -179,6 +189,41 @@ pub async fn get_acp_turn_workspace_changes(
         truncated: changes.truncated,
         changes: changes.changes,
     })
+}
+
+/// Only turns that executed a shell/mutating/MCP tool (or an `edit` tool that
+/// emitted no structured `fileChangeDiff`) can legitimately have untracked
+/// working-tree edits. Read-only, plan-only, and pure structured-edit turns
+/// must never absorb unrelated external repo modifications.
+pub(super) fn turn_may_have_untracked_workspace_edits(
+    connection: &rusqlite::Connection,
+    project_id: &str,
+    chat_id: &str,
+    session_id: &str,
+    turn_id: &str,
+) -> Result<bool, crate::acp::store::StoreError> {
+    let may_mutate: bool = connection.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM items i
+            WHERE i.project_id=?1 AND i.chat_id=?2 AND i.session_id=?3 AND i.turn_id=?4
+              AND i.kind IN ('toolCall', 'toolUpdateResult')
+              AND (
+                COALESCE(json_extract(i.payload_json, '$.category'), 'other')
+                  IN ('execute', 'delete', 'move', 'other', 'mcp')
+                OR (
+                  json_extract(i.payload_json, '$.category') = 'edit'
+                  AND NOT EXISTS(
+                    SELECT 1 FROM items d
+                    WHERE d.project_id=?1 AND d.chat_id=?2 AND d.session_id=?3 AND d.turn_id=?4
+                      AND d.kind = 'fileChangeDiff'
+                  )
+                )
+              )
+        )",
+        rusqlite::params![project_id, chat_id, session_id, turn_id],
+        |row| row.get(0),
+    )?;
+    Ok(may_mutate)
 }
 
 #[cfg(test)]

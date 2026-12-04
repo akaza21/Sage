@@ -648,6 +648,8 @@ async fn start_admitted_command_session(
             binding_id: BindingId::new("bindingId", "codex-app-server").unwrap(),
             model_id: None,
             effort: None,
+            replace_head: false,
+            carry_context: true,
         },
     )
     .await
@@ -707,6 +709,8 @@ async fn start_registry_test_command_session(
             .unwrap(),
             model_id: None,
             effort: None,
+            replace_head: false,
+            carry_context: true,
         },
     )
     .await
@@ -992,6 +996,8 @@ fn codex_auth_observation_preserves_the_catalog_for_a_real_session_start() {
                 binding_id: binding,
                 model_id: Some(model.clone()),
                 effort: None,
+                replace_head: false,
+                carry_context: true,
             },
         )
         .await
@@ -1228,6 +1234,8 @@ fn start_preserves_project_root_failure_classification() {
                 binding_id: BindingId::new("bindingId", "codex-app-server").unwrap(),
                 model_id: None,
                 effort: None,
+                replace_head: false,
+                carry_context: true,
             },
         )
         .await;
@@ -1348,6 +1356,8 @@ fn unknown_requested_binding_is_rejected_before_any_durable_mutation() {
                 binding_id: BindingId::new("bindingId", "not-admitted").unwrap(),
                 model_id: None,
                 effort: None,
+                replace_head: false,
+                carry_context: true,
             },
         )
         .await;
@@ -1408,6 +1418,8 @@ fn an_admitted_opencode_binding_starts_a_durable_session() {
                 binding_id: BindingId::new("bindingId", "opencode-acp").unwrap(),
                 model_id: None,
                 effort: None,
+                replace_head: false,
+                carry_context: true,
             },
         )
         .await
@@ -1550,6 +1562,8 @@ fn unavailable_registration_rejects_the_codex_name_without_routing_by_name() {
                 binding_id: BindingId::new("bindingId", "codex-app-server").unwrap(),
                 model_id: None,
                 effort: None,
+                replace_head: false,
+                carry_context: true,
             },
         )
         .await;
@@ -1593,6 +1607,8 @@ fn admitted_registration_rejects_a_foreign_binding_name() {
                 binding_id: BindingId::new("bindingId", "foreign-app-server").unwrap(),
                 model_id: None,
                 effort: None,
+                replace_head: false,
+                carry_context: true,
             },
         )
         .await;
@@ -1663,6 +1679,8 @@ fn test_binding_routes_through_registry_resolution_before_durable_start() {
                 .unwrap(),
                 model_id: None,
                 effort: None,
+                replace_head: false,
+                carry_context: true,
             },
         )
         .await
@@ -1721,6 +1739,8 @@ fn admitted_codex_start_command_routes_to_the_durable_service() {
                 binding_id: BindingId::new("bindingId", "codex-app-server").unwrap(),
                 model_id: None,
                 effort: None,
+                replace_head: false,
+                carry_context: true,
             },
         )
         .await
@@ -1795,6 +1815,8 @@ fn test_binding_activation_uses_the_registry_factory_path() {
                 .unwrap(),
                 model_id: None,
                 effort: None,
+                replace_head: false,
+                carry_context: true,
             },
         )
         .await
@@ -2027,6 +2049,8 @@ fn deleted_project_folder_reports_the_launch_step_on_activate_and_start() {
                 binding_id: BindingId::new("bindingId", "codex-app-server").unwrap(),
                 model_id: None,
                 effort: None,
+                replace_head: false,
+                carry_context: true,
             },
         )
         .await;

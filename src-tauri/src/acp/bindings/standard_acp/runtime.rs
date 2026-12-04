@@ -40,7 +40,7 @@ use super::{
     translator::{StandardAcpTranslator, StreamCoalescer, TranslationError},
 };
 
-const MAX_PENDING_REQUESTS: usize = 4;
+const MAX_PENDING_REQUESTS: usize = 16;
 
 pub(super) struct StandardAcpRuntime {
     profile: &'static StandardAcpProfile,

@@ -31,7 +31,7 @@ function selectedScope(
   return [next, state.projectGeneration];
 }
 
-type WorkbenchDockProps = {
+export type WorkbenchDockProps = {
   inert?: boolean;
   setOpen: (open: boolean) => void;
   pinnedChatId: string | null;
@@ -56,9 +56,7 @@ export default function TerminalDockForWorkbench({
   const [owner, setOwner] = useState<
     readonly [UserTerminalScope, number] | null
   >(null);
-  const staleMode = Boolean(
-    owner && !owner[0].chatId !== (windowMode === "editor"),
-  );
+  const staleMode = owner && !owner[0].chatId !== (windowMode === "editor");
   if (visible && (!owner || staleMode)) {
     const next = selectedScope(windowMode, pinnedChatId);
     if (next || staleMode) setOwner(next);
@@ -76,7 +74,7 @@ export default function TerminalDockForWorkbench({
   return portal(
     owner ? (
       <TerminalDockPanel
-        key={owner[0].chatId ?? "workspace"}
+        key={owner[0].chatId ?? ""}
         scope={owner[0]}
         onClose={onClose}
         inert={inert}

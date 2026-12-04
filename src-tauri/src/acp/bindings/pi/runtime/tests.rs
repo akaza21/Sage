@@ -478,11 +478,10 @@ fn pi_read_images_use_shared_admission_and_reject_invalid_payloads_without_bytes
 }
 
 #[test]
-fn pi_tool_snapshot_cache_rejects_aggregate_overflow() {
+fn pi_tool_snapshot_cache_evicts_cleanly_on_aggregate_overflow() {
     let mut runtime = fixture_runtime(46);
     ready(&mut runtime);
     running(&mut runtime);
-    let mut overflow = None;
     for index in 0..129 {
         let id = format!("read-{index}");
         runtime
@@ -491,24 +490,22 @@ fn pi_tool_snapshot_cache_rejects_aggregate_overflow() {
                 &Mapper,
             )
             .expect("read start");
-        let result = runtime.ingest(
-            &frame(json!({
-                "type":"tool_execution_update",
-                "toolCallId":id,
-                "partialResult":{"content":[{"type":"text","text":"x".repeat(65_536)}]}
-            })),
-            &Mapper,
-        );
-        if let Err(error) = result {
-            overflow = Some(error);
-            break;
-        }
+        runtime
+            .ingest(
+                &frame(json!({
+                    "type":"tool_execution_update",
+                    "toolCallId":id,
+                    "partialResult":{"content":[{"type":"text","text":"x".repeat(65_536)}]}
+                })),
+                &Mapper,
+            )
+            .expect("tool snapshot cache evicts without poisoning session");
     }
-    assert!(matches!(overflow, Some(AdapterRuntimeError::BatchBytes)));
-    assert!(matches!(
-        runtime.command(AdapterCommand::Cancel),
-        Err(AdapterRuntimeError::Operation)
-    ));
+    assert!(!runtime.poisoned);
+    assert!(runtime.active_turn.as_ref().is_some_and(|turn| {
+        turn.tool_snapshot_bytes <= sage_core::limits::LIMITS.wire.item_bytes_per_turn as usize
+    }));
+    assert!(runtime.command(AdapterCommand::Cancel).is_ok());
 }
 
 #[test]
@@ -547,13 +544,13 @@ fn pi_retry_notices_are_sanitized_deduplicated_and_bounded_to_32_per_turn() {
         let replay = runtime.ingest(&frame(retry), &Mapper).unwrap();
         assert!(matches!(replay.events(), [AdapterEvent::IgnoredDuplicate]));
     }
-    assert!(matches!(
-        runtime.ingest(
+    let extra = runtime
+        .ingest(
             &frame(json!({"type":"auto_retry_start","attempt":33,"errorMessage":"Unavailable"})),
-            &Mapper
-        ),
-        Err(AdapterRuntimeError::Frame)
-    ));
+            &Mapper,
+        )
+        .expect("extra retry notice past 32 is absorbed cleanly");
+    assert!(matches!(extra.events(), [AdapterEvent::Absorbed]));
 }
 
 #[test]
@@ -1378,23 +1375,21 @@ fn text_snapshot_plus_one_poison_and_prompt_rollback_clear_state() {
             &Mapper,
         )
         .expect("exact bound");
-    assert!(matches!(
-        bounded.ingest(
+    bounded
+        .ingest(
             &frame(json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"x"}})),
             &Mapper,
-        ),
-        Err(AdapterRuntimeError::BatchBytes)
-    ));
+        )
+        .expect("over-cap text delta clips cleanly without poisoning");
+    assert!(!bounded.poisoned);
     assert!(
         bounded
             .active_turn
             .as_ref()
-            .is_some_and(|turn| turn.text_snapshot.is_none())
+            .and_then(|turn| turn.text_snapshot.as_ref())
+            .is_some_and(|snapshot| snapshot.len() == 262_144)
     );
-    assert!(matches!(
-        bounded.command(AdapterCommand::Cancel),
-        Err(AdapterRuntimeError::Operation)
-    ));
+    assert!(bounded.command(AdapterCommand::Cancel).is_ok());
 }
 
 #[test]

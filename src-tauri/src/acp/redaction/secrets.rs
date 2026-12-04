@@ -1,6 +1,6 @@
 use super::credentials::{
-    assigned_auth_marker, auth_marker, is_sensitive_prose_flag, is_sensitive_prose_token,
-    sensitive_assignment, sensitive_header, sensitive_key,
+    assigned_auth_marker, auth_marker, is_non_secret_prose_literal, is_sensitive_prose_flag,
+    is_sensitive_prose_token, sensitive_assignment, sensitive_header, sensitive_key,
 };
 use sage_acp_protocol::contract::ContractError;
 
@@ -49,13 +49,24 @@ impl SecretContext {
         *self = Self::default();
     }
 
-    pub(crate) fn redact(&mut self, body: &str, whitespace: &str, continued: bool) -> bool {
+    pub(crate) fn redact(
+        &mut self,
+        body: &str,
+        whitespace: &str,
+        continued: bool,
+        mode: super::Mode,
+    ) -> bool {
         if super::credentials::quoted_assignment_syntax(body) {
             return false;
         }
         let separator = self.next_value && !continued && matches!(body, "<" | ":" | "=");
         let was_authorization_line = self.authorization_line;
         let literal_value = continued || self.next_value;
+        let non_secret_prose_value = mode == super::Mode::Prose
+            && self.next_value
+            && !self.authorization_line
+            && !continued
+            && is_non_secret_prose_literal(body.trim_end_matches([',', ';', '}', ']']));
         let structural_flag = self.next_value
             && !continued
             && !body.starts_with(['\'', '"', '`'])
@@ -63,6 +74,7 @@ impl SecretContext {
         let header = sensitive_header(body, super::Mode::CommandOutput);
         let redacted = !body.is_empty()
             && !separator
+            && !non_secret_prose_value
             && (self.authorization_line
                 || literal_value
                 || (header
@@ -83,12 +95,12 @@ impl SecretContext {
             self.next_value = structural_flag
                 || separator
                 || (!literal_value
-                    && (auth_marker(body, super::Mode::CommandOutput)
+                    && (auth_marker(body, mode)
                         || is_sensitive_prose_flag(body)
                         || separated_assignment
                         || (self.key_waiting
                             && (token == "=" || (token == ":" && self.colon_key_waiting)))
-                        || assigned_auth_marker(token, super::Mode::CommandOutput)));
+                        || assigned_auth_marker(token, mode)));
             self.key_waiting = !literal_value && sensitive_key(token.trim_end_matches(':'));
             self.colon_key_waiting =
                 sensitive_assignment(token.trim_end_matches(':'), ':', "value");

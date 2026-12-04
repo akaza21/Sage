@@ -9,7 +9,7 @@ use crate::{chat_lifecycle::validate_chat_identifier, workbench_persistence::per
 use sage_db::database::Database;
 use sage_domain::chat::MoveChatRequest;
 
-const MAX_CHATS_PER_PROJECT: i64 = 64;
+const MAX_CHATS_PER_PROJECT: i64 = 512;
 
 mod legacy_welcome;
 

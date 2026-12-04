@@ -218,16 +218,14 @@ impl PiRuntime {
     }
 
     pub(super) fn finish_questions(&mut self) {
-        let remaining = usize::from(self.questions.visible.is_some()) + self.questions.queued.len();
-        if self.questions.cancelled.len() + remaining > 5 {
-            self.poison();
-            return;
-        }
         if let Some(id) = self.questions.visible.take() {
             self.questions.cancelled.push_back(id);
         }
         while let Some(pending) = self.questions.queued.pop_front() {
             self.questions.cancelled.push_back(pending.id);
+        }
+        while self.questions.cancelled.len() > 16 {
+            self.questions.cancelled.pop_front();
         }
         self.questions.reply_pending = false;
         self.questions.finish();

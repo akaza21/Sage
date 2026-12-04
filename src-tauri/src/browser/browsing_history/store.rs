@@ -9,6 +9,7 @@ pub(super) const RETENTION_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 pub(super) const MAX_URL_BYTES: usize = 2048;
 pub(super) const MAX_TITLE_CHARS: usize = 256;
 pub(crate) const MAX_PAGE: u32 = 100;
+pub(crate) const MAX_HIGHLIGHTS: u32 = 12;
 pub(crate) const MAX_SEARCH_CHARS: usize = 256;
 pub(crate) const MAX_REMOVE: usize = 100;
 const SCHEMA_VERSION: i64 = 1;
@@ -36,6 +37,22 @@ pub(crate) struct Cursor {
 pub(crate) struct VisitPage {
     pub visits: Vec<Visit>,
     pub next: Option<Cursor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FrequentSite {
+    pub url: String,
+    pub title: Option<String>,
+    pub visit_count: i64,
+    pub last_visited_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HistoryHighlights {
+    pub frequent: Vec<FrequentSite>,
+    pub recent: Vec<Visit>,
 }
 
 pub(super) fn open(path: &str) -> rusqlite::Result<Connection> {
@@ -200,6 +217,64 @@ pub(super) fn page(
         None
     };
     Ok(VisitPage { visits, next })
+}
+
+/// Returns top frequently visited URLs (ranked by visit count, then recency)
+/// and unique recently visited URLs (deduped by URL, newest first).
+pub(super) fn highlights(
+    connection: &Connection,
+    frequent_limit: u32,
+    recent_limit: u32,
+) -> rusqlite::Result<HistoryHighlights> {
+    let frequent_limit = frequent_limit.clamp(1, MAX_HIGHLIGHTS);
+    let recent_limit = recent_limit.clamp(1, MAX_HIGHLIGHTS);
+    let mut frequent_stmt = connection.prepare_cached(
+        "SELECT v.url,
+                (SELECT t.title FROM browser_visits t
+                 WHERE t.url = v.url AND t.title IS NOT NULL
+                 ORDER BY t.visited_at DESC, t.id DESC
+                 LIMIT 1) AS latest_title,
+                COUNT(*) AS visit_count,
+                MAX(v.visited_at) AS last_visited_at
+         FROM browser_visits v
+         GROUP BY v.url
+         ORDER BY visit_count DESC, last_visited_at DESC
+         LIMIT ?1",
+    )?;
+    let frequent = frequent_stmt
+        .query_map(params![frequent_limit], |row| {
+            Ok(FrequentSite {
+                url: row.get(0)?,
+                title: row.get(1)?,
+                visit_count: row.get(2)?,
+                last_visited_at: row.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut recent_stmt = connection.prepare_cached(
+        "SELECT id, url, title, visited_at
+         FROM (
+             SELECT id, url, title, visited_at,
+                    ROW_NUMBER() OVER (PARTITION BY url ORDER BY visited_at DESC, id DESC) AS rn
+             FROM browser_visits
+         )
+         WHERE rn = 1
+         ORDER BY visited_at DESC, id DESC
+         LIMIT ?1",
+    )?;
+    let recent = recent_stmt
+        .query_map(params![recent_limit], |row| {
+            Ok(Visit {
+                id: row.get(0)?,
+                url: row.get(1)?,
+                title: row.get(2)?,
+                visited_at: row.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    Ok(HistoryHighlights { frequent, recent })
 }
 
 pub(super) fn remove(connection: &Connection, ids: &[i64]) -> rusqlite::Result<usize> {

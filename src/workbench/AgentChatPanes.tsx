@@ -77,7 +77,7 @@ export function AgentChatPanes({
   useEffect(
     () =>
       visible
-        ? whenIdle(() => void DraftPart.preload().catch(() => undefined))
+        ? whenIdle(() => void DraftPart.preload().catch(() => {}))
         : undefined,
     [visible],
   );
@@ -85,7 +85,7 @@ export function AgentChatPanes({
   const toolbarNode = useContext(AgentChatToolbarContext);
   const tabs = useWorkbenchStore((state) => state.tabs);
   const activeTabId = useWorkbenchStore((state) => state.activeTabId);
-  const activateTab = useWorkbenchStore((state) => state.activateTab);
+  const { activateTab } = useWorkbenchStore.getState();
   const project = useWorkbenchStore((state) => state.project);
   const projectGeneration = useWorkbenchStore(
     (state) => state.projectGeneration,
@@ -114,27 +114,28 @@ export function AgentChatPanes({
   const [lastFocusedId, setLastFocusedId] = useState<string | null>(null);
   const chatIds = useMemo(() => collectChatTabIds(tabs), [tabs]);
   const splitPercent = useSideChatState((state) => state.split);
-  const pairedId = useSideChatState((state) => state.pairedId);
-  const side = useSideChatState((state) =>
-    state.sides.find(
-      (entry) =>
-        entry.projectId === project?.id &&
-        chatIds.includes(entry.id) &&
-        chatIds.includes(entry.parentChatId),
-    ),
-  );
+  const activePair = useSideChatState((state) => {
+    const entry =
+      state.pairedSub?.id === state.pairedId
+        ? state.pairedSub
+        : state.sides.find((candidate) => candidate.id === state.pairedId);
+    return entry &&
+      entry.projectId === project?.id &&
+      chatIds.includes(entry.id) &&
+      chatIds.includes(entry.parentChatId)
+      ? entry
+      : null;
+  });
   const splitRequested =
     !draftOpened &&
-    Boolean(
-      side &&
-      pairedId === side.id &&
-      (!activeTabId ||
-        !chatIds.includes(activeTabId) ||
-        activeTabId === side.id ||
-        activeTabId === side.parentChatId),
-    );
-  const focusCandidates =
-    splitRequested && side ? [side.parentChatId, side.id] : chatIds;
+    !!activePair &&
+    (!activeTabId ||
+      !chatIds.includes(activeTabId) ||
+      activeTabId === activePair.id ||
+      activeTabId === activePair.parentChatId);
+  const focusCandidates = splitRequested
+    ? [activePair.parentChatId, activePair.id]
+    : chatIds;
   const shownChatId = focusedAgentChatId(
     focusCandidates,
     activeTabId,
@@ -148,51 +149,53 @@ export function AgentChatPanes({
   if (lastFocusedId !== focusMemory) setLastFocusedId(focusMemory);
   const displayedIds = useMemo(
     () =>
-      splitRequested && !compact && !narrow && side
-        ? [side.parentChatId, side.id]
+      splitRequested && !compact && !narrow
+        ? [activePair.parentChatId, activePair.id]
         : focusedId
           ? [focusedId]
           : [],
-    [compact, narrow, focusedId, side, splitRequested],
+    [compact, narrow, focusedId, activePair, splitRequested],
   );
   useNotificationVisibility(displayedIds, visible && !projectTransitioning);
   pinAcpProjectionIds(displayedIds);
   pinUnreadAckIds(displayedIds);
 
-  useLayoutEffect(() => {
-    pinAgentChatOwner(focusedId, draftOpened ? null : shownChatId);
-    return releaseAgentChatOwner;
-  }, [draftOpened, focusedId, shownChatId]);
+  useLayoutEffect(
+    () => (
+      pinAgentChatOwner(focusedId, draftOpened ? null : shownChatId),
+      releaseAgentChatOwner
+    ),
+    [draftOpened, focusedId, shownChatId],
+  );
 
   const focusedProjectionStore = acpProjectionStoreFor(focusedId);
   const focusedPage = useStore(focusedProjectionStore, (state) => state.page);
   const focusedScope = useStore(focusedProjectionStore, (state) => state.scope);
   const focusedOwner = useMemo<HarnessBrowseOwner | null>(() => {
-    const session = focusedPage?.sessions.find(
-      (candidate) => candidate.id === focusedPage.currentSessionId,
-    );
+    const p = focusedPage;
+    const s = focusedScope;
+    const session = p?.sessions.find((c) => c.id === p.currentSessionId);
     if (
       projectTransitioning ||
       !project ||
-      !focusedPage?.currentSessionId ||
-      !focusedScope ||
+      !p?.currentSessionId ||
+      !s ||
       !session?.runtimeEpoch ||
       !Number.isSafeInteger(nativeTransitionEpoch) ||
       nativeTransitionEpoch < 0 ||
-      focusedPage.projectId !== project.id ||
-      focusedPage.chatId !== focusedId ||
-      focusedScope.projectId !== focusedPage.projectId ||
-      focusedScope.chatId !== focusedPage.chatId ||
-      focusedScope.projectGeneration !== String(projectGeneration)
-    ) {
+      p.projectId !== project.id ||
+      p.chatId !== focusedId ||
+      s.projectId !== p.projectId ||
+      s.chatId !== p.chatId ||
+      s.projectGeneration !== String(projectGeneration)
+    )
       return null;
-    }
     return {
-      projectId: focusedPage.projectId,
-      projectGeneration: focusedScope.projectGeneration,
+      projectId: p.projectId,
+      projectGeneration: s.projectGeneration,
       transitionEpoch: nativeTransitionEpoch,
-      chatId: focusedPage.chatId,
-      sessionId: focusedPage.currentSessionId,
+      chatId: p.chatId,
+      sessionId: p.currentSessionId,
       runtimeEpoch: session.runtimeEpoch,
     };
   }, [
@@ -298,7 +301,7 @@ export function AgentChatPanes({
   const header = (
     <AgentChatCenterHeader
       tabs={tabs}
-      paneIds={displayedIds.some(isSideChatId) ? displayedIds : null}
+      paneIds={split ? displayedIds : null}
       focusedId={focusedId}
       focusedSnapshot={focusedSnapshot}
       chatCount={chatIds.length}

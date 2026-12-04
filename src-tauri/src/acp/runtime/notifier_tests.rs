@@ -309,6 +309,40 @@ fn a_different_tuple_forces_bootstrap_without_overwriting() {
 }
 
 #[test]
+fn concurrent_chats_in_same_project_deliver_without_tuple_contention() {
+    runtime().block_on(async {
+        let committed = Arc::new(AtomicBool::new(true));
+        let sink = Arc::new(GateSink::new(committed));
+        let notifier = ProjectionNotifier::start(sink.clone());
+
+        assert_eq!(
+            notifier.publish_committed(event("p-one", "chat-a", "s-a", 1)),
+            Ok(PublishOutcome::Scheduled)
+        );
+        sink.wait_for_entries(1).await;
+        // Another chat in the same project commits while chat-a is in flight.
+        assert_eq!(
+            notifier.publish_committed(event("p-one", "chat-b", "s-b", 4)),
+            Ok(PublishOutcome::Scheduled)
+        );
+        // Further update to chat-b coalesces cleanly without entering recovery.
+        assert_eq!(
+            notifier.publish_committed(event("p-one", "chat-b", "s-b", 5)),
+            Ok(PublishOutcome::Coalesced)
+        );
+        assert_eq!(notifier.recovery(), None);
+
+        sink.release(1);
+        sink.wait_for_entries(2).await;
+        sink.release(1);
+        sink.wait_for_idle().await;
+        assert_eq!(*lock(&sink.revisions), vec![1, 5]);
+        assert_eq!(notifier.recovery(), None);
+        notifier.shutdown().await;
+    });
+}
+
+#[test]
 fn project_switch_suppresses_background_notices_without_stopping_the_turn() {
     runtime().block_on(async {
         let committed = Arc::new(AtomicBool::new(true));

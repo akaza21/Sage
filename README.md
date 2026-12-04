@@ -49,7 +49,7 @@ See [docs/architecture.md](docs/architecture.md) for the full architecture overv
 - Platform Tauri 2 prerequisites:
   - **Windows**: Microsoft C++ Build Tools, Windows SDK, and WebView2
   - **macOS**: Xcode Command Line Tools (`macOS 11+`)
-  - **Linux**: WebKitGTK (`libwebkit2gtk-4.1-dev`), GTK 3, and standard Tauri system libraries
+  - **Linux**: WebKitGTK (`libwebkit2gtk-4.1-dev`), ALSA (`libasound2-dev` for voice capture), GTK 3, and standard Tauri system libraries
 
 Install and sign in to at least one supported local agent CLI (for example `claude`, `codex`, `agy`, `opencode`, or `pi`) to run live agent turns.
 

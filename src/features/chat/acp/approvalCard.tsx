@@ -220,3 +220,32 @@ export function ApprovalCard({
     </section>
   );
 }
+
+// eslint-disable-next-line react-refresh/only-export-components -- shared approval card copy helper
+export function approvalCardCopy(
+  plan: boolean,
+  browser: boolean,
+  execute: boolean,
+  writeIn: boolean,
+) {
+  const approve = "Approve plan";
+  const keep = "Keep planning";
+  return {
+    ariaLabel: plan
+      ? "Plan approval"
+      : browser
+        ? "Browser permission"
+        : "Permission request",
+    allowOnce: plan ? approve : "Allow once",
+    allowAlways: plan
+      ? `${approve} and accept edits`
+      : execute
+        ? "Allow similar commands"
+        : "Always allow",
+    scope: (label: string) =>
+      plan ? label.replace(/^yes,\s*(?:and\s+)?/i, `${approve} and `) : label,
+    deny: plan ? keep : "Deny",
+    denyOption: plan ? keep : writeIn ? "No" : "Deny",
+    placeholder: `(tell the agent ${plan ? "how to revise the plan" : "what to do instead"})`,
+  };
+}

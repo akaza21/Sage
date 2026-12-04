@@ -336,9 +336,6 @@ fn step_checklist_plan(
     else {
         return Ok(None);
     };
-    if steps.len() > MAX_PLAN_ENTRIES {
-        return Err(TranslationError::PlanLimit);
-    }
     if steps.is_empty() {
         if update.get("name").and_then(Value::as_str) != Some("update_steps") {
             return Ok(None);
@@ -347,8 +344,9 @@ fn step_checklist_plan(
             entries: BoundedVec::new("planEntries", Vec::new())?,
         }));
     }
-    let mut normalized = Vec::with_capacity(steps.len());
-    for entry in steps {
+    let cap = steps.len().min(MAX_PLAN_ENTRIES);
+    let mut normalized = Vec::with_capacity(cap);
+    for entry in steps.iter().take(cap) {
         let Some(text) = entry
             .get("title")
             .or_else(|| entry.get("content"))

@@ -296,6 +296,8 @@ export interface StartAcpSessionRequest extends AcpMutationIntent {
   bindingId: CuratedBindingId;
   modelId: CuratedModelId | null;
   effort?: string;
+  replaceHead?: boolean;
+  carryContext?: boolean;
 }
 
 interface AcpTurnContent {

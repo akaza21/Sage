@@ -11,7 +11,7 @@ pub(crate) trait ObservedLaunchInputs: std::fmt::Debug + Send + Sync {
     fn variable(&self, key: &str) -> Option<String>;
     #[cfg_attr(not(any(windows, test)), allow(dead_code))]
     fn config(&self) -> Result<Option<Vec<u8>>, CodexAdmissionUnavailable>;
-    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn node_directory(&self, entrypoint: &Path) -> Option<PathBuf>;
 }
 

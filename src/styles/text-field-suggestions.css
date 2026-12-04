@@ -31,6 +31,12 @@
   grid-template-columns: fit-content(45%) minmax(0, 1fr);
 }
 
+.text-field-suggestions__option[data-active="true"] {
+  background: var(--highlight-selection-fill);
+  border-color: var(--highlight-selection-edge);
+  color: var(--color-text-emphasis);
+}
+
 .text-field-suggestions__label {
   font-weight: var(--font-weight-medium);
 }

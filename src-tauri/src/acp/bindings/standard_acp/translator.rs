@@ -364,20 +364,19 @@ impl StandardAcpTranslator {
             return Err(TranslationError::ItemLimit);
         }
         let current = self.text_snapshots.get(&key).map_or(0, ReplyStream::len);
-        let item_bytes = current
-            .checked_add(chunk.len())
-            .filter(|bytes| *bytes <= LIMITS.wire.normalized_item_bytes as usize)
-            .ok_or(TranslationError::ItemLimit)?;
-        let aggregate = self
-            .text_bytes
-            .checked_sub(current)
-            .and_then(|bytes| bytes.checked_add(item_bytes))
-            .filter(|bytes| *bytes <= LIMITS.wire.item_bytes_per_turn as usize)
-            .ok_or(TranslationError::ItemLimit)?;
+        let max_add = (LIMITS.wire.normalized_item_bytes as usize)
+            .saturating_sub(current)
+            .min((LIMITS.wire.item_bytes_per_turn as usize).saturating_sub(self.text_bytes));
+        let mut end = chunk.len().min(max_add);
+        while end > 0 && !chunk.is_char_boundary(end) {
+            end -= 1;
+        }
+        let clipped_chunk = &chunk[..end];
+        let aggregate = self.text_bytes.saturating_add(clipped_chunk.len());
         let snapshot = self.text_snapshots.entry(key).or_default();
-        snapshot
-            .push(chunk)
-            .map_err(|_| TranslationError::ItemLimit)?;
+        if !clipped_chunk.is_empty() {
+            let _ = snapshot.push(clipped_chunk);
+        }
         let shown = if decode::chunk_complete(update) {
             snapshot.finished()
         } else {
@@ -385,19 +384,20 @@ impl StandardAcpTranslator {
         };
         let safe_snapshot = SafeText::<TEXT_BYTES>::new("text", shown)?;
         self.text_bytes = aggregate;
+        let payload = if thought {
+            NormalizedPayload::ThoughtSummary {
+                summary: safe_snapshot,
+            }
+        } else {
+            NormalizedPayload::Text {
+                text: safe_snapshot,
+            }
+        };
         Ok(AdapterEvent::Item {
             external_key,
             lifecycle: ItemLifecycle::Streaming,
             tool_state: None,
-            payload: if thought {
-                NormalizedPayload::ThoughtSummary {
-                    summary: safe_snapshot,
-                }
-            } else {
-                NormalizedPayload::Text {
-                    text: safe_snapshot,
-                }
-            },
+            payload,
         })
     }
 

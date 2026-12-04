@@ -96,13 +96,18 @@ export function ChatHarnessControls({
   const accessHarness = accessBindingId
     ? harnesses.find((harness) => harness.bindingId === accessBindingId)
     : selectedHarness;
+  const sessionOwnsSelection =
+    !!sessionConfig?.restored ||
+    (sessionHarnessId === selectedHarnessId &&
+      sessionModelId === selectedModelId);
+  const selectedSessionConfig = sessionOwnsSelection ? sessionConfig : null;
   const { planAccess, confirmation } = usePlanAccess({
     harness: accessHarness,
     available: availableBinding,
     draftChatId,
     draftPickers,
     endedPage,
-    sessionConfig,
+    sessionConfig: selectedSessionConfig,
     accessOpen: active === "access",
     openAccess: () => toggle("access"),
   });
@@ -120,12 +125,6 @@ export function ChatHarnessControls({
   // Remembered models name the choice while the live listing is asked.
   const modelsLoading =
     drafting && !models.length && (modelsPending || !knownModels);
-  // A restored config is passed only for the session the selection continues.
-  const sessionOwnsSelection =
-    !!sessionConfig?.restored ||
-    (sessionHarnessId === selectedHarnessId &&
-      sessionModelId === selectedModelId);
-  const selectedSessionConfig = sessionOwnsSelection ? sessionConfig : null;
   const configOptions = sessionConfigControls(selectedSessionConfig);
   const findOption = (category: string) =>
     configOptions.find(
@@ -183,9 +182,7 @@ export function ChatHarnessControls({
         ? "Loading…"
         : (inheriting?.model ??
           (drafting || !sessionOwnsSelection
-            ? currentModel
-              ? currentModel.name || currentModel.id
-              : null
+            ? currentModel?.name || currentModel?.id || null
             : null) ??
           "Model")),
   );
@@ -220,16 +217,16 @@ export function ChatHarnessControls({
       ? state.harnessDiscoveryPhase
       : (discoveryPhase ?? "ready"),
   );
+  const h = selectedHarness;
   const harnessAttention =
-    !selectedHarness ||
-    (selectedHarness.transport === "acp" &&
-      (selectedHarness.installState !== "available" ||
-        !selectedHarness.bindingId ||
-        (selectedHarness.characterisation ?? "characterised") !==
-          "characterised" ||
-        !!selectedHarness.update ||
+    !h ||
+    (h.transport === "acp" &&
+      (h.installState !== "available" ||
+        !h.bindingId ||
+        (h.characterisation ?? "characterised") !== "characterised" ||
+        !!h.update ||
         activeDiscoveryPhase === "error" ||
-        (selectedHarness.accountModelDiscovery &&
+        (h.accountModelDiscovery &&
           activeDiscoveryPhase !== "idle" &&
           activeDiscoveryPhase !== "ready")));
   const modeOptions = sessionModeActions(selectedSessionConfig);
@@ -327,6 +324,10 @@ export function ChatHarnessControls({
               discoveryPhase,
               attention: harnessAttention,
               canContinueInNewChat: !(draftPickers || availableBinding),
+              switchingHarness:
+                !!sessionHarnessId &&
+                !!selectedHarnessId &&
+                sessionHarnessId !== selectedHarnessId,
               harnessSwitchDisabled: projectTransitioning || turnBusy,
               modelsLoading,
               onSelectHarness,
@@ -388,7 +389,7 @@ export function ChatHarnessControls({
             onChange={draftPickers?.onAccessChange}
             confirmation={confirmation}
             capabilities={accessHarness.accessModes}
-            sessionConfig={sessionConfig}
+            sessionConfig={selectedSessionConfig}
             disabled={turnBusy || projectTransitioning}
             busy={turnBusy}
             open={active === "access"}

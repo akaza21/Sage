@@ -206,7 +206,8 @@ impl PiTranslator {
             return Ok(vec![AdapterOutput::DuplicateIgnored]);
         }
         if turn.retry_notices >= 32 {
-            return Err(AdapterError::Limit("retry notices per Turn"));
+            turn.retry_attempt = Some(attempt);
+            return Ok(vec![AdapterOutput::Absorbed]);
         }
         turn.retry_attempt = Some(attempt);
         turn.retry_notices += 1;

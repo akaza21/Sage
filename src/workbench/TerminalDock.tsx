@@ -77,6 +77,7 @@ export default function TerminalDock({
     const opts = terminal.options;
     withStyleNonce(element.ownerDocument, () => terminal.open(element));
 
+    const errCode = (e: unknown) => (e as { code?: unknown } | null)?.code;
     const fail = (error: unknown, isEnd?: boolean) => {
       if (!stopped) reportStatus(terminalErrorLabel(error), isEnd);
     };
@@ -103,7 +104,7 @@ export default function TerminalDock({
             return;
           writePage(p);
         } catch (e) {
-          if ((e as { code?: unknown } | null)?.code !== "busy") return fail(e);
+          if (errCode(e) !== "busy") return fail(e);
           await sleep(100);
         }
       }
@@ -122,8 +123,7 @@ export default function TerminalDock({
 
     const drainResizes = async (): Promise<void> => {
       resizeActive = true;
-      while (latestResize && !stopped) {
-        const next = latestResize;
+      for (let next; (next = latestResize) && !stopped;) {
         latestResize = null;
         try {
           await resizeUserTerminal(scope, session, ...next);
@@ -146,7 +146,7 @@ export default function TerminalDock({
             await writeUserTerminal(scope, session, chunk);
             break;
           } catch (error) {
-            const code = (error as { code?: unknown } | null)?.code;
+            const code = errCode(error);
             if (code !== "busy" || stopped || Date.now() >= deadline) {
               pendingInput = "";
               fail(error, (sessionEnded = code === "ended"));
@@ -159,9 +159,10 @@ export default function TerminalDock({
       inputSending = false;
     };
 
+    const alive = () => !stopped && !sessionEnded && !isEnded();
     // The terminal owns its event emitters and disposes their listeners with it.
     terminal.onData((data) => {
-      if (stopped || sessionEnded || !showing || !data) return;
+      if (!showing || !data || !alive()) return;
       if (utf8ByteLength(pendingInput + data) > TERMINAL_INPUT_BYTES) {
         return reportStatus(
           "Input was not sent: terminal input buffer limit reached.",
@@ -181,14 +182,15 @@ export default function TerminalDock({
       const { width: cw, height: ch } = (terminal as MeasuredTerminal)._core
         ._renderService.dimensions.device.cell;
       if (cw <= 0 || ch <= 0) return;
-      const scrollbarWidth =
+      const sb =
         element.querySelector(".scrollbar.vertical")?.getBoundingClientRect()
           .width ?? 0;
-      const fit = (px: number, step: number, min: number, max: number) =>
-        Math.max(min, Math.min(max, ((px * dpr) / step) | 0));
       const next: Dimensions = [
-        fit(w - scrollbarWidth, cw, 2, TERMINAL_MAX_COLUMNS),
-        fit(h, ch, 1, TERMINAL_MAX_ROWS),
+        Math.max(
+          2,
+          Math.min(TERMINAL_MAX_COLUMNS, (((w - sb) * dpr) / cw) | 0),
+        ),
+        Math.max(1, Math.min(TERMINAL_MAX_ROWS, ((h * dpr) / ch) | 0)),
       ];
       if (
         fitRequired ||
@@ -221,6 +223,7 @@ export default function TerminalDock({
     };
     const observer = new ResizeObserver(refreshDimensions);
     const unsubscribeSettings = useEditorSettingsStore.subscribe(followTheme);
+    (element as unknown as { __t?: unknown }).__t = [terminal, alive];
     const setShow = (show: boolean) => {
       showing = opts.cursorBlink = show;
       const ev = show ? "addEventListener" : "removeEventListener";
@@ -228,7 +231,6 @@ export default function TerminalDock({
       self[ev]("resize", refreshDimensions);
       if (show) {
         observer.observe(element);
-        fitRequired = true;
         sync?.();
         followTheme();
         terminal.focus();

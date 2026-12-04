@@ -155,16 +155,29 @@ function useInheritedHistory(
     })
       .then((page) => {
         if (!live || page.chatId !== parentChatId) return;
+        const sessionOrd = new Map(
+          page.sessions.map((session) => [session.id, session.ordinal]),
+        );
+        const turns = page.turns
+          .map((turn) => ({
+            ...turn,
+            items: turn.items.slice().sort((a, b) => a.ordinal - b.ordinal),
+          }))
+          .sort(
+            (a, b) =>
+              (sessionOrd.get(a.sessionId) ?? 0) -
+                (sessionOrd.get(b.sessionId) ?? 0) || a.ordinal - b.ordinal,
+          );
         const end = forkChatId
-          ? page.turns.length
-          : page.turns.findIndex((turn) => turn.id === forkTurnId) + 1;
+          ? turns.length
+          : turns.findIndex((turn) => turn.id === forkTurnId) + 1;
         if (!end) return setInherited(null);
         const start = Math.max(0, end - MAX_INHERITED_TURNS);
         setInherited({
           ...page,
           forkTurnId,
           earlier: start > 0 || page.nextCursor !== null,
-          turns: page.turns.slice(start, end),
+          turns: turns.slice(start, end),
         });
       })
       .catch(() => {});

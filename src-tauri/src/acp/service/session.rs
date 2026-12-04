@@ -19,6 +19,7 @@ pub(super) struct PreparedActivation {
     pub(super) intent: ActivationIntent,
     #[cfg(windows)]
     pub(super) browser_mcp_guard: Option<super::browser_mcp::BrowserMcpActivationGuard>,
+    pub(super) agents_mcp_guard: Option<crate::acp::delegation::host::AgentsMcpActivationGuard>,
     #[cfg(any(debug_assertions, feature = "diagnostics"))]
     pub(super) harness_version: String,
 }
@@ -236,7 +237,20 @@ impl AcpService {
             }
         }
         #[cfg(not(windows))]
-        let mcp = crate::acp::mcp::McpAdmission::default();
+        let mut mcp = crate::acp::mcp::McpAdmission::default();
+        let agents_mcp_guard = self
+            .agents_app
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+            .and_then(|app| {
+                crate::acp::delegation::host::attach_agents_mcp(
+                    &app,
+                    &self.database,
+                    &owner,
+                    &mut mcp,
+                )
+            });
         let runtime = admitted
             .into_factory(project_root, mcp)
             .construct(owner.runtime_epoch, owner.session_id.clone())
@@ -247,6 +261,7 @@ impl AcpService {
             intent,
             #[cfg(windows)]
             browser_mcp_guard,
+            agents_mcp_guard,
             #[cfg(any(debug_assertions, feature = "diagnostics"))]
             harness_version,
         })
@@ -363,6 +378,7 @@ fn validate_session_identity(
 }
 
 mod head_continuation;
+mod switch;
 pub(super) use head_continuation::{next_runtime_epoch, store_error};
 
 #[cfg(test)]

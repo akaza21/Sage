@@ -250,7 +250,7 @@ export function useWorkspaceSearch({
   }, [clearDebounce]);
 
   const runSearch = useCallback(
-    async (more: boolean) => {
+    async (more: boolean, background = false) => {
       clearDebounce();
       pendingLiveSearch.current = false;
       const query = state.query.trim();
@@ -282,12 +282,14 @@ export function useWorkspaceSearch({
       const requestGeneration = generation.current + 1;
       generation.current = requestGeneration;
       const fresh = more ? {} : { query, response: null };
-      setState((current) => ({
-        ...current,
-        ...fresh,
-        phase: "searching",
-        error: null,
-      }));
+      if (!background) {
+        setState((current) => ({
+          ...current,
+          ...fresh,
+          phase: "searching",
+          error: null,
+        }));
+      }
 
       const checksLoad = loadWorkspaceSearchChecks();
       // A failed load surfaces where it is awaited, not as an unhandled one.
@@ -410,17 +412,22 @@ export function useWorkspaceSearch({
     state.wholeWord,
   ]);
 
+  const runSearchRef = useRef(runSearch);
+  runSearchRef.current = runSearch;
+
   useEffect(() => {
     return subscribeWorkspaceNotifySearch((notice) => {
       if (
         notice.projectId !== projectId ||
         notice.projectGeneration !== indexGeneration ||
         notice.transitionEpoch !== transitionEpoch ||
-        stateRef.current.phase !== "results"
+        stateRef.current.phase !== "results" ||
+        (notice.kind === "ignored" &&
+          useEditorSettingsStore.getState().settings["search.useIgnoreFiles"])
       ) {
         return;
       }
-      void submitRef.current();
+      void runSearchRef.current(false, true);
     });
   }, [indexGeneration, projectId, transitionEpoch]);
 

@@ -47,12 +47,18 @@ impl SdkTranslator {
         self.close_thought(identity, out)?;
         self.flush_open_streams_before_tool(identity, out)?;
         if self.tools.contains_key(&id) {
-            return Ok(());
-        }
-        if self.tools.len() >= MAX_TRACKED_TOOLS
-            || self.tracked_item_count() >= LIMITS.wire.items_per_turn as usize
-        {
-            return Err(AdapterRuntimeError::BatchCount);
+            if !self.can_enrich_tracked_tool(&id, &input) {
+                return Ok(());
+            }
+        } else {
+            if self.tools.len() >= MAX_TRACKED_TOOLS {
+                self.tools.retain(|_, tool| !tool.state.is_terminal());
+            }
+            if self.tools.len() >= MAX_TRACKED_TOOLS
+                || self.tracked_item_count() >= LIMITS.wire.items_per_turn as usize
+            {
+                return Err(AdapterRuntimeError::BatchCount);
+            }
         }
         let spec = ToolSpec::from_call(&name, &input);
         let locations = map_locations(&spec.paths, resources)?;

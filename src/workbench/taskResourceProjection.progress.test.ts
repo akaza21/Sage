@@ -187,6 +187,7 @@ describe("projectTaskProgress", () => {
     expect(projected.sessionContext).toEqual({
       bindingId: "claude-code",
       modelId: "claude-sonnet-4-5",
+      harnesses: [{ bindingId: "claude-code", modelId: "claude-sonnet-4-5" }],
       tools: ["/review", "linear", "Shell"],
     });
   });

@@ -165,9 +165,10 @@ export function TabStrip({
               }}
               onContextMenu={(event) => {
                 event.preventDefault();
+                const rect = event.currentTarget.getBoundingClientRect();
                 openContextMenuForTab(tab, event.currentTarget, {
                   x: event.clientX,
-                  y: event.clientY,
+                  y: rect.bottom,
                 });
               }}
             >

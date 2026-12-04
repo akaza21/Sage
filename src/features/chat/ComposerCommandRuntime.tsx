@@ -1,9 +1,11 @@
+import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
 import {
   insertSlashCommand,
   pickComposerSlashCommand,
   takeComposerSlashPick,
 } from "./insertSlashCommand";
 import {
+  liveOwnerKey,
   useSessionCommands,
   type SessionCommandsLoad,
 } from "./useSessionCommands";
@@ -68,11 +70,6 @@ const plainEnter = (event: SuggestionKeyEvent) =>
 
 const CARET_EVENTS = ["input", "change", "select", "keyup", "mouseup"] as const;
 
-function setAttribute(field: HTMLElement, name: string, value: string | null) {
-  if (value === null) field.removeAttribute(name);
-  else field.setAttribute(name, value);
-}
-
 export function ComposerSlashController({
   fieldRef,
   boundChatId,
@@ -96,7 +93,12 @@ export function ComposerSlashController({
   const keyHandlerRef = useRef<((event: SuggestionKeyEvent) => boolean) | null>(
     null,
   );
-  const draftRows = useNewChatDraftCommands(!!draft);
+  const coldPage =
+    !draft && boundChatId
+      ? acpProjectionStoreFor(boundChatId).getState().page
+      : null;
+  const cold = !!coldPage?.turns.length && !liveOwnerKey(coldPage);
+  const draftRows = useNewChatDraftCommands(!!draft, cold);
   const anchorRef = useRef<HTMLElement | null>(null);
   const [scope, setScope] = useState(boundChatId);
   const [dismissed, setDismissed] = useState(false);
@@ -180,17 +182,17 @@ export function ComposerSlashController({
       focus();
       track();
     }
-    for (const name of CARET_EVENTS) field.addEventListener(name, track);
-    field.addEventListener("focus", focus);
-    field.addEventListener("blur", blur);
-    field.addEventListener("keydown", keyDown);
+    const pairs: [string, EventListener][] = [
+      ...CARET_EVENTS.map((n): [string, EventListener] => [n, track]),
+      ["focus", focus],
+      ["blur", blur],
+      ["keydown", keyDown as EventListener],
+    ];
+    for (const [n, fn] of pairs) field.addEventListener(n, fn);
     readyRef.current = true;
     return () => {
       readyRef.current = false;
-      for (const name of CARET_EVENTS) field.removeEventListener(name, track);
-      field.removeEventListener("focus", focus);
-      field.removeEventListener("blur", blur);
-      field.removeEventListener("keydown", keyDown);
+      for (const [n, fn] of pairs) field.removeEventListener(n, fn);
     };
   }, [fieldRef, readyRef]);
   useEffect(() => {
@@ -222,7 +224,9 @@ export function ComposerSlashController({
       .split(" ")
       .filter((id) => id && id !== hintId);
     if (hint) described.push(hintId);
-    setAttribute(field, "aria-describedby", described.join(" ") || null);
+    const next = described.join(" ");
+    if (next) field.setAttribute("aria-describedby", next);
+    else field.removeAttribute("aria-describedby");
   });
   return (
     <>
@@ -232,7 +236,9 @@ export function ComposerSlashController({
           part="ComposerSlashMenu"
           anchorRef={anchorRef}
           boundChatId={boundChatId}
-          draftCommands={draft ? draftRows : undefined}
+          draftCommands={
+            draft || (cold && draftRows.length) ? draftRows : undefined
+          }
           keyHandlerRef={keyHandlerRef}
           listboxId={listboxId}
           onActiveOptionChange={setActiveOptionId}
@@ -274,13 +280,14 @@ export function ComposerSlashController({
   );
 }
 
-/** The new-chat draft's commands (see draftCommands.ts); none when `on` is false. */
-function useNewChatDraftCommands(on: boolean) {
+function useNewChatDraftCommands(on: boolean, cold = false) {
   return useDraftCommands(
-    useWorkbenchStore((state) =>
-      on ? (state.newChatDraft?.harnessId ?? undefined) : undefined,
-    ),
-    useWorkbenchStore((state) => state.newChatDraft?.projectId ?? null),
+    useWorkbenchStore((s) =>
+      on ? s.newChatDraft?.harnessId : cold ? s.selectedHarnessId : undefined,
+    ) ?? undefined,
+    useWorkbenchStore((s) =>
+      on ? s.newChatDraft?.projectId : cold ? s.project?.id : null,
+    ) ?? null,
   );
 }
 

@@ -1,24 +1,30 @@
 use sage_core::error::AppError;
 
 use crate::acp::bindings::codex::runtime::authority::CodexRootAuthorityStore;
-use crate::acp::bindings::codex::test_identity::{MANAGED_CODEX_HOME, user_agent, version_line};
+#[cfg(windows)]
+use crate::acp::bindings::codex::test_identity::version_line;
+use crate::acp::bindings::codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
 use crate::project_registry::ProjectRegistryStore;
 use crate::project_registry::create::ProjectCreateStore;
+#[cfg(windows)]
 use sage_acp_protocol::codex_protocol::{OBSERVED_PROTOCOL_IDENTITY, PINNED_PROTOCOL_IDENTITY};
 use serde_json::{Value, json};
 
 use super::*;
+#[cfg(windows)]
+use crate::acp::bindings::codex::CodexProjectRootAuthority;
 use crate::acp::{
     bindings::{
         adapter::{
             AdapterCommand, AdapterEvent, AdapterIdentity, AdapterRuntimeError, EgressResolution,
             HarnessAdapter, ResourceMapper,
         },
-        codex::{CodexProjectRootAuthority, Platform},
+        codex::Platform,
     },
     transcript_quote::Prompt,
     transport::{Frame, IncrementalFrameDecoder},
 };
+#[cfg(windows)]
 use crate::project_registry::ProjectRootAuthority;
 use crate::state::AppState;
 use sage_acp_protocol::{
@@ -93,14 +99,17 @@ fn observed_cli_path(label: &str) -> std::path::PathBuf {
     path
 }
 
+#[cfg(windows)]
 fn launch_project_id() -> SageProjectId {
     SageProjectId::parse("project-codex-launch").unwrap()
 }
 
+#[cfg(windows)]
 fn launch_root_id() -> SageRootId {
     SageRootId::parse("root-codex-launch").unwrap()
 }
 
+#[cfg(windows)]
 fn launch_root(
     project_id: SageProjectId,
     generation: ProjectGeneration,
@@ -463,7 +472,19 @@ fn model_effort_pages_with_invalid_fields_or_collections_are_ignored_and_stop_pa
 }
 
 #[test]
-fn over_budget_model_effort_pages_are_ignored_and_stop_paging() {
+fn malformed_model_effort_pages_are_ignored_and_stop_paging() {
+    for partial in [false, true] {
+        let (mut runtime, list_id) = model_page_rejection::runtime_waiting_for_effort_page(partial);
+        model_page_rejection::assert_invalid_model_page_is_ignored(
+            &mut runtime,
+            list_id,
+            json!({"data":"not-an-array","nextCursor":"third"}),
+        );
+    }
+}
+
+#[test]
+fn over_budget_model_effort_pages_truncate_cleanly_without_poisoning() {
     let efforts: Vec<Value> = (0..17)
         .map(|index| {
             json!({
@@ -474,14 +495,29 @@ fn over_budget_model_effort_pages_are_ignored_and_stop_paging() {
         .collect();
     for partial in [false, true] {
         let (mut runtime, list_id) = model_page_rejection::runtime_waiting_for_effort_page(partial);
-        model_page_rejection::assert_invalid_model_page_is_ignored(
-            &mut runtime,
-            list_id,
-            json!({"data":[{
-                "id":"gpt-6-astra","displayName":"GPT-6 Astra","isDefault":true,
-                "defaultReasoningEffort":"effort-0",
-                "supportedReasoningEfforts":efforts
-            }],"nextCursor":"third"}),
+        let batch = runtime
+            .ingest(
+                &frame(json!({"id":list_id,"result":{"data":[{
+                    "id":"gpt-6-astra","displayName":"GPT-6 Astra","isDefault":true,
+                    "defaultReasoningEffort":"effort-0",
+                    "supportedReasoningEfforts":efforts
+                }],"nextCursor":"third"}})),
+                &Mapper,
+            )
+            .expect("over-budget catalog page truncates cleanly without poisoning");
+        assert!(
+            matches!(batch.events(), [AdapterEvent::Models { models, .. }] if models.is_empty())
+        );
+        assert!(!runtime.poisoned);
+        assert!(
+            runtime
+                .command(AdapterCommand::Prompt {
+                    prompt: Prompt::new("prompt", "continue after truncated catalog page").unwrap(),
+                    client_message_id: RequiredText::new("client", "truncated-catalog-page")
+                        .unwrap(),
+                    access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+                })
+                .is_ok()
         );
     }
 }
@@ -3243,20 +3279,17 @@ fn streaming_deltas_emit_complete_snapshots_and_plus_one_poison_clears_buffers()
         )
         .expect("exact bound");
     assert_eq!(bounded.snapshots.bytes(), 262_144);
-    assert!(matches!(
-        bounded.ingest(
+    bounded
+        .ingest(
             &frame(json!({"method":"item/agentMessage/delta","params":{
                 "threadId":"thread-1","turnId":"turn-1","itemId":"full","delta":"x"
             }})),
             &Mapper,
-        ),
-        Err(AdapterRuntimeError::BatchBytes)
-    ));
-    assert_eq!(bounded.snapshots.bytes(), 0);
-    assert!(matches!(
-        bounded.command(AdapterCommand::Cancel),
-        Err(AdapterRuntimeError::Operation)
-    ));
+        )
+        .expect("over-cap streaming delta clips cleanly without poisoning");
+    assert_eq!(bounded.snapshots.bytes(), 262_144);
+    assert!(!bounded.poisoned);
+    assert!(bounded.command(AdapterCommand::Cancel).is_ok());
 }
 
 #[test]

@@ -1,3 +1,4 @@
+import { acpProjectionStoreFor } from "../../../app/acpProjectionRegistry";
 import { validateAttachedContexts } from "../../../domain/attachedContext";
 import type { AttachedContext } from "../../../domain/attachedContext";
 import type {
@@ -61,35 +62,60 @@ export function typedError(error: unknown): AcpDesktopError {
   });
 }
 
-// The fields every live-session command carries.
-function sessionRequest<SessionId, Epoch>(
-  captured: AcpActionContext,
-  page: AcpChatPage,
-  sessionId: SessionId,
-  runtimeEpoch: Epoch,
-  clientIntentId: ClientIntentId,
-) {
-  return {
-    ...captured.scope,
-    projectGeneration: captured.commandProjectGeneration,
-    expectedProjectionRevision: page.projectionRevision,
-    clientIntentId,
-    sessionId,
-    runtimeEpoch,
-  };
-}
-
 export const IDLE_ATTACHMENT_PROMPT = "Please respond to the attached context.";
 
 export function createAcpSessionActions(
   dependencies: SessionActionDependencies,
 ) {
+  const { getContext, enqueue, apply, sameScope, nextIntentId } = dependencies;
+  // The fields every live-session command carries.
+  const sessionReq = <SessionId, Epoch>(
+    captured: AcpActionContext,
+    page: AcpChatPage,
+    session: { id: SessionId; runtimeEpoch: Epoch },
+    clientIntentId = nextIntentId(),
+  ) => ({
+    ...captured.scope,
+    projectGeneration: captured.commandProjectGeneration,
+    expectedProjectionRevision: page.projectionRevision,
+    clientIntentId,
+    sessionId: session.id,
+    runtimeEpoch: session.runtimeEpoch,
+  });
+
+  const runScoped = (
+    captured: AcpActionContext,
+    origin: "chat" | "mode",
+    run: (
+      context: NonNullable<ReturnType<typeof getContext>>,
+      updateState: Parameters<Parameters<typeof enqueue>[2]>[0],
+    ) => Promise<Parameters<typeof apply>[1] | AcpActionOutcome | undefined>,
+    onFinally?: (
+      updateState: Parameters<Parameters<typeof enqueue>[2]>[0],
+    ) => void,
+  ): Promise<AcpActionOutcome> =>
+    enqueue(captured, origin, async (updateState) => {
+      const context = getContext();
+      if (!sameScope(context, captured)) return "ignoredStale";
+      try {
+        const result = await run(context, updateState);
+        if (typeof result === "string") return result;
+        if (!result) return "rejected";
+        return apply(captured, result) ? "applied" : "ignoredStale";
+      } catch (value) {
+        updateState({ error: typedError(value) });
+        return "rejected";
+      } finally {
+        onFinally?.(updateState);
+      }
+    });
+
   const steer = async (
     prompt: string,
     attachedContext: readonly AttachedContext[],
     queuedMessageId?: ClientIntentId,
   ): Promise<AcpActionOutcome> => {
-    const captured = dependencies.getContext();
+    const captured = getContext();
     if (!captured) return "rejected";
     let boundedContext: readonly AttachedContext[];
     try {
@@ -108,87 +134,45 @@ export function createAcpSessionActions(
       !session.capabilities?.activeTurnSteer
     )
       return "rejected";
-    return dependencies.enqueue(captured, "chat", async (updateState) => {
-      const current = dependencies.getContext();
-      if (!dependencies.sameScope(current, captured)) return "ignoredStale";
-      const currentTurn = currentNonterminalTurn(current.page);
-      const currentSessionValue = currentSession(current.page);
+    return runScoped(captured, "chat", async (current) => {
+      const turn = currentNonterminalTurn(current.page);
+      const live = currentSession(current.page);
       if (
-        currentTurn?.id !== active.id ||
-        !currentSessionValue?.runtimeEpoch ||
-        !currentSessionValue.capabilities?.activeTurnSteer
+        turn?.id !== active.id ||
+        !live?.runtimeEpoch ||
+        !live.capabilities?.activeTurnSteer
       )
         return "rejected";
-      const request: SteerAcpTurnRequest = {
-        ...sessionRequest(
-          captured,
-          current.page,
-          currentSessionValue.id,
-          currentSessionValue.runtimeEpoch,
-          queuedMessageId ?? dependencies.nextIntentId(),
-        ),
-        turnId: currentTurn.id,
-        expectedTurnRevision: currentTurn.revision,
-        prompt: normalizedPrompt,
-        ...(boundedContext.length > 0
-          ? { attachedContext: boundedContext }
-          : {}),
-      };
       try {
-        const sent = await dependencies.steerTurn(request);
-        dependencies.apply(captured, sent);
-        return dependencies.sameScope(dependencies.getContext(), captured)
-          ? "applied"
-          : "ignoredStale";
+        return await dependencies.steerTurn({
+          ...sessionReq(
+            captured,
+            current.page,
+            live as {
+              id: typeof live.id;
+              runtimeEpoch: NonNullable<typeof live.runtimeEpoch>;
+            },
+            queuedMessageId,
+          ),
+          turnId: turn.id,
+          expectedTurnRevision: turn.revision,
+          prompt: normalizedPrompt,
+          ...(boundedContext.length ? { attachedContext: boundedContext } : {}),
+        });
       } catch (value) {
         if (
           value instanceof AcpDesktopError &&
           value.failure.kind === "conflict" &&
           value.failure.resource === "steerOutcomeUnknown"
-        ) {
+        )
           return "outcomeUnknown";
-        }
-        updateState({ error: typedError(value) });
-        return "rejected";
+        throw value;
       }
     });
   };
-  const runScoped = (
-    captured: AcpActionContext,
-    origin: "chat" | "mode",
-    run: (
-      context: NonNullable<ReturnType<typeof dependencies.getContext>>,
-      updateState: Parameters<Parameters<typeof dependencies.enqueue>[2]>[0],
-    ) => Promise<
-      | Parameters<typeof dependencies.apply>[1]
-      | "ignoredStale"
-      | "rejected"
-      | undefined
-    >,
-    onFinally?: (
-      updateState: Parameters<Parameters<typeof dependencies.enqueue>[2]>[0],
-    ) => void,
-  ): Promise<AcpActionOutcome> =>
-    dependencies.enqueue(captured, origin, async (updateState) => {
-      const context = dependencies.getContext();
-      if (!dependencies.sameScope(context, captured)) return "ignoredStale";
-      try {
-        const result = await run(context, updateState);
-        if (result === "ignoredStale" || result === "rejected") return result;
-        if (!result) return "rejected";
-        return dependencies.apply(captured, result)
-          ? "applied"
-          : "ignoredStale";
-      } catch (value) {
-        updateState({ error: typedError(value) });
-        return "rejected";
-      } finally {
-        onFinally?.(updateState);
-      }
-    });
 
   const cancel = async (turnId: SageTurnId): Promise<AcpActionOutcome> => {
-    const captured = dependencies.getContext();
+    const captured = getContext();
     if (!captured || cancellableTurnId(captured.page) !== turnId) {
       return "rejected";
     }
@@ -208,25 +192,35 @@ export function createAcpSessionActions(
           return Promise.resolve("rejected");
         }
         updateState({ cancellingTurnId: turnId });
-        return dependencies.cancelTurn({
-          ...sessionRequest(
-            captured,
-            context.page,
-            session.id,
-            session.runtimeEpoch,
-            dependencies.nextIntentId(),
-          ),
-          turnId,
-          expectedTurnState: turn.state,
-          expectedTurnRevision: turn.revision,
-        });
+        return dependencies
+          .cancelTurn({
+            ...sessionReq(
+              captured,
+              context.page,
+              session as {
+                id: typeof session.id;
+                runtimeEpoch: NonNullable<typeof session.runtimeEpoch>;
+              },
+            ),
+            turnId,
+            expectedTurnState: turn.state,
+            expectedTurnRevision: turn.revision,
+          })
+          .catch((value) => {
+            if (typedError(value).failure.kind !== "conflict") throw value;
+            acpProjectionStoreFor(captured.page.chatId)
+              .getState()
+              .requestReload();
+            updateState({ error: null });
+            return "ignoredStale" as const;
+          });
       },
       (updateState) => updateState({ cancellingTurnId: null }),
     );
   };
 
   const finishSession = async (close: boolean): Promise<AcpActionOutcome> => {
-    const captured = dependencies.getContext();
+    const captured = getContext();
     const session = captured ? currentSession(captured.page) : null;
     if (
       !captured ||
@@ -244,12 +238,13 @@ export function createAcpSessionActions(
         return Promise.resolve("rejected");
       }
       return (close ? dependencies.closeSession : dependencies.endSession)(
-        sessionRequest(
+        sessionReq(
           captured,
           context.page,
-          current.id,
-          current.runtimeEpoch,
-          dependencies.nextIntentId(),
+          current as {
+            id: typeof current.id;
+            runtimeEpoch: NonNullable<typeof current.runtimeEpoch>;
+          },
         ),
       );
     });
@@ -287,7 +282,7 @@ export function createAcpSessionActions(
     });
 
   const configure = async (mutation: Mutation): Promise<AcpActionOutcome> => {
-    const captured = dependencies.getContext();
+    const captured = getContext();
     const config = captured?.page.sessionConfig;
     const modeId = "modeId" in mutation ? mutation.modeId : null;
     const restored = captured?.page.restoredSessionConfig;
@@ -316,12 +311,13 @@ export function createAcpSessionActions(
       )
         return "ignoredStale";
       const request = {
-        ...sessionRequest(
+        ...sessionReq(
           captured,
           context.page,
-          session.id,
-          session.runtimeEpoch,
-          dependencies.nextIntentId(),
+          session as {
+            id: typeof session.id;
+            runtimeEpoch: NonNullable<typeof session.runtimeEpoch>;
+          },
         ),
         expectedConfigRevision: current.configRevision,
       };

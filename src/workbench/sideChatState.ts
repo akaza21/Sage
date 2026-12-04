@@ -20,16 +20,22 @@ export const useSideChatState = create<{
   pendingClose: string | null;
   split: number;
   pairedId: string | null;
+  pairedSub: SideChatEntry | null;
 }>(() => ({
   sides: [],
   pendingClose: null,
   split: SIDE_CHAT_SPLIT,
   pairedId: null,
+  pairedSub: null,
 }));
 
 /** The "side-" prefix is shared with Rust and fixtures. */
 export const isSideChatId = (id: string | null | undefined) =>
   Boolean(id?.startsWith("side-"));
+
+/** The "sub-" prefix is shared with Rust `delegated_subthreads`. */
+export const isDelegatedSubthreadId = (id: string | null | undefined) =>
+  Boolean(id?.startsWith("sub-"));
 
 export function railChatIdIn(
   sides: readonly SideChatEntry[],

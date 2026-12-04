@@ -18,7 +18,8 @@ pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
         | SchemaClass::CurrentSignInEvidenceIndexes
         | SchemaClass::CurrentAgentFileWrites
         | SchemaClass::CurrentCatalogCapabilities
-        | SchemaClass::CurrentTurnUsageLimitReset => return Ok(()),
+        | SchemaClass::CurrentTurnUsageLimitReset
+        | SchemaClass::CurrentDelegationAndLimits => return Ok(()),
         SchemaClass::CurrentV22 => {}
         _ => return invalid("session config choices require exact schema v22"),
     }

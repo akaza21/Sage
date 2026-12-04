@@ -38,11 +38,16 @@ import type * as RenameChunk from "./ProjectChatRename";
 import { chatRowErrorId } from "./chatRowError";
 import { openRailChat, useHeldRailChatScope } from "./heldRailChatOpen";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
+import type * as DelegatedChunk from "./DelegatedSubthreads";
 import {
+  isDelegatedSubthreadId,
   isSideChatId,
   useParentChatStatus,
   useRailChatId,
 } from "./sideChatState";
+const DelegatedPart = lazyParts<
+  Pick<typeof DelegatedChunk, "SubthreadRailList">
+>(() => import("./DelegatedSubthreads"));
 const HoverCardPart = lazyParts<typeof HoverChunk>(
   () => import("./ProjectChatHoverCard"),
 );
@@ -117,7 +122,9 @@ export function ProjectChatNavigation({
     (state) => state.projectTransitioning,
   );
   const parentChatStatus = useParentChatStatus();
-  const chatTabs = chats.filter((chat) => !isSideChatId(chat.id));
+  const chatTabs = chats.filter(
+    (chat) => !isSideChatId(chat.id) && !isDelegatedSubthreadId(chat.id),
+  );
   const hoverChat = chatTabs.find((tab) => tab.id === hoverCard.card?.chatId);
   const awaitingApprovalIds = useChatsAwaitingApproval();
   const awaitingInputIds = useChatsAwaitingInput();
@@ -352,6 +359,14 @@ export function ProjectChatNavigation({
                 />
               </div>
             </div>
+            {!recent && selected ? (
+              <DelegatedPart
+                part="SubthreadRailList"
+                projectId={projectId}
+                parentChatId={tab.id}
+                activeTabId={activeTabId}
+              />
+            ) : null}
             {archiveError ? (
               <LazyModuleBoundary
                 load={loadChatRowErrorNotice}

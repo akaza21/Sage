@@ -250,7 +250,7 @@ pub(crate) fn activate_session(
     })
 }
 
-fn validate_start(command: &StartSessionCommand) -> Result<(), StoreError> {
+pub(super) fn validate_start(command: &StartSessionCommand) -> Result<(), StoreError> {
     if !valid_digest(&command.binding_digest) {
         return Err(StoreError::Corrupt("session binding"));
     }
@@ -371,6 +371,25 @@ pub(super) fn update_chat(
                 projection.get() as i64,
                 now
             ],
+        )?,
+        "chat",
+    )
+}
+
+/// Advances `projection_revision` for non-conversation lifecycle housekeeping
+/// (parking, closing, resuming, activation) without overwriting `updated_at`,
+/// so sidebar relative times reflect actual conversation activity and never
+/// jump backwards when an idle session parks.
+pub(super) fn update_chat_projection(
+    transaction: &Transaction<'_>,
+    project: &SageProjectId,
+    chat: &SageChatId,
+    projection: ProjectionRevision,
+) -> Result<(), StoreError> {
+    ensure_one(
+        transaction.execute(
+            "UPDATE chats SET projection_revision=?3 WHERE project_id=?1 AND id=?2",
+            params![project.as_str(), chat.as_str(), projection.get() as i64],
         )?,
         "chat",
     )

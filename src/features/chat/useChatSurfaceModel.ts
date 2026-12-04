@@ -129,9 +129,7 @@ export function useChatSurfaceModel({
         ? nativeSession
         : null;
     const harnessAvailable = selectedHarness?.installState === "available";
-    const availableBinding = Boolean(
-      useNativeAcp && harnessAvailable && bindingId,
-    );
+    const availableBinding = !!(useNativeAcp && harnessAvailable && bindingId);
     const harnessStatus = !selectedHarness
       ? "No harness"
       : (discoveryStatus[discoveryPhase] ??
@@ -161,12 +159,22 @@ export function useChatSurfaceModel({
       imageInput: composerImageAvailability(selectedSession, page, bindingId),
     };
   }, [discoveryPhase, harnesses, page, selectedHarnessId, selectedModelId]);
-  const accessBindingId = model.selectedSession?.bindingId ?? model.bindingId;
+  const {
+    selectedHarness,
+    useNativeAcp,
+    bindingId,
+    nativeSession,
+    selectedSession,
+    harnessAvailable,
+    availableBinding,
+    selectedModelId: modelId,
+  } = model;
+  const accessBindingId = selectedSession?.bindingId ?? bindingId;
   const access = useSessionAccessSelection(
     accessBindingId,
-    model.selectedHarness?.accessModes,
+    selectedHarness?.accessModes,
   );
-  const accessReason = model.availableBinding ? access.reason : null;
+  const accessReason = availableBinding ? access.reason : null;
   const pageRef = useRef(page);
   useEffect(() => {
     pageRef.current = page;
@@ -174,59 +182,43 @@ export function useChatSurfaceModel({
   // A session the next send starts (a new one, or one whose slow first start
   // was abandoned with the pending capabilities) learns them on that start.
   const sessionRefusesPrompts =
-    model.selectedSession?.capabilities.prompt === false &&
-    !model.selectedSession.nextRuntimeEpoch;
+    selectedSession?.capabilities.prompt === false &&
+    !selectedSession.nextRuntimeEpoch;
   const turnEligibility = useMemo(() => {
-    const activeAcpTurn = model.useNativeAcp
-      ? currentNonterminalTurn(page)
-      : null;
+    const activeAcpTurn = useNativeAcp ? currentNonterminalTurn(page) : null;
     const workingTurnCount =
-      model.useNativeAcp && page?.currentSessionId
+      useNativeAcp && page?.currentSessionId
         ? page.turns.filter(
             (turn) =>
               turn.sessionId === page.currentSessionId &&
               !terminalTurnStates.has(turn.state),
           ).length
         : 0;
-    const hasRuntime = Boolean(
-      model.useNativeAcp && model.nativeSession?.runtimeEpoch,
-    );
-    const canCloseSession = Boolean(
-      hasRuntime &&
-      model.nativeSession!.capabilities.closeSession &&
-      !activeAcpTurn,
-    );
-    const canEndSession = Boolean(
-      hasRuntime && !model.nativeSession!.capabilities.closeSession,
-    );
-    const canPrompt = model.useNativeAcp
-      ? Boolean(
-          page &&
-          model.harnessAvailable &&
-          model.bindingId &&
-          discoveryPhase === "ready",
-        )
-      : model.harnessAvailable;
-    const usage =
-      model.useNativeAcp && model.selectedSession
-        ? currentChatUsage(page)
-        : null;
+    const hasRuntime = !!(useNativeAcp && nativeSession?.runtimeEpoch);
+    const canClose = !!nativeSession?.capabilities.closeSession;
     return {
       activeAcpTurn,
       workingTurnCount,
-      canCloseSession,
-      canEndSession,
-      canPrompt,
-      usage,
+      canCloseSession: hasRuntime && canClose && !activeAcpTurn,
+      canEndSession: hasRuntime && !canClose,
+      canPrompt: useNativeAcp
+        ? !!(
+            page &&
+            harnessAvailable &&
+            bindingId &&
+            discoveryPhase === "ready"
+          )
+        : harnessAvailable,
+      usage: useNativeAcp && selectedSession ? currentChatUsage(page) : null,
     };
   }, [
+    bindingId,
     discoveryPhase,
-    model.bindingId,
-    model.harnessAvailable,
-    model.nativeSession,
-    model.selectedSession,
-    model.useNativeAcp,
+    harnessAvailable,
+    nativeSession,
     page,
+    selectedSession,
+    useNativeAcp,
   ]);
   const {
     activeAcpTurn,
@@ -238,28 +230,28 @@ export function useChatSurfaceModel({
   } = turnEligibility;
   const canPrompt =
     protocolCanPrompt && !accessReason && !sessionRefusesPrompts;
-  const actionBusy = model.useNativeAcp ? acpActions.busy : sending;
-  const legacyAttachments = !model.useNativeAcp && attachedContext.length > 0;
+  const actionBusy = useNativeAcp ? acpActions.busy : sending;
+  const legacyAttachments = !useNativeAcp && attachedContext.length > 0;
   const oversize = sizeReason(composerText, attachedContext);
   const sendBlocked =
     queueSavePending ||
-    (model.useNativeAcp && chatLoadFailed) ||
+    (useNativeAcp && chatLoadFailed) ||
     oversize !== null ||
     imageUploading ||
     (attachedContext.some((context) => context.kind === "image") &&
       !model.imageInput.available);
-  const queueAvailable = Boolean(
-    model.useNativeAcp &&
+  const queueAvailable = !!(
+    useNativeAcp &&
     activeAcpTurn &&
     liveTurnStates.has(activeAcpTurn.state) &&
     canPrompt &&
     !actionBusy &&
     !projectTransitioning &&
     !queueSavePending &&
-    queuedPromptCount < MAX_QUEUED_CHAT_PROMPTS,
+    queuedPromptCount < MAX_QUEUED_CHAT_PROMPTS
   );
   const composerEnabled =
-    canPrompt && !(model.useNativeAcp && chatLoadFailed) && !legacyAttachments;
+    canPrompt && !(useNativeAcp && chatLoadFailed) && !legacyAttachments;
   const reason =
     accessReason ??
     oversize ??
@@ -274,7 +266,7 @@ export function useChatSurfaceModel({
             : composerDisabledReason({
                 ...model,
                 actionBusy,
-                activeTurn: Boolean(activeAcpTurn),
+                activeTurn: !!activeAcpTurn,
                 chatLoadFailed,
                 chatLoading: !page && !chatLoadFailed,
                 harnessDiscoveryPhase: discoveryPhase,
@@ -292,13 +284,12 @@ export function useChatSurfaceModel({
       event.preventDefault();
       if (sendBlocked) return;
       if (activeAcpTurn) {
-        if (queueAvailable && model.bindingId)
-          void queuePrompt?.(model.bindingId, model.selectedModelId);
+        if (queueAvailable && bindingId) void queuePrompt?.(bindingId, modelId);
         return;
       }
-      if (model.useNativeAcp) {
+      if (useNativeAcp) {
         if (
-          !model.bindingId ||
+          !bindingId ||
           !composerEnabled ||
           actionBusy ||
           projectTransitioning
@@ -307,8 +298,8 @@ export function useChatSurfaceModel({
         void acpActions.submit(
           composerText,
           attachedContext,
-          model.bindingId,
-          model.selectedModelId,
+          bindingId,
+          modelId,
           ...(stagedRevision ? [{ revision: stagedRevision }] : []),
         );
         return;
@@ -321,17 +312,17 @@ export function useChatSurfaceModel({
       activeAcpTurn,
       actionBusy,
       attachedContext,
+      bindingId,
       composerEnabled,
       composerText,
       legacyAttachments,
-      sendBlocked,
-      model.bindingId,
-      model.selectedModelId,
-      model.useNativeAcp,
+      modelId,
       projectTransitioning,
       queueAvailable,
       queuePrompt,
+      sendBlocked,
       sendPrompt,
+      useNativeAcp,
     ],
   );
   const openResource = useCallback(
@@ -363,21 +354,24 @@ export function useChatSurfaceModel({
     },
     [],
   );
-  // A chat with no head session: the next send starts one.
+  // A chat with no head session, or one switching harness/model mid-chat:
+  // the next send starts a new session, so access and effort draft against
+  // the target harness immediately (endedPage stays headless-only).
   const headless = page && !page.currentSessionId ? page : undefined;
+  const switching =
+    !!(bindingId && nativeSession) &&
+    (nativeSession.bindingId !== bindingId ||
+      (modelId !== null && nativeSession.modelId !== modelId));
   return {
     ...model,
-    // Access and effort are drafted for the session the next send starts,
-    // which it does only when the chat has no head: a head on another
-    // binding or model refuses a start.
     accessTarget: {
       bindingId: accessBindingId,
-      draftChatId: headless?.chatId,
+      draftChatId: headless || switching ? page?.chatId : undefined,
       endedPage: headless,
     },
     foregroundError: acpActions.error ?? chatError,
-    modeError: model.useNativeAcp ? (acpActions.modeError ?? null) : null,
-    modeChanging: model.useNativeAcp && (acpActions.modeChanging ?? false),
+    modeError: useNativeAcp ? (acpActions.modeError ?? null) : null,
+    modeChanging: useNativeAcp && (acpActions.modeChanging ?? false),
     actionBusy,
     activeAcpTurn,
     workingTurnCount,
@@ -396,13 +390,13 @@ export function useChatSurfaceModel({
     closeSession: () => void acpActions.close(),
     endSession: () => void acpActions.end(),
     cancelTurn:
-      model.useNativeAcp && acpActions.cancellableTurnId
+      useNativeAcp && acpActions.cancellableTurnId
         ? () => void acpActions.cancel(acpActions.cancellableTurnId!)
         : null,
-    steerAvailable: Boolean(
-      model.useNativeAcp &&
+    steerAvailable: !!(
+      useNativeAcp &&
       activeAcpTurn &&
-      (page ? currentSession(page) : null)?.capabilities?.activeTurnSteer,
+      (page ? currentSession(page) : null)?.capabilities?.activeTurnSteer
     ),
     openResource,
   };

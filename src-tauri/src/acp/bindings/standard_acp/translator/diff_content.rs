@@ -35,11 +35,8 @@ impl StandardAcpTranslator {
         let Some(content) = update.get("content").and_then(Value::as_array) else {
             return Ok(ContentOutcome::default());
         };
-        if content.len() >= MAX_EVENTS_PER_FRAME {
-            return Err(TranslationError::EventLimit);
-        }
         let mut sink = ContentOutcome::default();
-        for (index, entry) in content.iter().enumerate() {
+        for (index, entry) in content.iter().take(MAX_EVENTS_PER_FRAME).enumerate() {
             match entry
                 .get("type")
                 .and_then(Value::as_str)

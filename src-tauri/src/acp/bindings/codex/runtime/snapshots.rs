@@ -76,13 +76,16 @@ impl ItemSnapshots {
         // replacing payload is a complete text and is shown whole.
         let (mut snapshot, streamed) = match (mode, previous) {
             (ItemUpdateMode::Append, Some(mut previous)) if previous.kind == kind => {
-                if previous_bytes.saturating_add(incoming.len()) > limit {
-                    return Err(AdapterRuntimeError::BatchBytes);
+                let room = limit.saturating_sub(previous_bytes);
+                if room > 0 {
+                    let mut end = incoming.len().min(room);
+                    while end > 0 && !incoming.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    if end > 0 {
+                        let _ = previous.stream.push(&incoming[..end]);
+                    }
                 }
-                previous
-                    .stream
-                    .push(incoming)
-                    .map_err(|_| AdapterRuntimeError::BatchBytes)?;
                 (previous, true)
             }
             (ItemUpdateMode::Append, Some(_)) => return Err(AdapterRuntimeError::Frame),

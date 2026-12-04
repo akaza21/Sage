@@ -71,6 +71,7 @@ export function ComposerCommandPanel({
       className="composer__popover composer-command-panel"
       placement="above-start"
       open
+      sharedTrigger={!notices}
       triggerRef={fieldRef}
       onDismiss={onClose}
     >

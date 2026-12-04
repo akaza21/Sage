@@ -73,6 +73,7 @@ export function createFieldDictationHandle(
   };
 
   const end = (copy = false) => {
+    if (!rec && !listening) return;
     const epoch = ++gen;
     const cur = rec;
     rec = null;

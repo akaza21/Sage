@@ -63,8 +63,10 @@
   "rows": [
     "Initialized {}",
     "SessionReady {\"id\":\"#1\",\"loaded\":false}",
-    "Absorbed x15",
+    "Absorbed x13",
     "Turn {\"id\":\"#2\",\"state\":\"running\"}",
+    "Item {\"id\":\"#3\",\"lifecycle\":\"streaming\",\"tool_state\":\"inProgress\",\"payload\":{\"kind\":\"toolCall\",\"payload\":{\"category\":\"edit\",\"label\":\"Write\",\"inputSummary\":null,\"outputSummary\":null,\"locations\":[],\"commandActivity\":\"ordinary\",\"execution\":{\"cwd\":null,\"exitCode\":null,\"outputTail\":null,\"outputTruncated\":false}}}}",
+    "Absorbed",
     "Item {\"id\":\"#3\",\"lifecycle\":\"streaming\",\"tool_state\":\"inProgress\",\"payload\":{\"kind\":\"toolCall\",\"payload\":{\"category\":\"edit\",\"label\":\"Created file\",\"inputSummary\":null,\"outputSummary\":null,\"locations\":[{\"kind\":\"unavailable\",\"reason\":\"foreign\",\"label\":\"Path is outside the active project roots\"}],\"commandActivity\":\"ordinary\",\"execution\":{\"cwd\":null,\"exitCode\":null,\"outputTail\":null,\"outputTruncated\":false}}}}",
     "Item {\"id\":\"#4\",\"lifecycle\":\"streaming\",\"tool_state\":null,\"payload\":{\"kind\":\"fileChangeDiff\",\"payload\":{\"resource\":{\"kind\":\"unavailable\",\"reason\":\"foreign\",\"label\":\"Path is outside the active project roots\"},\"summary\":\"<12 chars>\",\"additions\":3,\"deletions\":0,\"truncated\":false,\"snapshotRevision\":0,\"oldBytes\":0,\"newBytes\":0,\"contentDigest\":\"\",\"pairAvailable\":false,\"operation\":\"created\"}}}",
     "Absorbed x6",

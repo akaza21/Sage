@@ -22,10 +22,10 @@ function dims(
   if (!(
     columns >= 1 &&
     columns <= TERMINAL_MAX_COLUMNS &&
-    (columns | 0) === columns &&
+    !(columns % 1) &&
     rows >= 1 &&
     rows <= TERMINAL_MAX_ROWS &&
-    (rows | 0) === rows
+    !(rows % 1)
   )) {
     bad("dimensions");
   }
@@ -69,11 +69,13 @@ const ERROR_LABELS: Readonly<Record<string, string>> = {
 };
 
 export function terminalErrorLabel(error: unknown): string {
-  const code = (error as { code?: unknown } | null)?.code;
-  return ERROR_LABELS[String(code)] ?? "Terminal failed.";
+  return (
+    ERROR_LABELS[String((error as { code?: unknown } | null)?.code)] ??
+    "Terminal failed."
+  );
 }
 
-const handlePattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/;
+const handlePattern = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/;
 
 function record(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) bad("response");
@@ -92,9 +94,8 @@ function wireHandle({
     typeof sessionId !== "string" ||
     !handlePattern.test(sessionId) ||
     decimal(revision) === "0"
-  ) {
+  )
     bad("handle");
-  }
   return { sessionId, revision };
 }
 
@@ -147,21 +148,22 @@ export async function resizeUserTerminal(
   return send<void>("resize", scope, handle, dims(columns, rows));
 }
 
-function parseOutputPage(page: Record<string, unknown>): UserTerminalPage {
-  const encoded = page.bytesBase64;
+function parseOutputPage({
+  bytesBase64: encoded,
+  nextCursor,
+  truncated,
+}: Record<string, unknown>): UserTerminalPage {
   if (
     typeof encoded !== "string" ||
     encoded.length > 64_000 ||
     !isBase64(encoded) ||
-    typeof page.truncated !== "boolean"
-  ) {
+    typeof truncated !== "boolean"
+  )
     bad("output page");
-  }
-  // The validated base64 is at most 64,000 characters: at most 48,000 bytes.
   return {
     bytes: decodeBase64(encoded),
-    nextCursor: decimal(page.nextCursor),
-    truncated: page.truncated,
+    nextCursor: decimal(nextCursor),
+    truncated,
   };
 }
 
@@ -175,7 +177,7 @@ export async function readUserTerminal(
     record(
       await send("read", scope, handle, {
         cursor: decimal(cursor),
-        ...(wait ? null : { wait }),
+        ...(!wait && { wait }),
       }),
     ),
   );
@@ -185,13 +187,12 @@ export function subscribeUserTerminalOutput(
   handle: UserTerminalHandle,
   onChunk: (chunk: UserTerminalPushChunk) => void,
 ): Promise<() => void> {
-  const { sessionId, revision } = wireHandle(handle);
+  const h = wireHandle(handle);
   return listenNative<unknown>("terminal:output", ({ payload }) => {
     try {
       const raw = record(payload);
-      if (raw.sessionId === sessionId && raw.revision === revision) {
+      if (raw.sessionId === h.sessionId && raw.revision === h.revision)
         onChunk({ ...parseOutputPage(raw), cursor: decimal(raw.cursor) });
-      }
     } catch {
       // Ignore malformed push frames; catch-up read resynchronizes cursor.
     }

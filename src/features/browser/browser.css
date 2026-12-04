@@ -328,36 +328,39 @@
   gap: 4px;
   padding: 2px 8px;
 }
-.browser-surface__menu-zoom span:first-child {
+.browser-surface__menu-zoom > span:first-child {
   flex: 1;
 }
-
 .browser-surface__toolbar .browser-surface__menu-zoom button {
   width: 24px;
   height: 24px;
   padding: 0;
   text-align: center;
 }
-.browser-surface__menu-zoom span:nth-child(3) {
-  min-width: 34px;
-  text-align: center;
+.browser-surface__menu-zoom label {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 4px;
+  border: 1px solid var(--browser-control-hover);
+  border-radius: var(--radius-sm);
+}
+.browser-surface__menu-zoom label:focus-within {
+  border-color: var(--color-accent);
+}
+.browser-surface__menu-zoom input {
+  width: 3ch;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: right;
 }
 .browser-clear-data.browser-clear-data--menu {
   display: block;
   padding: 0;
-}
-.browser-surface__drawer {
-  z-index: var(--z-sticky);
-  max-height: 192px;
-  overflow: auto;
-  border-bottom: 1px solid var(--browser-control-hover);
-  background: var(--browser-chrome-fill);
-  padding: 8px;
-  font-size: var(--font-size-xs);
-}
-.browser-surface__drawer ul {
-  margin: 4px 0;
-  padding-left: 16px;
 }
 
 .browser-surface__address input::placeholder {

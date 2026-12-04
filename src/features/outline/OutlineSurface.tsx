@@ -2,12 +2,15 @@ import { useWorkbenchStore } from "../../app/store";
 import { resourceKey } from "../../domain/resourceIdentity";
 import { outlineSummaryTitle } from "./outlineCard";
 import { OutlineTree } from "./OutlineTree";
-import { useSyntaxOutline, type ActiveOutline } from "./useSyntaxOutline";
+import { useSyntaxOutline } from "./useSyntaxOutline";
 
 export function OutlineSurface() {
   const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
   const transitionEpoch = useWorkbenchStore(
     (state) => state.nativeTransitionEpoch,
+  );
+  const isDiff = useWorkbenchStore(
+    (s) => s.tabs.find((t) => t.id === s.activeTabId)?.kind === "diff",
   );
   const active = useSyntaxOutline();
   const outline = active?.status === "ready" ? active.outline : null;
@@ -39,24 +42,17 @@ export function OutlineSurface() {
         />
       ) : (
         <p className="outline-surface__empty" role="status">
-          {outlineEmptyMessage(active?.status)}
+          {EMPTY_MESSAGE[active?.status ?? ""] ??
+            (isDiff ? "No outline for diff views." : "No file is open.")}
         </p>
       )}
     </section>
   );
 }
 
-function outlineEmptyMessage(status: ActiveOutline["status"] | undefined) {
-  switch (status) {
-    case "reading":
-      return "Reading symbols…";
-    case "unsupported":
-      return "No outline for this file type.";
-    case "too-large":
-      return "This file is too large for an outline.";
-    case "ready":
-      return "No symbols for the active file.";
-    case undefined:
-      return "No file is open.";
-  }
-}
+const EMPTY_MESSAGE: Record<string, string> = {
+  reading: "Reading symbols…",
+  unsupported: "No outline for this file type.",
+  "too-large": "This file is too large for an outline.",
+  ready: "No symbols for the active file.",
+};

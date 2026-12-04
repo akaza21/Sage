@@ -298,30 +298,26 @@
   color: var(--color-text-primary);
 }
 
-.acp-mermaid text {
+:where(.acp-mermaid text) {
   font-size: inherit;
   fill: currentColor;
-  paint-order: stroke;
-  stroke: var(--color-panel);
-  stroke-width: 4px;
-  stroke-linejoin: round;
 }
 
-.acp-mermaid text:not([text-anchor]) {
+:where(.acp-mermaid text:not([text-anchor])) {
   text-anchor: middle;
 }
 
-.acp-mermaid :is(rect, polygon) {
+:where(.acp-mermaid :is(rect, polygon)) {
   fill: var(--color-panel);
   stroke: var(--color-border-strong);
 }
 
-.acp-mermaid :is(path, line) {
+:where(.acp-mermaid :is(path, line)) {
   fill: none;
   stroke: currentColor;
 }
 
-.acp-mermaid marker path {
+:where(.acp-mermaid marker path) {
   fill: currentColor;
 }
 

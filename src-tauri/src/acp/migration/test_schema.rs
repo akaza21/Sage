@@ -9,6 +9,36 @@ pub(crate) fn rollback_to_version(connection: &Connection, version: u32) -> AppR
         return invalid("fixture rollback requires the exact current schema");
     }
     let transaction = connection.unchecked_transaction().db()?;
+    if version < 37 {
+        transaction
+            .execute_batch("DROP TABLE delegated_subthreads;")
+            .db()?;
+        for (table, cols) in [
+            (
+                "acp_project_usage",
+                "project_id,chat_count,session_count,turn_count,item_count,fact_count,payload_bytes,revision",
+            ),
+            (
+                "acp_session_usage",
+                "project_id,chat_id,session_id,turn_count,item_count,item_bytes,fact_count,fact_bytes,payload_bytes,revision",
+            ),
+            (
+                "acp_store_usage",
+                "singleton,chat_count,session_count,turn_count,item_count,item_bytes,fact_count,fact_bytes,shared_payload_bytes,revision",
+            ),
+        ] {
+            let table_sql = historical_object_sql(36, "table", table)?;
+            transaction
+                .execute_batch(&format!(
+                    "CREATE TEMP TABLE _rollback_{table} AS SELECT {cols} FROM {table};
+                     DROP TABLE {table};
+                     {table_sql};
+                     INSERT INTO {table} ({cols}) SELECT {cols} FROM _rollback_{table};
+                     DROP TABLE _rollback_{table};"
+                ))
+                .db()?;
+        }
+    }
     if version < 36 {
         let table_sql = historical_object_sql(35, "table", "acp_turn_terminal_reasons")?;
         transaction

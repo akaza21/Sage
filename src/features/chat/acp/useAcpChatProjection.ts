@@ -20,6 +20,7 @@ import {
 
 import { AcpProjectionOwnerContext } from "./AcpProjectionOwnerContext";
 import { coalescedRefresh } from "./coalescedRefresh";
+import { currentNonterminalTurn } from "./currentNonterminalTurn";
 import { harnessSignInFailures } from "../../../services/acpHarnessDesktop";
 
 // The native side admits four page reads per Chat at once: these two, the live
@@ -77,18 +78,10 @@ export function useAcpChatProjection(
   }, [boundChatId, externallyOwned]);
 
   useEffect(() => {
-    const {
-      activateScope,
-      beginPageLoad,
-      completePageLoad,
-      failPageLoad,
-      clear,
-      enqueueProjectionChange,
-      takeProjectionChange,
-    } = store.getState();
+    const s = store.getState();
     if (externallyOwned) return;
     if (!enabled || !projectId || !resolvedChatId || projectTransitioning) {
-      clear();
+      s.clear();
       return;
     }
 
@@ -97,13 +90,22 @@ export function useAcpChatProjection(
       projectGeneration: String(projectGeneration) as ProjectGeneration,
       chatId: resolvedChatId as SageChatId,
     };
-    activateScope(scope);
+    s.activateScope(scope);
     let disposed = false;
     let unlisten: (() => void) | null = null;
+    let retry = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = (ms: number) => {
+      if (!retryTimer && !disposed)
+        retryTimer = setTimeout(
+          () => ((retryTimer = undefined), !disposed && refresh.now()),
+          ms,
+        );
+    };
 
     const refresh = coalescedRefresh(
       () => {
-        const intent = beginPageLoad(null);
+        const intent = s.beginPageLoad(null);
         return getGoalChatPage({
           projectId: scope.projectId,
           projectGeneration: String(nativeTransitionEpoch) as ProjectGeneration,
@@ -112,17 +114,22 @@ export function useAcpChatProjection(
         })
           .then((projection) => {
             if (disposed) return;
-            if (completePageLoad(intent, projection) === "accepted") {
+            retry = 0;
+            retryTimer = void clearTimeout(retryTimer);
+            if (s.completePageLoad(intent, projection) === "accepted") {
               harnessSignInFailures.page(projection);
             }
+            if (currentNonterminalTurn(projection)) schedule(2500);
           })
           .catch((error: unknown) => {
-            failPageLoad(intent, errorMessage(error));
+            if (disposed) return;
+            s.failPageLoad(intent, errorMessage(error));
+            if (retry < 3) schedule(400 << retry++);
           });
       },
       {
         onThrow: (error) => {
-          if (!disposed) store.getState().failRefresh(errorMessage(error));
+          if (!disposed) s.failRefresh(errorMessage(error));
         },
         maxInFlight: PAGE_LOADS_IN_FLIGHT,
       },
@@ -131,19 +138,17 @@ export function useAcpChatProjection(
     const scheduleRefresh = (disposition: string) => {
       if (disposed || disposition === "ignoredStale") return;
       refresh.schedule(() => {
-        takeProjectionChange();
-        store.getState().takeSessionConfigChange();
+        s.takeProjectionChange();
+        s.takeSessionConfigChange();
       });
     };
     // Install both wake channels before the authoritative bootstrap snapshot.
     void Promise.allSettled([
       acpDesktop.subscribeProjectionChanges((event) =>
-        scheduleRefresh(enqueueProjectionChange(event)),
+        scheduleRefresh(s.enqueueProjectionChange(event)),
       ),
       acpDesktop.subscribeSessionConfigChanges((event) =>
-        scheduleRefresh(
-          store.getState().enqueueSessionConfigChange(scope, event),
-        ),
+        scheduleRefresh(s.enqueueSessionConfigChange(scope, event)),
       ),
       subscribeGoalChanges((event) => {
         const page = store.getState().page;
@@ -179,6 +184,7 @@ export function useAcpChatProjection(
 
     return () => {
       disposed = true;
+      clearTimeout(retryTimer);
       refresh.dispose();
       unlisten?.();
     };
@@ -194,16 +200,13 @@ export function useAcpChatProjection(
     store,
   ]);
 
-  if (
-    !enabled ||
-    projectTransitioning ||
-    !projectId ||
-    !resolvedChatId ||
-    projectionScope?.projectId !== projectId ||
-    projectionScope.projectGeneration !== String(projectGeneration) ||
-    projectionScope.chatId !== resolvedChatId
-  ) {
-    return null;
-  }
-  return page;
+  return enabled &&
+    !projectTransitioning &&
+    projectId &&
+    resolvedChatId &&
+    projectionScope?.projectId === projectId &&
+    projectionScope.projectGeneration === String(projectGeneration) &&
+    projectionScope.chatId === resolvedChatId
+    ? page
+    : null;
 }

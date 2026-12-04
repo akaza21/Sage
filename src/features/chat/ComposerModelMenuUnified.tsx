@@ -8,12 +8,14 @@ import type {
 import { errorMessage } from "../../domain/errors";
 import { capitalizeLabel } from "../../domain/text";
 import { PickerLogo } from "../../ui/PickerLogo";
-import { lucideIcon } from "../../ui/leanIconCore";
 import { RefreshCw, Search } from "../../ui/leanIcons";
 import { refreshHarnessDiscovery } from "../harness/refreshHarnessDiscovery";
 import { useAgentSettingsState } from "../settings/agentSettingsState";
 import { ChatModelPicker, type ComposerModelChoice } from "./ChatModelPicker";
-import { ComposerStarredModelsList } from "./ComposerStarredModelsList";
+import {
+  ComposerStarredModelsList,
+  StarIcon,
+} from "./ComposerStarredModelsList";
 import type { DraftEffort } from "./DraftEffortControl";
 import type { HarnessNoticeDismissal } from "./harnessNoticePresentation";
 import { LazyHarnessNotice } from "./lazyParts";
@@ -27,10 +29,6 @@ import {
   unavailableSummary,
   visibleTabHarnesses,
 } from "./ComposerModelMenuUnifiedParts";
-
-const Star = lucideIcon("star", [
-  "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z",
-]);
 
 /**
  * Unified composer picker: select harness first, filter/pick from its derived
@@ -74,8 +72,14 @@ export default function ComposerModelMenuUnified({
   const storedDraft = useChatEffortDraft((state) => state.draft);
   const allStarred = useAllStarredModels();
 
+  const {
+    harnesses,
+    selectedHarnessId,
+    selectedHarness,
+    harnessSwitchDisabled,
+  } = unified;
   const activePhase = useWorkbenchStore((state) =>
-    unified.selectedHarnessId === state.selectedHarnessId
+    selectedHarnessId === state.selectedHarnessId
       ? state.harnessDiscoveryPhase
       : (unified.discoveryPhase ?? "ready"),
   );
@@ -92,16 +96,10 @@ export default function ComposerModelMenuUnified({
     [choices, normalizedQuery],
   );
 
-  const tabs = visibleTabHarnesses(unified.harnesses, unified.selectedHarness);
+  const tabs = visibleTabHarnesses(harnesses, selectedHarness);
   const starredEntries = useMemo(
-    () =>
-      collectStarredEntries(
-        tabs,
-        unified.selectedHarnessId,
-        choices,
-        allStarred,
-      ),
-    [tabs, unified.selectedHarnessId, choices, allStarred],
+    () => collectStarredEntries(tabs, selectedHarnessId, choices, allStarred),
+    [tabs, selectedHarnessId, choices, allStarred],
   );
   const filteredStarred = useMemo(
     () =>
@@ -114,9 +112,9 @@ export default function ComposerModelMenuUnified({
         : starredEntries,
     [starredEntries, normalizedQuery],
   );
-  const showStarredTab = !unified.harnessSwitchDisabled && tabs.length > 0;
+  const showStarredTab = !harnessSwitchDisabled && tabs.length > 0;
   const activeStarredView = showStarredTab && starredTab;
-  const summary = unavailableSummary(unified.harnesses);
+  const summary = unavailableSummary(harnesses);
   const effort = resolveEffortControls({
     effortOption,
     draftEffort,
@@ -133,7 +131,7 @@ export default function ComposerModelMenuUnified({
       .finally(() => setRefreshing(false));
   };
 
-  const tabStopId = unified.selectedHarnessId ?? tabs[0]?.id;
+  const tabStopId = selectedHarnessId ?? tabs[0]?.id;
 
   return (
     <>
@@ -165,15 +163,15 @@ export default function ComposerModelMenuUnified({
                   setStarredTab(true);
                 }}
               >
-                <Star size={13} aria-hidden="true" />
+                <StarIcon size={13} aria-hidden="true" />
                 <span className="composer-unified__tab-label">Starred</span>
               </button>
             ) : null}
             {tabs.map((harness) => {
               const selected =
-                !activeStarredView && harness.id === unified.selectedHarnessId;
+                !activeStarredView && harness.id === selectedHarnessId;
               const disabledTab =
-                unified.harnessSwitchDisabled ||
+                harnessSwitchDisabled ||
                 (harness.installState !== "available" && !selected);
               return (
                 <button
@@ -188,7 +186,7 @@ export default function ComposerModelMenuUnified({
                   className="composer-unified__tab"
                   onClick={() => {
                     setStarredTab(false);
-                    if (harness.id !== unified.selectedHarnessId) {
+                    if (harness.id !== selectedHarnessId) {
                       setQuery("");
                       unified.onSelectHarness(harness.id);
                     }
@@ -207,11 +205,18 @@ export default function ComposerModelMenuUnified({
         )}
       </div>
 
-      {unified.attention || unified.canContinueInNewChat ? (
+      {unified.attention ||
+      unified.canContinueInNewChat ||
+      unified.switchingHarness ? (
         <div className="composer-unified__notices">
+          {unified.switchingHarness && selectedHarness ? (
+            <p className="composer-unified__summary" role="status">
+              Switching to {selectedHarness.name} · carries prior context
+            </p>
+          ) : null}
           {unified.attention ? (
             <LazyHarnessNotice
-              harness={unified.selectedHarness}
+              harness={selectedHarness}
               discoveryPhase={activePhase}
               dismissal={dismissal}
             />
@@ -266,9 +271,10 @@ export default function ComposerModelMenuUnified({
             panelId={panelId}
             entries={filteredStarred}
             hasAnyStarred={starredEntries.length > 0}
-            selectedHarnessId={unified.selectedHarnessId}
+            selectedHarnessId={selectedHarnessId}
             selectedModelId={selectedId}
             disabled={disabled}
+            onSelectHarness={unified.onSelectHarness}
             onSelectModel={onSelect}
             onDismiss={onDismiss}
           />
@@ -278,18 +284,14 @@ export default function ComposerModelMenuUnified({
               Loading models…
             </p>
           ) : (
-            <p className="menu-empty">
-              {emptyModelsMessage(unified.selectedHarness)}
-            </p>
+            <p className="menu-empty">{emptyModelsMessage(selectedHarness)}</p>
           )
         ) : !filteredChoices.length ? (
           <p className="menu-empty">No matching models</p>
         ) : (
           <ChatModelPicker
             listboxId={panelId}
-            bindingId={
-              unified.selectedHarness?.bindingId ?? unified.selectedHarnessId
-            }
+            bindingId={selectedHarness?.bindingId ?? selectedHarnessId}
             models={filteredChoices}
             selectedId={selectedId}
             disabled={disabled}

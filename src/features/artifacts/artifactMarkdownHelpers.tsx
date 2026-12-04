@@ -3,7 +3,7 @@ import { useWorkbenchStore } from "../../app/store";
 import type { ResourceRef } from "../../domain/workbench";
 import { acpDesktop } from "../../services/acpDesktop";
 import { AlertTriangle, Info, ShieldCheck, Sparkles } from "../../ui/leanIcons";
-import { openPaneBrowser } from "../../workbench/AgentArtifactPaneControls";
+import { openPaneBrowser } from "../../workbench/openPaneBrowser";
 import { openAgentPaneView } from "../../workbench/agentPaneViewOpen";
 import { useChatArtifacts } from "../../workbench/chatArtifactsStore";
 import {

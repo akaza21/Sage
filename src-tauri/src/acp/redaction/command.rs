@@ -35,7 +35,8 @@ pub(crate) fn redact(
                 field: "permissionCommand",
             });
         }
-        let redacted = secrets.redact(body, whitespace, continued) || path || quoted;
+        let redacted =
+            secrets.redact(body, whitespace, continued, PathMode::CommandOutput) || path || quoted;
         if !redacted && secrets.next_value() && body.starts_with('`') {
             value.markdown_wrapper = true;
         }

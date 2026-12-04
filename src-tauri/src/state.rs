@@ -177,6 +177,9 @@ impl AppState {
             )
         })?;
         acp.set_title_settings(settings.clone());
+        if !fixture_isolation {
+            acp.set_agents_app(app.clone());
+        }
         #[cfg(windows)]
         if !fixture_isolation {
             acp.set_browser_app(app.clone());
@@ -253,6 +256,7 @@ impl AppState {
                 "bounded ACP restart recovery failed; durable history was preserved".into(),
             )
         })?;
+        acp.set_agents_app(app.clone());
         acp.set_browser_app(app);
         Ok(Self {
             database,

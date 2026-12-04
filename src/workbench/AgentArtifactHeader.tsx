@@ -13,7 +13,6 @@ import type { AcpChatPage } from "../domain/acpProjection";
 import type { WorkbenchTab } from "../domain/workbench";
 import { FileKindIcon } from "../features/files/FileKindIcon";
 import { artifactChipStatsForTab } from "./artifactChipStats";
-import { artifactTabParts } from "./agentArtifactTabPresentation";
 
 const AgentArtifactOpenMenu = lazy(() =>
   import("./AgentArtifactOpenMenu").then((module) => ({
@@ -50,7 +49,8 @@ export function AgentArtifactHeader({
     const timeout = window.setTimeout(() => setCopyState("idle"), 2_000);
     return () => window.clearTimeout(timeout);
   }, [copyState, copyFeedbackRevision]);
-  const [path, basename] = artifactTabParts(tab);
+  const path = tab.resource?.relativePath ?? tab.title;
+  const basename = path.split("/").at(-1) ?? path;
   const stats = artifactChipStatsForTab(tab, page);
   const canStep = position >= 0 && total > 1;
   const kindLabel = tab.kind === "diff" ? "Diff" : "File";

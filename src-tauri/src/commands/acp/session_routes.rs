@@ -55,36 +55,45 @@ pub(crate) async fn start_acp_session_inner(
     let project_id = request.project_id.clone();
     let chat_id = request.chat_id.clone();
     let client_intent_id = request.client_intent_id.clone();
-    let started = state
-        .acp
-        .start_session(
-            admitted,
-            &project_root,
-            StartSessionCommand {
-                project_id: request.project_id,
-                chat_id: request.chat_id,
-                expected_projection_revision: request.expected_projection_revision,
-                client_intent_id: request.client_intent_id,
-                binding_id: request.binding_id,
-                binding_digest: String::new(),
-                harness_version: None,
-                model_id: request.model_id,
-                now_millis: sage_core::time::now_millis(),
-            },
-        )
-        .await
-        .map_err(|error| {
-            errors::persisted_sign_in_error(
-                state,
-                crate::acp::store::commands::sign_in_evidence::RefusalCommand {
-                    project_id: project_id.as_str(),
-                    chat_id: chat_id.as_str(),
-                    client_intent_id: client_intent_id.as_str(),
-                    session_id: None,
-                },
-                session_error(error),
+    let start_command = StartSessionCommand {
+        project_id: request.project_id,
+        chat_id: request.chat_id,
+        expected_projection_revision: request.expected_projection_revision,
+        client_intent_id: request.client_intent_id,
+        binding_id: request.binding_id,
+        binding_digest: String::new(),
+        harness_version: None,
+        model_id: request.model_id,
+        now_millis: sage_core::time::now_millis(),
+    };
+    let started_result = if request.replace_head {
+        state
+            .acp
+            .switch_session(
+                admitted,
+                &project_root,
+                start_command,
+                request.carry_context,
             )
-        })?;
+            .await
+    } else {
+        state
+            .acp
+            .start_session(admitted, &project_root, start_command)
+            .await
+    };
+    let started = started_result.map_err(|error| {
+        errors::persisted_sign_in_error(
+            state,
+            crate::acp::store::commands::sign_in_evidence::RefusalCommand {
+                project_id: project_id.as_str(),
+                chat_id: chat_id.as_str(),
+                client_intent_id: client_intent_id.as_str(),
+                session_id: None,
+            },
+            session_error(error),
+        )
+    })?;
     session_access::carry_chat_access(state, &started.session_id)?;
     if let Some(effort) = effort_choice
         && !state

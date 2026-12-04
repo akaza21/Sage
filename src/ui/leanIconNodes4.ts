@@ -7,10 +7,10 @@ export const RefreshCw = /* @__PURE__ */ leanIcon("refresh-cw", [
   "M8 16H3v5",
 ]);
 export const Regex = /* @__PURE__ */ leanIcon("regex", [
-  "M15.5 6.5v9",
-  "m11.6 8.75 7.8 4.5",
-  "m11.6 13.25 7.8-4.5",
-  ["circle", { cx: "6.5", cy: "14.75", r: "1.25" }],
+  "M17 3v10",
+  "m12.67 5.5 8.66 5",
+  "m12.67 10.5 8.66-5",
+  "M9 17a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2v-2z",
 ]);
 export const Replace = /* @__PURE__ */ leanIcon("replace", [
   "M14 4a1 1 0 0 1 1-1",

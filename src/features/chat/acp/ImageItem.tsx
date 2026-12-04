@@ -50,26 +50,19 @@ function AdmittedImageItem({
     requestAnimationFrame(() => triggerRef.current?.focus());
   };
 
+  const user = source === "user";
+  const alt = user ? "Image attached by you" : "Image provided by the agent";
+
   return (
     <figure className={`acp-image${thumbnail ? " acp-image--thumbnail" : ""}`}>
       <button
         ref={triggerRef}
         type="button"
         className="acp-image__trigger"
-        aria-label={
-          source === "user" ? "Open attached image" : "Open image viewer"
-        }
+        aria-label={user ? "Open attached image" : "Open image viewer"}
         onClick={() => setOpen(true)}
       >
-        <img
-          className="acp-image__src"
-          alt={
-            source === "user"
-              ? "Image attached by you"
-              : "Image provided by the agent"
-          }
-          src={admitted.dataUrl}
-        />
+        <img className="acp-image__src" alt={alt} src={admitted.dataUrl} />
       </button>
       {open ? (
         <ModalDialog
@@ -79,20 +72,14 @@ function AdmittedImageItem({
         >
           <section className="acp-image__viewer">
             <header>
-              <h2 id={titleId}>
-                {source === "user" ? "Attached image" : "Agent image"}
-              </h2>
+              <h2 id={titleId}>{user ? "Attached image" : "Agent image"}</h2>
               <button type="button" onClick={dismiss}>
                 Close image viewer
               </button>
             </header>
             <img
               className="acp-image__expanded"
-              alt={
-                source === "user"
-                  ? "Image attached by you"
-                  : "Image provided by the agent"
-              }
+              alt={alt}
               src={admitted.dataUrl}
             />
           </section>

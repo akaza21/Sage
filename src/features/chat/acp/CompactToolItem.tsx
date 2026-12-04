@@ -43,6 +43,7 @@ export function CompactToolItem({
                 : toolStateLabels[item.toolState]
           }
           stepTitle={execute ? presentation.label : undefined}
+          running={item.toolState === "inProgress"}
         />
       ) : null}
       <ToolItemDetails

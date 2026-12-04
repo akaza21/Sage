@@ -170,10 +170,10 @@ fn item_bound(id: &str, step: &Value) -> Value {
                 rejected,
                 Some(StoreError::Capacity {
                     resource: "turnItems",
-                    limit: 512
+                    limit: 2048
                 })
             ));
-            json!({"accepted": false, "error": "DatabaseCapacity", "maximum": 512})
+            json!({"accepted": false, "error": "DatabaseCapacity", "maximum": 2048})
         }
         "item-bytes-per-turn-8388609" => {
             assert!(matches!(
@@ -263,7 +263,7 @@ fn activity_group_bound(step: &Value) -> Value {
             break;
         }
     }
-    if groups == 32 {
+    if groups == 128 {
         assert!(rejected.is_none());
         json!({"accepted": true})
     } else {
@@ -271,10 +271,10 @@ fn activity_group_bound(step: &Value) -> Value {
             rejected,
             Some(StoreError::Capacity {
                 resource: "turnActivities",
-                limit: 32
+                limit: 128
             })
         ));
-        json!({"accepted": false, "error": "DatabaseCapacity", "maximum": 32})
+        json!({"accepted": false, "error": "DatabaseCapacity", "maximum": 128})
     }
 }
 

@@ -5,7 +5,9 @@ pub(super) const SQL: &str = include_str!("../../../migrations/036_turn_usage_li
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
     match fingerprint::classify_connection(connection)? {
-        SchemaClass::CurrentTurnUsageLimitReset => return Ok(()),
+        SchemaClass::CurrentTurnUsageLimitReset | SchemaClass::CurrentDelegationAndLimits => {
+            return Ok(());
+        }
         SchemaClass::CurrentCatalogCapabilities => {}
         _ => {
             return invalid(

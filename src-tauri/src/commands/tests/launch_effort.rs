@@ -50,6 +50,8 @@ async fn start_with(
                 .unwrap(),
             model_id: None,
             effort: Some(RequiredText::new("effort", effort).unwrap()),
+            replace_head: false,
+            carry_context: true,
         },
     )
     .await

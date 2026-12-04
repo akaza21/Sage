@@ -46,13 +46,13 @@ pub struct Choice {
 pub struct ChoiceGroup {
     pub group: ConfigId,
     pub name: Label,
-    pub options: BoundedVec<Choice, 128>,
+    pub options: BoundedVec<Choice, 256>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Choices {
-    Flat(BoundedVec<Choice, 128>),
-    Grouped(BoundedVec<ChoiceGroup, 128>),
+    Flat(BoundedVec<Choice, 256>),
+    Grouped(BoundedVec<ChoiceGroup, 256>),
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigOption {

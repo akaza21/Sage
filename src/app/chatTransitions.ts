@@ -221,7 +221,11 @@ export function createChatTransitionContext(
       }
       committed = true;
       const generation = nextProjectGeneration(get().projectGeneration);
-      set({ projectGeneration: generation, repositoryRefreshing: false });
+      set({
+        projectGeneration: generation,
+        nativeTransitionEpoch: result.transitionEpoch,
+        repositoryRefreshing: false,
+      });
       if (result.snapshot) {
         const snapshot = await reconcileLiveBrowserTabs(result.snapshot);
         if (
