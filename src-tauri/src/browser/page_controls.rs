@@ -73,6 +73,7 @@ pub(crate) async fn browser_hide(
     let visibility = state
         .page_visibility_for_tab(&tab_id)
         .ok_or("browser tab unavailable")?;
+    let hide_generation = visibility.next_generation();
     let snapshot = if covering {
         let cached = state.tabs.lock().ok().and_then(|tabs| {
             tabs.entries
@@ -90,6 +91,7 @@ pub(crate) async fn browser_hide(
             .ok()
             .flatten();
             if let Some(ref data_url) = captured
+                && visibility.is_current_generation(hide_generation)
                 && let Ok(mut tabs) = state.tabs.lock()
                 && let Some(tab) = tabs.entries.get_mut(&tab_id)
             {
@@ -100,14 +102,24 @@ pub(crate) async fn browser_hide(
     } else {
         None
     };
+    if !visibility.is_current_generation(hide_generation) {
+        return Ok(None);
+    }
     if let Ok(mut tabs) = state.tabs.lock() {
         tabs.mark_hidden(&tab_id, covering, Instant::now());
     }
     // A toolbar popover only covers the page for a moment, so Annotate stays
     // on; any other hide ends it.
     let (sender, receiver) = tokio::sync::oneshot::channel();
+    let stale = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stale_flag = stale.clone();
     app.clone()
         .run_on_main_thread(move || {
+            if !visibility.is_current_generation(hide_generation) {
+                stale_flag.store(true, std::sync::atomic::Ordering::Release);
+                let _ = sender.send(Ok(()));
+                return;
+            }
             visibility.hide();
             if !covering {
                 visibility.sleep();
@@ -126,6 +138,9 @@ pub(crate) async fn browser_hide(
     receiver
         .await
         .map_err(|_| "browser hide unavailable".to_owned())??;
+    if stale.load(std::sync::atomic::Ordering::Acquire) {
+        return Ok(None);
+    }
     Ok(snapshot)
 }
 

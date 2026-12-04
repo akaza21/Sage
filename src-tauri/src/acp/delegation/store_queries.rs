@@ -10,9 +10,7 @@ use sage_db::error::SqliteResultExt;
 
 use crate::{
     acp::{
-        projection::TextRole,
-        redaction::text::redact_prose_hiding_paths,
-        store::decode_payload,
+        projection::TextRole, redaction::text::redact_prose_hiding_paths, store::decode_payload,
     },
     chat_lifecycle::chat_display_title,
 };

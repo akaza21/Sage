@@ -939,3 +939,66 @@ it("keeps initial user prompt bubble above collapsible work and answer actions b
   ).toBeTruthy();
   expect(screen.getByRole("button", { name: "Copy" })).toBeVisible();
 });
+
+it("makes Worked for toggle interactive even when a settled child has only tool calls and omits fake chevron when no tools exist", async () => {
+  readChild.mockResolvedValueOnce(
+    childRead([
+      {
+        status: "completed",
+        items: [
+          text("prompt", "Audit IPC access control", "user"),
+          {
+            id: "tool-1",
+            lifecycle: "completed",
+            tool_state: "completed",
+            payload: {
+              kind: "toolCall",
+              payload: {
+                category: "execute",
+                label: "Check IPC",
+                inputSummary: "rg invoke",
+                outputSummary: "ok",
+                locations: [],
+                execution: { cwd: null, exitCode: 0, outputTruncated: false },
+              },
+            },
+          },
+        ],
+      },
+    ]),
+  );
+  const { unmount } = render(
+    <SubagentSurface
+      page={spawnFromEndedTurn("7", "completed", "completed", false)}
+      projectGeneration="3"
+      itemId="spawn"
+      agentKey="child"
+    />,
+  );
+  const toggle = await screen.findByRole("button", { name: "Worked for 25s" });
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("Ran rg invoke")).toBeVisible();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("Ran rg invoke")).toBeNull();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("Ran rg invoke")).toBeVisible();
+  unmount();
+
+  readChild.mockResolvedValueOnce(
+    childRead([{ status: "completed", items: [text("a", "Direct reply")] }]),
+  );
+  const { container } = render(
+    <SubagentSurface
+      page={spawnFromEndedTurn("8", "completed", "completed", false)}
+      projectGeneration="3"
+      itemId="spawn"
+      agentKey="child"
+    />,
+  );
+  expect(await screen.findByText("Direct reply")).toBeVisible();
+  const row = container.querySelector(".subagent-surface__duration--row")!;
+  expect(row).toHaveTextContent("Worked for 25s");
+  expect(row.querySelector("svg")).toBeNull();
+});

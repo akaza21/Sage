@@ -67,15 +67,11 @@ interface EditorReviewScopeStore {
   togglePopover: () => void;
 }
 
-function validScope(scope: unknown): EditorReviewScope {
-  return scope === "thisChat" || scope === "allGit" ? scope : "thisTurn";
-}
+const validScope = (s: unknown): EditorReviewScope =>
+  s === "thisChat" || s === "allGit" ? s : "thisTurn";
 
-function validPopoverMode(mode: unknown): EditorChatPopoverMode {
-  return mode === "docked" || mode === "pill" || mode === "closed"
-    ? mode
-    : "floating";
-}
+const validPopoverMode = (m: unknown): EditorChatPopoverMode =>
+  m === "docked" || m === "pill" || m === "closed" ? m : "floating";
 
 function boundReviewFiles(
   files: readonly EditorReviewFile[],
@@ -92,133 +88,119 @@ function boundReviewFiles(
 
 function syncReviewDomState(session: EditorReviewSession | null): void {
   if (typeof document !== "undefined") {
-    if (session) {
+    if (session)
       document.documentElement.dataset.editorReview = session.popoverMode;
-    } else {
-      delete document.documentElement.dataset.editorReview;
-    }
+    else delete document.documentElement.dataset.editorReview;
   }
-  if (typeof window !== "undefined") {
+  if (typeof window !== "undefined")
     window.dispatchEvent(new Event(EDITOR_REVIEW_CHANGE_EVENT));
-  }
 }
 
-export function reviewFilesForScope(
+export const reviewFilesForScope = (
   session: EditorReviewSession,
   scope: EditorReviewScope = session.scope,
-): readonly EditorReviewFile[] {
-  if (scope === "thisTurn") {
-    return session.files
-      .filter((file) => file.inTurn !== false)
-      .slice(0, MAX_EDITOR_REVIEW_FILES);
-  }
-  return (session.chatFiles ?? session.files).slice(0, MAX_EDITOR_REVIEW_FILES);
-}
+): readonly EditorReviewFile[] =>
+  (scope === "thisTurn"
+    ? session.files.filter((f) => f.inTurn !== false)
+    : (session.chatFiles ?? session.files)
+  ).slice(0, MAX_EDITOR_REVIEW_FILES);
 
-export function findReviewFile(
+export const findReviewFile = (
   session: EditorReviewSession,
   resource: ResourceRef | null | undefined,
-): EditorReviewFile | undefined {
-  if (!resource) return undefined;
-  const fromPrimary = session.files.find((file) =>
-    sameResource(file.resource, resource),
-  );
-  if (fromPrimary) return fromPrimary;
-  return session.chatFiles?.find((file) =>
-    sameResource(file.resource, resource),
-  );
-}
+): EditorReviewFile | undefined =>
+  resource
+    ? (session.files.find((f) => sameResource(f.resource, resource)) ??
+      session.chatFiles?.find((f) => sameResource(f.resource, resource)))
+    : undefined;
 
 export const useEditorReviewScopeStore = create<EditorReviewScopeStore>(
-  (set, get) => ({
-    session: null,
-    lastExpandedPopoverMode: "floating",
-
-    enterEditorReviewSession: (payload) => {
-      const projectId = payload?.projectId?.trim();
-      const chatId = payload?.chatId?.trim();
-      if (!projectId || !chatId || !Array.isArray(payload.files)) return null;
-
-      const rawTurn = Array.isArray(payload.turnFiles)
-        ? payload.turnFiles
-        : payload.files;
-      const files = boundReviewFiles(rawTurn);
-      const chatFiles = Array.isArray(payload.chatFiles)
-        ? boundReviewFiles(payload.chatFiles)
-        : undefined;
-      const scope = validScope(payload.scope);
-      const popoverMode = validPopoverMode(payload.popoverMode);
-      const activePath =
-        payload.activePath ??
-        payload.activeResource?.relativePath ??
-        files[0]?.resource.relativePath ??
-        chatFiles?.[0]?.resource.relativePath ??
-        null;
-
-      const session: EditorReviewSession = {
-        projectId,
-        chatId,
-        sessionId: payload.sessionId ?? null,
-        turnId: payload.turnId ?? null,
-        scope,
-        files,
-        ...(chatFiles ? { chatFiles } : {}),
-        activePath,
-        popoverMode,
-      };
-      set({
-        session,
-        lastExpandedPopoverMode:
-          popoverMode === "docked" ? "docked" : "floating",
-      });
-      pinAgentChatOwner(chatId, chatId);
+  (set, get) => {
+    const apply = (
+      session: EditorReviewSession | null,
+      lastExpandedPopoverMode?: "floating" | "docked",
+    ) => {
+      set(
+        lastExpandedPopoverMode
+          ? { session, lastExpandedPopoverMode }
+          : { session },
+      );
       syncReviewDomState(session);
-      return session;
-    },
+    };
 
-    clearEditorReviewSession: () => {
-      if (get().session === null) return;
-      set({ session: null });
-      syncReviewDomState(null);
-    },
+    return {
+      session: null,
+      lastExpandedPopoverMode: "floating",
 
-    setScope: (scope) => {
-      const current = get().session;
-      if (!current || current.scope === scope) return;
-      const next: EditorReviewSession = { ...current, scope };
-      set({ session: next });
-      syncReviewDomState(next);
-    },
+      enterEditorReviewSession: (payload) => {
+        const projectId = payload?.projectId?.trim();
+        const chatId = payload?.chatId?.trim();
+        if (!projectId || !chatId || !Array.isArray(payload.files)) return null;
 
-    setActivePath: (activePath) => {
-      const current = get().session;
-      if (!current || current.activePath === activePath) return;
-      set({ session: { ...current, activePath } });
-    },
+        const files = boundReviewFiles(
+          Array.isArray(payload.turnFiles) ? payload.turnFiles : payload.files,
+        );
+        const chatFiles = Array.isArray(payload.chatFiles)
+          ? boundReviewFiles(payload.chatFiles)
+          : undefined;
+        const popoverMode = validPopoverMode(payload.popoverMode);
+        const session: EditorReviewSession = {
+          projectId,
+          chatId,
+          sessionId: payload.sessionId ?? null,
+          turnId: payload.turnId ?? null,
+          scope: validScope(payload.scope),
+          files,
+          chatFiles,
+          activePath:
+            payload.activePath ??
+            payload.activeResource?.relativePath ??
+            (files[0] ?? chatFiles?.[0])?.resource.relativePath ??
+            null,
+          popoverMode,
+        };
+        apply(session, popoverMode === "docked" ? "docked" : "floating");
+        pinAgentChatOwner(chatId, chatId);
+        return session;
+      },
 
-    setPopoverMode: (popoverMode) => {
-      const current = get().session;
-      if (!current || current.popoverMode === popoverMode) return;
-      const next: EditorReviewSession = { ...current, popoverMode };
-      set({
-        session: next,
-        ...(popoverMode === "floating" || popoverMode === "docked"
-          ? { lastExpandedPopoverMode: popoverMode }
-          : {}),
-      });
-      syncReviewDomState(next);
-    },
+      clearEditorReviewSession: () => {
+        if (get().session) apply(null);
+      },
 
-    togglePopover: () => {
-      const { session, lastExpandedPopoverMode, setPopoverMode } = get();
-      if (!session) return;
-      if (session.popoverMode === "closed" || session.popoverMode === "pill") {
-        setPopoverMode(lastExpandedPopoverMode);
-      } else {
-        setPopoverMode("pill");
-      }
-    },
-  }),
+      setScope: (scope) => {
+        const cur = get().session;
+        if (cur && cur.scope !== scope) apply({ ...cur, scope });
+      },
+
+      setActivePath: (activePath) => {
+        const cur = get().session;
+        if (cur && cur.activePath !== activePath)
+          set({ session: { ...cur, activePath } });
+      },
+
+      setPopoverMode: (popoverMode) => {
+        const cur = get().session;
+        if (!cur || cur.popoverMode === popoverMode) return;
+        apply(
+          { ...cur, popoverMode },
+          popoverMode === "floating" || popoverMode === "docked"
+            ? popoverMode
+            : undefined,
+        );
+      },
+
+      togglePopover: () => {
+        const { session, lastExpandedPopoverMode, setPopoverMode } = get();
+        if (!session) return;
+        setPopoverMode(
+          session.popoverMode === "closed" || session.popoverMode === "pill"
+            ? lastExpandedPopoverMode
+            : "pill",
+        );
+      },
+    };
+  },
 );
 
 export function enterEditorReviewSession(
@@ -234,23 +216,18 @@ export function clearEditorReviewSession(): void {
 export async function openReviewFileDiff(
   file: EditorReviewFile,
 ): Promise<void> {
-  const store = useWorkbenchStore.getState();
   useEditorReviewScopeStore
     .getState()
     .setActivePath(file.resource.relativePath);
+  const wb = useWorkbenchStore.getState();
   if (file.diffRef) {
-    await store.openDiff(file.resource, undefined, file.diffRef);
-    const active = useWorkbenchStore
-      .getState()
-      .tabs.find((tab) => tab.id === useWorkbenchStore.getState().activeTabId);
-    if (
-      active?.kind === "diff" &&
-      sameResource(active.resource, file.resource)
-    ) {
+    await wb.openDiff(file.resource, undefined, file.diffRef);
+    const { tabs, activeTabId } = useWorkbenchStore.getState();
+    const active = tabs.find((t) => t.id === activeTabId);
+    if (active?.kind === "diff" && sameResource(active.resource, file.resource))
       return;
-    }
   }
-  await useWorkbenchStore.getState().openDiff(file.resource, file.repository);
+  await wb.openDiff(file.resource, file.repository);
 }
 
 export async function openReviewInEditor(
@@ -258,21 +235,19 @@ export async function openReviewInEditor(
 ): Promise<EditorReviewSession | null> {
   const session = enterEditorReviewSession(payload);
   if (!session) return null;
-
   const store = useWorkbenchStore.getState();
   if (store.project?.id === session.projectId && !store.projectTransitioning) {
     store.setSidebarView("sourceControl");
-    if (!useWorkbenchStore.getState().sidebarOpen) {
-      useWorkbenchStore.setState({ sidebarOpen: true });
-    }
+    if (!store.sidebarOpen) useWorkbenchStore.setState({ sidebarOpen: true });
     const scoped = reviewFilesForScope(session, session.scope);
     const all = session.chatFiles ?? session.files;
+    const ar = payload.activeResource;
     const target =
-      (payload.activeResource
-        ? (findReviewFile(session, payload.activeResource) ??
-          payload.files.find((file) =>
-            sameResource(file.resource, payload.activeResource!),
-          ) ?? { resource: payload.activeResource })
+      (ar
+        ? (findReviewFile(session, ar) ??
+          payload.files.find((f) => sameResource(f.resource, ar)) ?? {
+            resource: ar,
+          })
         : undefined) ??
       (session.activePath
         ? (scoped.find((f) => f.resource.relativePath === session.activePath) ??
@@ -280,9 +255,7 @@ export async function openReviewInEditor(
         : undefined) ??
       scoped[0] ??
       all[0];
-    if (target) {
-      await openReviewFileDiff(target);
-    }
+    if (target) await openReviewFileDiff(target);
   }
   enterEditorModeFromChat(session.projectId, session.chatId);
   return session;

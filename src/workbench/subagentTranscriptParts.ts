@@ -108,10 +108,9 @@ export function splitTranscriptParts(
       break;
     }
   }
+  const workEnd = finalAnswerIndex >= 0 ? finalAnswerIndex : rest.length;
   const hasCollapsibleWork =
-    finalAnswerIndex > 0 &&
-    settled &&
-    rest.slice(0, finalAnswerIndex).some((e) => WORK_KINDS.has(e.kind));
+    settled && rest.slice(0, workEnd).some((e) => WORK_KINDS.has(e.kind));
   if (!hasCollapsibleWork) {
     return {
       promptItems,
@@ -122,7 +121,7 @@ export function splitTranscriptParts(
   const workItems: AcpItem[] = [];
   const remainderItems: AcpItem[] = [];
   for (const [index, entry] of rest.entries()) {
-    if (index < finalAnswerIndex && WORK_KINDS.has(entry.kind)) {
+    if (index < workEnd && WORK_KINDS.has(entry.kind)) {
       workItems.push(entry);
     } else {
       remainderItems.push(entry);

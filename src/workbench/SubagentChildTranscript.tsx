@@ -144,8 +144,6 @@ export function SubagentReadableTranscript({
     last?.kind === "text" && last.payload.role === "assistant"
       ? last.payload.text
       : "";
-  const effectiveExpanded =
-    workItems.length > 0 && remainderItems.length === 0 ? true : workExpanded;
 
   return (
     <div className="subagent-surface__transcript" aria-live="polite">
@@ -188,7 +186,7 @@ export function SubagentReadableTranscript({
                   ariaLabel="Child transcript"
                   settled={settled}
                   live={live}
-                  expanded={effectiveExpanded}
+                  expanded={workExpanded}
                   onToggle={onToggleWork}
                 />
               ) : duration ? (
@@ -196,7 +194,6 @@ export function SubagentReadableTranscript({
                   className={`subagent-surface__duration subagent-surface__duration--row${live ? " acp-live-shimmer" : ""}`}
                 >
                   <span>{duration}</span>
-                  <ChevronRight size={14} aria-hidden="true" />
                 </div>
               ) : null}
               {remainderItems.length > 0 ? (

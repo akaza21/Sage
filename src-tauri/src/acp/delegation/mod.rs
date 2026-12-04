@@ -169,11 +169,17 @@ mod tests {
     #[test]
     fn access_lattice_meet_never_escalates_child_above_parent() {
         assert_eq!(
-            clamp_access_mode(SessionAccessMode::ReadOnly, Some(SessionAccessMode::FullAccess)),
+            clamp_access_mode(
+                SessionAccessMode::ReadOnly,
+                Some(SessionAccessMode::FullAccess)
+            ),
             SessionAccessMode::ReadOnly
         );
         assert_eq!(
-            clamp_access_mode(SessionAccessMode::Ask, Some(SessionAccessMode::WorkspaceWrite)),
+            clamp_access_mode(
+                SessionAccessMode::Ask,
+                Some(SessionAccessMode::WorkspaceWrite)
+            ),
             SessionAccessMode::Ask
         );
         assert_eq!(

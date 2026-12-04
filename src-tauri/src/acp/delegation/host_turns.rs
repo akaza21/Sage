@@ -186,14 +186,7 @@ pub(crate) fn cancel_child_chat_inner(state: &AppState, project_id: &str, child_
         .ok()
         .flatten();
     if let Some((binding, session_id, epoch, turn_id)) = active
-        && let (
-            Ok(project_id),
-            Ok(chat_id),
-            Ok(session_id),
-            Ok(epoch),
-            Ok(turn_id),
-            Ok(binding_id),
-        ) = (
+        && let (Ok(project_id), Ok(chat_id), Ok(session_id), Ok(epoch), Ok(turn_id), Ok(binding_id)) = (
             SageProjectId::parse(project_id),
             SageChatId::parse(child_chat_id),
             SageAgentSessionId::parse(session_id),

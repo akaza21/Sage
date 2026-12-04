@@ -105,7 +105,10 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
             };
             let models: Vec<String> = state
                 .acp
-                .resolve_session_binding(&BindingId::new("bindingId", binding_id.clone()).map_err(|_| "invalid binding")?)
+                .resolve_session_binding(
+                    &BindingId::new("bindingId", binding_id.clone())
+                        .map_err(|_| "invalid binding")?,
+                )
                 .ok()
                 .and_then(|admitted| admitted.launch_models(false))
                 .unwrap_or_default()
@@ -165,7 +168,8 @@ impl AgentsOrchestrationPort for ServiceAgentsPort {
             .map(|e| RequiredText::new("effort", e))
             .transpose()
             .map_err(|_| "Invalid effort")?;
-        let prompt = Prompt::new("prompt", args.prompt).map_err(|_| "Prompt is empty or too large")?;
+        let prompt =
+            Prompt::new("prompt", args.prompt).map_err(|_| "Prompt is empty or too large")?;
 
         let created = {
             let mut conn = state
@@ -354,8 +358,11 @@ pub(crate) fn attach_agents_mcp(
     owner: &RuntimeOwner,
     admission: &mut McpAdmission,
 ) -> Option<AgentsMcpActivationGuard> {
-    if chat_delegation_depth(&database.connection(), owner.project_id.as_str(), owner.chat_id.as_str())
-        >= MAX_DELEGATION_DEPTH
+    if chat_delegation_depth(
+        &database.connection(),
+        owner.project_id.as_str(),
+        owner.chat_id.as_str(),
+    ) >= MAX_DELEGATION_DEPTH
     {
         return None;
     }

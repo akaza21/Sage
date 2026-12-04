@@ -8,43 +8,28 @@ const layerState = create(() => ({
   overflow: 0,
 }));
 
-const nativePageLayers = layerState.getState;
 export const subscribeNativePageLayers = layerState.subscribe;
 
 export function nativePageOverlapped(page: DOMRectReadOnly): boolean {
-  const { layers, overflow } = nativePageLayers();
+  const { layers, overflow } = layerState.getState();
   return (
     overflow > 0 ||
     layers.some(({ element, coverage }) => {
+      if (!element.isConnected) return false;
+      const st = getComputedStyle(element);
+      if (st.display === "none" || st.visibility === "hidden") return false;
       if (coverage === "window") return true;
-      const rect = element.getBoundingClientRect();
+      const r = element.getBoundingClientRect();
       return (
-        getComputedStyle(element).visibility !== "hidden" &&
-        rect.width > 0 &&
-        rect.height > 0 &&
-        rect.left < page.right &&
-        rect.right > page.left &&
-        rect.top < page.bottom &&
-        rect.bottom > page.top
+        r.width > 0 &&
+        r.height > 0 &&
+        r.left < page.right &&
+        r.right > page.left &&
+        r.top < page.bottom &&
+        r.bottom > page.top
       );
     })
   );
-}
-
-function registerNativePageLayer(element: HTMLElement, coverage: Coverage) {
-  const admitted = layerState.getState().layers.length < MAX_NATIVE_PAGE_LAYERS;
-  layerState.setState((state) =>
-    admitted
-      ? { layers: [...state.layers, { element, coverage }] }
-      : { overflow: state.overflow + 1 },
-  );
-  return () => {
-    layerState.setState((state) =>
-      admitted
-        ? { layers: state.layers.filter((layer) => layer.element !== element) }
-        : { overflow: state.overflow - 1 },
-    );
-  };
 }
 
 export function useNativePageLayer(
@@ -62,7 +47,13 @@ export function useNativePageLayer(
   useLayoutEffect(() => {
     const layer = ref.current;
     if (!open || !layer) return;
-    const unregister = registerNativePageLayer(layer, coverage);
+    const admitted =
+      layerState.getState().layers.length < MAX_NATIVE_PAGE_LAYERS;
+    layerState.setState((s) =>
+      admitted
+        ? { layers: [...s.layers, { element: layer, coverage }] }
+        : { overflow: s.overflow + 1 },
+    );
     const changed = () => layerState.setState({});
     const resize =
       typeof ResizeObserver === "undefined"
@@ -77,7 +68,11 @@ export function useNativePageLayer(
     return () => {
       resize?.disconnect();
       mutation.disconnect();
-      unregister();
+      layerState.setState((s) =>
+        admitted
+          ? { layers: s.layers.filter((item) => item.element !== layer) }
+          : { overflow: s.overflow - 1 },
+      );
     };
   }, [ref, open, portalRoot, coverage]);
 }

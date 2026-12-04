@@ -85,7 +85,9 @@ pub(crate) fn create_delegated_subthread(
         )
         .db()?;
     if !parent_exists {
-        return Err(AppError::InvalidRequest("Parent Chat does not exist".into()));
+        return Err(AppError::InvalidRequest(
+            "Parent Chat does not exist".into(),
+        ));
     }
 
     let parent_meta: Option<(String, i64)> = transaction

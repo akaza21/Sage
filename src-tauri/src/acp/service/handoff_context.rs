@@ -6,11 +6,8 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::acp::{
-    attached_context::is_leading_slash_command,
-    projection::TextRole,
-    redaction::text::redact_prose_hiding_paths,
-    store::decode_payload,
-    transcript_quote::Prompt,
+    attached_context::is_leading_slash_command, projection::TextRole,
+    redaction::text::redact_prose_hiding_paths, store::decode_payload, transcript_quote::Prompt,
 };
 use sage_acp_protocol::intent::NormalizedPayload;
 

@@ -902,4 +902,51 @@ describe("Option C Editor review flow", () => {
     fireEvent.pointerUp(wEdge, { pointerId: 3 });
     expect(card.style.getPropertyValue("--editor-chat-w")).toBe("300px");
   });
+
+  it("resizes docked EditorChatPopover leftward via drag and keyboard and cleans up CSS var on close", () => {
+    seedWorkbench();
+    enterEditorReviewSession({
+      projectId: "proj-1",
+      chatId: "chat-1",
+      scope: "thisTurn",
+      files: [{ resource: FILE_A }],
+      popoverMode: "docked",
+    });
+
+    const { container } = render(<EditorChatPopover />);
+    const sep = container.querySelector<HTMLElement>(
+      ".editor-chat-popover__dock-resize",
+    )!;
+    expect(sep).toBeTruthy();
+    expect(
+      document.documentElement.style.getPropertyValue("--editor-chat-docked-w"),
+    ).toBe("360px");
+
+    sep.setPointerCapture = vi.fn();
+    fireEvent.pointerDown(sep, {
+      button: 0,
+      pointerId: 4,
+      clientX: 900,
+      clientY: 400,
+    });
+    fireEvent.pointerMove(sep, {
+      pointerId: 4,
+      clientX: 760,
+      clientY: 400,
+    });
+    fireEvent.pointerUp(sep, { pointerId: 4 });
+    expect(
+      document.documentElement.style.getPropertyValue("--editor-chat-docked-w"),
+    ).toBe("500px");
+
+    fireEvent.keyDown(sep, { key: "ArrowLeft" });
+    expect(
+      document.documentElement.style.getPropertyValue("--editor-chat-docked-w"),
+    ).toBe("524px");
+
+    fireEvent.click(screen.getByRole("button", { name: "Close chat popover" }));
+    expect(
+      document.documentElement.style.getPropertyValue("--editor-chat-docked-w"),
+    ).toBe("");
+  });
 });

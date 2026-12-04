@@ -97,8 +97,8 @@ pub(crate) fn replace_session_head(
                 resource: "runtimeEpoch",
             });
         }
-        let old_session_id =
-            SageAgentSessionId::parse(old_id).map_err(|_| StoreError::Corrupt("head session id"))?;
+        let old_session_id = SageAgentSessionId::parse(old_id)
+            .map_err(|_| StoreError::Corrupt("head session id"))?;
         ensure_one(
             transaction.execute(
                 "DELETE FROM chat_session_heads WHERE session_id=?1",

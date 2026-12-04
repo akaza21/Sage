@@ -390,3 +390,65 @@ fn an_allowed_main_agent_tool_that_never_reports_fails_with_the_turn() {
         .unwrap();
     assert_eq!(row_status(&ended, BACKGROUND_TOOL), Some("failed"));
 }
+
+#[test]
+fn foreground_subagent_tool_result_backfills_final_text_only_when_child_emitted_none() {
+    let mut bridge = initialized();
+    prompt(&mut bridge, 3);
+    spawn(&mut bridge, "toolu_handback");
+    let closed = bridge
+        .inbound(&json!({
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [{
+                    "type": "tool_result",
+                    "tool_use_id": "toolu_handback",
+                    "content": "Security audit complete: zero critical findings."
+                }]
+            }
+        }))
+        .unwrap();
+    assert!(closed.children.iter().any(|e| matches!(
+        e,
+        BridgeChildEvent::Text { key, text, .. }
+            if key == "toolu_handback" && text == "Security audit complete: zero critical findings."
+    )));
+    assert_eq!(
+        ended(&closed.children),
+        [("toolu_handback", ChildOutcome::Completed)]
+    );
+
+    spawn(&mut bridge, "toolu_chatty");
+    let _ = bridge
+        .inbound(&json!({
+            "type": "assistant",
+            "parent_tool_use_id": "toolu_chatty",
+            "uuid": "m-1",
+            "message": {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "Already streamed answer"}]
+            }
+        }))
+        .unwrap();
+    let closed2 = bridge
+        .inbound(&json!({
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [{
+                    "type": "tool_result",
+                    "tool_use_id": "toolu_chatty",
+                    "content": "Already streamed answer"
+                }]
+            }
+        }))
+        .unwrap();
+    assert!(
+        !closed2
+            .children
+            .iter()
+            .any(|e| matches!(e, BridgeChildEvent::Text { .. })),
+        "tool_result must not duplicate text the child already emitted"
+    );
+}

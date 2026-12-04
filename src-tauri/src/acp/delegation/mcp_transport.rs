@@ -94,8 +94,7 @@ fn handle_tcp_connection<P: AgentsOrchestrationPort>(
     if reader.read_line(&mut auth_line).unwrap_or(0) == 0 {
         return;
     }
-    let got: [u8; 32] =
-        Sha256::digest(auth_line.trim_end_matches(['\r', '\n']).as_bytes()).into();
+    let got: [u8; 32] = Sha256::digest(auth_line.trim_end_matches(['\r', '\n']).as_bytes()).into();
     if got != expected_digest {
         return;
     }

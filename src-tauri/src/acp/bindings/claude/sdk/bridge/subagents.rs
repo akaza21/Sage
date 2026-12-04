@@ -16,6 +16,7 @@ use crate::acp::bindings::claude::sdk::tools::result_text;
 pub(super) struct Subagent {
     task_id: Option<String>,
     background: bool,
+    has_text: bool,
 }
 
 fn spawns(name: &str) -> bool {
@@ -84,6 +85,11 @@ impl SdkBridge {
                             let Some(text) = block.get("text").and_then(Value::as_str) else {
                                 continue;
                             };
+                            if !text.trim().is_empty()
+                                && let Some(sub) = self.subagents.get_mut(key)
+                            {
+                                sub.has_text = true;
+                            }
                             inbound.children.push(BridgeChildEvent::Text {
                                 key: key.to_owned(),
                                 item_id: format!("{message_id}:{index}"),
@@ -137,10 +143,16 @@ impl SdkBridge {
         });
     }
 
-    pub(super) fn end_child(&mut self, key: &str, outcome: ChildOutcome, inbound: &mut Inbound) {
-        if self.subagents.remove(key).is_none() {
+    pub(super) fn end_child(
+        &mut self,
+        key: &str,
+        outcome: ChildOutcome,
+        final_text: Option<String>,
+        inbound: &mut Inbound,
+    ) {
+        let Some(subagent) = self.subagents.remove(key) else {
             return;
-        }
+        };
         let open: Vec<_> = self
             .child_tools
             .iter()
@@ -155,6 +167,16 @@ impl SdkBridge {
                 name,
                 failed: true,
                 text: None,
+            });
+        }
+        if !subagent.has_text
+            && outcome == ChildOutcome::Completed
+            && let Some(text) = final_text.filter(|t| !t.trim().is_empty())
+        {
+            inbound.children.push(BridgeChildEvent::Text {
+                key: key.to_owned(),
+                item_id: format!("{key}:result"),
+                text,
             });
         }
         inbound.children.push(BridgeChildEvent::Ended {
@@ -213,7 +235,7 @@ impl SdkBridge {
             .map(|(key, _)| key.clone())
             .collect();
         for key in open {
-            self.end_child(&key, ChildOutcome::Stopped, inbound);
+            self.end_child(&key, ChildOutcome::Stopped, None, inbound);
         }
     }
 
@@ -260,6 +282,13 @@ impl SdkBridge {
         if field("subtype") != Some("task_notification") {
             return;
         }
-        self.end_child(&key, ChildOutcome::settled(field("status")), inbound);
+        let final_text =
+            result_text(sdk.get("result")).or_else(|| field("summary").map(str::to_owned));
+        self.end_child(
+            &key,
+            ChildOutcome::settled(field("status")),
+            final_text,
+            inbound,
+        );
     }
 }

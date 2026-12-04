@@ -11,6 +11,26 @@ import {
 } from "../../ports/nativeBrowserPort";
 
 const COVER_SNAPSHOT_RE = /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/;
+const pendingHide = new Map<string, Promise<unknown>>();
+
+function trackHide<T>(tabId: string, run: () => Promise<T>): Promise<T> {
+  const prev = pendingHide.get(tabId);
+  const next = prev ? prev.catch(() => undefined).then(run) : run();
+  const tail = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  pendingHide.set(tabId, tail);
+  void tail.finally(() => {
+    if (pendingHide.get(tabId) === tail) pendingHide.delete(tabId);
+  });
+  return next;
+}
+
+function afterPendingHide<T>(tabId: string, run: () => Promise<T>): Promise<T> {
+  const prev = pendingHide.get(tabId);
+  return prev ? prev.catch(() => undefined).then(run) : run();
+}
 
 export function useBrowserPlacement(
   tabId: string,
@@ -44,7 +64,11 @@ export function useBrowserPlacement(
       if (lastPlacement === key) return;
       lastPlacement = key;
       if (key !== "covered") setCoverSnapshot(null);
-      void send()
+      const queued =
+        key === "hidden" || key === "covered"
+          ? trackHide(tabId, send)
+          : afterPendingHide(tabId, send);
+      void queued
         .then((result) => {
           if (!active) return;
           if (failed) {
@@ -131,6 +155,7 @@ export function useBrowserPlacement(
     observer.observe(element);
     // A centred device moves without resizing when its frame does.
     if (element.parentElement) observer.observe(element.parentElement);
+    if (agentCanvas) observer.observe(agentCanvas);
     const visibilityObserver = new MutationObserver(place);
     if (center)
       visibilityObserver.observe(center, {
@@ -160,7 +185,8 @@ export function useBrowserPlacement(
       resolution?.removeEventListener("change", onResolution);
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", onScroll, true);
-      void hideBrowser(tabId).catch(() => undefined);
+      setCoverSnapshot(null);
+      void trackHide(tabId, () => hideBrowser(tabId)).catch(() => undefined);
     };
   }, [tabId, frame, surface, onError, liveSnapshotRef]);
   return coverSnapshot?.[0] === tabId ? coverSnapshot[1] : null;

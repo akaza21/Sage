@@ -2,8 +2,8 @@ use super::*;
 use crate::acp::{
     service::handoff_context::attach_harness_switch_context,
     store::{
-        ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand,
-        StartSessionCommand, activate_session, complete_activation, prepare_turn, start_session,
+        ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand, StartSessionCommand,
+        activate_session, complete_activation, prepare_turn, start_session,
     },
     transcript_quote::Prompt,
 };
@@ -98,8 +98,11 @@ fn replace_session_head_closes_idle_head_records_switch_and_carries_redacted_con
             runtime_epoch: epoch,
             expected_projection_revision: ready.projection_revision,
             client_intent_id: ClientIntentId::parse("turn-1").unwrap(),
-            prompt: Prompt::new("prompt", "Please check api_key=sk-secret1234567890 in auth.ts")
-                .unwrap(),
+            prompt: Prompt::new(
+                "prompt",
+                "Please check api_key=sk-secret1234567890 in auth.ts",
+            )
+            .unwrap(),
             now_millis: 13,
         },
     )
@@ -192,7 +195,11 @@ fn replace_session_head_closes_idle_head_records_switch_and_carries_redacted_con
         switched.session_id.as_str(),
         user_prompt,
     );
-    assert!(carried.as_str().contains("Conversation context carried over"));
+    assert!(
+        carried
+            .as_str()
+            .contains("Conversation context carried over")
+    );
     assert!(carried.as_str().contains("auth.ts"));
     assert!(!carried.as_str().contains("sk-secret1234567890"));
     assert_eq!(carried.display_text(), "Now refactor auth.ts cleanly");

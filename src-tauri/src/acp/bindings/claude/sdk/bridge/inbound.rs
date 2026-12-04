@@ -370,7 +370,8 @@ impl SdkBridge {
             let status = if failed { "failed" } else { "completed" };
             if self.subagents.contains_key(id) {
                 if !self.keeps_open_after_launch(id, sdk.get("tool_use_result")) {
-                    self.end_child(id, super::ChildOutcome::settled(Some(status)), inbound);
+                    let outcome = super::ChildOutcome::settled(Some(status));
+                    self.end_child(id, outcome, result_text(block.get("content")), inbound);
                 }
                 continue;
             }

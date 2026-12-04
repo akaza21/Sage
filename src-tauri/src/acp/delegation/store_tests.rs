@@ -89,7 +89,9 @@ fn delegated_subthreads_enforce_depth_cap_stay_out_of_tabs_and_open_on_demand() 
     assert!(too_deep.is_err());
 
     // Parent isolation check.
-    assert!(verify_parent_owns_child(&conn, &project_id, &parent_id, &child.child_chat_id).unwrap());
+    assert!(
+        verify_parent_owns_child(&conn, &project_id, &parent_id, &child.child_chat_id).unwrap()
+    );
     assert!(
         !verify_parent_owns_child(&conn, &project_id, &parent_id, &grandchild.child_chat_id)
             .unwrap()

@@ -1,7 +1,11 @@
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { coverBrowser, positionBrowser } from "../../ports/nativeBrowserPort";
+import {
+  coverBrowser,
+  hideBrowser,
+  positionBrowser,
+} from "../../ports/nativeBrowserPort";
 import { useNativePageLayer } from "../../ui/nativePageLayers";
 import { useBrowserPlacement } from "./useBrowserPlacement";
 
@@ -163,5 +167,44 @@ describe("useBrowserPlacement", () => {
     for (const listener of [...queries[1].listeners]) listener();
     await waitFor(() => expect(positionBrowser).toHaveBeenCalledTimes(3));
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("serializes hide before re-show across Editor/Agent mode transitions and clears stale cover snapshot", async () => {
+    const order: string[] = [];
+    let releaseHide!: () => void;
+    vi.mocked(hideBrowser).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          order.push("hide:start");
+          releaseHide = () => {
+            order.push("hide:end");
+            resolve();
+          };
+        }),
+    );
+    vi.mocked(positionBrowser).mockImplementation(async () => {
+      order.push("position");
+    });
+    const frame = placeFrame();
+    const { unmount } = renderHook(() =>
+      useBrowserPlacement("browser-seq", frame, { current: null }, vi.fn()),
+    );
+    await waitFor(() => expect(order).toEqual(["position"]));
+
+    // Leaving Agent mode starts hideBrowser; returning before hide finishes
+    // must wait for hide to complete before positioning the live webview.
+    unmount();
+    expect(order).toEqual(["position", "hide:start"]);
+
+    renderHook(() =>
+      useBrowserPlacement("browser-seq", frame, { current: null }, vi.fn()),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(order).toEqual(["position", "hide:start"]);
+
+    releaseHide();
+    await waitFor(() =>
+      expect(order).toEqual(["position", "hide:start", "hide:end", "position"]),
+    );
   });
 });
