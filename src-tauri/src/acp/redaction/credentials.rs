@@ -31,6 +31,9 @@ fn sensitive_key_text(decoded: &str) -> bool {
         .filter(|character| !matches!(character, '-' | '_' | '.' | '[' | ']'))
         .collect();
     let normalized = normalized.trim_end_matches(|character: char| character.is_ascii_digit());
+    if normalized == "sessionupdate" {
+        return false;
+    }
     if matches!(
         normalized,
         "secrets"
@@ -138,7 +141,44 @@ pub(crate) fn sensitive_assignment(key: &str, separator: char, value: &str) -> b
     if bare == "p" && value.parse::<f64>().is_ok() {
         return false;
     }
+    if is_non_secret_prose_session_id(bare, value) {
+        return false;
+    }
     sensitive_key(key)
+}
+
+/// Short example ACP/JSON-RPC `sessionId` placeholders such as `"sess_1"` in
+/// assistant prose examples (distinct from opaque credentials or lowercase
+/// cookie keys like `sessionid`).
+pub(crate) fn is_non_secret_prose_session_id(key: &str, value: &str) -> bool {
+    let bare = key.trim_matches(['-', '\'', '"', '\x60', '{', '}', ',', ';', '\\']);
+    if bare != "sessionId" {
+        return false;
+    }
+    let trimmed = value.trim();
+    let Some((inner, after)) = trimmed
+        .strip_prefix('"')
+        .and_then(|s| s.split_once('"'))
+        .or_else(|| trimmed.strip_prefix('\'').and_then(|s| s.split_once('\'')))
+    else {
+        return false;
+    };
+    if !after.is_empty()
+        && !after.starts_with([',', ';', '}', ']', ')'])
+        && !after.starts_with(char::is_whitespace)
+    {
+        return false;
+    }
+    !inner.is_empty()
+        && inner.len() <= 24
+        && (inner.starts_with("sess_")
+            || inner.starts_with("sess-")
+            || inner.starts_with("session_")
+            || inner.starts_with("session-"))
+        && inner
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && !contains_token(inner)
 }
 
 pub(crate) fn sensitive_flag(flag: &str) -> bool {
@@ -177,17 +217,18 @@ pub(crate) fn is_sensitive_prose_token(input: &str) -> bool {
 }
 
 /// Every `key=value` or `key:value` reading of a token. A key starts after the
-/// previous separator or `/`, so `C:\keys\token=…` and `/srv/x\token=…` are
-/// judged by their last name and each byte joins at most one key.
+/// previous separator, `/`, or JSON pair boundary (`,`, `;`, `{`), so
+/// `C:\keys\token=…`, `/srv/x\token=…`, and `{"a":1,"sessionId":"sess_1"}`
+/// are each judged by their own key name.
 fn assigned_parts(part: &str) -> impl Iterator<Item = (&str, char, &str)> {
     let mut key_start = 0;
     part.char_indices().filter_map(move |(index, character)| {
-        if !matches!(character, '=' | ':' | '/') {
+        if !matches!(character, '=' | ':' | '/' | ',' | ';' | '{') {
             return None;
         }
         let key = &part[key_start..index];
         key_start = index + 1;
-        (character != '/').then(|| (key, character, &part[index + 1..]))
+        matches!(character, '=' | ':').then(|| (key, character, &part[index + 1..]))
     })
 }
 
@@ -306,42 +347,6 @@ pub(crate) fn auth_marker(value: &str, mode: Mode) -> bool {
     (matches!(scheme, Some(AuthScheme::Basic))
         && bare.as_bytes().first().is_some_and(u8::is_ascii_uppercase))
         || (has_colon && scheme.is_some())
-}
-
-/// Literals that routinely appear as schema types or placeholders in assistant
-/// prose JSON examples (e.g. `"token": null`, `"auth": true`, `"token": "<token>"`).
-pub(crate) fn is_non_secret_prose_literal(value: &str) -> bool {
-    let trimmed = value.trim();
-    if matches!(
-        trimmed,
-        "true" | "false" | "null" | "undefined" | "\"\"" | "''"
-    ) {
-        return true;
-    }
-    let unquoted = trimmed
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .or_else(|| {
-            trimmed
-                .strip_prefix('\'')
-                .and_then(|s| s.strip_suffix('\''))
-        });
-    let Some(inner) = unquoted else {
-        return false;
-    };
-    if inner.is_empty()
-        || matches!(
-            inner,
-            "..." | "string" | "number" | "boolean" | "object" | "array" | "null"
-        )
-    {
-        return true;
-    }
-    inner.starts_with('<')
-        && inner.ends_with('>')
-        && inner.len() <= 48
-        && !inner.contains(char::is_whitespace)
-        && !contains_token(inner)
 }
 
 pub(crate) fn auth_continuation(value: &str, mode: Mode) -> bool {

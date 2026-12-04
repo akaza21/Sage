@@ -21,10 +21,7 @@
   color: var(--browser-bright-text);
   font-size: var(--font-size-xs);
   cursor: pointer;
-  transition:
-    background-color var(--motion-duration-fast),
-    box-shadow var(--motion-duration-fast),
-    color var(--motion-duration-fast);
+  transition: background-color var(--motion-duration-fast);
 }
 .browser-new-tab button:enabled:hover {
   background: var(--browser-control-hover);
@@ -64,10 +61,13 @@
   background: var(--browser-chrome-fill);
   text-align: left;
 }
+.browser-new-tab__tools svg,
+.browser-new-tab__tools small,
+.browser-new-tab__tools kbd {
+  color: var(--browser-muted-text);
+}
 .browser-new-tab__tools svg {
   flex: none;
-  color: var(--browser-muted-text);
-  transition: color var(--motion-duration-fast);
 }
 .browser-new-tab button:enabled:hover svg {
   color: var(--browser-bright-text);
@@ -75,21 +75,28 @@
 /* In a narrow pane the label truncates first; the shortcut chip keeps its
    width and never spills past its button onto the neighbouring options button. */
 .browser-new-tab__tools button > span,
+.browser-new-tab__tools small,
 .browser-new-tab__suggestions button {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.browser-new-tab__tools small,
+.browser-new-tab__tools kbd {
+  font-size: 10px;
+}
+.browser-new-tab__tools small {
+  display: block;
+}
+
 .browser-new-tab__tools kbd {
   flex: none;
   margin-left: auto;
   border-radius: var(--radius-pill);
-  padding: 0 var(--space-1);
+  padding: 0 5px;
   background: var(--browser-address-fill);
-  color: var(--browser-muted-text);
-  font: inherit;
-  font-size: 10px;
+  font-family: var(--font-family-mono);
   line-height: 16px;
   white-space: nowrap;
 }

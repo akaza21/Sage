@@ -186,7 +186,9 @@ export function useChatHarnessSelection(chatId?: string): {
           modelId: preferredModel ?? null,
         });
       }
-      await selectHarness(harnessId, false, preferredModel ?? undefined);
+      await (preferredModel != null
+        ? selectHarness(harnessId, false, preferredModel)
+        : selectHarness(harnessId));
       const state = useWorkbenchStore.getState();
       if (
         ownership &&

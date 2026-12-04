@@ -14,6 +14,10 @@
   --composer-label-min: 8ch;
 }
 
+.editor-chat-popover .composer .composer__controls {
+  --composer-label-min: 6ch;
+}
+
 .composer .composer__controls > * {
   flex-shrink: 0;
 }
@@ -38,11 +42,27 @@
 }
 
 .composer [data-fit~="effort"] .composer__model-effort,
+.composer [data-fit~="access-compact"] .composer__access-text,
 .composer
   [data-fit~="model"]
   .composer__model-trigger
   :is(.composer__model-label, svg:last-child) {
   display: none;
+}
+
+.composer [data-fit~="access-compact"] .composer__access-label {
+  width: var(--composer-icon-target);
+  min-width: var(--composer-icon-target);
+  justify-content: center;
+  padding: 0;
+}
+
+.composer__toolbar:has([data-fit~="mcp-compact"]) .mcp-status-chip__word {
+  display: none;
+}
+
+.composer__toolbar:has([data-fit~="mcp-compact"]) .mcp-status-chip {
+  padding-inline: var(--space-1);
 }
 
 .composer [data-fit~="model"] .composer__model-icon {

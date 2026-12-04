@@ -5,7 +5,7 @@ import {
   type RailAttention,
 } from "../features/chat/acp/sessionRail";
 
-export const AGENT_RAIL_ORGANIZE_MODES = ["project", "list"] as const;
+export const AGENT_RAIL_ORGANIZE_MODES = ["project", "status", "list"] as const;
 export type AgentRailOrganizeMode = (typeof AGENT_RAIL_ORGANIZE_MODES)[number];
 
 export const AGENT_RAIL_ORDERINGS = ["recency", "manual"] as const;

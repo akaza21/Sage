@@ -7,7 +7,6 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-
 import type {
   AcpItem,
   PermissionDecision,
@@ -23,81 +22,66 @@ import {
 import { ApprovalPart, QuestionPart } from "./lazyParts";
 
 type PermissionItem = Extract<AcpItem, { kind: "permissionRequest" }>;
-
-/** A keypress this recent means the person is typing; never steal focus. */
-const TYPING_HOLD_MS = 500;
-let lastKeyAt = Number.NEGATIVE_INFINITY;
+let lastKeyAt = -Infinity;
 let lastFocused: Element | null = null;
 let tracking = false;
-
-const onTypingKeyDown = () => {
+const onKey = () => {
   lastKeyAt = Date.now();
 };
-
-const onTypingFocusIn = (event: FocusEvent) => {
-  lastFocused = event.target instanceof Element ? event.target : null;
+const onFocus = (e: FocusEvent) => {
+  lastFocused = e.target instanceof Element ? e.target : null;
 };
 
 function trackTyping() {
   if (tracking || typeof document === "undefined") return;
   tracking = true;
-  document.addEventListener("keydown", onTypingKeyDown, true);
-  document.addEventListener("focusin", onTypingFocusIn);
+  document.addEventListener("keydown", onKey, true);
+  document.addEventListener("focusin", onFocus);
 }
 
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
-    if (tracking && typeof document !== "undefined") {
-      document.removeEventListener("keydown", onTypingKeyDown, true);
-      document.removeEventListener("focusin", onTypingFocusIn);
-      tracking = false;
-    }
+    if (!tracking || typeof document === "undefined") return;
+    document.removeEventListener("keydown", onKey, true);
+    document.removeEventListener("focusin", onFocus);
+    tracking = false;
   });
 }
 
-const typesInto = (element: Element) =>
-  element.matches("input, textarea, select, iframe") ||
-  (element as HTMLElement).isContentEditable;
-
-// A focus that just fell to the body counts as the element it fell from while
-// that element is still in the document.
 export function approvalFocusInReach(pane: Element | null) {
   const active = document.activeElement;
-  const fellFrom = lastFocused && lastFocused.isConnected ? lastFocused : null;
   const from =
     !active || active === document.body || active === document.documentElement
-      ? fellFrom
+      ? lastFocused?.isConnected
+        ? lastFocused
+        : null
       : active;
   if (!from || from === document.body) return true;
-  if (typesInto(from) || !pane?.contains(from)) return false;
+  if (
+    from.matches("input, textarea, select, iframe") ||
+    (from as HTMLElement).isContentEditable ||
+    !pane?.contains(from)
+  )
+    return false;
   return !!from.closest(".message-list, .acp-permission-prompt");
 }
 
-function approvalFocusAllowed(composer: HTMLElement | null) {
-  return (
-    Date.now() - lastKeyAt >= TYPING_HOLD_MS &&
-    approvalFocusInReach(composer?.closest(".chat-surface") ?? null)
-  );
-}
-
-// The last decision's time, and each fallback Deny by item id, so the loaded
-// card never focuses Allow for that request.
 export const approvalHold = {
-  at: Number.NEGATIVE_INFINITY,
+  at: -Infinity,
   denies: new Map<string, Promise<unknown>>(),
 };
 
 export function clearApprovalDecisions() {
-  approvalHold.at = Number.NEGATIVE_INFINITY;
+  approvalHold.at = -Infinity;
   approvalHold.denies.clear();
 }
 
-export function resolveApproval(
+export const resolveApproval = (
   item: PermissionItem,
   decision: PermissionDecision = "deny",
   extra?: { reason?: string; scope?: string },
-) {
-  return acpDesktop.resolvePermissionDecision({
+) =>
+  acpDesktop.resolvePermissionDecision({
     projectId: item.projectId,
     chatId: item.chatId,
     sessionId: item.sessionId,
@@ -107,7 +91,6 @@ export function resolveApproval(
     decision,
     ...extra,
   });
-}
 
 function ApprovalFallback({
   item,
@@ -143,9 +126,11 @@ function ApprovalFallback({
           setState("sending");
           approvalHold.at = Date.now();
           const sent = resolveApproval(item);
-          const { denies } = approvalHold;
-          denies.set(item.id, sent);
-          if (denies.size > 32) denies.delete(denies.keys().next().value!);
+          approvalHold.denies.set(item.id, sent);
+          if (approvalHold.denies.size > 32)
+            approvalHold.denies.delete(
+              approvalHold.denies.keys().next().value!,
+            );
           sent.catch(() => setState("failed"));
         }}
       >
@@ -160,9 +145,7 @@ class ApprovalBoundary extends Component<
   { failed: boolean }
 > {
   state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
+  static getDerivedStateFromError = () => ({ failed: true });
   componentDidCatch() {
     this.props.onError();
   }
@@ -171,8 +154,6 @@ class ApprovalBoundary extends Component<
   }
 }
 
-// The card sits above the composer, which stays mounted and usable (Stop,
-// typing that queues); a card failure leaves a notice in its place.
 export function useApprovalSlot(
   turn: TurnProjection | null | undefined,
   chatId: string | null,
@@ -190,7 +171,11 @@ export function useApprovalSlot(
   const failed = awaiting && failedFor === first.id;
   const wasAwaiting = useRef(false);
   const canTakeFocus = useCallback(
-    () => approvalFocusAllowed(composerRef.current),
+    () =>
+      Date.now() - lastKeyAt >= 500 &&
+      approvalFocusInReach(
+        composerRef.current?.closest(".chat-surface") ?? null,
+      ),
     [composerRef],
   );
   useEffect(
@@ -225,6 +210,14 @@ export function useApprovalSlot(
   const fallback = (
     <ApprovalFallback item={first!} onCancelTurn={onCancelTurn} />
   );
+  const shared = {
+    fallback,
+    onLoadFailed: giveWay,
+    items: pending,
+    focused,
+    canTakeFocus,
+    onCancelTurn,
+  };
   return {
     awaiting: holdsSlot,
     slot: !first ? null : failed ? (
@@ -238,25 +231,12 @@ export function useApprovalSlot(
         {first.payload.userInput ? (
           <QuestionPart
             part="UserInputPrompt"
-            fallback={fallback}
-            onLoadFailed={giveWay}
             item={first}
             userInput={first.payload.userInput}
-            items={pending}
-            focused={focused}
-            canTakeFocus={canTakeFocus}
-            onCancelTurn={onCancelTurn}
+            {...shared}
           />
         ) : (
-          <ApprovalPart
-            part="PermissionPrompt"
-            fallback={fallback}
-            onLoadFailed={giveWay}
-            items={pending}
-            focused={focused}
-            canTakeFocus={canTakeFocus}
-            onCancelTurn={onCancelTurn}
-          />
+          <ApprovalPart part="PermissionPrompt" {...shared} />
         )}
       </ApprovalBoundary>
     ),

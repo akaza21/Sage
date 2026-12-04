@@ -2,6 +2,7 @@ import { useMemo, type ReactNode, type RefObject } from "react";
 import { FileText, Folder, GitBranch, Globe2 } from "../ui/leanIcons";
 import { PickerLogo } from "../ui/PickerLogo";
 import { useWorkbenchStore } from "../app/store";
+import { formatModelDisplayName } from "../domain/modelDisplayName";
 import { MenuPopover } from "../ui/MenuPopover";
 import { openPaneBrowser } from "./openPaneBrowser";
 import { useChatArtifacts } from "./chatArtifactsStore";
@@ -52,7 +53,14 @@ export function AgentResourcesPopover({
   const renderSections = ({
     page: renderPage,
     validPage: renderValidPage,
-    projected: { changes, outputs, prs, sources, sessionContext: sc },
+    projected: {
+      changes,
+      changesCount,
+      outputs,
+      prs,
+      sources,
+      sessionContext: sc,
+    },
     finish,
     launch,
   }: OverviewRenderContext): [ReactNode, ReactNode] => {
@@ -74,20 +82,75 @@ export function AgentResourcesPopover({
         <span>{label}</span>
       </span>
     );
+    const hasSessionDetails =
+      sc.harnesses.length > 0 ||
+      Boolean(ws) ||
+      sc.tools.length > 0 ||
+      changes.length > 0 ||
+      chatArtifacts.length > 0 ||
+      outputs.length > 0 ||
+      prs.length > 0 ||
+      sources.length > 0 ||
+      progress.totalCount > 0;
     return [
       <>
+        {!renderValidPage && !hasSessionDetails ? (
+          <p className="agent-overview__empty">
+            Start a prompt to see session details.
+          </p>
+        ) : null}
+        {sc.harnesses[0] || ws || sc.tools[0]
+          ? section(
+              "Session",
+              <>
+                {sc.harnesses.map((e) => {
+                  const h = harnesses.find((x) => x.bindingId === e.bindingId);
+                  const n = h?.name ?? e.bindingId;
+                  const model = e.modelId
+                    ? formatModelDisplayName(e.modelId)
+                    : null;
+                  return row(
+                    `${e.bindingId}:${e.modelId ?? ""}`,
+                    <PickerLogo icon={h?.brand ?? "generic"} />,
+                    model ? `${n} · ${model}` : n,
+                  );
+                })}
+                {ws
+                  ? row(
+                      "workspace",
+                      <Folder size={15} aria-hidden="true" />,
+                      ws,
+                    )
+                  : null}
+                {sc.tools[0] ? (
+                  <div
+                    className="overview-session__chips"
+                    aria-label="Tools used in this session"
+                  >
+                    {sc.tools.slice(0, 12).map((tool) => (
+                      <span key={tool} className="overview-session__chip">
+                        {tool}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+              </>,
+              "overview-session",
+            )
+          : null}
+        <ChatChangesSection
+          changes={changes}
+          totalCount={changesCount}
+          validPage={renderValidPage}
+          page={renderPage}
+          finish={finish}
+          maxInline={6}
+          onViewAll={() => finish(() => launch("changes", chatId))}
+        />
         <ChatArtifactsSection
           chatId={chatId}
           artifacts={chatArtifacts}
           onSelect={finish}
-        />
-        <ChatChangesSection
-          changes={changes}
-          validPage={renderValidPage}
-          page={renderPage}
-          finish={finish}
-          maxInline={8}
-          onViewAll={() => finish(() => launch("changes", chatId))}
         />
         {outputs[0]
           ? section(
@@ -154,42 +217,6 @@ export function AgentResourcesPopover({
                   </button>
                 ) : null}
               </>,
-            )
-          : null}
-        {sc.harnesses[0] || ws || sc.tools[0]
-          ? section(
-              "Used in this session",
-              <>
-                {sc.harnesses.map((e) => {
-                  const h = harnesses.find((x) => x.bindingId === e.bindingId);
-                  const n = h?.name ?? e.bindingId;
-                  return row(
-                    `${e.bindingId}:${e.modelId ?? ""}`,
-                    <PickerLogo icon={h?.brand ?? "generic"} />,
-                    e.modelId ? `${n} · ${e.modelId}` : n,
-                  );
-                })}
-                {ws
-                  ? row(
-                      "workspace",
-                      <Folder size={15} aria-hidden="true" />,
-                      ws,
-                    )
-                  : null}
-                {sc.tools[0] ? (
-                  <div
-                    className="overview-session__chips"
-                    aria-label="Tools used in this session"
-                  >
-                    {sc.tools.map((tool) => (
-                      <span key={tool} className="overview-session__chip">
-                        {tool}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-              </>,
-              "overview-session",
             )
           : null}
       </>,

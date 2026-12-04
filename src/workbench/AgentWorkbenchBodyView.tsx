@@ -133,7 +133,7 @@ export default function AgentWorkbenchBodyView({
           </div>
           {!layout.artifactOverlay && artifactExpanded ? (
             <WorkbenchSidebarSplitter
-              ariaLabel="Resize files and preview"
+              ariaLabel="Resize files & preview"
               side="trailing"
               value={layout.artifactWidth}
               width={layout.artifactBounds}
@@ -145,7 +145,7 @@ export default function AgentWorkbenchBodyView({
               className="agent-artifact-backdrop"
               type="button"
               tabIndex={-1}
-              aria-label="Dismiss files and preview"
+              aria-label="Dismiss files & preview"
               onClick={() => onArtifactExpandedChange(false)}
             />
           ) : null}

@@ -117,6 +117,23 @@ export async function renderMermaidToSvg(
     if (!sanitized) {
       throw new Error("Rendered diagram SVG failed sanitization.");
     }
+    const vars = themeVariablesFor(activeMermaidTheme());
+    for (const el of Array.from(
+      sanitized.svg.querySelectorAll(
+        ".node rect, .node polygon, .node path, .node circle",
+      ),
+    )) {
+      if (!el.getAttribute("fill")) el.setAttribute("fill", vars.mainBkg);
+      if (!el.getAttribute("stroke"))
+        el.setAttribute("stroke", vars.nodeBorder);
+    }
+    for (const el of Array.from(
+      sanitized.svg.querySelectorAll("text, tspan"),
+    )) {
+      const f = el.getAttribute("fill");
+      if (!f || f === "currentColor") el.setAttribute("fill", vars.textColor);
+    }
+    sanitized.svgMarkup = new XMLSerializer().serializeToString(sanitized.svg);
     return sanitized;
   } finally {
     document.getElementById(`d${renderId}`)?.remove();

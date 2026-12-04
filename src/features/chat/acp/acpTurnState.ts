@@ -157,6 +157,7 @@ export function turnPropsUnchanged(
     latest?: boolean;
     fileSummaryInDock?: boolean;
     onOpenResource?: unknown;
+    onOpenInEditor?: unknown;
     onRetry?: unknown;
     onReviewChanges?: unknown;
   },
@@ -170,6 +171,7 @@ export function turnPropsUnchanged(
     latest?: boolean;
     fileSummaryInDock?: boolean;
     onOpenResource?: unknown;
+    onOpenInEditor?: unknown;
     onRetry?: unknown;
     onReviewChanges?: unknown;
   },
@@ -193,6 +195,7 @@ export function turnPropsUnchanged(
     turnBindingId(lp, left.turn) === turnBindingId(rp, right.turn) &&
     left.fileSummaryInDock === right.fileSummaryInDock &&
     left.onOpenResource === right.onOpenResource &&
+    left.onOpenInEditor === right.onOpenInEditor &&
     left.onRetry === right.onRetry &&
     left.onReviewChanges === right.onReviewChanges
   );

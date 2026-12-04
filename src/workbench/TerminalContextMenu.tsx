@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { invokeNative, isTauriRuntime } from "../ports/nativeInvoke";
 import { MenuPopover } from "../ui/MenuPopover";
 import { pointerPopoverPosition } from "../ui/pointerPopoverPosition";
 
 export interface TerminalClipboardTarget {
+  options?: { theme?: Record<string, string | undefined> };
   hasSelection?: () => boolean;
   getSelection?: () => string;
   clearSelection?: () => void;
@@ -23,23 +25,23 @@ export type TerminalExtrasMounter = (
   onKill?: () => void,
 ) => () => void;
 
-type TerminalMenuRequest = {
-  sessionId: string;
-  point: { x: number; y: number };
-  trigger: HTMLElement;
+type MenuReq = {
+  id: string;
+  pt: { x: number; y: number };
+  el: HTMLElement;
   term: TerminalClipboardTarget;
-  okPaste: () => boolean;
-  onKill?: () => void;
+  ok: () => boolean;
+  kill?: () => void;
 };
 
-let activeMenu: TerminalMenuRequest | null = null;
-let pushMenu: ((next: TerminalMenuRequest | null) => void) | null = null;
-const setMenu = (next: TerminalMenuRequest | null) => {
+let activeMenu: MenuReq | null = null;
+let pushMenu: ((next: MenuReq | null) => void) | null = null;
+const setMenu = (next: MenuReq | null) => {
   activeMenu = next;
   pushMenu?.(next);
 };
 
-export function copyTerminalSelection(term: TerminalClipboardTarget): boolean {
+function copySel(term: TerminalClipboardTarget): boolean {
   const text = term.getSelection?.();
   if (!text) return false;
   void navigator.clipboard?.writeText(text).catch(() => {});
@@ -47,25 +49,26 @@ export function copyTerminalSelection(term: TerminalClipboardTarget): boolean {
   return true;
 }
 
-export function pasteTerminalClipboard(
-  term: TerminalClipboardTarget,
-  active: () => boolean,
-): void {
+function pasteClip(term: TerminalClipboardTarget, active: () => boolean): void {
   if (!active()) return;
-  void navigator.clipboard
-    ?.readText()
-    .then((text) => {
-      if (text && active()) term.paste(text);
-    })
-    .catch(() => {});
+  void (async () => {
+    const text =
+      (await navigator.clipboard?.readText?.().catch(() => "")) ||
+      (isTauriRuntime()
+        ? await invokeNative<string>("read_terminal_clipboard_text").catch(
+            () => "",
+          )
+        : "");
+    if (text && active()) term.paste(text);
+  })();
 }
 
 export const mountTerminalExtras: TerminalExtrasMounter = (
-  element,
+  el,
   term,
-  sessionId,
-  active,
-  onKill,
+  id,
+  ok,
+  kill,
 ) => {
   const nonMac = !/Mac/.test(navigator.platform ?? "");
   term.attachCustomKeyEventHandler?.((e) => {
@@ -74,79 +77,61 @@ export const mountTerminalExtras: TerminalExtrasMounter = (
     const k = e.key.toLowerCase();
     if (k === "v") {
       e.preventDefault();
-      pasteTerminalClipboard(term, active);
+      pasteClip(term, ok);
       return false;
     }
-    if (
-      k === "c" &&
-      (e.shiftKey || term.hasSelection?.()) &&
-      copyTerminalSelection(term)
-    ) {
+    if (k === "c" && (e.shiftKey || term.hasSelection?.()) && copySel(term)) {
       e.preventDefault();
       return false;
     }
     return true;
   });
-  const handleMenu = (e: MouseEvent) => {
+  const onMenu = (e: MouseEvent) => {
     e.preventDefault();
-    setMenu({
-      sessionId,
-      point: { x: e.clientX, y: e.clientY },
-      trigger: element,
-      term,
-      okPaste: active,
-      onKill,
-    });
+    setMenu({ id, pt: { x: e.clientX, y: e.clientY }, el, term, ok, kill });
   };
-  element.addEventListener("contextmenu", handleMenu);
+  el.addEventListener("contextmenu", onMenu);
   return () => {
-    element.removeEventListener("contextmenu", handleMenu);
-    if (activeMenu?.sessionId === sessionId) setMenu(null);
+    el.removeEventListener("contextmenu", onMenu);
+    if (activeMenu?.id === id) setMenu(null);
   };
 };
 
-function TerminalContextMenuPopover({
-  menu,
-  onDismiss,
-}: {
-  menu: TerminalMenuRequest;
-  onDismiss: () => void;
-}) {
-  const { term, trigger, onKill } = menu;
-  const triggerRef = useMemo(() => ({ current: trigger }), [trigger]);
-  const finish = (action?: () => void, refocus = true) => {
-    action?.();
-    if (refocus) term.focus();
-    onDismiss();
+let hostRoot: Root | null = null;
+const seen = new WeakSet<HTMLElement>();
+let seq = 0;
+
+function TerminalMenuHost() {
+  const [m, setState] = useState(activeMenu);
+  useEffect(() => {
+    pushMenu = setState;
+    return () => {
+      if (pushMenu === setState) pushMenu = null;
+    };
+  }, []);
+  if (!m) return null;
+  const run = (fn?: () => void, refocus = true) => {
+    fn?.();
+    if (refocus) m.term.focus();
+    setMenu(null);
   };
+  const items: Array<readonly [string, boolean, () => void]> = [
+    ["Copy", !m.term.hasSelection?.(), () => run(() => copySel(m.term))],
+    ["Paste", !m.ok(), () => run(() => pasteClip(m.term, m.ok))],
+    ["Clear", false, () => run(() => m.term.clear?.())],
+  ];
+  if (m.kill) items.push(["Kill", false, () => run(m.kill, false)]);
   return (
     <MenuPopover
-      id={`terminal-context-menu-${menu.sessionId}`}
+      id={`terminal-context-menu-${m.id}`}
       open
       ariaLabel="Terminal actions"
       className="menu-popover--editor editor-menu popup-material"
-      triggerRef={triggerRef}
-      positionAt={(popover) => pointerPopoverPosition(menu.point, popover)}
-      onDismiss={() => finish()}
+      triggerRef={{ current: m.el }}
+      positionAt={(p) => pointerPopoverPosition(m.pt, p)}
+      onDismiss={() => run()}
     >
-      {(
-        [
-          [
-            "Copy",
-            !term.hasSelection?.(),
-            () => finish(() => void copyTerminalSelection(term)),
-          ],
-          [
-            "Paste",
-            !menu.okPaste(),
-            () => finish(() => pasteTerminalClipboard(term, menu.okPaste)),
-          ],
-          ["Clear", false, () => finish(() => term.clear?.())],
-          ...(onKill
-            ? ([["Kill", false, () => finish(onKill, false)]] as const)
-            : []),
-        ] as const
-      ).map(([label, disabled, onClick]) => (
+      {items.map(([label, disabled, onClick]) => (
         <button
           key={label}
           type="button"
@@ -162,70 +147,68 @@ function TerminalContextMenuPopover({
   );
 }
 
-let hostRoot: Root | null = null;
-const seen = new WeakSet<HTMLElement>();
-let seq = 0;
+const ANSI = "Black,Red,Green,Yellow,Blue,Magenta,Cyan,White".split(",");
+type TermPair = [TerminalClipboardTarget, () => boolean];
 
-function TerminalMenuHost() {
-  const [menu, setState] = useState(activeMenu);
-  useEffect(() => {
-    pushMenu = setState;
-    return () => {
-      if (pushMenu === setState) pushMenu = null;
-    };
-  }, []);
-  return menu ? (
-    <TerminalContextMenuPopover menu={menu} onDismiss={() => setMenu(null)} />
-  ) : null;
+function syncTheme(term: TerminalClipboardTarget) {
+  if (!term.options) return;
+  const s = getComputedStyle(document.documentElement);
+  const g = (k: string) => s.getPropertyValue(`--${k}`).trim() || undefined;
+  const fg = g("color-text-primary");
+  const next: Record<string, string | undefined> = {
+    background: g("color-canvas"),
+    foreground: fg,
+    cursor: fg,
+    selectionBackground: g("color-selection"),
+  };
+  if (!matchMedia?.("(forced-colors: active)")?.matches) {
+    for (const c of ANSI) {
+      const l = c.toLowerCase();
+      next[l] = g(`term-${l}`);
+      next[`bright${c}`] = g(`term-bright-${l}`);
+    }
+  }
+  term.options.theme = next;
 }
 
-let installed = false;
-function install(): void {
-  if (installed || typeof document === "undefined") return;
-  installed = true;
+if (typeof document !== "undefined") {
+  const syncAll = () => {
+    for (const el of document.querySelectorAll<HTMLElement>(
+      ".terminal-dock__screen",
+    )) {
+      const pair = (el as unknown as { __t?: TermPair }).__t;
+      if (pair) syncTheme(pair[0]);
+    }
+  };
   const onTerm = (ev: Event) => {
     const el =
       ev.target instanceof Element
         ? ev.target.closest<HTMLElement>(".terminal-dock__screen")
         : null;
-    if (!el) return;
-    if (ev.type === "contextmenu") ev.preventDefault();
-    bind(el, ev instanceof MouseEvent ? ev : undefined);
-  };
-  document.addEventListener("focusin", onTerm, true);
-  document.addEventListener("contextmenu", onTerm, true);
-}
-install();
-
-export function bind(el: HTMLElement, ev?: MouseEvent): void {
-  if (!hostRoot) {
-    const node = document.createElement("div");
-    document.body.appendChild(node);
-    hostRoot = createRoot(node);
-    hostRoot.render(<TerminalMenuHost />);
-  }
-  if (!seen.has(el)) {
-    const pair = (
-      el as unknown as { __t?: [TerminalClipboardTarget, () => boolean] }
-    ).__t;
-    if (!pair) return;
+    const pair =
+      el && !seen.has(el)
+        ? (el as unknown as { __t?: TermPair }).__t
+        : undefined;
+    if (!el || !pair) return;
     seen.add(el);
-    mountTerminalExtras(el, pair[0], String(++seq), pair[1], () => {
-      el.closest(".terminal-dock")
+    if (!hostRoot) {
+      hostRoot = createRoot(
+        document.body.appendChild(document.createElement("div")),
+      );
+      hostRoot.render(<TerminalMenuHost />);
+    }
+    syncTheme(pair[0]);
+    mountTerminalExtras(el, pair[0], String(++seq), pair[1], () =>
+      el
+        .closest(".terminal-dock")
         ?.querySelector<HTMLButtonElement>(
           '.terminal-dock__tab:has([aria-selected="true"]) [aria-label="Close terminal tab"]',
         )
-        ?.click();
-    });
-  }
-  if (ev?.type === "contextmenu") {
-    el.dispatchEvent(
-      new MouseEvent("contextmenu", {
-        bubbles: false,
-        cancelable: true,
-        clientX: ev.clientX,
-        clientY: ev.clientY,
-      }),
+        ?.click(),
     );
-  }
+  };
+  document.addEventListener("focusin", onTerm, true);
+  document.addEventListener("contextmenu", onTerm, true);
+  window.addEventListener("sage:theme-change", syncAll);
+  syncAll();
 }

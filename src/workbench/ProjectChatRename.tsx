@@ -1,29 +1,21 @@
-import type { FormEvent, RefObject } from "react";
 import { Check, MessageSquare, X } from "../ui/leanIcons";
 import { MAX_CHAT_TITLE_BYTES } from "../domain/chatTitle";
 import { Notice } from "../ui/Notice";
+import { useRailChatRename } from "./railChatActions";
 
 export function ProjectChatRename({
   chatId,
+  projectId,
   title,
-  draft,
-  saving,
-  error,
-  inputRef,
-  onDraft,
-  onSubmit,
-  onCancel,
+  onDone,
 }: {
   chatId: string;
+  projectId: string;
   title: string;
-  draft: string;
-  saving: boolean;
-  error: string | null;
-  inputRef: RefObject<HTMLInputElement | null>;
-  onDraft: (value: string) => void;
-  onSubmit: (event: FormEvent) => void;
-  onCancel: () => void;
+  onDone: (chatId: string) => void;
 }) {
+  const { draft, setDraft, saving, error, inputRef, onSubmit } =
+    useRailChatRename(chatId, projectId, title, onDone);
   const errorId = `chat-rename-error-${chatId}`;
   return (
     <form className="project-chat-edit" onSubmit={onSubmit}>
@@ -37,12 +29,12 @@ export function ProjectChatRename({
         disabled={saving}
         maxLength={MAX_CHAT_TITLE_BYTES}
         value={draft}
-        onChange={(event) => onDraft(event.currentTarget.value)}
+        onChange={(event) => setDraft(event.currentTarget.value)}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
             event.stopPropagation();
-            onCancel();
+            onDone(chatId);
           }
         }}
       />
@@ -59,7 +51,7 @@ export function ProjectChatRename({
         aria-label="Cancel chat rename"
         title="Cancel chat rename"
         disabled={saving}
-        onClick={onCancel}
+        onClick={() => onDone(chatId)}
       >
         <X size={14} aria-hidden="true" />
       </button>

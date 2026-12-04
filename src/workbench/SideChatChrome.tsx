@@ -71,7 +71,7 @@ export function SideChatHeader({
       observer.disconnect();
     };
   }, [chatId]);
-  const title = prompt?.trim() || "Side chat";
+  const title = prompt?.trim() || "Selection question";
   return (
     <div className="agent-chat-pane__identity side-chat-tab">
       <span className="side-chat-tab__icon" aria-hidden="true">
@@ -85,18 +85,18 @@ export function SideChatHeader({
       <strong className="agent-chat-pane__title" title={title}>
         {title}
       </strong>
-      <span className="sr-only">(temporary)</span>
+      <span className="side-chat-tab__badge">Temporary</span>
       <button
         type="button"
         className="side-chat-tab__close"
-        aria-label="Close side chat"
+        aria-label="Close temporary question"
         onClick={() => {
           setError("");
           requestCloseSideChat(chatId).catch((reason: unknown) =>
             setError(
               reason instanceof Error
                 ? reason.message
-                : "Side chat could not be closed",
+                : "Temporary question could not be closed",
             ),
           );
         }}
@@ -148,8 +148,10 @@ export function SideChatHome() {
   return (
     <div className="side-chat-home">
       <MessageCirclePlus size={24} aria-hidden="true" />
-      <strong>Side chat</strong>
-      <p>Side chats are temporary and disappear when you close the app.</p>
+      <strong>Selection question</strong>
+      <p>
+        Temporary Q&amp;A tied to your selected text. Disappears when closed.
+      </p>
     </div>
   );
 }
@@ -186,9 +188,10 @@ export function CloseSideChatDialog({
       labelledBy={title}
       onDismiss={dismiss}
     >
-      <h2 id={title}>Close side chat?</h2>
+      <h2 id={title}>Close temporary question?</h2>
       <p>
-        This side chat will be gone and can&apos;t be recovered. Are you sure?
+        This temporary question will be gone and can&apos;t be recovered. Are
+        you sure?
       </p>
       <label>
         <input
@@ -224,7 +227,7 @@ export function CloseSideChatDialog({
                 setError(
                   error instanceof Error
                     ? error.message
-                    : "Side chat could not be closed",
+                    : "Temporary question could not be closed",
                 );
               })
               .finally(() => {
@@ -233,7 +236,7 @@ export function CloseSideChatDialog({
               });
           }}
         >
-          Close side chat
+          Close temporary question
         </button>
       </div>
     </ModalDialog>

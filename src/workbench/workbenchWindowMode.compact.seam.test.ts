@@ -120,7 +120,7 @@ describe("compact workbench window mode seam", () => {
 
     expect(screen.queryByRole("dialog")).toBeNull();
     await screen.findByRole("button", {
-      name: "Show files and preview · Waiting",
+      name: "Show files & preview · Waiting",
     });
     const agentCenter = container.querySelector(".center-region");
     expect(agentCenter).not.toHaveAttribute("inert");
@@ -200,7 +200,7 @@ describe("compact workbench window mode seam", () => {
       ).toBeInTheDocument();
     });
     expect(
-      screen.getByRole("dialog", { name: "Agent artifacts" }),
+      screen.getByRole("dialog", { name: "Files & preview" }),
     ).toBeVisible();
     const agentCenter = container.querySelector(".center-region");
     expect(agentCenter).toHaveAttribute("inert");
@@ -208,7 +208,7 @@ describe("compact workbench window mode seam", () => {
 
     fireEvent.click(
       within(
-        screen.getByRole("navigation", { name: "Agent artifact tabs" }),
+        screen.getByRole("navigation", { name: "Files & preview tabs" }),
       ).getByRole("tab", { name: /current\.ts/ }),
     );
     await settleLazyModules();

@@ -4,10 +4,9 @@ import {
   extractAdmittedBrowseUrl,
   harnessBrowseOwner,
   type HarnessBrowseUrl,
-} from "../../preview/harnessBrowse";
+} from "../../preview/harnessBrowseStore";
 import { ChatFileChip } from "./FileChip";
 import { chatFileChipBasename } from "./chatFileChip";
-import { CURATED_BROWSE_TOOL_NAME, invokeBrowseTool } from "./toolHost";
 import type { ToolItemProps, OpenResourceTarget } from "./ToolItem";
 import { ChatCodeBlock } from "./ChatCodeBlock";
 import { readableErrorText } from "./statusSemantics";
@@ -135,9 +134,15 @@ function openBrowseUrl(item: ToolItemProps["item"], browse: HarnessBrowseUrl) {
   ) {
     return;
   }
-  if (invokeBrowseTool(CURATED_BROWSE_TOOL_NAME, { owner, url: browse.href })) {
-    useAgentArtifactFollowStore.getState().pin(owner, { kind: "preview" });
-  }
+  void import("./dispatchBrowse").then(
+    ({ CURATED_BROWSE_TOOL_NAME, invokeBrowseTool }) => {
+      if (
+        invokeBrowseTool(CURATED_BROWSE_TOOL_NAME, { owner, url: browse.href })
+      ) {
+        useAgentArtifactFollowStore.getState().pin(owner, { kind: "preview" });
+      }
+    },
+  );
 }
 
 export function ToolItemDetails({

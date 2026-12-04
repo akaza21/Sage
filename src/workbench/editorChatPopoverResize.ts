@@ -1,6 +1,7 @@
 import {
   useLayoutEffect,
   useRef,
+  useState,
   type CSSProperties,
   type KeyboardEvent,
   type PointerEvent,
@@ -65,6 +66,7 @@ export function useEditorChatResize(
   cardRef: RefObject<HTMLElement | null>,
 ) {
   const live = useRef(DEF);
+  const [widths, setWidths] = useState({ w: DEF.w, dock: DEF.dock });
   const drag = useRef<{
     id: number;
     edge: ResizeEdge | "dock" | null;
@@ -86,8 +88,11 @@ export function useEditorChatResize(
   };
 
   const commit = (patch: Partial<Box>, targetMode = mode) => {
-    const next = (live.current = clampBox({ ...live.current, ...patch }));
+    const prev = live.current;
+    const next = (live.current = clampBox({ ...prev, ...patch }));
     paint(next, targetMode);
+    if (next.w !== prev.w || next.dock !== prev.dock)
+      setWidths({ w: next.w, dock: next.dock });
   };
 
   useLayoutEffect(() => {
@@ -164,8 +169,34 @@ export function useEditorChatResize(
           { dock: live.current.dock + (e.key === "ArrowLeft" ? 24 : -24) },
           "docked",
         );
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        commit({ dock: DEF.dock }, "docked");
       }
     },
+    onFloatKey: (e: KeyboardEvent<HTMLElement>) => {
+      if (e.key === "Home") {
+        e.preventDefault();
+        commit({ w: DEF.w, h: DEF.h, x: DEF.x, y: DEF.y }, "floating");
+        return;
+      }
+      const step = 24;
+      const dx =
+        e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
+      const dy = e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0;
+      if (!dx && !dy) return;
+      e.preventDefault();
+      const c = live.current;
+      if (e.shiftKey) {
+        commit({ x: c.x + dx, y: c.y + dy }, "floating");
+      } else {
+        commit({ w: c.w - dx, h: c.h - dy }, "floating");
+      }
+    },
+    width: widths.w,
+    dockWidth: widths.dock,
+    maxWidth: lim()[1],
+    maxDockWidth: Math.max(280, Math.min(820, lim()[0] - 360)),
     toDocked: () => commit({ dock: live.current.w }, "docked"),
     toFloating: () => commit({ w: live.current.dock, x: 0, y: 0 }, "floating"),
   };

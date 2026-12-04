@@ -79,7 +79,7 @@ it("marks File tabs with their Git status and follows refreshes (EP-13)", async 
       .getByRole("tab", { name: "b.ts, Deleted" })
       .querySelector(".tab__title--git"),
   ).toHaveClass("git-tone--deleted");
-  expect(screen.getByRole("tab", { name: "a.ts" })).toHaveAttribute(
+  expect(screen.getByRole("tab", { name: "a.ts (Diff)" })).toHaveAttribute(
     "title",
     "src/a.ts",
   );
@@ -89,7 +89,8 @@ it("marks File tabs with their Git status and follows refreshes (EP-13)", async 
       repositories: repositories([["src/b.ts", "untracked"]]),
     });
   });
-  expect(screen.getAllByRole("tab", { name: "a.ts" })).toHaveLength(2);
+  expect(screen.getAllByRole("tab", { name: "a.ts" })).toHaveLength(1);
+  expect(screen.getByRole("tab", { name: "a.ts (Diff)" })).toBeInTheDocument();
   expect(
     await screen.findByRole("tab", { name: "b.ts, Untracked" }),
   ).toBeTruthy();

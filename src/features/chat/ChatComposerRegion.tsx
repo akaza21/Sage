@@ -177,18 +177,18 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
         {approvalSlot}
       </div>
       <div className="chat-dock-shell">
-        {newChat && !hidden ? (
-          <LocationPart
-            part="ComposerLocationStrip"
-            projectName={projectName ?? "Choose project"}
-            disabled={actionDisabled || !!sessionId}
-            activeTurn={activeTurn}
-          />
-        ) : null}
         <div
           className="chat-dock surface surface--dock"
           data-working={(activeTurn && !hidden) || undefined}
         >
+          {newChat && !hidden ? (
+            <LocationPart
+              part="ComposerLocationStrip"
+              projectName={projectName ?? "Choose project"}
+              disabled={actionDisabled || !!sessionId}
+              activeTurn={activeTurn}
+            />
+          ) : null}
           <div className="chat-edit-summary-zone" ref={onEditSummaryMount} />
           <form
             className="composer"

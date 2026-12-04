@@ -6,6 +6,7 @@ import {
 } from "../app/agentArtifactFollowStore";
 import { useAgentChangesState } from "./agentChangesState";
 import { clearPaneOverlays, selectAgentPaneView } from "./agentPaneViews";
+import { consumeReturningToAgent } from "./workbenchWindowMode";
 import {
   agentArtifactOwnerKey,
   type AgentArtifactOwner,
@@ -124,6 +125,10 @@ export function useAgentArtifactFollowLifecycle({
       (prevChatId.current !== null && chatChanged) || projectChanged;
     prevChatId.current = focusedChatId;
     prevProjectGen.current = projectGeneration;
+    if (consumeReturningToAgent()) {
+      known.current = keys;
+      return;
+    }
     if ((chatChanged || projectChanged) && expanded && !hasResources) {
       autoCollapsed.current = !projectChanged;
       onExpandedChange?.(false);
@@ -157,6 +162,25 @@ export function useAgentArtifactFollowLifecycle({
     projectTransitioning,
     keys,
   ]);
+
+  const pinSeq = useAgentArtifactFollowStore((state) => state.pinSeq);
+  const lastPinnedChatId = useAgentArtifactFollowStore(
+    (state) => state.lastPinnedChatId,
+  );
+  const prevPinSeq = useRef(pinSeq);
+  useEffect(() => {
+    const prev = prevPinSeq.current;
+    prevPinSeq.current = pinSeq;
+    if (
+      pinSeq > prev &&
+      !expanded &&
+      focusedOwner &&
+      lastPinnedChatId === focusedOwner.chatId
+    ) {
+      autoCollapsed.current = false;
+      onExpandedChange?.(true);
+    }
+  }, [expanded, focusedOwner, lastPinnedChatId, onExpandedChange, pinSeq]);
 
   const prevSeq = useRef(subagentOpenSeq);
   useEffect(() => {

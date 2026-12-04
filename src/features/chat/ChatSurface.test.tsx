@@ -642,9 +642,8 @@ describe("ChatSurface ACP resource integration", () => {
         screen.getByRole("region", { name: "New chat" }),
       ).toBeInTheDocument();
       const strip = await screen.findByRole("group", { name: "Chat location" });
-      expect(strip.nextElementSibling).toBe(
-        container.querySelector(".chat-dock"),
-      );
+      const dock = container.querySelector(".chat-dock");
+      expect(strip.closest(".chat-dock")).toBe(dock);
       expect(container.querySelector("form.composer")).not.toContainElement(
         strip,
       );
@@ -1245,7 +1244,7 @@ describe("ChatSurface ACP resource integration", () => {
       if (hiddenBy === "Settings") {
         fireEvent.click(screen.getByLabelText("Open settings"));
         await settleLazyModules();
-        screen.getByRole("dialog", { name: "Agent settings" });
+        screen.getByRole("dialog", { name: "Settings" });
       } else if (hiddenBy === "Editor") {
         fireEvent.click(screen.getByRole("radio", { name: "Editor" }));
         await settleLazyModules();
@@ -1272,9 +1271,7 @@ describe("ChatSurface ACP resource integration", () => {
         ).toEqual([]),
       );
       if (hiddenBy === "Settings") {
-        expect(
-          screen.getByRole("dialog", { name: "Agent settings" }),
-        ).toBeVisible();
+        expect(screen.getByRole("dialog", { name: "Settings" })).toBeVisible();
         fireEvent.click(screen.getByLabelText("Close settings"));
       } else if (hiddenBy === "Editor") {
         expect(screen.getByRole("radio", { name: "Editor" })).toBeChecked();

@@ -1,5 +1,6 @@
 import { memo, useMemo } from "react";
 import { useStore } from "zustand";
+import { pinAgentChatOwner } from "../app/agentChatOwner";
 import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
 import { chatDisplayTitle } from "../domain/chatTitle";
 import { type WorkbenchTab } from "../domain/workbench";
@@ -40,6 +41,9 @@ export const AgentChatPane = memo(function AgentChatPane({
 
   function handleFocus() {
     ackChatUnread(tab.id, activityFingerprint);
+    if (!focused) {
+      pinAgentChatOwner(tab.id, tab.id);
+    }
     void activateTab(tab.id);
   }
 
@@ -49,6 +53,7 @@ export const AgentChatPane = memo(function AgentChatPane({
       aria-label={`Chat pane ${title}`}
       data-chat-id={tab.id}
       tabIndex={-1}
+      onPointerDownCapture={handleFocus}
       onFocus={handleFocus}
     >
       {renderRegisteredCanvas("chat", tab)}

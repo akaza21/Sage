@@ -1,4 +1,10 @@
-import { useRef, type KeyboardEvent } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 import { resourceKey } from "../../domain/resourceIdentity";
 import type { ChangesEntry } from "./agentChanges";
 
@@ -107,5 +113,89 @@ export function ChangesFileRail({
         })}
       </ul>
     </nav>
+  );
+}
+
+export function useChangesPaneWidth(
+  rootRef: RefObject<HTMLElement | null>,
+  autoOpenMinWidth: number,
+  railToggledRef: RefObject<boolean>,
+  setRailOpen: (open: boolean) => void,
+) {
+  const [paneWidth, setPaneWidth] = useState(0);
+  const initializedRef = useRef(false);
+  useLayoutEffect(() => {
+    const node = rootRef.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const next = Math.round(node.getBoundingClientRect().width);
+      if (next > 0) {
+        setPaneWidth(next);
+        if (!initializedRef.current && !railToggledRef.current) {
+          initializedRef.current = true;
+          setRailOpen(next >= autoOpenMinWidth);
+        }
+      }
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [autoOpenMinWidth, railToggledRef, rootRef, setRailOpen]);
+  return paneWidth;
+}
+
+export function ChangesEmptyState({
+  scope,
+  thisChatCount,
+  gitAvailable,
+  allGitCount,
+  refreshing,
+  onSelectThisChat,
+  onSelectAllGit,
+  onRefresh,
+}: {
+  scope: string;
+  thisChatCount: number;
+  gitAvailable: boolean;
+  allGitCount: number;
+  refreshing: boolean;
+  onSelectThisChat: () => void;
+  onSelectAllGit: () => void;
+  onRefresh: () => void;
+}) {
+  return (
+    <div className="resource-state changes-pane__empty">
+      <p>No changes in this scope.</p>
+      {scope === "thisTurn" && thisChatCount > 0 ? (
+        <button
+          type="button"
+          className="button button--compact"
+          onClick={onSelectThisChat}
+        >
+          {`View This chat (${thisChatCount})`}
+        </button>
+      ) : gitAvailable &&
+        allGitCount > 0 &&
+        scope !== "unstaged" &&
+        scope !== "staged" ? (
+        <button
+          type="button"
+          className="button button--compact"
+          onClick={onSelectAllGit}
+        >
+          {`View All Git (${allGitCount})`}
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="button button--compact"
+          disabled={refreshing}
+          onClick={onRefresh}
+        >
+          Refresh
+        </button>
+      )}
+    </div>
   );
 }

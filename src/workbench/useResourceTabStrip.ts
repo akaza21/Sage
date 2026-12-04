@@ -35,8 +35,12 @@ const EDGE_TOLERANCE_PX = 1;
  * `data-overflow` names the edges that hide tabs ("start", "end"), for the
  * stylesheet's fades.
  */
-function markOverflowEdges(strip: HTMLElement) {
+function markOverflowEdges(
+  strip: HTMLElement,
+  onOverflowChange?: (overflowing: boolean) => void,
+) {
   const hidden = strip.scrollWidth - strip.clientWidth;
+  onOverflowChange?.(hidden > EDGE_TOLERANCE_PX);
   const edges = [
     strip.scrollLeft > EDGE_TOLERANCE_PX ? "start" : "",
     strip.scrollLeft < hidden - EDGE_TOLERANCE_PX ? "end" : "",
@@ -80,11 +84,16 @@ export interface ResourceTabStripOptions {
   activation?: TabListActivation;
   /** A change reveals the selected tab before paint. */
   revealKey?: string | null;
+  onOverflowChange?: (overflowing: boolean) => void;
 }
 
 export function useResourceTabStrip(
   ref: RefObject<HTMLElement | null>,
-  { activation = "automatic", revealKey }: ResourceTabStripOptions = {},
+  {
+    activation = "automatic",
+    revealKey,
+    onOverflowChange,
+  }: ResourceTabStripOptions = {},
 ) {
   useLayoutEffect(() => {
     const strip = ref.current;
@@ -105,7 +114,7 @@ export function useResourceTabStrip(
         }
       }
       revealSelectedTab(strip);
-      markOverflowEdges(strip);
+      markOverflowEdges(strip, onOverflowChange);
     };
     // A background tab growing (a status dot, a favicon, a Git mark) must not
     // undo manual scrolling.
@@ -113,7 +122,7 @@ export function useResourceTabStrip(
       typeof ResizeObserver === "undefined"
         ? null
         : new ResizeObserver((entries) => {
-            markOverflowEdges(strip);
+            markOverflowEdges(strip, onOverflowChange);
             const shown = syncTabStop(strip);
             const row = shown ? tabRow(shown) : null;
             if (
@@ -125,7 +134,7 @@ export function useResourceTabStrip(
               revealInStrip(strip, row);
           });
     resize?.observe(strip);
-    const onScroll = () => markOverflowEdges(strip);
+    const onScroll = () => markOverflowEdges(strip, onOverflowChange);
     strip.addEventListener("scroll", onScroll, { passive: true });
     // Not passive: a wheel the strip consumes must not also scroll the page.
     strip.addEventListener("wheel", scrollWithWheel, { passive: false });
@@ -162,8 +171,8 @@ export function useResourceTabStrip(
   useLayoutEffect(() => {
     if (!ref.current) return;
     revealSelectedTab(ref.current);
-    markOverflowEdges(ref.current);
-  }, [ref, revealKey]);
+    markOverflowEdges(ref.current, onOverflowChange);
+  }, [onOverflowChange, ref, revealKey]);
 
   return (event: KeyboardEvent<HTMLElement>) => {
     const strip = ref.current;

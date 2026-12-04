@@ -2,7 +2,6 @@ import { type ReactNode } from "react";
 import { ChevronRight, X } from "../ui/leanIcons";
 
 import {
-  clearEditorReviewSession,
   findReviewFile,
   openReviewFileDiff,
   reviewFilesForScope,
@@ -227,8 +226,9 @@ export function ScopedSourceControlHost({
             type="button"
             className="scm-scope-bar__clear"
             aria-label="Clear review filter"
-            title="Exit review filter and show all Git changes"
-            onClick={clearEditorReviewSession}
+            title="Clear review filter and show all Git changes"
+            disabled={activeSession.scope === "allGit"}
+            onClick={() => setScope("allGit")}
           >
             <X size={13} aria-hidden="true" />
           </button>

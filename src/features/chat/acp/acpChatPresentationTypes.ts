@@ -5,6 +5,7 @@ import type { ProjectRootSummary } from "../../../domain/workbench";
 export type AcpChatPresentationProps = {
   page: AcpChatPage;
   onOpenResource?: AgentArtifactOpenHandler;
+  onOpenInEditor?: AgentArtifactOpenHandler;
   hasEarlier: boolean;
   loadingEarlier: boolean;
   historyError: string | null;

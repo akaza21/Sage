@@ -12,9 +12,16 @@ import { sameResource } from "../domain/resourceIdentity";
 import { sameAgentArtifactOwner } from "../domain/agentArtifact";
 import { agentDiffKey } from "../domain/agentDiffIdentity";
 import { useAgentChangesState } from "../workbench/agentChangesState";
+import {
+  clearPaneOverlays,
+  selectAgentPaneView,
+} from "../workbench/agentPaneViews";
 import { useSubagentPaneStore } from "./subagentPaneStore";
 import type { RepositoryRef, ResourceRef } from "../domain/workbench";
-import { enterEditorModeFromChat } from "../workbench/workbenchWindowMode";
+import {
+  currentWorkbenchWindowMode,
+  notifyEditorReviewActiveResource,
+} from "../workbench/workbenchWindowMode";
 
 const get = useWorkbenchStore.getState;
 
@@ -26,13 +33,9 @@ export function openAgentFolderInEditor(
   if (state.projectTransitioning || state.project?.id !== owner.projectId) {
     return false;
   }
-  enterEditorModeFromChat(owner.projectId, owner.chatId);
-  useWorkbenchStore.setState({ sidebarOpen: true, sidebarView: "explorer" });
-  state.selectDirectory(resource);
-  void state.revealFile({
-    rootId: resource.rootId,
-    relativePath: resource.relativePath ? `${resource.relativePath}/_` : "_",
-  });
+  void import("./openAgentInEditor").then(({ openAgentInEditor }) =>
+    openAgentInEditor({ kind: "folder", owner, resource }),
+  );
   return true;
 }
 
@@ -128,12 +131,13 @@ export async function openAgentArtifact(
           agentDiffKey(candidate.diffRef) === agentDiffKey(intent.diffRef))),
   );
   if (!tab) return false;
+  if (currentWorkbenchWindowMode() === "editor") {
+    await get().activateTab(tab.id);
+    notifyEditorReviewActiveResource(intent.owner.chatId, intent.resource);
+    return true;
+  }
   useAgentArtifactAdmissionStore.getState().admit({
     owner: intent.owner,
-    tabId: tab.id,
-  });
-  useAgentArtifactFollowStore.getState().observe(intent.owner, {
-    kind: "tab",
     tabId: tab.id,
   });
   const changes = useAgentChangesState.getState();
@@ -149,12 +153,11 @@ export async function openAgentArtifact(
     (subagent.selected &&
       sameAgentArtifactOwner(subagent.open?.owner, intent.owner))
   ) {
-    changes.select(false);
-    subagent.select(false);
-    useAgentArtifactFollowStore
-      .getState()
-      .pin(intent.owner, { kind: "tab", tabId: tab.id });
+    clearPaneOverlays();
   }
-  enterEditorModeFromChat(intent.owner.projectId, intent.owner.chatId);
+  selectAgentPaneView(null);
+  useAgentArtifactFollowStore
+    .getState()
+    .pin(intent.owner, { kind: "tab", tabId: tab.id });
   return true;
 }

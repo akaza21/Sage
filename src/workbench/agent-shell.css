@@ -7,7 +7,7 @@
   align-items: center;
   gap: var(--space-1);
   padding: 0 var(--space-2);
-  border-bottom: 0;
+  border-bottom-color: transparent;
 }
 
 .title-bar--agent .title-bar__start {
@@ -54,7 +54,6 @@
 }
 
 .title-bar--agent .agent-artifact-header-slot {
-  order: 3;
   padding-inline-end: 0;
   border-bottom: 0;
 }
@@ -95,11 +94,19 @@
   box-shadow: inset 0 0 0 0.5px var(--agent-card-edge);
 }
 
+.workbench--agent .agent-chat-center .chat-surface {
+  background: transparent;
+}
+
 .workbench--agent
   .workbench__body:has(> .workbench-sidebar-splitter--trailing)
   .agent-chat-center {
   margin-right: 0;
   border-radius: var(--radius-card-joined-start);
+  box-shadow:
+    inset 0 0.5px 0 var(--agent-card-edge),
+    inset 0 -0.5px 0 var(--agent-card-edge),
+    inset 0.5px 0 0 var(--agent-card-edge);
 }
 
 .workbench--agent .project-sidebar__icon-rail > button[aria-pressed="true"] {
@@ -204,12 +211,18 @@
   .agent-artifact-pane:not(.agent-artifact-pane--maximized) {
   border: 0;
   border-radius: var(--radius-card-joined-end);
-  box-shadow: inset 0 0 0 0.5px var(--agent-card-edge);
+  box-shadow:
+    inset 0 0.5px 0 var(--agent-card-edge),
+    inset 0 -0.5px 0 var(--agent-card-edge),
+    inset -0.5px 0 0 var(--agent-card-edge);
 }
 
 .workbench--agent .workbench-sidebar-splitter--trailing {
   margin-bottom: var(--space-2);
   background: var(--workbench-card-fill);
+  box-shadow:
+    inset 0 0.5px 0 var(--agent-card-edge),
+    inset 0 -0.5px 0 var(--agent-card-edge);
 }
 
 /* Narrow windows keep the toolbar on one row: Terminal shrinks to its glyph. */

@@ -11,6 +11,7 @@ mod access;
 mod chat_access;
 mod notifications;
 pub use notifications::NotificationPreference;
+mod agent_chat_split;
 mod agent_rail_view;
 mod artifact_preferences;
 mod browser_developer;
@@ -32,6 +33,7 @@ mod title_preferences;
 mod voice_preferences;
 mod workbench_layout;
 pub use access::SessionAccessModes;
+pub use agent_chat_split::AgentChatSplit;
 pub use agent_rail_view::AgentRailView;
 pub use artifact_preferences::ArtifactPreferences;
 pub use browser_download_folder::DownloadFolderRecord;
@@ -53,6 +55,25 @@ pub use title_preferences::TitlePreferences;
 pub use voice_preferences::VoicePreferences;
 pub use workbench_layout::WorkbenchLayout;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UiTheme {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+impl UiTheme {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+            Self::System => "system",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UiDensity {
@@ -65,6 +86,8 @@ pub enum UiDensity {
 pub struct UiAppearance {
     pub font_size: u8,
     pub density: UiDensity,
+    #[serde(default)]
+    pub theme: UiTheme,
 }
 
 impl Default for UiAppearance {
@@ -72,6 +95,7 @@ impl Default for UiAppearance {
         Self {
             font_size: 14,
             density: UiDensity::Comfortable,
+            theme: UiTheme::Dark,
         }
     }
 }
@@ -126,7 +150,7 @@ impl SettingsStore {
                  ) STRICT;",
                 )
                 .db()?;
-            if !table_has_column(&migration, "line_numbers")? {
+            if !table_has_column(&migration, "editor_appearance", "line_numbers")? {
                 migration
                     .execute_batch(
                         "ALTER TABLE editor_appearance
@@ -135,7 +159,7 @@ impl SettingsStore {
                     )
                     .db()?;
             }
-            if !table_has_column(&migration, "show_whitespace")? {
+            if !table_has_column(&migration, "editor_appearance", "show_whitespace")? {
                 migration
                     .execute_batch(
                         "ALTER TABLE editor_appearance
@@ -144,11 +168,21 @@ impl SettingsStore {
                     )
                     .db()?;
             }
+            if !table_has_column(&migration, "ui_appearance", "theme")? {
+                migration
+                    .execute_batch(
+                        "ALTER TABLE ui_appearance
+                     ADD COLUMN theme TEXT NOT NULL DEFAULT 'dark'
+                     CHECK (theme IN ('dark', 'light', 'system'));",
+                    )
+                    .db()?;
+            }
             // The fixed columns above are the legacy record; values now live
             // in the catalogue's rows, copied from it once.
             editor_settings::migrate(&migration)?;
             browser_preferences::migrate(&migration)?;
             browser_developer::migrate(&migration)?;
+            agent_chat_split::migrate(&migration)?;
             agent_rail_view::migrate(&migration)?;
             artifact_preferences::migrate(&migration)?;
             harness_update_check::migrate(&migration)?;
@@ -182,24 +216,44 @@ impl SettingsStore {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         connection
             .query_row(
-                "SELECT font_size, density FROM ui_appearance WHERE singleton = 1",
+                "SELECT font_size, density, theme FROM ui_appearance WHERE singleton = 1",
                 [],
-                |row| Ok((row.get::<_, u8>(0)?, row.get::<_, String>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, u8>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
             )
             .or_else(|error| match error {
-                rusqlite::Error::QueryReturnedNoRows => Ok((14, "comfortable".to_owned())),
+                rusqlite::Error::QueryReturnedNoRows => {
+                    Ok((14, "comfortable".to_owned(), "dark".to_owned()))
+                }
                 error => Err(error),
             })
-            .and_then(|(font_size, density)| {
+            .and_then(|(font_size, density, theme)| {
                 let density =
                     serde_json::from_value(serde_json::Value::String(density)).map_err(|_| {
                         rusqlite::Error::FromSqlConversionFailure(
-                            0,
+                            1,
                             rusqlite::types::Type::Text,
                             Box::new(std::fmt::Error),
                         )
                     })?;
-                Ok(UiAppearance { font_size, density })
+                let theme =
+                    serde_json::from_value(serde_json::Value::String(theme)).map_err(|_| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            2,
+                            rusqlite::types::Type::Text,
+                            Box::new(std::fmt::Error),
+                        )
+                    })?;
+                Ok(UiAppearance {
+                    font_size,
+                    density,
+                    theme,
+                })
             })
             .db()
     }
@@ -210,27 +264,36 @@ impl SettingsStore {
             UiDensity::Comfortable => "comfortable",
             UiDensity::Compact => "compact",
         };
+        let theme = value.theme.as_str();
         let connection = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         connection
             .execute(
-                "INSERT INTO ui_appearance(singleton, font_size, density) VALUES (1, ?1, ?2)
+                "INSERT INTO ui_appearance(singleton, font_size, density, theme) VALUES (1, ?1, ?2, ?3)
              ON CONFLICT(singleton) DO UPDATE SET
                font_size=excluded.font_size,
-               density=excluded.density",
-                params![value.font_size, density],
+               density=excluded.density,
+               theme=excluded.theme",
+                params![value.font_size, density, theme],
             )
             .db()?;
         Ok(value)
     }
 }
 
-fn table_has_column(connection: &Connection, column: &str) -> AppResult<bool> {
-    let mut statement = connection
-        .prepare("PRAGMA table_info(editor_appearance)")
-        .db()?;
+fn table_has_column(connection: &Connection, table: &str, column: &str) -> AppResult<bool> {
+    let pragma = match table {
+        "editor_appearance" => "PRAGMA table_info(editor_appearance)",
+        "ui_appearance" => "PRAGMA table_info(ui_appearance)",
+        _ => {
+            return Err(AppError::InvalidRequest(
+                "unsupported settings table for migration check".into(),
+            ));
+        }
+    };
+    let mut statement = connection.prepare(pragma).db()?;
     let names = statement
         .query_map([], |row| row.get::<_, String>(1))
         .db()?;
@@ -253,6 +316,7 @@ mod tests {
         let value = UiAppearance {
             font_size: 16,
             density: UiDensity::Compact,
+            theme: UiTheme::Light,
         };
         assert_eq!(store.set_ui_appearance(value).unwrap(), value);
         assert_eq!(store.ui_appearance().unwrap(), value);
@@ -275,6 +339,7 @@ mod tests {
         let value = UiAppearance {
             font_size: 12,
             density: UiDensity::Compact,
+            theme: UiTheme::Light,
         };
         SettingsStore::open(&path)
             .unwrap()

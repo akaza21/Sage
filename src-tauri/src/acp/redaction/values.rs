@@ -1,8 +1,8 @@
 use super::credentials::{
-    attached_short_value, is_non_secret_prose_literal, is_sensitive_prose_flag,
-    sensitive_assignment, sensitive_key,
+    attached_short_value, is_sensitive_prose_flag, sensitive_assignment, sensitive_key,
 };
 use super::paths::PathMode;
+use super::prose::is_non_secret_prose_literal;
 use super::secrets::{REDACTED, append};
 use sage_acp_protocol::contract::ContractError;
 use std::borrow::Cow;
@@ -46,7 +46,7 @@ pub(crate) fn redact_values<'a>(
     let mut index = 0;
     while index < bytes.len() {
         let assignment = matches!(bytes[index], b'=' | b':')
-            .then(|| assignment_start(input, index, mode != PathMode::Permission))
+            .then(|| assignment_start(input, index, mode != PathMode::Permission, mode))
             .flatten();
         let flag = (bytes[index] == b'-'
             && input[..index]
@@ -123,6 +123,7 @@ fn assignment_start(
     input: &str,
     separator: usize,
     preserve_spaced_key: bool,
+    mode: PathMode,
 ) -> Option<(usize, usize)> {
     let bytes = input.as_bytes();
     let mut key_end = separator;
@@ -155,6 +156,11 @@ fn assignment_start(
         && bytes[key_end..separator]
             .iter()
             .any(|byte| matches!(byte, b'"' | b'\''));
+    if mode == PathMode::Prose
+        && super::credentials::is_non_secret_prose_session_id(key, &input[value..literal_end])
+    {
+        return None;
+    }
     if !(structured && sensitive_key(key))
         && !sensitive_assignment(
             key,

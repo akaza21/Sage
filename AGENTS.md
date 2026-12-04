@@ -14,13 +14,13 @@
   center is one or two concurrent Chat panes. The right pane shows only that
   chat’s files, diffs, and in-app browser Preview. There is no Explorer /
   Search / Git / Problems / Outline chrome in Agent mode.
-- Editor view is a pure editor: Explorer, Search, Git, Problems, and Outline
-  live on the left tool rail; the center is the File / Diff / Settings tab
-  strip. There is no project/chat navigation and no persistent
-  chat-as-primary. When entering Editor mode from an Agent review, a bounded,
-  dismissible single-chat review popover (floating card, right-edge drawer, or
-  minimized pill—never a center tab or chat list) may accompany the active
-  review scope.
+- Editor view is a pure editor: Explorer, Search, Git, Outline (and Problems
+  once a diagnostics backend is admitted) live on the left tool rail; the center
+  is the File / Diff / Settings tab strip. There is no project/chat navigation
+  and no persistent chat-as-primary. When entering Editor mode from an Agent
+  review, a bounded, dismissible single-chat review popover (floating card,
+  right-edge drawer, or minimized pill—never a center tab or chat list) may
+  accompany the active review scope.
 - Files, diffs, and previews opened in Agent are the same workbench
   resources as Editor mode.
 - Agent edits appear inside the originating Chat as a bounded file summary.

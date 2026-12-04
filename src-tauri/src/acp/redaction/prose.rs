@@ -196,3 +196,39 @@ impl QuotedValue {
         ""
     }
 }
+
+/// Literals that routinely appear as schema types or placeholders in assistant
+/// prose JSON examples (e.g. `"token": null`, `"auth": true`, `"token": "<token>"`).
+pub(crate) fn is_non_secret_prose_literal(value: &str) -> bool {
+    let trimmed = value.trim();
+    if matches!(
+        trimmed,
+        "true" | "false" | "null" | "undefined" | "\"\"" | "''"
+    ) {
+        return true;
+    }
+    let unquoted = trimmed
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| {
+            trimmed
+                .strip_prefix('\'')
+                .and_then(|s| s.strip_suffix('\''))
+        });
+    let Some(inner) = unquoted else {
+        return false;
+    };
+    if inner.is_empty()
+        || matches!(
+            inner,
+            "..." | "string" | "number" | "boolean" | "object" | "array" | "null"
+        )
+    {
+        return true;
+    }
+    inner.starts_with('<')
+        && inner.ends_with('>')
+        && inner.len() <= 48
+        && !inner.contains(char::is_whitespace)
+        && !super::tokens::contains_token(inner)
+}

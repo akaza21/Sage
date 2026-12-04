@@ -305,4 +305,55 @@ describe("OutlineSurface", () => {
     act(() => useWorkbenchStore.setState({ activeEditor: null }));
     expect(screen.getByText("No file is open.")).toBeInTheDocument();
   });
+
+  it("shows syntax Outline symbols for an active Diff tab", async () => {
+    const { getWorkbenchPorts } = await import("../../ports/workbenchRuntime");
+    const ports = getWorkbenchPorts();
+    vi.spyOn(ports.editor, "readTextFile").mockResolvedValue({
+      resource,
+      content: "export function diffTarget() {}\nclass DiffBox {}\n",
+      byteLen: 48,
+      lineEnding: "lf",
+      truncated: false,
+      binary: false,
+    } as never);
+    useWorkbenchStore.setState({
+      project: {
+        id: "project-a",
+        name: "Project A",
+        roots: [
+          {
+            id: "root-a",
+            name: "Root A",
+            ordinal: 0,
+            availability: "available",
+            message: null,
+          },
+        ],
+      },
+      activeEditor: null,
+      tabs: [
+        {
+          id: "diff:example",
+          kind: "diff",
+          title: "example.ts",
+          position: 1,
+          pinned: false,
+          dirty: false,
+          resource,
+        },
+      ],
+      activeTabId: "diff:example",
+    });
+    render(<OutlineSurface />);
+    expect(await screen.findByText("2 Symbols")).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole("treeitem")
+        .map((row) => row.getAttribute("aria-label")),
+    ).toEqual([
+      "Function: diffTarget. src/example.ts, line 1, column 17",
+      "Class: DiffBox. src/example.ts, line 2, column 7",
+    ]);
+  });
 });

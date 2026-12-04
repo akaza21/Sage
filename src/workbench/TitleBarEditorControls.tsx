@@ -15,14 +15,7 @@ import {
 } from "../domain/keymapRegistry";
 import { openQuickOpen } from "../features/quickOpen/quickOpenState";
 import { shortcutLabel } from "../ui/shortcutLabel";
-import type { WorkbenchWindowMode } from "./workbenchWindowMode";
-import {
-  ArrowLeft,
-  ArrowRight,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Search,
-} from "../ui/leanIcons";
+import { ArrowLeft, ArrowRight, Search } from "../ui/leanIcons";
 
 function PanelBottomIcon() {
   return (
@@ -140,45 +133,23 @@ export function EditorTitleHistory({
   );
 }
 
-/** Right-side Editor layout toggles for Left Sidebar and Bottom Panel. */
+/** Right-side Editor layout toggle for Bottom Panel. */
 export function EditorTitleLayoutControls({
   apple,
   inert,
   disabled,
-  onModeChange,
 }: {
   apple: boolean;
   inert: boolean;
   disabled: boolean;
-  onModeChange: (mode: WorkbenchWindowMode) => void;
 }) {
-  const sidebarOpen = useWorkbenchStore((state) => state.sidebarOpen);
-  const toggleSidebar = useWorkbenchStore((state) => state.toggleSidebar);
   const panelVisible = useTerminalDockStore((state) => state.visible);
   const panelReady = useTerminalDockStore((state) => state.ready);
-  const SidebarIcon = sidebarOpen ? PanelLeftClose : PanelLeftOpen;
-  const sidebarChord = formatKeymapChords(
-    keymapBinding("toggleSidebar"),
-    apple,
-  )[0];
-  const sidebarTooltip = `Toggle Left Sidebar (${sidebarChord})`;
   const panelChord = formatKeymapChords(
     keymapBinding("toggleBottomPanel"),
     apple,
   )[0];
   const panelTooltip = `Toggle Bottom Panel (${panelChord})`;
-
-  useEffect(() => {
-    const onSwitchMode = (event: Event) => {
-      if (!(event instanceof CustomEvent)) return;
-      if (event.detail === "agent" || event.detail === "editor") {
-        onModeChange(event.detail);
-      }
-    };
-    window.addEventListener("sage:switch-window-mode", onSwitchMode);
-    return () =>
-      window.removeEventListener("sage:switch-window-mode", onSwitchMode);
-  }, [onModeChange]);
 
   const togglePanel = useCallback(() => {
     const store = useTerminalDockStore.getState();
@@ -213,16 +184,6 @@ export function EditorTitleLayoutControls({
       <button
         className="pill-button"
         type="button"
-        aria-label="Toggle Left Sidebar"
-        aria-pressed={sidebarOpen}
-        data-tooltip={sidebarTooltip}
-        onClick={toggleSidebar}
-      >
-        <SidebarIcon size={14} aria-hidden="true" />
-      </button>
-      <button
-        className="pill-button"
-        type="button"
         aria-label="Toggle Bottom Panel"
         aria-pressed={panelVisible}
         data-tooltip={panelTooltip}
@@ -247,7 +208,6 @@ type TitleBarEditorSlotProps =
       apple: boolean;
       inert: boolean;
       disabled: boolean;
-      onModeChange: (mode: WorkbenchWindowMode) => void;
     };
 
 /** Lazy Editor-only title bar slot dispatcher. */
@@ -265,7 +225,6 @@ export default function TitleBarEditorSlot(props: TitleBarEditorSlotProps) {
           apple={props.apple}
           inert={props.inert}
           disabled={props.disabled}
-          onModeChange={props.onModeChange}
         />
       );
   }

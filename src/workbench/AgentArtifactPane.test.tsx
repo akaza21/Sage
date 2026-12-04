@@ -132,7 +132,7 @@ it("disables browser creation at capacity and explains it inside the pane", asyn
   await settleLazyModules();
   expect(await launcherBrowser()).toBeDisabled();
   expect(
-    within(screen.getByLabelText("Agent artifacts")).getByRole("status"),
+    within(screen.getByLabelText("Files & preview")).getByRole("status"),
   ).toHaveTextContent("Browser tab limit reached");
   expect(useWorkbenchStore.getState().error).toBeNull();
   act(() =>
@@ -467,7 +467,7 @@ describe("Agent artifact file chips", () => {
     );
     expect(
       screen.getByRole("button", {
-        name: "Show files and preview \u00b7 Ready \u00b7 2 resources",
+        name: "Show files & preview \u00b7 Ready \u00b7 2 resources",
       }),
     ).toBeVisible();
   });
@@ -693,14 +693,17 @@ describe("Agent artifact file chips", () => {
       await screen.findByRole("heading", { name: "Builder" }),
     ).toBeVisible();
 
-    const fullView = screen.getByRole("button", { name: "Full View" });
-    fireEvent.click(fullView);
-    expect(screen.getByLabelText("Agent artifacts")).toHaveClass(
+    // Single expand toggle lives in the tab strip (no duplicate Full View inside SubagentSurface).
+    expect(screen.queryByRole("button", { name: "Full View" })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Expand resource pane" }),
+    );
+    expect(screen.getByLabelText("Files & preview")).toHaveClass(
       "agent-artifact-pane--maximized",
     );
     expect(
-      screen.getByRole("button", { name: "Exit Full View" }),
-    ).toHaveAttribute("aria-pressed", "true");
+      screen.getByRole("button", { name: "Restore resource pane" }),
+    ).toBeVisible();
 
     fireEvent.click(screen.getByRole("tab", { name: /File src\/app.ts/ }));
     expect(builderTab).toHaveAttribute("aria-selected", "false");
@@ -912,7 +915,7 @@ describe("Agent artifact file chips", () => {
     );
 
     const expand = screen.getByRole("button", {
-      name: "Show files and preview · Waiting",
+      name: "Show files & preview · Waiting",
     });
     expect(expand).toBeVisible();
     expect(within(expand).queryByText("Files")).toBeNull();
@@ -932,7 +935,7 @@ describe("Agent artifact file chips", () => {
     expect(
       screen.getByRole("textbox", { name: "Search or enter a URL" }),
     ).toBeVisible();
-    fireEvent.keyDown(screen.getByLabelText("Agent artifacts"), {
+    fireEvent.keyDown(screen.getByLabelText("Files & preview"), {
       key: "Escape",
     });
     expect(onExpandedChange).toHaveBeenLastCalledWith(false);
@@ -946,7 +949,7 @@ describe("Agent artifact file chips", () => {
     );
     expect(
       screen.getByRole("button", {
-        name: "Show files and preview · Waiting",
+        name: "Show files & preview · Waiting",
       }),
     ).toHaveFocus();
   });
@@ -1021,24 +1024,22 @@ describe("Agent artifact file chips", () => {
     expect(screen.queryByRole("tab", { name: "Preview" })).toBeNull();
   });
 
-  it("renders a truthful artifact header and pins navigation through its ordered targets", () => {
+  it("renders a slim artifact header and pins navigation through its ordered targets", () => {
     admit("file:app");
     openPreviewSession();
     render(<AgentArtifactPane />);
     fireEvent.click(screen.getByRole("tab", { name: "File src/app.ts" }));
 
-    expect(screen.getByText("Opened by Sage")).toBeVisible();
-    expect(screen.getByText("VIEW ONLY")).toBeVisible();
+    expect(screen.getByLabelText("Read-only preview")).toBeVisible();
     expect(screen.getByText("src/app.ts")).toBeVisible();
-    expect(screen.getByText("1 of 2")).toHaveAttribute("aria-live", "polite");
+    expect(screen.getByText("1/2")).toHaveAttribute("aria-live", "polite");
     expect(
       screen.getByRole("button", { name: "Previous artifact" }),
     ).toBeDisabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Next artifact" }));
-    expect(screen.queryByText("2 of 2")).toBeNull();
-    expect(screen.queryByText("Opened by Sage")).toBeNull();
-    expect(screen.queryByText("VIEW ONLY")).toBeNull();
+    expect(screen.queryByText("2/2")).toBeNull();
+    expect(screen.queryByLabelText("Read-only preview")).toBeNull();
     expect(screen.queryByRole("button", { name: "Copy path" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Open in Editor" })).toBeNull();
     expect(
@@ -1070,50 +1071,24 @@ describe("Agent artifact file chips", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Copy path" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("src/app.ts"));
-    expect(
-      screen.getByRole("button", { name: "Path copied" }),
-    ).toHaveTextContent("Copied");
+    expect(screen.getByRole("button", { name: "Path copied" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Next artifact" }));
     expect(screen.queryByRole("button", { name: "Copy path" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Open in Editor" })).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "File src/app.ts" }));
-    expect(screen.getByRole("button", { name: "Copy path" })).toHaveTextContent(
-      "Copy path",
-    );
+    expect(screen.getByRole("button", { name: "Copy path" })).toBeVisible();
   });
 
-  it("opens an Agent file in Editor from the File pane Open menu", async () => {
+  it("opens an Agent file directly in Editor in one click", async () => {
     const onOpenInEditor = vi.fn();
     admit("file:app");
     render(<AgentArtifactPane onOpenInEditor={onOpenInEditor} />);
     fireEvent.click(screen.getByRole("tab", { name: "File src/app.ts" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Open choices" }));
-    const menu = await screen.findByRole("menu", { name: "Open file" });
-    fireEvent.click(
-      within(menu).getByRole("menuitem", { name: "Open in Editor" }),
-    );
+    expect(screen.queryByRole("button", { name: "Open choices" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open in Editor" }));
 
     expect(onOpenInEditor).toHaveBeenCalledExactlyOnceWith("file:app");
-    expect(screen.getByRole("button", { name: "Open choices" })).toHaveFocus();
-  });
-
-  it("returns focus after copying from the File pane Open menu", async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
-    render(<AgentArtifactPane />);
-    fireEvent.click(screen.getByRole("tab", { name: "File src/app.ts" }));
-
-    fireEvent.click(screen.getByRole("button", { name: "Open choices" }));
-    fireEvent.click(
-      within(await screen.findByRole("menu", { name: "Open file" })).getByRole(
-        "menuitem",
-        { name: "Copy path" },
-      ),
-    );
-
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("src/app.ts"));
-    expect(screen.getByRole("button", { name: "Open choices" })).toHaveFocus();
   });
 
   it("opens Agent Preview as a loopback browser without the app-script starter", async () => {
@@ -1179,7 +1154,7 @@ describe("Agent artifact file chips", () => {
 
     expect(
       screen.getByRole("button", {
-        name: "Show files and preview · Waiting",
+        name: "Show files & preview · Waiting",
       }),
     ).not.toHaveTextContent("1");
   });
@@ -1213,7 +1188,7 @@ describe("Agent artifact file chips", () => {
     );
 
     const toggle = screen.getByRole("button", {
-      name: "Show files and preview · Ready · 1 resource",
+      name: "Show files & preview · Ready · 1 resource",
     });
     expect(toggle.querySelector(".agent-artifact-pane__count")).toBeNull();
     expect(toggle.querySelector(".agent-artifact-pane__edge-dot")).toBeNull();
@@ -2784,7 +2759,7 @@ describe("Agent artifact file chips", () => {
       />,
     );
     const trigger = screen.getByRole("button", {
-      name: /Show files and preview/,
+      name: /Show files & preview/,
     });
     expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
@@ -2793,7 +2768,7 @@ describe("Agent artifact file chips", () => {
       <AgentArtifactPane expanded focusOnExpand headerNode={headerNode} />,
     );
     expect(
-      screen.getByRole("dialog", { name: "Agent artifacts" }),
+      screen.getByRole("dialog", { name: "Files & preview" }),
     ).toHaveAttribute("id", paneId);
   });
 
@@ -2802,7 +2777,7 @@ describe("Agent artifact file chips", () => {
     render(<AgentArtifactPane focusOnExpand />);
     fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
     await settleLazyModules();
-    const pane = screen.getByRole("dialog", { name: "Agent artifacts" });
+    const pane = screen.getByRole("dialog", { name: "Files & preview" });
     screen.getByTitle("Sage browser").focus();
     const guards = pane.querySelectorAll<HTMLElement>(
       "[data-artifact-focus-guard]",
@@ -2825,7 +2800,7 @@ describe("Agent artifact file chips", () => {
     );
 
     const toggle = screen.getByRole("button", {
-      name: "Show files and preview · Ready · 1 resource",
+      name: "Show files & preview · Ready · 1 resource",
     });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle.querySelector(".agent-artifact-pane__count")).toBeNull();
@@ -2838,7 +2813,7 @@ describe("Agent artifact file chips", () => {
       <AgentArtifactPane expanded={false} headerNode={mountArtifactHeader()} />,
     );
     const toggle = screen.getByRole("button", {
-      name: /Show files and preview · Ready · 1 resource/,
+      name: /Show files & preview · Ready · 1 resource/,
     });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle.querySelector(".agent-artifact-pane__edge-copy")).toBeNull();
@@ -2987,7 +2962,7 @@ describe("Agent artifact file chips", () => {
       "Preview address",
     ]);
 
-    fireEvent.keyDown(screen.getByLabelText("Agent artifacts"), {
+    fireEvent.keyDown(screen.getByLabelText("Files & preview"), {
       key: "Escape",
     });
     expect(onExpandedChange).toHaveBeenLastCalledWith(false);
@@ -3198,8 +3173,7 @@ describe("Agent pane launcher, diagram views and Ask pill", () => {
     const tools: [string, string][] = [
       ["Changes", "Control+Shift+G"],
       ["Terminal", "Control+`"],
-      ["Files", "Control+P"],
-      ["Side chat", "Control+Alt+S"],
+      ["Files", "Control+Shift+O"],
     ];
     for (const [name, shortcut] of tools)
       expect(
@@ -3331,7 +3305,7 @@ describe("Agent pane launcher, diagram views and Ask pill", () => {
     act(() => pinAgentChatOwner("chat-focused"));
     expect(await screen.findByRole("tab", { name: "npm test" })).toBeVisible();
     fireEvent.click(
-      screen.getByRole("button", { name: "Hide files and preview" }),
+      screen.getByRole("button", { name: "Hide files & preview" }),
     );
     expect(onExpandedChange).toHaveBeenLastCalledWith(false);
   });
@@ -3450,8 +3424,9 @@ describe("Agent pane launcher, diagram views and Ask pill", () => {
     expect(
       within(artifactsSection).getByRole("button", { name: "See all" }),
     ).toBeVisible();
+    // + Launcher stays focused on opening new tabs and does not duplicate Overview's Changed files.
     expect(
-      within(launcher).getByRole("region", { name: "Changed files" }),
-    ).toBeVisible();
+      within(launcher).queryByRole("region", { name: "Changed files" }),
+    ).toBeNull();
   });
 });

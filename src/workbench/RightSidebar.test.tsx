@@ -58,10 +58,12 @@ describe("RightSidebar beta tool rail", () => {
 
     fireEvent.click(search);
     expect(screen.queryByLabelText("Search project tools")).toBeNull();
-    expect(search).toHaveAttribute("aria-expanded", "false");
+    expect(search).toHaveAttribute("aria-pressed", "false");
+    expect(search).not.toHaveAttribute("aria-expanded");
 
     fireEvent.click(search);
     expect(screen.getByLabelText("Search project tools")).toBeInTheDocument();
+    expect(search).toHaveAttribute("aria-pressed", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "Outline" }));
     expect(screen.getByLabelText("Outline project tools")).toBeInTheDocument();
@@ -91,7 +93,9 @@ describe("RightSidebar beta tool rail", () => {
       repositories([root("a", ["one.ts", "two.ts"]), root("b", ["three.ts"])]),
     );
     const { container } = render(<RightSidebar compact={false} />);
-    const scm = screen.getByRole("button", { name: "Source Control" });
+    const scm = screen.getByRole("button", {
+      name: "Source Control (3 pending)",
+    });
     expect(scm).toHaveTextContent("3");
 
     act(() =>
@@ -122,8 +126,12 @@ describe("RightSidebar beta tool rail", () => {
 
   it("opens the Editor Settings tab from the activity bar's foot", async () => {
     render(<RightSidebar compact={false} />);
+    expect(screen.getByRole("toolbar", { name: "Activity" })).toHaveAttribute(
+      "aria-orientation",
+      "vertical",
+    );
 
-    fireEvent.click(screen.getByRole("button", { name: "Editor settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
 
     await vi.waitFor(() => {
       const state = useWorkbenchStore.getState();

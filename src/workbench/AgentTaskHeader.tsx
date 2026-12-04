@@ -1,37 +1,36 @@
 import {
+  useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
-  useEffect,
   useMemo,
   useRef,
   useState,
-  useCallback,
   type KeyboardEvent,
 } from "react";
 import { useStore } from "zustand";
-
 import { useWorkbenchStore } from "../app/store";
 import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
 import {
   countBackgroundActivities,
-  liveAgent,
-  projectRecentAgents,
-} from "./agentArtifactTabPresentation";
+  countLivePageAgents,
+} from "./agentOverviewCounts";
 import { chatDisplayTitle } from "../domain/chatTitle";
 import type { WorkbenchTab } from "../domain/workbench";
 import type { ChatLiveSnapshot } from "../features/chat/acp/chatLiveSnapshot";
 import type { AgentSessionChrome } from "../app/agentChatOwner";
-import "./agent-subagent-summary.css";
+import { Columns2 } from "../ui/leanIcons";
 import { useDismissLayer } from "../ui/dismissLayer";
 import { AgentTaskStatus } from "./AgentTaskStatus";
-import { AgentTaskResourcesPart } from "./agentTaskHeaderLazy";
+import {
+  AgentSplitChatPickerPart,
+  AgentTaskResourcesPart,
+} from "./agentTaskHeaderLazy";
 import { AgentNavigationPart } from "./agentNavigationLazy";
 
-const RESOURCES_PRELOAD_DELAY_MS = 1000;
-
-function preloadResources() {
+const preloadResources = () => {
   void AgentTaskResourcesPart.preload().catch(() => undefined);
-}
+};
 
 export function AgentTaskHeader({
   tab,
@@ -39,26 +38,49 @@ export function AgentTaskHeader({
   sessionChrome,
   showNewChat = false,
   draft = false,
+  focused = false,
+  split = false,
+  onSwapSplit,
+  onCloseSplit,
+  collapsedOtherTab = null,
+  onSwitchCollapsed,
+  onCloseCollapsedSplit,
+  splitPickerSignal = 0,
 }: {
   tab: WorkbenchTab | null;
   chatCount?: number;
   snapshot: ChatLiveSnapshot | null;
   sessionChrome?: AgentSessionChrome | null;
   showNewChat?: boolean;
-  /** A new chat not yet created: its title and an empty Overview. */
   draft?: boolean;
+  focused?: boolean;
+  split?: boolean;
+  onSwapSplit?: () => void;
+  onCloseSplit?: () => void;
+  collapsedOtherTab?: WorkbenchTab | null;
+  onSwitchCollapsed?: () => void;
+  onCloseCollapsedSplit?: () => void;
+  splitPickerSignal?: number;
 }) {
-  const project = useWorkbenchStore((state) => state.project);
-  const tabs = useWorkbenchStore((state) => state.tabs);
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
-  const generation = useWorkbenchStore((state) => state.projectGeneration);
+  const project = useWorkbenchStore((s) => s.project);
+  const tabs = useWorkbenchStore((s) => s.tabs);
+  const projectTransitioning = useWorkbenchStore((s) => s.projectTransitioning);
+  const generation = useWorkbenchStore((s) => s.projectGeneration);
   const [resourcesOpen, setResourcesOpen] = useState(false);
+  const [splitPickerOpen, setSplitPickerOpen] = useState(false);
   const [showAllSources, setShowAllSources] = useState(false);
+  const splitTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const splitPickerId = useId();
+  const [handledSplitSignal, setHandledSplitSignal] =
+    useState(splitPickerSignal);
+  if (splitPickerSignal !== handledSplitSignal) {
+    setHandledSplitSignal(splitPickerSignal);
+    if (splitPickerSignal > 0 && !draft && !split && tab)
+      setSplitPickerOpen(true);
+  }
   useEffect(() => {
-    const timer = setTimeout(preloadResources, RESOURCES_PRELOAD_DELAY_MS);
-    return () => clearTimeout(timer);
+    const t = setTimeout(preloadResources, 1000);
+    return () => clearTimeout(t);
   }, []);
   const resourcesTriggerRef = useRef<HTMLButtonElement | null>(null);
   const resourcesId = useId();
@@ -69,112 +91,103 @@ export function AgentTaskHeader({
     inside: [resourcesTriggerRef],
     onOutside: dismissPending,
   });
-  // A draft has no chat yet: its Overview opens empty.
   const overviewChatId = tab?.id ?? "";
   const overviewPage = useStore(
     acpProjectionStoreFor(overviewChatId),
-    (state) => state.page,
+    (s) => s.page,
   );
-  const validOverviewPage =
+  const validPage =
     overviewPage &&
     overviewPage.chatId === overviewChatId &&
     overviewPage.projectId === project?.id &&
     !projectTransitioning
       ? overviewPage
       : null;
-  const overviewSession = validOverviewPage?.sessions.find(
-    (entry) => entry.id === validOverviewPage.currentSessionId,
+  const overviewSession = validPage?.sessions.find(
+    (e) => e.id === validPage.currentSessionId,
   );
-  const resourcesScope = [
+  const scope = [
     project?.id,
     generation,
     tab?.id,
     projectTransitioning,
-    validOverviewPage?.currentSessionId,
+    validPage?.currentSessionId,
     overviewSession?.runtimeEpoch,
-  ].join("\u0000");
-  const [[previousScope, restoreFocus], setPreviousScope] = useState<
-    [scope: string, restoreFocus: boolean]
-  >([resourcesScope, false]);
-  if (previousScope !== resourcesScope) {
-    setPreviousScope([
-      resourcesScope,
+  ].join("\0");
+  const [[prevScope, restoreFocus], setPrevScope] = useState<[string, boolean]>(
+    [scope, false],
+  );
+  if (prevScope !== scope) {
+    setPrevScope([
+      scope,
       resourcesOpen &&
         !!document
           .getElementById(resourcesId)
           ?.contains(document.activeElement),
     ]);
     setResourcesOpen(false);
+    setSplitPickerOpen(false);
     setShowAllSources(false);
   }
   useLayoutEffect(() => {
     if (restoreFocus) resourcesTriggerRef.current?.focus();
-  }, [previousScope, restoreFocus]);
-  const overviewStatus = useMemo(() => {
-    const activeAgents = validOverviewPage
-      ? projectRecentAgents(validOverviewPage, overviewChatId).filter((a) =>
-          liveAgent(a.status),
-        ).length
-      : 0;
-    const bgTasks = countBackgroundActivities(validOverviewPage);
+  }, [prevScope, restoreFocus]);
+  const status = useMemo(() => {
+    const activeAgents = validPage ? countLivePageAgents(validPage) : 0;
+    const bgTasks = countBackgroundActivities(validPage);
     const bgChats = tabs.filter(
       (t) =>
         t.kind === "chat" &&
         t.id !== overviewChatId &&
-        ["working", "recovering", "waiting"].includes(t.status ?? ""),
+        /^(?:working|recovering|waiting)$/.test(t.status ?? ""),
     ).length;
     const seen = new Set<string>();
     let hasPlan = false;
-    for (const t of validOverviewPage?.turns.slice(-24) ?? [])
+    for (const t of validPage?.turns.slice(-24) ?? [])
       for (const it of t.items) {
         if (it.kind === "fileChangeDiff") {
           for (const c of it.payload.changes)
             if (c.resource.kind === "resource")
               seen.add(c.resource.resource.relativePath);
-        } else if (it.kind === "plan" && it.payload.entries.length) {
+        } else if (it.kind === "plan" && it.payload.entries.length)
           hasPlan = true;
-        }
       }
-    const count = seen.size + activeAgents + bgTasks + bgChats;
     return {
-      count,
+      count: seen.size + activeAgents + bgTasks + bgChats,
       active: !!(snapshot?.working || activeAgents || bgTasks || bgChats),
       hasPlan,
     };
-  }, [overviewChatId, snapshot?.working, tabs, validOverviewPage]);
-  const overviewBadged =
-    overviewStatus.hasPlan || overviewStatus.count > 0 || overviewStatus.active;
+  }, [overviewChatId, snapshot?.working, tabs, validPage]);
+  const badged = status.hasPlan || status.count > 0 || status.active;
   const resources = (
     <div className="agent-task-header__resources">
       <button
         ref={resourcesTriggerRef}
         type="button"
         className={
-          overviewBadged
-            ? "agent-task-header__overview-trigger--badged"
-            : undefined
+          badged ? "agent-task-header__overview-trigger--badged" : undefined
         }
         aria-label="Overview"
         aria-controls={resourcesId}
         aria-haspopup="dialog"
         aria-expanded={resourcesOpen}
         title="Overview"
-        onClick={() => setResourcesOpen((open) => !open)}
+        onClick={() => setResourcesOpen((o) => !o)}
       >
-        {overviewStatus.hasPlan ? (
+        {status.hasPlan ? (
           <AgentTaskResourcesPart
             part="AgentHeaderProgressPill"
             chatId={overviewChatId}
-            page={validOverviewPage}
+            page={validPage}
             onOpen={() => setResourcesOpen(true)}
           />
-        ) : overviewBadged ? (
+        ) : badged ? (
           <span
             className="agent-task-header__overview-badge"
-            data-active={overviewStatus.active ? "true" : undefined}
+            data-active={status.active ? "true" : undefined}
             aria-hidden="true"
           >
-            {overviewStatus.count > 0 ? overviewStatus.count : "•"}
+            {status.count > 0 ? status.count : "•"}
           </span>
         ) : null}
       </button>
@@ -185,23 +198,22 @@ export function AgentTaskHeader({
           resourcesId={resourcesId}
           resourcesTriggerRef={resourcesTriggerRef}
           showAllSources={showAllSources}
-          onToggleSources={() => setShowAllSources((shown) => !shown)}
+          onToggleSources={() => setShowAllSources((v) => !v)}
           onDismiss={() => setResourcesOpen(false)}
         />
       ) : null}
     </div>
   );
-  const headerEvents = {
+  const events = {
     onPointerEnter: preloadResources,
     onFocus: preloadResources,
-    onKeyDownCapture: (event: KeyboardEvent<HTMLElement>) => {
-      if (!["Escape", "Tab"].includes(event.key)) return;
-      dismissPending();
+    onKeyDownCapture: (e: KeyboardEvent<HTMLElement>) => {
+      if (e.key === "Escape" || e.key === "Tab") dismissPending();
     },
   };
   if (!tab && draft)
     return (
-      <header className="agent-task-header" {...headerEvents}>
+      <header className="agent-task-header" {...events}>
         <div className="agent-task-header__breadcrumb">
           <strong className="agent-task-header__title">New chat</strong>
         </div>
@@ -210,9 +222,19 @@ export function AgentTaskHeader({
     );
   if (!tab || !project) return null;
   const title = chatDisplayTitle(tab.title);
-
+  const otherTitle = collapsedOtherTab
+    ? chatDisplayTitle(collapsedOtherTab.title)
+    : null;
   return (
-    <header className="agent-task-header" {...headerEvents}>
+    <header
+      className={`agent-task-header${split && focused ? " agent-chat-pane-header--focused" : ""}`}
+      onPointerDownCapture={
+        split && !focused
+          ? () => void useWorkbenchStore.getState().activateTab(tab.id)
+          : undefined
+      }
+      {...events}
+    >
       {showNewChat ? <AgentNavigationPart part="AgentNewChatButton" /> : null}
       <div className="agent-task-header__breadcrumb">
         <span className="agent-task-header__folder" aria-hidden="true" />
@@ -220,13 +242,63 @@ export function AgentTaskHeader({
           {title}
         </strong>
       </div>
+      {!split && otherTitle ? (
+        <AgentSplitChatPickerPart
+          part="AgentSplitPill"
+          otherTitle={otherTitle}
+          onSwitch={onSwitchCollapsed}
+          onClose={onCloseCollapsedSplit}
+        />
+      ) : null}
       <AgentTaskStatus
         chatId={tab.id}
         snapshot={snapshot}
         status={tab.status}
         harnessStatus={sessionChrome?.harnessStatus}
       />
+      {!split && !collapsedOtherTab ? (
+        <div className="agent-task-header__split">
+          <button
+            ref={splitTriggerRef}
+            type="button"
+            className="agent-task-header__icon-btn"
+            aria-label="Open chat to the side"
+            title="Open chat to the side"
+            aria-haspopup="menu"
+            aria-expanded={splitPickerOpen}
+            aria-controls={splitPickerId}
+            disabled={projectTransitioning}
+            onClick={() => setSplitPickerOpen((o) => !o)}
+          >
+            <Columns2 size={15} aria-hidden="true" />
+          </button>
+          {splitPickerOpen ? (
+            <AgentSplitChatPickerPart
+              part="AgentSplitChatPicker"
+              menuId={splitPickerId}
+              open={splitPickerOpen}
+              triggerRef={splitTriggerRef}
+              projectId={project.id}
+              currentChatId={tab.id}
+              onDismiss={() => setSplitPickerOpen(false)}
+            />
+          ) : null}
+        </div>
+      ) : null}
+      {split && onSwapSplit ? (
+        <AgentSplitChatPickerPart
+          part="AgentSplitSwapButton"
+          onSwap={onSwapSplit}
+        />
+      ) : null}
       {resources}
+      {split && onCloseSplit ? (
+        <AgentSplitChatPickerPart
+          part="AgentSplitCloseButton"
+          title={title}
+          onClose={onCloseSplit}
+        />
+      ) : null}
     </header>
   );
 }

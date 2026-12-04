@@ -21,13 +21,11 @@ export type SessionCommandsLoad =
   | { kind: "error"; owner: string; message: string };
 
 export function liveOwnerKey(page: AcpChatPage | null): string {
-  const session = page?.sessions.find(
-    (item) => item.id === page.currentSessionId,
-  );
-  return session?.runtimeEpoch &&
-    session.residency === "hot" &&
-    (session.state === "ready" || session.state === "active")
-    ? JSON.stringify([session.id, session.runtimeEpoch])
+  const s = page?.sessions.find((i) => i.id === page.currentSessionId);
+  return s?.runtimeEpoch &&
+    s.residency === "hot" &&
+    (s.state === "ready" || s.state === "active")
+    ? `${s.id}\0${s.runtimeEpoch}`
     : "";
 }
 
@@ -40,7 +38,7 @@ export function useSessionCommands(
   const [load, setLoad] = useState<SessionCommandsLoad>(LOADING);
   useEffect(() => {
     if (!owner) return;
-    const [sessionId, runtimeEpoch] = JSON.parse(owner) as [
+    const [sessionId, runtimeEpoch] = owner.split("\0") as [
       SageAgentSessionId,
       RuntimeEpoch,
     ];

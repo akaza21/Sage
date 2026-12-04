@@ -17,11 +17,15 @@ import ChatRowErrorNotice from "./ChatRowErrorNotice";
 export default function ArchivedChatList({
   projectId,
   chats,
+  defaultOpen = false,
+  label = "Archived",
 }: {
   projectId: string;
   chats: ArchivedChatSummary[];
+  defaultOpen?: boolean;
+  label?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [deleting, setDeleting] = useState<ArchivedChatSummary | "all" | null>(
     null,
   );
@@ -35,7 +39,7 @@ export default function ArchivedChatList({
       <button
         className="archived-chats__disclosure"
         type="button"
-        aria-label={`Archived chats: ${chats.length}`}
+        aria-label={`${label} chats: ${chats.length}`}
         aria-expanded={open}
         aria-controls={listId}
         onClick={() => setOpen((value) => !value)}
@@ -45,7 +49,7 @@ export default function ArchivedChatList({
         ) : (
           <ChevronRight size={14} aria-hidden="true" />
         )}
-        <span>Archived</span> <span>{chats.length}</span>
+        <span>{label}</span> <span>{chats.length}</span>
       </button>
       {open ? (
         <div

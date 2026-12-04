@@ -24,7 +24,7 @@
 
 /* The composer's inner card: a top highlight and a soft ring, no border. */
 .surface--dock {
-  --surface-radius: var(--radius-2xl);
+  --surface-radius: var(--radius-xl);
   --surface-border: transparent;
   --surface-fill: var(--composer-fill);
   --surface-shadow:

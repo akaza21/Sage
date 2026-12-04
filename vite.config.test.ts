@@ -105,8 +105,6 @@ const REQUEST_ONLY_DYNAMIC_FACADES = [
   "src/app/runNewChatDraftSend.ts",
   "src/app/runSetChatProject.ts",
   "src/features/chat/CreateChatProjectDialog.tsx",
-  // Project creation loads only when its dialog is shown.
-  "src/features/chat/ChatProjectCreationSurface.tsx",
   "src/features/chat/ProjectScopeChip.tsx",
   "src/app/runCreateChat.ts",
   "src/features/chat/NewChatDraftSurface.tsx",
@@ -139,15 +137,12 @@ const REQUEST_ONLY_DYNAMIC_FACADES = [
   "src/features/browser/ClosedBrowserSurface.tsx",
   "src/features/browser/attachBrowserPageContext.ts",
   "src/features/files/fileSymbolNavigation.ts",
-  "src/features/files/FileGoToLineBar.tsx",
   // Search execution warms on dialog open; results ride in the palette.
   "src/features/chatSearch/chatSearchExecution.ts",
   // A harness's composer chrome loads only while its session reports some.
   "src/features/chat/acp/ComposerChrome.tsx",
   // Archived chats load with their settings page.
   "src/features/settings/AgentArchivedSettings.tsx",
-  // The rail hover card loads only when a chat row is hovered.
-  "src/workbench/ProjectChatHoverCard.tsx",
 ];
 const REQUIRED_DYNAMIC_FACADES = [
   "src/features/chat/ComposerLocationStrip.tsx",
@@ -231,15 +226,12 @@ const REQUIRED_DYNAMIC_FACADES = [
   "src/features/chat/chatImageTransfer.ts",
   "src/features/diff/DiffSurface.tsx",
   "src/features/diff/ChangesSurface.tsx",
-  "src/features/diff/ChangesTab.tsx",
   // The Find and Replace bar (EP-04) loads on the first Find or Replace.
   "src/features/files/FileFindBar.tsx",
   // Explorer loads on first show, off the Agent startup path.
   "src/features/files/ExplorerSurface.tsx",
   "src/features/files/FileSurface.tsx",
   "src/features/files/ImageFileSurface.tsx",
-  // Harness sign-in status loads when the desktop picker has harnesses.
-  "src/features/harness/HarnessSignInMenu.tsx",
   "src/services/acpHarnessAuthResponse.ts",
   "src/features/files/MixedEolFileView.tsx",
   // New File hands focus to the editor through this, off the startup path.
@@ -262,6 +254,7 @@ const REQUIRED_DYNAMIC_FACADES = [
   // Quick Open (EP-08) loads on its first open, or while idle.
   "src/features/quickOpen/QuickOpen.tsx",
   "src/features/quickOpen/QuickOpenHost.tsx",
+  "src/features/quickOpen/paletteCommands.ts",
   "src/features/search/SearchSurface.tsx",
   // Replace loads when opened, or while idle; the Search checks load with
   // the Search panel, after it shows.
@@ -284,20 +277,19 @@ const REQUIRED_DYNAMIC_FACADES = [
   // Option C Editor review lens, diff stepper, and chat popover load lazily on explicit entry.
   "src/workbench/editorReviewLazy.ts",
   "src/workbench/pinnedAppsLazy.ts",
-  // The sidebar options menu loads on its first open.
+  // The sidebar options menu and archived view load on first open.
+  "src/workbench/AgentArchivedChatsView.tsx",
+  "src/workbench/AgentRailAdvancedOptions.tsx",
   "src/workbench/AgentRailOptionsPopover.tsx",
-  // The Create project dialog loads on the rail's first "+".
-  "src/workbench/CreateProjectDialog.tsx",
   "src/workbench/DelegatedSubthreads.tsx",
   "src/workbench/AgentTaskResources.tsx",
   "src/workbench/AgentArtifactHeader.tsx",
-  "src/workbench/AgentArtifactOpenMenu.tsx",
   "src/workbench/AgentArtifactTabStrip.tsx",
   "src/workbench/AgentChatSplitter.tsx",
   "src/workbench/AgentCollapsedNavigation.tsx",
   "src/workbench/AgentResourcesPopover.tsx",
+  "src/workbench/AgentSplitChatPicker.tsx",
   "src/workbench/BackgroundTaskOutput.tsx",
-  "src/workbench/AgentSideChatHeaders.tsx",
   "src/workbench/AgentProjectMenu.tsx",
   "src/workbench/AgentRailArchiveNotice.tsx",
   "src/workbench/AgentRecentChats.tsx",
@@ -332,12 +324,12 @@ const REQUIRED_DYNAMIC_FACADES = [
   "src/features/chat/acp/BrowserOperations.tsx",
   // The MCP servers tab inside the composer command panel loads on demand.
   "src/features/chat/ComposerMcpServers.tsx",
-  // Artifacts settings and per-harness config drawer load only when opened.
-  "src/features/settings/AgentArtifactSettings.tsx",
+  // Per-harness config drawer loads only when opened.
   "src/features/settings/HarnessConfigDrawer.tsx",
-  // Editor-only title bar, status bar and tab context menu controls stay off Agent.
+  // Editor-only title bar, status bar, overflow picker and tab context menu controls stay off Agent.
   "src/workbench/EditorStatusItems.tsx",
   "src/workbench/TabContextMenu.tsx",
+  "src/workbench/TabOverflowPicker.tsx",
   "src/workbench/TitleBarEditorControls.tsx",
   // The shared tooltip installs once the window is idle after startup.
   "src/ui/tooltips.ts",
@@ -345,6 +337,10 @@ const REQUIRED_DYNAMIC_FACADES = [
 
 const ORDINARY_DYNAMIC_FACADES = [
   ...REQUIRED_DYNAMIC_FACADES,
+  "src/app/browserNativeEvents.ts",
+  "src/app/openAgentInEditor.ts",
+  "src/features/chat/acp/dispatchBrowse.ts",
+  "src/workbench/agentChatSplitStore.ts",
   // An extension's custom message; grouped, it lives in the markdown chunk
   // a transcript has already loaded.
   "src/features/chat/acp/ExtensionMessage.tsx",
@@ -446,7 +442,6 @@ const CONSOLIDATED_AGENT_MODULES = [
   "src/features/preview/useHarnessBrowseSession.ts",
   "src/workbench/AgentArtifactCollapsedPane.tsx",
   "src/workbench/AgentArtifactPane.tsx",
-  "src/workbench/agentArtifactTabPresentation.ts",
   "src/workbench/AgentChatPanes.tsx",
   "src/workbench/agentPreviewControllerOwner.ts",
   "src/workbench/AgentRailOptionsMenu.tsx",
@@ -460,7 +455,6 @@ const CONSOLIDATED_AGENT_MODULES = [
   "src/workbench/artifactChipStats.ts",
   "src/workbench/LeftSidebar.tsx",
   "src/workbench/useAgentArtifactFollowLifecycle.ts",
-  "src/workbench/useAgentArtifactPaneFocus.ts",
 ].sort();
 
 // `@lezer/lr` is grouped with css/html/javascript in `lezer-shared`, so every

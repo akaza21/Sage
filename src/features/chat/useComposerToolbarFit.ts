@@ -3,12 +3,14 @@ import { useToolbarOverflow } from "../../ui/useToolbarOverflow";
 
 // Lowest priority first; chat-container-controls.css keys on these data-fit tokens.
 const TOOLBAR_STEPS = [
-  "context",
+  "mcp-compact",
   "effort",
+  "access-compact",
+  "context",
   "model-shrink",
-  "model",
   "dense",
   "wrap",
+  "model",
 ] as const;
 
 export function useComposerToolbarFit(paused: boolean) {

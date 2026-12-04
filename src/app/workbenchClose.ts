@@ -21,10 +21,9 @@ export function traceCloseStage(
   status: CloseStageStatus,
 ): Promise<void> {
   if (!isTauriRuntime()) return Promise.resolve();
-  closeTraceQueue = closeTraceQueue
+  return (closeTraceQueue = closeTraceQueue
     .then(() => invokeNative<void>("trace_close_stage", { stage, status }))
-    .catch(() => undefined);
-  return closeTraceQueue;
+    .catch(() => undefined));
 }
 
 async function runCloseStage(
@@ -37,8 +36,9 @@ async function runCloseStage(
     traceCloseStage(stage, "end");
   } catch (error) {
     traceCloseStage(stage, "error");
-    const detail = errorMessage(error);
-    throw new Error(`Close ${stage} failed: ${detail}`, { cause: error });
+    throw new Error(`Close ${stage} failed: ${errorMessage(error)}`, {
+      cause: error,
+    });
   }
 }
 
@@ -66,8 +66,8 @@ export function bindWorkspaceNotifyClose(unbind: () => Promise<void>) {
 export async function closeLiveWorkbench(
   get: () => WorkbenchState,
 ): Promise<void> {
-  const releaseSettings = editorSettingsClose?.hold() ?? (() => undefined);
-  const expectedTransitionEpoch = get().nativeTransitionEpoch;
+  const release = editorSettingsClose?.hold();
+  const epoch = get().nativeTransitionEpoch;
   try {
     await flushLiveWorkbench(get);
     await runCloseStage(
@@ -77,17 +77,17 @@ export async function closeLiveWorkbench(
     await runCloseStage("persistAndDestroy", () =>
       getWorkbenchPorts().project.persistProjectLayoutAndClose(
         currentProjectLayout(get()),
-        expectedTransitionEpoch,
+        epoch,
       ),
     );
   } finally {
-    releaseSettings();
+    release?.();
   }
 }
 
 /** Persist disposable workbench state without unwatching or destroying its host. */
 export async function flushLiveWorkbench(get: () => WorkbenchState) {
-  const releaseSettings = editorSettingsClose?.hold() ?? (() => undefined);
+  const release = editorSettingsClose?.hold();
   try {
     await runCloseStage("editorFlush", () => get().flushActiveEditor());
     await runCloseStage(
@@ -107,6 +107,6 @@ export async function flushLiveWorkbench(get: () => WorkbenchState) {
     }
     return layout;
   } finally {
-    releaseSettings();
+    release?.();
   }
 }

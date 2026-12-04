@@ -63,9 +63,11 @@ function selectBreadcrumbFolder(rootId: string, dir: string) {
 export function FileSurface({
   tab,
   readOnly = false,
+  hostHeader = false,
 }: {
   tab: WorkbenchTab;
   readOnly?: boolean;
+  hostHeader?: boolean;
 }) {
   const resource = tab.resource;
   const path = resource?.relativePath ?? tab.title;
@@ -76,6 +78,7 @@ export function FileSurface({
           key={`${resource.rootId}\0${resource.relativePath}`}
           resource={resource}
           path={path}
+          hostHeader={hostHeader}
           onSelectBreadcrumbFolder={
             readOnly
               ? undefined
@@ -85,15 +88,19 @@ export function FileSurface({
       </Suspense>
     );
   }
-  return <TextFileSurface tab={tab} readOnly={readOnly} />;
+  return (
+    <TextFileSurface tab={tab} readOnly={readOnly} hostHeader={hostHeader} />
+  );
 }
 
 function TextFileSurface({
   tab,
   readOnly = false,
+  hostHeader = false,
 }: {
   tab: WorkbenchTab;
   readOnly?: boolean;
+  hostHeader?: boolean;
 }) {
   const editorInputRef = useRef<EditorAdapterHandle>(null);
   const projectName = useWorkbenchStore((state) => state.project?.name);
@@ -335,6 +342,7 @@ function TextFileSurface({
       transitioning={projectTransitioning}
       readOnly={reviewReadOnly}
       reviewOnly={readOnly}
+      hostHeader={hostHeader}
       agentMarkdown={agentMarkdown}
       onCaretOffset={onCaretOffset}
       onLimitExceeded={reportLimitExceeded}

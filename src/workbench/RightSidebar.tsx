@@ -7,8 +7,11 @@ import {
 } from "../ui/leanIcons";
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 
+import { requestSettingsPage } from "../app/settingsPageRequest";
 import type { SidebarView, WorkbenchState } from "../app/store";
 import { useWorkbenchStore } from "../app/store";
+import { formatKeymapChords, keymapBinding } from "../domain/keymapRegistry";
+import { usesMetaModifier } from "../ui/shortcutLabel";
 import { renderRegisteredTool } from "./surfaceRegistry";
 import { registerWorkbenchSurfaces } from "./registeredSurfaces";
 
@@ -90,6 +93,31 @@ export function RightSidebar({ compact }: { compact: boolean }) {
     toggleSidebar();
   }
 
+  const settingsChord = formatKeymapChords(
+    keymapBinding("openSettings"),
+    usesMetaModifier(),
+  )[0];
+
+  function handleRailKeyDown(event: KeyboardEvent<HTMLElement>) {
+    const k = event.key;
+    if (k !== "ArrowDown" && k !== "ArrowUp" && k !== "Home" && k !== "End")
+      return;
+    const buttons = [
+      ...event.currentTarget.querySelectorAll<HTMLButtonElement>("button"),
+    ];
+    const i = buttons.indexOf(event.target as HTMLButtonElement);
+    if (i < 0) return;
+    event.preventDefault();
+    const n = buttons.length;
+    buttons[
+      k === "Home"
+        ? 0
+        : k === "End"
+          ? n - 1
+          : (i + (k === "ArrowDown" ? 1 : -1) + n) % n
+    ]?.focus();
+  }
+
   const panel = sidebarOpen ? (
     <section
       ref={panelRef}
@@ -103,44 +131,61 @@ export function RightSidebar({ compact }: { compact: boolean }) {
     </section>
   ) : null;
   const rail = (
-    <nav className="activity-rail" aria-label="Activity">
-      {views.map(({ id, label, icon: Icon }) => (
-        <button
-          className={`activity-rail__button ${
-            sidebarOpen && sidebarView === id
-              ? "activity-rail__button--active"
-              : ""
-          }`}
-          key={id}
-          ref={(element) => {
-            if (element) railButtonRefs.current.set(id, element);
-            else railButtonRefs.current.delete(id);
-          }}
-          type="button"
-          aria-label={label}
-          aria-controls={sidebarPanelId}
-          aria-expanded={sidebarOpen && sidebarView === id}
-          data-tooltip={label}
-          onClick={() => selectView(id)}
-        >
-          <Icon size={18} aria-hidden="true" />
-          {id === "sourceControl" && changesBadge ? (
-            <span className="activity-rail__badge" aria-hidden="true">
-              {changesBadge}
-            </span>
-          ) : null}
-        </button>
-      ))}
+    <div
+      className="activity-rail"
+      role="toolbar"
+      aria-label="Activity"
+      aria-orientation="vertical"
+      onKeyDown={handleRailKeyDown}
+    >
+      {views.map(({ id, label, icon: Icon }) => {
+        const active = sidebarOpen && sidebarView === id;
+        const accessible =
+          id === "sourceControl" && changesBadge > 0
+            ? `${label} (${changesBadge} pending)`
+            : label;
+        return (
+          <button
+            className={`activity-rail__button ${
+              active ? "activity-rail__button--active" : ""
+            }`}
+            key={id}
+            ref={(element) => {
+              if (element) railButtonRefs.current.set(id, element);
+              else railButtonRefs.current.delete(id);
+            }}
+            type="button"
+            aria-label={accessible}
+            aria-controls={compact ? sidebarPanelId : undefined}
+            aria-expanded={compact ? active : undefined}
+            aria-pressed={compact ? undefined : active}
+            data-tooltip={label}
+            onClick={() => selectView(id)}
+          >
+            <Icon size={18} aria-hidden="true" />
+            {id === "sourceControl" && changesBadge ? (
+              <span className="activity-rail__badge" aria-hidden="true">
+                {changesBadge}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
       <button
         className="activity-rail__button activity-rail__button--end"
         type="button"
-        aria-label="Editor settings"
-        data-tooltip="Editor settings"
-        onClick={() => void openSettings()}
+        aria-label="Settings"
+        data-tooltip={
+          settingsChord ? `Settings (${settingsChord})` : "Settings"
+        }
+        onClick={() => {
+          requestSettingsPage(undefined, { focusSearch: true });
+          void openSettings();
+        }}
       >
         <Settings size={18} aria-hidden="true" />
       </button>
-    </nav>
+    </div>
   );
 
   return (

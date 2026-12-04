@@ -353,5 +353,12 @@ pub async fn write_voice_clipboard_fallback(app: AppHandle, text: String) -> Res
         .map_err(|_| "Clipboard fallback could not complete.".to_owned())?
 }
 
+#[tauri::command]
+pub async fn read_terminal_clipboard_text(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || clipboard::read_plain_text(&app))
+        .await
+        .map_err(|_| "Clipboard read could not complete.".to_owned())?
+}
+
 #[cfg(test)]
 mod tests;

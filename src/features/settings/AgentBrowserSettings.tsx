@@ -226,7 +226,7 @@ export function AgentBrowserSettings() {
         <p role="status">Loading browser tabs...</p>
       ) : tabId || error ? null : (
         <p role="status">
-          Open a browser tab in Files and preview to manage its history, site
+          Open a browser tab in Files & preview to manage its history, site
           permissions and downloads.
         </p>
       )}

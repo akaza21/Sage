@@ -1,9 +1,5 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import {
-  indentUnit,
-  syntaxHighlighting,
-  language as languageFacet,
-} from "@codemirror/language";
+import { indentUnit, syntaxHighlighting } from "@codemirror/language";
 import {
   Compartment,
   EditorSelection,
@@ -20,21 +16,13 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
-
 import {
   DEFAULT_EDITOR_APPEARANCE,
   sameValues,
   type EditorAppearance,
   type EditorEditing,
 } from "./editorAppearance";
-import {
-  editorLanguageForPath,
-  loadEditorLanguage,
-  type EditorLanguage,
-} from "./editorLanguage";
-import { highlightTree } from "@lezer/highlight";
-import { StyleModule } from "style-mod";
-import { MAX_MARKDOWN_PREVIEW_BLOCK_CHARS } from "./markdownLimits";
+import { editorLanguageForPath, loadEditorLanguage } from "./editorLanguage";
 import { styleNonce } from "../../ports/styleNonce";
 
 interface RuntimeProps {
@@ -74,47 +62,12 @@ import { utf8LengthField, withinUtf8Limit } from "./utf8Tracking";
 import {
   documentSelectionTheme,
   documentSyntaxHighlightStyle,
+  highlightCodeSource,
+  MAX_CODE_HIGHLIGHT_TOKENS,
+  type CodeSpan,
 } from "./editorDocumentTheme";
 
-export const MAX_CODE_HIGHLIGHT_TOKENS = 512;
-export interface CodeSpan {
-  from: number;
-  to: number;
-  className: string;
-}
-
-export async function highlightCodeSource(
-  source: string,
-  language: EditorLanguage,
-  current = () => true,
-  maxTokens = MAX_CODE_HIGHLIGHT_TOKENS,
-): Promise<CodeSpan[] | null> {
-  const maxChars =
-    maxTokens > MAX_CODE_HIGHLIGHT_TOKENS
-      ? 65_536
-      : MAX_MARKDOWN_PREVIEW_BLOCK_CHARS;
-  if (!current() || language === "plain" || source.length > maxChars)
-    return null;
-  const extensions = await loadEditorLanguage(language);
-  if (!current()) return null;
-  const parser = EditorState.create({ extensions }).facet(
-    languageFacet,
-  )?.parser;
-  if (!parser) return null;
-  const spans: CodeSpan[] = [];
-  highlightTree(
-    parser.parse(source),
-    documentSyntaxHighlightStyle,
-    (from, to, className) => {
-      if (spans.length < maxTokens) spans.push({ from, to, className });
-    },
-  );
-  if (documentSyntaxHighlightStyle.module)
-    StyleModule.mount(document, documentSyntaxHighlightStyle.module, {
-      nonce: styleNonce(),
-    });
-  return spans;
-}
+export { highlightCodeSource, MAX_CODE_HIGHLIGHT_TOKENS, type CodeSpan };
 
 interface DocumentBase {
   content: string;
@@ -236,6 +189,9 @@ export function createCodeMirrorEditorRuntime(
   const languageCompartment = new Compartment();
   const appearanceCompartment = new Compartment();
   const editingCompartment = new Compartment();
+  const themeModeCompartment = new Compartment();
+  const isDarkTheme = () => document.documentElement.dataset.theme !== "light";
+  const themeModeExtension = (dark: boolean) => EditorView.theme({}, { dark });
   let current: RuntimeProps & { appearance: EditorAppearance } = {
     ...options,
     appearance: options.appearance ?? DEFAULT_EDITOR_APPEARANCE,
@@ -265,6 +221,7 @@ export function createCodeMirrorEditorRuntime(
         editableCompartment.of(editableExtensions(current)),
         languageCompartment.of([]),
         appearanceCompartment.of(appearanceExtensions(current.appearance)),
+        themeModeCompartment.of(themeModeExtension(isDarkTheme())),
         utf8LengthField,
         EditorState.transactionFilter.of((transaction) => {
           if (withinUtf8Limit(transaction, current.maxContentLength)) {
@@ -350,6 +307,15 @@ export function createCodeMirrorEditorRuntime(
 
   if (needsEditing()) applyEditing();
   selectLanguage(options.path);
+  const onThemeChange = () => {
+    if (destroyed) return;
+    view.dispatch({
+      effects: themeModeCompartment.reconfigure(
+        themeModeExtension(isDarkTheme()),
+      ),
+    });
+  };
+  window.addEventListener("sage:theme-change", onThemeChange);
   base =
     typeof options.content === "string"
       ? baseFor(options.content, view.state.doc)
@@ -360,6 +326,7 @@ export function createCodeMirrorEditorRuntime(
     destroy: () => {
       destroyed = true;
       languageGeneration += 1;
+      window.removeEventListener("sage:theme-change", onThemeChange);
       view.destroy();
     },
     focus: () => view.focus(),

@@ -40,7 +40,7 @@ it("keeps model choices free of harness sign-in status", () => {
     />,
   );
   expect(screen.getAllByRole("option").map((row) => row.textContent)).toEqual([
-    "Sonnet",
+    "Claude Sonnet",
     "GPT",
     "Pi model",
   ]);

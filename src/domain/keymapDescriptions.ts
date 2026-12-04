@@ -3,13 +3,17 @@
  * bundle.
  */
 export const KEYMAP_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  toggleWindowMode: "Switch between Agent mode and Editor mode.",
   "agent.changes": "Open changes for the focused chat.",
   "agent.files": "Open files for the focused chat.",
-  "agent.sideChat": "Open side chat for the focused chat.",
+  "agent.splitChat": "Split a second chat side by side in Agent mode.",
+  "agent.closeSplitChat": "Close the focused split chat pane.",
+  "agent.focusLeftPane": "Focus the left chat pane when split.",
+  "agent.focusRightPane": "Focus the right chat pane when split.",
   "agent.terminal":
     "Shows or hides the terminal dock without ending its sessions.",
   toggleBottomPanel: "Shows or hides the Editor bottom panel.",
-  newTask: "Starts a new chat and switches to Agents.",
+  newTask: "Starts a new chat and switches to Agent mode.",
   toggleSidebar: "Shows or hides the current mode's sidebar.",
   openSettings: "Opens settings for the current mode.",
   chatSearch: "Opens the centered chat search palette.",

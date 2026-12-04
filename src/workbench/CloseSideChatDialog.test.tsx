@@ -21,18 +21,20 @@ it("focuses the destructive confirmation and sends the persisted preference inte
   const cancel = vi.fn();
   render(<CloseSideChatDialog onCancel={cancel} onClose={close} />);
   expect(
-    screen.getByRole("dialog", { name: "Close side chat?" }),
+    screen.getByRole("dialog", { name: "Close temporary question?" }),
   ).toHaveTextContent(
-    "This side chat will be gone and can't be recovered. Are you sure?",
+    "This temporary question will be gone and can't be recovered. Are you sure?",
   );
   await waitFor(() =>
     expect(
-      screen.getByRole("button", { name: "Close side chat" }),
+      screen.getByRole("button", { name: "Close temporary question" }),
     ).toHaveFocus(),
   );
   expect(screen.getByRole("button", { name: "Cancel" })).toBeVisible();
   fireEvent.click(screen.getByRole("checkbox", { name: "Don't ask again" }));
-  fireEvent.click(screen.getByRole("button", { name: "Close side chat" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Close temporary question" }),
+  );
   await waitFor(() => expect(close).toHaveBeenCalledWith(true));
 });
 
@@ -53,7 +55,9 @@ it("keeps the dialog open with a visible error when closing fails", async () => 
   expect(
     screen.getByRole("checkbox", { name: "Don't ask again" }),
   ).not.toBeChecked();
-  fireEvent.click(screen.getByRole("button", { name: "Close side chat" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Close temporary question" }),
+  );
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Side chat shutdown is unsettled",
   );

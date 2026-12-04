@@ -32,20 +32,14 @@ export function currentProjectLayout(
 export async function reconcileLiveBrowserTabs(
   snapshot: BootstrapSnapshot,
 ): Promise<BootstrapSnapshot> {
-  if (
-    !snapshot.tabs.some(
-      (tab) => tab.kind === "browser" && tab.status === "closed",
-    )
-  ) {
+  if (!snapshot.tabs.some((t) => t.kind === "browser" && t.status === "closed"))
     return snapshot;
-  }
-  let liveIds: string[];
+  let live: Set<string>;
   try {
-    liveIds = await browserLiveTabs();
+    live = new Set(await browserLiveTabs());
   } catch {
     return snapshot;
   }
-  const live = new Set(liveIds);
   return {
     ...snapshot,
     tabs: snapshot.tabs.map((tab) => {
@@ -53,11 +47,9 @@ export async function reconcileLiveBrowserTabs(
         tab.kind !== "browser" ||
         tab.status !== "closed" ||
         !live.has(tab.id)
-      ) {
+      )
         return tab;
-      }
-      const reopened = { ...tab };
-      delete reopened.status;
+      const { status: _closed, ...reopened } = tab;
       return reopened;
     }),
   };

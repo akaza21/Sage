@@ -1,11 +1,4 @@
-import {
-  memo,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage } from "../../domain/acpProjection";
@@ -22,7 +15,11 @@ import {
   type OpenReviewInEditorPayload,
 } from "./agentChanges";
 import { ChangesFileDiff } from "./ChangesFileDiff";
-import { ChangesFileRail } from "./ChangesFileRail";
+import {
+  ChangesEmptyState,
+  ChangesFileRail,
+  useChangesPaneWidth,
+} from "./ChangesFileRail";
 import {
   ChangesToolbar,
   type ChangesDiffStyle,
@@ -33,6 +30,7 @@ import "./changes.css";
 
 const SPLIT_MIN_WIDTH = 620;
 const RAIL_SIDE_MIN_WIDTH = 640;
+const RAIL_AUTO_OPEN_MIN_WIDTH = 540;
 
 export const ChangesSurface = memo(function ChangesSurface({
   page: suppliedPage = null,
@@ -53,14 +51,11 @@ export const ChangesSurface = memo(function ChangesSurface({
       suppliedPage ??
       (chatId ? acpProjectionStoreFor(chatId).getState().page : null),
   );
-  const repositories = useWorkbenchStore((state) => state.repositories);
-  const project = useWorkbenchStore((state) => state.project);
-  const refreshRepository = useWorkbenchStore(
-    (state) => state.refreshRepository,
-  );
+  const repositories = useWorkbenchStore((s) => s.repositories);
+  const project = useWorkbenchStore((s) => s.project);
+  const refreshRepository = useWorkbenchStore((s) => s.refreshRepository);
   const requestedScope = paneState.options?.scope ?? null;
   const focusResourceKey = paneState.options?.focusResourceKey ?? null;
-
   const [scope, setScope] = useState<ChangesScope>(() =>
     stateMatchesChat && requestedScope ? requestedScope : "thisTurn",
   );
@@ -70,28 +65,21 @@ export const ChangesSurface = memo(function ChangesSurface({
   const [viewMode, setViewMode] = useState<ChangesViewMode>("single");
   const [diffStyle, setDiffStyle] = useState<ChangesDiffStyle>("unified");
   const [railOpen, setRailOpen] = useState(true);
+  const railToggledRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const [scrollRequest, setScrollRequest] = useState(0);
-  const [paneWidth, setPaneWidth] = useState(0);
 
   const rootRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const handledRequestRef = useRef(paneState.request);
-
-  useLayoutEffect(() => {
-    const node = rootRef.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
-    const measure = () => {
-      const next = Math.round(node.getBoundingClientRect().width);
-      if (next > 0) setPaneWidth(next);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
+  const paneWidth = useChangesPaneWidth(
+    rootRef,
+    RAIL_AUTO_OPEN_MIN_WIDTH,
+    railToggledRef,
+    setRailOpen,
+  );
 
   useEffect(() => {
     if (paneState.request === handledRequestRef.current) return;
@@ -292,8 +280,8 @@ export const ChangesSurface = memo(function ChangesSurface({
     }
 
     if (effectiveChatId) {
-      void import("../../workbench/editorReviewLazy").then(
-        ({ openReviewInEditor }) => openReviewInEditor(payload),
+      void import("../../app/openAgentInEditor").then(({ openAgentInEditor }) =>
+        openAgentInEditor({ kind: "changes", payload }),
       );
       return;
     }
@@ -305,12 +293,14 @@ export const ChangesSurface = memo(function ChangesSurface({
     }
   };
 
-  const hintText =
-    scope === "thisTurn"
-      ? "Latest turn changes · Refresh to update"
-      : scope === "thisChat"
-        ? "All edits across this chat · Refresh to update"
-        : "Project Git changes · not attributed to this chat";
+  const selectAllGitScope = () => {
+    setScope(
+      unstagedResult.entries.length > 0 || stagedResult.entries.length === 0
+        ? "unstaged"
+        : "staged",
+    );
+    setSelectedKey(null);
+  };
 
   return (
     <section ref={rootRef} className="changes-pane" aria-label="Chat changes">
@@ -338,7 +328,10 @@ export const ChangesSurface = memo(function ChangesSurface({
         narrowPane={narrowPane}
         onDiffStyleChange={setDiffStyle}
         railOpen={railOpen}
-        onToggleRail={() => setRailOpen((open) => !open)}
+        onToggleRail={() => {
+          railToggledRef.current = true;
+          setRailOpen((open) => !open);
+        }}
         activeIndex={activeIndex}
         totalFiles={result.entries.length}
         onStep={stepFile}
@@ -348,7 +341,6 @@ export const ChangesSurface = memo(function ChangesSurface({
         onOpenInEditor={handleOpenInEditor}
       />
 
-      <p className="changes-pane__hint">{hintText}</p>
       {error ? (
         <p className="changes-pane__error" role="alert">
           {error}
@@ -361,9 +353,19 @@ export const ChangesSurface = memo(function ChangesSurface({
       ) : null}
 
       {result.entries.length === 0 && !result.truncated ? (
-        <p className="resource-state changes-pane__empty">
-          No changes in this scope.
-        </p>
+        <ChangesEmptyState
+          scope={scope}
+          thisChatCount={thisChatResult.entries.length}
+          gitAvailable={gitAvailable}
+          allGitCount={allGitCount}
+          refreshing={refreshing}
+          onSelectThisChat={() => {
+            setScope("thisChat");
+            setSelectedKey(null);
+          }}
+          onSelectAllGit={selectAllGitScope}
+          onRefresh={handleRefresh}
+        />
       ) : (
         <div
           className={`changes-pane__body${compactRail ? " changes-pane__body--stacked-rail" : ""}`}

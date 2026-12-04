@@ -13,38 +13,19 @@ import type {
 import type { AgentDiffRef } from "../../domain/agentDiff";
 import type { AttachedContext } from "../../domain/attachedContext";
 import { MAX_QUEUED_CHAT_PROMPTS } from "../../domain/chatOwnership";
-import type { HarnessDefinition } from "../../domain/harness";
 import type { ResourceRef } from "../../domain/workbench";
 import { terminalTurnStates, type OpenResourceTarget } from "./acp";
 import { currentChatUsage } from "./acp/chatUsage";
 import { currentNonterminalTurn } from "./acp/currentNonterminalTurn";
 import { currentSession, liveTurnStates } from "./acp/acpTurnState";
 import {
+  resolveChatHarnessModel,
   SESSION_PROMPT_REFUSAL,
   composerDisabledReason,
   sizeReason,
+  type SurfaceHarness,
 } from "./composerDisabledReason";
 import { composerImageAvailability } from "./useComposerImageInput";
-
-type SurfaceHarness = Pick<
-  HarnessDefinition,
-  | "id"
-  | "transport"
-  | "bindingId"
-  | "installState"
-  | "source"
-  | "name"
-  | "signIn"
-  | "accessModes"
->;
-
-const discoveryStatus: Partial<Record<HarnessDiscoveryPhase, string>> = {
-  checking: "Checking",
-  signInRequired: "Sign in required",
-  consent: "Sign-in consent",
-  waiting: "Waiting for sign in",
-  error: "Unavailable",
-};
 
 export function useChatSurfaceModel({
   harnesses,
@@ -103,60 +84,22 @@ export function useChatSurfaceModel({
   queueSavePending?: boolean;
 }) {
   const model = useMemo(() => {
-    const selectedHarness = harnesses.find(
-      (harness) => harness.id === selectedHarnessId,
+    const resolved = resolveChatHarnessModel(
+      harnesses,
+      selectedHarnessId,
+      selectedModelId,
+      page,
+      discoveryPhase,
     );
-    const useNativeAcp = selectedHarness?.transport === "acp";
-    const bindingId =
-      useNativeAcp && selectedHarness?.bindingId
-        ? (selectedHarness.bindingId as CuratedBindingId)
-        : null;
-    const session = page ? currentSession(page) : null;
-    const nativeSession = session && !session.legacy ? session : undefined;
-    const sessionHarnessId =
-      nativeSession?.runtimeEpoch &&
-      !["closed", "failed", "incompatible"].includes(nativeSession.state)
-        ? (harnesses.find(
-            (harness) =>
-              harness.transport === "acp" &&
-              harness.bindingId === nativeSession.bindingId,
-          )?.id ?? null)
-        : null;
-    const selectedSession =
-      nativeSession &&
-      nativeSession.bindingId === bindingId &&
-      nativeSession.modelId === selectedModelId
-        ? nativeSession
-        : null;
-    const harnessAvailable = selectedHarness?.installState === "available";
-    const availableBinding = !!(useNativeAcp && harnessAvailable && bindingId);
-    const harnessStatus = !selectedHarness
-      ? "No harness"
-      : (discoveryStatus[discoveryPhase] ??
-        (selectedHarness.source === "development"
-          ? "Test simulator"
-          : !harnessAvailable
-            ? selectedHarness.installState === "installing"
-              ? "Installing"
-              : "Unavailable"
-            : selectedSession?.state === "active"
-              ? "Live"
-              : selectedSession
-                ? `${selectedSession.state[0].toUpperCase()}${selectedSession.state.slice(1)}`
-                : "Ready"));
     return {
-      selectedHarness,
-      useNativeAcp,
-      bindingId,
-      nativeSession,
-      selectedSession,
-      sessionHarnessId,
-      sessionModelId: nativeSession?.modelId ?? null,
+      ...resolved,
+      sessionModelId: resolved.nativeSession?.modelId ?? null,
       selectedModelId: selectedModelId as CuratedModelId | null,
-      harnessAvailable,
-      availableBinding,
-      harnessStatus,
-      imageInput: composerImageAvailability(selectedSession, page, bindingId),
+      imageInput: composerImageAvailability(
+        resolved.selectedSession,
+        page,
+        resolved.bindingId,
+      ),
     };
   }, [discoveryPhase, harnesses, page, selectedHarnessId, selectedModelId]);
   const {
@@ -182,7 +125,7 @@ export function useChatSurfaceModel({
   // A session the next send starts (a new one, or one whose slow first start
   // was abandoned with the pending capabilities) learns them on that start.
   const sessionRefusesPrompts =
-    selectedSession?.capabilities.prompt === false &&
+    selectedSession?.capabilities?.prompt === false &&
     !selectedSession.nextRuntimeEpoch;
   const turnEligibility = useMemo(() => {
     const activeAcpTurn = useNativeAcp ? currentNonterminalTurn(page) : null;
@@ -195,7 +138,7 @@ export function useChatSurfaceModel({
           ).length
         : 0;
     const hasRuntime = !!(useNativeAcp && nativeSession?.runtimeEpoch);
-    const canClose = !!nativeSession?.capabilities.closeSession;
+    const canClose = !!nativeSession?.capabilities?.closeSession;
     return {
       activeAcpTurn,
       workingTurnCount,
@@ -325,32 +268,58 @@ export function useChatSurfaceModel({
       useNativeAcp,
     ],
   );
+  const matchesOrigin = (origin?: {
+    projectId: AcpChatPage["projectId"];
+    chatId: AcpChatPage["chatId"];
+    sessionId: NonNullable<AcpChatPage["currentSessionId"]>;
+  }): origin is {
+    projectId: AcpChatPage["projectId"];
+    chatId: AcpChatPage["chatId"];
+    sessionId: NonNullable<AcpChatPage["currentSessionId"]>;
+  } => {
+    const c = pageRef.current;
+    return !!(
+      origin &&
+      c?.currentSessionId &&
+      c.projectId === origin.projectId &&
+      c.chatId === origin.chatId &&
+      c.currentSessionId === origin.sessionId
+    );
+  };
   const openResource = useCallback(
     (
       resource: ResourceRef,
       target: OpenResourceTarget,
-      origin?: {
-        projectId: AcpChatPage["projectId"];
-        chatId: AcpChatPage["chatId"];
-        sessionId: NonNullable<AcpChatPage["currentSessionId"]>;
-      },
+      origin?: Parameters<typeof matchesOrigin>[0],
       diffRef?: AgentDiffRef,
     ) => {
-      const current = pageRef.current;
-      if (
-        !origin ||
-        !current?.currentSessionId ||
-        current.projectId !== origin.projectId ||
-        current.chatId !== origin.chatId ||
-        current.currentSessionId !== origin.sessionId
-      )
-        return;
+      if (!matchesOrigin(origin)) return;
       void openAgentArtifact({
         owner: origin,
         target,
         resource,
         ...(diffRef ? { diffRef } : {}),
       });
+    },
+    [],
+  );
+  const openResourceInEditor = useCallback(
+    (
+      resource: ResourceRef,
+      target: OpenResourceTarget,
+      origin?: Parameters<typeof matchesOrigin>[0],
+      diffRef?: AgentDiffRef,
+    ) => {
+      if (!matchesOrigin(origin)) return;
+      void import("../../app/openAgentInEditor").then(({ openAgentInEditor }) =>
+        openAgentInEditor({
+          kind: "artifact",
+          owner: origin,
+          target,
+          resource,
+          ...(diffRef ? { diffRef } : {}),
+        }),
+      );
     },
     [],
   );
@@ -399,5 +368,6 @@ export function useChatSurfaceModel({
       (page ? currentSession(page) : null)?.capabilities?.activeTurnSteer
     ),
     openResource,
+    openResourceInEditor,
   };
 }

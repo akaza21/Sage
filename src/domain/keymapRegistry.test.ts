@@ -10,10 +10,12 @@ import { KEYMAP_DESCRIPTIONS } from "./keymapDescriptions";
 import { EDITOR_EDITING_BINDINGS } from "./settingsNavigation";
 
 it.each([
+  ["toggleWindowMode", "e", true, false],
   ["agent.changes", "g", true, false],
   ["agent.terminal", "`", false, false],
-  ["agent.files", "p", false, false],
-  ["agent.sideChat", "s", false, true],
+  ["agent.files", "o", true, false],
+  ["agent.splitChat", "\\", false, false],
+  ["agent.closeSplitChat", "\\", true, false],
 ])(
   "binds %s without an overlapping Agent or global chord",
   (id, key, shiftKey, altKey) => {
@@ -52,9 +54,10 @@ it("keeps chat and editor find as distinct scoped bindings", () => {
   );
 });
 
-it("gives Quick Open a chord no other Editor or Global binding uses", () => {
+it("gives Quick Open a Global chord no other binding collides with", () => {
   const quickOpen = keymapBinding("quickOpen");
   expect(quickOpen.reservedFor).toBeUndefined();
+  expect(quickOpen.scope).toBe("Global");
   const event = {
     key: "p",
     ctrlKey: true,
@@ -65,16 +68,7 @@ it("gives Quick Open a chord no other Editor or Global binding uses", () => {
   const matches = KEYMAP_BINDINGS.filter((binding) =>
     matchesKeymapChord(binding, event),
   );
-  expect(
-    matches
-      .filter((binding) => binding.scope !== "Agent")
-      .map((binding) => binding.id),
-  ).toEqual(["quickOpen"]);
-  expect(
-    matches
-      .filter((binding) => binding.scope === "Agent")
-      .map((binding) => binding.id),
-  ).toEqual(["agent.files"]);
+  expect(matches.map((binding) => binding.id)).toEqual(["quickOpen"]);
 });
 
 it("names Option on macOS and follows a binding's macOS modifiers", () => {

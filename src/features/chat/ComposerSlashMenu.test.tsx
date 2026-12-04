@@ -1061,4 +1061,85 @@ describe("composer slash commands", () => {
     fireEvent.keyDown(field, { key: "Enter" });
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
+
+  it("loads draft slash commands for a cold chat's own harness rather than selectedHarnessId", async () => {
+    const { useWorkbenchStore } = await import("../../app/store");
+    const asked: string[] = [];
+    const invoke = vi.fn(
+      async (cmd: string, args?: Record<string, unknown>) => {
+        if (cmd === "list_draft_commands") {
+          const harnessId = String(args?.harnessId ?? "");
+          asked.push(harnessId);
+          if (harnessId === "claude-code") {
+            return [
+              {
+                name: "claude-only",
+                description: "Claude command",
+                inputHint: null,
+                source: "builtin",
+              },
+            ];
+          }
+          return [
+            {
+              name: "codex-only",
+              description: "Codex command",
+              inputHint: null,
+              source: "builtin",
+            },
+          ];
+        }
+        if (cmd === "plugin:event|listen") return 1;
+        return null;
+      },
+    );
+    const win = window as unknown as {
+      __TAURI_INTERNALS__?: {
+        invoke: typeof invoke;
+        transformCallback: () => number;
+      };
+      __TAURI_EVENT_PLUGIN_INTERNALS__?: { unregisterListener: () => void };
+    };
+    win.__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1 };
+    win.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+    try {
+      const cold = livePage(null);
+      const session = {
+        ...cold.sessions[0]!,
+        bindingId: "claude-code-sdk" as never,
+        residency: "cold" as const,
+        runtimeEpoch: null,
+      };
+      act(() => {
+        acpProjectionStoreFor("chat-a").setState({
+          page: {
+            ...cold,
+            turns: [{ id: "turn-1" } as never],
+            sessions: [session],
+            currentSessionId: session.id,
+          } as AcpChatPage,
+        });
+        useWorkbenchStore.setState({
+          selectedHarnessId: "codex",
+          harnesses: [
+            { id: "claude-code", bindingId: "claude-code-sdk" } as never,
+            { id: "codex", bindingId: "codex-app-server" } as never,
+          ],
+          project: { id: "project-1", name: "P", roots: [] } as never,
+        });
+      });
+      render(<Composer />);
+      type("/");
+      expect(
+        await screen.findByRole("option", { name: /\/claude-only/ }),
+      ).toBeInTheDocument();
+      expect(asked).toContain("claude-code");
+      expect(asked).not.toContain("codex");
+      expect(screen.queryByRole("option", { name: /\/codex-only/ })).toBeNull();
+    } finally {
+      cleanup();
+      delete win.__TAURI_INTERNALS__;
+      delete win.__TAURI_EVENT_PLUGIN_INTERNALS__;
+    }
+  });
 });

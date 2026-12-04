@@ -119,6 +119,7 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
     cancelTurn,
     steerAvailable,
     openResource,
+    openResourceInEditor,
   } = useChatSurfaceModel({
     harnesses,
     selectedHarnessId,
@@ -270,6 +271,7 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         projectRoots={project?.roots ?? []}
         retentionIncomplete={acpRetentionIncomplete}
         onOpenResource={openResource}
+        onOpenInEditor={openResourceInEditor}
         {...acpHistory}
         messages={messages}
         developmentSimulator={selectedHarness?.source === "development"}
@@ -287,6 +289,12 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         showJumpToLatest={showJumpToLatest}
         onJumpToLatest={jumpToLatest}
         pendingPrompt={activeAcpTurn ? null : optimisticPrompt}
+        homeHarnessName={selectedHarness?.name}
+        homeModelId={selectedModelId}
+        onSelectStarter={(prompt) => {
+          setComposerText(prompt);
+          composerRef.current?.focus();
+        }}
       />
 
       <ChatComposerRegion

@@ -3,22 +3,17 @@ import type { StateCreator } from "zustand";
 import { browserTabTitle } from "../domain/browserTabTitle";
 import { isShortId } from "../domain/guards";
 
-import type { BrowserOperationProjection } from "../domain/browserOperation";
 import { browserFaviconDataUrl } from "../features/browser/browserFavicon";
 import {
   browserPopupAbandon,
   browserPopupPending,
   closeBrowser,
   openBrowser,
-  type BrowserNavigation,
   type BrowserPopupIntent,
 } from "../ports/nativeBrowserPort";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { agentChatFocus } from "./agentChatOwner";
-import {
-  clearBrowserAgentPresence,
-  recordBrowserAgentOperation,
-} from "./browserAgentActivityStore";
+import { clearBrowserAgentPresence } from "./browserAgentActivityStore";
 import { matchesProjectIntent } from "./projectIntent";
 import type { WorkbenchState } from "./store";
 import {
@@ -26,7 +21,6 @@ import {
   consumeBrowserAlreadyClosed,
   forgetTabStores,
   isBrowserCloseInFlight,
-  reconcileNativeClosedBrowserTabs,
 } from "./tabClosing";
 
 export interface BrowserSlice {
@@ -151,94 +145,18 @@ export const createBrowserSlice: StateCreator<
     },
   ];
   if (nativeRuntime) {
-    void import("@tauri-apps/api/event")
-      .then(async ({ listen }) => {
-        const removers: Array<() => void> = [];
-        let disposed = false;
-        const dispose = () => {
-          disposed = true;
-          for (const remove of removers) remove();
-          window.removeEventListener("pagehide", dispose);
-        };
-        const keep = (remove: () => void) => {
-          if (disposed) remove();
-          else removers.push(remove);
-        };
-        window.addEventListener("pagehide", dispose, { once: true });
-        try {
-          const on = async <T>(ev: string, fn: (payload: T) => void) =>
-            keep(await listen<T>(ev, (e) => fn(e.payload)));
-          await on<BrowserPopupIntent>("browser:popup-request", (payload) => {
-            void processPopup(payload);
-          });
-          replayPopups();
-          await on<BrowserOperationProjection>(
-            "browser:agent-operation",
-            recordBrowserAgentOperation,
-          );
-          await on<string>("browser:tab-closed", (tabId) => {
-            reconcileNativeClosedBrowserTabs(set, get, [tabId]);
-          });
-          await on<BrowserNavigation>("browser:navigation", (status) => {
-            const s = get();
-            s.updateBrowserTabFavicon(
-              status.tabId,
-              status.favicon,
-              status.revision,
-            );
-            if (!status.loading && !status.error && status.url)
-              s.updateBrowserTabTitle(
-                status.tabId,
-                status.url,
-                status.title,
-                status.revision,
-              );
-          });
-          await on<{
-            projectId: string;
-            chatId?: string;
-            tabId: string;
-            url: string;
-          }>("browser:agent-opened", ({ projectId, chatId, tabId, url }) => {
-            const s = get();
-            const generation = s.projectGeneration;
-            if (!matchesProjectIntent(s, generation, projectId)) return;
-            if (s.tabs.some((tab) => tab.id === tabId)) return;
-            const ownerChatId = resolveOwnerChatId(s, chatId);
-            const matchesFocused = ownerMatchesFocus(ownerChatId);
-            let flush: Promise<void> | null = null;
-            if (matchesFocused) {
-              try {
-                flush = s.flushActiveEditor();
-              } catch (error) {
-                flush = Promise.reject(error);
-              }
-            }
-            const title = browserTabTitle(url) ?? "New tab";
-            set((state) => ({
-              tabs: withBrowserTab(state.tabs, tabId, title, url, ownerChatId),
-              ...(matchesFocused ? { activeTabId: tabId } : {}),
-              error: null,
-            }));
-            if (flush) {
-              void flush
-                .then(() => {
-                  const now = get();
-                  if (
-                    matchesProjectIntent(now, generation, projectId) &&
-                    now.activeTabId === tabId
-                  )
-                    set({ activeEditor: null });
-                })
-                .catch(() =>
-                  set({ error: "Could not save the editor. Try again." }),
-                );
-            }
-          });
-        } catch {
-          dispose();
-        }
-      })
+    void import("./browserNativeEvents")
+      .then(({ subscribeNativeBrowserEvents }) =>
+        subscribeNativeBrowserEvents({
+          set,
+          get,
+          processPopup,
+          replayPopups,
+          resolveOwnerChatId,
+          ownerMatchesFocus,
+          withBrowserTab,
+        }),
+      )
       .catch(() => undefined);
   }
   store.subscribe((state, previous) => {

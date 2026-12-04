@@ -29,7 +29,24 @@ import {
   selectAgentPaneView,
   type AgentPaneView,
 } from "./agentPaneViews";
+import {
+  AgentArtifactExpandedView as ExpandedView,
+  type AgentArtifactExpandedViewProps,
+} from "./AgentArtifactExpandedView";
 import "./AgentArtifactPaneTabs.css";
+
+export { ChangesTab } from "../features/diff/ChangesTab";
+
+export function AgentArtifactExpandedView(
+  props: Omit<AgentArtifactExpandedViewProps, "renderTabStrip">,
+) {
+  return (
+    <ExpandedView
+      {...props}
+      renderTabStrip={(tabProps) => <AgentArtifactTabStrip {...tabProps} />}
+    />
+  );
+}
 
 type AgentArtifactTabStripProps = {
   artifacts: readonly WorkbenchTab[];
@@ -101,7 +118,7 @@ export function AgentArtifactTabStrip({
     `tab ${selected ? "tab--active" : ""}${pending ? " tab--pending" : ""}`;
   return (
     <>
-      <nav className="tab-strip" aria-label="Agent artifact tabs">
+      <nav className="tab-strip" aria-label="Files & preview tabs">
         <div
           ref={scrollRef}
           className="tab-strip__scroll"

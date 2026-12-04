@@ -387,3 +387,7 @@ mod corpus;
 #[cfg(test)]
 #[path = "regression_tests.rs"]
 mod regression_tests;
+
+#[cfg(test)]
+#[path = "qa_prose_tests.rs"]
+mod qa_prose_tests;

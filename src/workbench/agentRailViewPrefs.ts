@@ -1,5 +1,4 @@
 import { useEffect, useSyncExternalStore } from "react";
-
 import { createSettingWriter } from "../app/settingWriteQueue";
 import { invokeNative, isTauriRuntime } from "../ports/nativeInvoke";
 import {
@@ -16,197 +15,174 @@ export interface AgentRailViewPrefs {
   ordering: AgentRailOrdering;
   projectSort: AgentRailProjectSort;
   chatFilter: AgentRailChatFilter;
+  archivedOnly: boolean;
+  showSubtitle: boolean;
+  showTimestamps: boolean;
+  showStatusBadges: boolean;
+  autoPin: boolean;
 }
 
-const DEFAULT_PREFS: AgentRailViewPrefs = {
+type PersistedView = Pick<
+  AgentRailViewPrefs,
+  | "organize"
+  | "ordering"
+  | "showSubtitle"
+  | "showTimestamps"
+  | "showStatusBadges"
+  | "autoPin"
+>;
+export type AgentRailViewField = keyof PersistedView;
+
+const PERSISTED_DEFAULTS: PersistedView = {
   organize: "project",
   ordering: "recency",
+  showSubtitle: false,
+  showTimestamps: true,
+  showStatusBadges: true,
+  autoPin: false,
+};
+const DEFAULT_PREFS: AgentRailViewPrefs = {
+  ...PERSISTED_DEFAULTS,
   projectSort: "custom",
   chatFilter: "all",
+  archivedOnly: false,
 };
+const PERSISTED_KEYS = Object.keys(PERSISTED_DEFAULTS) as AgentRailViewField[];
+const persistedSlice = (s: AgentRailViewPrefs): PersistedView =>
+  Object.fromEntries(PERSISTED_KEYS.map((k) => [k, s[k]])) as PersistedView;
 
 const listeners = new Set<() => void>();
 const collapsed = new Set<string>();
-
+const edited = new Set<AgentRailViewField>();
+const writes = createSettingWriter<PersistedView>(PERSISTED_DEFAULTS);
 let prefs: AgentRailViewPrefs = DEFAULT_PREFS;
-// Rust stores the layout choice (settings_store/agent_rail_view.rs); this
-// module holds only its rendered projection.
-const writes =
-  createSettingWriter<Pick<AgentRailViewPrefs, "organize" | "ordering">>(
-    DEFAULT_PREFS,
-  );
 let restoring: Promise<void> | null = null;
 let restored = false;
 
-function oneOf<T extends string>(
-  values: ReadonlyArray<T>,
-  value: unknown,
-): value is T {
-  return values.some((candidate) => candidate === value);
-}
+const emit = () => listeners.forEach((l) => l());
+const subscribe = (l: () => void) => (
+  listeners.add(l),
+  () => void listeners.delete(l)
+);
 
-function admitPrefs(input: unknown): AgentRailViewPrefs {
-  const { organize, ordering } =
-    typeof input === "object" && input !== null
+function admitPrefs(input: unknown): PersistedView {
+  const r =
+    input && typeof input === "object"
       ? (input as Record<string, unknown>)
       : {};
-  return {
-    organize: oneOf(AGENT_RAIL_ORGANIZE_MODES, organize)
-      ? organize
-      : DEFAULT_PREFS.organize,
-    ordering: oneOf(AGENT_RAIL_ORDERINGS, ordering)
-      ? ordering
-      : DEFAULT_PREFS.ordering,
-    projectSort: prefs.projectSort,
-    chatFilter: prefs.chatFilter,
-  };
+  const out = { ...PERSISTED_DEFAULTS };
+  if (AGENT_RAIL_ORGANIZE_MODES.includes(r.organize as AgentRailOrganizeMode))
+    out.organize = r.organize as AgentRailOrganizeMode;
+  if (AGENT_RAIL_ORDERINGS.includes(r.ordering as AgentRailOrdering))
+    out.ordering = r.ordering as AgentRailOrdering;
+  for (const k of PERSISTED_KEYS)
+    if (typeof PERSISTED_DEFAULTS[k] === "boolean" && typeof r[k] === "boolean")
+      (out as Record<string, unknown>)[k] = r[k];
+  return out;
 }
 
-type AgentRailViewField = "organize" | "ordering";
-const editedWhileLoading = new Set<AgentRailViewField>();
-
-export function restoreAgentRailViewPrefs(): Promise<void> {
-  if (restored || !isTauriRuntime()) return Promise.resolve();
-  restoring ??= invokeNative("agent_rail_view")
-    .then((stored) => {
-      restored = true;
-      const next = admitPrefs(stored);
-      writes.persisted(next);
-      const merged = {
-        organize: editedWhileLoading.has("organize")
-          ? prefs.organize
-          : next.organize,
-        ordering: editedWhileLoading.has("ordering")
-          ? prefs.ordering
-          : next.ordering,
-      };
-      const reconcile = editedWhileLoading.size > 0;
-      editedWhileLoading.clear();
-      prefs = { ...prefs, ...merged };
-      emit();
-      if (reconcile) persist(merged);
-    })
-    .catch(() => {
-      // A choice already made must not be lost on restart, so store it with the
-      // defaults for the rest; with no pending choice, the next read tries
-      // again.
-      if (editedWhileLoading.size === 0) return;
-      editedWhileLoading.clear();
-      persist({ organize: prefs.organize, ordering: prefs.ordering }, () => {
-        restored = true;
-      });
-    })
-    .finally(() => {
-      restoring = null;
-    });
-  return restoring;
-}
-
-function persist(
-  view: Pick<AgentRailViewPrefs, AgentRailViewField>,
-  onSaved?: () => void,
-) {
+function persist(view: PersistedView, onSaved?: () => void) {
   writes.write(
     view,
     async (value) => {
       await invokeNative("agent_rail_set_view", { view: value });
       onSaved?.();
     },
-    (persisted) => {
-      prefs = { ...prefs, ...persisted };
+    (p) => {
+      prefs = { ...prefs, ...p };
       emit();
     },
   );
 }
 
-function update(next: AgentRailViewPrefs, field: AgentRailViewField) {
-  prefs = next;
-  emit();
-  if (!isTauriRuntime()) return;
-  // Until the stored layout arrives, hold the write: the load merges this
-  // choice and stores the result.
-  if (!restored) {
-    editedWhileLoading.add(field);
-    void restoreAgentRailViewPrefs();
-    return;
-  }
-  persist({ organize: next.organize, ordering: next.ordering });
+export function restoreAgentRailViewPrefs(): Promise<void> {
+  if (restored || !isTauriRuntime()) return Promise.resolve();
+  return (restoring ??= invokeNative("agent_rail_view")
+    .then((stored) => {
+      restored = true;
+      const next = admitPrefs(stored);
+      writes.persisted(next);
+      const merged = { ...next };
+      for (const f of edited) (merged as Record<string, unknown>)[f] = prefs[f];
+      const dirty = edited.size > 0;
+      edited.clear();
+      prefs = { ...prefs, ...merged };
+      emit();
+      if (dirty) persist(merged);
+    })
+    .catch(() => {
+      if (!edited.size) return;
+      edited.clear();
+      persist(persistedSlice(prefs), () => {
+        restored = true;
+      });
+    })
+    .finally(() => {
+      restoring = null;
+    }));
 }
 
-function emit() {
-  for (const listener of listeners) listener();
-}
-
-function subscribeAgentRailViewPrefs(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-export function agentRailViewPrefs(): AgentRailViewPrefs {
-  return prefs;
-}
+export const agentRailViewPrefs = () => prefs;
 
 export function resetAgentRailViewPrefs() {
   prefs = DEFAULT_PREFS;
   restored = false;
-  editedWhileLoading.clear();
-  writes.persisted(DEFAULT_PREFS);
+  edited.clear();
+  writes.persisted(PERSISTED_DEFAULTS);
   collapsed.clear();
   emit();
 }
 
-function setPref<K extends AgentRailViewField>(
+function applyField<K extends keyof AgentRailViewPrefs>(
   field: K,
   value: AgentRailViewPrefs[K],
 ) {
-  if (prefs[field] === value) return;
-  update({ ...prefs, [field]: value }, field);
-}
-
-export function setAgentRailOrganize(organize: AgentRailOrganizeMode) {
-  setPref("organize", organize);
-}
-
-export function setAgentRailOrdering(ordering: AgentRailOrdering) {
-  setPref("ordering", ordering);
-}
-
-export function setAgentRailProjectSort(projectSort: AgentRailProjectSort) {
-  if (prefs.projectSort === projectSort) return;
-  prefs = { ...prefs, projectSort };
+  if (prefs[field] === value) return false;
+  prefs = { ...prefs, [field]: value };
   emit();
+  return true;
 }
 
-export function setAgentRailChatFilter(chatFilter: AgentRailChatFilter) {
-  if (prefs.chatFilter === chatFilter) return;
-  prefs = { ...prefs, chatFilter };
-  emit();
+export function setAgentRailPref<K extends AgentRailViewField>(
+  field: K,
+  value: AgentRailViewPrefs[K],
+) {
+  if (!applyField(field, value) || !isTauriRuntime()) return;
+  if (!restored) {
+    edited.add(field);
+    void restoreAgentRailViewPrefs();
+    return;
+  }
+  persist(persistedSlice(prefs));
 }
 
-export function agentRailSectionCollapsed(id: string): boolean {
-  return collapsed.has(id);
-}
+export const setAgentRailOrganize = (v: AgentRailOrganizeMode) =>
+  setAgentRailPref("organize", v);
+export const setAgentRailOrdering = (v: AgentRailOrdering) =>
+  setAgentRailPref("ordering", v);
+export const setAgentRailSessionPref = <
+  K extends "projectSort" | "chatFilter" | "archivedOnly",
+>(
+  field: K,
+  value: AgentRailViewPrefs[K],
+) => void applyField(field, value);
 
-function emitSections() {
+export const agentRailSectionCollapsed = (id: string) => collapsed.has(id);
+export const toggleAgentRailSection = (id: string) => {
+  if (!collapsed.delete(id)) collapsed.add(id);
   prefs = { ...prefs };
   emit();
-}
-
-export function toggleAgentRailSection(id: string) {
-  if (!collapsed.delete(id)) collapsed.add(id);
-  emitSections();
-}
-
-export function expandAgentRailSection(id: string) {
-  if (collapsed.delete(id)) emitSections();
-}
+};
+export const expandAgentRailSection = (id: string) => {
+  if (!collapsed.delete(id)) return;
+  prefs = { ...prefs };
+  emit();
+};
 
 export function useAgentRailViewPrefs(): AgentRailViewPrefs {
   useEffect(() => void restoreAgentRailViewPrefs(), []);
   return useSyncExternalStore(
-    subscribeAgentRailViewPrefs,
+    subscribe,
     agentRailViewPrefs,
     agentRailViewPrefs,
   );

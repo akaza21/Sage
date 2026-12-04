@@ -1,0 +1,137 @@
+import { useEffect, useRef, useState } from "react";
+import { usePinnedAgentChatOwner } from "../app/agentChatOwner";
+import { useWorkbenchStore } from "../app/store";
+import { markChatUnread } from "../features/chat/acp/chatReadMarks";
+import {
+  loadAgentChatSplitStore,
+  useActiveSplitSnapshot,
+} from "./agentChatSplit";
+import {
+  clearAgentRailUnread,
+  markAgentRailUnread,
+  setAgentRailArchiveUndo,
+} from "./agentRailInteractions";
+
+const HOVER_CARD_DELAY_MS = 500;
+
+export function useRailHoverCard() {
+  const [card, setCard] = useState<{
+    chatId: string;
+    row: DOMRect;
+    shownAt: number;
+  } | null>(null);
+  const timer = useRef<number | null>(null);
+  const hide = () => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = null;
+    setCard(null);
+  };
+  useEffect(() => {
+    if (!card) return;
+    window.addEventListener("scroll", hide, { capture: true, once: true });
+    return () => window.removeEventListener("scroll", hide, { capture: true });
+  }, [card]);
+  useEffect(
+    () => () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    },
+    [],
+  );
+  const show = (chatId: string, row: HTMLElement) => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      timer.current = null;
+      if (row.isConnected)
+        setCard({
+          chatId,
+          row: row.getBoundingClientRect(),
+          shownAt: Date.now(),
+        });
+    }, HOVER_CARD_DELAY_MS);
+  };
+  return { card, show, hide };
+}
+
+export function markRailChatUnread(chatId: string) {
+  markAgentRailUnread(chatId);
+  void markChatUnread(chatId).then((ok) => !ok && clearAgentRailUnread(chatId));
+}
+
+export function archiveRailChatWithUndo(
+  projectId: string,
+  chatId: string,
+  title: string,
+) {
+  void useWorkbenchStore
+    .getState()
+    .archiveChat(chatId, projectId, "row")
+    .then((ok) => ok && setAgentRailArchiveUndo({ projectId, chatId, title }));
+}
+
+export function pinRailChat(projectId: string, chatId: string) {
+  void useWorkbenchStore.getState().pinChat(chatId, projectId);
+}
+
+export function useSplitMenuState(projectId: string, chatId: string) {
+  const { pair } = useActiveSplitSnapshot();
+  const sameProject = useWorkbenchStore((s) => s.project?.id) === projectId;
+  const activeTabId = useWorkbenchStore((s) => s.activeTabId);
+  const focused = usePinnedAgentChatOwner() ?? activeTabId;
+  const inSplit = Boolean(
+    sameProject &&
+    pair?.projectId === projectId &&
+    (pair.primaryChatId === chatId || pair.secondaryChatId === chatId),
+  );
+  const disabled = !inSplit && (!sameProject || !focused || chatId === focused);
+  return {
+    inSplit,
+    disabled,
+    title:
+      !sameProject && !inSplit
+        ? "Switch to this project to open side by side"
+        : undefined,
+    label: inSplit ? "Close split pane" : "Open to the side",
+    run: () => {
+      if (disabled) return;
+      void loadAgentChatSplitStore().then(({ useAgentChatSplitStore }) => {
+        const s = useAgentChatSplitStore.getState();
+        const target = inSplit
+          ? s.closeSplitSlot(projectId, chatId)
+          : (s.openChatToSide(projectId, focused!, chatId), chatId);
+        if (target) void useWorkbenchStore.getState().activateTab(target);
+      });
+    },
+  };
+}
+
+export function useRailChatRename(
+  chatId: string,
+  projectId: string,
+  title: string,
+  onDone: (chatId: string) => void,
+) {
+  const [draft, setDraft] = useState(title);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (error && !saving) inputRef.current?.focus();
+  }, [error, saving]);
+  const onSubmit = (event: { preventDefault(): void }) => {
+    event.preventDefault();
+    setError(null);
+    setSaving(true);
+    void useWorkbenchStore
+      .getState()
+      .renameChat(chatId, draft, projectId)
+      .then((ok) => {
+        if (ok) return onDone(chatId);
+        setSaving(false);
+        setError(
+          useWorkbenchStore.getState().error ??
+            "Chat rename could not be saved",
+        );
+      });
+  };
+  return { draft, setDraft, saving, error, inputRef, onSubmit };
+}

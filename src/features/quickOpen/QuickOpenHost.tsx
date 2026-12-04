@@ -10,12 +10,18 @@ import {
   useQuickOpenStore,
 } from "./quickOpenState";
 
+import type { WorkbenchWindowMode } from "../../workbench/workbenchWindowMode";
+
 const loadQuickOpen = () => import("./QuickOpen");
 /** Idle preloading avoids a cold import when Quick Open opens later. */
 const preloadWhenIdle = () =>
   whenIdle(() => void loadQuickOpen().catch(() => undefined));
 
-export function QuickOpenHost() {
+export function QuickOpenHost({
+  windowMode = "editor",
+}: {
+  windowMode?: WorkbenchWindowMode;
+}) {
   const open = useQuickOpenStore((state) => state.open);
   const opening = useQuickOpenStore((state) => state.opening);
   const seed = useQuickOpenStore((state) => state.seed);
@@ -39,7 +45,12 @@ export function QuickOpenHost() {
       load={loadQuickOpen}
       fallback={null}
       render={(QuickOpen) => (
-        <QuickOpen key={opening} seed={seed} onClose={closeQuickOpen} />
+        <QuickOpen
+          key={opening}
+          seed={seed}
+          windowMode={windowMode}
+          onClose={closeQuickOpen}
+        />
       )}
     />
   );

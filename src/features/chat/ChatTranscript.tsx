@@ -48,6 +48,7 @@ export function ChatTranscript({
   projectRoots,
   retentionIncomplete,
   onOpenResource,
+  onOpenInEditor,
   hasEarlier,
   historyLoading = false,
   pageExpected = false,
@@ -64,6 +65,9 @@ export function ChatTranscript({
   showJumpToLatest,
   onJumpToLatest,
   pendingPrompt = null,
+  homeHarnessName,
+  homeModelId,
+  onSelectStarter,
 }: {
   editSummaryContainer?: HTMLDivElement | null;
   transcriptRef: RefObject<HTMLDivElement | null>;
@@ -78,6 +82,15 @@ export function ChatTranscript({
   projectRoots: readonly ProjectRootSummary[];
   retentionIncomplete: boolean;
   onOpenResource: (
+    resource: ResourceRef,
+    target: OpenResourceTarget,
+    origin?: {
+      projectId: AcpChatPage["projectId"];
+      chatId: AcpChatPage["chatId"];
+      sessionId: NonNullable<AcpChatPage["currentSessionId"]>;
+    },
+  ) => void;
+  onOpenInEditor?: (
     resource: ResourceRef,
     target: OpenResourceTarget,
     origin?: {
@@ -103,6 +116,9 @@ export function ChatTranscript({
   showJumpToLatest: boolean | "activity";
   onJumpToLatest: () => void;
   pendingPrompt?: string | null;
+  homeHarnessName?: string | null;
+  homeModelId?: string | null;
+  onSelectStarter?: (prompt: string) => void;
 }) {
   const copySequence = useRef(0);
   const focusedRef = useRef(focused);
@@ -228,6 +244,7 @@ export function ChatTranscript({
                     projectRoots={projectRoots}
                     retentionIncomplete={retentionIncomplete}
                     onOpenResource={onOpenResource}
+                    onOpenInEditor={onOpenInEditor}
                     hasEarlier={hasEarlier}
                     loadingEarlier={loadingEarlier}
                     historyError={historyError}
@@ -241,7 +258,12 @@ export function ChatTranscript({
                         isSideChatId(page.chatId) ? (
                           <TranscriptPart part="SideChatHome" />
                         ) : (
-                          <ChatHome projectName={projectName} />
+                          <ChatHome
+                            projectName={projectName}
+                            harnessName={homeHarnessName}
+                            modelId={homeModelId}
+                            onSelectStarter={onSelectStarter}
+                          />
                         )
                       ) : !hasEarlier &&
                         page.nextCursor === null &&

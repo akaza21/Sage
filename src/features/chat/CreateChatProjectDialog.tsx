@@ -1,7 +1,6 @@
 import type { NewChatDraft } from "../../app/newChatDraftSlice";
 import type { ProjectLayoutRequest } from "../../domain/workbench";
-import { lazyParts } from "./lazyParts";
-import type * as CreationChunk from "./ChatProjectCreationSurface";
+import { ChatProjectCreationSurface } from "./ChatProjectCreationSurface";
 import type { ChatComposerDraft } from "../../domain/chatOwnership";
 
 export interface ChatProjectCreation {
@@ -11,9 +10,6 @@ export interface ChatProjectCreation {
   composer?: ChatComposerDraft;
 }
 
-const CreationPart = lazyParts<typeof CreationChunk>(
-  () => import("./ChatProjectCreationSurface"),
-);
 export function CreateChatProjectDialog({
   creating,
   onClose,
@@ -21,11 +17,5 @@ export function CreateChatProjectDialog({
   creating: ChatProjectCreation;
   onClose: () => void;
 }) {
-  return (
-    <CreationPart
-      part="ChatProjectCreationSurface"
-      creating={creating}
-      onClose={onClose}
-    />
-  );
+  return <ChatProjectCreationSurface creating={creating} onClose={onClose} />;
 }

@@ -180,7 +180,7 @@ describe("openAgentArtifact", () => {
         ownerA,
       ),
     ).toMatchObject({
-      mode: "follow",
+      mode: "pinned",
       selected: { kind: "tab", tabId: fileTab().id },
     });
     expect(
@@ -189,12 +189,12 @@ describe("openAgentArtifact", () => {
         ownerB,
       ),
     ).toMatchObject({
-      mode: "follow",
+      mode: "pinned",
       selected: { kind: "tab", tabId: fileTab().id },
     });
   });
 
-  it("keeps the deliberate selection pinned when a later File arrives", async () => {
+  it("pins the newly clicked File and increments pinSeq for explicit peeks", async () => {
     const firstResource = resource;
     const secondResource = {
       rootId: "root-a",
@@ -228,8 +228,7 @@ describe("openAgentArtifact", () => {
         resource: firstResource,
       }),
     ).resolves.toBe(true);
-    const firstTarget = { kind: "tab" as const, tabId: fileTab().id };
-    useAgentArtifactFollowStore.getState().pin(ownerA, firstTarget);
+    const seqAfterFirst = useAgentArtifactFollowStore.getState().pinSeq;
     await expect(
       openAgentArtifact({
         owner: ownerA,
@@ -238,6 +237,9 @@ describe("openAgentArtifact", () => {
       }),
     ).resolves.toBe(true);
 
+    expect(useAgentArtifactFollowStore.getState().pinSeq).toBeGreaterThan(
+      seqAfterFirst,
+    );
     expect(
       agentArtifactFollowRecordFor(
         useAgentArtifactFollowStore.getState().records,
@@ -245,8 +247,8 @@ describe("openAgentArtifact", () => {
       ),
     ).toMatchObject({
       mode: "pinned",
-      selected: firstTarget,
-      pending: [{ kind: "tab", tabId: "file:root-a:src/new file.ts" }],
+      selected: { kind: "tab", tabId: "file:root-a:src/new file.ts" },
+      pending: [],
     });
   });
 

@@ -159,10 +159,10 @@ describe("Agent center workbench window mode seam", () => {
     });
     expect(screen.queryByText("Loading src/current.ts…")).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Show files and preview · Waiting" }),
+      screen.getByRole("button", { name: "Show files & preview · Waiting" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("complementary", { name: "Agent artifacts" }),
+      screen.queryByRole("complementary", { name: "Files & preview" }),
     ).toBeNull();
     expect(screen.queryByRole("tab", { name: /current\.ts/ })).toBeNull();
     expect(activateTab).not.toHaveBeenCalled();
@@ -265,7 +265,7 @@ describe("Agent center workbench window mode seam", () => {
     expect(activateTab).not.toHaveBeenCalled();
 
     const artifactStrip = within(
-      screen.getByRole("navigation", { name: "Agent artifact tabs" }),
+      screen.getByRole("navigation", { name: "Files & preview tabs" }),
     );
     fireEvent.click(artifactStrip.getByRole("tab", { name: /changed\.ts/ }));
     await settleLazyModules();

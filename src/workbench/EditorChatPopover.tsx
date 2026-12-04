@@ -7,13 +7,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
-import {
-  Maximize2,
-  MessageSquare,
-  Minus,
-  PanelRightClose,
-  X,
-} from "../ui/leanIcons";
+import { MessageSquare, Minus, PanelRightClose, X } from "../ui/leanIcons";
+import { PictureInPicture2 } from "../ui/leanIconNodesLazy";
 
 import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
 import {
@@ -148,6 +143,17 @@ export function EditorChatPopover() {
     />
   );
 
+  const liveStatus = (
+    <span
+      className="sr-only"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    >
+      {working ? `${title}: Agent is working` : `${title}: Agent is idle`}
+    </span>
+  );
+
   if (session.popoverMode === "pill") {
     return (
       <div
@@ -156,6 +162,7 @@ export function EditorChatPopover() {
         aria-label="Agent chat minimized"
         data-popover-mode="pill"
       >
+        {liveStatus}
         <button
           type="button"
           className="editor-chat-pill__expand"
@@ -164,10 +171,15 @@ export function EditorChatPopover() {
         >
           {dot}
           <MessageSquare size={13} aria-hidden="true" />
-          <span className="editor-chat-pill__text">
-            Chat · {plural(fileCount, "file")}
-            {commentCount ? ` · ${plural(commentCount, "comment")}` : ""}
+          <span className="editor-chat-pill__title" title={title}>
+            {title}
           </span>
+          {fileCount > 0 || commentCount > 0 ? (
+            <span className="editor-chat-pill__meta">
+              {fileCount > 0 ? ` · ${plural(fileCount, "file")}` : ""}
+              {commentCount ? ` · ${plural(commentCount, "comment")}` : ""}
+            </span>
+          ) : null}
         </button>
         <IconBtn
           label="Dock chat to right"
@@ -197,9 +209,18 @@ export function EditorChatPopover() {
       aria-label={`Agent chat: ${title}`}
       data-popover-mode={session.popoverMode}
       onKeyDown={(e) => {
-        if (e.key === "Escape" && !e.defaultPrevented && isFloating) {
+        if (
+          e.key === "Escape" &&
+          !e.defaultPrevented &&
+          (isFloating || isDocked)
+        ) {
           e.preventDefault();
           setPopoverMode("pill");
+          requestAnimationFrame(() => {
+            document
+              .querySelector<HTMLElement>(".editor-chat-pill__expand")
+              ?.focus();
+          });
         }
       }}
     >
@@ -209,6 +230,7 @@ export function EditorChatPopover() {
       >
         <div className="editor-chat-popover__title-group">
           {dot}
+          {liveStatus}
           <span className="editor-chat-popover__title" title={title}>
             {title}
           </span>
@@ -232,14 +254,14 @@ export function EditorChatPopover() {
             </IconBtn>
           ) : (
             <IconBtn
-              label="Undock chat to floating card"
-              title="Float card"
+              label="Float chat card"
+              title="Float chat card"
               onClick={() => {
                 rz.toFloating();
                 setPopoverMode("floating");
               }}
             >
-              <Maximize2 size={13} aria-hidden="true" />
+              <PictureInPicture2 size={14} aria-hidden="true" />
             </IconBtn>
           )}
           <IconBtn
@@ -279,6 +301,9 @@ export function EditorChatPopover() {
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize docked chat panel"
+          aria-valuenow={rz.dockWidth}
+          aria-valuemin={280}
+          aria-valuemax={rz.maxDockWidth}
           data-resize-edge="w"
           tabIndex={0}
           {...rz.dragProps("dock")}
@@ -286,16 +311,33 @@ export function EditorChatPopover() {
         />
       ) : null}
       {isFloating
-        ? RESIZE_EDGES.map((edge) => (
-            <div
-              key={edge}
-              className="editor-chat-popover__resize"
-              data-resize-edge={edge}
-              style={edgeStyle(edge)}
-              aria-hidden="true"
-              {...rz.dragProps(edge)}
-            />
-          ))
+        ? RESIZE_EDGES.map((edge) =>
+            edge === "nw" ? (
+              <div
+                key={edge}
+                className="editor-chat-popover__resize"
+                data-resize-edge={edge}
+                style={edgeStyle(edge)}
+                role="separator"
+                tabIndex={0}
+                aria-label="Resize floating chat card. Arrow keys resize, Shift+Arrow keys move, Home resets size and position."
+                aria-valuenow={rz.width}
+                aria-valuemin={300}
+                aria-valuemax={rz.maxWidth}
+                onKeyDown={rz.onFloatKey}
+                {...rz.dragProps(edge)}
+              />
+            ) : (
+              <div
+                key={edge}
+                className="editor-chat-popover__resize"
+                data-resize-edge={edge}
+                style={edgeStyle(edge)}
+                aria-hidden="true"
+                {...rz.dragProps(edge)}
+              />
+            ),
+          )
         : null}
     </aside>
   );

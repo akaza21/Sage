@@ -1,4 +1,11 @@
 import { HighlightStyle, defaultHighlightStyle } from "@codemirror/language";
+import { highlightTree } from "@lezer/highlight";
+import { language as languageFacet } from "@codemirror/language";
+import { EditorState } from "@codemirror/state";
+import { StyleModule } from "style-mod";
+import { styleNonce } from "../../ports/styleNonce";
+import { loadEditorLanguage, type EditorLanguage } from "./editorLanguage";
+import { MAX_MARKDOWN_PREVIEW_BLOCK_CHARS } from "./markdownLimits";
 import { EditorView } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 
@@ -56,3 +63,43 @@ export const documentSelectionTheme = EditorView.theme({
       color: "var(--resource-document-selection-foreground)",
     },
 });
+
+export const MAX_CODE_HIGHLIGHT_TOKENS = 512;
+export interface CodeSpan {
+  from: number;
+  to: number;
+  className: string;
+}
+
+export async function highlightCodeSource(
+  source: string,
+  language: EditorLanguage,
+  current = () => true,
+  maxTokens = MAX_CODE_HIGHLIGHT_TOKENS,
+): Promise<CodeSpan[] | null> {
+  const maxChars =
+    maxTokens > MAX_CODE_HIGHLIGHT_TOKENS
+      ? 65_536
+      : MAX_MARKDOWN_PREVIEW_BLOCK_CHARS;
+  if (!current() || language === "plain" || source.length > maxChars)
+    return null;
+  const extensions = await loadEditorLanguage(language);
+  if (!current()) return null;
+  const parser = EditorState.create({ extensions }).facet(
+    languageFacet,
+  )?.parser;
+  if (!parser) return null;
+  const spans: CodeSpan[] = [];
+  highlightTree(
+    parser.parse(source),
+    documentSyntaxHighlightStyle,
+    (from, to, className) => {
+      if (spans.length < maxTokens) spans.push({ from, to, className });
+    },
+  );
+  if (documentSyntaxHighlightStyle.module)
+    StyleModule.mount(document, documentSyntaxHighlightStyle.module, {
+      nonce: styleNonce(),
+    });
+  return spans;
+}

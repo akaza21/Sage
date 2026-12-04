@@ -80,20 +80,13 @@ describe("SubagentSurface chrome and transcript", () => {
     expect(subagentAge(5_000, 1_000, true)).toBe("0s");
   });
 
-  it("renders clean header with Full View toggle, no Back arrow, no starburst, and no fake composer", () => {
-    const toggle = vi.fn();
+  it("renders clean sticky header with no duplicate Full View button, no Back arrow, no starburst, and no fake composer", () => {
     const current = page([
       spawn("math", "Code Summarizer", "completed", 1_000),
       finish("math", 9_000),
     ]);
-    const { container, rerender } = render(
-      <SubagentSurface
-        page={current}
-        itemId="spawn-math"
-        agentKey="math"
-        maximized={false}
-        onToggleFullView={toggle}
-      />,
+    const { container } = render(
+      <SubagentSurface page={current} itemId="spawn-math" agentKey="math" />,
     );
     expect(
       screen.getByRole("heading", { level: 1, name: "Code Summarizer" }),
@@ -101,28 +94,11 @@ describe("SubagentSurface chrome and transcript", () => {
     expect(
       screen.queryByRole("button", { name: "Back to subagents" }),
     ).toBeNull();
+    expect(screen.queryByRole("button", { name: "Full View" })).toBeNull();
     expect(container.querySelector(".subagent-avatar")).toBeNull();
     expect(container.querySelector(".acp-subagent-row__glyph")).toBeNull();
     expect(container.querySelector("textarea, input")).toBeNull();
     expect(container.querySelector("ol, small")).toBeNull();
-
-    const fullView = screen.getByRole("button", { name: "Full View" });
-    expect(fullView).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(fullView);
-    expect(toggle).toHaveBeenCalledOnce();
-
-    rerender(
-      <SubagentSurface
-        page={current}
-        itemId="spawn-math"
-        agentKey="math"
-        maximized
-        onToggleFullView={toggle}
-      />,
-    );
-    expect(
-      screen.getByRole("button", { name: "Exit Full View" }),
-    ).toHaveAttribute("aria-pressed", "true");
   });
 
   it("renders captured child activity as clean collapsible rows without numbered small tags", () => {
@@ -754,7 +730,9 @@ describe("SubagentSurface", () => {
       />,
     );
     expect(
-      await screen.findByText(/Showing the first 256 retained child items/),
+      await screen.findByText(
+        /Showing recent activity \(earlier items omitted\)\./,
+      ),
     ).toBeVisible();
     expect(document.querySelectorAll("[data-item-id]")).toHaveLength(256);
     expect(screen.queryByText("Line 256")).toBeNull();

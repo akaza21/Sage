@@ -31,7 +31,9 @@ export function ChatFindController(props: Props) {
   const { scrollport, chatId, ...sessionProps } = props;
   const pane = scrollport.closest(".chat-surface") ?? scrollport;
   const resumed = openFinds.get(pane);
-  const [open, setOpen] = useState(() => resumed?.chatId === chatId);
+  const [open, setOpen] = useState(
+    () => resumed !== undefined && resumed.chatId === chatId,
+  );
   const [focusRequest, setFocusRequest] = useState(0);
   useEffect(() => {
     const kept = openFinds.get(pane);
@@ -70,28 +72,35 @@ export function ChatFindController(props: Props) {
         event.stopPropagation();
         return close();
       }
-      const inSurface = target instanceof Node && surface.contains(target);
+      if (!matchesKeymapChord(keymapBinding("chat.findInChat"), event)) return;
       if (
-        !inSurface &&
-        !(
-          visible &&
-          (target === document.body || target === document.documentElement) &&
-          (lastPressedSurface === surface ||
-            ((!lastPressedSurface || !surfaceVisible(lastPressedSurface)) &&
-              document.querySelector(".chat-surface") === surface))
-        )
+        target instanceof Element &&
+        target.closest(".cm-editor,.in-file-find,[data-owns-find]")
       )
         return;
-      if (target instanceof Element && target.closest(".cm-editor")) return;
-      if (matchesKeymapChord(keymapBinding("chat.findInChat"), event)) {
-        event.preventDefault();
-        event.stopPropagation();
-        const kept = openFinds.get(surface);
-        if (kept === undefined || kept.chatId !== chatId)
-          openFinds.set(surface, { chatId, query: "" });
-        setOpen(true);
-        setFocusRequest((value) => value + 1);
+      const inSurface = target instanceof Node && surface.contains(target);
+      if (!inSurface) {
+        if (
+          !visible ||
+          (target instanceof Element &&
+            target.closest(
+              ".chat-surface,.browser-surface,input,textarea,[contenteditable]",
+            )) ||
+          !(
+            lastPressedSurface === surface ||
+            ((!lastPressedSurface || !surfaceVisible(lastPressedSurface)) &&
+              document.querySelector(".chat-surface") === surface)
+          )
+        )
+          return;
       }
+      event.preventDefault();
+      event.stopPropagation();
+      const kept = openFinds.get(surface);
+      if (kept === undefined || kept.chatId !== chatId)
+        openFinds.set(surface, { chatId, query: "" });
+      setOpen(true);
+      setFocusRequest((value) => value + 1);
     };
     surface.addEventListener("pointerdown", press, true);
     window.addEventListener("keydown", onKey, true);

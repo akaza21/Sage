@@ -1,13 +1,6 @@
 import { Plus, Search } from "../ui/leanIcons";
 
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { useWorkbenchStore } from "../app/store";
 import { ChatSearchPart, lazyParts } from "../features/chat/lazyParts";
@@ -71,59 +64,35 @@ export function LeftSidebar({
   inert?: boolean;
   railRef?: (node: HTMLElement | null) => void;
 } = {}) {
-  const projects = useWorkbenchStore((state) => state.projects);
-  const unscopedChats = useWorkbenchStore((state) => state.unscopedChats);
-  const project = useWorkbenchStore((state) => state.project);
-  const tabs = useWorkbenchStore((state) => state.tabs);
-  const switchProject = useWorkbenchStore((state) => state.switchProject);
-  const createChat = useWorkbenchStore((state) => state.openNewChatDraft);
-  const interactions = useAgentRailInteractions();
-  const view = useAgentPanelView((state) => state.view);
-  const loadRepositoryInventory = useWorkbenchStore(
-    (state) => state.loadRepositoryInventory,
-  );
-  const projectGeneration = useWorkbenchStore(
-    (state) => state.projectGeneration,
-  );
+  const projects = useWorkbenchStore((s) => s.projects);
+  const unscopedChats = useWorkbenchStore((s) => s.unscopedChats);
+  const project = useWorkbenchStore((s) => s.project);
+  const tabs = useWorkbenchStore((s) => s.tabs);
+  const projectGeneration = useWorkbenchStore((s) => s.projectGeneration);
   const nativeTransitionEpoch = useWorkbenchStore(
-    (state) => state.nativeTransitionEpoch,
+    (s) => s.nativeTransitionEpoch,
   );
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
-  const activeTabId = useWorkbenchStore((state) => state.activeTabId);
+  const projectTransitioning = useWorkbenchStore((s) => s.projectTransitioning);
+  const activeTabId = useWorkbenchStore((s) => s.activeTabId);
   const railChatId = useRailChatId(activeTabId);
-  const sidebarRef = useRef<HTMLElement>(null);
-  const attachSidebar = useCallback(
-    (node: HTMLElement | null) => {
-      sidebarRef.current = node;
-      railRef?.(node);
-    },
-    [railRef],
-  );
   const previousChatId = useRef(railChatId);
   const [creatingProject, setCreatingProject] = useState(false);
   const searchTriggerRef = useRef<HTMLButtonElement>(null);
-  const groups = useMemo(
-    () => [
-      ...groupAgentRailProjects({
-        projects,
-        currentProjectId: project?.isInternal ? null : (project?.id ?? null),
-        currentChats: project?.isInternal
-          ? []
-          : tabs.filter((tab) => tab.kind === "chat"),
-      }),
-      ...groupAgentRailProjects({
-        projects: unscopedChats,
-        isInternal: true,
-        currentProjectId: project?.isInternal ? project.id : null,
-        currentChats: project?.isInternal
-          ? tabs.filter((tab) => tab.kind === "chat")
-          : [],
-      }),
-    ],
-    [project, projects, unscopedChats, tabs],
-  );
+  const interactions = useAgentRailInteractions();
+  const view = useAgentPanelView((s) => s.view);
+  const groups = useMemo(() => {
+    const chats = tabs.filter((tab) => tab.kind === "chat");
+    const internal = Boolean(project?.isInternal);
+    const group = (list: typeof projects, isInternal = false) =>
+      groupAgentRailProjects({
+        projects: list,
+        isInternal,
+        currentProjectId:
+          isInternal === internal ? (project?.id ?? null) : null,
+        currentChats: isInternal === internal ? chats : [],
+      });
+    return [...group(projects), ...group(unscopedChats, true)];
+  }, [project, projects, unscopedChats, tabs]);
   const prefs = useAgentRailViewPrefs();
   useEffect(() => {
     if (projectTransitioning) return;
@@ -132,11 +101,10 @@ export function LeftSidebar({
       const active = useWorkbenchStore
         .getState()
         .tabs.find((tab) => tab.id === railChatId);
-      const sections = [
-        "projects",
+      expandAgentRailSection("projects");
+      expandAgentRailSection(
         active?.pinned ? "pinned" : `project:${project?.id}`,
-      ];
-      sections.forEach(expandAgentRailSection);
+      );
     }
   }, [railChatId, project?.id, projectTransitioning]);
   useEffect(() => {
@@ -151,84 +119,23 @@ export function LeftSidebar({
   );
 
   useEffect(() => {
-    void loadRepositoryInventory();
+    void useWorkbenchStore.getState().loadRepositoryInventory();
   }, [
-    loadRepositoryInventory,
     nativeTransitionEpoch,
     project?.id,
     projectGeneration,
     projectTransitioning,
   ]);
 
-  const navigation = (
-    <>
-      {view === "home" ? (
-        <div className="project-sidebar__actions">
-          <button
-            className="project-action project-action--primary"
-            type="button"
-            data-tooltip=""
-            aria-label="New chat"
-            aria-keyshortcuts={usesMetaModifier() ? "Meta+N" : "Control+N"}
-            disabled={projectTransitioning}
-            onClick={() =>
-              void createChat(
-                project?.roots.length && !project.isInternal
-                  ? project.id
-                  : null,
-              )
-            }
-          >
-            <span className="project-action__box" aria-hidden="true">
-              <Plus size={14} />
-            </span>
-            <span>New chat</span>
-          </button>
-          <button
-            ref={searchTriggerRef}
-            aria-label="Search chats"
-            className="project-action"
-            type="button"
-            disabled={!project || projectTransitioning}
-            onClick={() => {
-              if (project)
-                requestChatSearchInFolder(CHAT_SEARCH_ALL_FOLDERS_ID);
-            }}
-          >
-            <Search size={16} aria-hidden="true" />
-            <span>Search</span>
-          </button>
-        </div>
-      ) : null}
-      <div className="project-sidebar__scroll">
-        <AgentRailSections
-          view={view}
-          pinned={sections.pinned}
-          projects={sections.projects}
-          recent={sections.recent}
-          unscoped={sections.unscoped}
-          all={sections.all}
-          allOverflowProjectId={sections.allOverflowProjectId}
-          currentProjectId={project?.id ?? null}
-          currentChatId={railChatId}
-          prefs={prefs}
-          createChat={createChat}
-          onCreateProject={() => setCreatingProject(true)}
-          switchProject={switchProject}
-          onShowMore={requestChatSearchInFolder}
-        />
-      </div>
-      {interactions.undo ? (
-        <ArchiveNoticePart part="AgentRailArchiveNotice" />
-      ) : null}
-    </>
-  );
+  const createChat = useWorkbenchStore.getState().openNewChatDraft;
 
   return (
     <aside
       className="project-sidebar"
-      ref={attachSidebar}
+      ref={railRef}
       aria-label="Projects and chats"
+      data-hide-timestamps={prefs.showTimestamps ? undefined : ""}
+      data-hide-badges={prefs.showStatusBadges ? undefined : ""}
       inert={inert}
       aria-hidden={inert || undefined}
     >
@@ -240,7 +147,53 @@ export function LeftSidebar({
         />
       ) : null}
       <AgentIconRail inert={inert} />
-      {navigation}
+      <div className="project-sidebar__actions">
+        <button
+          className="project-action project-action--primary"
+          type="button"
+          data-tooltip=""
+          aria-label="New chat"
+          aria-keyshortcuts={usesMetaModifier() ? "Meta+N" : "Control+N"}
+          disabled={projectTransitioning}
+          onClick={() =>
+            void createChat(
+              project?.roots.length && !project.isInternal ? project.id : null,
+            )
+          }
+        >
+          <span className="project-action__box" aria-hidden="true">
+            <Plus size={14} />
+          </span>
+          <span>New chat</span>
+        </button>
+        <button
+          ref={searchTriggerRef}
+          aria-label="Search chats"
+          className="project-action"
+          type="button"
+          disabled={!project || projectTransitioning}
+          onClick={() => {
+            if (project) requestChatSearchInFolder(CHAT_SEARCH_ALL_FOLDERS_ID);
+          }}
+        >
+          <Search size={16} aria-hidden="true" />
+          <span>Search</span>
+        </button>
+      </div>
+      <div className="project-sidebar__scroll">
+        <AgentRailSections
+          {...sections}
+          view={view}
+          currentProjectId={project?.id ?? null}
+          currentChatId={railChatId}
+          prefs={prefs}
+          onCreateProject={() => setCreatingProject(true)}
+          onShowMore={requestChatSearchInFolder}
+        />
+      </div>
+      {interactions.undo ? (
+        <ArchiveNoticePart part="AgentRailArchiveNotice" />
+      ) : null}
     </aside>
   );
 }

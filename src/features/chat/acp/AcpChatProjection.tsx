@@ -8,7 +8,6 @@ import {
   AcpAnnouncementRegions,
   type Announcement,
 } from "./AcpAnnouncementRegions";
-import { dispatchBrowseFromAcpPage } from "./dispatchBrowse";
 import "./acp-activity-cards.css";
 import "./acp-activity-details.css";
 import "./acp-chat-activities.css";
@@ -20,6 +19,7 @@ type AcpChatProjectionProps = {
   active: boolean;
   focused?: boolean;
   onOpenResource?: AgentArtifactOpenHandler;
+  onOpenInEditor?: AgentArtifactOpenHandler;
   hasEarlier?: boolean;
   loadingEarlier?: boolean;
   historyError?: string | null;
@@ -41,6 +41,7 @@ export function AcpChatProjection({
   active,
   focused = true,
   onOpenResource,
+  onOpenInEditor,
   hasEarlier = false,
   loadingEarlier = false,
   historyError = null,
@@ -55,8 +56,26 @@ export function AcpChatProjection({
   editSummaryContainer,
 }: AcpChatProjectionProps) {
   useEffect(() => {
-    if (!active || !focused) return;
-    dispatchBrowseFromAcpPage(page);
+    if (
+      !active ||
+      !focused ||
+      !page.turns.some((t) =>
+        t.items.some(
+          (i) =>
+            i.kind === "toolCall" &&
+            i.payload.presentation.label === "_sage/browse",
+        ),
+      )
+    )
+      return;
+    let cancelled = false;
+    void import("./dispatchBrowse").then(
+      ({ dispatchBrowseFromAcpPage }) =>
+        !cancelled && dispatchBrowseFromAcpPage(page),
+    );
+    return () => {
+      cancelled = true;
+    };
   }, [active, focused, page]);
   if (!active) return null;
   const canonicalRootId =
@@ -88,6 +107,7 @@ export function AcpChatProjection({
             <AcpChatPresentation
               page={page}
               onOpenResource={onOpenResource}
+              onOpenInEditor={onOpenInEditor}
               hasEarlier={hasEarlier}
               loadingEarlier={loadingEarlier}
               historyError={historyError}

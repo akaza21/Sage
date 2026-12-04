@@ -9,6 +9,98 @@
   border-bottom: var(--border-width) solid var(--agent-shell-divider);
 }
 
+.agent-chat-pane-header--focused {
+  box-shadow: inset 0 2px 0 var(--color-accent);
+}
+
+.agent-task-header__split {
+  position: relative;
+  flex: none;
+}
+
+.agent-task-header__icon-btn {
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  background: transparent;
+  cursor: pointer;
+}
+
+.agent-task-header__icon-btn:hover:not(:disabled) {
+  color: var(--color-text-primary);
+  background: var(--color-surface-hover);
+}
+
+.agent-task-header__icon-btn:disabled {
+  color: var(--color-text-disabled);
+  cursor: default;
+}
+
+.agent-split-pill {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 180px;
+  flex: 0 1 auto;
+  align-items: center;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--color-panel-raised);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.agent-split-pill__switch,
+.agent-split-pill__close {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.agent-split-pill__switch {
+  min-width: 0;
+  gap: 4px;
+  padding: 2px 6px;
+}
+
+.agent-split-pill__close {
+  padding: 2px 5px 2px 2px;
+}
+
+.agent-split-pill__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-split-breadcrumb {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.agent-split-picker__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .agent-task-header__breadcrumb {
   display: flex;
   min-width: 0;

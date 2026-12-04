@@ -3,7 +3,8 @@ import { create } from "zustand";
 import type { AgentDiffRef } from "../domain/agentDiff";
 import { resourceKey, sameResource } from "../domain/resourceIdentity";
 import type { RepositoryRef, ResourceRef } from "../domain/workbench";
-import { enterEditorModeFromChat } from "../workbench/workbenchWindowMode";
+import { enterEditorModeFromChat } from "../workbench/agentReturnAnchor";
+import { registerEditorReviewReturnBridge } from "../workbench/workbenchWindowMode";
 import { pinAgentChatOwner } from "./agentChatOwner";
 import { useWorkbenchStore } from "./store";
 
@@ -28,12 +29,15 @@ export interface EditorReviewFile {
   committedInTurn?: boolean;
 }
 
+export type EditorReviewOrigin = "changes" | "artifact" | "folder";
+
 export interface EditorReviewSession {
   projectId: string;
   chatId: string;
   sessionId: string | null;
   turnId: string | null;
   scope: EditorReviewScope;
+  origin?: EditorReviewOrigin;
   files: readonly EditorReviewFile[];
   chatFiles?: readonly EditorReviewFile[];
   activePath: string | null;
@@ -46,6 +50,7 @@ export interface EnterEditorReviewSessionPayload {
   sessionId?: string | null;
   turnId?: string | null;
   scope?: EditorReviewScope;
+  origin?: EditorReviewOrigin;
   files: readonly EditorReviewFile[];
   turnFiles?: readonly EditorReviewFile[];
   chatFiles?: readonly EditorReviewFile[];
@@ -150,6 +155,7 @@ export const useEditorReviewScopeStore = create<EditorReviewScopeStore>(
           sessionId: payload.sessionId ?? null,
           turnId: payload.turnId ?? null,
           scope: validScope(payload.scope),
+          origin: payload.origin,
           files,
           chatFiles,
           activePath:
@@ -159,7 +165,12 @@ export const useEditorReviewScopeStore = create<EditorReviewScopeStore>(
             null,
           popoverMode,
         };
-        apply(session, popoverMode === "docked" ? "docked" : "floating");
+        apply(
+          session,
+          popoverMode === "floating" || popoverMode === "docked"
+            ? popoverMode
+            : undefined,
+        );
         pinAgentChatOwner(chatId, chatId);
         return session;
       },
@@ -212,6 +223,24 @@ export function enterEditorReviewSession(
 export function clearEditorReviewSession(): void {
   useEditorReviewScopeStore.getState().clearEditorReviewSession();
 }
+
+registerEditorReviewReturnBridge({
+  readChatId: (projectId) => {
+    const session = useEditorReviewScopeStore.getState().session;
+    if (!session) return null;
+    if (projectId && session.projectId !== projectId) return null;
+    return session.chatId;
+  },
+  clear: clearEditorReviewSession,
+  notifyActiveResource: (chatId, resource) => {
+    const store = useEditorReviewScopeStore.getState();
+    const session = store.session;
+    if (!session || session.chatId !== chatId) return;
+    if (findReviewFile(session, resource)) {
+      store.setActivePath(resource.relativePath);
+    }
+  },
+});
 
 export async function openReviewFileDiff(
   file: EditorReviewFile,

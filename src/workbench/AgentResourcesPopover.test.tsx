@@ -81,9 +81,8 @@ it("counts deleted display resources without offering them as file outputs", asy
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Overview" }));
-  expect(
-    await screen.findByRole("button", { name: "Changes" }),
-  ).toHaveTextContent("1");
+  const changed = await screen.findByRole("region", { name: "Changed files" });
+  expect(changed).toHaveTextContent("1");
   expect(screen.queryByRole("button", { name: /Open.*deleted.ts/ })).toBeNull();
 });
 afterEach(() => {
@@ -184,14 +183,17 @@ it("lists edited files through Changes rather than pretending updates are create
     </AgentToolsContext>,
   );
   fireEvent.click(screen.getByRole("button", { name: "Overview" }));
-  expect(
-    await screen.findByRole("button", { name: "Changes" }),
-  ).toHaveTextContent("1");
+  const changedSection = await screen.findByRole("region", {
+    name: "Changed files",
+  });
+  expect(changedSection).toHaveTextContent("1");
+  // Overview is strictly session status: no launcher Open buttons inside it.
+  expect(screen.queryByRole("region", { name: "Open" })).toBeNull();
   expect(screen.queryByRole("region", { name: "Background tasks" })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Open output/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Changes" }));
-  expect(launch).toHaveBeenCalledWith("changes", snapshotRef.chatId);
-  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    within(changedSection).getByRole("button", { name: "Diff src/a.ts" }),
+  ).toBeVisible();
 });
 
 it("selects an output instead of leaving Changes in front", async () => {
@@ -525,7 +527,7 @@ it("shows live Overview trigger badge, inline changed files + View all, active b
   });
   expect(
     within(changedSection).getAllByRole("button", { name: /^Diff / }),
-  ).toHaveLength(8);
+  ).toHaveLength(6);
   expect(
     within(changedSection).getByRole("button", { name: "Diff src/file-0.ts" }),
   ).toHaveTextContent("+1 -0");
@@ -777,11 +779,11 @@ it("shows live Step X of Y header pill, interactive Progress timeline, keyboard 
     fireEvent.keyDown(stepButtons[2]!, { key: "Home" });
     expect(stepButtons[0]).toHaveFocus();
 
-    // Used in this session shows harness/model + workspace folder.
+    // Session card shows formatted harness/model + workspace folder.
     const sessionRegion = screen.getByRole("region", {
-      name: "Used in this session",
+      name: "Session",
     });
-    expect(sessionRegion).toHaveTextContent("Codex · gpt-5.3-codex");
+    expect(sessionRegion).toHaveTextContent("Codex · GPT-5.3 Codex");
 
     // Clicking a step scrolls to and highlights the originating turn.
     fireEvent.click(stepButtons[1]!);
@@ -929,8 +931,8 @@ it("aggregates subagents and harnesses across multiple sessions in the same chat
   expect(within(subagentsRegion).getByText("Claude Reviewer 2")).toBeVisible();
 
   const sessionRegion = screen.getByRole("region", {
-    name: "Used in this session",
+    name: "Session",
   });
-  expect(within(sessionRegion).getByText(/gemini-4-neon/)).toBeVisible();
+  expect(within(sessionRegion).getByText(/Gemini 4 Neon/)).toBeVisible();
   expect(within(sessionRegion).getByText(/opus-5\.5/)).toBeVisible();
 });

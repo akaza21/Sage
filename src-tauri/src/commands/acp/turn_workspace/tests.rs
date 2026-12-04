@@ -281,20 +281,28 @@ fn read_only_and_plan_turns_never_claim_untracked_workspace_edits() {
             )
             .unwrap();
     };
-    // Pure read-only + plan-only turn -> false.
+    // Pure read-only + plan-only + read-only shell turn (using real stored
+    // nested `payload` JSON shape) -> false.
     insert_item(
         "item-read",
         0,
         "toolCall",
         Some("completed"),
-        r#"{"category":"read","title":"Read file"}"#,
+        r#"{"kind":"toolCall","payload":{"category":"read","title":"Read file"}}"#,
     );
     insert_item(
         "item-think",
         1,
         "toolCall",
         Some("completed"),
-        r#"{"category":"think","title":"Drafted plan"}"#,
+        r#"{"kind":"toolCall","payload":{"category":"think","title":"Drafted plan"}}"#,
+    );
+    insert_item(
+        "item-readonly-shell",
+        2,
+        "toolCall",
+        Some("completed"),
+        r#"{"kind":"toolCall","payload":{"category":"execute","title":"Run command","presentation":{"summary":"git ls-files | wc -l"}}}"#,
     );
     assert!(
         !turn_may_have_untracked_workspace_edits(
@@ -306,13 +314,13 @@ fn read_only_and_plan_turns_never_claim_untracked_workspace_edits() {
         )
         .unwrap()
     );
-    // Adding a shell execute tool -> true.
+    // Adding a mutating shell execute tool -> true.
     insert_item(
         "item-exec",
-        2,
+        3,
         "toolCall",
         Some("completed"),
-        r#"{"category":"execute","title":"Run command"}"#,
+        r#"{"kind":"toolCall","payload":{"category":"execute","title":"Run command","presentation":{"summary":"echo hi > out.txt"}}}"#,
     );
     assert!(
         turn_may_have_untracked_workspace_edits(

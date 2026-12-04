@@ -327,9 +327,7 @@ export function AgentToolPanel({
     >
       <div className="dialog-body">
         <h2 id={titleId}>{request.tool === "changes" ? "Changes" : "Files"}</h2>
-        <p id={`${titleId}-description`}>
-          Only this chat's files · up to 128 recent files
-        </p>
+        <p id={`${titleId}-description`}>Files referenced in this chat</p>
         <input
           ref={input}
           className="input"

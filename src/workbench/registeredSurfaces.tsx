@@ -115,10 +115,11 @@ export function registerWorkbenchSurfaces(): void {
       load={loadDiffSurface}
     />
   ));
-  registerCanvasSurface("file", ({ tab, readOnly }) => (
+  registerCanvasSurface("file", ({ tab, readOnly, hostHeader }) => (
     <LazyCanvasSurface
       tab={tab}
       readOnly={readOnly}
+      hostHeader={hostHeader}
       label="File"
       load={loadFileSurface}
     />

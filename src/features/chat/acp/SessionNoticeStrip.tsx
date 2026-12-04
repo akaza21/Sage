@@ -14,6 +14,7 @@ export {
   MessageActionsTrigger,
   PromptActions,
 } from "../MessageActionsTrigger";
+export { ChatHomeSuggestions } from "../ChatHomeSuggestions";
 export { ComposerChromeGate } from "./ComposerChromeGate";
 export {
   McpStatusChip,

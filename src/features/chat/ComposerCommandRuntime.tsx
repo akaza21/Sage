@@ -60,13 +60,9 @@ const PanelPart = lazyParts<typeof PanelChunk>(
   () => import("./ComposerCommandPanel"),
 );
 
-const plainEnter = (event: SuggestionKeyEvent) =>
-  event.key === "Enter" &&
-  !event.shiftKey &&
-  !event.altKey &&
-  !event.ctrlKey &&
-  !event.metaKey &&
-  !isImeComposing(event);
+const plainEnter = (e: SuggestionKeyEvent) =>
+  e.key === "Enter" &&
+  !(e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || isImeComposing(e));
 
 const CARET_EVENTS = ["input", "change", "select", "keyup", "mouseup"] as const;
 
@@ -98,7 +94,15 @@ export function ComposerSlashController({
       ? acpProjectionStoreFor(boundChatId).getState().page
       : null;
   const cold = !!coldPage?.turns.length && !liveOwnerKey(coldPage);
-  const draftRows = useNewChatDraftCommands(!!draft, cold);
+  const draftRows = useNewChatDraftCommands(
+    !!draft,
+    cold
+      ? ((
+          coldPage.sessions.find((s) => s.id === coldPage.currentSessionId) ??
+          coldPage.sessions.at(-1)
+        )?.bindingId ?? "")
+      : null,
+  );
   const anchorRef = useRef<HTMLElement | null>(null);
   const [scope, setScope] = useState(boundChatId);
   const [dismissed, setDismissed] = useState(false);
@@ -118,8 +122,10 @@ export function ComposerSlashController({
     setPanel(null);
   }
   const query = slashCommandQuery(text, caret);
-  if (query === null && dismissed) setDismissed(false);
-  if (query === null && failed) setFailed(false);
+  if (query === null) {
+    if (dismissed) setDismissed(false);
+    if (failed) setFailed(false);
+  }
   if (!text && picked) setPicked(null);
   const open = query !== null && !dismissed && !failed && focused && !disabled;
   const shown = open && mounted;
@@ -130,15 +136,11 @@ export function ComposerSlashController({
   const pick = useCallback(
     (command: PickedSlashCommand) => {
       const field = fieldRef.current;
-      if (command.panel) {
-        setPanel(command.panel);
-        if (field) insertSlashCommand(field, null);
-        else onTextChange("");
-        return;
-      }
-      setPicked(command);
-      if (field) insertSlashCommand(field, command.name);
-      else onTextChange(`/${command.name} `);
+      const panelKind = command.panel;
+      if (panelKind) setPanel(panelKind);
+      else setPicked(command);
+      if (field) insertSlashCommand(field, panelKind ? null : command.name);
+      else onTextChange(panelKind ? "" : `/${command.name} `);
     },
     [fieldRef, onTextChange],
   );
@@ -182,17 +184,18 @@ export function ComposerSlashController({
       focus();
       track();
     }
-    const pairs: [string, EventListener][] = [
-      ...CARET_EVENTS.map((n): [string, EventListener] => [n, track]),
-      ["focus", focus],
-      ["blur", blur],
-      ["keydown", keyDown as EventListener],
-    ];
-    for (const [n, fn] of pairs) field.addEventListener(n, fn);
+    const m = (on: boolean) => {
+      const fn = on ? "addEventListener" : "removeEventListener";
+      for (const n of CARET_EVENTS) field[fn](n, track);
+      field[fn]("focus", focus);
+      field[fn]("blur", blur);
+      field[fn]("keydown", keyDown as EventListener);
+    };
+    m(true);
     readyRef.current = true;
     return () => {
       readyRef.current = false;
-      for (const [n, fn] of pairs) field.removeEventListener(n, fn);
+      m(false);
     };
   }, [fieldRef, readyRef]);
   useEffect(() => {
@@ -280,15 +283,24 @@ export function ComposerSlashController({
   );
 }
 
-function useNewChatDraftCommands(on: boolean, cold = false) {
-  return useDraftCommands(
-    useWorkbenchStore((s) =>
-      on ? s.newChatDraft?.harnessId : cold ? s.selectedHarnessId : undefined,
-    ) ?? undefined,
-    useWorkbenchStore((s) =>
-      on ? s.newChatDraft?.projectId : cold ? s.project?.id : null,
-    ) ?? null,
+function useNewChatDraftCommands(
+  on: boolean,
+  coldBinding: string | null = null,
+) {
+  const cold = coldBinding !== null;
+  const harnessId = useWorkbenchStore((s) =>
+    on
+      ? s.newChatDraft?.harnessId
+      : cold
+        ? coldBinding
+          ? s.harnesses.find((h) => h.bindingId === coldBinding)?.id
+          : s.selectedHarnessId
+        : undefined,
   );
+  const projectId = useWorkbenchStore((s) =>
+    on ? s.newChatDraft?.projectId : cold ? s.project?.id : null,
+  );
+  return useDraftCommands(harnessId ?? undefined, projectId ?? null);
 }
 
 /** The draft's + menu rows, read in this chunk with the rest of the catalog. */

@@ -429,7 +429,7 @@ describe("Quick Open's commands (ED-2a)", () => {
     render(<QuickOpen seed=">" onClose={onClose} />);
     const box = screen.getByRole("combobox", { name: "Run a command" });
     expect(box).toHaveValue(">");
-    expect(options()).toContain("Show Search");
+    await waitFor(() => expect(options()).toContain("Show Search"));
     expect(options()).toContain("Go to File…Ctrl+P");
 
     fireEvent.change(box, { target: { value: ">search show" } });
@@ -452,6 +452,7 @@ describe("Quick Open's commands (ED-2a)", () => {
     );
     const box = screen.getByRole("combobox", { name: "Run a command" });
     expect(box).toHaveFocus();
+    await waitFor(() => expect(options()).toEqual(["Show Search"]));
     fireEvent.keyDown(box, { key: "Enter" });
     unmount();
     expect(document.activeElement).toBe(document.body);
@@ -474,6 +475,7 @@ describe("Quick Open's commands (ED-2a)", () => {
     const onClose = vi.fn();
     render(<QuickOpen seed=">" onClose={onClose} />);
     const box = screen.getByRole("combobox", { name: "Run a command" });
+    await waitFor(() => expect(options().length).toBeGreaterThan(0));
     fireEvent.change(box, { target: { value: ">zzz" } });
     expect(screen.getByRole("status")).toHaveTextContent(
       "No matching commands.",

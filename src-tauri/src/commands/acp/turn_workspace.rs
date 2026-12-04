@@ -191,10 +191,10 @@ pub async fn get_acp_turn_workspace_changes(
     })
 }
 
-/// Only turns that executed a shell/mutating/MCP tool (or an `edit` tool that
+/// Only turns that executed a mutating shell/MCP tool (or an `edit` tool that
 /// emitted no structured `fileChangeDiff`) can legitimately have untracked
-/// working-tree edits. Read-only, plan-only, and pure structured-edit turns
-/// must never absorb unrelated external repo modifications.
+/// working-tree edits. Read-only, plan-only, read-only shell inspection, and
+/// pure structured-edit turns must never absorb unrelated external repo changes.
 pub(super) fn turn_may_have_untracked_workspace_edits(
     connection: &rusqlite::Connection,
     project_id: &str,
@@ -202,28 +202,123 @@ pub(super) fn turn_may_have_untracked_workspace_edits(
     session_id: &str,
     turn_id: &str,
 ) -> Result<bool, crate::acp::store::StoreError> {
-    let may_mutate: bool = connection.query_row(
+    let has_structured_diff: bool = connection.query_row(
         "SELECT EXISTS(
-            SELECT 1 FROM items i
-            WHERE i.project_id=?1 AND i.chat_id=?2 AND i.session_id=?3 AND i.turn_id=?4
-              AND i.kind IN ('toolCall', 'toolUpdateResult')
-              AND (
-                COALESCE(json_extract(i.payload_json, '$.category'), 'other')
-                  IN ('execute', 'delete', 'move', 'other', 'mcp')
-                OR (
-                  json_extract(i.payload_json, '$.category') = 'edit'
-                  AND NOT EXISTS(
-                    SELECT 1 FROM items d
-                    WHERE d.project_id=?1 AND d.chat_id=?2 AND d.session_id=?3 AND d.turn_id=?4
-                      AND d.kind = 'fileChangeDiff'
-                  )
-                )
-              )
+            SELECT 1 FROM items d
+            WHERE d.project_id=?1 AND d.chat_id=?2 AND d.session_id=?3 AND d.turn_id=?4
+              AND d.kind = 'fileChangeDiff'
         )",
         rusqlite::params![project_id, chat_id, session_id, turn_id],
         |row| row.get(0),
     )?;
-    Ok(may_mutate)
+    let mut statement = connection.prepare(
+        "SELECT
+            COALESCE(
+                json_extract(i.payload_json, '$.payload.category'),
+                json_extract(i.payload_json, '$.category'),
+                'other'
+            ),
+            COALESCE(
+                json_extract(i.payload_json, '$.payload.presentation.summary'),
+                json_extract(i.payload_json, '$.payload.inputSummary'),
+                json_extract(i.payload_json, '$.payload.title'),
+                json_extract(i.payload_json, '$.inputSummary'),
+                json_extract(i.payload_json, '$.title'),
+                ''
+            )
+         FROM items i
+         WHERE i.project_id=?1 AND i.chat_id=?2 AND i.session_id=?3 AND i.turn_id=?4
+           AND i.kind IN ('toolCall', 'toolUpdateResult')",
+    )?;
+    let rows = statement.query_map(
+        rusqlite::params![project_id, chat_id, session_id, turn_id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?;
+    for row in rows {
+        let (category, summary) = row?;
+        match category.as_str() {
+            "read" | "search" | "think" | "fetch" => {}
+            "edit" if has_structured_diff => {}
+            "execute" => {
+                if shell_command_may_mutate(&summary) {
+                    return Ok(true);
+                }
+            }
+            _ => return Ok(true),
+        }
+    }
+    Ok(false)
+}
+
+/// Conservative classifier for shell commands: defaults to `true` (may mutate)
+/// and returns `false` only when every pipeline/chain segment is a known
+/// read-only inspection command without redirection or mutating operators.
+fn shell_command_may_mutate(command: &str) -> bool {
+    let trimmed = command.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('>')
+        || trimmed.contains("`")
+        || trimmed.contains("$(")
+        || trimmed.contains('\n')
+    {
+        return true;
+    }
+    for segment in trimmed.split(['|', ';', '&']) {
+        let seg = segment.trim();
+        if seg.is_empty() {
+            continue;
+        }
+        let mut words = seg.split_whitespace();
+        let Some(first) = words.next() else {
+            continue;
+        };
+        let bin = first
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(first)
+            .trim_end_matches(".exe")
+            .to_ascii_lowercase();
+        let rest: Vec<&str> = words.collect();
+        let read_only = match bin.as_str() {
+            "ls" | "dir" | "pwd" | "cat" | "head" | "tail" | "wc" | "rg" | "grep" | "egrep"
+            | "fgrep" | "which" | "where" | "type" | "stat" | "file" | "echo" | "printf"
+            | "tree" | "sort" | "uniq" | "cut" | "tr" | "awk" | "get-content" | "get-childitem"
+            | "select-string" | "measure-object" | "select-object" | "where-object" => true,
+            "find" => !rest
+                .iter()
+                .any(|w| matches!(*w, "-delete" | "-exec" | "-execdir" | "-ok" | "-okdir")),
+            "sed" => !rest
+                .iter()
+                .any(|w| *w == "-i" || w.starts_with("-i") || *w == "--in-place"),
+            "git" => {
+                matches!(
+                    rest.first().copied(),
+                    Some(
+                        "status"
+                            | "diff"
+                            | "log"
+                            | "show"
+                            | "ls-files"
+                            | "rev-parse"
+                            | "branch"
+                            | "grep"
+                            | "blame"
+                            | "describe"
+                            | "shortlog"
+                            | "ls-tree"
+                            | "cat-file"
+                    )
+                ) && !rest
+                    .iter()
+                    .any(|w| matches!(*w, "-d" | "-D" | "-m" | "-M" | "--delete" | "--move"))
+            }
+            _ => false,
+        };
+        if !read_only {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]

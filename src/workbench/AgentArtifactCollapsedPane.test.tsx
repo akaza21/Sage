@@ -105,7 +105,7 @@ it("counts two spawns that reuse one thread id as two subagents", () => {
     ),
   ]);
   expect(trigger).toHaveAccessibleName(
-    "Show files and preview · Ready · 2 resources",
+    "Show files & preview · Ready · 2 resources",
   );
 });
 
@@ -127,7 +127,7 @@ it("does not count repeated observations of one spawn again", () => {
     ),
   ]);
   expect(trigger).toHaveAccessibleName(
-    "Show files and preview · Ready · 1 resource",
+    "Show files & preview · Ready · 1 resource",
   );
   expect(trigger.querySelector(".agent-artifact-pane__count")).toBeNull();
   expect(trigger.querySelector(".agent-artifact-pane__edge-dot")).toBeNull();
@@ -148,7 +148,7 @@ it("renders clean outline and active split-panel SVG without dot or count pill",
     />,
   );
   const toggle = screen.getByRole("button");
-  expect(toggle).toHaveAccessibleName("Show files and preview · Waiting");
+  expect(toggle).toHaveAccessibleName("Show files & preview · Waiting");
   expect(toggle.querySelector(".agent-artifact-pane__count")).toBeNull();
   expect(toggle.querySelector(".agent-artifact-pane__edge-dot")).toBeNull();
   expect(toggle.querySelectorAll("rect")).toHaveLength(1);
@@ -165,6 +165,6 @@ it("renders clean outline and active split-panel SVG without dot or count pill",
       headerNode={header}
     />,
   );
-  expect(toggle).toHaveAccessibleName("Hide files and preview");
+  expect(toggle).toHaveAccessibleName("Hide files & preview");
   expect(toggle.querySelectorAll("rect")).toHaveLength(2);
 });

@@ -7,14 +7,7 @@ import {
   type RefObject,
 } from "react";
 import { useStore } from "zustand";
-import {
-  FileDiff,
-  Globe2,
-  MessageSquare,
-  Search,
-  TerminalSquare,
-} from "../ui/leanIcons";
-import { Folders } from "../ui/leanIconNodesLazy";
+import { MessageSquare, Search } from "../ui/leanIcons";
 import type { AcpChatPage } from "../domain/acpProjection";
 import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
 import { validFocusedSubagentPage } from "../app/subagentPaneStore";
@@ -41,9 +34,6 @@ import { loadSubagentSurface } from "./loadSubagentSurface";
 import { projectTaskResources } from "./taskResourceProjection";
 import {
   ChatArtifactsSection,
-  ChatChangesSection,
-  countBadge,
-  diffStatsNode,
   overviewHeading,
   overviewRowButton,
 } from "./ChatOverviewSections";
@@ -93,18 +83,16 @@ export function AgentOverviewEntries({
   chatId,
   onDone,
   focusReturn,
-  openEntries = true,
   renderSections,
 }: {
   chatId: string;
   onDone: () => void;
   focusReturn?: RefObject<HTMLButtonElement | null>;
-  openEntries?: boolean;
   renderSections?: (ctx: OverviewRenderContext) => [ReactNode, ReactNode];
 }) {
   const { page, validPage, project } = useOverviewPage(chatId);
   const projectId = project?.id ?? null;
-  const { launch, terminalAvailable } = useContext(AgentToolsContext);
+  const { launch } = useContext(AgentToolsContext);
   const tabs = useWorkbenchStore((state) => state.tabs);
   const projected = useMemo(
     () => projectTaskResources(validPage ? page : null, chatId),
@@ -125,21 +113,11 @@ export function AgentOverviewEntries({
     )
     .slice(0, 8);
   const taskCount = validPage ? countBackgroundActivities(page) : 0;
-  const noSession =
-    !validPage || (!page?.currentSessionId && !page?.turns.length);
-  let add: number | null = null;
-  let del: number | null = null;
-  for (const c of projected.changes) {
-    if (c.additions !== null) add = (add ?? 0) + c.additions;
-    if (c.deletions !== null) del = (del ?? 0) + c.deletions;
-  }
-  const browserDisabled = useBrowserPaneDisabled();
   const finish = (run: () => void) => {
     clearChanges();
     run();
     onDone();
   };
-  const runTool = (tool: AgentTool) => () => finish(() => launch(tool, chatId));
   const ctx: OverviewRenderContext = {
     page,
     validPage,
@@ -150,42 +128,6 @@ export function AgentOverviewEntries({
   const [body, footer] = renderSections?.(ctx) ?? [null, null];
   return (
     <>
-      {openEntries ? (
-        <section aria-label="Open" className="agent-overview__entries">
-          {overviewRowButton(
-            "Changes",
-            <FileDiff size={16} aria-hidden="true" />,
-            runTool("changes"),
-            {
-              detail:
-                diffStatsNode(add, del) ??
-                (projected.changesCount > 0
-                  ? countBadge(projected.changesCount)
-                  : null),
-              disabled: noSession,
-            },
-          )}
-          {overviewRowButton(
-            "Open file",
-            <Folders size={16} aria-hidden="true" />,
-            runTool("files"),
-            { disabled: noSession },
-          )}
-          {overviewRowButton(
-            "Browser",
-            <Globe2 size={16} aria-hidden="true" />,
-            () => finish(() => openPaneBrowser(undefined, chatId)),
-            { disabled: browserDisabled },
-          )}
-          {terminalAvailable
-            ? overviewRowButton(
-                "Terminal",
-                <TerminalSquare size={16} aria-hidden="true" />,
-                runTool("terminal"),
-              )
-            : null}
-        </section>
-      ) : null}
       {chatId && projectId ? (
         <DelegatedPart
           part="OverviewSubthreadsSection"
@@ -329,25 +271,6 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
           onOpenAll={openArtifactsList}
         />
       ) : null}
-      <AgentOverviewEntries
-        chatId={chatId ?? ""}
-        onDone={done}
-        openEntries={false}
-        renderSections={({ page, validPage, projected, finish }) => [
-          <ChatChangesSection
-            key="changes"
-            changes={projected.changes}
-            validPage={validPage}
-            page={page}
-            finish={finish}
-            onViewAll={() =>
-              finish(() => launch("changes", chatId || undefined))
-            }
-            seeAllLabel="See all"
-          />,
-          null,
-        ]}
-      />
     </section>
   );
 }

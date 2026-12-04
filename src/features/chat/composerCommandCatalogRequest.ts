@@ -14,7 +14,7 @@ export function commandCatalogRequest(
 ): AcpSessionMutationIntent {
   const context = currentContext(boundChatId);
   if (!context) throw new Error("This chat is not ready.");
-  const [sessionId, runtimeEpoch] = JSON.parse(owner) as [
+  const [sessionId, runtimeEpoch] = owner.split("\0") as [
     SageAgentSessionId,
     RuntimeEpoch,
   ];

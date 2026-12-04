@@ -1,17 +1,13 @@
 import { Maximize2, Plus } from "../ui/leanIcons";
 import { useWorkbenchStore } from "../app/store";
-import type { WorkbenchTab } from "../domain/workbench";
-import { create } from "zustand";
+import { chatDisplayTitle } from "../domain/chatTitle";
+import { useActiveSplitSnapshot } from "./agentChatSplit";
+import { browserTabCapacity, useBrowserPaneError } from "./openPaneBrowser";
 
-export const useBrowserPaneError = create(() => ({
-  error: null as { projectId: string; message: string } | null,
-}));
+export { browserTabCapacity, useBrowserPaneError };
 
 const BROWSER_TAB_LIMIT_MESSAGE =
   "Browser tab limit reached. Close a browser tab to open another.";
-export const browserTabCapacity = (tabs: readonly WorkbenchTab[]) =>
-  tabs.filter((tab) => tab.kind === "browser" && tab.status !== "closed")
-    .length < 64;
 
 export function AgentBrowserPaneStatus() {
   const error = useBrowserPaneError((state) => state.error);
@@ -32,16 +28,40 @@ export function AgentArtifactPaneControls({
   disabled,
   launcherOpen = false,
   onNewTab,
+  focusedChatId = null,
 }: {
   maximized: boolean;
   onMaximizedChange: (maximized: boolean) => void;
   disabled: boolean;
   launcherOpen?: boolean;
   onNewTab: () => void;
+  focusedChatId?: string | null;
 }) {
+  const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
+  const focusedTabTitle = useWorkbenchStore((state) => {
+    if (!focusedChatId) return null;
+    const found = state.tabs.find((tab) => tab.id === focusedChatId);
+    return found ? chatDisplayTitle(found.title) : null;
+  });
+  const { pair } = useActiveSplitSnapshot();
+  const splitActive = Boolean(
+    projectId &&
+    focusedChatId &&
+    pair?.projectId === projectId &&
+    (pair.primaryChatId === focusedChatId ||
+      pair.secondaryChatId === focusedChatId),
+  );
   const cls = "pill-button agent-artifact-pane__collapse";
   return (
     <>
+      {splitActive && focusedTabTitle ? (
+        <span
+          className="agent-artifact-pane__owner-chip"
+          title={`For: ${focusedTabTitle}`}
+        >
+          For: {focusedTabTitle}
+        </span>
+      ) : null}
       <button
         className={`${cls} agent-artifact-pane__new-tab${launcherOpen ? " agent-artifact-pane__new-tab--open" : ""}`}
         type="button"

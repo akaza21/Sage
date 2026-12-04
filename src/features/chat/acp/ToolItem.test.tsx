@@ -801,15 +801,17 @@ describe("ToolItem", async () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Open in Sage browser" }),
     );
-    expect(browseSessionForOwner(previewOwner)?.href).toBe(
-      "http://127.0.0.1:5173/app",
-    );
-    expect(
-      agentArtifactFollowRecordFor(
-        useAgentArtifactFollowStore.getState().records,
-        browseOwner,
-      ),
-    ).toMatchObject({ mode: "pinned", selected: { kind: "preview" } });
+    await vi.waitFor(() => {
+      expect(browseSessionForOwner(previewOwner)?.href).toBe(
+        "http://127.0.0.1:5173/app",
+      );
+      expect(
+        agentArtifactFollowRecordFor(
+          useAgentArtifactFollowStore.getState().records,
+          browseOwner,
+        ),
+      ).toMatchObject({ mode: "pinned", selected: { kind: "preview" } });
+    });
   });
 
   it("does not pin a historical or non-interactive browse item", async () => {
@@ -853,7 +855,7 @@ describe("ToolItem", async () => {
     ).not.toBeNull();
   });
 
-  it("preserves interactive browser open and non-interactive guard on compact fetch items", () => {
+  it("preserves interactive browser open and non-interactive guard on compact fetch items", async () => {
     const fetchItem = tool({
       kind: "fetch",
       url: null,
@@ -864,8 +866,10 @@ describe("ToolItem", async () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Open in Sage browser" }),
     );
-    expect(browseSessionForOwner(previewOwner)?.href).toBe(
-      "http://127.0.0.1:5173/compact",
+    await vi.waitFor(() =>
+      expect(browseSessionForOwner(previewOwner)?.href).toBe(
+        "http://127.0.0.1:5173/compact",
+      ),
     );
 
     rerender(<ToolItem compact allowBrowse={false} item={fetchItem} />);

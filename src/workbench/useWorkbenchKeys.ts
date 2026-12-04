@@ -14,6 +14,7 @@ import { useWorkbenchStore } from "../app/store";
 import { errorMessage } from "../domain/errors";
 import { keymapBinding, matchesPlatformChord } from "../domain/keymapRegistry";
 import { useAgentSettingsState } from "../features/settings/agentSettingsState";
+import { requestSettingsPage } from "../app/settingsPageRequest";
 import {
   closeQuickOpen,
   openCommandPalette,
@@ -33,17 +34,41 @@ export function useWorkbenchKeys({
   toggleAgentNavigation: () => void;
   setWindowMode: Dispatch<SetStateAction<WorkbenchWindowMode>>;
 }) {
-  useEffect(() => {
-    if (windowMode === "editor") return closeQuickOpen;
-  }, [windowMode]);
+  useEffect(() => () => closeQuickOpen(), [windowMode]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (resourceModal) return;
+      if (
+        resourceModal ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        document.querySelector("dialog[open]")
+      )
+        return;
       // Platform modifier only: Control+N on macOS is the editor's next line.
       const apple = usesMetaModifier();
       const hit = (id: Parameters<typeof keymapBinding>[0]) =>
         matchesPlatformChord(keymapBinding(id), event, apple);
       const store = useWorkbenchStore.getState;
+      if (hit("toggleWindowMode")) {
+        event.preventDefault();
+        const next: WorkbenchWindowMode =
+          windowMode === "agent" ? "editor" : "agent";
+        window.dispatchEvent(
+          new CustomEvent("sage:switch-window-mode", { detail: next }),
+        );
+        return;
+      }
+      if (hit("quickOpen")) {
+        event.preventDefault();
+        openQuickOpen();
+        return;
+      }
+      if (hit("commandPalette")) {
+        event.preventDefault();
+        openCommandPalette();
+        return;
+      }
       if (hit("toggleSidebar")) {
         event.preventDefault();
         if (windowMode === "agent") toggleAgentNavigation();
@@ -52,17 +77,12 @@ export function useWorkbenchKeys({
       if (hit("openSettings")) {
         event.preventDefault();
         if (windowMode === "agent") useAgentSettingsState.getState().open();
-        else void store().openSettings();
+        else {
+          requestSettingsPage(undefined, { focusSearch: true });
+          void store().openSettings();
+        }
       }
       if (windowMode === "editor") {
-        if (hit("quickOpen")) {
-          event.preventDefault();
-          openQuickOpen();
-        }
-        if (hit("commandPalette")) {
-          event.preventDefault();
-          openCommandPalette();
-        }
         const replace = hit("replaceInFiles");
         if (hit("searchFiles") || replace) {
           event.preventDefault();

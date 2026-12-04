@@ -202,10 +202,13 @@ describe("Option C Far-Left Rail Spaces", () => {
           ordering: "recency",
           projectSort: "custom",
           chatFilter: "all",
+          archivedOnly: false,
+          showSubtitle: false,
+          showTimestamps: true,
+          showStatusBadges: true,
+          autoPin: false,
         }}
-        createChat={vi.fn(async () => undefined)}
         onCreateProject={vi.fn()}
-        switchProject={vi.fn(async () => undefined)}
         onShowMore={vi.fn()}
       />,
     );

@@ -13,8 +13,9 @@ import {
   pinnedAgentChatOwner,
   usePinnedAgentChatOwner,
 } from "../app/agentChatOwner";
-import { keymapBinding, matchesKeymapChord } from "../domain/keymapRegistry";
+import { keymapBinding, matchesPlatformChord } from "../domain/keymapRegistry";
 import { isTauriRuntime } from "../ports/nativeInvoke";
+import { usesMetaModifier } from "../ui/shortcutLabel";
 
 export type AgentTool = "changes" | "terminal" | "files" | "sideChat";
 
@@ -51,11 +52,7 @@ export type AgentToolRequest = {
 export const AgentToolsPart = lazyParts<typeof NewTabChunk>(
   () => import("../features/browser/BrowserNewTab"),
 );
-const KEYBOARD_TOOLS: readonly Exclude<AgentTool, "terminal">[] = [
-  "changes",
-  "files",
-  "sideChat",
-];
+const KEYBOARD_TOOLS: readonly ("changes" | "files")[] = ["changes", "files"];
 let launchSeq = 0;
 
 function agentToolOwner(explicitId?: string): string | null {
@@ -111,15 +108,26 @@ export function AgentToolsProvider({
         document.querySelector("dialog[open]")
       )
         return;
+      const apple = usesMetaModifier();
       const tool = KEYBOARD_TOOLS.find((candidate) =>
-        matchesKeymapChord(keymapBinding(`agent.${candidate}`), event),
+        matchesPlatformChord(keymapBinding(`agent.${candidate}`), event, apple),
       );
       if (!tool) return;
       event.preventDefault();
       launch(tool);
     };
+    const onAgentCommand = (event: Event) => {
+      if (!(event instanceof CustomEvent)) return;
+      if (event.detail === "changes" || event.detail === "files") {
+        launch(event.detail);
+      }
+    };
     window.addEventListener("keydown", keyDown);
-    return () => window.removeEventListener("keydown", keyDown);
+    window.addEventListener("sage:agent-command", onAgentCommand);
+    return () => {
+      window.removeEventListener("keydown", keyDown);
+      window.removeEventListener("sage:agent-command", onAgentCommand);
+    };
   }, [launch]);
   const chatAvailable = Boolean(chatId) && !transitioning;
   // Stable context avoids unrelated header/New-tab renders.

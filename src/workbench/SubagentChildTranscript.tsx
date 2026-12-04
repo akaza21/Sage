@@ -5,7 +5,6 @@ import { WorkedTurnTerminal } from "../features/chat/acp/WorkedTurnTerminal";
 import { AnswerActions } from "../features/chat/AnswerActions";
 import { ChevronDown, ChevronRight } from "../ui/leanIcons";
 import {
-  MAX_VISIBLE_CHILD_ITEMS,
   normalizeChildItem,
   splitTranscriptParts,
   type SubagentReadValue,
@@ -155,9 +154,7 @@ export function SubagentReadableTranscript({
             <p>Some later child activity was not retained.</p>
           ) : null}
           {rows.length > visible.length ? (
-            <p>
-              Showing the first {MAX_VISIBLE_CHILD_ITEMS} retained child items.
-            </p>
+            <p>Showing recent activity (earlier items omitted).</p>
           ) : null}
           {visible.length === 0 ? (
             <p>No child activity was captured.</p>

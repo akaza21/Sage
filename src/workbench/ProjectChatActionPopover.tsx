@@ -2,15 +2,18 @@ import {
   Archive,
   ArrowLeft,
   ArrowRightLeft,
+  Columns2,
   Folder,
   Laptop,
   Pencil,
+  X,
 } from "../ui/leanIcons";
 import { FolderInput, Pin, PinOff } from "../ui/leanIconNodesLazy";
 import { useContext, useState, type RefObject } from "react";
 import { MenuPopover } from "../ui/MenuPopover";
 import { AgentHeaderMenuContext } from "./AgentToolsProvider";
 import { useWorkbenchStore } from "../app/store";
+import { useSplitMenuState } from "./railChatActions";
 import { agentChatMoveDestinations } from "./agentChatRail";
 import { ChatHandoffControl } from "../features/chat/lazyParts";
 import type { ProjectChatMenuProps } from "./ProjectChatActionMenu";
@@ -43,6 +46,7 @@ export function ProjectChatActionPopover({
     setMoving(false);
   }
   const headerMenu = useContext(AgentHeaderMenuContext);
+  const split = useSplitMenuState(projectId, chatId);
   const projects = useWorkbenchStore((state) =>
     open && moving ? state.projects : null,
   );
@@ -171,6 +175,21 @@ export function ProjectChatActionPopover({
               ) : null}
             </>
           ) : null}
+          <button
+            className="menu-item"
+            type="button"
+            role="menuitem"
+            disabled={split.disabled}
+            title={split.title}
+            onClick={() => completeAction(split.run)}
+          >
+            {split.inSplit ? (
+              <X size={14} aria-hidden="true" />
+            ) : (
+              <Columns2 size={14} aria-hidden="true" />
+            )}
+            <span>{split.label}</span>
+          </button>
           <button
             className="menu-item"
             type="button"

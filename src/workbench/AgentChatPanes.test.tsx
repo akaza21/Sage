@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { AgentChatRuntimeContext } from "./AgentChatRuntimeContext";
@@ -48,6 +49,10 @@ import { AgentChatPanes } from "./AgentChatPanes";
 import { AgentTaskHeader } from "./AgentTaskHeader";
 import { launchSideChat } from "./AgentToolPanel";
 import { SIDE_CHAT_SPLIT, useSideChatState } from "./sideChatState";
+import {
+  AGENT_CHAT_SPLIT_STORAGE_KEY,
+  useAgentChatSplitStore,
+} from "./agentChatSplitStore";
 import { WORKBENCH_LAYOUT_STORAGE_KEY } from "./workbenchLayoutStorage";
 
 beforeAll(() => preloadAgentHeaderMenu());
@@ -425,7 +430,8 @@ describe("AgentTaskHeader working status", () => {
     expect(screen.queryByRole("region", { name: "Outputs" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Subagents" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Sources" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Browser" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Browser" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Overview" })).toBeVisible();
     fireEvent.keyDown(screen.getByRole("dialog", { name: "Overview" }), {
       key: "Escape",
     });
@@ -1219,3 +1225,72 @@ it.each([false, true])(
     ).toBeVisible();
   },
 );
+
+describe("AgentChatPanes explicit persistent 2-Chat split", () => {
+  beforeEach(() => {
+    localStorage.removeItem(AGENT_CHAT_SPLIT_STORAGE_KEY);
+    useAgentChatSplitStore.getState().resetForTest();
+  });
+
+  it("renders symmetric headers, swaps panes, degrades below 860px with switcher pill, and closes cleanly", async () => {
+    useWorkbenchStore.setState({
+      project: { id: "project-a", name: "Sage", roots: [] },
+      tabs,
+      activeTabId: "chat:a",
+      agentCenter: "chat",
+    });
+    act(() => {
+      useAgentChatSplitStore
+        .getState()
+        .openChatToSide("project-a", "chat:a", "chat:b");
+    });
+
+    render(<AgentChatPanes />);
+    reportCenterWidth(1200);
+
+    const panes = screen.getAllByRole("region", { name: /^Chat pane/ });
+    expect(panes).toHaveLength(2);
+    expect(panes[0]).toHaveAttribute("data-chat-id", "chat:a");
+    expect(panes[1]).toHaveAttribute("data-chat-id", "chat:b");
+    expect(
+      document.querySelector(".agent-chat-pane-header--focused"),
+    ).toHaveTextContent("Chat A");
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Swap split chat panes" }),
+    );
+    await waitFor(() => {
+      const swapped = screen.getAllByRole("region", { name: /^Chat pane/ });
+      expect(swapped[0]).toHaveAttribute("data-chat-id", "chat:b");
+      expect(swapped[1]).toHaveAttribute("data-chat-id", "chat:a");
+    });
+
+    // Below 860px: sleeps inactive pane and shows compact switcher pill
+    reportCenterWidth(780);
+    expect(screen.getAllByRole("region", { name: /^Chat pane/ })).toHaveLength(
+      1,
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: "Switch to split chat Chat B",
+      }),
+    ).toBeVisible();
+
+    // Widening restores both panes
+    reportCenterWidth(1100);
+    expect(screen.getAllByRole("region", { name: /^Chat pane/ })).toHaveLength(
+      2,
+    );
+
+    // Closing one pane dissolves the split without removing either tab
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Close Chat B from split" }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getAllByRole("region", { name: /^Chat pane/ }),
+      ).toHaveLength(1);
+      expect(useAgentChatSplitStore.getState().persistentPair).toBeNull();
+    });
+  });
+});

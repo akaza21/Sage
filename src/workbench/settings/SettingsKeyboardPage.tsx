@@ -8,7 +8,7 @@ import { usesMetaModifier } from "../../ui/shortcutLabel";
 
 const SCOPE_COPY: Record<KeymapScope, string> = {
   Global: "Available anywhere in Sage.",
-  Agent: "Available while the Agents view is open.",
+  Agent: "Available while Agent mode is open.",
   "Agent chat": "Available in the focused chat pane, including its composer.",
   Editor: "Available while a file is open in the Editor.",
 };

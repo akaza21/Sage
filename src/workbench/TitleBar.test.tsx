@@ -21,6 +21,7 @@ import {
   openAgentArtifact,
   openAgentFolderInEditor,
 } from "../app/openAgentArtifact";
+import { openAgentInEditor } from "../app/openAgentInEditor";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { useQuickOpenStore } from "../features/quickOpen/quickOpenState";
 import { resetEditorHistory } from "../app/editorHistory";
@@ -125,12 +126,26 @@ describe("TitleBar center chrome", () => {
       expect(screen.queryByText("Sage")).toBeNull();
     }
 
-    rerender(<TitleBar mode="agent" onModeChange={vi.fn()} />);
+    rerender(
+      <TitleBar mode="agent" agentNavigationCollapsed onModeChange={vi.fn()} />,
+    );
     expect(
       within(screen.getByRole("banner")).getByRole("button", {
         name: "Search chats",
       }),
     ).toBeEnabled();
+    rerender(
+      <TitleBar
+        mode="agent"
+        agentNavigationCollapsed={false}
+        onModeChange={vi.fn()}
+      />,
+    );
+    expect(
+      within(screen.getByRole("banner")).queryByRole("button", {
+        name: "Search chats",
+      }),
+    ).toBeNull();
   });
 
   it("shows Back and Forward in Agent, Command Center and navigation in Editor, and no chat title", async () => {
@@ -205,11 +220,15 @@ describe("TitleBar center chrome", () => {
     }
   });
 
-  it("opens Chat search from the search chord and shows it on the control", async () => {
+  it("opens Chat search from the search chord and shows it on the control when sidebar is collapsed", async () => {
     seedChats();
     render(
       <>
-        <TitleBar mode="agent" onModeChange={vi.fn()} />
+        <TitleBar
+          mode="agent"
+          agentNavigationCollapsed
+          onModeChange={vi.fn()}
+        />
         <LeftSidebar />
       </>,
     );
@@ -238,7 +257,11 @@ describe("TitleBar center chrome", () => {
     seedChats();
     render(
       <>
-        <TitleBar mode="agent" onModeChange={vi.fn()} />
+        <TitleBar
+          mode="agent"
+          agentNavigationCollapsed
+          onModeChange={vi.fn()}
+        />
         <LeftSidebar />
       </>,
     );
@@ -257,11 +280,15 @@ describe("TitleBar center chrome", () => {
     await waitFor(() => expect(titleSearch).toHaveFocus());
   });
 
-  it("opens one Chat search from the titlebar with persistent Agent navigation", async () => {
+  it("opens one Chat search from the titlebar when collapsed with persistent Agent navigation", async () => {
     seedChats();
     render(
       <>
-        <TitleBar mode="agent" onModeChange={vi.fn()} />
+        <TitleBar
+          mode="agent"
+          agentNavigationCollapsed
+          onModeChange={vi.fn()}
+        />
         <LeftSidebar />
       </>,
     );
@@ -298,7 +325,7 @@ describe("TitleBar center chrome", () => {
   it("consumes a titlebar request queued before the lazy Agent body mounts", async () => {
     seedChats();
     const { rerender } = render(
-      <TitleBar mode="agent" onModeChange={vi.fn()} />,
+      <TitleBar mode="agent" agentNavigationCollapsed onModeChange={vi.fn()} />,
     );
     const titleSearch = within(screen.getByRole("banner")).getByRole("button", {
       name: "Search chats",
@@ -308,7 +335,11 @@ describe("TitleBar center chrome", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     rerender(
       <>
-        <TitleBar mode="agent" onModeChange={vi.fn()} />
+        <TitleBar
+          mode="agent"
+          agentNavigationCollapsed
+          onModeChange={vi.fn()}
+        />
         <LeftSidebar />
       </>,
     );
@@ -328,7 +359,11 @@ describe("TitleBar center chrome", () => {
     seedChats();
     const view = (width: number) => (
       <div style={{ width }}>
-        <TitleBar mode="agent" onModeChange={vi.fn()} />
+        <TitleBar
+          mode="agent"
+          agentNavigationCollapsed
+          onModeChange={vi.fn()}
+        />
         <LeftSidebar />
       </div>
     );
@@ -451,8 +486,20 @@ describe("TitleBar Editor mode routing and Agent return-to-chat", () => {
     render(<Harness />);
     expect(screen.getByTestId("mode")).toHaveTextContent("agent");
 
+    // openAgentArtifact peeks in Agent mode without switching to Editor.
     await act(async () => {
       await openAgentArtifact({
+        owner: snapshotRef,
+        target: "workingTreeDiff",
+        resource: snapshotResource,
+      });
+    });
+    expect(screen.getByTestId("mode")).toHaveTextContent("agent");
+
+    // Explicit openAgentInEditor switches to Editor mode and captures return anchor.
+    await act(async () => {
+      await openAgentInEditor({
+        kind: "artifact",
         owner: snapshotRef,
         target: "workingTreeDiff",
         resource: snapshotResource,
@@ -481,10 +528,12 @@ describe("TitleBar Editor mode routing and Agent return-to-chat", () => {
     act(() => {
       openAgentFolderInEditor(snapshotRef, folder);
     });
-    expect(screen.getByTestId("mode")).toHaveTextContent("editor");
-    expect(useWorkbenchStore.getState().sidebarOpen).toBe(true);
-    expect(useWorkbenchStore.getState().sidebarView).toBe("explorer");
-    expect(useWorkbenchStore.getState().selectedResource).toEqual(folder);
+    await waitFor(() => {
+      expect(screen.getByTestId("mode")).toHaveTextContent("editor");
+      expect(useWorkbenchStore.getState().sidebarOpen).toBe(true);
+      expect(useWorkbenchStore.getState().sidebarView).toBe("explorer");
+      expect(useWorkbenchStore.getState().selectedResource).toEqual(folder);
+    });
     pane.remove();
   });
 

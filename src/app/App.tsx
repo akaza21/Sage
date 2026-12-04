@@ -22,9 +22,7 @@ const loadProjectCreation = () =>
 
 const markStartup = (name: string) => {
   const full = `sage-startup:${name}`;
-  if (performance.getEntriesByName(full).length === 0) {
-    performance.mark(full);
-  }
+  if (!performance.getEntriesByName(full).length) performance.mark(full);
 };
 
 const reportedMilestones = new Set<string>();
@@ -33,15 +31,16 @@ const reportLaunchMilestone = (
 ) => {
   if (!isTauriRuntime() || reportedMilestones.has(milestone)) return;
   reportedMilestones.add(milestone);
-  requestAnimationFrame(() => {
-    void invokeNative("mark_frontend_launch_milestone", { milestone }).catch(
-      () => {},
-    );
-  });
+  requestAnimationFrame(
+    () =>
+      void invokeNative("mark_frontend_launch_milestone", { milestone }).catch(
+        () => {},
+      ),
+  );
 };
 
 const markHarnessPresence = (harnesses: HarnessDefinition[]) => {
-  if (harnesses.some((harness) => harness.installState === "available"))
+  if (harnesses.some((h) => h.installState === "available"))
     markStartup("harness-presence");
 };
 
@@ -49,10 +48,7 @@ function listenEffect(subscribe: () => Promise<() => void>) {
   if (!isTauriRuntime()) return;
   let disposed = false;
   let unlisten: (() => void) | undefined;
-  void subscribe().then((removeListener) => {
-    if (disposed) removeListener();
-    else unlisten = removeListener;
-  });
+  void subscribe().then((stop) => (disposed ? stop() : (unlisten = stop)));
   return () => {
     disposed = true;
     unlisten?.();
@@ -143,26 +139,28 @@ export function App() {
   }, []);
 
   let content;
-  if (phase === "booting") {
+  if (phase !== "ready") {
     content = (
-      <main className="launch-screen" aria-live="polite">
+      <main
+        className="launch-screen"
+        aria-live={phase === "booting" ? "polite" : undefined}
+      >
         <SageMark className="brand-mark" />
-        <p>Opening Sage...</p>
-      </main>
-    );
-  } else if (phase === "error") {
-    content = (
-      <main className="launch-screen">
-        <SageMark className="brand-mark" />
-        <h1>Sage could not open</h1>
-        <p>{error ?? "An unknown startup error occurred."}</p>
-        <button
-          className="button"
-          type="button"
-          onClick={() => void initialize()}
-        >
-          Try again
-        </button>
+        {phase === "booting" ? (
+          <p>Opening Sage...</p>
+        ) : (
+          <>
+            <h1>Sage could not open</h1>
+            <p>{error ?? "An unknown startup error occurred."}</p>
+            <button
+              className="button"
+              type="button"
+              onClick={() => void initialize()}
+            >
+              Try again
+            </button>
+          </>
+        )}
       </main>
     );
   } else {

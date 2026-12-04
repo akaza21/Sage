@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { FileCode2 } from "../ui/leanIcons";
 import { useWorkbenchStore } from "../app/store";
-import { type WorkbenchTab } from "../domain/workbench";
 import { resourceKey, sameResource } from "../domain/resourceIdentity";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import { Notice } from "../ui/Notice";
@@ -10,57 +9,32 @@ import { renderFileOrDiffCanvas } from "./surfaceRegistry";
 import { isAgentArtifactTabKind } from "./workbenchWindowMode";
 
 const loadSettingsSurface = () =>
-  import("./SettingsSurface").then(({ SettingsSurface }) => ({
-    default: SettingsSurface,
-  }));
-
+  import("./SettingsSurface").then((m) => ({ default: m.SettingsSurface }));
 const loadSaveAllNotice = () =>
-  import("../features/files/SaveAllNotice").then(({ SaveAllNotice }) => ({
-    default: SaveAllNotice,
+  import("../features/files/SaveAllNotice").then((m) => ({
+    default: m.SaveAllNotice,
   }));
-
 const loadEditorReview = () => import("./editorReviewLazy");
 const loadEditorDiffReview = () =>
-  loadEditorReview().then(({ EditorDiffReviewCanvas }) => ({
-    default: EditorDiffReviewCanvas,
-  }));
+  loadEditorReview().then((m) => ({ default: m.EditorDiffReviewCanvas }));
 const loadEditorChatPopover = () =>
-  loadEditorReview().then(({ EditorChatPopover }) => ({
-    default: EditorChatPopover,
-  }));
+  loadEditorReview().then((m) => ({ default: m.EditorChatPopover }));
 
 export default ActiveEditorCanvas;
-
-function PlaceholderSurface({ tab }: { tab: WorkbenchTab }) {
-  return (
-    <section className="placeholder-surface">
-      <FileCode2 size={32} strokeWidth={1.4} aria-hidden="true" />
-      <h1>{tab.title}</h1>
-      <p>
-        This legacy tab type is unavailable in this beta. Close it and use the
-        current workbench controls.
-      </p>
-    </section>
-  );
-}
 
 export function ActiveEditorCanvas({
   onOpenAgent,
 }: {
   onOpenAgent: () => void;
 }) {
-  const tabs = useWorkbenchStore((state) => state.tabs);
-  const activeTabId = useWorkbenchStore((state) => state.activeTabId);
-  const repositoryMutationError = useWorkbenchStore(
-    (state) => state.repositoryMutationError,
-  );
-  const sourceControlOpen = useWorkbenchStore(
-    (state) => state.sidebarOpen && state.sidebarView === "sourceControl",
+  const tabs = useWorkbenchStore((s) => s.tabs);
+  const activeTabId = useWorkbenchStore((s) => s.activeTabId);
+  const repoErr = useWorkbenchStore((s) => s.repositoryMutationError);
+  const scOpen = useWorkbenchStore(
+    (s) => s.sidebarOpen && s.sidebarView === "sourceControl",
   );
   const saveAllFailed = useWorkbenchStore(
-    (state) =>
-      !!state.saveAllReport &&
-      state.saveAllReport.projectId === state.project?.id,
+    (s) => !!s.saveAllReport && s.saveAllReport.projectId === s.project?.id,
   );
   const [reviewActive, setReviewActive] = useState(
     () =>
@@ -73,46 +47,53 @@ export function ActiveEditorCanvas({
     window.addEventListener("sage:editor-review-change", sync);
     return () => window.removeEventListener("sage:editor-review-change", sync);
   }, []);
-  const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const editorTab =
     activeTab && isAgentArtifactTabKind(activeTab.kind) ? activeTab : null;
-  const contextualMutationError =
+  const mutErr =
     editorTab?.resource &&
-    repositoryMutationError &&
-    !sourceControlOpen &&
-    sameResource(editorTab.resource, repositoryMutationError.resource)
-      ? repositoryMutationError
+    repoErr &&
+    !scOpen &&
+    sameResource(editorTab.resource, repoErr.resource)
+      ? repoErr
       : null;
-  const rawCanvas = editorTab ? renderFileOrDiffCanvas(editorTab) : null;
-  const canvas =
-    reviewActive && editorTab?.kind === "diff" && rawCanvas ? (
-      <LazyModuleBoundary
-        label="Diff review"
-        load={loadEditorDiffReview}
-        fallback={rawCanvas}
-        render={(EditorDiffReviewCanvas) => (
-          <EditorDiffReviewCanvas tab={editorTab} onOpenAgent={onOpenAgent}>
-            {rawCanvas}
-          </EditorDiffReviewCanvas>
-        )}
-      />
-    ) : (
-      rawCanvas
-    );
-  const showEditorEmpty =
+  const showEmpty =
     !editorTab &&
     (!activeTab || activeTab.kind === "chat" || activeTab.kind === "browser");
-
+  const inner = (
+    <>
+      {editorTab ? renderFileOrDiffCanvas(editorTab) : null}
+      {activeTab?.kind === "settings" ? (
+        <LazyModuleBoundary
+          label="Settings"
+          load={loadSettingsSurface}
+          render={(S) => <S />}
+        />
+      ) : null}
+      {!showEmpty &&
+      !editorTab &&
+      activeTab &&
+      activeTab.kind !== "settings" ? (
+        <section className="placeholder-surface">
+          <FileCode2 size={32} strokeWidth={1.4} aria-hidden="true" />
+          <h1>{activeTab.title}</h1>
+          <p>
+            This legacy tab type is unavailable in this beta. Close it and use
+            the current workbench controls.
+          </p>
+        </section>
+      ) : null}
+      {showEmpty ? <EditorWelcome onOpenAgent={onOpenAgent} /> : null}
+    </>
+  );
   return (
     <div
-      className={`active-canvas${contextualMutationError || saveAllFailed ? " active-canvas--noticed" : ""}`}
+      className={`active-canvas${mutErr || saveAllFailed ? " active-canvas--noticed" : ""}`}
       role="tabpanel"
     >
-      {contextualMutationError ? (
-        // Source Control owns the explanation, even for a filtered-out
-        // repository; the editor only points there.
+      {mutErr ? (
         <Notice
-          identity={`repository-mutation-link:${resourceKey(contextualMutationError.resource)}`}
+          identity={`repository-mutation-link:${resourceKey(mutErr.resource)}`}
           severity="warning"
           announce={false}
           message="Source Control has a problem with this file."
@@ -128,30 +109,29 @@ export function ActiveEditorCanvas({
           label="Save All"
           load={loadSaveAllNotice}
           fallback={null}
-          render={(SaveAllNotice) => <SaveAllNotice />}
+          render={(N) => <N />}
         />
       ) : null}
-      {canvas}
-      {activeTab?.kind === "settings" ? (
+      {reviewActive ? (
         <LazyModuleBoundary
-          label="Settings"
-          load={loadSettingsSurface}
-          render={(SettingsSurface) => <SettingsSurface />}
+          label="Diff review"
+          load={loadEditorDiffReview}
+          fallback={inner}
+          render={(D) => (
+            <D tab={activeTab} onOpenAgent={onOpenAgent}>
+              {inner}
+            </D>
+          )}
         />
-      ) : null}
-      {!showEditorEmpty &&
-      !editorTab &&
-      activeTab &&
-      activeTab.kind !== "settings" ? (
-        <PlaceholderSurface tab={activeTab} />
-      ) : null}
-      {showEditorEmpty ? <EditorWelcome onOpenAgent={onOpenAgent} /> : null}
+      ) : (
+        inner
+      )}
       {reviewActive ? (
         <LazyModuleBoundary
           label="Agent chat"
           load={loadEditorChatPopover}
           fallback={null}
-          render={(EditorChatPopover) => <EditorChatPopover />}
+          render={(P) => <P />}
         />
       ) : null}
     </div>

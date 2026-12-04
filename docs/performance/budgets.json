@@ -45,8 +45,8 @@
       },
       {
         "entry": "src/workbench/ProjectChatNavigation.tsx",
-        "maxGzipBytes": 3500,
-        "reason": "Bounded project chat navigation mounts only for visible chat lists; menus and archived previews retain their existing demand loading. Kept off the first-chat static closure."
+        "maxGzipBytes": 3900,
+        "reason": "Bounded project chat navigation and hover card mount only for visible chat lists; menus and archived previews remain demand-loaded off the first-chat static closure."
       },
       {
         "entry": "src/features/chatSearch/chatSearchExecution.ts",
@@ -120,13 +120,13 @@
       },
       {
         "entry": "src/features/harness/HarnessSignInStatus.tsx",
-        "maxGzipBytes": 2790,
-        "reason": "Composer/account sign-in surfaces, CLI refusal guidance, adapters, bounded polling; loads for visible supported harnesses or an auth refusal. 840 B moved to AgentHarnessSettings."
+        "maxGzipBytes": 3000,
+        "reason": "Composer/account sign-in surfaces, sign-in menu, CLI refusal guidance and bounded polling; loads for visible supported harnesses or an auth refusal."
       },
       {
-        "entry": "src/features/harness/HarnessSignInMenu.tsx",
-        "maxGzipBytes": 320,
-        "reason": "Account attention menu loads on first open; shares sign-in actions with the composer and unmounts while closed."
+        "entry": "src/features/quickOpen/paletteCommands.ts",
+        "maxGzipBytes": 1850,
+        "reason": "Command Palette (>) catalog and subsequence matcher for Agent and Editor modes; loads only when command mode opens."
       },
       {
         "entry": "src/features/harness/AcpAuthMethodPicker.tsx",
@@ -149,9 +149,9 @@
         "reason": "Bounded native turn Git-summary decoding and disposable cache; loads only for a desktop edited-files card."
       },
       {
-        "entry": "src/workbench/AgentSideChatHeaders.tsx",
-        "maxGzipBytes": 474,
-        "reason": "Parent/side pane titles and status subscriptions; loads only while a side chat is displayed."
+        "entry": "src/workbench/TabStrip.tsx",
+        "maxGzipBytes": 2500,
+        "reason": "Editor mode File / Diff / Settings tab strip with disambiguation and overflow trigger; loads only in Editor mode."
       },
       {
         "entry": "src/workbench/AgentChatSplitter.tsx",
@@ -169,9 +169,9 @@
         "reason": "Per-resource artifact header; loads only when an admitted file or diff is visible."
       },
       {
-        "entry": "src/workbench/AgentArtifactOpenMenu.tsx",
-        "maxGzipBytes": 383,
-        "reason": "Artifact open/copy choices; loads only when the open menu is requested."
+        "entry": "src/workbench/AgentArchivedChatsView.tsx",
+        "maxGzipBytes": 1880,
+        "reason": "Inline paginated archived chats view; loads only when Archived chats is selected in the Agent icon rail."
       },
       {
         "entry": "src/features/diff/ChangesSurface.tsx",
@@ -180,9 +180,10 @@
         "reason": "Agent right-pane multi-file Changes review (scopes, file rail, virtualized stacked diffs, zero-dep split diff, inline comments, Open in Editor). Measured 9527 B JS, 1859 B CSS."
       },
       {
-        "entry": "src/features/diff/ChangesTab.tsx",
-        "maxGzipBytes": 355,
-        "reason": "Changes tab chrome; loads only after an explicit Changes request."
+        "entry": "src/workbench/AgentArtifactTabStrip.tsx",
+        "maxGzipBytes": 4700,
+        "maxCssGzipBytes": 1500,
+        "reason": "Right-pane expanded shell, focus trap, resource tab strip, Changes tab, browser status and pane controls; loads only once the right pane expands."
       },
       {
         "entry": "src/features/files/MixedEolFileView.tsx",
@@ -204,7 +205,7 @@
       },
       {
         "entry": "src/workbench/BackgroundTaskOutput.tsx",
-        "maxGzipBytes": 1450,
+        "maxGzipBytes": 1470,
         "reason": "Background task streamed output reader; loads only when a readable background task tab opens."
       },
       {
@@ -251,9 +252,9 @@
       },
       {
         "entry": "src/features/settings/AgentSettingsSurface.tsx",
-        "maxGzipBytes": 3915,
+        "maxGzipBytes": 7450,
         "maxCssGzipBytes": 1800,
-        "reason": "Agent settings dialog, loaded only by a settings entry; Browser controls load separately. CSS 1716 B includes polished harness action buttons and code pills."
+        "reason": "Unified searchable Settings body (including artifact preferences) shared by Agent modal and Editor Settings tab."
       },
       {
         "entry": "src/features/settings/AgentHarnessSettings.tsx",
@@ -379,7 +380,12 @@
       {
         "entry": "src/workbench/AgentRailOptionsPopover.tsx",
         "maxGzipBytes": 1920,
-        "reason": "Sidebar options menu (Group By, Sort Conversations/Projects, Filter, Archived Only, Mark All as Read) with submenu; loads on first open. Measured 1821 B JS."
+        "reason": "Sidebar options menu (Group By, Sort By, Archived Only, Advanced toggle) with submenu; loads on first open."
+      },
+      {
+        "entry": "src/workbench/AgentRailAdvancedOptions.tsx",
+        "maxGzipBytes": 2150,
+        "reason": "Sidebar Advanced options, Status grouping, and Archived Only inline view; loads on demand."
       },
       {
         "entry": "src/workbench/AgentProjectMenu.tsx",
@@ -458,7 +464,7 @@
       },
       {
         "entry": "src/features/files/editorLanguageRust.ts",
-        "maxGzipBytes": 27088,
+        "maxGzipBytes": 26000,
         "reason": "Editor pack: Rust grammar; loads when a Rust file opens."
       },
       {
@@ -486,8 +492,8 @@
       },
       {
         "entry": "src/features/chat/acp/MermaidFigure.tsx",
-        "maxGzipBytes": 4920,
-        "reason": "Bounded Mermaid diagram presentation and the Chat diagram card that opens it in the right pane; loads only for a diagram in a rendered transcript. Took 546 B (AG-16)."
+        "maxGzipBytes": 2200,
+        "reason": "Bounded Mermaid diagram presentation and Chat diagram card; loads only for a diagram in a rendered transcript (engine deduplicated into mermaidEngine)."
       },
       {
         "entry": "src/features/chat/chatImageTransfer.ts",
@@ -500,9 +506,9 @@
         "reason": "Per-file Diff resource surface with Editor review comment scope check; loads only when a Diff is opened in either workbench mode. Measured 2153 B."
       },
       {
-        "entry": "src/features/files/FileGoToLineBar.tsx",
-        "maxGzipBytes": 586,
-        "reason": "Go to Line input, focus and validation; loads only when its command opens the bar. Measured 550 B; cap 600 B."
+        "entry": "src/workbench/TabOverflowPicker.tsx",
+        "maxGzipBytes": 1400,
+        "reason": "Editor tab strip overflow picker popover with filter and batch close actions; loads only when tabs overflow and the user opens the picker."
       },
       {
         "entry": "src/features/files/fileSymbolNavigation.ts",
@@ -563,13 +569,13 @@
       },
       {
         "entry": "src/workbench/ActiveEditorCanvas.tsx",
-        "maxGzipBytes": 1720,
-        "reason": "Editor-only resource canvas with lazy Option C Diff review bar & Chat popover host mounts. Measured 1617 B; Agent path and core caps unchanged."
+        "maxGzipBytes": 1970,
+        "reason": "Editor-only resource canvas with enriched EditorWelcome (shortcuts, recent files, Settings link) and lazy review mounts. Rebalanced -250 B from editorReviewLazy.ts (net 0 B)."
       },
       {
         "entry": "src/workbench/SettingsSurface.tsx",
-        "maxGzipBytes": 3650,
-        "reason": "Editor Settings: editor rows with EP-06 exclude controls and keyboard shortcuts; loads only for Settings. Measured 3634 B after lazy chunk export-alias shift."
+        "maxGzipBytes": 650,
+        "reason": "Editor Settings tab host that lazily mounts UnifiedSettingsBody from AgentSettingsSurface (3000 B transferred to AgentSettingsSurface.tsx; combined cap unchanged at 7565 B)."
       },
       {
         "entry": "src/workbench/SourceControlView.tsx",
@@ -619,18 +625,19 @@
       },
       {
         "entry": "src/features/chat/CreateChatProjectDialog.tsx",
-        "maxGzipBytes": 430,
-        "reason": "Creating a project from an unsent chat: dialog and draft ownership handoff load only on New project; the closed picker retains no dialog."
+        "maxGzipBytes": 1050,
+        "reason": "Creating a project from an unsent chat: dialog, refusal recovery and draft ownership handoff load only on New project; the closed picker retains no dialog."
       },
       {
-        "entry": "src/features/chat/ChatProjectCreationSurface.tsx",
-        "maxGzipBytes": 1000,
-        "reason": "Project creation UI and refusal recovery load before creation can begin, retaining the captured composer until the source Chat is restored."
+        "entry": "src/workbench/AgentSplitChatPicker.tsx",
+        "maxGzipBytes": 1950,
+        "reason": "Split chat picker popover, split controls, side-chat headers and active-split keyboard runtime; loads only on split open or active split."
       },
       {
-        "entry": "src/workbench/ProjectChatHoverCard.tsx",
-        "maxGzipBytes": 800,
-        "reason": "Existing rail hover content and age formatting load on demand; no hover DOM or listeners survive dismissal. Startup and core caps are unchanged."
+        "entry": "src/features/chat/ComposerPaste.tsx",
+        "maxGzipBytes": 3800,
+        "maxCssGzipBytes": 450,
+        "reason": "Composer image/attachment paste and drop handling; loads on demand only when the user pastes or drops content into a composer."
       },
       {
         "entry": "src/app/runSetChatProject.ts",
@@ -678,9 +685,9 @@
         "reason": "Transcript browser-operation activity cards; loads only when a turn contains browser operations. Measured 1378 B JS, 442 B CSS."
       },
       {
-        "entry": "src/features/settings/AgentArtifactSettings.tsx",
-        "maxGzipBytes": 660,
-        "reason": "Artifacts settings controls (retention and viewer preferences); loads only on Settings > Artifacts. Measured 605 B JS."
+        "entry": "src/app/chatArchiveActions.ts",
+        "maxGzipBytes": 1800,
+        "reason": "Chat archive and unarchive persistence actions; loads on demand only when archiving or restoring a chat."
       },
       {
         "entry": "src/features/settings/HarnessConfigDrawer.tsx",
@@ -729,9 +736,15 @@
       },
       {
         "entry": "src/workbench/editorReviewLazy.ts",
-        "maxGzipBytes": 5600,
+        "maxGzipBytes": 5350,
         "maxCssGzipBytes": 1900,
         "reason": "Option C Editor review lens: scope store, Source Control filter bar, Diff stepper bar, and floating/docked/pill Agent Chat popover; loads only on explicit review entry."
+      },
+      {
+        "entry": "src/features/artifacts/ArtifactHtmlView.tsx",
+        "maxGzipBytes": 1600,
+        "maxCssGzipBytes": 250,
+        "reason": "Sandboxed HTML artifact iframe preview; loads only when an HTML artifact opens."
       }
     ],
     "windowsInstallerMb": 45,

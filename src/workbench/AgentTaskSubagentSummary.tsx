@@ -1,4 +1,5 @@
 import type { AcpChatPage } from "../domain/acpProjection";
+import "./agent-subagent-summary.css";
 import { liveAgent, type RecentAgent } from "./agentArtifactTabPresentation";
 import { SubagentResourceRows } from "./SubagentResourceRows";
 

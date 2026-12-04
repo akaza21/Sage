@@ -1,29 +1,23 @@
-import {
-  ChevronDown,
-  Folder,
-  FolderOpen,
-  Plus,
-  SquarePen,
-} from "../ui/leanIcons";
-
+import { Folder, FolderOpen, Plus, SquarePen } from "../ui/leanIcons";
 import { useState, type ReactNode } from "react";
 
-import { lazyParts } from "../features/chat/lazyParts";
 import { useWorkbenchStore } from "../app/store";
 import { useChatReadMarks } from "../features/chat/acp/chatReadMarks";
+import { lazyParts } from "../features/chat/lazyParts";
 import type { AgentRailChatItem, AgentRailProjectGroup } from "./agentChatRail";
 import {
   MAX_AGENT_RAIL_PROJECT_PREVIEW_CHATS,
   visibleProjectChats,
 } from "./agentChatRail";
 import type * as ProjectMenuChunk from "./AgentProjectMenu";
+import type * as AdvancedChunk from "./AgentRailAdvancedOptions";
+import type * as ArchivedViewChunk from "./AgentArchivedChatsView";
 import { AgentRailOptionsMenu } from "./AgentRailOptionsMenu";
+import { AgentRailSection } from "./AgentRailSection";
 import type { AgentPanelView } from "./agentPanelView";
 import {
-  compareAgentRailViewChats,
   matchesAgentRailFilter,
   orderAgentRailProjects,
-  type AgentRailOrdering,
 } from "./agentRailStatusView";
 import {
   agentRailSectionCollapsed,
@@ -31,83 +25,49 @@ import {
   type AgentRailViewPrefs,
 } from "./agentRailViewPrefs";
 import type * as RecentChatsChunk from "./AgentRecentChats";
+import type * as CollapsedStatusChunk from "./CollapsedProjectStatus";
 import type * as NavigationChunk from "./ProjectChatNavigation";
+
 const NavigationPart = lazyParts<
   Omit<typeof NavigationChunk, "openChatWhenSettled">
 >(() => import("./ProjectChatNavigation"));
-
-import type * as CollapsedStatusChunk from "./CollapsedProjectStatus";
 const CollapsedStatusPart = lazyParts<typeof CollapsedStatusChunk>(
   () => import("./CollapsedProjectStatus"),
 );
-
 const RecentChatsPart = lazyParts<typeof RecentChatsChunk>(
   () => import("./AgentRecentChats"),
 );
 const ProjectMenuPart = lazyParts<typeof ProjectMenuChunk>(
   () => import("./AgentProjectMenu"),
 );
+const AdvancedPart = lazyParts<
+  Pick<typeof AdvancedChunk, "AgentRailSpecialView" | "AgentRailAutoPinWatcher">
+>(() => import("./AgentRailAdvancedOptions"));
+const ArchivedViewPart = lazyParts<
+  Pick<typeof ArchivedViewChunk, "AgentArchivedChatsView">
+>(() => import("./AgentArchivedChatsView"));
 
-function AgentRailSection({
-  id,
-  label,
-  collapsible = true,
-  actions,
-  children,
-}: {
-  id: string;
-  label: string;
-  collapsible?: boolean;
-  actions?: ReactNode;
-  children: ReactNode;
-}) {
-  const collapsed = collapsible && agentRailSectionCollapsed(id);
-  return (
-    <section className="agent-rail-section" aria-label={label}>
-      <div className="agent-rail-section__header">
-        {collapsible ? (
-          <button
-            className="agent-rail-section__disclosure"
-            type="button"
-            aria-expanded={!collapsed}
-            onClick={() => toggleAgentRailSection(id)}
-          >
-            <span>{label}</span>
-            <ChevronDown
-              className="agent-rail-section__chevron"
-              size={12}
-              aria-hidden="true"
-            />
-          </button>
-        ) : (
-          <h2 className="agent-rail-section__label" tabIndex={-1}>
-            {label}
-          </h2>
-        )}
-        {actions ? (
-          <div className="agent-rail-section__actions">{actions}</div>
-        ) : null}
-      </div>
-      {collapsed ? null : children}
-    </section>
-  );
-}
+const subNode = (text: string | null | undefined) =>
+  text ? (
+    <span className="project-chat__subtitle">
+      <Folder size={11} aria-hidden="true" />
+      <span>{text}</span>
+    </span>
+  ) : null;
 
 function ProjectEntry({
   group,
   selected,
   currentChatId,
-  ordering,
-  createChat,
-  switchProject,
+  prefs,
+  currentBranch,
   onShowAll,
 }: {
   group: AgentRailProjectGroup;
   selected: boolean;
   currentChatId: string | null;
-  ordering: AgentRailOrdering;
-  createChat: (projectId?: string) => Promise<unknown>;
-  switchProject: (projectId: string) => Promise<unknown>;
+  prefs: AgentRailViewPrefs;
+  currentBranch?: string | null;
   onShowAll: (projectId: string) => void;
 }) {
   const expanded = !agentRailSectionCollapsed(`project:${group.id}`);
@@ -115,7 +75,7 @@ function ProjectEntry({
   const chats = visibleProjectChats(
     group.chats,
     selected ? currentChatId : null,
-    ordering,
+    prefs.ordering,
     showAll,
   );
   const hidden =
@@ -131,7 +91,9 @@ function ProjectEntry({
         ? { label: "Show less", onClick: () => setShowAll(false) }
         : undefined;
   const FolderIcon = expanded && group.chats.length > 0 ? FolderOpen : Folder;
-  const newChat = () => void createChat(group.id);
+  const { openNewChatDraft, switchProject } = useWorkbenchStore.getState();
+  const newChat = () => void openNewChatDraft(group.id);
+  const accessible = group.accessibleLabel ?? group.name;
   return (
     <div className="project-entry">
       <div className="project-entry__header">
@@ -139,8 +101,8 @@ function ProjectEntry({
           className={`project-row ${selected ? "project-row--active" : ""}`}
           type="button"
           aria-current={selected ? "page" : undefined}
-          title={group.accessibleLabel ?? group.name}
-          aria-label={`Project ${group.accessibleLabel ?? group.name}`}
+          title={accessible}
+          aria-label={`Project ${accessible}`}
           aria-expanded={expanded}
           onClick={() => toggleAgentRailSection(`project:${group.id}`)}
         >
@@ -186,7 +148,10 @@ function ProjectEntry({
           archived={selected ? undefined : group.archived}
           more={more}
           selected={selected}
-          projectChatCount={group.totalChatCount ?? group.chats.length}
+          projectChatCount={totalCount}
+          subtitle={subNode(
+            prefs.showSubtitle && selected ? currentBranch : null,
+          )}
         />
       ) : null}
     </div>
@@ -204,9 +169,7 @@ export function AgentRailSections({
   currentProjectId,
   currentChatId,
   prefs,
-  createChat,
   onCreateProject,
-  switchProject,
   onShowMore,
 }: {
   view?: AgentPanelView;
@@ -219,37 +182,31 @@ export function AgentRailSections({
   currentProjectId: string | null;
   currentChatId: string | null;
   prefs: AgentRailViewPrefs;
-  createChat: (projectId?: string) => Promise<unknown>;
   onCreateProject: () => void;
-  switchProject: (projectId: string) => Promise<unknown>;
   onShowMore: (projectId: string) => void;
 }) {
-  const activeArchived = useWorkbenchStore((state) => state.archivedChats);
+  const activeArchived = useWorkbenchStore((s) => s.archivedChats);
+  const rawBranch = useWorkbenchStore(
+    (s) => s.selectedRepositoryStatus?.branch,
+  );
+  const currentBranch =
+    rawBranch && !rawBranch.endsWith(" (detached)") ? rawBranch : null;
   const readMarks = useChatReadMarks();
   const allFilter = prefs.chatFilter === "all";
+  const match = (chat: AgentRailChatItem["chat"]) =>
+    matchesAgentRailFilter(chat, prefs.chatFilter, readMarks);
   const sortedProjects = orderAgentRailProjects(
     allFilter
       ? projects
-      : projects.map((group) => ({
-          ...group,
-          chats: group.chats.filter((chat) =>
-            matchesAgentRailFilter(chat, prefs.chatFilter, readMarks),
-          ),
-        })),
+      : projects.map((g) => ({ ...g, chats: g.chats.filter(match) })),
     prefs.projectSort,
   );
   const filterItems = (items: ReadonlyArray<AgentRailChatItem>) =>
-    allFilter
-      ? items
-      : items.filter((item) =>
-          matchesAgentRailFilter(item.chat, prefs.chatFilter, readMarks),
-        );
+    allFilter ? items : items.filter((i) => match(i.chat));
   const visibleRecent = filterItems(recent);
   const visibleAll = filterItems(all);
   const archived = unscoped.filter(
-    (group) =>
-      (group.id === currentProjectId ? activeArchived : group.archived).length >
-      0,
+    (g) => (g.id === currentProjectId ? activeArchived : g.archived).length > 0,
   );
   const actions = (
     <>
@@ -264,6 +221,11 @@ export function AgentRailSections({
       </button>
     </>
   );
+  const listProps = {
+    currentProjectId,
+    currentBranch,
+    showSubtitle: prefs.showSubtitle,
+  };
   const pinnedSection =
     pinned.length > 0 ? (
       <AgentRailSection id="pinned" label="Pinned">
@@ -279,37 +241,22 @@ export function AgentRailSections({
               flat
               projectChatCount={item.projectChatCount}
               allowArchiveLast={item.isInternal}
+              subtitle={subNode(
+                prefs.showSubtitle && !item.isInternal
+                  ? item.projectId === currentProjectId && currentBranch
+                    ? `${item.projectName} · ${currentBranch}`
+                    : item.projectName
+                  : null,
+              )}
             />
           ))}
         </div>
       </AgentRailSection>
     ) : null;
-
   const onSearchMore =
     allOverflowProjectId === null
       ? undefined
       : () => onShowMore(allOverflowProjectId);
-
-  if (view === "recent") {
-    const byRecency = [...pinned, ...all].sort((left, right) =>
-      compareAgentRailViewChats(left.chat, right.chat, "recency"),
-    );
-    return (
-      <AgentRailSection
-        id="recent-all"
-        label="Recent chats"
-        collapsible={false}
-      >
-        <RecentChatsPart
-          part="AgentRecentChats"
-          items={byRecency}
-          currentProjectId={currentProjectId}
-          onSearchMore={onSearchMore}
-        />
-      </AgentRailSection>
-    );
-  }
-
   const projectsSection = (
     <AgentRailSection id="projects" label="Projects" actions={actions}>
       {sortedProjects.map((group) => (
@@ -318,9 +265,8 @@ export function AgentRailSections({
           group={group}
           selected={group.id === currentProjectId}
           currentChatId={currentChatId}
-          ordering={prefs.ordering}
-          createChat={createChat}
-          switchProject={switchProject}
+          prefs={prefs}
+          currentBranch={currentBranch}
           onShowAll={onShowMore}
         />
       ))}
@@ -331,56 +277,81 @@ export function AgentRailSections({
       ) : null}
     </AgentRailSection>
   );
-  if (view === "projects") return projectsSection;
-
-  return (
-    <>
-      {pinnedSection}
-      {prefs.organize === "list" ? (
-        <AgentRailSection
-          id="recent"
-          label="Conversations"
-          collapsible={false}
+  const specialMode =
+    view === "recent"
+      ? "recent"
+      : view === "home" && prefs.archivedOnly
+        ? "archived"
+        : view === "home" && prefs.organize === "status"
+          ? "status"
+          : null;
+  let body: ReactNode;
+  if (view === "archived") {
+    body = <ArchivedViewPart part="AgentArchivedChatsView" />;
+  } else if (specialMode) {
+    body = (
+      <>
+        {specialMode === "status" ? pinnedSection : null}
+        <AdvancedPart
+          part="AgentRailSpecialView"
+          mode={specialMode}
+          Section={AgentRailSection}
+          groups={specialMode === "archived" ? [...projects, ...unscoped] : []}
+          items={specialMode === "recent" ? [...pinned, ...all] : visibleAll}
+          archived={specialMode === "status" ? archived : []}
+          onSearchMore={onSearchMore}
           actions={actions}
-        >
-          <RecentChatsPart
-            part="AgentRecentChats"
-            items={visibleAll}
-            groups={archived}
-            currentProjectId={currentProjectId}
-            onSearchMore={onSearchMore}
-          />
-        </AgentRailSection>
-      ) : (
-        <>
-          {projectsSection}
-          {visibleRecent.length === 0 && archived.length === 0 ? null : (
-            <AgentRailSection
-              id="recent"
-              label="Conversations"
-              collapsible={false}
-              actions={
+          {...listProps}
+        />
+      </>
+    );
+  } else if (view === "projects") {
+    body = projectsSection;
+  } else {
+    const listMode = prefs.organize === "list";
+    body = (
+      <>
+        {pinnedSection}
+        {listMode ? null : projectsSection}
+        {listMode || visibleRecent.length > 0 || archived.length > 0 ? (
+          <AgentRailSection
+            id="recent"
+            label="Chats"
+            collapsible={false}
+            actions={
+              listMode ? (
+                actions
+              ) : (
                 <button
                   type="button"
-                  aria-label="New conversation"
+                  aria-label="New chat"
                   data-tooltip=""
-                  onClick={() => void createChat()}
+                  onClick={() =>
+                    void useWorkbenchStore.getState().openNewChatDraft()
+                  }
                 >
                   <Plus size={14} aria-hidden="true" />
                 </button>
-              }
-            >
-              <RecentChatsPart
-                part="AgentRecentChats"
-                items={visibleRecent}
-                groups={archived}
-                currentProjectId={currentProjectId}
-                recent
-              />
-            </AgentRailSection>
-          )}
-        </>
-      )}
+              )
+            }
+          >
+            <RecentChatsPart
+              part="AgentRecentChats"
+              items={listMode ? visibleAll : visibleRecent}
+              groups={archived}
+              recent={!listMode}
+              onSearchMore={listMode ? onSearchMore : undefined}
+              {...listProps}
+            />
+          </AgentRailSection>
+        ) : null}
+      </>
+    );
+  }
+  return (
+    <>
+      {prefs.autoPin ? <AdvancedPart part="AgentRailAutoPinWatcher" /> : null}
+      {body}
     </>
   );
 }

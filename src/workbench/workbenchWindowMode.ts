@@ -1,4 +1,5 @@
 import type { TabKind } from "../domain/chat";
+import type { ResourceRef } from "../domain/workbench";
 
 export const WORKBENCH_WINDOW_MODES = ["agent", "editor"] as const;
 
@@ -31,13 +32,7 @@ export function agentCenterNeedsDraft(
   tabs: ReadonlyArray<AgentCenterScanTab>,
   _activeTabId: string | null,
 ): boolean {
-  return !firstChatTabId(tabs);
-}
-
-function firstChatTabId(
-  tabs: ReadonlyArray<AgentCenterScanTab>,
-): string | null {
-  return collectChatTabIds(tabs)[0] ?? null;
+  return !collectChatTabIds(tabs)[0];
 }
 
 export function collectChatTabIds(
@@ -86,54 +81,95 @@ export interface AgentChatReturnAnchor {
   chatId: string;
   scrollTop: number;
   pauseFollow: boolean;
+  agentArtifactExpanded: boolean;
+  agentArtifactMaximized: boolean;
 }
 
+export interface AgentRightPaneSnapshot {
+  expanded: boolean;
+  maximized: boolean;
+}
+
+export interface AgentRightPaneController {
+  read: () => AgentRightPaneSnapshot;
+  restore: (snapshot: AgentRightPaneSnapshot) => void;
+}
+
+export interface EditorReviewReturnBridge {
+  readChatId: (projectId: string | null) => string | null;
+  clear: () => void;
+  notifyActiveResource: (chatId: string, resource: ResourceRef) => void;
+}
+
+type ReturnHandler = (
+  projectId: string | null,
+  fallbackOpenAgent?: () => void,
+) => void;
+
+let currentMode: WorkbenchWindowMode = DEFAULT_WORKBENCH_WINDOW_MODE;
 let modeSetter: ((mode: WorkbenchWindowMode) => void) | null = null;
-let returnAnchor: AgentChatReturnAnchor | null = null;
 let settingsOpenPending = false;
+let returningToAgent = false;
+let rightPaneController: AgentRightPaneController | null = null;
+let editorReviewBridge: EditorReviewReturnBridge | null = null;
+let returnHandler: ReturnHandler | null = null;
 
-export function pendingSettingsOpen(next?: boolean) {
-  if (next !== undefined) settingsOpenPending = next;
-  return settingsOpenPending;
-}
-
-export function agentChatMessageList(chatId: string): HTMLElement | null {
-  if (typeof document === "undefined") return null;
-  for (const pane of document.querySelectorAll<HTMLElement>(
-    ".agent-chat-pane",
-  )) {
-    if (pane.dataset.chatId === chatId) {
-      return pane.querySelector<HTMLElement>(".message-list");
-    }
-  }
-  return null;
-}
-
-export function registerWorkbenchModeSetter(
+export const currentWorkbenchWindowMode = () => currentMode;
+export const syncWorkbenchWindowMode = (mode: WorkbenchWindowMode) => {
+  currentMode = mode;
+};
+export const switchWorkbenchWindowMode = (
+  mode: WorkbenchWindowMode,
+  fallback?: () => void,
+) => {
+  currentMode = mode;
+  if (modeSetter) modeSetter(mode);
+  else fallback?.();
+};
+export const registerWorkbenchModeSetter = (
   setter: ((mode: WorkbenchWindowMode) => void) | null,
-) {
+) => {
   modeSetter = setter;
   return () => {
     if (modeSetter === setter) modeSetter = null;
   };
-}
-
-export function enterEditorModeFromChat(projectId: string, chatId: string) {
-  const list = agentChatMessageList(chatId);
-  const scrollTop = list?.scrollTop ?? 0;
-  returnAnchor = {
-    projectId,
-    chatId,
-    scrollTop,
-    pauseFollow: Boolean(
-      list && list.scrollHeight - scrollTop - list.clientHeight > 64,
-    ),
+};
+export const registerAgentRightPaneController = (
+  controller: AgentRightPaneController | null,
+) => {
+  rightPaneController = controller;
+  return () => {
+    if (rightPaneController === controller) rightPaneController = null;
   };
-  modeSetter?.("editor");
-}
-
-export function takeAgentChatReturnAnchor(projectId: string | null) {
-  const anchor = returnAnchor;
-  returnAnchor = null;
-  return anchor && anchor.projectId === projectId ? anchor : null;
-}
+};
+export const getAgentRightPaneController = () => rightPaneController;
+export const registerEditorReviewReturnBridge = (
+  bridge: EditorReviewReturnBridge | null,
+) => {
+  editorReviewBridge = bridge;
+};
+export const getEditorReviewReturnBridge = () => editorReviewBridge;
+export const registerReturnToAgentHandler = (handler: ReturnHandler) => {
+  returnHandler = handler;
+};
+export const notifyEditorReviewActiveResource = (
+  chatId: string,
+  resource: ResourceRef,
+) => editorReviewBridge?.notifyActiveResource(chatId, resource);
+export const markReturningToAgent = () => {
+  returningToAgent = true;
+};
+export const consumeReturningToAgent = () => {
+  if (!returningToAgent) return false;
+  returningToAgent = false;
+  return true;
+};
+export const pendingSettingsOpen = (next?: boolean) =>
+  next !== undefined ? (settingsOpenPending = next) : settingsOpenPending;
+export const returnToAgentMode = (
+  projectId: string | null,
+  fallbackOpenAgent?: () => void,
+) =>
+  returnHandler
+    ? returnHandler(projectId, fallbackOpenAgent)
+    : switchWorkbenchWindowMode("agent", fallbackOpenAgent);

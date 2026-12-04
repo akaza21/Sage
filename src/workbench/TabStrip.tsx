@@ -1,4 +1,5 @@
 import {
+  ChevronDown,
   GitCompareArrows,
   Globe2,
   MessageSquare,
@@ -8,7 +9,7 @@ import {
   X,
 } from "../ui/leanIcons";
 
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
 
 import type { TabKind } from "../domain/workbench";
 import { orderedTabs } from "../app/tabState";
@@ -23,9 +24,15 @@ import {
   useGitDecorationsUi,
 } from "../features/git/gitDecorationsGate";
 import type { ResourceRef } from "../domain/workbench";
+import { disambiguateTabFolders } from "./tabDisambiguation";
 import { useResourceTabStrip } from "./useResourceTabStrip";
 
 const TabContextMenu = lazy(() => import("./TabContextMenu"));
+const TabOverflowPicker = lazy(() =>
+  import("./TabOverflowPicker").then((module) => ({
+    default: module.TabOverflowPicker,
+  })),
+);
 
 interface TabMenuState {
   tabId: string;
@@ -110,8 +117,19 @@ export function TabStrip({
     ? orderedTabs(tabs).filter((tab) => kinds.includes(tab.kind))
     : orderedTabs(tabs);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const overflowTriggerRef = useRef<HTMLButtonElement | null>(null);
   const menuAnchorRef = useRef<HTMLElement | null>(null);
   const [contextMenu, setContextMenu] = useState<TabMenuState | null>(null);
+  const [overflowOpen, setOverflowOpen] = useState(false);
+  const [isOverflowing, setIsOverflowing] = useState(false);
+  const handleOverflowChange = useCallback(
+    (overflowing: boolean) => setIsOverflowing(overflowing),
+    [],
+  );
+  const folderHints = useMemo(
+    () => disambiguateTabFolders(visibleTabs),
+    [visibleTabs],
+  );
   const contextMenuTab = contextMenu
     ? (visibleTabs.find((candidate) => candidate.id === contextMenu.tabId) ??
       null)
@@ -130,6 +148,7 @@ export function TabStrip({
   const onTabKeyDown = useResourceTabStrip(scrollRef, {
     activation: "manual",
     revealKey: activeTabId,
+    onOverflowChange: handleOverflowChange,
   });
 
   return (
@@ -177,6 +196,9 @@ export function TabStrip({
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-label={
+                  tab.kind === "diff" ? `${tab.title} (Diff)` : undefined
+                }
                 title={tab.resource?.relativePath ?? tab.title}
                 onClick={() => void activateTab(tab.id)}
                 onKeyDown={(event) => {
@@ -221,6 +243,16 @@ export function TabStrip({
                     ) : null}
                   </>
                 )}
+                {tab.kind === "diff" ? (
+                  <span className="tab__kind-tag" aria-hidden="true">
+                    Diff
+                  </span>
+                ) : null}
+                {folderHints.get(tab.id) ? (
+                  <span className="tab__dir-hint">
+                    {folderHints.get(tab.id)}
+                  </span>
+                ) : null}
                 {tab.kind === "browser" ? (
                   <BrowserTabPresence
                     tabId={tab.id}
@@ -249,6 +281,36 @@ export function TabStrip({
           );
         })}
       </div>
+      {visibleTabs.length > 0 ? (
+        <button
+          ref={overflowTriggerRef}
+          type="button"
+          className={`tab-strip__overflow${isOverflowing ? " tab-strip__overflow--counted" : ""}`}
+          aria-label={`All open tabs (${visibleTabs.length})`}
+          title={`All open tabs (${visibleTabs.length})`}
+          aria-haspopup="dialog"
+          aria-expanded={overflowOpen}
+          onClick={() => setOverflowOpen((open) => !open)}
+        >
+          {isOverflowing ? (
+            <span className="tab-strip__overflow-count">
+              {visibleTabs.length}
+            </span>
+          ) : null}
+          <ChevronDown size={14} aria-hidden="true" />
+        </button>
+      ) : null}
+      {overflowOpen ? (
+        <Suspense fallback={null}>
+          <TabOverflowPicker
+            open={overflowOpen}
+            triggerRef={overflowTriggerRef}
+            visibleTabs={visibleTabs}
+            activeTabId={activeTabId}
+            onDismiss={() => setOverflowOpen(false)}
+          />
+        </Suspense>
+      ) : null}
       {contextMenu && contextMenuTab ? (
         <Suspense fallback={null}>
           <TabContextMenu

@@ -360,6 +360,9 @@ pub fn run() {
                 None => main_window,
             };
             let _main_window = main_window.build()?;
+            if let Ok(appearance) = app.state::<AppState>().settings.ui_appearance() {
+                settings_commands::apply_window_theme(&_main_window, appearance.theme);
+            }
             #[cfg(windows)]
             {
                 let _ = _main_window.with_webview(|platform| {

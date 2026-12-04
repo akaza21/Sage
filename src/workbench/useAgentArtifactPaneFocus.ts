@@ -71,7 +71,13 @@ export function useAgentArtifactPaneFocus({
 
   return (event: KeyboardEvent<HTMLElement>) => {
     const pane = paneRef.current;
-    if (!expanded || !pane || event.defaultPrevented) return;
+    if (
+      !expanded ||
+      !pane ||
+      event.defaultPrevented ||
+      !pane.contains(event.target as Node)
+    )
+      return;
     if (event.key === "Escape") {
       if (isEditableTextTarget(event.target)) return;
       if (document.querySelector(".chat-find")) return;

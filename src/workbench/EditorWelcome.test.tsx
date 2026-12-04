@@ -39,12 +39,20 @@ describe("EditorWelcome", () => {
       sidebarView: "explorer",
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Search files" }));
+    fireEvent.click(screen.getByRole("button", { name: "Quick Open file" }));
     expect(useQuickOpenStore.getState().open).toBe(true);
     useQuickOpenStore.setState({ open: false });
 
-    fireEvent.click(screen.getByRole("button", { name: "Open Agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Command Palette" }));
+    expect(useQuickOpenStore.getState()).toMatchObject({
+      open: true,
+      seed: ">",
+    });
+    useQuickOpenStore.setState({ open: false, seed: "" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch to Agent" }));
     expect(onOpenAgent).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Settings" })).toBeVisible();
   });
 
   it("moves focus into an Explorer that is already open", async () => {

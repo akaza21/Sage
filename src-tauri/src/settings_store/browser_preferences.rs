@@ -136,6 +136,7 @@ mod tests {
             super::super::UiAppearance {
                 font_size: 16,
                 density: super::super::UiDensity::Compact,
+                theme: super::super::UiTheme::Dark,
             }
         );
         let value = BrowserPreferences {

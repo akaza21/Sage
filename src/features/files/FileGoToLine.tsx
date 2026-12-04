@@ -1,9 +1,6 @@
 import { useRef } from "react";
-import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
-import type { FileGoToLineBarProps } from "./FileGoToLineBar";
+import FileGoToLineBar, { type FileGoToLineBarProps } from "./FileGoToLineBar";
 import { MAX_GOTO_LINE_INPUT_CHARS } from "./goToLineLimits";
-
-const loadGoToLineBar = () => import("./FileGoToLineBar");
 
 export type FileGoToLineProps = Omit<
   FileGoToLineBarProps,
@@ -61,17 +58,10 @@ export function FileGoToLine({ onQueryChange, ...props }: FileGoToLineProps) {
           }}
         />
       </form>
-      <LazyModuleBoundary
-        load={loadGoToLineBar}
-        label="Go to line"
-        fallback={null}
-        render={(FileGoToLineBar) => (
-          <FileGoToLineBar
-            {...props}
-            pendingSubmitRef={pendingSubmitRef}
-            submitRef={submitRef}
-          />
-        )}
+      <FileGoToLineBar
+        {...props}
+        pendingSubmitRef={pendingSubmitRef}
+        submitRef={submitRef}
       />
     </div>
   );

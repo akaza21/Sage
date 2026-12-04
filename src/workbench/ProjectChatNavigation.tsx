@@ -1,7 +1,7 @@
-import { Archive } from "../ui/leanIcons";
+import { Archive, Columns2 } from "../ui/leanIcons";
 import { Pin, PinOff } from "../ui/leanIconNodesLazy";
 
-import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentRailChat, ArchivedChatSummary } from "../domain/workbench";
 
 import { useWorkbenchStore } from "../app/store";
@@ -13,7 +13,6 @@ import {
 } from "../features/chat/acp/awaitingApproval";
 import {
   markChatRead,
-  markChatUnread,
   useChatReadMarks,
 } from "../features/chat/acp/chatReadMarks";
 import {
@@ -24,15 +23,18 @@ import {
 import { lazyParts } from "../features/chat/lazyParts";
 import {
   clearAgentRailUnread,
-  markAgentRailUnread,
-  setAgentRailArchiveUndo,
   useAgentRailInteractions,
-  useRailHoverCard,
 } from "./agentRailInteractions";
+import {
+  archiveRailChatWithUndo,
+  markRailChatUnread,
+  pinRailChat,
+  useRailHoverCard,
+} from "./railChatActions";
 import { agentRailTrailingState } from "./agentRailStatusView";
 import { ProjectChatActionMenu } from "./ProjectChatActionMenu";
 import { ProjectChatTrailingState } from "./ProjectChatTrailingState";
-import type * as HoverChunk from "./ProjectChatHoverCard";
+import { ProjectChatHoverCard } from "./ProjectChatHoverCard";
 import { agentRailHoverAge } from "./agentRailHoverAge";
 import type * as RenameChunk from "./ProjectChatRename";
 import { chatRowErrorId } from "./chatRowError";
@@ -45,12 +47,13 @@ import {
   useParentChatStatus,
   useRailChatId,
 } from "./sideChatState";
+import {
+  isChatInSplitPair,
+  useAgentChatSplitStore,
+} from "./agentChatSplitStore";
 const DelegatedPart = lazyParts<
   Pick<typeof DelegatedChunk, "SubthreadRailList">
 >(() => import("./DelegatedSubthreads"));
-const HoverCardPart = lazyParts<typeof HoverChunk>(
-  () => import("./ProjectChatHoverCard"),
-);
 const RenamePart = lazyParts<typeof RenameChunk>(
   () => import("./ProjectChatRename"),
 );
@@ -61,6 +64,8 @@ const loadChatRowErrorNotice = () => import("./ChatRowErrorNotice");
 // Notification clicks load the held-open slot through this lazy rail entry.
 // eslint-disable-next-line react-refresh/only-export-components
 export { openChatWhenSettled } from "./heldRailChatOpen";
+
+const EMPTY_ARCHIVED: ArchivedChatSummary[] = [];
 
 export function ProjectChatNavigation({
   projectId,
@@ -74,6 +79,7 @@ export function ProjectChatNavigation({
   allowArchiveLast = false,
   recent = false,
   suppressActive = false,
+  subtitle,
 }: {
   projectId: string;
   chats: AgentRailChat[];
@@ -86,93 +92,60 @@ export function ProjectChatNavigation({
   allowArchiveLast?: boolean;
   recent?: boolean;
   suppressActive?: boolean;
+  subtitle?: ReactNode;
 }) {
   const [renamingChatId, setRenamingChatId] = useState<string | null>(null);
-  const [renameDraft, setRenameDraft] = useState("");
-  const [renameSaving, setRenameSaving] = useState(false);
-  const [renameError, setRenameError] = useState<string | null>(null);
+  const renameTriggerRefs = useRef(new Map<string, HTMLButtonElement>());
+  const pendingFocusId = useRef<string | null>(null);
   const [actionMenuChatId, setActionMenuChatId] = useState<string | null>(null);
   const activeRowRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!renamingChatId && pendingFocusId.current) {
+      renameTriggerRefs.current.get(pendingFocusId.current)?.focus();
+      pendingFocusId.current = null;
+    }
+  }, [renamingChatId]);
+  const closeRename = (chatId: string) => {
+    pendingFocusId.current = chatId;
+    setRenamingChatId(null);
+  };
   useHeldRailChatScope();
   const interactions = useAgentRailInteractions();
-  const renameInputRef = useRef<HTMLInputElement | null>(null);
-  const renameTriggerRefs = useRef(new Map<string, HTMLButtonElement>());
-  const pendingFocusChatId = useRef<string | null>(null);
-  const storeArchivedChats = useWorkbenchStore((state) => state.archivedChats);
+  const archivedChats = useWorkbenchStore((s) =>
+    selected ? s.archivedChats : (archived ?? EMPTY_ARCHIVED),
+  );
   // Recents repeats chats the project tree lists, so a refused row action
   // reports once, on the project tree's row.
-  const rowError = useWorkbenchStore((state) =>
-    !recent && state.chatRowError?.projectId === projectId
-      ? state.chatRowError
-      : null,
+  const rowError = useWorkbenchStore((s) =>
+    !recent && s.chatRowError?.projectId === projectId ? s.chatRowError : null,
   );
-  const archivedChats = selected ? storeArchivedChats : (archived ?? []);
-  const activeTabId = useRailChatId(
-    useWorkbenchStore((state) => state.activeTabId),
-  );
+  const activeTabId = useRailChatId(useWorkbenchStore((s) => s.activeTabId));
   const viewedChatId = useRailChatId(usePinnedAgentChatOwner() ?? activeTabId);
-  const renameChat = useWorkbenchStore((state) => state.renameChat);
+  const persistentPair = useAgentChatSplitStore((s) => s.persistentPair);
   const projectName = useWorkbenchStore(
-    (state) =>
-      state.projects.find((project) => project.id === projectId)?.name ??
-      (state.project?.id === projectId ? state.project.name : undefined),
+    (s) =>
+      s.projects.find((p) => p.id === projectId)?.name ??
+      (s.project?.id === projectId ? s.project.name : undefined),
   );
   const hoverCard = useRailHoverCard();
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const projectTransitioning = useWorkbenchStore((s) => s.projectTransitioning);
   const parentChatStatus = useParentChatStatus();
   const chatTabs = chats.filter(
-    (chat) => !isSideChatId(chat.id) && !isDelegatedSubthreadId(chat.id),
+    (c) => !isSideChatId(c.id) && !isDelegatedSubthreadId(c.id),
   );
-  const hoverChat = chatTabs.find((tab) => tab.id === hoverCard.card?.chatId);
+  const hoverChat = chatTabs.find((t) => t.id === hoverCard.card?.chatId);
   const awaitingApprovalIds = useChatsAwaitingApproval();
   const awaitingInputIds = useChatsAwaitingInput();
   const readMarks = useChatReadMarks();
-  useEffect(() => {
-    if (renamingChatId !== null || pendingFocusChatId.current === null) return;
-    const chatId = pendingFocusChatId.current;
-    pendingFocusChatId.current = null;
-    renameTriggerRefs.current.get(chatId)?.focus();
-  }, [renamingChatId]);
-
-  useEffect(() => {
-    if (renamingChatId !== null && renameError && !renameSaving) {
-      renameInputRef.current?.focus();
-    }
-  }, [renameError, renameSaving, renamingChatId]);
-
   useEffect(() => {
     if (!projectTransitioning)
       activeRowRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [activeTabId, projectTransitioning, selected, suppressActive]);
 
-  const closeRename = (chatId: string) => {
-    pendingFocusChatId.current = chatId;
-    setRenameError(null);
-    setRenamingChatId(null);
-  };
-
-  const submitRename = async (event: FormEvent, chatId: string) => {
-    event.preventDefault();
-    setRenameError(null);
-    setRenameSaving(true);
-    const committed = await renameChat(chatId, renameDraft, projectId);
-    setRenameSaving(false);
-    if (committed) {
-      closeRename(chatId);
-      return;
-    }
-    setRenameError(
-      useWorkbenchStore.getState().error ?? "Chat rename could not be saved",
-    );
-  };
-
   return (
     <div className="project-chats">
       {hoverChat && hoverCard.card ? (
-        <HoverCardPart
-          part="ProjectChatHoverCard"
+        <ProjectChatHoverCard
           row={hoverCard.card.row}
           age={agentRailHoverAge(hoverChat.updatedAt, hoverCard.card.shownAt)}
           title={chatDisplayTitle(hoverChat.title)}
@@ -187,19 +160,23 @@ export function ProjectChatNavigation({
               part="ProjectChatRename"
               key={tab.id}
               chatId={tab.id}
+              projectId={projectId}
               title={displayTitle}
-              draft={renameDraft}
-              saving={renameSaving}
-              error={renameError}
-              inputRef={renameInputRef}
-              onDraft={setRenameDraft}
-              onSubmit={(event) => void submitRename(event, tab.id)}
-              onCancel={() => closeRename(tab.id)}
+              onDone={closeRename}
             />
           );
         }
         const viewed = selected && tab.id === viewedChatId;
         const focused = !suppressActive && selected && tab.id === activeTabId;
+        const inSplitPair =
+          selected && isChatInSplitPair(persistentPair, projectId, tab.id);
+        const pairedUnfocused = inSplitPair && !focused;
+        const canSplitRow =
+          selected &&
+          !projectTransitioning &&
+          Boolean(viewedChatId) &&
+          tab.id !== viewedChatId &&
+          !inSplitPair;
         const status = parentChatStatus(tab.id, tab.status);
         const unread =
           interactions.unread.has(tab.id) ||
@@ -217,7 +194,6 @@ export function ProjectChatNavigation({
         });
         const PinIcon = tab.pinned ? PinOff : Pin;
         const pinAction = tab.pinned ? "Unpin" : "Pin";
-        const store = useWorkbenchStore.getState();
         const archiveDisabled =
           projectTransitioning ||
           (!allowArchiveLast && (projectChatCount ?? chatTabs.length) <= 1);
@@ -225,26 +201,27 @@ export function ProjectChatNavigation({
           rowError?.chatId === tab.id && rowError.action === "archive"
             ? rowError
             : null;
-        const archive = () => {
-          void store.archiveChat(tab.id, projectId, "row").then((committed) => {
-            if (committed)
-              setAgentRailArchiveUndo({
-                projectId,
-                chatId: tab.id,
-                title: displayTitle,
-              });
-          });
-        };
+        const archive = () =>
+          archiveRailChatWithUndo(projectId, tab.id, displayTitle);
         const needsInput =
           attention === "input" || awaitingInputIds.has(tab.id);
         const approvalLabel = needsInput
           ? "Needs input"
           : sessionRailPill(awaitingApprovalIds.has(tab.id), attention);
         const inlinePill = needsInput ? "" : approvalLabel;
+        const rowClass = [
+          "project-chat-row",
+          focused && "project-chat-row--active",
+          pairedUnfocused && "project-chat-row--paired",
+          !selected && "project-chat-row--foreign",
+          flat && "project-chat-row--flat",
+        ]
+          .filter(Boolean)
+          .join(" ");
         return (
           <Fragment key={tab.id}>
             <div
-              className={`project-chat-row${focused ? " project-chat-row--active" : ""}${selected ? "" : " project-chat-row--foreign"}${flat ? " project-chat-row--flat" : ""}`}
+              className={rowClass}
               onPointerEnter={(event) =>
                 hoverCard.show(tab.id, event.currentTarget)
               }
@@ -257,18 +234,25 @@ export function ProjectChatNavigation({
               }}
             >
               <button
-                className={`project-chat ${
-                  focused ? "project-chat--active" : ""
-                }`}
+                className={
+                  focused ? "project-chat project-chat--active" : "project-chat"
+                }
                 type="button"
                 ref={focused ? activeRowRef : undefined}
                 aria-label={`${recent ? "Open recent chat" : "Open chat"} ${displayTitle}${tab.pinned ? ", pinned" : ""}${approvalLabel ? `, ${approvalLabel}` : ""}`}
+                aria-description={
+                  pairedUnfocused ? "Visible in split pane" : undefined
+                }
                 data-chat-id={tab.id}
                 aria-current={focused ? "page" : undefined}
                 onClick={() => {
                   clearAgentRailUnread(tab.id);
                   if (selected && sessionRailFinished(status))
                     markChatRead(tab.id, tab.finishedAt ?? 0);
+                  if (selected)
+                    useAgentChatSplitStore
+                      .getState()
+                      .replaceFocusedSlot(projectId, viewedChatId, tab.id);
                   void openRailChat(projectId, tab.id);
                 }}
               >
@@ -277,6 +261,13 @@ export function ProjectChatNavigation({
                     <span className="project-chat__title-label">
                       {displayTitle}
                     </span>
+                    {pairedUnfocused ? (
+                      <Columns2
+                        className="project-chat__paired"
+                        size={12}
+                        aria-hidden="true"
+                      />
+                    ) : null}
                     {tab.pinned ? (
                       <Pin
                         className="project-chat__pinned"
@@ -290,6 +281,7 @@ export function ProjectChatNavigation({
                       </span>
                     ) : null}
                   </span>
+                  {subtitle}
                 </span>
               </button>
               <div className="project-chat__trailing">
@@ -301,12 +293,27 @@ export function ProjectChatNavigation({
                   updatedAt={tab.updatedAt}
                 />
                 <div className="project-chat__quick-actions">
+                  {canSplitRow ? (
+                    <button
+                      type="button"
+                      aria-label={`Open ${displayTitle} to the side`}
+                      data-tooltip="Open to the side"
+                      onClick={() => {
+                        useAgentChatSplitStore
+                          .getState()
+                          .openChatToSide(projectId, viewedChatId, tab.id);
+                        void openRailChat(projectId, tab.id);
+                      }}
+                    >
+                      <Columns2 size={14} aria-hidden="true" />
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     aria-label={`${pinAction} ${displayTitle}`}
                     data-tooltip={`${pinAction} chat`}
                     disabled={projectTransitioning}
-                    onClick={() => void store.pinChat(tab.id, projectId)}
+                    onClick={() => pinRailChat(projectId, tab.id)}
                   >
                     <PinIcon size={14} aria-hidden="true" />
                   </button>
@@ -336,19 +343,10 @@ export function ProjectChatNavigation({
                   onOpenChange={(open) =>
                     setActionMenuChatId(open ? tab.id : null)
                   }
-                  onRename={() => {
-                    setRenameError(null);
-                    setRenameDraft(displayTitle);
-                    setRenamingChatId(tab.id);
-                  }}
+                  onRename={() => setRenamingChatId(tab.id)}
                   onMarkUnread={
                     sessionRailFinished(status)
-                      ? () => {
-                          markAgentRailUnread(tab.id);
-                          void markChatUnread(tab.id).then((stored) => {
-                            if (!stored) clearAgentRailUnread(tab.id);
-                          });
-                        }
+                      ? () => markRailChatUnread(tab.id)
                       : undefined
                   }
                   onArchive={archive}

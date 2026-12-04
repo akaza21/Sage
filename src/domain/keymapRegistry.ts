@@ -83,9 +83,31 @@ export function keymapChord<Extra extends KeymapExtra = KeymapExtra>(
 }
 
 export const KEYMAP_BINDINGS: readonly KeymapBinding[] = Object.freeze([
+  keymapChord(
+    "toggleWindowMode",
+    "Switch Agent / Editor",
+    "Global",
+    "e",
+    "rrf",
+  ),
   keymapChord("agent.changes", "Changes", "Agent", "g", "rrf"),
-  keymapChord("agent.files", "Files", "Agent", "p", "rff"),
-  keymapChord("agent.sideChat", "Side chat", "Agent", "s", "rfr"),
+  keymapChord("agent.files", "Chat files", "Agent", "o", "rrf"),
+  keymapChord("agent.splitChat", "Split chat", "Agent", "\\", "rff"),
+  keymapChord("agent.closeSplitChat", "Close split chat", "Agent", "\\", "rrf"),
+  keymapChord(
+    "agent.focusLeftPane",
+    "Focus left chat pane",
+    "Agent",
+    "1",
+    "rff",
+  ),
+  keymapChord(
+    "agent.focusRightPane",
+    "Focus right chat pane",
+    "Agent",
+    "2",
+    "rff",
+  ),
   keymapChord("agent.terminal", "Toggle terminal", "Global", "`", "rff"),
   keymapChord("toggleBottomPanel", "Toggle bottom panel", "Editor", "j", "rff"),
   keymapChord("newTask", "New chat", "Global", "n", "rff"),
@@ -132,8 +154,8 @@ export const KEYMAP_BINDINGS: readonly KeymapBinding[] = Object.freeze([
   keymapChord("goToLine", "Go to line", "Editor", "g", "rff", {
     appleControl: true,
   }),
-  keymapChord("quickOpen", "Quick Open", "Editor", "p", "rff"),
-  keymapChord("commandPalette", "Show all commands", "Editor", "p", "rrf"),
+  keymapChord("quickOpen", "Quick Open", "Global", "p", "rff"),
+  keymapChord("commandPalette", "Show all commands", "Global", "p", "rrf"),
   keymapChord("navigateBack", "Go back", "Global", "arrowleft", "ffr", {
     appleControl: true,
     apple: {

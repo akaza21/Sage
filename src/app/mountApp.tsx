@@ -2,7 +2,6 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
-import "./retiredComposerStorage";
 import "../styles/global.css";
 import "../styles/shared-controls.css";
 import "../styles/searchable-picker-bounded-popover.css";

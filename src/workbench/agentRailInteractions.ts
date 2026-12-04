@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import type { RailAttention } from "../features/chat/acp/sessionRail";
 
 interface ArchiveUndo {
@@ -15,17 +15,11 @@ let state: {
   attention: ReadonlyMap<string, RailAttention>;
   undo: ArchiveUndo | null;
 } = { unread: new Set(), attention: new Map(), undo: null };
-function publish() {
-  for (const listener of listeners) listener();
-}
+const publish = () => listeners.forEach((l) => l());
+
 export function useAgentRailInteractions() {
   return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    (l) => (listeners.add(l), () => void listeners.delete(l)),
     () => state,
   );
 }
@@ -76,7 +70,6 @@ export function resetAgentRailInteractions() {
   state = { unread: new Set(), attention: new Map(), undo: null };
   publish();
 }
-
 export function pruneAgentRailInteractions(chatIds: ReadonlySet<string>) {
   const unread = new Set([...state.unread].filter((id) => chatIds.has(id)));
   const attention = new Map(
@@ -89,44 +82,4 @@ export function pruneAgentRailInteractions(chatIds: ReadonlySet<string>) {
     return;
   state = { ...state, unread, attention };
   publish();
-}
-
-const HOVER_CARD_DELAY_MS = 500;
-
-export function useRailHoverCard() {
-  const [card, setCard] = useState<{
-    chatId: string;
-    row: DOMRect;
-    shownAt: number;
-  } | null>(null);
-  const timer = useRef<number | null>(null);
-  const hide = () => {
-    if (timer.current !== null) window.clearTimeout(timer.current);
-    timer.current = null;
-    setCard(null);
-  };
-  useEffect(() => {
-    if (!card) return;
-    window.addEventListener("scroll", hide, { capture: true, once: true });
-    return () => window.removeEventListener("scroll", hide, { capture: true });
-  }, [card]);
-  useEffect(
-    () => () => {
-      if (timer.current !== null) window.clearTimeout(timer.current);
-    },
-    [],
-  );
-  const show = (chatId: string, row: HTMLElement) => {
-    if (timer.current !== null) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => {
-      timer.current = null;
-      if (row.isConnected)
-        setCard({
-          chatId,
-          row: row.getBoundingClientRect(),
-          shownAt: Date.now(),
-        });
-    }, HOVER_CARD_DELAY_MS);
-  };
-  return { card, show, hide };
 }

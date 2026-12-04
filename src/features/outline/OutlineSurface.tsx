@@ -9,9 +9,6 @@ export function OutlineSurface() {
   const transitionEpoch = useWorkbenchStore(
     (state) => state.nativeTransitionEpoch,
   );
-  const isDiff = useWorkbenchStore(
-    (s) => s.tabs.find((t) => t.id === s.activeTabId)?.kind === "diff",
-  );
   const active = useSyntaxOutline();
   const outline = active?.status === "ready" ? active.outline : null;
   const symbols = outline?.symbols ?? [];
@@ -42,8 +39,7 @@ export function OutlineSurface() {
         />
       ) : (
         <p className="outline-surface__empty" role="status">
-          {EMPTY_MESSAGE[active?.status ?? ""] ??
-            (isDiff ? "No outline for diff views." : "No file is open.")}
+          {EMPTY_MESSAGE[active?.status ?? ""] ?? "No file is open."}
         </p>
       )}
     </section>

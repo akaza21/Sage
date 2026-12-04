@@ -970,7 +970,7 @@ it("shows where the unsaved draft will run on a tab above its composer", async (
   const draft = screen.getByRole("region", { name: "New chat draft" });
   const strip = within(draft).getByRole("group", { name: "Chat location" });
   expect(strip).toHaveTextContent(`This computer${projectName}`);
-  expect(strip.nextElementSibling).toBe(draft.querySelector(".chat-dock"));
+  expect(strip.closest(".chat-dock")).toBe(draft.querySelector(".chat-dock"));
 });
 
 it("notCreated keeps the draft and allows a retry that creates exactly one chat", async () => {

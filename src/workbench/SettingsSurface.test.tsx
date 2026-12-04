@@ -34,31 +34,45 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+async function renderSettings() {
+  render(<SettingsSurface />);
+  await screen.findByRole("navigation", { name: "Settings pages" });
+}
+
 describe("SettingsSurface", () => {
-  it("lists only the Editor and Keyboard pages and opens Editor first", () => {
-    render(<SettingsSurface />);
+  it("lists all unified settings pages and opens Editor first", async () => {
+    await renderSettings();
     const nav = screen.getByRole("navigation", { name: "Settings pages" });
     expect(
       within(nav)
         .getAllByRole("tab")
         .map((tab) => tab.textContent),
-    ).toEqual(["Editor", "Keyboard"]);
+    ).toEqual([
+      "Appearance",
+      "Editor",
+      "Keyboard Shortcuts",
+      "Harnesses",
+      "Chats",
+      "Voice",
+      "Browser",
+      "Passwords",
+      "Data",
+    ]);
     expect(within(nav).getByRole("tab", { name: "Editor" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     expect(
-      screen.getByText("Editor settings. Agent settings open from Agent mode."),
-    ).toBeVisible();
+      await screen.findByRole("heading", { name: "Editor Appearance" }),
+    ).toBeInTheDocument();
   });
 
   it("opens on a requested page and follows a request while open", async () => {
     useSettingsPageRequest.setState({ page: "keyboard" });
-    render(<SettingsSurface />);
-    expect(screen.getByRole("tab", { name: "Keyboard" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await renderSettings();
+    expect(
+      screen.getByRole("tab", { name: "Keyboard Shortcuts" }),
+    ).toHaveAttribute("aria-selected", "true");
     expect(
       await screen.findByRole("heading", { name: "Keyboard Shortcuts" }),
     ).toBeInTheDocument();
@@ -70,35 +84,34 @@ describe("SettingsSurface", () => {
       target: { value: "tab size" },
     });
     act(() => useSettingsPageRequest.setState({ page: "keyboard" }));
-    expect(screen.getByRole("tab", { name: "Keyboard" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(
+      screen.getByRole("tab", { name: "Keyboard Shortcuts" }),
+    ).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("searchbox")).toHaveValue("");
     expect(useSettingsPageRequest.getState().page).toBeNull();
   });
 
-  it("selects pages with the up and down arrows", () => {
-    render(<SettingsSurface />);
-    const [editor, keyboard] = screen.getAllByRole("tab");
+  it("selects pages with the up and down arrows", async () => {
+    await renderSettings();
+    const [appearance, editor, keyboard] = screen.getAllByRole("tab");
     editor.focus();
     fireEvent.keyDown(editor, { key: "ArrowDown" });
     expect(keyboard).toHaveFocus();
     expect(keyboard).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(keyboard, { key: "Home" });
-    expect(editor).toHaveFocus();
-    expect(editor).toHaveAttribute("aria-selected", "true");
+    expect(appearance).toHaveFocus();
+    expect(appearance).toHaveAttribute("aria-selected", "true");
   });
 
-  it("lists every shortcut once, Agent and browser ones included", () => {
-    render(<SettingsSurface />);
-    fireEvent.click(screen.getByRole("tab", { name: "Keyboard" }));
-    expect(screen.getByText("Find in chat").closest("tr")).toHaveTextContent(
-      "Ctrl+F",
-    );
-    expect(screen.getByText("New browser tab").closest("tr")).toHaveTextContent(
-      "Ctrl+T",
-    );
+  it("lists every shortcut once, Agent and browser ones included", async () => {
+    await renderSettings();
+    fireEvent.click(screen.getByRole("tab", { name: "Keyboard Shortcuts" }));
+    expect(
+      (await screen.findByText("Find in chat")).closest("tr"),
+    ).toHaveTextContent("Ctrl+F");
+    expect(
+      (await screen.findByText("New browser tab")).closest("tr"),
+    ).toHaveTextContent("Ctrl+T");
     fireEvent.change(screen.getByRole("searchbox"), {
       target: { value: "find in chat" },
     });
@@ -107,13 +120,13 @@ describe("SettingsSurface", () => {
     expect(useAgentSettingsState.getState().page).toBeNull();
   });
 
-  it("shows the real chord for each shortcut on the Keyboard page", () => {
-    render(<SettingsSurface />);
-    fireEvent.click(screen.getByRole("tab", { name: "Keyboard" }));
+  it("shows the real chord for each shortcut on the Keyboard page", async () => {
+    await renderSettings();
+    fireEvent.click(screen.getByRole("tab", { name: "Keyboard Shortcuts" }));
     expect(
       screen.getByRole("heading", { name: "Keyboard Shortcuts" }),
     ).toBeInTheDocument();
-    const save = screen.getByText("Save file").closest("tr");
+    const save = (await screen.findByText("Save file")).closest("tr");
     expect(save).not.toBeNull();
     expect(within(save as HTMLElement).getByText("Ctrl+S")).toBeInTheDocument();
     expect(screen.getByText("Go to symbol").closest("tr")).toHaveTextContent(
@@ -121,15 +134,16 @@ describe("SettingsSurface", () => {
     );
   });
 
-  it("keeps the Keyboard page read-only", () => {
-    render(<SettingsSurface />);
-    fireEvent.click(screen.getByRole("tab", { name: "Keyboard" }));
+  it("keeps the Keyboard page read-only", async () => {
+    await renderSettings();
+    fireEvent.click(screen.getByRole("tab", { name: "Keyboard Shortcuts" }));
+    await screen.findByText("Save file");
     expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 
-  it("marks nav pages that have no match and auto-switches to the first matching page", () => {
-    render(<SettingsSurface />);
+  it("marks nav pages that have no match and auto-switches to the first matching page", async () => {
+    await renderSettings();
     fireEvent.change(screen.getByRole("searchbox"), {
       target: { value: "go to symbol" },
     });
@@ -138,27 +152,24 @@ describe("SettingsSurface", () => {
       "data-matches",
       "false",
     );
-    expect(within(nav).getByRole("tab", { name: "Keyboard" })).toHaveAttribute(
-      "data-matches",
-      "true",
-    );
-    expect(within(nav).getByRole("tab", { name: "Keyboard" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(screen.getByText("Go to symbol")).toBeVisible();
+    expect(
+      within(nav).getByRole("tab", { name: "Keyboard Shortcuts" }),
+    ).toHaveAttribute("data-matches", "true");
+    expect(
+      within(nav).getByRole("tab", { name: "Keyboard Shortcuts" }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByText("Go to symbol")).toBeVisible();
   });
 
-  it("auto-switches from Keyboard to Editor when searching for font settings", () => {
-    render(<SettingsSurface />);
-    fireEvent.click(screen.getByRole("tab", { name: "Keyboard" }));
-    expect(screen.getByRole("tab", { name: "Keyboard" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+  it("auto-switches from Keyboard to Editor when searching for editor settings", async () => {
+    await renderSettings();
+    fireEvent.click(screen.getByRole("tab", { name: "Keyboard Shortcuts" }));
+    expect(
+      screen.getByRole("tab", { name: "Keyboard Shortcuts" }),
+    ).toHaveAttribute("aria-selected", "true");
 
     fireEvent.change(screen.getByRole("searchbox"), {
-      target: { value: "font" },
+      target: { value: "editor.font" },
     });
 
     expect(screen.getByRole("tab", { name: "Editor" })).toHaveAttribute(
@@ -166,13 +177,14 @@ describe("SettingsSurface", () => {
       "true",
     );
     expect(screen.queryByText("No matching settings.")).toBeNull();
-    expect(screen.getByLabelText("Font size")).toBeVisible();
-    expect(screen.getByLabelText("Terminal font size")).toBeVisible();
+    expect(await screen.findByLabelText("Font size")).toBeVisible();
+    expect(screen.getByLabelText("Font family")).toBeVisible();
   });
 
-  it("filters the Keyboard page rows by the same query", () => {
-    render(<SettingsSurface />);
-    fireEvent.click(screen.getByRole("tab", { name: "Keyboard" }));
+  it("filters the Keyboard page rows by the same query", async () => {
+    await renderSettings();
+    fireEvent.click(screen.getByRole("tab", { name: "Keyboard Shortcuts" }));
+    await screen.findByText("Save file");
     fireEvent.change(screen.getByRole("searchbox"), {
       target: { value: "go to symbol" },
     });
@@ -184,7 +196,7 @@ describe("SettingsSurface", () => {
     render(<SettingsSurface />);
 
     expect(
-      screen.getByRole("heading", { name: "Editor Appearance" }),
+      await screen.findByRole("heading", { name: "Editor Appearance" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Default: 13px")).toBeInTheDocument();
     expect(screen.getByText("Default: 2 spaces")).toBeInTheDocument();
@@ -240,7 +252,7 @@ describe("SettingsSurface", () => {
     expect(screen.getByLabelText("Font size")).toHaveClass("select");
     expect(screen.getByLabelText("Tab size")).toHaveClass("select");
     expect(screen.getByLabelText("Font size")).toHaveAccessibleDescription(
-      "Controls the size of text in the code editor. Default: 13px",
+      "Controls the text size inside code files and diff viewers. Default: 13px",
     );
     expect(
       screen.getByLabelText("Show whitespace"),
@@ -317,7 +329,7 @@ describe("SettingsSurface", () => {
 
   it("edits the files.exclude pattern list and refuses patterns the store would refuse", async () => {
     render(<SettingsSurface />);
-    const files = screen.getByRole("group", { name: "Files" });
+    const files = await screen.findByRole("group", { name: "Files" });
     const list = within(files).getByRole("list", { name: "Exclude" });
     expect(
       within(list)
@@ -388,7 +400,7 @@ describe("SettingsSurface", () => {
     );
   });
 
-  it("stops adding patterns at the list's cap", () => {
+  it("stops adding patterns at the list's cap", async () => {
     useEditorSettingsStore.setState({
       settings: {
         ...useEditorSettingsStore.getState().settings,
@@ -396,7 +408,7 @@ describe("SettingsSurface", () => {
       },
     });
     render(<SettingsSurface />);
-    const files = screen.getByRole("group", { name: "Files" });
+    const files = await screen.findByRole("group", { name: "Files" });
     expect(within(files).getByLabelText("Add to Exclude")).toHaveAttribute(
       "readonly",
     );
@@ -408,7 +420,7 @@ describe("SettingsSurface", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps settings read-only until the durable record has loaded", () => {
+  it("keeps settings read-only until the durable record has loaded", async () => {
     useEditorSettingsStore.setState({
       persistenceReady: false,
       persistencePhase: "loading",
@@ -422,7 +434,7 @@ describe("SettingsSurface", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       "Loading editor settings…",
     );
-    expect(screen.getByLabelText("Font size")).toBeDisabled();
+    expect(await screen.findByLabelText("Font size")).toBeDisabled();
     expect(screen.getByLabelText("Line numbers")).toBeDisabled();
     expect(screen.getByLabelText("Word wrap")).toBeDisabled();
     expect(screen.getByLabelText("Show whitespace")).toBeDisabled();
@@ -432,8 +444,9 @@ describe("SettingsSurface", () => {
     ).toBeDisabled();
   });
 
-  it("filters individual rows while preserving the matching group", () => {
+  it("filters individual rows while preserving the matching group", async () => {
     render(<SettingsSurface />);
+    await screen.findByLabelText("Show whitespace");
 
     fireEvent.change(screen.getByRole("searchbox"), {
       target: { value: "whitespace" },
@@ -469,7 +482,7 @@ describe("SettingsSurface", () => {
       screen.getByRole("button", { name: "Reset Editor Appearance" }),
     ).toBeInTheDocument();
     fireEvent.change(screen.getByRole("searchbox"), {
-      target: { value: "account" },
+      target: { value: "nonexistent-setting-xyz" },
     });
     expect(screen.getByRole("status")).toHaveTextContent(
       "No matching settings.",
@@ -510,11 +523,11 @@ describe("SettingsSurface", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
-  it("matches settings by their canonical setting ID such as editor.wordWrap", () => {
+  it("matches settings by their canonical setting ID such as editor.wordWrap", async () => {
     render(<SettingsSurface />);
     fireEvent.change(screen.getByRole("searchbox"), {
       target: { value: "editor.wordWrap" },
     });
-    expect(screen.getByLabelText("Word wrap")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Word wrap")).toBeInTheDocument();
   });
 });

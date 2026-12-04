@@ -22,6 +22,10 @@
   height: 100%;
 }
 
+.agent-settings__frame--unified {
+  display: block;
+}
+
 .agent-settings__nav {
   display: flex;
   flex-direction: column;

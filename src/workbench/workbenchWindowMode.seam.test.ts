@@ -92,9 +92,7 @@ describe("D0 workbench window mode seam", () => {
     const activeTabId = useWorkbenchStore.getState().activeTabId;
     act(() => useAgentSettingsState.getState().open("Browser"));
     await settleLazyModules();
-    expect(
-      screen.getByRole("dialog", { name: "Agent settings" }),
-    ).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Browser" })).toHaveAttribute(
       "aria-current",
       "page",
@@ -108,36 +106,43 @@ describe("D0 workbench window mode seam", () => {
     ).toBeChecked();
     act(() => useAgentSettingsState.getState().close());
     await switchWindowMode("Editor");
-    fireEvent.click(screen.getByRole("button", { name: "Editor settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     await settleLazyModules();
     expect(
       within(await screen.findByRole("navigation", { name: "Settings pages" }))
         .getAllByRole("tab")
         .map((tab) => tab.textContent),
-    ).toEqual(["Editor", "Keyboard"]);
+    ).toEqual([
+      "Appearance",
+      "Editor",
+      "Keyboard Shortcuts",
+      "Harnesses",
+      "Chats",
+      "Voice",
+      "Browser",
+      "Passwords",
+      "Data",
+    ]);
   });
 
-  it("goes from Agent settings to the Editor's Settings tab", async () => {
+  it("opens unified Editor settings inside the Agent Settings dialog without switching modes", async () => {
     render(createElement(Workbench));
     await settleLazyModules();
     await switchWindowMode("Agent");
     act(() => useAgentSettingsState.getState().open());
     await settleLazyModules();
-    fireEvent.click(screen.getByRole("button", { name: "Editor settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Editor" }));
     await settleLazyModules();
-    expect(screen.queryByRole("dialog", { name: "Agent settings" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeVisible();
+    expect(
+      await screen.findByRole("heading", { name: "Editor Appearance" }),
+    ).toBeInTheDocument();
     expect(
       within(screen.getByRole("radiogroup", { name: "Window mode" })).getByRole(
         "radio",
-        { name: "Editor" },
+        { name: "Agent" },
       ),
     ).toBeChecked();
-    expect(useWorkbenchStore.getState().activeTabId).toBe(
-      "settings:appearance",
-    );
-    expect(
-      await screen.findByRole("navigation", { name: "Settings pages" }),
-    ).toBeVisible();
   });
 
   it("offers exactly Agent and Editor with Agent as the default", () => {
@@ -192,7 +197,7 @@ describe("D0 workbench window mode seam", () => {
       within(strip)
         .getAllByRole("tab")
         .map((element) => element.textContent),
-    ).toEqual(["current.ts", "other.ts", "Settings"]);
+    ).toEqual(["current.ts", "other.tsDiff", "Settings"]);
   });
 
   it("shows Settings as a selected, closable Editor tab and returns to the exact file", async () => {
@@ -224,12 +229,12 @@ describe("D0 workbench window mode seam", () => {
     render(createElement(Workbench));
     await settleLazyModules();
 
-    fireEvent.click(screen.getByRole("button", { name: "Editor settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     await settleLazyModules();
     expect(
       await screen.findByRole("tab", { name: "Settings" }),
     ).toHaveAttribute("aria-selected", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Editor settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     await settleLazyModules();
     expect(
       await screen.findByRole("region", { name: "Settings" }),
@@ -388,7 +393,7 @@ describe("D0 workbench window mode seam", () => {
       screen.queryByRole("complementary", { name: "Projects and chats" }),
     ).toBeNull();
     expect(
-      screen.queryByRole("complementary", { name: "Agent artifacts" }),
+      screen.queryByRole("complementary", { name: "Files & preview" }),
     ).toBeNull();
   });
 
@@ -447,18 +452,18 @@ describe("D0 workbench window mode seam", () => {
       await screen.findByRole("complementary", { name: "Projects and chats" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Show files and preview · Waiting" }),
+      screen.getByRole("button", { name: "Show files & preview · Waiting" }),
     ).toBeInTheDocument();
     expect(
       screen
-        .getByRole("button", { name: "Show files and preview · Waiting" })
+        .getByRole("button", { name: "Show files & preview · Waiting" })
         .closest(".title-bar"),
     ).not.toBeNull();
     expect(
-      screen.queryByRole("complementary", { name: "Agent artifacts" }),
+      screen.queryByRole("complementary", { name: "Files & preview" }),
     ).toBeNull();
     expect(
-      screen.queryByRole("navigation", { name: "Agent artifact tabs" }),
+      screen.queryByRole("navigation", { name: "Files & preview tabs" }),
     ).toBeNull();
     expect(screen.queryByRole("tab", { name: "Preview" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Explorer" })).toBeNull();
@@ -487,14 +492,14 @@ describe("D0 workbench window mode seam", () => {
       screen.getAllByRole("navigation", { name: "Open tabs" }),
     ).toHaveLength(1);
     expect(
-      screen.queryByRole("navigation", { name: "Agent artifact tabs" }),
+      screen.queryByRole("navigation", { name: "Files & preview tabs" }),
     ).toBeNull();
 
     await switchWindowMode("Agent");
 
     expect(screen.queryByRole("navigation", { name: "Open tabs" })).toBeNull();
     expect(
-      screen.queryByRole("navigation", { name: "Agent artifact tabs" }),
+      screen.queryByRole("navigation", { name: "Files & preview tabs" }),
     ).toBeNull();
   });
 });

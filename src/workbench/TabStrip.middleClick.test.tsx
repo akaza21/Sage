@@ -81,7 +81,11 @@ describe("TabStrip middle click", () => {
       });
 
       act(() => seed(tabs, "target"));
-      middleClick(screen.getByRole("tab", { name: "target" }));
+      middleClick(
+        screen.getByRole("tab", {
+          name: kind === "diff" ? "target (Diff)" : "target",
+        }),
+      );
       expect(state()).toEqual(afterX);
     },
   );

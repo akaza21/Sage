@@ -89,6 +89,10 @@ export const ChevronRight = /* @__PURE__ */ leanIcon("chevron-right", [
 export const ChevronUp = /* @__PURE__ */ leanIcon("chevron-up", [
   "m18 15-6-6-6 6",
 ]);
+export const Columns2 = /* @__PURE__ */ leanIcon("columns2 lucide-columns-2", [
+  ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
+  "M12 3v18",
+]);
 export const ChevronsUpDown = /* @__PURE__ */ leanIcon("chevrons-up-down", [
   "m7 15 5 5 5-5",
   "m7 9 5-5 5 5",

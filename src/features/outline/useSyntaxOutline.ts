@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { useWorkbenchStore } from "../../app/store";
 import { type ResourceRef } from "../../domain/resource";
-import { sameResource } from "../../domain/resourceIdentity";
 import { contentText, type EditorContent } from "../files/editorContent";
 import { outlineAvailability } from "./outlineAvailability";
 import { type SyntaxOutline } from "./syntaxOutline";
@@ -19,14 +18,22 @@ export function useSyntaxOutline(): ActiveOutline | null {
   useEffect(() => {
     let request = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let seenKey = "";
     let seenContent: EditorContent | null = null;
-    let seenResource: ResourceRef | null = null;
 
     const schedule = () => {
-      const editor = useWorkbenchStore.getState().activeEditor;
-      if (editor?.phase !== "ready") {
-        if (seenResource) {
-          seenResource = null;
+      const state = useWorkbenchStore.getState();
+      const editor =
+        state.activeEditor?.phase === "ready" ? state.activeEditor : null;
+      const diffTab = !editor
+        ? state.tabs.find(
+            (t) => t.id === state.activeTabId && t.kind === "diff",
+          )
+        : null;
+      const resource = editor?.resource ?? diffTab?.resource ?? null;
+      if (!resource) {
+        if (seenKey) {
+          seenKey = "";
           seenContent = null;
           request += 1;
           clearTimeout(timer);
@@ -34,64 +41,43 @@ export function useSyntaxOutline(): ActiveOutline | null {
         }
         return;
       }
-      if (
-        seenResource &&
-        sameResource(seenResource, editor.resource) &&
-        seenContent === editor.content
-      ) {
-        return;
-      }
-      const resourceChanged =
-        !seenResource || !sameResource(seenResource, editor.resource);
-      seenResource = editor.resource;
-      seenContent = editor.content;
+      const nextKey = `${editor ? "f" : diffTab!.id}:${resource.rootId}:${resource.relativePath}`;
+      const nextContent = editor?.content ?? null;
+      if (seenKey === nextKey && seenContent === nextContent) return;
+      const changed = seenKey !== nextKey;
+      seenKey = nextKey;
+      seenContent = nextContent;
       const current = ++request;
       clearTimeout(timer);
-      const { resource, content } = editor;
-      const availability = outlineAvailability(
+      const avail = outlineAvailability(
         resource.relativePath,
-        content.length,
+        nextContent?.length ?? 0,
       );
-      if (availability !== "available") {
-        setActive({ resource, status: availability });
-        return;
-      }
-      if (resourceChanged) setActive({ resource, status: "reading" });
-      else {
-        setActive((previous) =>
-          previous?.status === "ready"
-            ? previous
-            : { resource, status: "reading" },
-        );
-      }
+      if (avail !== "available") return setActive({ resource, status: avail });
+      setActive((prev) =>
+        !changed && prev?.status === "ready"
+          ? prev
+          : { resource, status: "reading" },
+      );
       timer = setTimeout(
         () => {
-          // The parser stays in the lazy CodeMirror chunk; Outline loads it on demand.
           void import("./syntaxOutline")
-            .then(({ syntaxOutline }) =>
-              syntaxOutline(
-                resource.relativePath,
-                contentText(content),
+            .then(({ loadResourceOutline }) =>
+              loadResourceOutline(
+                resource,
+                nextContent === null ? null : contentText(nextContent),
                 () => current === request,
               ),
             )
             .then(
-              (outline) => {
-                if (current !== request) return;
-                setActive(
-                  outline
-                    ? { resource, status: "ready", outline }
-                    : { resource, status: "unsupported" },
-                );
-              },
-              () => {
-                if (current === request) {
-                  setActive({ resource, status: "unsupported" });
-                }
-              },
+              (result) =>
+                current === request && setActive({ resource, ...result }),
+              () =>
+                current === request &&
+                setActive({ resource, status: "unsupported" }),
             );
         },
-        resourceChanged ? 0 : OUTLINE_SETTLE_MS,
+        changed ? 0 : OUTLINE_SETTLE_MS,
       );
     };
 

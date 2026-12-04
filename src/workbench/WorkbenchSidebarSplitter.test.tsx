@@ -12,7 +12,7 @@ describe("WorkbenchSidebarSplitter", () => {
   it("keeps the trailing artifact splitter semantic without synthetic hit-target metadata", () => {
     render(
       <WorkbenchSidebarSplitter
-        ariaLabel="Resize files and preview"
+        ariaLabel="Resize files & preview"
         side="trailing"
         value={360}
         width={{ defaultWidth: 360, minWidth: 280, maxWidth: 720 }}
@@ -21,7 +21,7 @@ describe("WorkbenchSidebarSplitter", () => {
     );
 
     const splitter = screen.getByRole("separator", {
-      name: "Resize files and preview",
+      name: "Resize files & preview",
     });
     expect(splitter).toHaveClass("workbench-sidebar-splitter--trailing");
     expect(splitter).toHaveAttribute("aria-orientation", "vertical");
@@ -34,7 +34,7 @@ describe("WorkbenchSidebarSplitter", () => {
     const onChange = vi.fn();
     render(
       <WorkbenchSidebarSplitter
-        ariaLabel="Resize files and preview"
+        ariaLabel="Resize files & preview"
         side="trailing"
         value={360}
         width={{ defaultWidth: 360, minWidth: 280, maxWidth: 720 }}
@@ -43,7 +43,7 @@ describe("WorkbenchSidebarSplitter", () => {
     );
 
     const splitter = screen.getByRole("separator", {
-      name: "Resize files and preview",
+      name: "Resize files & preview",
     });
     fireEvent.keyDown(splitter, { key: "ArrowLeft" });
     fireEvent.keyDown(splitter, { key: "ArrowRight" });

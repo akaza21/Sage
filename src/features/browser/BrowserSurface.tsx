@@ -364,11 +364,7 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
             <img
               className="browser-surface__snapshot"
               src={coverSnapshot}
-              style={
-                baseZoom && baseZoom !== zoomPercent
-                  ? { scale: zoomPercent / baseZoom }
-                  : undefined
-              }
+              style={baseZoom ? { scale: zoomPercent / baseZoom } : undefined}
               alt=""
               draggable={false}
             />

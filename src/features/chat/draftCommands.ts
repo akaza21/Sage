@@ -35,7 +35,7 @@ export function useDraftCommands(
     key?: string;
     rows: AvailableAcpCommand[];
   }>({ rows: [] });
-  const key = harnessId && JSON.stringify([harnessId, projectId]);
+  const key = harnessId ? `${harnessId}\0${projectId ?? ""}` : "";
   useEffect(() => {
     if (!harnessId || !key || !isTauriRuntime()) return;
     let live = true;

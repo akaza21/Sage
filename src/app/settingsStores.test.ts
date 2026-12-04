@@ -243,6 +243,7 @@ describe("ui appearance store", () => {
     expect(useUiAppearanceStore.getState().appearance).toEqual({
       fontSize: 14,
       density: "comfortable",
+      theme: "dark",
     });
   });
 
@@ -251,15 +252,17 @@ describe("ui appearance store", () => {
     expect(useUiAppearanceStore.getState().ready).toBe(true);
     useUiAppearanceStore
       .getState()
-      .setAppearance({ fontSize: 16, density: "compact" });
+      .setAppearance({ fontSize: 16, density: "compact", theme: "light" });
     expect(useUiAppearanceStore.getState().appearance).toEqual({
       fontSize: 16,
       density: "compact",
+      theme: "light",
     });
     await useUiAppearanceStore.getState().flush();
     expect(await getPorts().settings.getUiAppearance()).toEqual({
       fontSize: 16,
       density: "compact",
+      theme: "light",
     });
   });
 
@@ -280,19 +283,21 @@ describe("ui appearance store", () => {
 
     useUiAppearanceStore
       .getState()
-      .setAppearance({ fontSize: 12, density: "compact" });
+      .setAppearance({ fontSize: 12, density: "compact", theme: "dark" });
     useUiAppearanceStore
       .getState()
-      .setAppearance({ fontSize: 16, density: "comfortable" });
+      .setAppearance({ fontSize: 16, density: "comfortable", theme: "light" });
     await useUiAppearanceStore.getState().flush();
 
     expect(await getPorts().settings.getUiAppearance()).toEqual({
       fontSize: 16,
       density: "comfortable",
+      theme: "light",
     });
     expect(useUiAppearanceStore.getState().appearance).toEqual({
       fontSize: 16,
       density: "comfortable",
+      theme: "light",
     });
     expect(useUiAppearanceStore.getState().error).toBeNull();
   });
@@ -303,10 +308,10 @@ describe("ui appearance store", () => {
 
     useUiAppearanceStore
       .getState()
-      .setAppearance({ fontSize: 12, density: "compact" });
+      .setAppearance({ fontSize: 12, density: "compact", theme: "dark" });
     useUiAppearanceStore
       .getState()
-      .setAppearance({ fontSize: 16, density: "comfortable" });
+      .setAppearance({ fontSize: 16, density: "comfortable", theme: "system" });
     await useUiAppearanceStore.getState().flush();
 
     expect(await getPorts().settings.getUiAppearance()).toEqual(

@@ -14,21 +14,21 @@ function selectedScope(
   pinnedChatId: string | null,
   preferredChatId?: string,
 ): readonly [UserTerminalScope, number] | null {
-  const state = useWorkbenchStore.getState();
-  if (!state.project || state.projectTransitioning) return null;
+  const s = useWorkbenchStore.getState();
+  if (!s.project || s.projectTransitioning) return null;
   const next: UserTerminalScope = {
-    projectId: state.project.id,
-    projectGeneration: String(state.nativeTransitionEpoch),
+    projectId: s.project.id,
+    projectGeneration: String(s.nativeTransitionEpoch),
   };
   if (windowMode !== "editor") {
-    const chats = state.tabs.filter((tab) => tab.kind === "chat");
-    const chatId =
-      [state.activeTabId, preferredChatId, pinnedChatId].find((id) =>
-        chats.some((tab) => tab.id === id),
+    const chats = s.tabs.filter((t) => t.kind === "chat");
+    const id =
+      [s.activeTabId, preferredChatId, pinnedChatId].find((x) =>
+        chats.some((t) => t.id === x),
       ) ?? chats[0]?.id;
-    if (chatId) next.chatId = chatId;
+    if (id) next.chatId = id;
   }
-  return [next, state.projectGeneration];
+  return [next, s.projectGeneration];
 }
 
 export type WorkbenchDockProps = {

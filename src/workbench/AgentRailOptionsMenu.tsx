@@ -1,5 +1,5 @@
-import { MoreHorizontal } from "../ui/leanIcons";
-import { useCallback, useId, useRef, useState } from "react";
+import { SlidersHorizontal } from "../ui/leanIcons";
+import { useId, useRef, useState } from "react";
 import { lazyParts } from "../features/chat/lazyParts";
 import type * as OptionsPopoverChunk from "./AgentRailOptionsPopover";
 
@@ -8,25 +8,12 @@ const OptionsPopoverPart = lazyParts<typeof OptionsPopoverChunk>(
 );
 
 export function AgentRailOptionsMenu() {
-  const [open, setOpen] = useState(false);
-  const [openingFocus, setOpeningFocus] = useState<"first" | "last">("first");
+  const [openingFocus, setOpeningFocus] = useState<"first" | "last" | null>(
+    null,
+  );
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuId = useId();
-
-  const closeAndRestoreFocus = useCallback(() => {
-    setOpen(false);
-    queueMicrotask(() => triggerRef.current?.focus());
-    // Reorganizing the sidebar remounts this trigger under another section,
-    // so focus follows the new one.
-    requestAnimationFrame(() => {
-      if (triggerRef.current?.isConnected) return;
-      document
-        .querySelector<HTMLElement>(
-          ".project-sidebar .agent-rail-options__trigger",
-        )
-        ?.focus();
-    });
-  }, []);
+  const open = openingFocus !== null;
 
   return (
     <div className="agent-rail-options">
@@ -39,18 +26,14 @@ export function AgentRailOptionsMenu() {
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         data-tooltip=""
-        onClick={() => {
-          setOpeningFocus("first");
-          setOpen((value) => !value);
-        }}
+        onClick={() => setOpeningFocus((v) => (v ? null : "first"))}
         onKeyDown={(event) => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
           event.preventDefault();
           setOpeningFocus(event.key === "ArrowUp" ? "last" : "first");
-          setOpen(true);
         }}
       >
-        <MoreHorizontal size={14} aria-hidden="true" />
+        <SlidersHorizontal size={14} aria-hidden="true" />
       </button>
       {open ? (
         <OptionsPopoverPart
@@ -58,8 +41,7 @@ export function AgentRailOptionsMenu() {
           menuId={menuId}
           openingFocus={openingFocus}
           triggerRef={triggerRef}
-          onDismiss={() => setOpen(false)}
-          onCloseAndRestoreFocus={closeAndRestoreFocus}
+          onDismiss={() => setOpeningFocus(null)}
         />
       ) : null}
     </div>

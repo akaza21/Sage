@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
 } from "react";
@@ -13,6 +14,7 @@ import { useWorkbenchStore } from "../app/store";
 import { useUiAppearanceStore } from "../app/uiAppearanceStore";
 import { ExplorerReleasesOpenFiles } from "../features/files/explorerOpenFiles";
 import { usePreviewTargetLifetime } from "../features/preview/usePreviewTargetLifetime";
+import { useQuickOpenStore } from "../features/quickOpen/quickOpenState";
 import { useAgentSettingsState } from "../features/settings/agentSettingsState";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { useDocumentVisible } from "../ui/useDocumentVisible";
@@ -22,9 +24,9 @@ import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import "./harness-browser-mode.css";
 import { registerWorkbenchSurfaces } from "./registeredSurfaces";
 import { AgentChatToolbarContext } from "./AgentChatRuntimeContext";
+import { WorkbenchNotices } from "./WorkbenchNotices";
 import { RightSidebar } from "./RightSidebar";
 import { StatusBar } from "./StatusBar";
-import { WorkbenchNotices } from "./WorkbenchNotices";
 import type { TabStripProps } from "./TabStrip";
 import { TitleBar } from "./TitleBar";
 import { useAgentDesktopSidebarWidths } from "./useAgentDesktopSidebarWidths";
@@ -52,27 +54,21 @@ import {
   DEFAULT_WORKBENCH_WINDOW_MODE,
   EDITOR_CANVAS_KINDS,
   isCompactDrawerOpen,
-  pendingSettingsOpen,
+  registerAgentRightPaneController,
+  syncWorkbenchWindowMode,
   type WorkbenchWindowMode,
 } from "./workbenchWindowMode";
 
 registerWorkbenchSurfaces();
 
 const loadAgentWorkbenchBody = () => import("./AgentWorkbenchBody");
-
 const loadRailStatus = () => import("./useAgentRailStatus");
-
 const loadEditorCanvas = () => import("./ActiveEditorCanvas");
-
 const loadQuickOpenHost = () => import("../features/quickOpen/QuickOpenHost");
-
 const loadDirtyTabDialog = () => import("./DirtyTabDialog");
-
 // The Editor's tab strip stays off the Agent startup path.
 const loadTabStrip = () => import("./TabStrip");
-
 const loadTerminalDock = () => import("./TerminalDockShell");
-
 const loadAgentSettings = () =>
   import("../features/settings/AgentSettingsSurface");
 
@@ -103,6 +99,28 @@ export function Workbench() {
   const [agentArtifactExpanded, changeAgentArtifact] = useState(false);
   const [artifactMaximized, setArtifactMaximized] = useState(false);
   if (!agentArtifactExpanded && artifactMaximized) setArtifactMaximized(false);
+  const rightPaneStateRef = useRef({
+    expanded: agentArtifactExpanded,
+    maximized: artifactMaximized,
+  });
+  useEffect(() => {
+    rightPaneStateRef.current = {
+      expanded: agentArtifactExpanded,
+      maximized: artifactMaximized,
+    };
+  }, [agentArtifactExpanded, artifactMaximized]);
+  useEffect(() => syncWorkbenchWindowMode(windowMode), [windowMode]);
+  useEffect(
+    () =>
+      registerAgentRightPaneController({
+        read: () => rightPaneStateRef.current,
+        restore: ({ expanded, maximized }) => {
+          changeAgentArtifact(expanded);
+          setArtifactMaximized(expanded && maximized);
+        },
+      }),
+    [],
+  );
   // The docked preference survives the auto-hidden band; the overlay does not.
   const [navigationCollapsed, setNavigationCollapsed] = useState(false);
   const [navigationOverlayOpen, setNavigationOverlayOpen] = useState(false);
@@ -117,6 +135,7 @@ export function Workbench() {
     setNavigationOverlayOpen(false);
   const agentNavigationShown =
     !agentLayout.navigationCollapsed || agentLayout.navigationOverlay;
+  const quickOpenOpen = useQuickOpenStore((state) => state.open);
   const toggleAgentNavigation = useCallback(() => {
     if (agentLayout.navigationAutoHidden) {
       if (!agentLayout.navigationOverlay && agentLayout.artifactOverlay)
@@ -128,6 +147,15 @@ export function Workbench() {
       changeAgentArtifact(false);
     setNavigationCollapsed(!agentLayout.navigationCollapsed);
   }, [agentLayout]);
+  useEffect(() => {
+    const onToggle = () => {
+      if (windowMode === "agent") toggleAgentNavigation();
+      else useWorkbenchStore.getState().toggleSidebar();
+    };
+    window.addEventListener("sage:toggle-left-sidebar", onToggle);
+    return () =>
+      window.removeEventListener("sage:toggle-left-sidebar", onToggle);
+  }, [toggleAgentNavigation, windowMode]);
   const agentVisible = windowMode === "agent" && !agentSettingsPage;
   const agentCenterVisible = !agentLayout.artifactOverlay && !artifactMaximized;
   const resourceModal = agentVisible && agentLayout.artifactModal;
@@ -156,16 +184,15 @@ export function Workbench() {
   useHistoryKeys(agentSettingsPage ? null : windowMode);
   useRepositoryAutoRefresh();
   useEffect(() => {
-    const timer = setTimeout(() => {
-      writeWorkbenchLayout({
-        editorToolRailWidth,
-        windowMode,
-      });
-    }, 150);
-    return () => clearTimeout(timer);
+    const t = setTimeout(
+      () => writeWorkbenchLayout({ editorToolRailWidth, windowMode }),
+      150,
+    );
+    return () => clearTimeout(t);
   }, [editorToolRailWidth, windowMode]);
   const enterEditor = useCallback(() => setWindowMode("editor"), []);
   const enterNotificationChat = useCallback(() => {
+    setArtifactMaximized(false);
     changeAgentArtifact(false);
     setWindowMode("agent");
   }, []);
@@ -222,14 +249,11 @@ export function Workbench() {
   );
   const editorToolMode = compact ? "overlay" : "docked";
   const drawerOpen = isCompactDrawerOpen(compact, sidebarOpen, windowMode);
-  const editorCenterVisible = !drawerOpen;
-  // The retained terminal session follows the region hosting its portal, not
-  // the persisted open preference.
   const terminalVisible =
     terminal.visible &&
     documentVisible &&
     !agentSettingsPage &&
-    (windowMode === "agent" ? agentCenterVisible : editorCenterVisible);
+    (windowMode === "agent" ? agentCenterVisible : !drawerOpen);
   const bodyStyle = compact
     ? undefined
     : {
@@ -285,15 +309,7 @@ export function Workbench() {
           label="Agent settings"
           load={loadAgentSettings}
           render={(AgentSettingsSurface) => (
-            <AgentSettingsSurface
-              chatRuntimeOwned={agentVisited}
-              onOpenEditorSettings={() => {
-                pendingSettingsOpen(true);
-                useAgentSettingsState.getState().close();
-                enterEditor();
-                void useWorkbenchStore.getState().openSettings();
-              }}
-            />
+            <AgentSettingsSurface chatRuntimeOwned={agentVisited} />
           )}
         />
       ) : null}
@@ -322,7 +338,7 @@ export function Workbench() {
               inert={drawerOpen}
               aria-hidden={drawerOpen || undefined}
             >
-              <Activity mode={editorCenterVisible ? "visible" : "hidden"}>
+              <Activity mode={!drawerOpen ? "visible" : "hidden"}>
                 <div className="workbench__tabs">
                   <LazyModuleBoundary<TabStripProps>
                     label="tabs"
@@ -348,14 +364,16 @@ export function Workbench() {
                 {terminalDockSlot}
               </Activity>
             </div>
-            <LazyModuleBoundary
-              label="Quick Open controller"
-              load={loadQuickOpenHost}
-              fallback={null}
-              render={(QuickOpenHost) => <QuickOpenHost />}
-            />
           </div>
         </Activity>
+      ) : null}
+      {(windowMode === "editor" || quickOpenOpen) && !agentSettingsPage ? (
+        <LazyModuleBoundary
+          label="Quick Open controller"
+          load={loadQuickOpenHost}
+          fallback={null}
+          render={(QuickOpenHost) => <QuickOpenHost windowMode={windowMode} />}
+        />
       ) : null}
       {terminalVisited ? (
         <LazyModuleBoundary
@@ -374,16 +392,16 @@ export function Workbench() {
           )}
         />
       ) : null}
-      {windowMode === "editor" ? (
+      {windowMode === "editor" && (
         <StatusBar terminalControls={terminal.controls} />
-      ) : null}
-      {pendingClose ? (
+      )}
+      {pendingClose && (
         <LazyModuleBoundary
           label="Unsaved file confirmation"
           load={loadDirtyTabDialog}
           render={(DirtyTabDialog) => <DirtyTabDialog />}
         />
-      ) : null}
+      )}
     </main>
   );
 }

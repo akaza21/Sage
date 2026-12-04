@@ -4,7 +4,7 @@ import { HarnessLoginAction } from "./HarnessSignInAction";
 import type { ComposerStatusNoticeProps } from "../chat/ComposerStatusNotices";
 import { lazyParts } from "../chat/lazyParts";
 import type * as AuthPickerChunk from "./AcpAuthMethodPicker";
-import type * as MenuChunk from "./HarnessSignInMenu";
+import { HarnessSignInMenu } from "./HarnessSignInMenu";
 import { harnessesNeedingSignIn, harnessSignInStatus } from "./harnessSignIn";
 import { hydrateHarnessOnboardingDetails } from "./refreshHarnessDiscovery";
 
@@ -13,9 +13,6 @@ export { SignInRequiredMessage } from "../chat/HarnessSignInRequiredMessage";
 export { ComposerHarnessMenuExtras } from "../chat/ComposerHarnessMenuExtras";
 export { AgentHarnessPanel } from "./AgentHarnessPanel";
 
-const MenuPart = lazyParts<typeof MenuChunk>(
-  () => import("./HarnessSignInMenu"),
-);
 const AuthPickerPart = lazyParts<typeof AuthPickerChunk>(
   () => import("./AcpAuthMethodPicker"),
 );
@@ -142,8 +139,7 @@ export function HarnessAccountMenu({
         />
       </button>
       {missing && open ? (
-        <MenuPart
-          part="HarnessSignInMenu"
+        <HarnessSignInMenu
           menuId={menuId}
           triggerRef={triggerRef}
           onDismiss={() => setOpen(false)}
@@ -153,7 +149,7 @@ export function HarnessAccountMenu({
               <HarnessLoginAction harness={harness} menuItem />
             </div>
           ))}
-        </MenuPart>
+        </HarnessSignInMenu>
       ) : null}
     </>
   );

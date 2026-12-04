@@ -16,6 +16,7 @@ import {
 import { useWorkbenchStore } from "../../../src/app/store";
 import { getWorkbenchPorts } from "../simulator/workbenchRuntime";
 import { acpDesktop } from "../../../src/services/acpDesktop";
+import { ActiveEditorCanvas } from "../../../src/workbench/ActiveEditorCanvas";
 import { AgentArtifactPane } from "../../../src/workbench/AgentArtifactPane";
 import { AgentChatPanes } from "../../../src/workbench/AgentChatPanes";
 import { AcpChatProjection } from "../../../src/features/chat/acp/AcpChatProjection";
@@ -670,6 +671,7 @@ describe("visual scenario surface ownership", () => {
         null,
         createElement(AgentChatPanes),
         createElement(AgentArtifactPane),
+        createElement(ActiveEditorCanvas),
       ),
     );
     await installVisualScenario("diff");

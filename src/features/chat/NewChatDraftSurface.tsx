@@ -215,7 +215,15 @@ export function NewChatDraftSurface({
       >
         <div className="message-list message-list--home">
           <div className="message-list__content">
-            <ChatHome projectName={shownProject?.name} />
+            <ChatHome
+              projectName={shownProject?.name}
+              harnessName={harness?.name}
+              modelId={draft.modelId}
+              onSelectStarter={(prompt) => {
+                update({ text: prompt });
+                composerRef.current?.focus();
+              }}
+            />
             {ownsChat && !submitting ? (
               <div>
                 <button

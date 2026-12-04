@@ -1,4 +1,5 @@
 .source-change-row {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
@@ -113,13 +114,36 @@
 }
 
 @media (hover: hover) {
-  .source-change__row-actions {
-    opacity: 0;
+  .source-change-row:not(:has(.source-change__resolve)) {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .source-change-row:is(:hover, :focus-within) .source-change__row-actions,
-  .source-change-row:has(.source-change--selected) .source-change__row-actions {
+  .source-change-row
+    > .source-change__actions:not(:has(.source-change__resolve)) {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: calc(var(--editor-scm-decoration-size) + var(--space-1));
+    z-index: var(--z-raised);
+    padding-left: var(--space-4);
+    padding-right: var(--space-1);
+    background: linear-gradient(to right, transparent, var(--color-panel) 18px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--motion-duration-fast) var(--motion-ease-standard);
+  }
+
+  .source-change-row:is(:hover, :focus-within)
+    > .source-change__actions:not(:has(.source-change__resolve)),
+  .source-change-row:has(.source-change--selected):is(:hover, :focus-within)
+    > .source-change__actions:not(:has(.source-change__resolve)) {
+    background: linear-gradient(
+      to right,
+      transparent,
+      var(--color-row-selected) 18px
+    );
     opacity: 1;
+    pointer-events: auto;
   }
 }
 

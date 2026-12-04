@@ -4,6 +4,7 @@ import { useWorkbenchStore } from "../app/store";
 import { isTauriRuntime, listenNative } from "../ports/desktopRuntime";
 import { invokeNative } from "../ports/nativeInvoke";
 import { useSideChatState } from "./sideChatState";
+import { formatModelDisplayName } from "../domain/modelDisplayName";
 import { PickerLogo } from "../ui/PickerLogo";
 import { lucideIcon } from "../ui/leanIconCore";
 import { ChevronDown, ChevronRight, Square } from "../ui/leanIcons";
@@ -51,7 +52,9 @@ export async function refreshProjectDelegatedSubthreads(projectId: string) {
         if (event.payload?.projectId)
           void refreshProjectDelegatedSubthreads(event.payload.projectId);
       },
-    );
+    ).catch(() => {
+      listening = false;
+    });
   }
   inFlight.add(projectId);
   try {
@@ -324,7 +327,7 @@ export function OverviewSubthreadsSection({
           const harness = harnesses.find((h) => h.bindingId === item.bindingId);
           const subtitle = [
             harness?.name ?? item.bindingId ?? "Agent",
-            item.modelId,
+            item.modelId ? formatModelDisplayName(item.modelId) : null,
             item.role,
             statusLabel(item),
             item.turnCount > 0 ? `${item.turnCount}t` : null,

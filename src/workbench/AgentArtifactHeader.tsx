@@ -1,28 +1,15 @@
-import {
-  Copy,
-  FileDiff,
-  Check,
-  ChevronDown,
-  ChevronRight,
-} from "../ui/leanIcons";
+import { Check, ChevronRight, Copy, FileDiff, Lock } from "../ui/leanIcons";
 import { ChevronLeft, SquareArrowOutUpRight } from "../ui/leanIconNodesLazy";
-
-import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { AcpChatPage } from "../domain/acpProjection";
 import type { WorkbenchTab } from "../domain/workbench";
 import { FileKindIcon } from "../features/files/FileKindIcon";
 import { artifactChipStatsForTab } from "./artifactChipStats";
 
-const AgentArtifactOpenMenu = lazy(() =>
-  import("./AgentArtifactOpenMenu").then((module) => ({
-    default: module.AgentArtifactOpenMenu,
-  })),
-);
-
 export function AgentArtifactHeader({
   tab,
-  admitted,
+  admitted: _admitted,
   page,
   position,
   total,
@@ -41,19 +28,21 @@ export function AgentArtifactHeader({
     "idle",
   );
   const [copyFeedbackRevision, setCopyFeedbackRevision] = useState(0);
-  const [openChoices, setOpenChoices] = useState(false);
-  const openChoicesId = useId();
-  const openChoicesTrigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (copyState === "idle") return;
     const timeout = window.setTimeout(() => setCopyState("idle"), 2_000);
     return () => window.clearTimeout(timeout);
   }, [copyState, copyFeedbackRevision]);
+
   const path = tab.resource?.relativePath ?? tab.title;
-  const basename = path.split("/").at(-1) ?? path;
   const stats = artifactChipStatsForTab(tab, page);
   const canStep = position >= 0 && total > 1;
-  const kindLabel = tab.kind === "diff" ? "Diff" : "File";
+  const copyLabel =
+    copyState === "copied"
+      ? "Path copied"
+      : copyState === "error"
+        ? "Could not copy path"
+        : "Copy path";
 
   async function copyPath() {
     try {
@@ -68,88 +57,25 @@ export function AgentArtifactHeader({
 
   return (
     <header className="agent-artifact-header">
-      {admitted ? (
-        <span className="agent-artifact-header__provenance">
-          Opened by Sage
-        </span>
-      ) : null}
-      <div className="agent-artifact-header__title-row">
-        <div className="agent-artifact-header__identity">
-          {tab.kind === "file" ? (
-            <FileKindIcon path={path} size={16} />
-          ) : (
-            <FileDiff size={16} strokeWidth={1.8} aria-hidden="true" />
-          )}
-          <span className="agent-artifact-header__kind">{kindLabel}</span>
-          <strong title={path}>{basename}</strong>
-        </div>
-        <span className="agent-artifact-header__view-only">VIEW ONLY</span>
-        <div className="agent-artifact-header__stepper">
-          <button
-            type="button"
-            aria-label="Previous artifact"
-            title="Previous artifact"
-            disabled={!canStep || position === 0}
-            onClick={() => onStep(-1)}
-          >
-            <ChevronLeft size={16} aria-hidden="true" />
-          </button>
-          <span aria-live="polite" aria-atomic="true">
-            {position >= 0
-              ? `${position + 1} of ${total}`
-              : "No artifact selected"}
-          </span>
-          <button
-            type="button"
-            aria-label="Next artifact"
-            title="Next artifact"
-            disabled={!canStep || position === total - 1}
-            onClick={() => onStep(1)}
-          >
-            <ChevronRight size={16} aria-hidden="true" />
-          </button>
-        </div>
+      <div className="agent-artifact-header__identity">
         {tab.kind === "file" ? (
-          <>
-            <button
-              ref={openChoicesTrigger}
-              className="button button--compact agent-artifact-header__open"
-              type="button"
-              aria-label="Open choices"
-              aria-controls={openChoicesId}
-              aria-expanded={openChoices}
-              aria-haspopup="menu"
-              onClick={() => setOpenChoices((current) => !current)}
-            >
-              Open <ChevronDown size={12} aria-hidden="true" />
-            </button>
-            {openChoices ? (
-              <Suspense fallback={null}>
-                <AgentArtifactOpenMenu
-                  id={openChoicesId}
-                  trigger={openChoicesTrigger}
-                  dismiss={() => setOpenChoices(false)}
-                  onOpenInEditor={onOpenInEditor}
-                  copyPath={copyPath}
-                />
-              </Suspense>
-            ) : null}
-          </>
+          <FileKindIcon path={path} size={14} />
         ) : (
-          <button
-            className="button button--compact agent-artifact-header__editor"
-            type="button"
-            onClick={onOpenInEditor}
-          >
-            <SquareArrowOutUpRight size={16} aria-hidden="true" />
-            <span className="agent-artifact-header__editor-label">
-              Open in Editor
-            </span>
-          </button>
+          <FileDiff size={14} strokeWidth={1.8} aria-hidden="true" />
         )}
+        <code className="agent-artifact-header__path" title={path}>
+          {path}
+        </code>
+        <span
+          className="agent-artifact-header__readonly"
+          title="Read-only preview · Open in Editor to edit"
+          aria-label="Read-only preview"
+        >
+          <Lock size={12} aria-hidden="true" />
+        </span>
       </div>
-      <div className="agent-artifact-header__path-row">
-        <code title={path}>{path}</code>
+
+      <div className="agent-artifact-header__actions">
         {stats?.additionsLabel ? (
           <span className="agent-artifact-header__additions">
             {stats.additionsLabel}
@@ -163,22 +89,52 @@ export function AgentArtifactHeader({
         <button
           className="agent-artifact-header__copy"
           type="button"
-          aria-label={
-            copyState === "copied"
-              ? "Path copied"
-              : copyState === "error"
-                ? "Could not copy path"
-                : "Copy path"
-          }
-          title={copyState === "error" ? "Could not copy path" : "Copy path"}
+          aria-label={copyLabel}
+          title={copyLabel}
           onClick={() => void copyPath()}
         >
           {copyState === "copied" ? (
-            <Check size={16} aria-hidden="true" />
+            <Check size={14} aria-hidden="true" />
           ) : (
-            <Copy size={16} aria-hidden="true" />
+            <Copy size={14} aria-hidden="true" />
           )}
-          <span>{copyState === "copied" ? "Copied" : "Copy path"}</span>
+        </button>
+        {canStep ? (
+          <div className="agent-artifact-header__stepper">
+            <button
+              type="button"
+              aria-label="Previous artifact"
+              title="Previous artifact"
+              disabled={position === 0}
+              onClick={() => onStep(-1)}
+            >
+              <ChevronLeft size={14} aria-hidden="true" />
+            </button>
+            <span aria-live="polite" aria-atomic="true">
+              {`${position + 1}/${total}`}
+            </span>
+            <button
+              type="button"
+              aria-label="Next artifact"
+              title="Next artifact"
+              disabled={position === total - 1}
+              onClick={() => onStep(1)}
+            >
+              <ChevronRight size={14} aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
+        <button
+          className="button button--compact agent-artifact-header__editor"
+          type="button"
+          aria-label="Open in Editor"
+          title="Open in Editor"
+          onClick={onOpenInEditor}
+        >
+          <SquareArrowOutUpRight size={14} aria-hidden="true" />
+          <span className="agent-artifact-header__editor-label">
+            Open in Editor
+          </span>
         </button>
       </div>
     </header>

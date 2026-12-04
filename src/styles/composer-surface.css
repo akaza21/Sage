@@ -32,17 +32,19 @@
   min-height: 0;
   flex: 0 1 auto;
   flex-direction: column;
-  padding: var(--space-1);
-  border-radius: var(--radius-3xl);
-  background: var(--composer-frame);
-  box-shadow: inset 0 0 0 var(--border-width) var(--color-hairline);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-none);
+  background: transparent;
+  box-shadow: none;
 }
 
-.chat-dock-shell > .composer-location {
-  height: 34px;
+.chat-dock > .composer-location {
+  height: 32px;
   gap: 2px;
   margin-inline: 0;
-  padding-inline: var(--space-1);
+  padding-inline: var(--space-2);
+  border-bottom: var(--border-width) solid var(--color-hairline);
   border-radius: var(--radius-none);
   background: transparent;
 }
@@ -320,8 +322,8 @@
 }
 
 .composer__attachment-remove:focus-visible {
-  outline: 1px solid var(--color-accent);
-  outline-offset: 1px;
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
 }
 
 /* Footer: +, harness and model pills, then access, dictation, send and, while

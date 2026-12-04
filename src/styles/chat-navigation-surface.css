@@ -22,7 +22,33 @@
 
 .project-chat-row--active {
   background: var(--color-surface-active);
-  box-shadow: inset 2px 0 0 var(--color-accent);
+}
+
+.project-chat-row--active::after {
+  position: absolute;
+  left: 3px;
+  top: 7px;
+  bottom: 7px;
+  width: 2.5px;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent);
+  pointer-events: none;
+  content: "";
+}
+
+@media (forced-colors: active) {
+  .project-chat-row--active::after {
+    background: Highlight;
+  }
+}
+
+.project-chat-row--paired {
+  background: color-mix(in srgb, var(--color-row-selected) 55%, transparent);
+}
+
+.project-chat__paired {
+  flex: none;
+  color: var(--color-text-muted);
 }
 
 .project-chat-more {

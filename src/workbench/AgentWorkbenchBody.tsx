@@ -1,4 +1,6 @@
+import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
 import { useWorkbenchStore } from "../app/store";
+import { currentShownAgentChatId } from "./shownAgentChat";
 import { isAgentArtifactTabKind } from "./workbenchWindowMode";
 import {
   Activity,
@@ -31,6 +33,20 @@ export default function AgentWorkbenchHost({
         )
       )
         return;
+      const projectId = before.project?.id ?? null;
+      const chatId = currentShownAgentChatId();
+      if (projectId && chatId) {
+        const sessionId =
+          acpProjectionStoreFor(chatId).getState().page?.currentSessionId ??
+          null;
+        const { openAgentInEditor } = await import("../app/openAgentInEditor");
+        const session = await openAgentInEditor({
+          kind: "artifact",
+          owner: { projectId, chatId, sessionId },
+          tabId,
+        });
+        if (session) return;
+      }
       await before.activateTab(tabId);
       const after = useWorkbenchStore.getState();
       if (

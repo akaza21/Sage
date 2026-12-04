@@ -185,9 +185,7 @@ it("restores Files with collapsed navigation when split space returns and lets n
   fireEvent.click(
     screen.getByRole("button", { name: "Hide projects and chats" }),
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: /Show files and preview/ }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: /Show files & preview/ }));
   await settleLazyModules();
   const composer = screen.getByRole("combobox", { name: "Message agent" });
   composer.focus();
@@ -195,9 +193,9 @@ it("restores Files with collapsed navigation when split space returns and lets n
     vi.stubGlobal("innerWidth", 700);
     window.dispatchEvent(new Event("resize"));
   });
-  expect(screen.queryByRole("dialog", { name: "Agent artifacts" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "Files & preview" })).toBeNull();
   expect(
-    screen.queryByRole("complementary", { name: "Agent artifacts" }),
+    screen.queryByRole("complementary", { name: "Files & preview" }),
   ).toBeNull();
   expect(composer).toHaveFocus();
   act(() => {
@@ -206,7 +204,7 @@ it("restores Files with collapsed navigation when split space returns and lets n
   });
   await settleLazyModules();
   expect(
-    screen.getByRole("complementary", { name: "Agent artifacts" }),
+    screen.getByRole("complementary", { name: "Files & preview" }),
   ).toBeVisible();
   fireEvent.click(
     screen.getByRole("button", { name: "Show projects and chats" }),
@@ -216,7 +214,7 @@ it("restores Files with collapsed navigation when split space returns and lets n
     screen.getByRole("button", { name: "Hide projects and chats" }),
   ).toBeVisible();
   expect(
-    screen.queryByRole("complementary", { name: "Agent artifacts" }),
+    screen.queryByRole("complementary", { name: "Files & preview" }),
   ).toBeNull();
   expect(composer).toBeVisible();
 });
@@ -234,9 +232,9 @@ it.each([{ entry: "Home" }, { entry: "shortcut" }])(
     const composer = screen.getByRole("combobox", { name: "Message agent" });
     fireEvent.change(composer, { target: { value: "Overlay draft" } });
     fireEvent.click(
-      screen.getByRole("button", { name: /Show files and preview/ }),
+      screen.getByRole("button", { name: /Show files & preview/ }),
     );
-    const resources = screen.getByRole("dialog", { name: "Agent artifacts" });
+    const resources = screen.getByRole("dialog", { name: "Files & preview" });
     expect(resources).not.toHaveAttribute("aria-modal");
     expect(composer.closest(".center-region")).toHaveAttribute("inert");
     const home = await screen.findByRole("button", { name: "Home" });
@@ -247,7 +245,7 @@ it.each([{ entry: "Home" }, { entry: "shortcut" }])(
     else fireEvent.click(screen.getByRole("button", { name: entry }));
     await settleLazyModules();
     expect(
-      screen.queryByRole("dialog", { name: "Agent artifacts" }),
+      screen.queryByRole("dialog", { name: "Files & preview" }),
     ).toBeNull();
     expect(composer).not.toBeInTheDocument();
     const draft = screen.getByRole("combobox", { name: "Message agent" });

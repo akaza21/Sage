@@ -1,5 +1,6 @@
 use tauri::{AppHandle, Manager, State};
 
+pub(crate) mod agent_chat_split;
 pub(crate) mod agent_rail_view;
 pub(crate) mod artifact_preferences;
 pub(crate) mod browser_developer;
@@ -132,13 +133,28 @@ pub async fn get_ui_appearance(state: State<'_, AppState>) -> Result<UiAppearanc
     run_settings(state.settings.clone(), |settings| settings.ui_appearance()).await
 }
 
+pub(crate) fn apply_window_theme(
+    window: &tauri::WebviewWindow,
+    theme: crate::settings_store::UiTheme,
+) {
+    let native = match theme {
+        crate::settings_store::UiTheme::Dark => Some(tauri::Theme::Dark),
+        crate::settings_store::UiTheme::Light => Some(tauri::Theme::Light),
+        crate::settings_store::UiTheme::System => None,
+    };
+    let _ = window.set_theme(native);
+}
+
 #[tauri::command]
 pub async fn set_ui_appearance(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     appearance: UiAppearance,
 ) -> Result<UiAppearance, String> {
-    run_settings(state.settings.clone(), move |settings| {
+    let saved = run_settings(state.settings.clone(), move |settings| {
         settings.set_ui_appearance(appearance)
     })
-    .await
+    .await?;
+    apply_window_theme(&window, saved.theme);
+    Ok(saved)
 }

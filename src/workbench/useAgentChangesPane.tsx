@@ -2,8 +2,6 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import { useAgentChangesState, type ChangesOwner } from "./agentChangesState";
 
-import { AgentChangesView, AgentChangesTab } from "./AgentChangesViews";
-
 /** Only a Chat whose loaded projection confirms it has no session yet owns a
  * sessionless review. */
 function changesOwnerFor(
@@ -60,19 +58,6 @@ export function useAgentChangesPane(
   return {
     open,
     selected,
-    tab: open ? (
-      <AgentChangesTab
-        selected={selected}
-        select={() => state.select(true)}
-        close={state.close}
-      />
-    ) : null,
-    surface: selected ? (
-      <AgentChangesView
-        key={`${generation}:${chatId}:${owner?.sessionId}`}
-        chatId={chatId}
-      />
-    ) : null,
     select: () => state.select(true),
     close: state.close,
     owner: changesOwnerFor(owner, projectId, chatId, sessionless),

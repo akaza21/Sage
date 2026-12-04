@@ -6,7 +6,7 @@ import {
   browseSessionForOwner,
   harnessBrowseOwner,
   subscribeBrowseSessions,
-} from "./harnessBrowse";
+} from "./harnessBrowseStore";
 
 export function useHarnessBrowseSession(
   owner: HarnessBrowseOwner | null,

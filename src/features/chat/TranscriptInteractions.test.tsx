@@ -199,7 +199,7 @@ it("Ask in side chat hands the bounded quote to the side-chat action", async () 
   mount();
   selectWord(0, 4);
   fireEvent.click(
-    await screen.findByRole("button", { name: "Ask in side chat" }),
+    await screen.findByRole("button", { name: "Ask about selection" }),
   );
   expect(side.open).toHaveBeenCalledWith(
     "c",

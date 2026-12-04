@@ -30,7 +30,7 @@ async function openOptions() {
   fireEvent.click(screen.getByRole("button", { name: "Sidebar options" }));
   return {
     organize: await screen.findByRole("menuitem", { name: "Group By" }),
-    sort: screen.getByRole("menuitem", { name: "Sort Conversations" }),
+    sort: screen.getByRole("menuitem", { name: "Sort By" }),
   };
 }
 
@@ -96,4 +96,43 @@ it("stays closed after Escape while the pointer rests on its item", async () => 
   expect(organize).toHaveFocus();
   hover(organize, 152, 10);
   expect(organize).toHaveAttribute("aria-expanded", "true");
+});
+
+it("supports Group By Status, Archived Only toggle, and Advanced Subtitle/Decorations/Auto Pin", async () => {
+  render(<AgentRailOptionsMenu />);
+  fireEvent.click(screen.getByRole("button", { name: "Sidebar options" }));
+  const groupBy = await screen.findByRole("menuitem", { name: "Group By" });
+  fireEvent.click(groupBy);
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "Status" }));
+  expect(agentRailViewPrefs().organize).toBe("status");
+
+  fireEvent.click(screen.getByRole("button", { name: "Sidebar options" }));
+  const archivedSwitch = await screen.findByRole("menuitemcheckbox", {
+    name: "Archived Only",
+  });
+  expect(archivedSwitch).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(archivedSwitch);
+  expect(agentRailViewPrefs().archivedOnly).toBe(true);
+
+  const advanced = screen.getByRole("menuitem", { name: "Advanced" });
+  fireEvent.click(advanced);
+  expect(advanced).toHaveAttribute("aria-expanded", "true");
+
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Subtitle" }));
+  fireEvent.click(
+    await screen.findByRole("menuitemcheckbox", {
+      name: "Project + Worktree",
+    }),
+  );
+  expect(agentRailViewPrefs().showSubtitle).toBe(true);
+
+  fireEvent.click(screen.getByRole("menuitem", { name: "Decorations" }));
+  fireEvent.click(
+    await screen.findByRole("menuitemcheckbox", { name: "Timestamps" }),
+  );
+  expect(agentRailViewPrefs().showTimestamps).toBe(false);
+
+  const autoPin = screen.getByRole("menuitemcheckbox", { name: "Auto Pin" });
+  fireEvent.click(autoPin);
+  expect(agentRailViewPrefs().autoPin).toBe(true);
 });

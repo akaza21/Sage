@@ -1291,7 +1291,7 @@ describe("AcpChatProjection", () => {
     useAgentPaneViews.setState({ views: [], selected: null, opened: 0 });
   });
 
-  it("opens an admitted harness browse URL without a click", () => {
+  it("opens an admitted harness browse URL without a click", async () => {
     const next = page("running");
     next.turns[0].items = [
       {
@@ -1323,8 +1323,10 @@ describe("AcpChatProjection", () => {
       } as AcpItem,
     ];
     render(<AcpChatProjection page={next} active />);
-    expect(browseSessionForOwner(browseOwner)?.href).toBe(
-      "http://127.0.0.1:5173/app",
+    await vi.waitFor(() =>
+      expect(browseSessionForOwner(browseOwner)?.href).toBe(
+        "http://127.0.0.1:5173/app",
+      ),
     );
   });
 

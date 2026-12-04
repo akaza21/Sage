@@ -292,7 +292,7 @@ it("keeps the open chat in view In one list, even far down a manual order", asyn
   });
   render(<LeftSidebar />);
   await screen.findAllByRole("button", { name: /^Open chat / });
-  const recents = within(screen.getByRole("region", { name: "Conversations" }));
+  const recents = within(screen.getByRole("region", { name: "Chats" }));
   const open = await recents.findByRole("button", {
     name: "Open chat Task 39",
   });
@@ -344,10 +344,11 @@ it("keeps the open chat In one list when it is past the list's cap", async () =>
   render(<LeftSidebar />);
   await screen.findAllByRole("button", { name: /^Open chat / });
   expect(
-    await within(
-      screen.getByRole("region", { name: "Conversations" }),
-    ).findByRole("button", {
-      name: "Open chat Task 63",
-    }),
+    await within(screen.getByRole("region", { name: "Chats" })).findByRole(
+      "button",
+      {
+        name: "Open chat Task 63",
+      },
+    ),
   ).toHaveAttribute("aria-current", "page");
 });

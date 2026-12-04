@@ -3,8 +3,9 @@ import { useUiAppearanceStore } from "../../app/uiAppearanceStore";
 import {
   UI_DENSITIES,
   UI_FONT_SIZES,
-  uiDensityCopy,
+  UI_THEMES,
 } from "../../domain/uiAppearance";
+import { uiDensityCopy, uiThemeCopy } from "../../domain/uiAppearanceCopy";
 import { Notice } from "../../ui/Notice";
 import { SettingsRow } from "./SettingsRow";
 
@@ -55,6 +56,33 @@ export function AgentAppearanceSettings() {
   return (
     <>
       <div className="agent-settings__card">
+        <SettingsRow
+          title="Theme"
+          description={uiThemeCopy(appearance.theme).description}
+        >
+          <div
+            className="settings-segmented"
+            role="radiogroup"
+            aria-label="Theme"
+          >
+            {UI_THEMES.map((theme) => {
+              const selected = appearance.theme === theme;
+              return (
+                <button
+                  key={theme}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={!ready}
+                  className={`settings-segmented__option${selected ? " settings-segmented__option--active" : ""}`}
+                  onClick={() => setAppearance({ ...appearance, theme })}
+                >
+                  {uiThemeCopy(theme).label}
+                </button>
+              );
+            })}
+          </div>
+        </SettingsRow>
         <SettingsSelectRow
           title="Interface font size"
           description="Adjust interface and chat text, not the code editor."

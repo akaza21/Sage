@@ -6,22 +6,34 @@ import {
   AGENT_CHAT_SPLIT_MIN,
   resizeAgentChatSplit,
 } from "./agentChatSplit";
+import { useAgentChatSplitStore } from "./agentChatSplitStore";
 import { useSideChatState } from "./sideChatState";
 
-const setSplit = (value: number) =>
-  useSideChatState.setState({
-    split: Math.min(
-      AGENT_CHAT_SPLIT_MAX,
-      Math.max(AGENT_CHAT_SPLIT_MIN, value),
-    ),
-  });
+const clampSplit = (value: number) =>
+  Math.min(AGENT_CHAT_SPLIT_MAX, Math.max(AGENT_CHAT_SPLIT_MIN, value));
 
 export function AgentChatSplitter({
   panesRef,
+  persistentProjectId = null,
 }: {
   panesRef: RefObject<HTMLDivElement | null>;
+  persistentProjectId?: string | null;
 }) {
-  const split = useSideChatState((state) => state.split);
+  const sideSplit = useSideChatState((state) => state.split);
+  const persistentSplit = useAgentChatSplitStore(
+    (state) => state.persistentPair?.splitPercent ?? 50,
+  );
+  const split = persistentProjectId ? persistentSplit : sideSplit;
+  const setSplit = (value: number) => {
+    const clamped = clampSplit(value);
+    if (persistentProjectId) {
+      useAgentChatSplitStore
+        .getState()
+        .setSplitPercent(persistentProjectId, clamped);
+    } else {
+      useSideChatState.setState({ split: clamped });
+    }
+  };
   return (
     <Splitter
       ariaLabel="Resize chat panes"

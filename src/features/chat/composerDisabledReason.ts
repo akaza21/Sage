@@ -1,3 +1,4 @@
+import type { AcpChatPage, CuratedBindingId } from "../../domain/acp";
 import type { AttachedContext } from "../../domain/attachedContext";
 import { utf8ByteLength } from "../../domain/text";
 import {
@@ -5,6 +6,85 @@ import {
   type HarnessDefinition,
 } from "../../domain/harness";
 import type { HarnessDiscoveryPhase } from "../../app/harnessSlice";
+import { currentSession } from "./acp/acpTurnState";
+
+export type SurfaceHarness = Pick<
+  HarnessDefinition,
+  | "id"
+  | "transport"
+  | "bindingId"
+  | "installState"
+  | "source"
+  | "name"
+  | "signIn"
+  | "accessModes"
+>;
+
+const DISCOVERY_STATUS: Partial<Record<HarnessDiscoveryPhase, string>> = {
+  checking: "Checking",
+  signInRequired: "Sign in required",
+  consent: "Sign-in consent",
+  waiting: "Waiting for sign in",
+  error: "Unavailable",
+};
+
+export function resolveChatHarnessModel(
+  harnesses: readonly SurfaceHarness[],
+  selectedHarnessId: string | null,
+  selectedModelId: string | null,
+  page: AcpChatPage | null,
+  discoveryPhase: HarnessDiscoveryPhase,
+) {
+  const selectedHarness = harnesses.find((h) => h.id === selectedHarnessId);
+  const useNativeAcp = selectedHarness?.transport === "acp";
+  const bindingId =
+    useNativeAcp && selectedHarness?.bindingId
+      ? (selectedHarness.bindingId as CuratedBindingId)
+      : null;
+  const session = page ? currentSession(page) : null;
+  const nativeSession = session && !session.legacy ? session : undefined;
+  const sessionHarnessId =
+    nativeSession?.runtimeEpoch &&
+    !["closed", "failed", "incompatible"].includes(nativeSession.state)
+      ? (harnesses.find(
+          (h) =>
+            h.transport === "acp" && h.bindingId === nativeSession.bindingId,
+        )?.id ?? null)
+      : null;
+  const selectedSession =
+    nativeSession &&
+    nativeSession.bindingId === bindingId &&
+    nativeSession.modelId === selectedModelId
+      ? nativeSession
+      : null;
+  const harnessAvailable = selectedHarness?.installState === "available";
+  const availableBinding = !!(useNativeAcp && harnessAvailable && bindingId);
+  const harnessStatus = !selectedHarness
+    ? "No harness"
+    : (DISCOVERY_STATUS[discoveryPhase] ??
+      (selectedHarness.source === "development"
+        ? "Test simulator"
+        : !harnessAvailable
+          ? selectedHarness.installState === "installing"
+            ? "Installing"
+            : "Unavailable"
+          : selectedSession?.state === "active"
+            ? "Live"
+            : selectedSession
+              ? `${selectedSession.state[0].toUpperCase()}${selectedSession.state.slice(1)}`
+              : "Ready"));
+  return {
+    selectedHarness,
+    useNativeAcp,
+    bindingId,
+    nativeSession,
+    selectedSession,
+    sessionHarnessId,
+    harnessAvailable,
+    availableBinding,
+    harnessStatus,
+  };
+}
 
 interface ComposerAvailability {
   actionBusy: boolean;

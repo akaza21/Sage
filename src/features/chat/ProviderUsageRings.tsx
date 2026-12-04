@@ -297,26 +297,8 @@ function railPopover(
   );
 }
 
-/** Rail footer popover displaying provider quotas & sign-in state. */
-export function ProviderUsagePopover(props: {
-  menuId?: string;
-  providerId?: UsageProviderId;
-  triggerRef: RefObject<HTMLElement | null>;
-  onClose: () => void;
-}) {
-  return railPopover(
-    props,
-    `${props.providerId ? PROVIDER_NAMES[props.providerId] : "Provider"} usage and sign-in`,
-    "usage",
-    <ProviderUsageRings
-      providerId={props.providerId}
-      onClose={props.onClose}
-    />,
-  );
-}
-
-/** Rail footer popover displaying the active local host name. */
-export function LocalHostPopover(props: {
+/** Consolidated Harnesses & Host popover opened from the bottom rail summary ring. */
+export function RailStatusPopover(props: {
   menuId?: string;
   hostName: string;
   triggerRef: RefObject<HTMLElement | null>;
@@ -324,16 +306,18 @@ export function LocalHostPopover(props: {
 }) {
   return railPopover(
     props,
-    `${props.hostName} local host`,
-    "host",
-    <div className="rail-host-popover__card">
-      <Laptop size={16} aria-hidden />
-      <div className="rail-host-popover__meta">
-        <strong className="rail-host-popover__name">{props.hostName}</strong>
-        <span className="rail-host-popover__sub">
-          Local · Sessions run on this machine
-        </span>
+    "Harnesses and local host",
+    "status",
+    <>
+      <div className="rail-host-popover__card">
+        <Laptop size={15} aria-hidden />
+        <div className="rail-host-popover__meta">
+          <strong className="rail-host-popover__name">{props.hostName}</strong>
+          <span className="rail-host-popover__sub">Running locally</span>
+        </div>
       </div>
-    </div>,
+      <div className="menu-separator" role="separator" />
+      <ProviderUsageRings onClose={props.onClose} />
+    </>,
   );
 }

@@ -333,9 +333,7 @@ it("makes a lazily loaded child row keyboard reachable and returns Tab focus", a
   const row = await screen.findByRole("button", {
     name: "Open subagent Reviewer",
   });
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Changes" })).toHaveFocus(),
-  );
+  await waitFor(() => expect(row).toHaveFocus());
   row.focus();
   expect(readChild).not.toHaveBeenCalled();
   expect(useSubagentPaneStore.getState().open).toBeNull();
@@ -860,16 +858,7 @@ it.each([false, true])(
     const trigger = screen.getByRole("button", { name: "Overview" });
     fireEvent.click(trigger);
     const panel = await screen.findByRole("dialog", { name: "Overview" });
-    expect(
-      within(panel).getByRole("button", { name: "Changes" }),
-    ).toHaveFocus();
-    // Tab leaves from the card's last entry, Shift+Tab from its first.
-    if (!shiftKey)
-      within(panel)
-        .getAllByRole("button")
-        .filter((button) => !button.hasAttribute("disabled"))
-        .at(-1)
-        ?.focus();
+    expect(panel).toHaveFocus();
     fireEvent.keyDown(panel, { key: "Tab", shiftKey });
     expect(screen.queryByRole("dialog", { name: "Overview" })).toBeNull();
     expect(trigger).toHaveFocus();

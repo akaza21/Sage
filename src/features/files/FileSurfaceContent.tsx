@@ -88,6 +88,7 @@ export function FileSurfaceContent({
   transitioning,
   readOnly = false,
   reviewOnly = false,
+  hostHeader = false,
   agentMarkdown = false,
   onCaretOffset,
   onLimitExceeded,
@@ -110,6 +111,7 @@ export function FileSurfaceContent({
   transitioning: boolean;
   readOnly?: boolean;
   reviewOnly?: boolean;
+  hostHeader?: boolean;
   agentMarkdown?: boolean;
   onCaretOffset: (offset: number, document: Text) => void;
   onLimitExceeded: () => void;
@@ -134,27 +136,40 @@ export function FileSurfaceContent({
       aria-keyshortcuts="F12"
       onKeyDownCapture={onSurfaceKeyDown}
     >
-      <FileEditorHeader
-        path={path}
-        projectName={projectName}
-        lineEnding={editor.document.lineEnding}
-        diskByteLen={editor.document.disk.byteLen}
-        deleted={
-          editor.document.conflict
-            ? editor.document.conflict.kind === "deleted"
-            : editor.document.base.fingerprint === ABSENT_FINGERPRINT
-        }
-        unwatched={editor.unwatched}
-        persisting={editor.persisting}
-        dirty={dirty}
-        saving={editor.saving}
-        transitioning={transitioning}
-        canPreview={canPreviewMarkdown(path) || canPreviewDiagram(path)}
-        previewing={previewing}
-        agentMarkdown={agentMarkdown}
-        onSelectBreadcrumbFolder={onSelectBreadcrumbFolder}
-        onTogglePreview={onTogglePreview}
-      />
+      {!hostHeader ? (
+        <FileEditorHeader
+          path={path}
+          projectName={projectName}
+          lineEnding={editor.document.lineEnding}
+          diskByteLen={editor.document.disk.byteLen}
+          deleted={
+            editor.document.conflict
+              ? editor.document.conflict.kind === "deleted"
+              : editor.document.base.fingerprint === ABSENT_FINGERPRINT
+          }
+          unwatched={editor.unwatched}
+          persisting={editor.persisting}
+          dirty={dirty}
+          saving={editor.saving}
+          transitioning={transitioning}
+          canPreview={canPreviewMarkdown(path) || canPreviewDiagram(path)}
+          previewing={previewing}
+          agentMarkdown={agentMarkdown}
+          onSelectBreadcrumbFolder={onSelectBreadcrumbFolder}
+          onTogglePreview={onTogglePreview}
+        />
+      ) : canPreviewMarkdown(path) || canPreviewDiagram(path) ? (
+        <div className="file-surface__peek-mode">
+          <button
+            type="button"
+            className="button button--compact"
+            aria-pressed={previewing}
+            onClick={onTogglePreview}
+          >
+            {previewing ? "Source" : "Preview"}
+          </button>
+        </div>
+      ) : null}
       <FileEditorNotices editor={editor} editable={!readOnly} />
       {languageNavigationStatus ? (
         <p role="status" className="file-language-navigation-status">

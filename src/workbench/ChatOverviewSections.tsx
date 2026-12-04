@@ -157,6 +157,7 @@ export function ChatArtifactsSection({
 
 export function ChatChangesSection({
   changes,
+  totalCount = changes.length,
   validPage,
   page,
   finish,
@@ -165,6 +166,7 @@ export function ChatChangesSection({
   seeAllLabel,
 }: {
   changes: readonly TaskChange[];
+  totalCount?: number;
   validPage: boolean;
   page: AcpChatPage | null;
   finish: (run: () => void) => void;
@@ -172,10 +174,11 @@ export function ChatChangesSection({
   maxInline?: number;
   seeAllLabel?: string;
 }) {
-  if (!changes.length) return null;
+  const count = Math.max(changes.length, totalCount);
+  if (!count) return null;
   return (
     <section aria-label="Changed files">
-      {overviewHeading("Changed files", changes.length)}
+      {overviewHeading("Changed files", count)}
       {changes.slice(0, maxInline).map((c) =>
         overviewRowButton(
           c.label,
@@ -197,13 +200,16 @@ export function ChatChangesSection({
           },
         ),
       )}
-      {changes.length > maxInline ? (
+      {count > maxInline || (count > 0 && changes.length === 0) ? (
         <button
           className="agent-task-header__view-all"
           type="button"
           onClick={onViewAll}
         >
-          {seeAllLabel ?? `View all ${changes.length} changes`}
+          {seeAllLabel ??
+            (changes.length === 0
+              ? "View in Changes"
+              : `View all ${count} changes`)}
         </button>
       ) : null}
     </section>

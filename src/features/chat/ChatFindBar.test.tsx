@@ -256,3 +256,41 @@ it("keeps an open find and its query across a transcript remount in the same pan
   rerender(<RemountingPane mounted />);
   expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
 });
+
+it("claims Ctrl+F when focus is in an adjacent artifact pane so WebView2 native find never opens", async () => {
+  render(
+    <>
+      <Pane name="Chat" />
+      <aside aria-label="Artifact pane">
+        <button type="button">Fit</button>
+      </aside>
+    </>,
+  );
+  const fit = screen.getByRole("button", { name: "Fit" });
+  fit.focus();
+  const event = new KeyboardEvent("keydown", {
+    key: "f",
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  fit.dispatchEvent(event);
+  await act(async () => {});
+  expect(event.defaultPrevented).toBe(true);
+  expect(screen.getByRole("searchbox", { name: "Search chat" })).toBeVisible();
+});
+
+it("closes an open chat find on Escape before outer window handlers see Escape", async () => {
+  render(<Pane name="Chat" />);
+  const composer = screen.getByRole("textbox", { name: "Chat composer" });
+  composer.focus();
+  await openFind(composer);
+  const outer = vi.fn();
+  window.addEventListener("keydown", outer);
+  const search = screen.getByRole("searchbox", { name: "Search chat" });
+  fireEvent.keyDown(search, { key: "Escape" });
+  await act(async () => {});
+  window.removeEventListener("keydown", outer);
+  expect(screen.queryByRole("searchbox", { name: "Search chat" })).toBeNull();
+  expect(outer).not.toHaveBeenCalled();
+});

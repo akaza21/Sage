@@ -4,13 +4,13 @@ import { useSessionAccessSelection } from "../../app/useSessionAccessSelection";
 import { harnessAvailability } from "../chat/harnessAvailability";
 import { LazyHarnessNotice } from "../chat/lazyParts";
 import { LazyModuleBoundary } from "../../ui/LazyModuleBoundary";
+import AgentArtifactSettings from "./AgentArtifactSettings";
 import { SettingsSelectRow } from "./AgentAppearanceSettings";
 import type { HarnessNoticePresentation } from "../chat/harnessNoticePresentation";
 
 // Native-only and below the fold, so it stays out of the Settings chunk.
 const loadTitleSettings = () => import("./AgentTitleSettings");
 const loadNotificationSettings = () => import("./AgentNotificationSettings");
-const loadArtifactSettings = () => import("./AgentArtifactSettings");
 
 export function AgentChatSettings({
   presentation,
@@ -142,11 +142,7 @@ export function AgentChatSettings({
         aria-labelledby={artifactsHeading}
       >
         <h3 id={artifactsHeading}>Artifacts</h3>
-        <LazyModuleBoundary
-          label="Artifact settings"
-          load={loadArtifactSettings}
-          render={(ArtifactSettings) => <ArtifactSettings />}
-        />
+        <AgentArtifactSettings />
       </section>
     </>
   );

@@ -4,41 +4,55 @@ import {
   DEFAULT_UI_APPEARANCE,
   UI_DENSITIES,
   UI_FONT_SIZES,
+  UI_THEMES,
   admitUiAppearance,
-  uiDensityCopy,
+  resolveUiTheme,
 } from "./uiAppearance";
+import { uiDensityCopy, uiThemeCopy } from "./uiAppearanceCopy";
 
 describe("ui appearance", () => {
-  it("offers the bounded font size and density ramps", () => {
+  it("offers the bounded font size, density, and theme ramps", () => {
     expect([...UI_FONT_SIZES]).toEqual([12, 13, 14, 16]);
     expect([...UI_DENSITIES]).toEqual(["comfortable", "compact"]);
+    expect([...UI_THEMES]).toEqual(["dark", "light", "system"]);
   });
 
-  it("defaults to the reference body size at comfortable density", () => {
+  it("defaults to the reference body size at comfortable density and dark theme", () => {
     expect(DEFAULT_UI_APPEARANCE).toEqual({
       fontSize: 14,
       density: "comfortable",
+      theme: "dark",
     });
   });
 
   it("degrades unknown values to the default instead of throwing", () => {
-    expect(admitUiAppearance({ fontSize: 11, density: "roomy" })).toEqual(
-      DEFAULT_UI_APPEARANCE,
-    );
+    expect(
+      admitUiAppearance({ fontSize: 11, density: "roomy", theme: "sepia" }),
+    ).toEqual(DEFAULT_UI_APPEARANCE);
     expect(admitUiAppearance(null)).toEqual(DEFAULT_UI_APPEARANCE);
     expect(admitUiAppearance(undefined)).toEqual(DEFAULT_UI_APPEARANCE);
   });
 
-  it("keeps admitted values", () => {
-    expect(admitUiAppearance({ fontSize: 16, density: "compact" })).toEqual({
+  it("keeps admitted values and resolves system theme", () => {
+    expect(
+      admitUiAppearance({ fontSize: 16, density: "compact", theme: "light" }),
+    ).toEqual({
       fontSize: 16,
       density: "compact",
+      theme: "light",
     });
+    expect(resolveUiTheme("dark", true)).toBe("dark");
+    expect(resolveUiTheme("light", false)).toBe("light");
+    expect(resolveUiTheme("system", true)).toBe("light");
+    expect(resolveUiTheme("system", false)).toBe("dark");
   });
 
-  it("names each density for the Appearance page", () => {
+  it("names each density and theme for the Appearance page", () => {
     expect(uiDensityCopy("comfortable").label).toBe("Comfortable");
     expect(uiDensityCopy("compact").label).toBe("Compact");
     expect(uiDensityCopy("compact").description).toMatch(/row/i);
+    expect(uiThemeCopy("dark").label).toBe("Dark");
+    expect(uiThemeCopy("light").label).toBe("Light");
+    expect(uiThemeCopy("system").label).toBe("System");
   });
 });

@@ -4,7 +4,7 @@ import { lazyParts } from "../features/chat/lazyParts";
 const ChangesSurfacePart = lazyParts(
   () => import("../features/diff/ChangesSurface"),
 );
-const ChangesTabPart = lazyParts(() => import("../features/diff/ChangesTab"));
+const ChangesTabPart = lazyParts(() => import("./AgentArtifactTabStrip"));
 
 export function AgentChangesView({ chatId }: { chatId: string | null }) {
   return (

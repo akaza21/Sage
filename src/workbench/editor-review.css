@@ -23,7 +23,6 @@
   align-items: center;
   gap: var(--space-1);
   padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
   cursor: pointer;
@@ -33,9 +32,9 @@
 .scm-scope-bar__pill {
   min-height: 24px;
   border: 1px solid transparent;
+  border-radius: var(--radius-pill);
   color: var(--color-text-secondary);
-  background: transparent;
-  font-family: var(--font-family-ui);
+  background: none;
 }
 
 .scm-scope-bar__pill:hover {
@@ -91,8 +90,7 @@
   padding: 0;
   border: 0;
   color: var(--color-accent-text);
-  background: transparent;
-  font: inherit;
+  background: none;
   cursor: pointer;
   text-decoration: underline;
 }
@@ -138,8 +136,10 @@
 }
 
 .editor-diff-review-shell
-  .diff-line__comment-gutter:has(.diff-comment-composer),
-.editor-diff-review-shell .diff-comment-composer {
+  :is(
+    .diff-line__comment-gutter:has(.diff-comment-composer),
+    .diff-comment-composer
+  ) {
   z-index: var(--z-popover-card);
 }
 
@@ -152,8 +152,7 @@
 }
 
 .editor-diff-review-bar {
-  container-name: editor-diff-review-bar;
-  container-type: inline-size;
+  container: editor-diff-review-bar / inline-size;
   display: flex;
   flex: 0 0 auto;
   flex-wrap: wrap;
@@ -165,7 +164,6 @@
   border-bottom: 1px solid var(--color-border-subtle);
   background: var(--color-panel-raised);
   color: var(--color-text-secondary);
-  font-family: var(--font-family-ui);
   font-size: var(--font-size-xs);
 }
 
@@ -179,6 +177,8 @@
 .editor-diff-review-bar__label {
   color: var(--color-text-primary);
   font-weight: var(--font-weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -187,7 +187,6 @@
 }
 
 .editor-diff-review-bar__count {
-  color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -208,9 +207,9 @@
 .editor-diff-review-bar__btn {
   min-height: 26px;
   border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
   color: var(--color-text-primary);
   background: var(--color-surface);
-  font-family: inherit;
 }
 
 .editor-diff-review-bar__btn:hover:not(:disabled) {
@@ -286,13 +285,7 @@
 
 .editor-chat-popover--floating {
   width: min(var(--editor-chat-w, 380px), calc(100vw - var(--space-6)));
-  height: min(
-    var(--editor-chat-h, 480px),
-    calc(
-      100vh - var(--chrome-row-height) - var(--status-bar-height, 24px) -
-        var(--space-6)
-    )
-  );
+  height: min(var(--editor-chat-h, 480px), calc(100vh - 96px));
   border-radius: var(--radius-lg);
   transform: translate3d(
     var(--editor-chat-x, 0px),
@@ -314,9 +307,13 @@
   touch-action: none;
 }
 
-.editor-chat-popover__dock-resize:hover,
-.editor-chat-popover__dock-resize:focus-visible {
-  background: color-mix(in srgb, var(--color-accent) 45%, transparent);
+.editor-chat-popover__resize[tabindex="0"]:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.editor-chat-popover__dock-resize:is(:hover, :focus-visible) {
+  background: var(--color-accent-muted);
   outline: 0;
 }
 
@@ -335,7 +332,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  min-height: 38px;
+  height: var(--tab-height, 35px);
   padding: 0 var(--space-2) 0 var(--space-3);
   border-bottom: 1px solid var(--color-border-subtle);
   background: var(--color-panel);
@@ -360,15 +357,25 @@
 }
 
 .editor-chat-popover__title,
+.editor-chat-pill__title,
 .editor-chat-pill__text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.editor-chat-pill__title {
+  max-width: 180px;
+}
+
+.editor-chat-pill__meta {
+  flex: 0 0 auto;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
 .editor-chat-popover__title {
   min-width: 0;
-  color: var(--color-text-primary);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
 }
@@ -387,11 +394,6 @@
   gap: var(--space-1);
 }
 
-.editor-chat-popover__icon-btn {
-  width: 26px;
-  height: 26px;
-}
-
 .editor-chat-popover__dot {
   width: 7px;
   height: 7px;
@@ -402,7 +404,6 @@
 
 .editor-chat-popover__dot--working {
   background: var(--color-accent);
-  box-shadow: 0 0 6px 1px var(--color-accent-muted);
   animation: sage-working-pulse var(--motion-duration-pulse) ease-in-out
     infinite;
 }
@@ -430,8 +431,7 @@
   padding: 0 var(--space-1) 0 0;
   border: 0;
   color: inherit;
-  background: transparent;
-  font: inherit;
+  background: none;
   font-weight: var(--font-weight-medium);
   cursor: pointer;
 }

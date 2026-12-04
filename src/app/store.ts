@@ -328,13 +328,16 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get, store) => {
         repositoryRefreshSuperseded: s.repositoryRefreshing,
         repositoryRequestGeneration: requestGeneration,
       });
-      try {
-        const repositories = await desktop.getRepositoryStatus();
+      const isLatest = () => {
         const cur = get();
-        if (
+        return (
           matchesProjectIntent(cur, generation, projectId) &&
           cur.repositoryRequestGeneration === requestGeneration
-        ) {
+        );
+      };
+      try {
+        const repositories = await desktop.getRepositoryStatus();
+        if (isLatest()) {
           set((state) => ({
             repositories: shareRepositoryStatus(
               state.repositories,
@@ -349,11 +352,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get, store) => {
           }));
         }
       } catch (error) {
-        const cur = get();
-        if (
-          matchesProjectIntent(cur, generation, projectId) &&
-          cur.repositoryRequestGeneration === requestGeneration
-        ) {
+        if (isLatest()) {
           set({
             repositoryRefreshing: false,
             repositoryRefreshSuperseded: false,

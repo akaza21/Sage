@@ -144,8 +144,9 @@ describe("compact Workbench project tools", () => {
       screen.getByRole("button", { name: "Hide projects and chats" }),
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "Show files and preview · Waiting" }),
+      screen.getByRole("button", { name: "Show files & preview · Waiting" }),
     );
+    await settleLazyModules();
     act(() => {
       vi.stubGlobal("innerWidth", 800);
       window.dispatchEvent(new Event("resize"));
@@ -184,20 +185,20 @@ describe("compact Workbench project tools", () => {
     await selectWindowMode("Agent");
 
     const openResources = screen.getByRole("button", {
-      name: "Show files and preview · Waiting",
+      name: "Show files & preview · Waiting",
     });
     expect(openResources).toBeVisible();
     expect(
-      screen.queryByRole("separator", { name: "Resize files and preview" }),
+      screen.queryByRole("separator", { name: "Resize files & preview" }),
     ).toBeNull();
 
     fireEvent.click(openResources);
 
     expect(
-      screen.getByRole("separator", { name: "Resize files and preview" }),
+      screen.getByRole("separator", { name: "Resize files & preview" }),
     ).toBeVisible();
     expect(
-      screen.getByRole("button", { name: "Hide files and preview" }),
+      screen.getByRole("button", { name: "Hide files & preview" }),
     ).toBeVisible();
     expect(
       screen.queryByRole("button", {
@@ -227,7 +228,7 @@ describe("compact Workbench project tools", () => {
     const { container } = render(<Workbench />);
     await selectWindowMode("Agent");
     const trigger = screen.getByRole("button", {
-      name: "Show files and preview · Waiting",
+      name: "Show files & preview · Waiting",
     });
     expect(trigger.closest(".title-bar")).not.toBeNull();
     expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
@@ -235,11 +236,11 @@ describe("compact Workbench project tools", () => {
     expect(body.style.gridTemplateColumns).toBe("48px minmax(0, 1fr)");
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Show files and preview · Waiting",
+        name: "Show files & preview · Waiting",
       }),
     );
 
-    const resources = screen.getByRole("dialog", { name: "Agent artifacts" });
+    const resources = screen.getByRole("dialog", { name: "Files & preview" });
     expect(resources).not.toHaveAttribute("aria-modal");
     expect(container.querySelector(".project-sidebar")).not.toHaveAttribute(
       "inert",
@@ -253,7 +254,7 @@ describe("compact Workbench project tools", () => {
     fireEvent.keyDown(resources, { key: "Escape" });
     expect(
       screen.getByRole("button", {
-        name: "Show files and preview · Waiting",
+        name: "Show files & preview · Waiting",
       }),
     ).toBeVisible();
     expect(container.querySelector(".center-region")).not.toHaveAttribute(
@@ -271,17 +272,18 @@ describe("compact Workbench project tools", () => {
     const body = container.querySelector(".workbench__body") as HTMLElement;
     expect(body.style.gridTemplateColumns).toBe("304px 8px minmax(0, 1fr)");
     fireEvent.click(
-      screen.getByRole("button", { name: "Show files and preview · Waiting" }),
+      screen.getByRole("button", { name: "Show files & preview · Waiting" }),
     );
+    await settleLazyModules();
     expect(body.style.gridTemplateColumns).toBe(
       "48px minmax(0, 1fr) 8px 360px",
     );
     expect(container.querySelector(".center-region")).not.toHaveAttribute(
       "inert",
     );
-    expect(screen.getByLabelText("Agent artifacts")).toBeVisible();
+    expect(screen.getByLabelText("Files & preview")).toBeVisible();
     fireEvent.click(
-      screen.getByRole("button", { name: "Hide files and preview" }),
+      screen.getByRole("button", { name: "Hide files & preview" }),
     );
     expect(body.style.gridTemplateColumns).toBe("304px 8px minmax(0, 1fr)");
   });
@@ -304,10 +306,10 @@ describe("compact Workbench project tools", () => {
     const { container } = render(<Workbench />);
     await selectWindowMode("Agent");
     const trigger = screen.getByRole("button", {
-      name: /Show files and preview/,
+      name: /Show files & preview/,
     });
     fireEvent.click(trigger);
-    const pane = screen.getByRole("dialog", { name: "Agent artifacts" });
+    const pane = screen.getByRole("dialog", { name: "Files & preview" });
     expect(pane).toHaveAttribute("aria-modal", "true");
     expect(container.querySelector(".title-bar")).toHaveAttribute("inert");
     expect(container.querySelector(".status-bar")).toBeNull();
@@ -316,13 +318,13 @@ describe("compact Workbench project tools", () => {
     );
     expect(container.querySelector(".center-region")).toHaveAttribute("inert");
     fireEvent.click(
-      screen.getByRole("button", { name: "Dismiss files and preview" }),
+      screen.getByRole("button", { name: "Dismiss files & preview" }),
     );
     expect(
-      screen.queryByRole("dialog", { name: "Agent artifacts" }),
+      screen.queryByRole("dialog", { name: "Files & preview" }),
     ).toBeNull();
     expect(
-      screen.getByRole("button", { name: /Show files and preview/ }),
+      screen.getByRole("button", { name: /Show files & preview/ }),
     ).toHaveFocus();
     expect(container.querySelector(".project-sidebar")).not.toHaveAttribute(
       "inert",
@@ -335,7 +337,7 @@ describe("compact Workbench project tools", () => {
     const { container } = render(<Workbench />);
     await selectWindowMode("Agent");
     fireEvent.click(
-      screen.getByRole("button", { name: /Show files and preview/ }),
+      screen.getByRole("button", { name: /Show files & preview/ }),
     );
     const composer = screen.getByRole("textbox", { name: "Composer" });
     composer.focus();
@@ -345,7 +347,7 @@ describe("compact Workbench project tools", () => {
     expect(container.querySelector(".center-region")).not.toHaveAttribute(
       "inert",
     );
-    expect(screen.getByLabelText("Agent artifacts")).not.toBeVisible();
+    expect(screen.getByLabelText("Files & preview")).not.toBeVisible();
   });
 
   it("keeps navigation focused when narrowing an open overlay dismisses it", async () => {
@@ -354,14 +356,14 @@ describe("compact Workbench project tools", () => {
     const { container } = render(<Workbench />);
     await selectWindowMode("Agent");
     fireEvent.click(
-      screen.getByRole("button", { name: /Show files and preview/ }),
+      screen.getByRole("button", { name: /Show files & preview/ }),
     );
     const rail = () =>
       screen.getByRole("complementary", { name: "Projects and chats" });
     within(rail()).getByRole("button", { name: "Home" }).focus();
     vi.stubGlobal("innerWidth", 360);
     fireEvent(window, new Event("resize"));
-    expect(screen.getByLabelText("Agent artifacts")).not.toBeVisible();
+    expect(screen.getByLabelText("Files & preview")).not.toBeVisible();
     expect(within(rail()).getByRole("button", { name: "Home" })).toHaveFocus();
     expect(rail()).not.toHaveAttribute("inert");
     expect(container.querySelector(".center-region")).not.toHaveAttribute(
@@ -375,7 +377,7 @@ describe("compact Workbench project tools", () => {
     const { container } = render(<Workbench />);
     await selectWindowMode("Agent");
     fireEvent.click(
-      screen.getByRole("button", { name: /Show files and preview/ }),
+      screen.getByRole("button", { name: /Show files & preview/ }),
     );
     const navigation = screen.getByRole("complementary", {
       name: "Projects and chats",
@@ -389,7 +391,7 @@ describe("compact Workbench project tools", () => {
     expect(container.querySelector(".center-region")).not.toHaveAttribute(
       "inert",
     );
-    expect(screen.getByLabelText("Agent artifacts")).toBeVisible();
+    expect(screen.getByLabelText("Files & preview")).toBeVisible();
   });
 
   it("does not leave a focusless modal open when navigation narrows", async () => {
@@ -398,13 +400,13 @@ describe("compact Workbench project tools", () => {
     render(<Workbench />);
     await selectWindowMode("Agent");
     fireEvent.click(
-      screen.getByRole("button", { name: /Show files and preview/ }),
+      screen.getByRole("button", { name: /Show files & preview/ }),
     );
     (document.activeElement as HTMLElement).blur();
     expect(document.body).toHaveFocus();
     vi.stubGlobal("innerWidth", 360);
     fireEvent(window, new Event("resize"));
-    expect(screen.getByLabelText("Agent artifacts")).not.toBeVisible();
+    expect(screen.getByLabelText("Files & preview")).not.toBeVisible();
     expect(document.body).toHaveFocus();
   });
 
@@ -452,9 +454,10 @@ describe("compact Workbench project tools", () => {
     render(<Workbench />);
     await selectWindowMode("Agent");
     fireEvent.click(
-      screen.getByRole("button", { name: "Show files and preview · Waiting" }),
+      screen.getByRole("button", { name: "Show files & preview · Waiting" }),
     );
-    const pane = screen.getByLabelText("Agent artifacts");
+    await settleLazyModules();
+    const pane = screen.getByLabelText("Files & preview");
     expect(pane).toHaveFocus();
     fireEvent.keyDown(pane, { key: "Tab" });
     expect(
@@ -462,7 +465,7 @@ describe("compact Workbench project tools", () => {
     ).toBeVisible();
     expect(
       screen.queryByRole("button", {
-        name: "Show files and preview · Waiting",
+        name: "Show files & preview · Waiting",
       }),
     ).toBeNull();
   });
@@ -473,9 +476,10 @@ describe("compact Workbench project tools", () => {
     const { container } = render(<Workbench />);
     await selectWindowMode("Agent");
     fireEvent.click(
-      screen.getByRole("button", { name: "Show files and preview · Waiting" }),
+      screen.getByRole("button", { name: "Show files & preview · Waiting" }),
     );
-    const pane = screen.getByLabelText("Agent artifacts");
+    await settleLazyModules();
+    const pane = screen.getByLabelText("Files & preview");
     expect(pane).toHaveFocus();
     expect(
       container.querySelector(".agent-artifact-pane__canvas"),
@@ -493,7 +497,7 @@ describe("compact Workbench project tools", () => {
     expect(pane).toContainElement(document.activeElement as HTMLElement);
     fireEvent.keyDown(pane, { key: "Escape" });
     expect(
-      screen.getByRole("button", { name: "Show files and preview · Waiting" }),
+      screen.getByRole("button", { name: "Show files & preview · Waiting" }),
     ).toHaveFocus();
     expect(
       container.querySelector(".agent-artifact-pane__canvas"),
@@ -923,10 +927,10 @@ describe("compact Workbench project tools", () => {
       within(welcome).getByRole("button", { name: "Browse files" }),
     ).toBeEnabled();
     expect(
-      within(welcome).getByRole("button", { name: "Search files" }),
+      within(welcome).getByRole("button", { name: "Quick Open file" }),
     ).toBeEnabled();
     expect(
-      within(welcome).getByRole("button", { name: "Open Agent" }),
+      within(welcome).getByRole("button", { name: "Switch to Agent" }),
     ).toBeEnabled();
     expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
     expect(screen.queryByText("Username")).toBeNull();
@@ -942,7 +946,7 @@ describe("compact Workbench project tools", () => {
     const tabs = useWorkbenchStore.getState().tabs;
     fireEvent.keyDown(window, { key: ",", ctrlKey: true });
     expect(
-      await screen.findByRole("dialog", { name: "Agent settings" }),
+      await screen.findByRole("dialog", { name: "Settings" }),
     ).toBeVisible();
     expect(screen.getByRole("radio", { name: "Agent" })).toBeChecked();
     expect(useWorkbenchStore.getState().activeTabId).toBe(activeChat);
@@ -951,7 +955,7 @@ describe("compact Workbench project tools", () => {
     fireEvent.keyDown(screen.getByRole("button", { name: "Close settings" }), {
       key: "Escape",
     });
-    expect(screen.queryByRole("dialog", { name: "Agent settings" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
     await selectWindowMode("Editor");
     fireEvent.keyDown(window, { key: ",", ctrlKey: true });
     expect(openSettings).toHaveBeenCalledOnce();
@@ -963,7 +967,7 @@ describe("compact Workbench project tools", () => {
     const initialAppearance = useUiAppearanceStore.getState().appearance;
     act(() =>
       useUiAppearanceStore.setState({
-        appearance: { fontSize: 16, density: "compact" },
+        appearance: { fontSize: 16, density: "compact", theme: "dark" },
       }),
     );
     await vi.waitFor(() =>
@@ -1060,7 +1064,7 @@ describe("compact Workbench project tools", () => {
       }
       expect(focusedPane).toHaveClass("agent-chat-pane--focused");
       fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
-      await screen.findByRole("dialog", { name: "Agent settings" });
+      await screen.findByRole("dialog", { name: "Settings" });
       expect(screen.queryByRole("region", { name: /^Chat pane / })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
       await settleLazyModules();
@@ -1184,11 +1188,11 @@ describe("compact Workbench project tools", () => {
     expect(agentRail).toHaveAttribute("aria-valuenow", "304");
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Show files and preview · Waiting",
+        name: "Show files & preview · Waiting",
       }),
     );
     expect(
-      screen.getByRole("separator", { name: "Resize files and preview" }),
+      screen.getByRole("separator", { name: "Resize files & preview" }),
     ).toHaveAttribute("aria-valuenow", "576");
   });
 
@@ -1204,7 +1208,7 @@ describe("compact Workbench project tools", () => {
     await selectWindowMode("Agent");
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Show files and preview · Waiting",
+        name: "Show files & preview · Waiting",
       }),
     );
 
@@ -1212,7 +1216,7 @@ describe("compact Workbench project tools", () => {
       name: "Resize project and chat rail",
     });
     const artifact = screen.getByRole("separator", {
-      name: "Resize files and preview",
+      name: "Resize files & preview",
     });
     expect(rail).toHaveAttribute("aria-valuenow", "304");
     expect(artifact).toHaveAttribute("aria-valuenow", "576");
@@ -1252,12 +1256,12 @@ describe("compact Workbench project tools", () => {
     await selectWindowMode("Agent");
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Show files and preview · Waiting",
+        name: "Show files & preview · Waiting",
       }),
     );
 
     const artifact = screen.getByRole("separator", {
-      name: "Resize files and preview",
+      name: "Resize files & preview",
     });
     expect(artifact).toHaveAttribute("aria-valuenow", "752");
     fireEvent.keyDown(artifact, { key: "End" });
@@ -1270,7 +1274,7 @@ describe("compact Workbench project tools", () => {
     });
     fireEvent(window, new Event("resize"));
     expect(artifact).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Agent artifacts")).toHaveFocus();
+    expect(screen.getByLabelText("Files & preview")).toHaveFocus();
 
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
@@ -1278,7 +1282,7 @@ describe("compact Workbench project tools", () => {
     });
     fireEvent(window, new Event("resize"));
     expect(
-      screen.getByRole("separator", { name: "Resize files and preview" }),
+      screen.getByRole("separator", { name: "Resize files & preview" }),
     ).toHaveAttribute("aria-valuenow", "992");
 
     Object.defineProperty(window, "innerWidth", {
@@ -1346,13 +1350,13 @@ describe("compact Workbench project tools", () => {
     ).toHaveAttribute("aria-valuenow", "304");
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Show files and preview · Waiting",
+        name: "Show files & preview · Waiting",
       }),
     );
     expect(
-      screen.getByRole("separator", { name: "Resize files and preview" }),
+      screen.getByRole("separator", { name: "Resize files & preview" }),
     ).toHaveAttribute("aria-valuenow", "432");
-    expect(screen.getByLabelText("Agent artifacts")).toBeVisible();
+    expect(screen.getByLabelText("Files & preview")).toBeVisible();
   });
 
   it("moves focus out of the center on a compact transition", async () => {
@@ -1423,7 +1427,7 @@ describe("Agent shell", () => {
     const toolbar = container.querySelector<HTMLElement>(".title-bar")!;
     expect(within(toolbar).getByText("Shell check")).toBeVisible();
     expect(
-      within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+      within(toolbar).getByRole("button", { name: /Show files & preview/ }),
     ).toBeVisible();
     expect(container.querySelector(".status-bar")).toBeNull();
 

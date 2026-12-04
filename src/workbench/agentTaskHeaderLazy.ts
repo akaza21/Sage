@@ -1,6 +1,7 @@
 import { lazyParts } from "../features/chat/lazyParts";
 import type * as ResourcesChunk from "./AgentTaskResources";
 import type * as MenuChunk from "./AgentHeaderMenu";
+import type * as SplitPickerChunk from "./AgentSplitChatPicker";
 
 export const AgentTaskResourcesPart = lazyParts<typeof ResourcesChunk>(() =>
   import("./AgentTaskResources").then(async (module) => {
@@ -11,6 +12,9 @@ export const AgentTaskResourcesPart = lazyParts<typeof ResourcesChunk>(() =>
 
 export const AgentHeaderMenuPart = lazyParts<typeof MenuChunk>(
   () => import("./AgentHeaderMenu"),
+);
+export const AgentSplitChatPickerPart = lazyParts<typeof SplitPickerChunk>(
+  () => import("./AgentSplitChatPicker"),
 );
 // A header mounts the menu only once loaded, so a failed load never reaches the
 // render and the next hover, focus or open asks again.

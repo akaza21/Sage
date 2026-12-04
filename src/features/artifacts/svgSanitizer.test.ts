@@ -59,6 +59,27 @@ describe("sanitizeSvgMarkup", () => {
     expect(result?.svgMarkup).toContain("url(#arrow)");
   });
 
+  it("inlines safe style rules into CSP-exempt SVG presentation attributes", () => {
+    const raw = `<svg id="sage-mermaid-1" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100">
+      <style>
+        #sage-mermaid-1 .node rect { fill: #1a2433; stroke: #4c9df3; stroke-width: 2px; }
+        #sage-mermaid-1 .nodeLabel { color: #f3f4f6; }
+      </style>
+      <g class="node">
+        <rect x="0" y="0" width="100" height="50" />
+        <g class="nodeLabel"><text x="10" y="20">Node</text></g>
+      </g>
+    </svg>`;
+    const result = sanitizeSvgMarkup(raw);
+    expect(result).not.toBeNull();
+    const rect = result!.svg.querySelector("rect")!;
+    const text = result!.svg.querySelector("text")!;
+    expect(rect.getAttribute("fill")).toBe("#1a2433");
+    expect(rect.getAttribute("stroke")).toBe("#4c9df3");
+    expect(rect.getAttribute("stroke-width")).toBe("2px");
+    expect(text.getAttribute("fill")).toBe("#f3f4f6");
+  });
+
   it("rejects non-svg roots, malformed xml, and oversized payloads", () => {
     expect(sanitizeSvgMarkup("<div>not svg</div>")).toBeNull();
     expect(sanitizeSvgMarkup("plain text not xml")).toBeNull();

@@ -144,6 +144,23 @@ export function canGoForward() {
   return !!projectId() && forward.at(-1)?.projectId === projectId();
 }
 
+export function recentEditorFiles(id: string | null, limit = 5): ResourceRef[] {
+  if (!id || limit <= 0) return [];
+  const out: ResourceRef[] = [];
+  for (const p of [
+    ...(current ? [current] : []),
+    ...[...back].reverse(),
+    ...forward,
+  ])
+    if (
+      p.projectId === id &&
+      !out.some((r) => sameResource(r, p.resource)) &&
+      out.push(p.resource) >= limit
+    )
+      break;
+  return out;
+}
+
 export const goBack = () => travel(true);
 export const goForward = () => travel(false);
 

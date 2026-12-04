@@ -4,9 +4,12 @@ import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
 import { useWorkbenchStore } from "../app/store";
 import type { AcpChatPage } from "../domain/acp";
 import type { AgentPaneView } from "./agentPaneViews";
+import {
+  formatEffortDisplayName,
+  formatModelDisplayName,
+} from "../domain/modelDisplayName";
 import { formatDuration } from "../features/chat/transcriptSummary";
 import type { ChildTranscript } from "../services/acpChildTranscript";
-import { Maximize2 } from "../ui/leanIcons";
 import { liveAgent, projectRecentAgents } from "./agentArtifactTabPresentation";
 import {
   choiceName,
@@ -46,15 +49,11 @@ export function SubagentSurface({
   projectGeneration,
   itemId,
   agentKey,
-  maximized = false,
-  onToggleFullView,
 }: {
   page: AcpChatPage;
   projectGeneration?: string;
   itemId: string;
   agentKey?: string;
-  maximized?: boolean;
-  onToggleFullView?: () => void;
 }) {
   const turn = page.turns.find((candidate) =>
     candidate.items.some((item) => item.id === itemId),
@@ -147,9 +146,11 @@ export function SubagentSurface({
   const spawn = good?.spawnModel;
   const model = spawn
     ? [
-        choiceName(page, "model", spawn.model),
+        formatModelDisplayName(choiceName(page, "model", spawn.model)),
         spawn.reasoningEffort &&
-          choiceName(page, "thought_level", spawn.reasoningEffort),
+          formatEffortDisplayName(
+            choiceName(page, "thought_level", spawn.reasoningEffort),
+          ),
       ]
         .filter(Boolean)
         .join(" · ")
@@ -214,17 +215,6 @@ export function SubagentSurface({
             >
               {statusLabel}
             </span>
-          ) : null}
-          {onToggleFullView ? (
-            <button
-              type="button"
-              className="subagent-surface__full-view"
-              aria-pressed={maximized}
-              onClick={onToggleFullView}
-            >
-              <Maximize2 size={13} aria-hidden="true" />
-              <span>{maximized ? "Exit Full View" : "Full View"}</span>
-            </button>
           ) : null}
         </div>
       </header>

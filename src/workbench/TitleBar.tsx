@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useRef,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import { useWorkbenchStore } from "../app/store";
@@ -34,39 +35,13 @@ import {
 import { useShownAgentChatId } from "./shownAgentChat";
 import {
   WORKBENCH_WINDOW_MODES,
-  agentChatMessageList,
   registerWorkbenchModeSetter,
-  takeAgentChatReturnAnchor,
+  returnToAgentMode,
+  syncWorkbenchWindowMode,
   type WorkbenchWindowMode,
 } from "./workbenchWindowMode";
 
 const TitleBarEditorSlot = lazy(() => import("./TitleBarEditorControls"));
-
-function restoreAgentChatOnReturn(projectId: string | null) {
-  const anchor = takeAgentChatReturnAnchor(projectId);
-  if (!anchor) return;
-  const state = useWorkbenchStore.getState();
-  if (
-    state.tabs.some((tab) => tab.id === anchor.chatId && tab.kind === "chat")
-  ) {
-    void state.activateTab(anchor.chatId);
-  }
-  const apply = () => {
-    const list = agentChatMessageList(anchor.chatId);
-    if (!list) return;
-    if (anchor.pauseFollow) {
-      list.dispatchEvent(new Event("sage-chat-navigation"));
-    }
-    list.scrollTop = anchor.scrollTop;
-  };
-  queueMicrotask(apply);
-  if (typeof requestAnimationFrame === "function") {
-    requestAnimationFrame(() => {
-      apply();
-      requestAnimationFrame(apply);
-    });
-  }
-}
 
 const modeLabels: Record<WorkbenchWindowMode, string> = {
   agent: "Agent",
@@ -99,15 +74,16 @@ export function TitleBar({
   const projectTransitioning = useWorkbenchStore(
     (state) => state.projectTransitioning,
   );
+  const editorSidebarOpen = useWorkbenchStore((state) => state.sidebarOpen);
+  const toggleEditorSidebar = useWorkbenchStore((state) => state.toggleSidebar);
   const isAgent = mode === "agent";
   const chatSearchRef = useRef<HTMLButtonElement | null>(null);
+  const modeRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const chatSearchDisabled = !project || projectTransitioning;
-  const navigationLabel = agentNavigationCollapsed
-    ? "Show projects and chats"
-    : "Hide projects and chats";
-  const NavigationIcon = agentNavigationCollapsed
-    ? PanelLeftOpen
-    : PanelLeftClose;
+  const sidebarExpanded = isAgent
+    ? !agentNavigationCollapsed
+    : editorSidebarOpen;
+  const SidebarIcon = sidebarExpanded ? PanelLeftClose : PanelLeftOpen;
   const openChatSearch = useCallback(() => {
     if (!project) return;
     useAgentSettingsState.getState().close();
@@ -120,17 +96,51 @@ export function TitleBar({
     if (inert || !isAgent || chatSearchDisabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
       // Control+K on macOS is the text fields' kill-line, so only Command.
-      if (!matchesPlatformChord(keymapBinding("chatSearch"), event, apple))
-        return;
-      event.preventDefault();
-      openChatSearch();
+      if (matchesPlatformChord(keymapBinding("chatSearch"), event, apple)) {
+        event.preventDefault();
+        openChatSearch();
+      } else if (
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        !event.repeat &&
+        !document.querySelector("dialog[open]") &&
+        matchesPlatformChord(keymapBinding("agent.splitChat"), event, apple)
+      ) {
+        event.preventDefault();
+        window.dispatchEvent(
+          new CustomEvent("sage:agent-command", { detail: "splitChat" }),
+        );
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [inert, chatSearchDisabled, isAgent, openChatSearch, apple]);
   const focusedId = useShownAgentChatId();
   const projectId = project?.id ?? null;
+  useEffect(() => {
+    syncWorkbenchWindowMode(mode);
+  }, [mode]);
   useEffect(() => registerWorkbenchModeSetter(onModeChange), [onModeChange]);
+  const selectMode = useCallback(
+    (value: WorkbenchWindowMode) => {
+      if (value === "agent") {
+        returnToAgentMode(projectId, () => onModeChange("agent"));
+        return;
+      }
+      syncWorkbenchWindowMode("editor");
+      onModeChange("editor");
+    },
+    [onModeChange, projectId],
+  );
+  useEffect(() => {
+    const onSwitchMode = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail === "agent" || detail === "editor") selectMode(detail);
+    };
+    window.addEventListener("sage:switch-window-mode", onSwitchMode);
+    return () =>
+      window.removeEventListener("sage:switch-window-mode", onSwitchMode);
+  }, [selectMode]);
   useEffect(() => {
     if (!isAgent || !projectId || !focusedId || projectTransitioning) return;
     noteAgentChatVisit({ projectId, chatId: focusedId });
@@ -138,8 +148,13 @@ export function TitleBar({
   const canGoBack = useAgentChatHistory((state) => state.canGoBack);
   const canGoForward = useAgentChatHistory((state) => state.canGoForward);
   const chord = (id: string) => formatKeymapChords(keymapBinding(id), apple)[0];
-  const backLabel = `Back (${chord("navigateBack")})`;
-  const forwardLabel = `Forward (${chord("navigateForward")})`;
+  const mod = apple ? "Meta+" : "Control+";
+  const modeChord = chord("toggleWindowMode");
+  const navigationLabel = isAgent
+    ? agentNavigationCollapsed
+      ? "Show projects and chats"
+      : "Hide projects and chats"
+    : "Toggle Left Sidebar";
 
   const modes = (
     <div
@@ -147,32 +162,46 @@ export function TitleBar({
       role="radiogroup"
       aria-label="Window mode"
     >
-      {WORKBENCH_WINDOW_MODES.map((value) => (
-        <label
-          key={value}
-          className={`title-bar__mode${
-            mode === value ? " title-bar__mode--active" : ""
-          }`}
-        >
-          <input
-            checked={mode === value}
-            name="workbench-window-mode"
-            onChange={() => {
-              onModeChange(value);
-              if (value === "agent") restoreAgentChatOnReturn(projectId);
+      {WORKBENCH_WINDOW_MODES.map((value, idx) => {
+        const active = mode === value;
+        return (
+          <button
+            key={value}
+            ref={(el) => {
+              modeRefs.current[idx] = el;
             }}
-            type="radio"
-            value={value}
-          />
-          {modeLabels[value]}
-        </label>
-      ))}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            tabIndex={active ? 0 : -1}
+            aria-keyshortcuts={`${mod}Shift+E`}
+            data-tooltip={`${modeLabels[value]} mode (${modeChord})`}
+            className={`title-bar__mode${
+              active ? " title-bar__mode--active" : ""
+            }`}
+            onClick={() => selectMode(value)}
+            onKeyDown={(e) => {
+              if (!e.key.startsWith("Arrow")) return;
+              e.preventDefault();
+              const nextIdx = 1 - idx;
+              selectMode(WORKBENCH_WINDOW_MODES[nextIdx]!);
+              modeRefs.current[nextIdx]?.focus();
+            }}
+          >
+            {modeLabels[value]}
+          </button>
+        );
+      })}
     </div>
   );
 
-  // Agent: one 40 px toolbar row. The shown chat's header (title, status,
-  // more and resources) is portaled into its slot; the right-pane toggle
-  // has its own slot so it is there for drafts too.
+  const editorSlot = (slotProps: ComponentProps<typeof TitleBarEditorSlot>) => (
+    <Suspense fallback={null}>
+      <TitleBarEditorSlot {...slotProps} />
+    </Suspense>
+  );
+
+  // Agent & Editor share identical left (8px) and right (viewportRight - 8px) anchors.
   return (
     <header
       is="sage-titlebar"
@@ -181,61 +210,68 @@ export function TitleBar({
       aria-hidden={inert || undefined}
     >
       <div className="title-bar__start">
+        {!isAgent || onToggleAgentNavigation ? (
+          <button
+            className="pill-button"
+            type="button"
+            aria-label={navigationLabel}
+            aria-expanded={isAgent ? !agentNavigationCollapsed : undefined}
+            aria-pressed={isAgent ? undefined : editorSidebarOpen}
+            data-tooltip={`${navigationLabel} (${chord("toggleSidebar")})`}
+            onClick={isAgent ? onToggleAgentNavigation : toggleEditorSidebar}
+          >
+            <SidebarIcon size={16} aria-hidden="true" />
+          </button>
+        ) : null}
         {isAgent ? (
           <>
-            {onToggleAgentNavigation ? (
+            {(
+              [
+                [
+                  "Back",
+                  "navigateBack",
+                  !canGoBack,
+                  goBackToPreviousChat,
+                  ArrowLeft,
+                ],
+                [
+                  "Forward",
+                  "navigateForward",
+                  !canGoForward,
+                  goForwardToNextChat,
+                  ArrowRight,
+                ],
+              ] as const
+            ).map(([label, id, empty, go, Icon]) => (
               <button
+                key={label}
                 className="pill-button"
                 type="button"
-                aria-label={navigationLabel}
-                data-tooltip=""
-                aria-expanded={!agentNavigationCollapsed}
-                onClick={onToggleAgentNavigation}
+                aria-label={label}
+                data-tooltip={`${label} (${chord(id)})`}
+                disabled={empty || projectTransitioning}
+                onClick={() => void go()}
               >
-                <NavigationIcon size={16} aria-hidden="true" />
+                <Icon size={16} aria-hidden="true" />
+              </button>
+            ))}
+            {agentNavigationCollapsed ? (
+              <button
+                ref={chatSearchRef}
+                className="pill-button"
+                type="button"
+                data-tooltip=""
+                aria-label="Search chats"
+                aria-keyshortcuts={`${mod}K`}
+                disabled={chatSearchDisabled}
+                onClick={openChatSearch}
+              >
+                <Search size={16} aria-hidden="true" />
               </button>
             ) : null}
-            <button
-              className="pill-button"
-              type="button"
-              aria-label="Back"
-              data-tooltip={backLabel}
-              disabled={!canGoBack || projectTransitioning}
-              onClick={() => void goBackToPreviousChat()}
-            >
-              <ArrowLeft size={16} aria-hidden="true" />
-            </button>
-            <button
-              className="pill-button"
-              type="button"
-              aria-label="Forward"
-              data-tooltip={forwardLabel}
-              disabled={!canGoForward || projectTransitioning}
-              onClick={() => void goForwardToNextChat()}
-            >
-              <ArrowRight size={16} aria-hidden="true" />
-            </button>
-            <button
-              ref={chatSearchRef}
-              className="pill-button"
-              type="button"
-              data-tooltip=""
-              aria-label="Search chats"
-              aria-keyshortcuts={apple ? "Meta+K" : "Control+K"}
-              disabled={chatSearchDisabled}
-              onClick={openChatSearch}
-            >
-              <Search size={16} aria-hidden="true" />
-            </button>
           </>
         ) : (
-          <Suspense fallback={null}>
-            <TitleBarEditorSlot
-              slot="history"
-              apple={apple}
-              disabled={projectTransitioning}
-            />
-          </Suspense>
+          editorSlot({ slot: "history", apple, disabled: projectTransitioning })
         )}
       </div>
       {isAgent ? (
@@ -243,40 +279,28 @@ export function TitleBar({
         <div key="chat" className="title-bar__chat" ref={chatSlotRef} />
       ) : (
         <div key="center" className="title-bar__center">
-          <Suspense fallback={null}>
-            <TitleBarEditorSlot slot="center" apple={apple} />
-          </Suspense>
+          {editorSlot({ slot: "center", apple })}
         </div>
       )}
       <div className="title-bar__end">
-        {isAgent ? (
-          <>
-            {notices}
-            {modes}
-          </>
-        ) : (
-          <>
-            <Suspense fallback={null}>
-              <TitleBarEditorSlot
-                slot="layout"
-                apple={apple}
-                inert={inert}
-                disabled={projectTransitioning}
-                onModeChange={onModeChange}
-              />
-            </Suspense>
-            {modes}
-          </>
-        )}
+        {isAgent
+          ? notices
+          : editorSlot({
+              slot: "layout",
+              apple,
+              inert,
+              disabled: projectTransitioning,
+            })}
+        {/* Kept mounted in Editor so the sleeping Agent body keeps its props. */}
+        {artifactSlotRef ? (
+          <div
+            className="agent-artifact-header-slot"
+            ref={artifactSlotRef}
+            hidden={!isAgent}
+          />
+        ) : null}
+        {modes}
       </div>
-      {/* Kept mounted in Editor so the sleeping Agent body keeps its props. */}
-      {artifactSlotRef ? (
-        <div
-          className="agent-artifact-header-slot"
-          ref={artifactSlotRef}
-          hidden={!isAgent}
-        />
-      ) : null}
     </header>
   );
 }

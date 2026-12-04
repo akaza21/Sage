@@ -31,6 +31,8 @@ export function agentArtifactPendingTargets(
 
 interface AgentArtifactFollowStore {
   records: readonly AgentArtifactFollowRecord[];
+  pinSeq: number;
+  lastPinnedChatId: string | null;
   observe: (
     owner: AgentArtifactOwner,
     target: AgentArtifactTarget,
@@ -125,6 +127,8 @@ function validPreviewRevision(
 export const useAgentArtifactFollowStore = create<AgentArtifactFollowStore>(
   (set, get) => ({
     records: [],
+    pinSeq: 0,
+    lastPinnedChatId: null,
     observe: (owner, target, previewRevision) => {
       if (!validAgentArtifactOwner(owner) || !validAgentArtifactTarget(target))
         return;
@@ -174,6 +178,8 @@ export const useAgentArtifactFollowStore = create<AgentArtifactFollowStore>(
           recent: withRecentTarget(current.recent, target),
           pending: [],
         }),
+        pinSeq: get().pinSeq + 1,
+        lastPinnedChatId: owner.chatId,
       });
     },
     followLatest: (owner) => {
@@ -193,37 +199,28 @@ export const useAgentArtifactFollowStore = create<AgentArtifactFollowStore>(
       if (
         !validAgentArtifactOwner(owner) ||
         available.length > MAX_AGENT_ARTIFACT_TARGETS ||
-        available.some((target) => !validAgentArtifactTarget(target))
-      ) {
+        available.some((t) => !validAgentArtifactTarget(t))
+      )
         return;
-      }
       const current = agentArtifactFollowRecordFor(get().records, owner);
       if (!current) return;
-      const retainedRecent = current.recent.filter((target) =>
-        available.some((candidate) =>
-          sameAgentArtifactTarget(candidate, target),
-        ),
-      );
-      const pending = current.pending.filter((target) =>
-        available.some((candidate) =>
-          sameAgentArtifactTarget(candidate, target),
-        ),
-      );
-      const selectedAvailable = available.some((target) =>
-        sameAgentArtifactTarget(target, current.selected),
-      );
+      const has = (
+        list: readonly AgentArtifactTarget[],
+        t: AgentArtifactTarget | null,
+      ) => list.some((c) => sameAgentArtifactTarget(c, t));
+      const retained = current.recent.filter((t) => has(available, t));
+      const pending = current.pending.filter((t) => has(available, t));
+      const selectedAvailable = has(available, current.selected);
       const recent =
         selectedAvailable &&
         validAgentArtifactTarget(current.selected) &&
-        !retainedRecent.some((target) =>
-          sameAgentArtifactTarget(target, current.selected),
-        )
-          ? withRecentTarget(retainedRecent, current.selected)
-          : retainedRecent;
-      if (recent.length === 0) {
+        !has(retained, current.selected)
+          ? withRecentTarget(retained, current.selected)
+          : retained;
+      if (!recent.length) {
         set({
           records: get().records.filter(
-            (record) => !sameAgentArtifactOwner(record.owner, owner),
+            (r) => !sameAgentArtifactOwner(r.owner, owner),
           ),
         });
         return;
@@ -232,19 +229,14 @@ export const useAgentArtifactFollowStore = create<AgentArtifactFollowStore>(
         current.mode === "pinned" && selectedAvailable ? "pinned" : "follow";
       const selected =
         mode === "pinned" ? current.selected : (recent.at(-1) ?? null);
-      const samePending =
-        pending.length === current.pending.length &&
-        pending.every((target, index) =>
-          sameAgentArtifactTarget(target, current.pending[index]),
-        );
       if (
         mode === current.mode &&
         sameAgentArtifactTarget(selected, current.selected) &&
         recent.length === current.recent.length &&
-        samePending
-      ) {
+        pending.length === current.pending.length &&
+        pending.every((t, i) => sameAgentArtifactTarget(t, current.pending[i]))
+      )
         return;
-      }
       set({
         records: replaceOwnerRecord(get().records, {
           ...current,
@@ -257,33 +249,27 @@ export const useAgentArtifactFollowStore = create<AgentArtifactFollowStore>(
     },
     forgetTab: (tabId) => {
       if (!isShortId(tabId)) return;
-      const records = get().records.flatMap((record) => {
-        const recent = record.recent.filter(
-          (target) => target.kind !== "tab" || target.tabId !== tabId,
-        );
-        const pending = record.pending.filter(
-          (target) => target.kind !== "tab" || target.tabId !== tabId,
-        );
-        const selectedClosed =
-          record.selected?.kind === "tab" && record.selected.tabId === tabId;
-        if (!selectedClosed && recent.length === record.recent.length) {
-          return [record];
-        }
-        if (recent.length === 0) return [];
-        return [
-          {
-            ...record,
-            mode: selectedClosed ? ("follow" as const) : record.mode,
-            selected: selectedClosed
-              ? (recent.at(-1) ?? null)
-              : record.selected,
-            recent,
-            pending: selectedClosed ? [] : pending,
-          },
-        ];
+      const drop = (list: readonly AgentArtifactTarget[]) =>
+        list.filter((t) => t.kind !== "tab" || t.tabId !== tabId);
+      set({
+        records: get().records.flatMap((r) => {
+          const recent = drop(r.recent);
+          const selectedClosed =
+            r.selected?.kind === "tab" && r.selected.tabId === tabId;
+          if (!selectedClosed && recent.length === r.recent.length) return [r];
+          if (!recent.length) return [];
+          return [
+            {
+              ...r,
+              mode: selectedClosed ? ("follow" as const) : r.mode,
+              selected: selectedClosed ? (recent.at(-1) ?? null) : r.selected,
+              recent,
+              pending: selectedClosed ? [] : drop(r.pending),
+            },
+          ];
+        }),
       });
-      set({ records });
     },
-    clear: () => set({ records: [] }),
+    clear: () => set({ records: [], pinSeq: 0, lastPinnedChatId: null }),
   }),
 );

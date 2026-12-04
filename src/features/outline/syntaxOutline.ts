@@ -7,6 +7,8 @@ import {
   type Tree,
 } from "@lezer/common";
 
+import { type ResourceRef } from "../../domain/resource";
+import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import {
   editorLanguageForPath,
   loadEditorLanguage,
@@ -237,4 +239,20 @@ function positionCounter(
     }
     return { line, column };
   };
+}
+
+export async function loadResourceOutline(
+  resource: ResourceRef,
+  text: string | null,
+  isCurrent: () => boolean,
+): Promise<
+  | { status: "ready"; outline: SyntaxOutline }
+  | { status: "unsupported" | "too-large" }
+> {
+  const source =
+    text ?? (await getWorkbenchPorts().editor.readTextFile(resource)).content;
+  if (!isCurrent()) return { status: "unsupported" };
+  if (source.length > MAX_OUTLINE_SOURCE_CHARS) return { status: "too-large" };
+  const outline = await syntaxOutline(resource.relativePath, source, isCurrent);
+  return outline ? { status: "ready", outline } : { status: "unsupported" };
 }

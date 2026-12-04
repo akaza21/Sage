@@ -171,9 +171,14 @@ it.each(["button", "shortcut"])(
   async (trigger) => {
     render(<Workbench />);
     await settleLazyModules();
+    if (trigger === "button") {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Hide projects and chats" }),
+      );
+    }
     act(() => useAgentSettingsState.getState().open());
     expect(
-      await screen.findByRole("dialog", { name: "Agent settings" }),
+      await screen.findByRole("dialog", { name: "Settings" }),
     ).toBeVisible();
     expect(screen.queryByRole("textbox", { name: "Composer" })).toBeNull();
     if (trigger === "button")
@@ -183,7 +188,7 @@ it.each(["button", "shortcut"])(
       await screen.findByRole("dialog", { name: "Search chats" }),
     ).toBeVisible();
     expect(useAgentSettingsState.getState().page).toBeNull();
-    expect(screen.queryByRole("dialog", { name: "Agent settings" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   },
 );
 
@@ -201,18 +206,14 @@ it("starts a fresh profile in Agent, and never adds a chat when resources collap
     resizeCenter(width);
     expect(visibleChats()).toEqual(["chat:b"]);
   }
-  fireEvent.click(
-    screen.getByRole("button", { name: /Show files and preview/ }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: /Show files & preview/ }));
   resizeCenter(700);
   expect(
     screen.queryByRole("button", {
       name: "Collapse files, changes, and preview",
     }),
   ).toBeNull();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Hide files and preview" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Hide files & preview" }));
   resizeCenter(1200);
   expect(visibleChats()).toEqual(["chat:b"]);
   fireEvent.click(screen.getByRole("button", { name: "New chat" }));
@@ -233,10 +234,13 @@ it("opens an empty Overview from a new chat's toolbar row", async () => {
   expect(within(toolbar).getByText("New chat")).toBeVisible();
   fireEvent.click(within(toolbar).getByRole("button", { name: "Overview" }));
   const overview = await screen.findByRole("dialog", { name: "Overview" });
-  // Nothing to review before the chat exists; nothing to list either.
+  // Nothing to review before the chat exists; only workspace session info shows.
   expect(
-    within(overview).getByRole("button", { name: "Changes" }),
-  ).toBeDisabled();
+    within(overview).getByRole("region", { name: "Session" }),
+  ).toHaveTextContent("A");
+  expect(
+    within(overview).queryByRole("region", { name: "Changes" }),
+  ).toBeNull();
   expect(
     within(overview).queryByRole("region", { name: "Outputs" }),
   ).toBeNull();
@@ -252,13 +256,13 @@ it("keeps the right-pane toggle in the toolbar for a new chat and opens the laun
   ).toBeVisible();
   const toolbar = container.querySelector(".title-bar") as HTMLElement;
   const toggle = within(toolbar).getByRole("button", {
-    name: /Show files and preview/,
+    name: /Show files & preview/,
   });
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(toggle).toHaveClass("pill-button");
   fireEvent.click(toggle);
   await settleLazyModules();
-  const pane = screen.getByRole("complementary", { name: "Agent artifacts" });
+  const pane = screen.getByRole("complementary", { name: "Files & preview" });
   const launcher = within(pane).getByRole("region", { name: "New tab" });
   // A draft has no chat to review yet; a new page is a click away.
   expect(
@@ -268,12 +272,12 @@ it("keeps the right-pane toggle in the toolbar for a new chat and opens the laun
     within(launcher).getByRole("button", { name: "Browser tab" }),
   ).toBeInTheDocument();
   const hide = within(toolbar).getByRole("button", {
-    name: "Hide files and preview",
+    name: "Hide files & preview",
   });
   expect(hide).toHaveAttribute("aria-expanded", "true");
   fireEvent.click(hide);
   expect(
-    within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+    within(toolbar).getByRole("button", { name: /Show files & preview/ }),
   ).toHaveAttribute("aria-expanded", "false");
 });
 
@@ -282,10 +286,10 @@ it("opens a chat's pane with Changes and Browser one click away", async () => {
   await settleLazyModules();
   const toolbar = container.querySelector(".title-bar") as HTMLElement;
   fireEvent.click(
-    within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+    within(toolbar).getByRole("button", { name: /Show files & preview/ }),
   );
   await settleLazyModules();
-  const pane = screen.getByRole("complementary", { name: "Agent artifacts" });
+  const pane = screen.getByRole("complementary", { name: "Files & preview" });
   const launcher = within(pane).getByRole("region", { name: "New tab" });
   expect(
     await within(launcher).findByRole("button", { name: "Changes" }),
@@ -358,19 +362,19 @@ it("keeps the right pane hidden on startup, new chats, and empty chat switches, 
   const toolbar = container.querySelector(".title-bar") as HTMLElement;
   // Even if an earlier layout persisted agentPaneOpen, an empty chat starts collapsed.
   expect(
-    within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+    within(toolbar).getByRole("button", { name: /Show files & preview/ }),
   ).toHaveAttribute("aria-expanded", "false");
   expect(
-    screen.queryByRole("separator", { name: "Resize files and preview" }),
+    screen.queryByRole("separator", { name: "Resize files & preview" }),
   ).toBeNull();
 
   // Explicit user open expands the pane and exposes only the title-bar Hide toggle.
   fireEvent.click(
-    within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+    within(toolbar).getByRole("button", { name: /Show files & preview/ }),
   );
   await settleLazyModules();
   expect(
-    within(toolbar).getByRole("button", { name: "Hide files and preview" }),
+    within(toolbar).getByRole("button", { name: "Hide files & preview" }),
   ).toHaveAttribute("aria-expanded", "true");
   expect(
     screen.queryByRole("button", {
@@ -382,23 +386,23 @@ it("keeps the right pane hidden on startup, new chats, and empty chat switches, 
   fireEvent.click(screen.getByRole("button", { name: "New chat" }));
   await settleLazyModules();
   expect(
-    within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+    within(toolbar).getByRole("button", { name: /Show files & preview/ }),
   ).toHaveAttribute("aria-expanded", "false");
 
   // Re-open on chat:b, then switch to chat:a (no resources) -> auto-collapses.
   fireEvent.click(screen.getByRole("button", { name: /Open chat Chat b/ }));
   await settleLazyModules();
   fireEvent.click(
-    within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+    within(toolbar).getByRole("button", { name: /Show files & preview/ }),
   );
   await settleLazyModules();
   expect(
-    within(toolbar).getByRole("button", { name: "Hide files and preview" }),
+    within(toolbar).getByRole("button", { name: "Hide files & preview" }),
   ).toHaveAttribute("aria-expanded", "true");
   fireEvent.click(screen.getByRole("button", { name: /Open chat Chat a/ }));
   await settleLazyModules();
   expect(
-    within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+    within(toolbar).getByRole("button", { name: /Show files & preview/ }),
   ).toHaveAttribute("aria-expanded", "false");
 
   // Switching to a chat that already owns an open browser tab keeps the pane open.
@@ -420,12 +424,12 @@ it("keeps the right pane hidden on startup, new chats, and empty chat switches, 
     }));
   });
   fireEvent.click(
-    within(toolbar).getByRole("button", { name: /Show files and preview/ }),
+    within(toolbar).getByRole("button", { name: /Show files & preview/ }),
   );
   await settleLazyModules();
   fireEvent.click(screen.getByRole("button", { name: /Open chat Chat b/ }));
   await settleLazyModules();
   expect(
-    within(toolbar).getByRole("button", { name: "Hide files and preview" }),
+    within(toolbar).getByRole("button", { name: "Hide files & preview" }),
   ).toHaveAttribute("aria-expanded", "true");
 });

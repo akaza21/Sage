@@ -5,21 +5,18 @@ import {
   type SubagentPaneTarget,
 } from "../app/subagentPaneStore";
 import { sameAgentArtifactOwner } from "../domain/agentArtifact";
-import type { AcpItem, TurnProjection } from "../domain/acp";
+import type { AcpItem } from "../domain/acp";
+import { recentResourceTurns } from "./agentOverviewCounts";
+export {
+  countBackgroundActivities,
+  recentResourceTurns,
+} from "./agentOverviewCounts";
 
-const MAX_RESOURCE_TURNS = 128;
 export const MAX_RECENT_RESOURCE_ITEMS = 256;
-const MAX_RESOURCE_DETAILS_PER_ITEM = 32;
 export const MAX_RESOURCE_ENTRIES = 128;
 
 type AgentStatus =
-  | "starting"
-  | "working"
-  | "done"
-  | "stopped"
-  | "failed"
-  /** Its runtime is gone and nothing recorded how it ended. */
-  | "unknown";
+  "starting" | "working" | "done" | "stopped" | "failed" | "unknown";
 export type RecentAgent = {
   id: string;
   label: string;
@@ -28,22 +25,21 @@ export type RecentAgent = {
   target?: SubagentPaneTarget;
 };
 
-function childTarget(
+const childTarget = (
   page: AcpChatPage,
   sessionId: AgentArtifactOwner["sessionId"],
   item: Extract<AcpItem, { kind: "collaboration" }>,
   agentKey: string,
-): SubagentPaneTarget | undefined {
+): SubagentPaneTarget | undefined => {
   const owner = { projectId: page.projectId, chatId: page.chatId, sessionId };
   return sameAgentArtifactOwner(owner, item) &&
     attributedSubagentKey(item, [agentKey]) === agentKey
     ? { owner, itemId: item.id, agentKey }
     : undefined;
-}
+};
 
-export function liveAgent(status: AgentStatus | undefined) {
-  return status === "starting" || status === "working";
-}
+export const liveAgent = (s: AgentStatus | undefined) =>
+  s === "starting" || s === "working";
 
 const AGENT_STATUS: Record<string, AgentStatus> = {
   pendingInit: "starting",
@@ -61,31 +57,13 @@ const AGENT_STATUS: Record<string, AgentStatus> = {
   notFound: "failed",
   unknown: "unknown",
 };
-
 const NATIVE_STATUS: Record<string, AgentStatus> = {
   started: "working",
   completed: "done",
   interrupted: "stopped",
 };
-
-function agentStatus(state: string | undefined): AgentStatus | null {
-  return (state && AGENT_STATUS[state]) || null;
-}
-
-/** The newest turns, holding at most a bounded number of items, oldest first. */
-export function recentResourceTurns(page: AcpChatPage): TurnProjection[] {
-  let remainingItems = MAX_RECENT_RESOURCE_ITEMS;
-  const recentTurns = [];
-  for (const turn of page.turns.slice(-MAX_RESOURCE_TURNS).reverse()) {
-    if (remainingItems === 0) break;
-    const items = turn.items.slice(-remainingItems);
-    remainingItems -= items.length;
-    recentTurns.push(
-      items.length === turn.items.length ? turn : { ...turn, items },
-    );
-  }
-  return recentTurns.reverse();
-}
+const agentStatus = (s: string | undefined): AgentStatus | null =>
+  (s && AGENT_STATUS[s]) || null;
 
 /**
  * The chat's recent subagents, one per spawn invocation, by their latest
@@ -141,14 +119,9 @@ export function projectRecentAgents(
             });
           }
         }
-        const states = (payload.agentStates ?? []).slice(
-          0,
-          MAX_RESOURCE_DETAILS_PER_ITEM,
-        );
+        const states = (payload.agentStates ?? []).slice(0, 32);
         if (operation === "spawnAgent") {
-          for (const [index, key] of keys
-            .slice(0, MAX_RESOURCE_DETAILS_PER_ITEM)
-            .entries()) {
+          for (const [index, key] of keys.slice(0, 32).entries()) {
             const invocation = `${item.id}:${key}`;
             latestInvocation.set(sid + key, invocation);
             if (payload.currentAgents?.includes(key)) current.add(invocation);
@@ -201,23 +174,4 @@ export function projectRecentAgents(
     }
   }
   return [...agents.values()].slice(-MAX_RESOURCE_ENTRIES);
-}
-
-export function countBackgroundActivities(
-  page: AcpChatPage | null | undefined,
-): number {
-  const list = (
-    page?.sessionSurface as
-      | {
-          activities?: { kind?: string; state?: string; stoppable?: boolean }[];
-        }
-      | undefined
-  )?.activities;
-  return (
-    list?.filter(
-      (a) =>
-        a.kind === "backgroundTask" ||
-        (a.kind === "subagent" && a.state === "running" && a.stoppable),
-    ).length ?? 0
-  );
 }

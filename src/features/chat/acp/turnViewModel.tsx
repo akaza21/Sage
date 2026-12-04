@@ -46,6 +46,7 @@ export interface TurnRenderContext {
   workspaceChanges?: readonly TurnWorkspaceChange[];
   incompleteTurnIds: ReadonlySet<string>;
   onOpenResource?: AcpChatPresentationProps["onOpenResource"];
+  onOpenInEditor?: AcpChatPresentationProps["onOpenInEditor"];
   onRetry?: () => void;
   onReviewChanges?: () => void;
   countIncomplete?: boolean;
@@ -87,6 +88,7 @@ export function buildTurnParts(
     | "rootLabels"
     | "workspaceChanges"
     | "onOpenResource"
+    | "onOpenInEditor"
     | "onRetry"
     | "onReviewChanges"
     | "countIncomplete"
@@ -101,6 +103,7 @@ export function buildTurnParts(
     rootLabels,
     workspaceChanges,
     onOpenResource,
+    onOpenInEditor,
     onRetry,
     onReviewChanges,
     countIncomplete,
@@ -311,6 +314,7 @@ export function buildTurnParts(
     workspaceChanges,
     workspaceIncomplete,
     onOpenResource: interactive ? onOpenResource : undefined,
+    onOpenInEditor: interactive ? onOpenInEditor : undefined,
   };
   const header = <TurnHeader turn={turn} />;
   const footer = (

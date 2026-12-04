@@ -181,7 +181,7 @@ it("keeps the Preview frame asleep behind Settings through a resize", async () =
 
   fireEvent.keyDown(window, { key: ",", ctrlKey: true });
   await settleLazyModules();
-  expect(screen.getByRole("dialog", { name: "Agent settings" })).toBeVisible();
+  expect(screen.getByRole("dialog", { name: "Settings" })).toBeVisible();
   expect(frame.isConnected).toBe(true);
   expect(frame).not.toBeVisible();
   expect(previewBridge.stop).not.toHaveBeenCalled();
@@ -240,9 +240,7 @@ it.each([false, true])(
       useAgentSettingsState.getState().open("Browser", "browser-a", site),
     );
     await settleLazyModules();
-    expect(
-      screen.getByRole("dialog", { name: "Agent settings" }),
-    ).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "Settings" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
     expect(modeRadio("Editor")).toBeChecked();
   },

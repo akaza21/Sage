@@ -29,10 +29,12 @@ function formatBytes(bytes: number): string {
 export function ImageFileSurface({
   resource,
   path,
+  hostHeader = false,
   onSelectBreadcrumbFolder,
 }: {
   resource: ResourceRef;
   path: string;
+  hostHeader?: boolean;
   onSelectBreadcrumbFolder?: (dir: string) => void;
 }) {
   const [state, setState] = useState<ImageState>(() =>
@@ -84,7 +86,12 @@ export function ImageFileSurface({
       aria-label={`Image preview ${path}`}
     >
       <header className="image-file-surface__header">
-        <FilePathChips path={path} onSelectFolder={onSelectBreadcrumbFolder} />
+        {!hostHeader ? (
+          <FilePathChips
+            path={path}
+            onSelectFolder={onSelectBreadcrumbFolder}
+          />
+        ) : null}
         <span className="image-file-surface__controls">
           {dimensions ? (
             <span>

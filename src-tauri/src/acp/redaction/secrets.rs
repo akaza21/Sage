@@ -1,7 +1,8 @@
 use super::credentials::{
-    assigned_auth_marker, auth_marker, is_non_secret_prose_literal, is_sensitive_prose_flag,
-    is_sensitive_prose_token, sensitive_assignment, sensitive_header, sensitive_key,
+    assigned_auth_marker, auth_marker, is_sensitive_prose_flag, is_sensitive_prose_token,
+    sensitive_assignment, sensitive_header, sensitive_key,
 };
+use super::prose::is_non_secret_prose_literal;
 use sage_acp_protocol::contract::ContractError;
 
 pub(crate) const REDACTED: &str = "[redacted]";

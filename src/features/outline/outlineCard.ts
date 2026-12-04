@@ -10,19 +10,8 @@ export type OutlineCardKind =
   | "Property"
   | "Rule";
 
-const LABELS: Readonly<Record<OutlineSymbolKind, OutlineCardKind>> = {
-  function: "Function",
-  class: "Class",
-  type: "Type",
-  variable: "Variable",
-  module: "Module",
-  heading: "Heading",
-  property: "Property",
-  rule: "Rule",
-};
-
 export function outlineKindLabel(kind: OutlineSymbolKind): OutlineCardKind {
-  return LABELS[kind];
+  return (kind[0].toUpperCase() + kind.slice(1)) as OutlineCardKind;
 }
 
 export function outlineSummaryTitle(count: number, truncated = false): string {

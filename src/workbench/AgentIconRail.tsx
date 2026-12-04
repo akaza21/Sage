@@ -1,4 +1,5 @@
 import { useContext, useRef, useState } from "react";
+import { useWorkbenchStore } from "../app/store";
 import type { RailProviderQuotas } from "../features/chat/AgentRailFooter";
 import {
   CommandPanelPart,
@@ -14,7 +15,6 @@ import {
   Laptop,
   Settings,
 } from "../ui/leanIcons";
-import { PickerLogo } from "../ui/PickerLogo";
 import { useAgentPanelView } from "./agentPanelView";
 import { AgentHomeNavigationContext } from "./agentRailNavigation";
 import { expandAgentRailSection } from "./agentRailViewPrefs";
@@ -26,15 +26,9 @@ const RAIL_ITEMS = [
   ["archived", "Archived chats", Archive],
 ] as const;
 
-const RAIL_PROVIDERS = [
-  ["claude", "Claude Code"],
-  ["codex", "Codex"],
-  ["antigravity", "Antigravity"],
-] as const;
-
 /**
- * The 48 px Agent icon rail: list views on top; per-provider quota rings,
- * local host badge and Settings at the bottom.
+ * The 48 px Agent icon rail: list views on top; one consolidated
+ * Harnesses & Host summary ring and Settings at the bottom.
  */
 export function AgentIconRail({
   inert = false,
@@ -46,21 +40,31 @@ export function AgentIconRail({
   const navigateHome = useContext(AgentHomeNavigationContext);
   const view = useAgentPanelView((state) => state.view);
   const openSettings = useAgentSettingsState((state) => state.open);
-  const [popover, setPopover] = useState<
-    "claude" | "codex" | "antigravity" | "host" | null
-  >(null);
+  const harnesses = useWorkbenchStore((state) => state.harnesses);
+  const [statusOpen, setStatusOpen] = useState(false);
   const [quotas, setQuotas] = useState<RailProviderQuotas>({});
   const [hostName, setHostName] = useState("This machine");
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  const hostLabel = `${hostName} · Running locally`;
-  const togglePopover = (
-    target: typeof popover,
-    element: HTMLButtonElement | null,
-  ) => {
-    triggerRef.current = element;
-    setPopover((prev) => (prev === target ? null : target));
-  };
+  const values = Object.values(quotas).filter(
+    (v): v is number => typeof v === "number",
+  );
+  const peakPct = values.length > 0 ? Math.max(...values) : null;
+  const tone =
+    peakPct == null
+      ? ""
+      : peakPct >= 85
+        ? "ur-bad"
+        : peakPct >= 60
+          ? "ur-warn"
+          : "ur-ok";
+  const needsAttention = harnesses.some(
+    (h) =>
+      h.transport === "acp" &&
+      h.installState === "available" &&
+      h.characterisation !== "characterised",
+  );
+  const statusLabel = `Harnesses & Host · ${hostName}${peakPct != null ? ` · ${peakPct}% peak quota` : ""}`;
 
   return (
     <nav
@@ -73,15 +77,9 @@ export function AgentIconRail({
           key={target}
           type="button"
           aria-label={label}
-          aria-pressed={
-            target === "archived" ? undefined : !inert && view === target
-          }
+          aria-pressed={!inert && view === target}
           data-tooltip=""
           onClick={() => {
-            if (target === "archived") {
-              openSettings("Archived chats");
-              return;
-            }
             if (target === "projects") expandAgentRailSection(target);
             useAgentPanelView.setState({ view: target });
             onShow?.();
@@ -101,62 +99,36 @@ export function AgentIconRail({
           onQuotas={setQuotas}
         />
       ) : null}
-      {RAIL_PROVIDERS.map(([key, name]) => {
-        const pct = quotas[key];
-        const tone =
-          pct == null
-            ? ""
-            : pct >= 85
-              ? "ur-bad"
-              : pct >= 60
-                ? "ur-warn"
-                : "ur-ok";
-        const label = `${name} usage & sign-in${pct != null ? ` · ${pct}% used` : ""}`;
-        return (
-          <button
-            key={key}
-            type="button"
-            className={`rail-usage-button rail-usage-button--${key}`}
-            aria-label={label}
-            data-tooltip={label}
-            aria-haspopup="dialog"
-            aria-expanded={!inert && popover === key}
-            onClick={(event) => togglePopover(key, event.currentTarget)}
-          >
-            <svg
-              className={`rail-usage-ring ${tone}`}
-              viewBox="0 0 26 26"
-              aria-hidden="true"
-            >
-              <circle
-                className="rail-usage-ring__track"
-                cx={13}
-                cy={13}
-                r={10.5}
-              />
-              <circle
-                className="ur-fill rail-usage-ring__arc"
-                cx={13}
-                cy={13}
-                r={10.5}
-                strokeDashoffset={66 * (1 - (pct ?? 0) / 100)}
-              />
-            </svg>
-            <span className="rail-usage-brand" aria-hidden="true">
-              <PickerLogo icon={key} />
-            </span>
-          </button>
-        );
-      })}
       <button
+        ref={triggerRef}
         type="button"
-        aria-label={hostLabel}
-        data-tooltip={hostLabel}
+        className="rail-usage-button rail-usage-button--summary"
+        aria-label={statusLabel}
+        data-tooltip={statusLabel}
         aria-haspopup="dialog"
-        aria-expanded={!inert && popover === "host"}
-        onClick={(event) => togglePopover("host", event.currentTarget)}
+        aria-expanded={!inert && statusOpen}
+        onClick={() => setStatusOpen((open) => !open)}
       >
-        <Laptop size={18} aria-hidden="true" />
+        <svg
+          className={`rail-usage-ring rail-usage-ring--summary ${tone}`}
+          viewBox="0 0 28 28"
+          aria-hidden="true"
+        >
+          <circle className="rail-usage-ring__track" cx={14} cy={14} r={11.5} />
+          <circle
+            className="ur-fill rail-usage-ring__arc"
+            cx={14}
+            cy={14}
+            r={11.5}
+            strokeDashoffset={72.3 * (1 - (peakPct ?? 0) / 100)}
+          />
+        </svg>
+        <span className="rail-usage-brand" aria-hidden="true">
+          <Laptop size={12} />
+        </span>
+        {needsAttention ? (
+          <span className="rail-usage-attention" aria-hidden="true" />
+        ) : null}
       </button>
       <button
         type="button"
@@ -166,21 +138,12 @@ export function AgentIconRail({
       >
         <Settings size={18} aria-hidden="true" />
       </button>
-      {!inert && popover ? (
+      {!inert && statusOpen ? (
         <CommandPanelPart
-          part={
-            popover === "host" ? "LocalHostPopover" : "ProviderUsagePopover"
-          }
-          providerId={
-            popover === "claude"
-              ? "claude-code"
-              : popover === "host"
-                ? undefined
-                : popover
-          }
+          part="RailStatusPopover"
           hostName={hostName}
           triggerRef={triggerRef}
-          onClose={() => setPopover(null)}
+          onClose={() => setStatusOpen(false)}
         />
       ) : null}
     </nav>

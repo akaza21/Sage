@@ -13,6 +13,7 @@ import { useUiAppearanceStore } from "../../app/uiAppearanceStore";
 import type { SessionAccessModes } from "../../domain/sessionAccessMode";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { AgentSettingsSurface } from "./AgentSettingsSurface";
+import AgentArchivedSettings from "./AgentArchivedSettings";
 import { useAgentSettingsState } from "./agentSettingsState";
 import {
   pinAgentChatOwner,
@@ -148,8 +149,7 @@ it("restores an archived chat through the existing project-scoped action", async
     archivedChats: [{ id: "archived-a", title: "Archived work" }],
     restoreChat,
   });
-  render(<AgentSettingsSurface />);
-  fireEvent.click(screen.getByRole("button", { name: "Archived chats" }));
+  render(<AgentArchivedSettings page="Archived chats" />);
   fireEvent.click(
     await screen.findByRole("button", { name: "Unarchive Archived work" }),
   );
@@ -159,16 +159,22 @@ it("restores an archived chat through the existing project-scoped action", async
   expect(await screen.findByText("Chat unarchived.")).toBeVisible();
 });
 
-it("uses persisted appearance settings and leaves Editor appearance separate", () => {
+it("uses persisted appearance settings and exposes Sage Dark/Light/System theme selector", () => {
   const setAppearance = vi.fn();
   useUiAppearanceStore.setState({
     ready: true,
     error: null,
-    appearance: { fontSize: 14, density: "comfortable" },
+    appearance: { fontSize: 14, density: "comfortable", theme: "dark" },
     setAppearance,
   });
   render(<AgentSettingsSurface />);
   fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+  expect(setAppearance).toHaveBeenCalledWith({
+    fontSize: 14,
+    density: "comfortable",
+    theme: "light",
+  });
   fireEvent.change(
     screen.getByRole("combobox", { name: "Interface font size" }),
     { target: { value: "16" } },
@@ -176,6 +182,7 @@ it("uses persisted appearance settings and leaves Editor appearance separate", (
   expect(setAppearance).toHaveBeenCalledWith({
     fontSize: 16,
     density: "comfortable",
+    theme: "dark",
   });
   fireEvent.change(
     screen.getByRole("combobox", { name: "Interface density" }),
@@ -184,6 +191,7 @@ it("uses persisted appearance settings and leaves Editor appearance separate", (
   expect(setAppearance).toHaveBeenCalledWith({
     fontSize: 14,
     density: "compact",
+    theme: "dark",
   });
   expect(screen.queryByRole("switch", { name: "Code folding" })).toBeNull();
 });
@@ -278,29 +286,31 @@ it("labels transient harness/model selection honestly and exposes only real acce
   expect(screen.queryByRole("option", { name: "High" })).toBeNull();
 });
 
-it("lists only Agent sections; editor settings and keybindings live in the Editor", () => {
-  const openEditorSettings = vi.fn();
-  render(<AgentSettingsSurface onOpenEditorSettings={openEditorSettings} />);
+it("lists all nine unified searchable settings sections with no mode-exit link", () => {
+  render(<AgentSettingsSurface />);
   const nav = screen.getByRole("navigation", {
-    name: "Agent settings sections",
+    name: "Settings sections",
   });
   expect(
     Array.from(nav.querySelectorAll("button"), (button) => button.textContent),
   ).toEqual([
     "Appearance",
+    "Editor",
+    "Keyboard Shortcuts",
     "Harnesses",
     "Chats",
     "Voice",
     "Browser",
     "Passwords",
-    "Archived chats",
     "Data",
-    "Editor settings",
   ]);
   expect(screen.getByRole("heading", { name: "Chats" })).toBeVisible();
-  expect(screen.getByText("Chat defaults and history.")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Editor settings" }));
-  expect(openEditorSettings).toHaveBeenCalledOnce();
+  expect(
+    screen.getByText(
+      "Default harness, permissions, titles, and notifications.",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Editor settings" })).toBeNull();
 });
 
 it("opens the saved passwords page", async () => {
@@ -321,9 +331,10 @@ it("opens the saved passwords page", async () => {
 
 it("closes from its close button and Escape, and Ctrl+, keeps its section", () => {
   render(<AgentSettingsSurface />);
-  expect(
-    screen.getByRole("dialog", { name: "Agent settings" }),
-  ).toHaveAttribute("aria-modal", "true");
+  expect(screen.getByRole("dialog", { name: "Settings" })).toHaveAttribute(
+    "aria-modal",
+    "true",
+  );
   fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
   expect(useAgentSettingsState.getState().page).toBeNull();
   useAgentSettingsState.getState().open("Chats");
@@ -334,7 +345,7 @@ it("closes from its close button and Escape, and Ctrl+, keeps its section", () =
   act(() => useAgentSettingsState.getState().open("Chats"));
   fireEvent.pointerDown(screen.getByRole("heading", { name: "Chats" }));
   expect(useAgentSettingsState.getState().page).toBe("Chats");
-  fireEvent.pointerDown(screen.getByRole("dialog", { name: "Agent settings" }));
+  fireEvent.pointerDown(screen.getByRole("dialog", { name: "Settings" }));
   expect(useAgentSettingsState.getState().page).toBeNull();
   useAgentSettingsState.getState().open("Browser", "tab-a");
   useAgentSettingsState.getState().open();
@@ -367,12 +378,12 @@ it("focuses the open section, then returns focus to what opened it when Escape c
 });
 
 it("moves between sections with the arrow keys, wrapping at either end", () => {
-  render(<AgentSettingsSurface onOpenEditorSettings={() => undefined} />);
+  render(<AgentSettingsSurface />);
   const appearance = screen.getByRole("button", { name: "Appearance" });
   appearance.focus();
   fireEvent.keyDown(appearance, { key: "ArrowDown" });
-  expect(screen.getByRole("button", { name: "Harnesses" })).toHaveFocus();
-  fireEvent.keyDown(screen.getByRole("button", { name: "Harnesses" }), {
+  expect(screen.getByRole("button", { name: "Editor" })).toHaveFocus();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Editor" }), {
     key: "ArrowUp",
   });
   expect(appearance).toHaveFocus();
@@ -457,8 +468,7 @@ it("keeps failed restores visible and sends foreign project identity to unarchiv
       },
     ],
   });
-  render(<AgentSettingsSurface />);
-  fireEvent.click(screen.getByRole("button", { name: "Archived chats" }));
+  render(<AgentArchivedSettings page="Archived chats" />);
   fireEvent.change(
     screen.getByRole("combobox", { name: "Archived chats project" }),
     { target: { value: "foreign" } },
@@ -486,8 +496,7 @@ it("paginates archived chats without mounting more than fifty rows", () => {
       title: `Archived ${index}`,
     })),
   });
-  render(<AgentSettingsSurface />);
-  fireEvent.click(screen.getByRole("button", { name: "Archived chats" }));
+  render(<AgentArchivedSettings page="Archived chats" />);
   expect(screen.getAllByRole("button", { name: /^Unarchive / })).toHaveLength(
     50,
   );

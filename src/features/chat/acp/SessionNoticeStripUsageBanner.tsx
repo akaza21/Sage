@@ -112,7 +112,8 @@ export function McpStatusChip({ page }: { page: AcpChatPage }) {
         data-tooltip={`${mcp.length} MCP ${mcp.length === 1 ? "server" : "servers"} failed to connect`}
         onClick={() => setMcpOpen((open) => !open)}
       >
-        MCP {mcp.length}
+        <span className="mcp-status-chip__word">MCP </span>
+        {mcp.length}
       </button>
       {mcpOpen && (
         <CommandPanelPart

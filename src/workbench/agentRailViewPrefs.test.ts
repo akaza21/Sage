@@ -7,21 +7,28 @@ import {
   restoreAgentRailViewPrefs,
   setAgentRailOrdering,
   setAgentRailOrganize,
+  setAgentRailPref,
   useAgentRailViewPrefs,
 } from "./agentRailViewPrefs";
 
+type StoredView = {
+  organize: string;
+  ordering: string;
+  showSubtitle?: boolean;
+  showTimestamps?: boolean;
+  showStatusBadges?: boolean;
+  autoPin?: boolean;
+};
+
 const settings = vi.hoisted(() => ({
-  stored: null as null | { organize: string; ordering: string },
+  stored: null as null | StoredView,
   refuseWrites: false,
   slowRead: null as null | Promise<void>,
   refuseReads: false,
 }));
 vi.mock("../ports/nativeInvoke", async (importOriginal) => ({
   ...((await importOriginal()) as object),
-  invokeNative: async (
-    command: string,
-    args?: { view: { organize: string; ordering: string } },
-  ) => {
+  invokeNative: async (command: string, args?: { view: StoredView }) => {
     if (command === "agent_rail_view") {
       const stored = settings.stored ?? {
         organize: "project",
@@ -68,18 +75,33 @@ it("restores the stored layout when the rail first reads it", async () => {
 
 it("stores each choice natively so a later launch gets it back", async () => {
   await restoreAgentRailViewPrefs();
-  setAgentRailOrganize("list");
+  setAgentRailOrganize("status");
   setAgentRailOrdering("manual");
+  setAgentRailPref("showSubtitle", true);
+  setAgentRailPref("showTimestamps", false);
+  setAgentRailPref("showStatusBadges", false);
+  setAgentRailPref("autoPin", true);
   await waitFor(() =>
-    expect(settings.stored).toEqual({ organize: "list", ordering: "manual" }),
+    expect(settings.stored).toEqual({
+      organize: "status",
+      ordering: "manual",
+      showSubtitle: true,
+      showTimestamps: false,
+      showStatusBadges: false,
+      autoPin: true,
+    }),
   );
 
   resetAgentRailViewPrefs();
   expect(agentRailViewPrefs().organize).toBe("project");
   await restoreAgentRailViewPrefs();
   expect(agentRailViewPrefs()).toMatchObject({
-    organize: "list",
+    organize: "status",
     ordering: "manual",
+    showSubtitle: true,
+    showTimestamps: false,
+    showStatusBadges: false,
+    autoPin: true,
   });
 });
 
@@ -94,7 +116,7 @@ it("returns to the stored layout when a write is refused", async () => {
 });
 
 it("ignores stored values the rail does not know", async () => {
-  settings.stored = { organize: "status", ordering: "title" };
+  settings.stored = { organize: "unknown", ordering: "title" };
   await restoreAgentRailViewPrefs();
   expect(agentRailViewPrefs()).toMatchObject({
     organize: "project",
@@ -119,7 +141,10 @@ it("keeps a choice made while the stored layout is still loading", async () => {
     ordering: "manual",
   });
   await waitFor(() =>
-    expect(settings.stored).toEqual({ organize: "list", ordering: "manual" }),
+    expect(settings.stored).toMatchObject({
+      organize: "list",
+      ordering: "manual",
+    }),
   );
 });
 
@@ -136,7 +161,10 @@ it("stores a choice made during a load that then fails", async () => {
   await act(() => loading);
   expect(agentRailViewPrefs().organize).toBe("list");
   await waitFor(() =>
-    expect(settings.stored).toEqual({ organize: "list", ordering: "recency" }),
+    expect(settings.stored).toMatchObject({
+      organize: "list",
+      ordering: "recency",
+    }),
   );
 });
 

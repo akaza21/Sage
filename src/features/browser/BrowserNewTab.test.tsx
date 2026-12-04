@@ -17,14 +17,13 @@ it("offers Sage tools with real shortcuts and no invented history", () => {
       artifactsCount={2}
       onTool={onTool}
       chatAvailable
-      sideChatAvailable={false}
       terminalAvailable
     />,
   );
   for (const [name, shortcut, tool] of [
     ["Changes", "Control+Shift+G Meta+Shift+G", "changes"],
     ["Terminal", "Control+` Meta+`", "terminal"],
-    ["Files", "Control+P Meta+P", "files"],
+    ["Files", "Control+Shift+O Meta+Shift+O", "files"],
   ]) {
     const button = screen.getByRole("button", { name });
     expect(button).toHaveAttribute("aria-keyshortcuts", shortcut);
@@ -35,7 +34,7 @@ it("offers Sage tools with real shortcuts and no invented history", () => {
   expect(artifacts).toBeEnabled();
   fireEvent.click(artifacts);
   expect(onOpenArtifacts).toHaveBeenCalledOnce();
-  expect(screen.getByRole("button", { name: "Side chat" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Side chat" })).toBeNull();
   expect(screen.getByRole("button", { name: "Browser tab" })).toBeEnabled();
   expect(screen.queryByText("Suggested")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Terminal options" }));
@@ -53,7 +52,6 @@ it("navigates supplied history and opens a real new page", () => {
       onNewTab={onNewTab}
       onTool={vi.fn()}
       chatAvailable
-      sideChatAvailable
       terminalAvailable={false}
     />,
   );
@@ -62,6 +60,7 @@ it("navigates supplied history and opens a real new page", () => {
   fireEvent.click(screen.getByRole("button", { name: "Browser tab" }));
   expect(onNewTab).toHaveBeenCalledOnce();
   expect(screen.getByRole("button", { name: "Terminal" })).toBeDisabled();
+  expect(screen.getByText("Desktop app only")).toBeInTheDocument();
 });
 
 it("disables chat-bound launchers on a draft while keeping Terminal and New page usable", () => {
@@ -72,14 +71,13 @@ it("disables chat-bound launchers on a draft while keeping Terminal and New page
       onNewTab={vi.fn()}
       onTool={vi.fn()}
       chatAvailable={false}
-      sideChatAvailable
       terminalAvailable
     />,
   );
-  for (const name of ["Changes", "Files", "Side chat", "Artifacts"]) {
+  for (const name of ["Changes", "Files", "Artifacts"]) {
     const button = screen.getByRole("button", { name });
     expect(button).toBeDisabled();
-    expect(button).toHaveAttribute("title", "Open a chat in Agent mode first");
+    expect(button).toHaveAttribute("title", "Open a chat first");
   }
   expect(screen.getByRole("button", { name: "Terminal" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Browser tab" })).toBeEnabled();
@@ -96,7 +94,6 @@ it("renders frequently visited and recently visited history with navigation and 
       onNewTab={vi.fn()}
       onTool={vi.fn()}
       chatAvailable
-      sideChatAvailable
       terminalAvailable
     >
       <BrowserNewTabHistorySections

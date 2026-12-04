@@ -63,7 +63,7 @@ it("offers the exact Codex actions on mouse-up, positioned above the selection",
   });
   expect(
     [...toolbar.querySelectorAll("button")].map((button) => button.textContent),
-  ).toEqual(["Add to chat", "Ask in side chat"]);
+  ).toEqual(["Add to chat", "Ask about selection"]);
   fireEvent.click(screen.getByRole("button", { name: "Add to chat" }));
   expect(onAdd).toHaveBeenCalledWith({
     turnId: "t",
@@ -135,9 +135,11 @@ it.each([{ key: "F10", shiftKey: true }, { key: "ContextMenu" }])(
     ).toHaveFocus();
     fireEvent.keyDown(screen.getByRole("toolbar"), { key: "ArrowRight" });
     expect(
-      screen.getByRole("button", { name: "Ask in side chat" }),
+      screen.getByRole("button", { name: "Ask about selection" }),
     ).toHaveFocus();
-    fireEvent.click(screen.getByRole("button", { name: "Ask in side chat" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Ask about selection" }),
+    );
     expect(onSideChat).toHaveBeenCalledWith(
       expect.objectContaining({ text: "A selected answer", itemId: "i" }),
     );

@@ -2,13 +2,16 @@ import { create } from "zustand";
 import {
   DEFAULT_UI_APPEARANCE,
   admitUiAppearance,
+  resolveUiTheme,
+  type ResolvedUiTheme,
   type UiAppearance,
 } from "../domain/uiAppearance";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { createSettingWriter } from "./settingWriteQueue";
 
-const LOAD_FAILURE = "Appearance settings could not be loaded.";
+export const RESOLVED_THEME_STORAGE_KEY = "sage:resolved-theme";
 
+const LOAD_FAILURE = "Appearance settings could not be loaded.";
 const SAVE_FAILURE = "Appearance settings could not be saved.";
 
 interface UiAppearanceStore {
@@ -21,6 +24,20 @@ interface UiAppearanceStore {
 }
 
 const writes = createSettingWriter<UiAppearance>(DEFAULT_UI_APPEARANCE);
+let detachSystem: (() => void) | null = null;
+
+function applyResolvedTheme(resolved: ResolvedUiTheme) {
+  const d = document.documentElement;
+  d.dataset.theme = d.style.colorScheme = resolved;
+  try {
+    localStorage.setItem(RESOLVED_THEME_STORAGE_KEY, resolved);
+  } catch {
+    // Storage may be unavailable in restricted contexts.
+  }
+  window.dispatchEvent(
+    new CustomEvent("sage:theme-change", { detail: { theme: resolved } }),
+  );
+}
 
 export const useUiAppearanceStore = create<UiAppearanceStore>((set, get) => ({
   appearance: DEFAULT_UI_APPEARANCE,
@@ -33,6 +50,7 @@ export const useUiAppearanceStore = create<UiAppearanceStore>((set, get) => ({
       );
       writes.persisted(appearance);
       set({ appearance, ready: true, error: null });
+      projectUiAppearance(appearance);
     } catch {
       set({ ready: false, error: LOAD_FAILURE });
     }
@@ -44,20 +62,30 @@ export const useUiAppearanceStore = create<UiAppearanceStore>((set, get) => ({
     set({ appearance: admitted, error: null });
     writes.write(
       admitted,
-      (value) => getWorkbenchPorts().settings.setUiAppearance(value),
+      (v) => getWorkbenchPorts().settings.setUiAppearance(v),
       (persisted) => set({ appearance: persisted, error: SAVE_FAILURE }),
     );
   },
 }));
 
-useUiAppearanceStore.subscribe(({ appearance }, previous) => {
-  if (appearance !== previous.appearance) projectUiAppearance(appearance);
+useUiAppearanceStore.subscribe(({ appearance }, prev) => {
+  if (appearance !== prev.appearance) projectUiAppearance(appearance);
 });
 
-function projectUiAppearance(appearance: UiAppearance) {
+export function projectUiAppearance(appearance: UiAppearance) {
   const style = document.documentElement.style;
   style.setProperty("--font-size-md", `${appearance.fontSize}px`);
-  const height = appearance.density === "compact" ? "28px" : "32px";
-  style.setProperty("--row-height-default", height);
-  style.setProperty("--control-height-default", height);
+  const h = appearance.density === "compact" ? "28px" : "32px";
+  style.setProperty("--row-height-default", h);
+  style.setProperty("--control-height-default", h);
+  detachSystem?.();
+  detachSystem = null;
+  const mq = window.matchMedia?.("(prefers-color-scheme: light)") ?? null;
+  applyResolvedTheme(resolveUiTheme(appearance.theme, Boolean(mq?.matches)));
+  if (appearance.theme === "system" && mq) {
+    const onChange = () =>
+      applyResolvedTheme(resolveUiTheme("system", mq.matches));
+    mq.addEventListener("change", onChange);
+    detachSystem = () => mq.removeEventListener("change", onChange);
+  }
 }

@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import {
   type HarnessBrowseOwner,
   setHarnessBrowseOwner,
-} from "../features/preview/harnessBrowse";
+} from "../features/preview/harnessBrowseStore";
 
 const MAX_RETAINED_BROWSE_CHATS = 2;
 

@@ -25,7 +25,7 @@ it("scopes the Changes tab to its Chat, session and project lifetime", () => {
   expect(expand).toHaveBeenCalledWith(true);
   act(() => useAgentChangesState.getState().select(false));
   expect(result.current.open).toBe(true);
-  expect(result.current.surface).toBeNull();
+  expect(result.current.selected).toBe(false);
   rerender({ generation: 1, chatId: "other" });
   expect(result.current.open).toBe(false);
   rerender({ generation: 2, chatId: "chat" });

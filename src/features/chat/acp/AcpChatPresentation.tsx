@@ -32,6 +32,7 @@ export const Turn = memo(function Turn(props: {
   workspaceChanges?: readonly TurnWorkspaceChange[];
   workspaceIncomplete?: boolean;
   onOpenResource?: AcpChatPresentationProps["onOpenResource"];
+  onOpenInEditor?: AcpChatPresentationProps["onOpenInEditor"];
   onRetry?: () => void;
   onReviewChanges?: () => void;
 }) {
@@ -78,6 +79,7 @@ export const Turn = memo(function Turn(props: {
 export function AcpChatPresentation({
   page,
   onOpenResource,
+  onOpenInEditor,
   hasEarlier,
   loadingEarlier,
   historyError,
@@ -102,6 +104,7 @@ export function AcpChatPresentation({
     rootLabels: projectRoots.length > 0 ? labels : undefined,
     workspaceChanges,
     onOpenResource,
+    onOpenInEditor,
     onRetry,
     onReviewChanges,
     countIncomplete,

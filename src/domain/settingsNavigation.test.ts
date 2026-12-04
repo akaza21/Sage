@@ -21,24 +21,31 @@ describe("settings navigation", () => {
     );
   });
 
-  it("gives Editor settings only the Editor and Keyboard pages", () => {
+  it("lists all nine unified Settings pages in order", () => {
     expect(SETTINGS_PAGES.map((page) => page.id)).toEqual([
+      "appearance",
       "editor",
       "keyboard",
+      "harnesses",
+      "chats",
+      "voice",
+      "browser",
+      "passwords",
+      "data",
     ]);
   });
 
-  it("keeps Passwords out of Editor settings but still filters its rows", () => {
-    expect(admitSettingsPageId("passwords")).toBe("editor");
-    expect(pagesWithMatches("csv")).toEqual(new Set());
+  it("admits Passwords in unified Settings and filters its rows", () => {
+    expect(admitSettingsPageId("passwords")).toBe("passwords");
+    expect(pagesWithMatches("csv")).toEqual(new Set(["passwords"]));
     expect(matchingSettingsEntryIds("delete all", "passwords")).toEqual(
       new Set(["passwords.deleteAll"]),
     );
   });
 
-  it("keeps Browser out of Editor settings but finds its rows by their Codex labels", () => {
-    expect(admitSettingsPageId("browser")).toBe("editor");
-    expect(pagesWithMatches("full url")).toEqual(new Set());
+  it("admits Browser in unified Settings and finds its rows by their labels", () => {
+    expect(admitSettingsPageId("browser")).toBe("browser");
+    expect(pagesWithMatches("full url")).toEqual(new Set(["browser"]));
     expect(matchingSettingsEntryIds("address bar", "browser")).toEqual(
       new Set(["browser.showFullUrl"]),
     );
@@ -52,8 +59,8 @@ describe("settings navigation", () => {
 
   it("admits a known page id and falls back to the first page otherwise", () => {
     expect(admitSettingsPageId("keyboard")).toBe("keyboard");
-    expect(admitSettingsPageId("nope")).toBe("editor");
-    expect(admitSettingsPageId(null)).toBe("editor");
+    expect(admitSettingsPageId("nope")).toBe("appearance");
+    expect(admitSettingsPageId(null)).toBe("appearance");
   });
 
   it("treats a blank query as matching every entry on a page", () => {

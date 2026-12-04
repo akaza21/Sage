@@ -5,7 +5,6 @@ import { useActiveOption } from "../../ui/listNavigation";
 import { useWorkbenchStore } from "../../app/store";
 
 import {
-  highlightRuns,
   nextQuickOpenStamp,
   parseQuickOpenInput,
   QUICK_OPEN_LIMIT,
@@ -18,74 +17,45 @@ import {
 } from "../../domain/keymapRegistry";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
 import { FileKindIcon } from "../files/FileKindIcon";
-import {
-  filterCommands,
-  paletteCommands,
-  type PaletteCommand,
-} from "./paletteCommands";
+import type * as PaletteCommandsModule from "./paletteCommands";
+import type { PaletteCommand } from "./paletteCommands";
 import { queryQuickOpen } from "./quickOpenGateway";
 import { recentFiles } from "./quickOpenState";
-import { ShortcutKeys } from "./ShortcutKeys";
+import { captureAgentChatReturnAnchor } from "../../workbench/agentReturnAnchor";
+import type { WorkbenchWindowMode } from "../../workbench/workbenchWindowMode";
+import { pinnedAgentChatOwner } from "../../app/agentChatOwner";
+import {
+  activeFile,
+  COMMAND_FOCUS_GRACE_MS,
+  focusBack,
+  Highlighted,
+  INDEXING_DELAY_MS,
+  matchKey,
+  MAX_REFRESH_RETRIES,
+  REFRESH_RETRY_MS,
+  requestKey,
+  ShortcutKeys,
+} from "./ShortcutKeys";
 import "./quick-open.css";
 
-const REFRESH_RETRY_MS = 150;
-const MAX_REFRESH_RETRIES = 40;
-/** How long a command has to move the focus before the box puts it back. */
-const COMMAND_FOCUS_GRACE_MS = 150;
-/** "Indexing…" shows only if the first answer takes longer than this. */
-const INDEXING_DELAY_MS = 120;
+let cachedPaletteModule: typeof PaletteCommandsModule | null = null;
+const loadPaletteModule = () =>
+  import("./paletteCommands").then((mod) => {
+    cachedPaletteModule = mod;
+    return mod;
+  });
 
 type Answer = QuickOpenResponse & { key: string };
 type Failure = { key: string; message: string };
 
-const requestKey = (projectId: string, epoch: number, query: string) =>
-  `${projectId}\u0000${epoch}\u0000${query}`;
-
-const matchKey = (match: QuickOpenMatch) =>
-  `${match.rootId}:${match.relativePath}`;
-
-function Highlighted({
-  text,
-  offset,
-  positions,
-}: {
-  text: string;
-  offset: number;
-  positions: readonly number[];
-}) {
-  return highlightRuns(text, offset, positions).map((run, index) =>
-    run.matched ? (
-      <span key={index} className="quick-open__match">
-        {run.text}
-      </span>
-    ) : (
-      run.text
-    ),
-  );
-}
-
-function focusBack(previous: Element | null) {
-  const target =
-    previous instanceof HTMLElement &&
-    previous !== document.body &&
-    previous.isConnected
-      ? previous
-      : document.querySelector<HTMLElement>(".cm-content");
-  target?.focus();
-}
-
-function activeFile() {
-  const state = useWorkbenchStore.getState();
-  const tab = state.tabs.find((item) => item.id === state.activeTabId);
-  return tab?.kind === "file" ? tab.resource : undefined;
-}
-
 export default function QuickOpen({
   seed = "",
+  windowMode = "editor",
   onClose,
 }: {
   /** ">" lists commands. */
   seed?: string;
+  windowMode?: WorkbenchWindowMode;
   onClose: () => void;
 }) {
   const project = useWorkbenchStore((state) => state.project);
@@ -102,11 +72,28 @@ export default function QuickOpen({
   const closed = useRef(false);
   const pendingEnter = useRef(false);
   const list = useRef<HTMLUListElement | null>(null);
+  const [paletteMod, setPaletteMod] = useState<
+    typeof PaletteCommandsModule | null
+  >(() => cachedPaletteModule);
   const projectId = project?.id ?? null;
   const commandMode = text.startsWith(">");
-  const commands = commandMode
-    ? filterCommands(paletteCommands(usesMetaModifier()), text.slice(1))
-    : [];
+  useEffect(() => {
+    if (!commandMode || paletteMod) return;
+    let active = true;
+    void loadPaletteModule().then((mod) => {
+      if (active) setPaletteMod(mod);
+    });
+    return () => {
+      active = false;
+    };
+  }, [commandMode, paletteMod]);
+  const commands =
+    commandMode && paletteMod
+      ? paletteMod.filterCommands(
+          paletteMod.paletteCommands(usesMetaModifier(), windowMode),
+          text.slice(1),
+        )
+      : [];
   const { query, line, column } = parseQuickOpenInput(commandMode ? "" : text);
   const bareLine = query === "" && line !== null;
   const key = projectId ? requestKey(projectId, epoch, query) : "";
@@ -116,7 +103,7 @@ export default function QuickOpen({
     if (closed.current) return;
     closed.current = true;
     onClose();
-    if (restoreFocus) focusBack(returnFocus.current);
+    if (restoreFocus) focusBack(returnFocus.current, windowMode);
   };
 
   const open = (match: QuickOpenMatch | undefined) => {
@@ -128,6 +115,13 @@ export default function QuickOpen({
       relativePath: target.relativePath,
     };
     close(false);
+    if (windowMode === "agent") {
+      const chatId = pinnedAgentChatOwner();
+      if (chatId) captureAgentChatReturnAnchor(projectId, chatId);
+      window.dispatchEvent(
+        new CustomEvent("sage:switch-window-mode", { detail: "editor" }),
+      );
+    }
     if (line) {
       void state.openFileLocation({
         projectId,
@@ -155,7 +149,8 @@ export default function QuickOpen({
     const previous = returnFocus.current;
     setTimeout(() => {
       const focused = document.activeElement;
-      if (!focused || focused === document.body) focusBack(previous);
+      if (!focused || focused === document.body)
+        focusBack(previous, windowMode);
     }, COMMAND_FOCUS_GRACE_MS);
   };
   const openLatest = useRef(open);
@@ -292,7 +287,7 @@ export default function QuickOpen({
 
   let status = "";
   if (commandMode) {
-    status = commands.length === 0 ? "No matching commands." : "";
+    status = paletteMod && commands.length === 0 ? "No matching commands." : "";
   } else if (!projectId) status = "Open a project to find its files.";
   else if (bareLine) {
     status = activeFile()

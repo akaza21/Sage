@@ -1,9 +1,15 @@
+import { create } from "zustand";
 import { useWorkbenchStore } from "../app/store";
+import type { WorkbenchTab } from "../domain/workbench";
 import { isTauriRuntime } from "../ports/nativeInvoke";
-import {
-  browserTabCapacity,
-  useBrowserPaneError,
-} from "./AgentArtifactPaneControls";
+
+export const useBrowserPaneError = create(() => ({
+  error: null as { projectId: string; message: string } | null,
+}));
+
+export const browserTabCapacity = (tabs: readonly WorkbenchTab[]) =>
+  tabs.filter((tab) => tab.kind === "browser" && tab.status !== "closed")
+    .length < 64;
 
 /** Whether the pane can open another browser tab right now. */
 export function useBrowserPaneDisabled() {

@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { clearAcpProjectionRegistry } from "../../app/acpProjectionRegistry";
@@ -23,6 +24,16 @@ import {
 import { ChangesSurface } from "./ChangesSurface";
 
 const initial = useWorkbenchStore.getState();
+
+function openScopeMenu() {
+  fireEvent.click(screen.getByRole("button", { name: /^Changes scope:/ }));
+  return screen.getByRole("menu", { name: "Changes scope" });
+}
+
+function openViewOptionsMenu() {
+  fireEvent.click(screen.getByRole("button", { name: "View options" }));
+  return screen.getByRole("menu", { name: "Changes view options" });
+}
 
 beforeEach(() => {
   clearAcpProjectionRegistry();
@@ -66,32 +77,35 @@ afterEach(() => {
   useWorkbenchStore.setState(initial, true);
 });
 
-it("renders scope pills, file rail, stepper, Unified/Split toggle, and Single/Stacked toggle", async () => {
+it("renders 1-row scope dropdown, stepper, and View options popover for Unified/Split and Single/Stacked", async () => {
   const page = snapshotPage();
   render(<ChangesSurface page={page} chatId={page.chatId} />);
 
-  expect(screen.getByRole("button", { name: /This turn/ })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  expect(
+    screen.getByRole("button", { name: "Changes scope: This turn (1)" }),
+  ).toBeVisible();
   expect(
     await screen.findByRole("table", { name: "Unified file diff" }),
   ).toBeVisible();
   expect(screen.getByText("Saved turn snapshot")).toBeVisible();
-  expect(screen.getByText("1 of 1")).toBeVisible();
+  expect(screen.getByText("1/1")).toBeVisible();
 
-  fireEvent.click(screen.getByRole("button", { name: "Split" }));
+  const opts1 = openViewOptionsMenu();
+  fireEvent.click(within(opts1).getByRole("menuitemradio", { name: "Split" }));
   expect(
     await screen.findByRole("table", { name: "Split file diff" }),
   ).toBeVisible();
 
-  fireEvent.click(screen.getByRole("button", { name: "Stacked" }));
+  const opts2 = openViewOptionsMenu();
+  fireEvent.click(
+    within(opts2).getByRole("menuitemradio", { name: "Stacked list" }),
+  );
   expect(
     screen.getByRole("feed", { name: "Stacked file diffs" }),
   ).toBeVisible();
 });
 
-it("navigates multiple Git files with file rail keyboard nav and Prev/Next stepper", async () => {
+it("navigates multiple Git files with file rail keyboard nav, Prev/Next stepper, and empty-scope fallback CTA", async () => {
   useWorkbenchStore.setState({
     repositories: {
       roots: [
@@ -117,32 +131,51 @@ it("navigates multiple Git files with file rail keyboard nav and Prev/Next stepp
   });
 
   render(<ChangesSurface page={null} />);
-  fireEvent.click(screen.getByRole("button", { name: /All Git/ }));
-  expect(screen.getByText(/not attributed to this chat/)).toBeVisible();
+  // Empty This turn offers 1-click fallback CTA to All Git (2) and hides stepper.
+  expect(screen.queryByRole("group", { name: "File navigation" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Open in Editor" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "View All Git (2)" }));
+
   expect(await screen.findByText("+new one.ts")).toBeVisible();
-  expect(screen.getByText("1 of 2")).toBeVisible();
+  expect(screen.getByText("1/2")).toBeVisible();
   expect(screen.getAllByRole("table")).toHaveLength(1);
+
+  // Scope attribution note lives inside View options footer.
+  const opts = openViewOptionsMenu();
+  expect(within(opts).getByText(/not attributed to this chat/)).toBeVisible();
+  fireEvent.keyDown(opts, { key: "Escape" });
 
   fireEvent.click(screen.getByRole("button", { name: "Next changed file" }));
   expect(await screen.findByText("+new two.ts")).toBeVisible();
-  expect(screen.getByText("2 of 2")).toBeVisible();
+  expect(screen.getByText("2/2")).toBeVisible();
 
   // Keyboard navigation in file rail
   const twoOption = screen.getByRole("button", { name: /two\.ts/ });
   fireEvent.keyDown(twoOption, { key: "ArrowUp" });
   expect(await screen.findByText("+new one.ts")).toBeVisible();
-  expect(screen.getByText("1 of 2")).toBeVisible();
+  expect(screen.getByText("1/2")).toBeVisible();
 
-  fireEvent.click(screen.getByRole("button", { name: /Staged/ }));
+  const scopeMenu = openScopeMenu();
+  fireEvent.click(
+    within(scopeMenu).getByRole("menuitemradio", { name: /All Git · Staged/ }),
+  );
   expect(screen.getByText("No changes in this scope.")).toBeVisible();
 });
 
-it("disables All Git pill when Git is unavailable", () => {
+it("disables All Git scope items when Git is unavailable", () => {
   useWorkbenchStore.setState({
     repositories: { roots: [], elapsedMs: 0, truncated: false },
   });
   render(<ChangesSurface page={null} />);
-  expect(screen.getByRole("button", { name: /All Git/ })).toBeDisabled();
+  const scopeMenu = openScopeMenu();
+  expect(
+    within(scopeMenu).getByRole("menuitemradio", {
+      name: /All Git · Unstaged/,
+    }),
+  ).toBeDisabled();
+  expect(
+    within(scopeMenu).getByRole("menuitemradio", { name: /All Git · Staged/ }),
+  ).toBeDisabled();
 });
 
 it("attaches inline diff line comment chips in both Unified and Split modes", async () => {
@@ -195,8 +228,9 @@ it("attaches inline diff line comment chips in both Unified and Split modes", as
     note: "Rename this variable",
   });
 
-  // Switch to Split and comment on old line 1
-  fireEvent.click(screen.getByRole("button", { name: "Split" }));
+  // Switch to Split via View options and comment on old line 1
+  const opts = openViewOptionsMenu();
+  fireEvent.click(within(opts).getByRole("menuitemradio", { name: "Split" }));
   expect(
     await screen.findByRole("table", { name: "Split file diff" }),
   ).toBeVisible();
@@ -269,7 +303,12 @@ it("attaches a working-tree file/line reference for shell-edit diffs without dif
   });
 
   render(<ChangesSurface page={page} chatId={page.chatId} />);
-  fireEvent.click(screen.getByRole("button", { name: /All Git/ }));
+  const scopeMenu = openScopeMenu();
+  fireEvent.click(
+    within(scopeMenu).getByRole("menuitemradio", {
+      name: /All Git · Unstaged/,
+    }),
+  );
   expect(await screen.findByText("+new src/shell.ts")).toBeVisible();
 
   fireEvent.click(
@@ -328,12 +367,18 @@ it("holds a snapshot without rescanning streamed pages until explicit refresh", 
   expect(
     screen.getByRole("table", { name: "Unified file diff" }),
   ).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Refresh changes" }));
+  const opts = openViewOptionsMenu();
+  fireEvent.click(
+    within(opts).getByRole("menuitem", { name: "Refresh changes" }),
+  );
   expect(screen.queryByRole("table")).toBeNull();
   expect(screen.getByText("No changes in this scope.")).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "View This chat (1)" }),
+  ).toBeVisible();
 });
 
-it("shows complete totals and hides them for unknown or partial counts", async () => {
+it("shows complete totals in View options footer and hides them for unknown or partial counts", async () => {
   const page = snapshotPage();
   const item = page.turns[0].items[0];
   if (item.kind !== "fileChangeDiff") throw new Error("Missing edit fixture");
@@ -367,7 +412,11 @@ it("shows complete totals and hides them for unknown or partial counts", async (
   const view = render(
     <ChangesSurface page={withChanges([first, second])} chatId={page.chatId} />,
   );
-  expect(screen.getByLabelText("Total line changes")).toHaveTextContent("+4−7");
+  const opts1 = openViewOptionsMenu();
+  expect(within(opts1).getByLabelText("Total line changes")).toHaveTextContent(
+    "+4−7",
+  );
+  fireEvent.keyDown(window, { key: "Escape" });
 
   view.rerender(
     <ChangesSurface
@@ -376,9 +425,14 @@ it("shows complete totals and hides them for unknown or partial counts", async (
     />,
   );
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Refresh changes" }));
+    const opts = openViewOptionsMenu();
+    fireEvent.click(
+      within(opts).getByRole("menuitem", { name: "Refresh changes" }),
+    );
   });
-  expect(screen.queryByLabelText("Total line changes")).toBeNull();
+  const opts2 = openViewOptionsMenu();
+  expect(within(opts2).queryByLabelText("Total line changes")).toBeNull();
+  fireEvent.keyDown(window, { key: "Escape" });
 
   view.rerender(
     <ChangesSurface
@@ -387,7 +441,11 @@ it("shows complete totals and hides them for unknown or partial counts", async (
     />,
   );
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Refresh changes" }));
+    const opts = openViewOptionsMenu();
+    fireEvent.click(
+      within(opts).getByRole("menuitem", { name: "Refresh changes" }),
+    );
   });
-  expect(screen.queryByLabelText("Total line changes")).toBeNull();
+  const opts3 = openViewOptionsMenu();
+  expect(within(opts3).queryByLabelText("Total line changes")).toBeNull();
 });

@@ -4,6 +4,7 @@ import {
   harnessBrowseOwner,
 } from "../../preview/harnessBrowse";
 import { CURATED_BROWSE_TOOL_NAME, invokeBrowseTool } from "./toolHost";
+export { CURATED_BROWSE_TOOL_NAME, invokeBrowseTool };
 
 function toolBrowseUrl(item: AcpItem): string | null {
   if (item.kind !== "toolCall") {

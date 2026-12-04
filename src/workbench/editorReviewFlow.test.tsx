@@ -414,22 +414,25 @@ describe("Option C Editor review flow", () => {
       screen.queryByRole("button", { name: "Open diff for src/unrelated.ts" }),
     ).toBeNull();
 
-    // Switching to All Git reveals unrelated.ts.
+    // Switching to All Git reveals unrelated.ts and disables the clear-filter button.
     fireEvent.click(screen.getByRole("button", { name: /All Git\s*\(4\)/i }));
     expect(
       screen.getByRole("button", { name: "Open diff for src/unrelated.ts" }),
     ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Clear review filter" }),
+    ).toBeDisabled();
 
-    // Clicking Clear review filter exits review lens and returns to stock Source Control.
+    // Switching back to This turn then clicking Clear review filter resets to All Git
+    // without destroying the active review session.
+    fireEvent.click(screen.getByRole("button", { name: /This turn/i }));
     fireEvent.click(
       screen.getByRole("button", { name: "Clear review filter" }),
     );
-    await waitFor(() => {
-      expect(useEditorReviewScopeStore.getState().session).toBeNull();
-      expect(
-        screen.queryByRole("region", { name: "Review changes filter" }),
-      ).toBeNull();
-    });
+    expect(useEditorReviewScopeStore.getState().session?.scope).toBe("allGit");
+    expect(
+      screen.getByRole("region", { name: "Review changes filter" }),
+    ).toBeVisible();
     expect(
       screen.getByRole("button", { name: "Open diff for src/unrelated.ts" }),
     ).toBeVisible();
@@ -684,7 +687,8 @@ describe("Option C Editor review flow", () => {
       screen.getByRole("button", { name: "Minimize chat to pill" }),
     );
     expect(container.querySelector('[data-popover-mode="pill"]')).toBeVisible();
-    expect(screen.getByText("Chat · 2 files · 1 comment")).toBeVisible();
+    expect(screen.getByText("Refactor review flow")).toBeVisible();
+    expect(screen.getByText(/2 files · 1 comment/)).toBeVisible();
     expect(container.querySelector(".chat-surface")).toBeNull();
     expect(container.querySelector(".message-list")).toBeNull();
 
@@ -700,9 +704,7 @@ describe("Option C Editor review flow", () => {
     });
 
     // Docked -> Floating -> Escape minimizes back to Pill
-    fireEvent.click(
-      screen.getByRole("button", { name: "Undock chat to floating card" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Float chat card" }));
     const floating = container.querySelector<HTMLElement>(
       '[data-popover-mode="floating"]',
     )!;
@@ -835,9 +837,7 @@ describe("Option C Editor review flow", () => {
     expect(dragged.style.getPropertyValue("--editor-chat-x")).not.toBe("0px");
 
     fireEvent.click(screen.getByRole("button", { name: "Dock chat to right" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "Undock chat to floating card" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Float chat card" }));
 
     const undocked = container.querySelector<HTMLElement>(
       '[data-popover-mode="floating"]',
@@ -948,5 +948,92 @@ describe("Option C Editor review flow", () => {
     expect(
       document.documentElement.style.getPropertyValue("--editor-chat-docked-w"),
     ).toBe("");
+  });
+
+  it("keeps the review bar visible across File, Settings, and zero-file sessions and deduplicates the Chat button in pill mode", async () => {
+    const fileTabA: WorkbenchTab = {
+      id: "file:root-a:src/a.ts",
+      kind: "file",
+      title: "a.ts",
+      position: 1,
+      pinned: false,
+      dirty: false,
+      resource: FILE_A,
+    };
+    const unrelatedFile: WorkbenchTab = {
+      id: "file:root-a:src/unrelated.ts",
+      kind: "file",
+      title: "unrelated.ts",
+      position: 2,
+      pinned: false,
+      dirty: false,
+      resource: FILE_UNRELATED,
+    };
+    seedWorkbench({
+      tabs: [
+        {
+          id: "chat-1",
+          kind: "chat",
+          title: "Chat: Review auth flow",
+          position: 0,
+          pinned: false,
+          dirty: false,
+        },
+        fileTabA,
+        unrelatedFile,
+      ],
+      activeTabId: fileTabA.id,
+    });
+
+    enterEditorReviewSession({
+      projectId: "proj-1",
+      chatId: "chat-1",
+      scope: "thisTurn",
+      files: [{ resource: FILE_A }, { resource: FILE_B }],
+      activePath: "src/a.ts",
+      popoverMode: "pill",
+    });
+
+    render(<ActiveEditorCanvas onOpenAgent={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Editing reviewed file")).toBeVisible();
+      expect(screen.getByText("1 of 2")).toBeVisible();
+    });
+    // Pill mode hides the review bar's duplicate Chat toggle.
+    expect(
+      screen.queryByRole("button", { name: "Toggle Agent chat popover" }),
+    ).toBeNull();
+
+    // Unrelated file tab shows Chat review active with count, never faking 1 of 2.
+    act(() => {
+      useWorkbenchStore.setState({ activeTabId: unrelatedFile.id });
+    });
+    expect(screen.getByText("Chat review active")).toBeVisible();
+    expect(screen.getByText("2 files")).toBeVisible();
+
+    // Closed popover exposes recoverable Show Chat button on every tab.
+    act(() => {
+      useEditorReviewScopeStore.getState().setPopoverMode("closed");
+    });
+    expect(
+      screen.getByRole("button", { name: "Toggle Agent chat popover" }),
+    ).toHaveTextContent("Show Chat");
+
+    // Zero-file session shows "From chat: <title>", no "0 files", and hides stepper.
+    act(() => {
+      enterEditorReviewSession({
+        projectId: "proj-1",
+        chatId: "chat-1",
+        scope: "thisTurn",
+        files: [],
+        popoverMode: "closed",
+      });
+    });
+    expect(screen.getByText("From chat: Review auth flow")).toBeVisible();
+    expect(screen.queryByText(/0 files/i)).toBeNull();
+    expect(
+      screen.queryByRole("group", { name: "Step through reviewed files" }),
+    ).toBeNull();
   });
 });

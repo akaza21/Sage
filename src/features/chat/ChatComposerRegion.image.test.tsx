@@ -432,7 +432,7 @@ describe("composer image input", () => {
         screen.getByRole("combobox", { name: "Message agent" }),
       ) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(location.nextElementSibling).toContainElement(form);
+    expect(location.closest(".chat-dock")).toContainElement(form);
     expect(form.closest(".chat-dock")).toContainElement(error);
     expect(body).not.toContainElement(form.querySelector(".composer__toolbar"));
     expect(form.querySelector(".composer__toolbar")?.parentElement).toBe(form);

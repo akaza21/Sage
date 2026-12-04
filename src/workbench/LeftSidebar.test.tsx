@@ -503,7 +503,7 @@ it("continues In one list into Chat search when a folder holds more chats than t
   });
   act(() => setAgentRailOrganize("list"));
   render(<LeftSidebar />);
-  const recents = screen.getByRole("region", { name: "Conversations" });
+  const recents = screen.getByRole("region", { name: "Chats" });
   fireEvent.click(
     await within(recents).findByRole("button", { name: "Show more" }),
   );
@@ -601,19 +601,133 @@ it("organizes the sidebar by project or in one list, in either sort order", asyn
       .closest(".project-entry") as HTMLElement;
   expect(titles(sage())).toEqual(["Sage second", "Sage first"]);
 
-  await choose("Sort Conversations", "Manual Order");
+  await choose("Sort By", "Manual Order");
   expect(titles(sage())).toEqual(["Sage first", "Sage second"]);
 
   await choose("Group By", "None");
   expect(screen.queryByRole("region", { name: "Projects" })).toBeNull();
-  expect(titles(screen.getByRole("region", { name: "Conversations" }))).toEqual(
-    ["Cross newest", "Sage first", "Sage second"],
-  );
+  expect(titles(screen.getByRole("region", { name: "Chats" }))).toEqual([
+    "Cross newest",
+    "Sage first",
+    "Sage second",
+  ]);
 
-  await choose("Sort Conversations", "Last Updated");
-  expect(titles(screen.getByRole("region", { name: "Conversations" }))).toEqual(
-    ["Cross newest", "Sage second", "Sage first"],
+  await choose("Sort By", "Last Updated");
+  expect(titles(screen.getByRole("region", { name: "Chats" }))).toEqual([
+    "Cross newest",
+    "Sage second",
+    "Sage first",
+  ]);
+});
+
+it("groups chats by Status (Running / Idle) with Project + Worktree subtitle and Archived Only toggle", async () => {
+  useWorkbenchStore.setState({
+    project: { id: "sage", name: "Sage", roots: [] },
+    projects: [
+      { id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 2 },
+      {
+        id: "cross",
+        name: "Cross",
+        rootCount: 1,
+        lastOpenedAt: 1,
+        railChats: [
+          {
+            id: "chat:idle",
+            title: "Idle task",
+            pinned: false,
+            position: 0,
+            status: "complete",
+            updatedAt: 200,
+          },
+        ],
+        railArchived: [{ id: "chat:old", title: "Old archived thread" }],
+      },
+    ],
+    tabs: [
+      {
+        id: "chat:running",
+        kind: "chat",
+        title: "Active audit",
+        position: 0,
+        pinned: false,
+        dirty: false,
+        status: "working",
+        updatedAt: 300,
+      },
+    ],
+    activeTabId: "chat:running",
+    loadRepositoryInventory: vi.fn(async () => undefined),
+  });
+  render(<LeftSidebar />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Sidebar options" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Group By" }));
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: "Status" }));
+
+  const running = await screen.findByRole("region", { name: "Running" });
+  const idle = screen.getByRole("region", { name: "Idle" });
+  expect(
+    await within(running).findByRole("button", {
+      name: /Open chat Active audit/,
+    }),
+  ).toBeInTheDocument();
+  expect(
+    await within(idle).findByRole("button", { name: /Open chat Idle task/ }),
+  ).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Sidebar options" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Advanced" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Subtitle" }));
+  fireEvent.click(
+    await screen.findByRole("menuitemcheckbox", {
+      name: "Project + Worktree",
+    }),
   );
+  expect(within(running).getByText("Sage")).toBeInTheDocument();
+  expect(within(idle).getByText("Cross")).toBeInTheDocument();
+
+  fireEvent.click(
+    screen.getByRole("menuitemcheckbox", { name: "Archived Only" }),
+  );
+  const archivedRegion = await screen.findByRole("region", {
+    name: "Archived",
+  });
+  expect(
+    await within(archivedRegion).findByText("Old archived thread"),
+  ).toBeInTheDocument();
+});
+
+it("auto-pins an unpinned running chat once when Auto Pin is enabled", async () => {
+  const pinChat = vi.fn(async () => undefined);
+  useWorkbenchStore.setState({
+    project: { id: "sage", name: "Sage", roots: [] },
+    projects: [{ id: "sage", name: "Sage", rootCount: 1, lastOpenedAt: 2 }],
+    tabs: [
+      {
+        id: "chat:auto",
+        kind: "chat",
+        title: "Auto pin me",
+        position: 0,
+        pinned: false,
+        dirty: false,
+        status: "working",
+        updatedAt: 300,
+      },
+    ],
+    activeTabId: "chat:auto",
+    pinChat,
+    loadRepositoryInventory: vi.fn(async () => undefined),
+  });
+  render(<LeftSidebar />);
+  expect(pinChat).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Sidebar options" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Advanced" }));
+  fireEvent.click(
+    await screen.findByRole("menuitemcheckbox", { name: "Auto Pin" }),
+  );
+  await waitFor(() => expect(pinChat).toHaveBeenCalledTimes(1));
+  expect(pinChat).toHaveBeenCalledWith("chat:auto", "sage");
 });
 
 it("promotes pinned tasks without duplicating them in recents", async () => {
@@ -682,7 +796,7 @@ it("promotes pinned tasks without duplicating them in recents", async () => {
 
   const pinned = screen.getByRole("region", { name: "Pinned" });
   const projects = screen.getByRole("region", { name: "Projects" });
-  const recent = screen.getByRole("region", { name: "Conversations" });
+  const recent = screen.getByRole("region", { name: "Chats" });
   expect(
     pinned.compareDocumentPosition(projects) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
@@ -788,14 +902,11 @@ it("collapses Pinned and Projects but keeps Recents open", async () => {
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
   }
   expect(
-    within(screen.getByRole("region", { name: "Conversations" })).getByRole(
-      "heading",
-      {
-        name: "Conversations",
-      },
-    ),
+    within(screen.getByRole("region", { name: "Chats" })).getByRole("heading", {
+      name: "Chats",
+    }),
   ).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Conversations" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Chats" })).toBeNull();
 });
 
 it("groups attached chats with no listed project under Unknown project", () => {
@@ -967,21 +1078,24 @@ it("switches the panel list from the rail, lists harnesses in the panel and open
   expect(
     await within(recent).findByRole("button", { name: "Open chat Live task" }),
   ).toBeVisible();
-  expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+  expect(screen.getByRole("button", { name: "New chat" })).toBeVisible();
 
   fireEvent.click(railButton("Projects"));
   expect(screen.getByRole("region", { name: "Projects" })).toBeVisible();
   expect(screen.queryByRole("region", { name: "Recent chats" })).toBeNull();
 
   fireEvent.click(railButton("Archived chats"));
-  expect(useAgentSettingsState.getState().page).toBe("Archived chats");
-  expect(railButton("Archived chats")).not.toHaveAttribute("aria-pressed");
-  act(() => useAgentSettingsState.getState().close());
+  expect(railButton("Archived chats")).toHaveAttribute("aria-pressed", "true");
+  expect(useAgentSettingsState.getState().page).toBeNull();
+  expect(
+    await screen.findByRole("region", { name: "Archived chats" }),
+  ).toBeVisible();
   expect(screen.queryByRole("button", { name: "Harnesses" })).toBeNull();
-  expect(railButton("This machine · Running locally")).toBeEnabled();
-  expect(railButton("Claude Code usage & sign-in")).toBeEnabled();
-  expect(railButton("Codex usage & sign-in")).toBeEnabled();
-  expect(railButton("Antigravity usage & sign-in")).toBeEnabled();
+  expect(
+    within(rail).getByRole("button", {
+      name: /Harnesses & Host · This machine/,
+    }),
+  ).toBeEnabled();
 
   fireEvent.click(railButton("Home"));
   expect(screen.getByRole("button", { name: "New chat" })).toBeVisible();

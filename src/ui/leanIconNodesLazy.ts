@@ -70,6 +70,13 @@ export const Pause = /* @__PURE__ */ leanIcon("pause", [
   ["rect", { x: "14", y: "3", width: "5", height: "18", rx: "1" }],
   ["rect", { x: "5", y: "3", width: "5", height: "18", rx: "1" }],
 ]);
+export const PictureInPicture2 = /* @__PURE__ */ leanIcon(
+  "picture-in-picture2 lucide-picture-in-picture-2",
+  [
+    "M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4",
+    ["rect", { width: "10", height: "7", x: "12", y: "13", rx: "2" }],
+  ],
+);
 export const Pin = /* @__PURE__ */ leanIcon("pin", [
   "M12 17v5",
   "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",

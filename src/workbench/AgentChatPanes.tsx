@@ -1,9 +1,9 @@
 import {
   Activity,
-  useContext,
   Fragment,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -32,7 +32,6 @@ import { AcpProjectionOwnerContext } from "../features/chat/acp/AcpProjectionOwn
 import { projectChatLiveSnapshot } from "../features/chat/acp/chatLiveSnapshot";
 import { lazyParts } from "../features/chat/lazyParts";
 import { TranscriptPart } from "../features/chat/transcriptLazy";
-import { type HarnessBrowseOwner } from "../features/preview/harnessBrowse";
 import { AgentChatCenterHeader as ChatCenterHeader } from "./AgentChatCenterHeader";
 import {
   AgentChatRuntimeContext,
@@ -40,8 +39,13 @@ import {
 } from "./AgentChatRuntimeContext";
 import { AgentChatPane } from "./AgentChatPane";
 import { AgentTaskHeader } from "./AgentTaskHeader";
+import { AgentSplitChatPickerPart } from "./agentTaskHeaderLazy";
 import type * as SplitterChunk from "./AgentChatSplitter";
-import { canShowAgentChatSplit } from "./agentChatSplit";
+import {
+  resolveFocusedBrowseOwner,
+  useAgentPersistentSplit,
+  useSplitNarrowCheck,
+} from "./agentChatSplit";
 import { isSideChatId, useSideChatState } from "./sideChatState";
 import { useRetainedHarnessBrowse } from "./useRetainedHarnessBrowse";
 import { useNotificationVisibility } from "./useTurnNotifications";
@@ -51,12 +55,10 @@ import { collectChatTabIds, focusedAgentChatId } from "./workbenchWindowMode";
 const SplitterPart = lazyParts<typeof SplitterChunk>(
   () => import("./AgentChatSplitter"),
 );
-
 import type * as DraftChunk from "../features/chat/NewChatDraftSurface";
 const DraftPart = lazyParts<typeof DraftChunk>(
   () => import("../features/chat/NewChatDraftSurface"),
 );
-
 const AgentChatCenterHeader = memo(ChatCenterHeader);
 
 export function AgentChatPanes({
@@ -68,11 +70,9 @@ export function AgentChatPanes({
   compact?: boolean;
   navigationCollapsed?: boolean;
 }) {
-  const draftOpened = useWorkbenchStore(
-    (state) => state.agentCenter === "draft",
-  );
+  const draftOpened = useWorkbenchStore((s) => s.agentCenter === "draft");
   const draftLoadFailed = useWorkbenchStore(
-    (state) => state.newChatDraftOpenOutcome === "failed",
+    (s) => s.newChatDraftOpenOutcome === "failed",
   );
   useEffect(
     () =>
@@ -83,83 +83,122 @@ export function AgentChatPanes({
   );
   const runtime = useContext(AgentChatRuntimeContext);
   const toolbarNode = useContext(AgentChatToolbarContext);
-  const tabs = useWorkbenchStore((state) => state.tabs);
-  const activeTabId = useWorkbenchStore((state) => state.activeTabId);
+  const tabs = useWorkbenchStore((s) => s.tabs);
+  const activeTabId = useWorkbenchStore((s) => s.activeTabId);
   const { activateTab } = useWorkbenchStore.getState();
-  const project = useWorkbenchStore((state) => state.project);
-  const projectGeneration = useWorkbenchStore(
-    (state) => state.projectGeneration,
-  );
+  const project = useWorkbenchStore((s) => s.project);
+  const projectGeneration = useWorkbenchStore((s) => s.projectGeneration);
   const nativeTransitionEpoch = useWorkbenchStore(
-    (state) => state.nativeTransitionEpoch,
+    (s) => s.nativeTransitionEpoch,
   );
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
-  // Only the focused Chat and a focused side chat's parent publish, and each
-  // withdraws on cleanup, so this holds at most two entries.
+  const projectTransitioning = useWorkbenchStore((s) => s.projectTransitioning);
   const [sessionChromeById, setSessionChromeById] = useState<
     Readonly<Record<string, AgentSessionChrome>>
   >({});
   const publishSessionChrome = useCallback(
     (chatId: string, chrome: AgentSessionChrome | null) =>
-      setSessionChromeById(({ [chatId]: _withdrawn, ...rest }) =>
+      setSessionChromeById(({ [chatId]: _w, ...rest }) =>
         chrome ? { ...rest, [chatId]: chrome } : rest,
       ),
     [],
   );
   const panesRef = useRef<HTMLDivElement>(null);
-  const [narrow, setNarrow] = useState(false);
+  const [splitPickerSignal, setSplitPickerSignal] = useState(0);
   const previousFocusedId = usePinnedAgentChatOwner();
   const [lastFocusedId, setLastFocusedId] = useState<string | null>(null);
   const chatIds = useMemo(() => collectChatTabIds(tabs), [tabs]);
-  const splitPercent = useSideChatState((state) => state.split);
-  const activePair = useSideChatState((state) => {
-    const entry =
-      state.pairedSub?.id === state.pairedId
-        ? state.pairedSub
-        : state.sides.find((candidate) => candidate.id === state.pairedId);
-    return entry &&
-      entry.projectId === project?.id &&
-      chatIds.includes(entry.id) &&
-      chatIds.includes(entry.parentChatId)
-      ? entry
+  const sideSplitPercent = useSideChatState((s) => s.split);
+  const activePair = useSideChatState((s) => {
+    const e =
+      s.pairedSub?.id === s.pairedId
+        ? s.pairedSub
+        : s.sides.find((c) => c.id === s.pairedId);
+    return e &&
+      e.projectId === project?.id &&
+      chatIds.includes(e.id) &&
+      chatIds.includes(e.parentChatId)
+      ? e
       : null;
   });
-  const splitRequested =
+  const ephemeralSplitRequested =
     !draftOpened &&
     !!activePair &&
     (!activeTabId ||
       !chatIds.includes(activeTabId) ||
       activeTabId === activePair.id ||
       activeTabId === activePair.parentChatId);
-  const focusCandidates = splitRequested
+  const projectId = project?.id ?? null;
+  const { activePersistentPair, swapSplit, closeSplitSlot } =
+    useAgentPersistentSplit({
+      projectId,
+      projectTransitioning,
+      draftOpened,
+      ephemeralSplitRequested,
+      chatIds,
+    });
+  const [pairLeftId, pairRightId] = ephemeralSplitRequested
     ? [activePair.parentChatId, activePair.id]
-    : chatIds;
+    : [
+        activePersistentPair?.primaryChatId ?? null,
+        activePersistentPair?.secondaryChatId ?? null,
+      ];
+  const splitRequested = pairLeftId !== null && pairRightId !== null;
+  const narrow = useSplitNarrowCheck(
+    panesRef,
+    visible && splitRequested && !compact,
+  );
+  const splitPercent = ephemeralSplitRequested
+    ? sideSplitPercent
+    : (activePersistentPair?.splitPercent ?? sideSplitPercent);
+  const focusCandidates = useMemo(
+    () => (splitRequested ? [pairLeftId, pairRightId] : chatIds),
+    [chatIds, pairLeftId, pairRightId, splitRequested],
+  );
   const shownChatId = focusedAgentChatId(
     focusCandidates,
     activeTabId,
     previousFocusedId ?? lastFocusedId,
   );
-  const draftShown = useWorkbenchStore((state) =>
-    draftShownFor(state, shownChatId),
-  );
+  const draftShown = useWorkbenchStore((s) => draftShownFor(s, shownChatId));
   const focusedId = draftShown ? null : shownChatId;
   const focusMemory = draftOpened ? lastFocusedId : shownChatId;
   if (lastFocusedId !== focusMemory) setLastFocusedId(focusMemory);
   const displayedIds = useMemo(
     () =>
       splitRequested && !compact && !narrow
-        ? [activePair.parentChatId, activePair.id]
+        ? [pairLeftId, pairRightId]
         : focusedId
           ? [focusedId]
           : [],
-    [compact, narrow, focusedId, activePair, splitRequested],
+    [compact, narrow, focusedId, pairLeftId, pairRightId, splitRequested],
   );
+  useEffect(() => {
+    if (
+      !visible ||
+      projectTransitioning ||
+      !projectId ||
+      draftOpened ||
+      !focusedId ||
+      activePersistentPair
+    )
+      return;
+    const onCmd = (e: Event) => {
+      if ((e as CustomEvent).detail === "splitChat")
+        setSplitPickerSignal((v) => v + 1);
+    };
+    window.addEventListener("sage:agent-command", onCmd);
+    return () => window.removeEventListener("sage:agent-command", onCmd);
+  }, [
+    activePersistentPair,
+    draftOpened,
+    focusedId,
+    projectId,
+    projectTransitioning,
+    visible,
+  ]);
   useNotificationVisibility(displayedIds, visible && !projectTransitioning);
   pinAcpProjectionIds(displayedIds);
   pinUnreadAckIds(displayedIds);
-
   useLayoutEffect(
     () => (
       pinAgentChatOwner(focusedId, draftOpened ? null : shownChatId),
@@ -167,47 +206,30 @@ export function AgentChatPanes({
     ),
     [draftOpened, focusedId, shownChatId],
   );
-
-  const focusedProjectionStore = acpProjectionStoreFor(focusedId);
-  const focusedPage = useStore(focusedProjectionStore, (state) => state.page);
-  const focusedScope = useStore(focusedProjectionStore, (state) => state.scope);
-  const focusedOwner = useMemo<HarnessBrowseOwner | null>(() => {
-    const p = focusedPage;
-    const s = focusedScope;
-    const session = p?.sessions.find((c) => c.id === p.currentSessionId);
-    if (
-      projectTransitioning ||
-      !project ||
-      !p?.currentSessionId ||
-      !s ||
-      !session?.runtimeEpoch ||
-      !Number.isSafeInteger(nativeTransitionEpoch) ||
-      nativeTransitionEpoch < 0 ||
-      p.projectId !== project.id ||
-      p.chatId !== focusedId ||
-      s.projectId !== p.projectId ||
-      s.chatId !== p.chatId ||
-      s.projectGeneration !== String(projectGeneration)
-    )
-      return null;
-    return {
-      projectId: p.projectId,
-      projectGeneration: s.projectGeneration,
-      transitionEpoch: nativeTransitionEpoch,
-      chatId: p.chatId,
-      sessionId: p.currentSessionId,
-      runtimeEpoch: session.runtimeEpoch,
-    };
-  }, [
-    focusedId,
-    focusedPage,
-    focusedScope,
-    nativeTransitionEpoch,
-    project,
-    projectGeneration,
-    projectTransitioning,
-  ]);
-
+  const focusedStore = acpProjectionStoreFor(focusedId);
+  const focusedPage = useStore(focusedStore, (s) => s.page);
+  const focusedScope = useStore(focusedStore, (s) => s.scope);
+  const focusedOwner = useMemo(
+    () =>
+      resolveFocusedBrowseOwner({
+        projectTransitioning,
+        projectId: project?.id ?? null,
+        focusedId,
+        page: focusedPage,
+        scope: focusedScope,
+        projectGeneration,
+        nativeTransitionEpoch,
+      }),
+    [
+      focusedId,
+      focusedPage,
+      focusedScope,
+      nativeTransitionEpoch,
+      project?.id,
+      projectGeneration,
+      projectTransitioning,
+    ],
+  );
   useRetainedHarnessBrowse(
     focusedOwner,
     displayedIds,
@@ -216,39 +238,19 @@ export function AgentChatPanes({
       !projectTransitioning &&
       (!focusedScope || focusedPage?.chatId !== focusedId),
   );
-
-  // Visible artifacts still consume the focused Chat while its transcript
-  // sleeps. One owner per displayed slot also avoids duplicate native readers.
   const projectionIds = useMemo(() => new Set(displayedIds), [displayedIds]);
   useLayoutEffect(() => {
     runtime?.(displayedIds);
   }, [runtime, displayedIds]);
-  const presentedPage = visible ? focusedPage : null;
   const focusedSnapshot = useMemo(
-    () => projectChatLiveSnapshot(focusedId ?? "", presentedPage),
-    [focusedId, presentedPage],
+    () =>
+      projectChatLiveSnapshot(focusedId ?? "", visible ? focusedPage : null),
+    [focusedId, focusedPage, visible],
   );
-  useLayoutEffect(() => {
-    const panes = panesRef.current;
-    if (!visible || !panes || !splitRequested || compact) return;
-
-    const updateWidth = (width: number) => {
-      if (width > 0) setNarrow(!canShowAgentChatSplit(width));
-    };
-    updateWidth(panes.getBoundingClientRect().width);
-
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver((entries) => {
-      updateWidth(entries[0]?.contentRect.width ?? 0);
-    });
-    observer.observe(panes);
-    return () => observer.disconnect();
-  }, [compact, splitRequested, visible]);
 
   if (draftShown)
     return visible ? (
       <>
-        {/* A draft's toolbar row keeps its title and an empty Overview. */}
         {toolbarNode
           ? createPortal(
               <div className="agent-chat-center__header">
@@ -298,27 +300,60 @@ export function AgentChatPanes({
   }
 
   const split = displayedIds.length > 1;
+  const hasSideHeader = split || displayedIds.some(isSideChatId);
+  const collapsedOtherId =
+    !split && activePersistentPair && focusedId
+      ? activePersistentPair.primaryChatId === focusedId
+        ? activePersistentPair.secondaryChatId
+        : activePersistentPair.primaryChatId
+      : null;
   const header = (
     <AgentChatCenterHeader
       tabs={tabs}
-      paneIds={split ? displayedIds : null}
+      paneIds={hasSideHeader ? displayedIds : null}
       focusedId={focusedId}
       focusedSnapshot={focusedSnapshot}
       chatCount={chatIds.length}
       sessionChromeById={sessionChromeById}
       splitPercent={splitPercent}
       navigationCollapsed={navigationCollapsed}
+      onSwapSplit={activePersistentPair ? swapSplit : undefined}
+      onCloseSplit={activePersistentPair ? closeSplitSlot : undefined}
+      collapsedOtherTab={tabs.find((c) => c.id === collapsedOtherId) ?? null}
+      onSwitchCollapsed={
+        collapsedOtherId ? () => void activateTab(collapsedOtherId) : undefined
+      }
+      onCloseCollapsedSplit={
+        collapsedOtherId ? () => closeSplitSlot(collapsedOtherId) : undefined
+      }
+      splitPickerSignal={splitPickerSignal}
     />
   );
-  // A lone chat's header joins the toolbar row; side-by-side chats keep
-  // one header cell over each pane.
-  // Not tied to visibility: moving it would remount the header and drop the
-  // focus a dismissed overlay hands back to its button.
   const toolbarHeader = split ? null : toolbarNode;
+  const splitStyle = split
+    ? {
+        gridTemplateColumns: `minmax(0, ${splitPercent}fr) 8px minmax(0, ${100 - splitPercent}fr)`,
+      }
+    : undefined;
   return (
     <AgentSessionChromeContext.Provider value={publishSessionChrome}>
       <AcpProjectionOwnerContext value={projectionIds}>
         <ViewedChatReadMark chatIds={displayedIds} visible={visible} />
+        {activePersistentPair && projectId ? (
+          <AgentSplitChatPickerPart
+            part="AgentSplitRuntime"
+            visible={visible && !projectTransitioning}
+            projectId={projectId}
+            projectName={project?.name}
+            toolbarNode={toolbarNode}
+            pair={activePersistentPair}
+            chatIds={chatIds}
+            focusedId={focusedId}
+            displayedIds={displayedIds}
+            onSwap={swapSplit}
+            onClose={closeSplitSlot}
+          />
+        ) : null}
         <Activity mode={visible ? "visible" : "hidden"}>
           <div
             className={`agent-chat-center surface surface--card${toolbarHeader ? " agent-chat-center--bare" : ""}`}
@@ -330,18 +365,10 @@ export function AgentChatPanes({
               aria-label="Agent chat panes"
               className={`agent-chat-panes${split ? " agent-chat-panes--split" : ""}`}
               role="tabpanel"
-              style={
-                split
-                  ? {
-                      gridTemplateColumns: `minmax(0, ${splitPercent}fr) 8px minmax(0, ${
-                        100 - splitPercent
-                      }fr)`,
-                    }
-                  : undefined
-              }
+              style={splitStyle}
             >
               {displayedIds.map((id, index) => {
-                const tab = tabs.find((candidate) => candidate.id === id);
+                const tab = tabs.find((c) => c.id === id);
                 if (!tab) return null;
                 return (
                   <Fragment key={id}>
@@ -355,6 +382,9 @@ export function AgentChatPanes({
                       <SplitterPart
                         part="AgentChatSplitter"
                         panesRef={panesRef}
+                        persistentProjectId={
+                          activePersistentPair ? (project?.id ?? null) : null
+                        }
                       />
                     ) : null}
                   </Fragment>

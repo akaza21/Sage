@@ -167,7 +167,7 @@ export function TranscriptSelectionPopover({
         Add to chat
       </button>
       <button type="button" onClick={() => act(onSideChat)}>
-        Ask in side chat
+        Ask about selection
       </button>
     </div>
   );
