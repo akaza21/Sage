@@ -99,7 +99,7 @@ function SessionStatus({
   page: AcpChatPage | null;
   request: AcpUsageRequest | null;
 }) {
-  const bid = page && currentSession(page)?.bindingId;
+  const bid = page ? currentSession(page)?.bindingId : undefined;
   const config = page?.sessionConfig;
   const capabilities = useWorkbenchStore(
     (s) => s.harnesses.find((h) => h.bindingId === bid)?.accessModes,
