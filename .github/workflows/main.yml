@@ -3,7 +3,8 @@ name: After merge
 # The heavy and cross-platform checks that pull requests skip. Every push to
 # main runs the Rust lanes on Windows and macOS, the Windows budget lane and
 # the real-browser native (WebView2) and CDP (Chromium) lanes;
-# the nightly and requested runs also build the desktop packages. Each push
+# the nightly and requested runs also build the desktop packages and run the
+# full sharded Playwright visual suite. Each push
 # and nightly run then sets one issue per job from the latest results on
 # main: open while the job fails, closed once it passes
 # (scripts/ci-failure-issues.mjs). Run the checks on a branch before merging
@@ -37,6 +38,7 @@ jobs:
     uses: ./.github/workflows/rust.yml
     with:
       runners: '["windows-latest","macos-latest"]'
+      check_release: true
 
   # The browser-backed Node budget tests (`npm run test:budgets:windows`),
   # including the Chat performance envelope in a real Chromium.
@@ -92,6 +94,33 @@ jobs:
           SAGE_TEST_CHROMIUM: /usr/bin/google-chrome
         run: npm run test:cdp-lane
 
+  # The full Playwright suite (every *.visual.ts geometry suite plus the
+  # smoke specs), nightly and on request. Pull requests run only the smoke
+  # specs (ci.yml). The suite runs one worker per shard, so four shards split
+  # the files across four runners.
+  playwright-visual:
+    name: Playwright visual (${{ matrix.shard }}/4)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22.13.0"
+          cache: npm
+      - run: npm ci
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run the Playwright visual suite shard
+        run: npx playwright test --shard=${{ matrix.shard }}/4
+
   # Packages build nightly and on request, rather than on every push.
   packages:
     name: Desktop packages
@@ -105,6 +134,7 @@ jobs:
       - windows-budget
       - native-lane
       - cdp-lane
+      - playwright-visual
       - packages
     # A requested branch run reports in its own checks, not in issues, and
     # forks never auto-create maintenance issues.
