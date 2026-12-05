@@ -25,8 +25,15 @@ import {
 import { editorLanguageForPath, loadEditorLanguage } from "./editorLanguage";
 import { styleNonce } from "../../ports/styleNonce";
 
+import {
+  EditorStateCache,
+  type CachedEditorDocumentBase,
+} from "./editorStateCache";
+
 interface RuntimeProps {
   ariaLabel: string;
+  /** Stable tab/resource key for caching EditorState across tab switches. */
+  stateKey?: string;
   /**
    * Includes the resource, revision and fingerprint, so cosmetic updates never
    * read the CodeMirror document.
@@ -69,10 +76,7 @@ import {
 
 export { highlightCodeSource, MAX_CODE_HIGHLIGHT_TOKENS, type CodeSpan };
 
-interface DocumentBase {
-  content: string;
-  document: Text;
-}
+type DocumentBase = CachedEditorDocumentBase;
 
 /**
  * Lets an editor remounted on a document from the store still answer
@@ -205,10 +209,10 @@ export function createCodeMirrorEditorRuntime(
   let base: DocumentBase | null = null;
   let languageGeneration = 0;
   let destroyed = false;
-  const view = new EditorView({
-    parent: options.parent,
-    state: EditorState.create({
-      doc: options.content,
+  const stateCache = new EditorStateCache();
+  const createState = (doc: EditorContent) =>
+    EditorState.create({
+      doc,
       extensions: [
         // The base theme and every theme mount as a <style> under the page CSP.
         EditorView.cspNonce.of(styleNonce()),
@@ -255,7 +259,10 @@ export function createCodeMirrorEditorRuntime(
           }
         }),
       ],
-    }),
+    });
+  const view = new EditorView({
+    parent: options.parent,
+    state: createState(options.content),
   });
 
   function selectLanguage(path: string) {
@@ -326,6 +333,7 @@ export function createCodeMirrorEditorRuntime(
     destroy: () => {
       destroyed = true;
       languageGeneration += 1;
+      stateCache.clear();
       window.removeEventListener("sage:theme-change", onThemeChange);
       view.destroy();
     },
@@ -353,6 +361,74 @@ export function createCodeMirrorEditorRuntime(
         appearance: props.appearance ?? DEFAULT_EDITOR_APPEARANCE,
       };
       current = next;
+      if (
+        previous.stateKey !== undefined &&
+        next.stateKey !== undefined &&
+        previous.stateKey !== next.stateKey
+      ) {
+        stateCache.set(previous.stateKey, {
+          state: view.state,
+          scrollTop: view.scrollDOM.scrollTop,
+          scrollLeft: view.scrollDOM.scrollLeft,
+          documentIdentity: previous.documentIdentity,
+          path: previous.path,
+          base,
+        });
+        languageGeneration += 1;
+        const cached = stateCache.get(next.stateKey);
+        const cacheMatches =
+          cached !== undefined &&
+          cached.path === next.path &&
+          (next.documentIdentity !== undefined &&
+          cached.documentIdentity !== undefined
+            ? cached.documentIdentity === next.documentIdentity
+            : sameText(cached.state.doc, next.content));
+        if (cacheMatches && cached) {
+          view.setState(cached.state);
+          lastLocalContent = cached.state.doc;
+          base = cached.base;
+          view.dispatch({
+            effects: [
+              editableCompartment.reconfigure(editableExtensions(next)),
+              appearanceCompartment.reconfigure(
+                appearanceExtensions(next.appearance),
+              ),
+              editingCompartment.reconfigure(
+                editingExtensionsFor(next.editing),
+              ),
+              themeModeCompartment.reconfigure(
+                themeModeExtension(isDarkTheme()),
+              ),
+            ],
+          });
+          view.scrollDOM.scrollTop = cached.scrollTop;
+          view.scrollDOM.scrollLeft = cached.scrollLeft;
+          const targetKey = next.stateKey;
+          requestAnimationFrame(() => {
+            if (!destroyed && current.stateKey === targetKey) {
+              view.scrollDOM.scrollTop = cached.scrollTop;
+              view.scrollDOM.scrollLeft = cached.scrollLeft;
+            }
+          });
+          current.onCaretOffset?.(
+            view.state.selection.main.head,
+            view.state.doc,
+          );
+          return;
+        }
+        view.setState(createState(next.content));
+        view.scrollDOM.scrollTop = 0;
+        view.scrollDOM.scrollLeft = 0;
+        lastLocalContent = next.content;
+        base =
+          typeof next.content === "string"
+            ? baseFor(next.content, view.state.doc)
+            : (basesOfEmitted.get(next.content) ?? null);
+        if (needsEditing()) applyEditing();
+        selectLanguage(next.path);
+        current.onCaretOffset?.(view.state.selection.main.head, view.state.doc);
+        return;
+      }
       const effects = [];
       if (!sameEditableConfiguration(previous, next)) {
         effects.push(editableCompartment.reconfigure(editableExtensions(next)));

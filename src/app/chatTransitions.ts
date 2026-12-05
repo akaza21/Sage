@@ -14,10 +14,14 @@ import {
   validateTransitionIntent,
 } from "./projectIntent";
 import {
+  patchSameProjectProjection,
   reconcileLiveBrowserTabs,
   snapshotProjection,
 } from "./projectProjection";
-import { projectChatOwnership } from "./chatOwnershipProjection";
+import {
+  projectChatOwnership,
+  projectOptimisticActiveChat,
+} from "./chatOwnershipProjection";
 import type { WorkbenchState } from "./store";
 
 export type ProjectionOutcome = "committed" | "unchanged" | "diverged";
@@ -84,6 +88,17 @@ export function matchesRenameProjection(
   return matchesExactLayout(snapshot, current, [chatId, title]);
 }
 
+function sameAvailableRoots(
+  left?: ReadonlyArray<{ id: string; availability: string }>,
+  right?: ReadonlyArray<{ id: string; availability: string }>,
+): boolean {
+  const a = (left ?? []).filter((r) => r.availability === "available");
+  const b = (right ?? []).filter((r) => r.availability === "available");
+  return (
+    a.length === b.length && a.every((root, index) => root.id === b[index]?.id)
+  );
+}
+
 export function createChatTransitionContext(
   set: StoreApi<WorkbenchState>["setState"],
   get: StoreApi<WorkbenchState>["getState"],
@@ -92,29 +107,42 @@ export function createChatTransitionContext(
   const applyProjection = async (
     snapshot: BootstrapSnapshot,
     generation: number,
+    options?: { sameProjectLayoutOnly?: boolean; expectedLayoutEpoch?: number },
   ) => {
     snapshot = await reconcileLiveBrowserTabs(snapshot);
     const s = get();
     if (s.projectGeneration !== generation) return;
+    if (
+      options?.expectedLayoutEpoch !== undefined &&
+      s.chatLayoutEpoch !== options.expectedLayoutEpoch
+    )
+      return;
     const projectId = snapshot.project?.id ?? null;
     const sameProject = Boolean(projectId && s.project?.id === projectId);
-    const projected = snapshotProjection(snapshot);
+    const rootsUnchanged =
+      sameProject &&
+      sameAvailableRoots(s.project?.roots, snapshot.project?.roots);
+    const projected =
+      options?.sameProjectLayoutOnly && sameProject
+        ? patchSameProjectProjection(s, snapshot)
+        : snapshotProjection(snapshot);
     const sameHarness = projected.selectedHarnessId === s.selectedHarnessId;
     set({
       ...projected,
-      ...(sameProject && {
-        repositories: snapshot.repositories.roots.length
-          ? snapshot.repositories
-          : s.repositories,
-        directoryListings: s.directoryListings,
-        expandedDirectories: s.expandedDirectories,
-        diffs: s.diffs,
-        activeEditor: s.activeEditor,
-        ...(sameHarness && {
-          harnessDiscoveryPhase: s.harnessDiscoveryPhase,
-          ...(s.models.length && { models: s.models }),
+      ...(sameProject &&
+        !(options?.sameProjectLayoutOnly && sameProject) && {
+          repositories: snapshot.repositories.roots.length
+            ? snapshot.repositories
+            : s.repositories,
+          directoryListings: s.directoryListings,
+          expandedDirectories: s.expandedDirectories,
+          diffs: s.diffs,
+          activeEditor: s.activeEditor,
+          ...(sameHarness && {
+            harnessDiscoveryPhase: s.harnessDiscoveryPhase,
+            ...(s.models.length && { models: s.models }),
+          }),
         }),
-      }),
       ...projectNewChatDraft(s, projectId, snapshot.activeTabId),
       ...projectChatOwnership(s, snapshot, true),
       projectGeneration: generation,
@@ -149,13 +177,15 @@ export function createChatTransitionContext(
     }
     if (!projectId || matchesProjectIntent(get(), generation, projectId)) {
       if (!sameProject) set({ projectTransitioning: false });
-      try {
-        // The watcher loads with the first Project, off the startup path.
-        const { bindWorkspaceNotifyFromState } =
-          await import("./workspaceNotifyLifecycle");
-        await bindWorkspaceNotifyFromState(get);
-      } catch {
-        /* watch failure must not fail Chat projection */
+      if (!rootsUnchanged) {
+        try {
+          // The watcher loads with the first Project, off the startup path.
+          const { bindWorkspaceNotifyFromState } =
+            await import("./workspaceNotifyLifecycle");
+          await bindWorkspaceNotifyFromState(get);
+        } catch {
+          /* watch failure must not fail Chat projection */
+        }
       }
     }
     void modelDiscovery;
@@ -192,40 +222,85 @@ export function createChatTransitionContext(
     action:
       "activation" | "rename" | "archive" | "restore" | "project selection";
     expectedTransitionEpoch: number;
+    optimisticActiveTabId?: string;
     prepare?: () => Promise<void>;
     invoke: () => Promise<ProjectTransitionResult>;
     classify: (snapshot: BootstrapSnapshot) => ProjectionOutcome;
   }): Promise<ProjectionOutcome | null> => {
     const quiet = options.action === "activation";
-    set(quiet ? { error: null } : { projectTransitioning: true, error: null });
+    const initial = get();
+    const previousActiveTabId = initial.activeTabId;
+    const layoutEpoch = nextProjectGeneration(initial.chatLayoutEpoch);
+    set(
+      quiet
+        ? {
+            error: null,
+            chatLayoutEpoch: layoutEpoch,
+            ...(options.optimisticActiveTabId
+              ? projectOptimisticActiveChat(
+                  initial,
+                  options.optimisticActiveTabId,
+                )
+              : {}),
+          }
+        : { projectTransitioning: true, error: null },
+    );
+    const revertOptimistic = () =>
+      quiet &&
+      options.optimisticActiveTabId &&
+      get().chatLayoutEpoch === layoutEpoch
+        ? projectOptimisticActiveChat(get(), previousActiveTabId)
+        : {};
     // Preparation failures happen before any native mutation. Keep the live
     // projection so an editor whose flush failed retains its unsaved buffer.
     try {
       if (options.prepare) await options.prepare();
     } catch (error) {
-      set({ projectTransitioning: false, error: errorMessage(error) });
+      set({
+        projectTransitioning: false,
+        error: errorMessage(error),
+        ...revertOptimistic(),
+      });
       return "unchanged";
     }
     let committed = false;
     try {
       const result = await options.invoke();
-      validateTransitionIntent(result, options.expectedTransitionEpoch);
+      validateTransitionIntent(result, options.expectedTransitionEpoch, quiet);
       if (!result.committed) {
         set({
           projectTransitioning: false,
           error:
             result.recoveryError ??
             `native Chat ${options.action} did not commit`,
+          ...revertOptimistic(),
         });
         return "unchanged";
       }
       committed = true;
-      const generation = nextProjectGeneration(get().projectGeneration);
-      set({
-        projectGeneration: generation,
-        nativeTransitionEpoch: result.transitionEpoch,
-        repositoryRefreshing: false,
-      });
+      const before = get();
+      const sameProjectActivation =
+        quiet &&
+        Boolean(
+          before.project?.id &&
+          (!result.snapshot ||
+            result.snapshot.project?.id === before.project.id),
+        );
+      const generation = sameProjectActivation
+        ? before.projectGeneration
+        : nextProjectGeneration(before.projectGeneration);
+      if (sameProjectActivation) {
+        if (before.nativeTransitionEpoch !== result.transitionEpoch) {
+          set({ nativeTransitionEpoch: result.transitionEpoch });
+        }
+      } else {
+        set({
+          projectGeneration: generation,
+          chatLayoutEpoch: layoutEpoch,
+          nativeTransitionEpoch: result.transitionEpoch,
+          repositoryRefreshing: false,
+        });
+      }
       if (result.snapshot) {
         const snapshot = await reconcileLiveBrowserTabs(result.snapshot);
         if (
@@ -236,7 +311,13 @@ export function createChatTransitionContext(
             `native Chat ${options.action} returned an invalid projection`,
           );
         }
-        await applyProjection(snapshot, generation);
+        await applyProjection(
+          snapshot,
+          generation,
+          sameProjectActivation
+            ? { sameProjectLayoutOnly: true, expectedLayoutEpoch: layoutEpoch }
+            : undefined,
+        );
       } else {
         await loadAuthoritativeProjection(generation, (snapshot) =>
           options.classify(snapshot) === "committed" ? "committed" : null,

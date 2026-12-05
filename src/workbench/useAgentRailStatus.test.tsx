@@ -43,7 +43,7 @@ function seed() {
   });
 }
 
-it("updates an unmounted background chat on completion and approval without activating it", async () => {
+it("batches visible chat status reads and updates an unmounted background chat without activating it", async () => {
   seed();
   let notify!: (event: AcpProjectionChangedEvent) => void;
   const dispose = vi.fn();
@@ -55,11 +55,13 @@ it("updates an unmounted background chat on completion and approval without acti
   );
   let current = status("running");
   const load = vi
-    .spyOn(acpDesktop, "getChatStatus")
-    .mockImplementation(async (request) => ({
-      ...current,
-      chatId: request.chatId,
-    }));
+    .spyOn(acpDesktop, "getChatStatuses")
+    .mockImplementation(async (request) =>
+      request.chatIds.map((chatId) => ({
+        ...current,
+        chatId,
+      })),
+    );
   const hook = renderHook(() => {
     useAgentRailStatus(true);
     return useAgentRailInteractions();
@@ -67,8 +69,13 @@ it("updates an unmounted background chat on completion and approval without acti
   await waitFor(() =>
     expect(useWorkbenchStore.getState().tabs[0].status).toBe("working"),
   );
+  // Both initial chats are fetched in a single batched IPC call.
+  expect(load).toHaveBeenCalledTimes(1);
   expect(load).toHaveBeenCalledWith(
-    expect.objectContaining({ projectGeneration: "3", chatId: "chat-1" }),
+    expect.objectContaining({
+      projectGeneration: "3",
+      chatIds: ["chat-1", "chat-2"],
+    }),
   );
   const event = {
     projectId: current.projectId,
@@ -83,7 +90,7 @@ it("updates an unmounted background chat on completion and approval without acti
   await waitFor(() =>
     expect(hook.result.current.attention.get("chat-1")).toBe("approval"),
   );
-  expect(load).toHaveBeenCalledTimes(3);
+  expect(load).toHaveBeenCalledTimes(2);
   current = status("completed");
   act(() => notify(event));
   await waitFor(() =>
@@ -99,8 +106,8 @@ it("discards in-flight status reads across project generations and unsubscribes"
   seed();
   const dispose = vi.fn();
   vi.spyOn(acpDesktop, "subscribeProjectionChanges").mockResolvedValue(dispose);
-  let resolve!: (value: AcpChatStatus) => void;
-  vi.spyOn(acpDesktop, "getChatStatus").mockImplementation(
+  let resolve!: (value: AcpChatStatus[]) => void;
+  vi.spyOn(acpDesktop, "getChatStatuses").mockImplementation(
     () =>
       new Promise((complete) => {
         resolve = complete;
@@ -114,7 +121,7 @@ it("discards in-flight status reads across project generations and unsubscribes"
       projectTransitioning: true,
     }),
   );
-  await act(async () => resolve(status("waitingApproval")));
+  await act(async () => resolve([status("waitingApproval")]));
   expect(useWorkbenchStore.getState().tabs[0].status).toBeUndefined();
   expect(dispose).toHaveBeenCalledOnce();
   hook.unmount();
@@ -132,16 +139,16 @@ it("retains changes arriving during a read and ignores foreign or absent chats",
       return () => undefined;
     },
   );
-  let complete!: (value: AcpChatStatus) => void;
+  let complete!: (value: AcpChatStatus[]) => void;
   const load = vi
-    .spyOn(acpDesktop, "getChatStatus")
+    .spyOn(acpDesktop, "getChatStatuses")
     .mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           complete = resolve;
         }),
     )
-    .mockResolvedValue(status("completed"));
+    .mockResolvedValue([status("completed")]);
   renderHook(() => useAgentRailStatus(true));
   await waitFor(() => expect(complete).toBeDefined());
   const event = {
@@ -155,7 +162,7 @@ it("retains changes arriving during a read and ignores foreign or absent chats",
     notify({ ...event, chatId: "absent" as never });
     notify(event);
   });
-  await act(async () => complete(status("running")));
+  await act(async () => complete([status("running")]));
   await waitFor(() =>
     expect(useWorkbenchStore.getState().tabs[0].status).toBe("complete"),
   );
@@ -171,7 +178,7 @@ it("disposes a late event subscription without bootstrapping after unmount", asy
         complete = resolve;
       }),
   );
-  const load = vi.spyOn(acpDesktop, "getChatStatus");
+  const load = vi.spyOn(acpDesktop, "getChatStatuses");
   const hook = renderHook(() => useAgentRailStatus(true));
   hook.unmount();
   const dispose = vi.fn();
@@ -180,7 +187,7 @@ it("disposes a late event subscription without bootstrapping after unmount", asy
   expect(load).not.toHaveBeenCalled();
 });
 
-it("reads only bounded status during streaming and sleeps with the hidden rail", async () => {
+it("reads only bounded batched status during streaming and sleeps with the hidden rail", async () => {
   seed();
   let notify!: (event: AcpProjectionChangedEvent) => void;
   const dispose = vi.fn();
@@ -192,18 +199,20 @@ it("reads only bounded status during streaming and sleeps with the hidden rail",
     });
   const pages = vi.spyOn(acpDesktop, "getChatPage");
   const load = vi
-    .spyOn(acpDesktop, "getChatStatus")
-    .mockImplementation(async (request) => ({
-      ...status("running"),
-      chatId: request.chatId,
-    }));
+    .spyOn(acpDesktop, "getChatStatuses")
+    .mockImplementation(async (request) =>
+      request.chatIds.map((chatId) => ({
+        ...status("running"),
+        chatId,
+      })),
+    );
   const hook = renderHook(({ visible }) => useAgentRailStatus(visible), {
     initialProps: { visible: false },
   });
   expect(subscribe).toHaveBeenCalledOnce();
   expect(load).not.toHaveBeenCalled();
   hook.rerender({ visible: true });
-  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
   const event = {
     projectId: "project-1",
     chatId: "chat-1",
@@ -211,13 +220,13 @@ it("reads only bounded status during streaming and sleeps with the hidden rail",
   act(() => {
     for (let index = 0; index < 200; index++) notify(event);
   });
-  await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
   expect(pages).not.toHaveBeenCalled();
   act(() => notify(event));
   hook.rerender({ visible: false });
   expect(dispose).not.toHaveBeenCalled();
   await new Promise((resolve) => setTimeout(resolve, 100));
-  expect(load).toHaveBeenCalledTimes(3);
+  expect(load).toHaveBeenCalledTimes(2);
 });
 
 it("resumes the rail without bootstrapping unchanged chats on every visibility flip", async () => {
@@ -226,19 +235,21 @@ it("resumes the rail without bootstrapping unchanged chats on every visibility f
     () => undefined,
   );
   const load = vi
-    .spyOn(acpDesktop, "getChatStatus")
-    .mockImplementation(async (request) => ({
-      ...status("completed"),
-      chatId: request.chatId,
-    }));
+    .spyOn(acpDesktop, "getChatStatuses")
+    .mockImplementation(async (request) =>
+      request.chatIds.map((chatId) => ({
+        ...status("completed"),
+        chatId,
+      })),
+    );
   const hook = renderHook(({ visible }) => useAgentRailStatus(visible), {
     initialProps: { visible: true },
   });
-  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
   hook.rerender({ visible: false });
   hook.rerender({ visible: true });
   await new Promise((resolve) => setTimeout(resolve, 200));
-  expect(load).toHaveBeenCalledTimes(2);
+  expect(load).toHaveBeenCalledTimes(1);
 });
 
 it("does not drop overflow events or keep polling after a rescan's tabs disappear", async () => {
@@ -253,23 +264,29 @@ it("does not drop overflow events or keep polling after a rescan's tabs disappea
     () => undefined,
   );
   const load = vi
-    .spyOn(acpDesktop, "getChatStatus")
-    .mockImplementation(async (request) => ({
-      ...status("completed"),
-      chatId: request.chatId,
-    }));
+    .spyOn(acpDesktop, "getChatStatuses")
+    .mockImplementation(async (request) =>
+      request.chatIds.map((chatId) => ({
+        ...status("completed"),
+        chatId,
+      })),
+    );
   const hook = renderHook(() => useAgentRailStatus(true));
   await act(async () => {});
   await act(async () => vi.advanceTimersByTimeAsync(20000));
   expect(
-    load.mock.calls.some(([request]) => request.chatId === "chat-129"),
+    load.mock.calls.some(([request]) =>
+      request.chatIds.includes("chat-129" as never),
+    ),
   ).toBe(true);
+  // 130 chats batched in chunks of <= 64 (3 calls, not 130).
+  expect(load.mock.calls.length).toBeLessThanOrEqual(4);
   expect(vi.getTimerCount()).toBe(0);
   hook.unmount();
   load.mockClear();
   const second = renderHook(() => useAgentRailStatus(true));
   await act(async () => {});
-  await act(async () => vi.advanceTimersByTimeAsync(3250));
+  await act(async () => vi.advanceTimersByTimeAsync(100));
   act(() => useWorkbenchStore.setState({ tabs: tabs.slice(0, 5) }));
   await act(async () => vi.advanceTimersByTimeAsync(20000));
   expect(vi.getTimerCount()).toBe(0);

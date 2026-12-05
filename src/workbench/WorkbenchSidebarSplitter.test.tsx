@@ -101,4 +101,36 @@ describe("WorkbenchSidebarSplitter", () => {
       [resizeWorkbenchSidebar(WIDTH, { pointerOffset: 1100 - 500 })],
     ]);
   });
+
+  it("drives drag width through onPreview and commits onChange once on pointerUp", () => {
+    const onPreview = vi.fn();
+    const onChange = vi.fn();
+    render(
+      <div data-testid="drag-host">
+        <WorkbenchSidebarSplitter
+          ariaLabel="Resize rail"
+          side="leading"
+          value={360}
+          width={WIDTH}
+          onPreview={onPreview}
+          onChange={onChange}
+        />
+      </div>,
+    );
+    vi.spyOn(
+      screen.getByTestId("drag-host"),
+      "getBoundingClientRect",
+    ).mockReturnValue({ left: 0, right: 1200 } as DOMRect);
+
+    const splitter = screen.getByRole("separator", { name: "Resize rail" });
+    fireEvent.pointerDown(splitter, { pointerId: 1, clientX: 380 });
+    fireEvent.pointerMove(splitter, { pointerId: 1, clientX: 420 });
+    fireEvent.pointerMove(splitter, { pointerId: 1, clientX: 460 });
+    expect(onPreview).toHaveBeenCalledTimes(3);
+    expect(onChange).not.toHaveBeenCalled();
+
+    fireEvent.pointerUp(splitter, { pointerId: 1, clientX: 460 });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith(460);
+  });
 });

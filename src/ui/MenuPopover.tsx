@@ -179,6 +179,10 @@ export function MenuPopover({
   );
 
   useLayoutEffect(() => {
+    hiddenTriggerRef.current = () => onDismiss("outside");
+  }, [onDismiss]);
+
+  useLayoutEffect(() => {
     if (!open) return;
     const popover = popoverRef.current;
     const trigger = triggerRef.current;
@@ -215,9 +219,19 @@ export function MenuPopover({
     };
 
     measureRef.current = updatePosition;
-    hiddenTriggerRef.current = () => onDismiss("outside");
     updatePosition();
-  });
+  }, [
+    open,
+    gap,
+    matchTriggerWidth,
+    preferredPlacement,
+    positionAt,
+    portalRoot,
+    triggerRef,
+    originRef,
+    parentPlacement?.position,
+    children,
+  ]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -243,11 +257,32 @@ export function MenuPopover({
       resizeObserver?.observe(ancestor);
       if (ancestor === pane || ancestor === portalRoot) break;
     }
+    const scrollAncestors: HTMLElement[] = [];
+    for (
+      let ancestor = trigger.parentElement;
+      ancestor &&
+      ancestor !== document.body &&
+      ancestor !== document.documentElement;
+      ancestor = ancestor.parentElement
+    ) {
+      const style = getComputedStyle(ancestor);
+      if (
+        /(auto|scroll|overlay)/.test(
+          `${style.overflow}${style.overflowX}${style.overflowY}`,
+        )
+      ) {
+        scrollAncestors.push(ancestor);
+        ancestor.addEventListener("scroll", updatePosition, { passive: true });
+      }
+    }
     window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
+    window.addEventListener("scroll", updatePosition, { passive: true });
     return () => {
       window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
+      window.removeEventListener("scroll", updatePosition);
+      for (const ancestor of scrollAncestors) {
+        ancestor.removeEventListener("scroll", updatePosition);
+      }
       resizeObserver?.disconnect();
     };
   }, [open, portalRoot, triggerRef]);

@@ -50,7 +50,10 @@ const CLEARED_REPO_STATUS = {
 
 function projectScope(state: WorkbenchState): string | null {
   if (!state.project) return null;
-  return `${state.project.id}\0${state.projectGeneration}\0${state.nativeTransitionEpoch}`;
+  const roots = state.project.roots
+    .map((root) => `${root.id}:${root.availability}`)
+    .join(",");
+  return `${state.project.id}\0${roots}`;
 }
 
 const stillCurrent = (

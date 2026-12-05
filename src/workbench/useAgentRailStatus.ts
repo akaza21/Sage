@@ -7,7 +7,7 @@ import type {
 } from "../domain/acp";
 import { isTauriRuntime } from "../ports/desktopRuntime";
 import { acpDesktop } from "../services/acpDesktop";
-import { mirrorAgentRailStatus } from "./useAgentRailProjection";
+import { mirrorAgentRailStatuses } from "./useAgentRailProjection";
 
 const MAX_DIRTY_CHATS = 64;
 const STATUS_COALESCE_MS = 50;
@@ -53,18 +53,17 @@ export function useAgentRailStatus(visible: boolean) {
         if (rescanIndex >= tabs.length) rescanIndex = null;
       }
       pending = true;
-      const chatId = dirty.values().next().value;
-      if (chatId) {
-        dirty.delete(chatId);
-        const page = await acpDesktop
-          .getChatStatus({
+      const batch = Array.from(dirty);
+      dirty.clear();
+      if (batch.length > 0) {
+        const pages = await acpDesktop
+          .getChatStatuses({
             projectId: projectId as SageProjectId,
             projectGeneration: String(epoch) as ProjectGeneration,
-            chatId: chatId as SageChatId,
+            chatIds: batch as SageChatId[],
           })
           .catch(() => null);
-        if (page && current() && page.chatId === chatId)
-          mirrorAgentRailStatus(page);
+        if (pages && current()) mirrorAgentRailStatuses(pages);
       }
       pending = false;
       schedule();

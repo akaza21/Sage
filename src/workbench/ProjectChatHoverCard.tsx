@@ -1,5 +1,7 @@
+import { useRef } from "react";
 import { createPortal } from "react-dom";
 import { Folder } from "../ui/leanIcons";
+import { useNativePageLayer } from "../ui/nativePageLayers";
 
 const HOVER_CARD_WIDTH = 288;
 
@@ -16,6 +18,8 @@ export function ProjectChatHoverCard({
   title: string;
   project?: string;
 }) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  useNativePageLayer(cardRef, { open: true });
   const left = Math.max(
     8,
     Math.min(row.right, window.innerWidth - HOVER_CARD_WIDTH - 8),
@@ -23,6 +27,7 @@ export function ProjectChatHoverCard({
   const top = Math.max(8, Math.min(row.top, window.innerHeight - 96));
   return createPortal(
     <div
+      ref={cardRef}
       className="agent-rail-hover-card"
       aria-hidden="true"
       style={{ left, top, width: HOVER_CARD_WIDTH }}

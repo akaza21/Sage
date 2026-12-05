@@ -299,7 +299,13 @@ export function AgentArtifactExpandedView(
           ) : null}
           {launcherOpen ||
           (!otherSelected && !previewSelected && !activeArtifact) ? (
-            <OverviewPart part="AgentPaneLauncher" chatId={focusedChatId} />
+            <OverviewPart
+              part="AgentPaneLauncher"
+              chatId={focusedChatId}
+              onCloseEmptyPane={
+                hasResources ? undefined : () => onExpandedChange?.(false)
+              }
+            />
           ) : null}
         </div>
         {maximized && focusedChatId ? (

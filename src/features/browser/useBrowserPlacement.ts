@@ -3,6 +3,7 @@ import {
   nativePageOverlapped,
   subscribeNativePageLayers,
 } from "../../ui/nativePageLayers";
+import { subscribeWorkbenchWindowMode } from "../../workbench/workbenchWindowMode";
 import { browserErrorMessage } from "./browserTabEvents";
 import {
   coverBrowser,
@@ -11,7 +12,19 @@ import {
 } from "../../ports/nativeBrowserPort";
 
 const COVER_SNAPSHOT_RE = /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/;
+const MAX_CACHED_COVER_SNAPSHOTS = 8;
 const pendingHide = new Map<string, Promise<unknown>>();
+const lastCoverSnapshots = new Map<string, string>();
+
+function rememberCoverSnapshot(tabId: string, snapshot: string) {
+  if (lastCoverSnapshots.has(tabId)) lastCoverSnapshots.delete(tabId);
+  lastCoverSnapshots.set(tabId, snapshot);
+  while (lastCoverSnapshots.size > MAX_CACHED_COVER_SNAPSHOTS) {
+    const oldest = lastCoverSnapshots.keys().next().value;
+    if (oldest === undefined) break;
+    lastCoverSnapshots.delete(oldest);
+  }
+}
 
 function trackHide<T>(tabId: string, run: () => Promise<T>): Promise<T> {
   const prev = pendingHide.get(tabId);
@@ -41,7 +54,10 @@ export function useBrowserPlacement(
   liveSnapshotRef?: RefObject<((snapshot: string) => void) | null>,
 ): string | null {
   const [coverSnapshot, setCoverSnapshot] = useState<[string, string] | null>(
-    null,
+    () => {
+      const remembered = lastCoverSnapshots.get(tabId);
+      return remembered ? [tabId, remembered] : null;
+    },
   );
   // A page that replaces the browser for a while (History) hides it for
   // real, ending Annotate, as a tab switch does.
@@ -60,10 +76,16 @@ export function useBrowserPlacement(
     let frameId = 0;
     let lastPlacement: string | undefined;
     let failed = false;
+    const setSnapshot = (value: string | null) =>
+      setCoverSnapshot((prev) => {
+        if (value === null) return prev === null ? prev : null;
+        return prev?.[0] === tabId && prev[1] === value ? prev : [tabId, value];
+      });
+    const remembered = lastCoverSnapshots.get(tabId);
+    if (remembered) setSnapshot(remembered);
     const update = (key: string, send: () => Promise<string | null | void>) => {
       if (lastPlacement === key) return;
       lastPlacement = key;
-      if (key !== "covered") setCoverSnapshot(null);
       const queued =
         key === "hidden" || key === "covered"
           ? trackHide(tabId, send)
@@ -75,13 +97,19 @@ export function useBrowserPlacement(
             failed = false;
             onError(null);
           }
-          if (
-            key === "covered" &&
-            lastPlacement === "covered" &&
-            typeof result === "string" &&
-            COVER_SNAPSHOT_RE.test(result)
-          ) {
-            setCoverSnapshot([tabId, result]);
+          if (key === "covered") {
+            if (
+              lastPlacement === "covered" &&
+              typeof result === "string" &&
+              COVER_SNAPSHOT_RE.test(result)
+            ) {
+              rememberCoverSnapshot(tabId, result);
+              setSnapshot(result);
+            }
+          } else if (lastPlacement === key) {
+            // Keep the last cover snapshot visible until positionBrowser resolves
+            // so returning to Agent mode never flashes an empty browser frame.
+            setSnapshot(null);
           }
         })
         .catch((cause) => {
@@ -146,8 +174,10 @@ export function useBrowserPlacement(
           active &&
           lastPlacement === "covered" &&
           COVER_SNAPSHOT_RE.test(snapshot)
-        )
-          setCoverSnapshot([tabId, snapshot]);
+        ) {
+          rememberCoverSnapshot(tabId, snapshot);
+          setSnapshot(snapshot);
+        }
       };
     }
     watchResolution();
@@ -163,6 +193,18 @@ export function useBrowserPlacement(
         attributeFilter: ["aria-hidden"],
       });
     const unsubscribe = subscribeNativePageLayers(place);
+    // Hide the native browser surface synchronously before leaving Agent mode
+    // so it never draws over the incoming Editor surface for a frame.
+    const unsubscribeMode = subscribeWorkbenchWindowMode((mode) => {
+      if (mode === "editor") {
+        cancelAnimationFrame(frameId);
+        update("hidden", () => hideBrowser(tabId));
+      } else {
+        const cached = lastCoverSnapshots.get(tabId);
+        if (cached) setSnapshot(cached);
+        place();
+      }
+    });
     const onScroll = ({ target }: Event) => {
       if (
         target === window ||
@@ -181,11 +223,12 @@ export function useBrowserPlacement(
       cancelAnimationFrame(frameId);
       observer.disconnect();
       unsubscribe();
+      unsubscribeMode();
       visibilityObserver.disconnect();
       resolution?.removeEventListener("change", onResolution);
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", onScroll, true);
-      setCoverSnapshot(null);
+      setSnapshot(null);
       void trackHide(tabId, () => hideBrowser(tabId)).catch(() => undefined);
     };
   }, [tabId, frame, surface, onError, liveSnapshotRef]);

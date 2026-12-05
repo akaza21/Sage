@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useNativePageLayer } from "../ui/nativePageLayers";
 import { useWorkbenchStore } from "../app/store";
 import { chatPlacement } from "../app/openChat";
 import {
@@ -13,6 +14,8 @@ export function AgentRailArchiveNotice() {
   );
   const restoreChat = useWorkbenchStore((state) => state.restoreChat);
   const [saving, setSaving] = useState(false);
+  const noticeRef = useRef<HTMLDivElement>(null);
+  useNativePageLayer(noticeRef, { open: Boolean(undo) });
   const archived = useWorkbenchStore(
     (state) =>
       !undo || chatPlacement(state, undo.projectId, undo.chatId).archived,
@@ -24,7 +27,7 @@ export function AgentRailArchiveNotice() {
   if (!undo) return null;
   const clear = () => setAgentRailArchiveUndo(null, undo);
   return (
-    <div role="status" className="rail-undo">
+    <div ref={noticeRef} role="status" className="rail-undo">
       <span title={undo.title}>Archived {undo.title}</span>
       <button
         type="button"

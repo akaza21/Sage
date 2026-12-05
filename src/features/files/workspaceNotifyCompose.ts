@@ -274,8 +274,6 @@ function sameLiveStamp(
 ): boolean {
   return (
     left.projectId === right.projectId &&
-    left.projectGeneration === right.projectGeneration &&
-    left.transitionEpoch === right.transitionEpoch &&
     left.roots.length === right.roots.length &&
     left.roots.every(
       (root, index) => root.rootId === right.roots[index]?.rootId,

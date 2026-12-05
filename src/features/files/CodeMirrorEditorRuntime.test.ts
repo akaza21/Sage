@@ -787,4 +787,57 @@ describe("CodeMirrorEditorRuntime read-only editor", () => {
     expect(getComputedStyle(scroller).lineHeight).toBe("1.5");
     runtime.destroy();
   });
+
+  it("reuses one EditorView and preserves undo history and scroll offset across stateKey tab switches", () => {
+    const parent = document.createElement("div");
+    document.body.append(parent);
+    const onChange = vi.fn();
+    const runtime = createCodeMirrorEditorRuntime({
+      parent,
+      ariaLabel: "Edit a.ts",
+      stateKey: "tab:a",
+      documentIdentity: "tab:a\0rev1\0fp1",
+      path: "a.ts",
+      content: "alpha\n",
+      disabled: false,
+      maxContentLength: 1024,
+      onChange,
+    });
+    const initialView = runtime.view;
+    runtime.view.dispatch({
+      changes: { from: 6, insert: "edited\n" },
+    });
+    runtime.view.scrollDOM.scrollTop = 120;
+    expect(runtime.view.state.doc.toString()).toBe("alpha\nedited\n");
+
+    runtime.update({
+      ariaLabel: "Edit b.ts",
+      stateKey: "tab:b",
+      documentIdentity: "tab:b\0rev1\0fp2",
+      path: "b.ts",
+      content: "beta\n",
+      disabled: false,
+      maxContentLength: 1024,
+      onChange,
+    });
+    expect(runtime.view).toBe(initialView);
+    expect(runtime.view.state.doc.toString()).toBe("beta\n");
+
+    runtime.update({
+      ariaLabel: "Edit a.ts",
+      stateKey: "tab:a",
+      documentIdentity: "tab:a\0rev1\0fp1",
+      path: "a.ts",
+      content: "alpha\nedited\n",
+      disabled: false,
+      maxContentLength: 1024,
+      onChange,
+    });
+    expect(runtime.view).toBe(initialView);
+    expect(runtime.view.state.doc.toString()).toBe("alpha\nedited\n");
+    expect(runtime.view.scrollDOM.scrollTop).toBe(120);
+    expect(undo(runtime.view)).toBe(true);
+    expect(runtime.view.state.doc.toString()).toBe("alpha\n");
+    runtime.destroy();
+  });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePinnedAgentChatOwner } from "../app/agentChatOwner";
 import { useWorkbenchStore } from "../app/store";
 import { markChatUnread } from "../features/chat/acp/chatReadMarks";
@@ -6,6 +6,7 @@ import {
   loadAgentChatSplitStore,
   useActiveSplitSnapshot,
 } from "./agentChatSplit";
+import { useAgentChatSplitStore } from "./agentChatSplitStore";
 import {
   clearAgentRailUnread,
   markAgentRailUnread,
@@ -21,28 +22,43 @@ export function useRailHoverCard() {
     shownAt: number;
   } | null>(null);
   const timer = useRef<number | null>(null);
-  const hide = () => {
+  const hide = useCallback(() => {
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = null;
-    setCard(null);
-  };
+    setCard((current) => (current === null ? null : null));
+  }, []);
   useEffect(() => {
     if (!card) return;
     const events = ["scroll", "pointerdown", "contextmenu"] as const;
     events.forEach((ev) => window.addEventListener(ev, hide, true));
     window.addEventListener("blur", hide);
+    const unsubWorkbench = useWorkbenchStore.subscribe((state, prev) => {
+      if (
+        state.activeTabId !== prev.activeTabId ||
+        state.chatLayoutEpoch !== prev.chatLayoutEpoch ||
+        state.project?.id !== prev.project?.id ||
+        state.projectTransitioning !== prev.projectTransitioning
+      ) {
+        hide();
+      }
+    });
+    const unsubSplit = useAgentChatSplitStore.subscribe((state, prev) => {
+      if (state.persistentPair !== prev.persistentPair) hide();
+    });
     return () => {
       events.forEach((ev) => window.removeEventListener(ev, hide, true));
       window.removeEventListener("blur", hide);
+      unsubWorkbench();
+      unsubSplit();
     };
-  }, [card]);
+  }, [card, hide]);
   useEffect(
     () => () => {
       if (timer.current !== null) window.clearTimeout(timer.current);
     },
     [],
   );
-  const show = (chatId: string, row: HTMLElement) => {
+  const show = useCallback((chatId: string, row: HTMLElement) => {
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
       timer.current = null;
@@ -53,7 +69,7 @@ export function useRailHoverCard() {
           shownAt: Date.now(),
         });
     }, HOVER_CARD_DELAY_MS);
-  };
+  }, []);
   return { card, show, hide };
 }
 
@@ -100,10 +116,14 @@ export function useSplitMenuState(projectId: string, chatId: string) {
       if (disabled) return;
       void loadAgentChatSplitStore().then(({ useAgentChatSplitStore }) => {
         const s = useAgentChatSplitStore.getState();
-        const target = inSplit
-          ? s.closeSplitSlot(projectId, chatId)
-          : (s.openChatToSide(projectId, focused!, chatId), chatId);
-        if (target) void useWorkbenchStore.getState().activateTab(target);
+        if (inSplit) {
+          const target = s.closeSplitSlot(projectId, chatId);
+          if (target && useWorkbenchStore.getState().activeTabId === chatId) {
+            void useWorkbenchStore.getState().activateTab(target);
+          }
+        } else {
+          s.openChatToSide(projectId, focused!, chatId);
+        }
       });
     },
   };

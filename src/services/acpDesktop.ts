@@ -26,7 +26,11 @@ import { isTauriRuntime, listenNative } from "../ports/desktopRuntime";
 import { invokeNative } from "../ports/nativeInvoke";
 import { resolvePermissionDecision } from "./acpDesktopPermission";
 import { subscribePreviewProjectionChanges } from "./acpDesktopPreview";
-import { getChatStatus, safeProjectionChanged } from "./acpDesktopProjection";
+import {
+  getChatStatus,
+  getChatStatuses,
+  safeProjectionChanged,
+} from "./acpDesktopProjection";
 import { isRecord, safeIdentifier } from "./acpDesktopGuards";
 import { safeAcpMutationResponse } from "./acpDesktopResponses";
 
@@ -54,6 +58,7 @@ export async function invokeAcpMutation<Request extends object>(
 
 export const acpDesktop = {
   getChatStatus,
+  getChatStatuses,
   ...sessionConfigDesktop(invokeAcpMutation, isTauriRuntime),
   runSessionAction(
     request: RunAcpSessionActionRequest,

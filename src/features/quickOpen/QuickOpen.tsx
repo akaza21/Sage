@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { useActiveOption } from "../../ui/listNavigation";
+import { useNativePageLayer } from "../../ui/nativePageLayers";
 
 import { useWorkbenchStore } from "../../app/store";
 
@@ -72,6 +73,8 @@ export default function QuickOpen({
   const closed = useRef(false);
   const pendingEnter = useRef(false);
   const list = useRef<HTMLUListElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useNativePageLayer(dialogRef, { open: true, coverage: "window" });
   const [paletteMod, setPaletteMod] = useState<
     typeof PaletteCommandsModule | null
   >(() => cachedPaletteModule);
@@ -311,6 +314,7 @@ export default function QuickOpen({
       }}
     >
       <div
+        ref={dialogRef}
         className="quick-open popup-material"
         role="dialog"
         aria-modal="true"

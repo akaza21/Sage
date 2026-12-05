@@ -191,7 +191,13 @@ export function AgentOverviewEntries({
  * Tools grid (Changes, Terminal, Files, Side chat, New page, with their
  * shortcuts), then this Chat's subagent and background task counts.
  */
-export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
+export function AgentPaneLauncher({
+  chatId,
+  onCloseEmptyPane,
+}: {
+  chatId: string | null;
+  onCloseEmptyPane?: () => void;
+}) {
   const [error, setError] = useState<string | null>(null);
   const { launch, chatAvailable, terminalAvailable } =
     useContext(AgentToolsContext);
@@ -256,6 +262,7 @@ export function AgentPaneLauncher({ chatId }: { chatId: string | null }) {
           clearChanges();
           launch(tool, tool === "sideChat" ? undefined : chatId || undefined);
           done();
+          if (tool === "terminal") onCloseEmptyPane?.();
         }}
       />
       {/* Agent opens Terminal here, so its dock errors show here too. */}

@@ -1,5 +1,5 @@
 import { useWorkbenchStore } from "../app/store";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { ChatQueueOwner } from "../features/chat/ChatQueueOwner";
 import { AcpProjectionOwnerContext } from "../features/chat/acp/AcpProjectionOwnerContext";
 import { useAcpChatProjection } from "../features/chat/acp/useAcpChatProjection";
@@ -7,21 +7,23 @@ import { useAgentChatFocus } from "../app/agentChatOwner";
 import { useAgentSettingsState } from "../features/settings/agentSettingsState";
 import { useDocumentVisible } from "../ui/useDocumentVisible";
 
-function ChatProjectionOwner({
+const ChatProjectionOwner = memo(function ChatProjectionOwner({
   chatId,
+  active,
   pending,
 }: {
   chatId: string;
+  active: boolean;
   pending: boolean;
 }) {
-  useAcpChatProjection(true, chatId);
+  useAcpChatProjection(active, chatId);
   const owned = useMemo(() => new Set([chatId]), [chatId]);
   return (
     <AcpProjectionOwnerContext value={owned}>
       {pending ? <ChatQueueOwner chatId={chatId} /> : null}
     </AcpProjectionOwnerContext>
   );
-}
+});
 
 export default function AgentChatRuntime({
   ids,
@@ -46,11 +48,17 @@ export default function AgentChatRuntime({
       chat?.queuedPrompts?.some((prompt) => prompt.status === "sending") ||
       chat?.queuedTurnBarrier,
     );
+    const active = visible || pending || (diagnostics && awake && focus === id);
     return tabs.some((tab) => tab.id === id && tab.kind === "chat") &&
-      // Keep the same owner across chat -> Settings, including in-flight reads.
-      // Queue and diagnostics demand share its bounded refresh scheduler.
-      (visible || pending || (diagnostics && awake && focus === id)) ? (
-      <ChatProjectionOwner key={id} chatId={id} pending={pending} />
+      // Keep the same owner mounted while the window is awake across Agent<->Editor
+      // and Settings, sleeping its projection subscription when inactive.
+      (active || awake) ? (
+      <ChatProjectionOwner
+        key={id}
+        chatId={id}
+        active={active}
+        pending={pending}
+      />
     ) : null;
   });
 }

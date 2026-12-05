@@ -31,6 +31,7 @@ export interface EditorAdapterHandle {
 
 interface EditorAdapterProps {
   ariaLabel: string;
+  stateKey?: string;
   documentIdentity?: string;
   path: string;
   content: EditorContent;
@@ -51,6 +52,7 @@ export const EditorAdapter = forwardRef<
 >(function EditorAdapter(props, ref) {
   const mountRef = useRef<HTMLDivElement>(null);
   const runtimeRef = useRef<CodeMirrorEditorRuntime | null>(null);
+  const lastViewStateKeyRef = useRef<string | undefined>(props.stateKey);
   const latestPropsRef = useRef(props);
   const pendingFocusRef = useRef(false);
   const pendingSelectionRef = useRef<EditorSelection | null>(null);
@@ -81,7 +83,8 @@ export const EditorAdapter = forwardRef<
             : editorEditingFrom(settings),
         });
         runtimeRef.current = runtime;
-        const { content, onView } = latestPropsRef.current;
+        const { content, onView, stateKey } = latestPropsRef.current;
+        lastViewStateKeyRef.current = stateKey;
         onView?.(runtime.view, typeof content === "string" ? content : null);
         const selection = pendingSelectionRef.current;
         if (selection) {
@@ -105,6 +108,7 @@ export const EditorAdapter = forwardRef<
     };
   }, []);
 
+  const { stateKey, content, onView } = props;
   useLayoutEffect(() => {
     const runtime = runtimeRef.current;
     if (runtime) {
@@ -113,17 +117,23 @@ export const EditorAdapter = forwardRef<
         appearance: editorAppearanceFrom(settings),
         editing: props.readOnly ? null : editorEditingFrom(settings),
       });
+      if (stateKey !== lastViewStateKeyRef.current) {
+        lastViewStateKeyRef.current = stateKey;
+        onView?.(runtime.view, typeof content === "string" ? content : null);
+      }
     }
   }, [
     props.readOnly,
+    stateKey,
     props.ariaLabel,
-    props.content,
+    content,
     props.documentIdentity,
     props.disabled,
     props.maxContentLength,
     props.onChange,
     props.onCaretOffset,
     props.onLimitExceeded,
+    onView,
     props.path,
     settings,
   ]);

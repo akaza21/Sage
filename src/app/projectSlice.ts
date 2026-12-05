@@ -25,6 +25,7 @@ import { selectProjectSwitchBlocked } from "./workbenchSelectors";
 
 export interface ProjectSlice {
   projectGeneration: number;
+  chatLayoutEpoch: number;
   nativeTransitionEpoch: number;
   projectTransitioning: boolean;
   initialize: () => Promise<void>;
@@ -224,6 +225,7 @@ export const createProjectSlice: StateCreator<
 
   return {
     projectGeneration: 0,
+    chatLayoutEpoch: 0,
     nativeTransitionEpoch: 0,
     projectTransitioning: false,
 

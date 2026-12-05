@@ -22,6 +22,10 @@
   display: contents;
 }
 
+.title-bar__chat[hidden] {
+  display: none;
+}
+
 .title-bar__chat .agent-task-header {
   min-width: 0;
   min-height: var(--chrome-row-height);

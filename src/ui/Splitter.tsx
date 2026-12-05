@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 export type SplitterKey = "ArrowLeft" | "ArrowRight" | "Home" | "End";
 const SPLITTER_KEYS = ["ArrowLeft", "ArrowRight", "Home", "End"];
@@ -11,6 +11,7 @@ export function Splitter({
   min,
   max,
   onPointerResize,
+  onPointerResizeEnd,
   onKeyResize,
 }: {
   ariaLabel: string;
@@ -20,10 +21,17 @@ export function Splitter({
   min: number;
   max: number;
   onPointerResize: (clientX: number, splitter: HTMLDivElement) => void;
+  onPointerResizeEnd?: (splitter: HTMLDivElement) => void;
   onKeyResize: (key: SplitterKey, large: boolean) => void;
 }) {
   const [resizing, setResizing] = useState(false);
-  const endResize = () => setResizing(false);
+  const resizingRef = useRef(false);
+  const endResize = (event: PointerEvent<HTMLDivElement>) => {
+    if (!resizingRef.current) return;
+    resizingRef.current = false;
+    setResizing(false);
+    onPointerResizeEnd?.(event.currentTarget);
+  };
   return (
     <div
       className={resizing ? `${className} ${activeClassName}` : className}
@@ -47,11 +55,13 @@ export function Splitter({
       }}
       onPointerDown={(event: PointerEvent<HTMLDivElement>) => {
         event.currentTarget.setPointerCapture?.(event.pointerId);
+        resizingRef.current = true;
         setResizing(true);
         onPointerResize(event.clientX, event.currentTarget);
       }}
       onPointerMove={(event) => {
-        if (resizing) onPointerResize(event.clientX, event.currentTarget);
+        if (resizingRef.current)
+          onPointerResize(event.clientX, event.currentTarget);
       }}
       // The browser releases the capture itself after pointerup.
       onPointerUp={endResize}

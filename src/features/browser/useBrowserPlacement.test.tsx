@@ -1,4 +1,4 @@
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { cleanup, render, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -6,7 +6,13 @@ import {
   hideBrowser,
   positionBrowser,
 } from "../../ports/nativeBrowserPort";
-import { useNativePageLayer } from "../../ui/nativePageLayers";
+import {
+  nativePageOverlapped,
+  useNativePageLayer,
+} from "../../ui/nativePageLayers";
+import { syncWorkbenchWindowMode } from "../../workbench/workbenchWindowMode";
+import { ProjectChatHoverCard } from "../../workbench/ProjectChatHoverCard";
+import QuickOpen from "../quickOpen/QuickOpen";
 import { useBrowserPlacement } from "./useBrowserPlacement";
 
 vi.mock("../../ports/nativeBrowserPort", () => ({
@@ -206,5 +212,80 @@ describe("useBrowserPlacement", () => {
     await waitFor(() =>
       expect(order).toEqual(["position", "hide:start", "hide:end", "position"]),
     );
+  });
+
+  it("hides synchronously on Editor mode switch and keeps cover snapshot visible until positionBrowser resolves", async () => {
+    syncWorkbenchWindowMode("agent");
+    vi.mocked(coverBrowser).mockResolvedValueOnce(
+      "data:image/jpeg;base64,/9j/4AAQ",
+    );
+    let resolvePosition!: () => void;
+    vi.mocked(positionBrowser)
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolvePosition = resolve;
+          }),
+      );
+    vi.mocked(hideBrowser).mockClear();
+    const frame = placeFrame();
+    const surface = { current: null };
+    const onError = vi.fn();
+    const modal = document.createElement("div");
+    modal.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300);
+    document.body.append(modal);
+    const modalRef = { current: modal };
+
+    const { result, rerender } = renderHook(
+      ({ overlapped }: { overlapped: boolean }) => {
+        useNativePageLayer(modalRef, { open: overlapped });
+        return useBrowserPlacement(
+          "browser-cover-hold",
+          frame,
+          surface,
+          onError,
+        );
+      },
+      { initialProps: { overlapped: false } },
+    );
+
+    rerender({ overlapped: true });
+    await waitFor(() =>
+      expect(result.current).toBe("data:image/jpeg;base64,/9j/4AAQ"),
+    );
+
+    // Returning to visible must hold the cover snapshot until positionBrowser resolves.
+    rerender({ overlapped: false });
+    expect(result.current).toBe("data:image/jpeg;base64,/9j/4AAQ");
+    resolvePosition();
+    await waitFor(() => expect(result.current).toBeNull());
+
+    // Leaving Agent mode hides the native browser synchronously before mode change commits.
+    syncWorkbenchWindowMode("editor");
+    expect(hideBrowser).toHaveBeenCalledWith("browser-cover-hold");
+    syncWorkbenchWindowMode("agent");
+  });
+
+  it("registers QuickOpen and ProjectChatHoverCard as native page layers", () => {
+    const page = new DOMRect(100, 100, 400, 300);
+    expect(nativePageOverlapped(page)).toBe(false);
+
+    const quickOpen = render(<QuickOpen onClose={vi.fn()} />);
+    expect(nativePageOverlapped(page)).toBe(true);
+    quickOpen.unmount();
+    expect(nativePageOverlapped(page)).toBe(false);
+
+    const hover = render(
+      <ProjectChatHoverCard
+        row={new DOMRect(0, 100, 120, 32)}
+        title="Hovered chat"
+      />,
+    );
+    const card = document.body.querySelector(".agent-rail-hover-card")!;
+    card.getBoundingClientRect = () => new DOMRect(120, 100, 288, 72);
+    expect(nativePageOverlapped(page)).toBe(true);
+    hover.unmount();
+    expect(nativePageOverlapped(page)).toBe(false);
   });
 });

@@ -124,13 +124,16 @@ export function Workbench() {
   // The docked preference survives the auto-hidden band; the overlay does not.
   const [navigationCollapsed, setNavigationCollapsed] = useState(false);
   const [navigationOverlayOpen, setNavigationOverlayOpen] = useState(false);
-  const { changeWidth: changeAgentSidebarWidth, layout: agentLayout } =
-    useAgentDesktopSidebarWidths(
-      agentArtifactExpanded,
-      navigationCollapsed,
-      navigationOverlayOpen,
-      initialLayout.agentSidebarWidth,
-    );
+  const {
+    changeWidth: changeAgentSidebarWidth,
+    previewWidth: previewAgentSidebarWidth,
+    layout: agentLayout,
+  } = useAgentDesktopSidebarWidths(
+    agentArtifactExpanded,
+    navigationCollapsed,
+    navigationOverlayOpen,
+    initialLayout.agentSidebarWidth,
+  );
   if (navigationOverlayOpen && !agentLayout.navigationAutoHidden)
     setNavigationOverlayOpen(false);
   const agentNavigationShown =
@@ -190,7 +193,10 @@ export function Workbench() {
     );
     return () => clearTimeout(t);
   }, [editorToolRailWidth, windowMode]);
-  const enterEditor = useCallback(() => setWindowMode("editor"), []);
+  const enterEditor = useCallback(() => {
+    syncWorkbenchWindowMode("editor");
+    setWindowMode("editor");
+  }, []);
   const enterNotificationChat = useCallback(() => {
     setArtifactMaximized(false);
     changeAgentArtifact(false);
@@ -200,19 +206,30 @@ export function Workbench() {
   const [chatToolbar, chatToolbarRef] = useRetainedElement<HTMLDivElement>();
   const [artifactToggleSlot, artifactToggleRef] =
     useRetainedElement<HTMLDivElement>();
-  const [terminalContainer, terminalSlotRef] =
+  const [agentTerminalContainer, agentTerminalSlotRef] =
     useRetainedElement<HTMLDivElement>();
-  const terminalDockSlot = useMemo(
+  const [editorTerminalContainer, editorTerminalSlotRef] =
+    useRetainedElement<HTMLDivElement>();
+  const agentTerminalDockSlot = useMemo(
     () =>
       terminalVisited ? (
-        <div className="center-region__dock" ref={terminalSlotRef} />
+        <div className="center-region__dock" ref={agentTerminalSlotRef} />
       ) : null,
-    [terminalVisited, terminalSlotRef],
+    [terminalVisited, agentTerminalSlotRef],
   );
+  const editorTerminalDockSlot = useMemo(
+    () =>
+      terminalVisited ? (
+        <div className="center-region__dock" ref={editorTerminalSlotRef} />
+      ) : null,
+    [terminalVisited, editorTerminalSlotRef],
+  );
+  const terminalContainer =
+    windowMode === "agent" ? agentTerminalContainer : editorTerminalContainer;
   // Keep the sleeping presentation's props stable across visibility changes.
   const agentBodyProps = useMemo(
     () => ({
-      bottomPanel: terminalDockSlot,
+      bottomPanel: agentTerminalDockSlot,
       artifactToggleSlot,
       onPreviewTargetChange,
       layout: agentLayout,
@@ -227,9 +244,13 @@ export function Workbench() {
       onArtifactExpandedChange: changeAgentArtifact,
       onAgentLeftRailWidthChange: (width: number) =>
         changeAgentSidebarWidth("left", width),
+      onAgentLeftRailWidthPreview: (width: number, splitter: HTMLDivElement) =>
+        previewAgentSidebarWidth("left", width, splitter.parentElement),
       onOpenTerminal: terminal.open,
       onAgentArtifactWidthChange: (width: number) =>
         changeAgentSidebarWidth("artifact", width),
+      onAgentArtifactWidthPreview: (width: number, splitter: HTMLDivElement) =>
+        previewAgentSidebarWidth("artifact", width, splitter.parentElement),
       onEnterEditor: enterEditor,
     }),
     [
@@ -240,11 +261,12 @@ export function Workbench() {
       agentLayout,
       changeAgentArtifact,
       changeAgentSidebarWidth,
+      previewAgentSidebarWidth,
       enterEditor,
       onPreviewTargetChange,
       terminal.open,
       toggleAgentNavigation,
-      terminalDockSlot,
+      agentTerminalDockSlot,
     ],
   );
   const editorToolMode = compact ? "overlay" : "docked";
@@ -330,6 +352,11 @@ export function Workbench() {
                 value={editorToolRailWidth}
                 width={EDITOR_TOOL_RAIL_WIDTH}
                 pointerOffsetAdjustment={EDITOR_ACTIVITY_BAR_WIDTH}
+                onPreview={(width, splitter) => {
+                  if (splitter.parentElement) {
+                    splitter.parentElement.style.gridTemplateColumns = `${sidebarOpen ? `${width + EDITOR_ACTIVITY_BAR_WIDTH}px 8px` : `${EDITOR_ACTIVITY_BAR_WIDTH}px 0`} minmax(0, 1fr)`;
+                  }
+                }}
                 onChange={setEditorToolRailWidth}
               />
             ) : null}
@@ -361,7 +388,7 @@ export function Workbench() {
                     />
                   )}
                 />
-                {terminalDockSlot}
+                {editorTerminalDockSlot}
               </Activity>
             </div>
           </div>

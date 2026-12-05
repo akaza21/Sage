@@ -209,8 +209,9 @@ export function FileSurfaceContent({
             />
           ) : null}
           <EditorAdapter
-            key={`${activeResourceKey}:${readOnly ? "read-only" : "editable"}`}
+            key={readOnly ? "read-only" : "editable"}
             ref={editorInputRef}
+            stateKey={activeResourceKey}
             ariaLabel={`Edit ${path}`}
             documentIdentity={`${activeResourceKey}\0${editor.revision}\0${editor.document.buffer.fingerprint}`}
             path={path}

@@ -50,6 +50,39 @@ function knownChatIds(snapshot: BootstrapSnapshot) {
   return ids;
 }
 
+export function projectOptimisticActiveChat(
+  state: WorkbenchState,
+  targetTabId: string | null,
+) {
+  if (state.activeTabId === targetTabId) return {};
+  const nextUi = { ...state.chatUiById };
+  const source = state.tabs.find(
+    (tab) => tab.id === state.activeTabId && tab.kind === "chat",
+  );
+  if (source) {
+    nextUi[source.id] = {
+      ...(nextUi[source.id] ?? emptyChatOwnershipEntry()),
+      composerText: state.composerText,
+      sending: state.sending,
+      error: state.chatError,
+    };
+  }
+  const target = state.tabs.find(
+    (tab) => tab.id === targetTabId && tab.kind === "chat",
+  );
+  const entry = target
+    ? (nextUi[target.id] ?? emptyChatOwnershipEntry())
+    : null;
+  if (target && !nextUi[target.id]) nextUi[target.id] = entry!;
+  return {
+    activeTabId: targetTabId,
+    chatUiById: nextUi,
+    composerText: entry?.composerText ?? "",
+    sending: entry?.sending ?? false,
+    chatError: entry?.error ?? null,
+  };
+}
+
 export function projectChatOwnership(
   state: WorkbenchState,
   snapshot: BootstrapSnapshot,
