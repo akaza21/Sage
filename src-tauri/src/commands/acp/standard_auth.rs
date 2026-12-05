@@ -141,9 +141,6 @@ fn terminal_args(
 ) -> Vec<OsString> {
     let fixed = binding.profile().fixed_args;
     let mut args = Vec::new();
-    if let Some(entrypoint) = &binding.candidate().entrypoint {
-        args.push(OsString::from(&entrypoint.path));
-    }
     let repeats_fixed = !fixed.is_empty()
         && method.terminal_args.len() >= fixed.len()
         && method

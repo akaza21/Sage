@@ -43,7 +43,7 @@ impl Drop for TestDir {
 #[test]
 fn claude_acp_image_chunk_survives_sqlite_chat_reload() {
     let mut translator = standard_acp::translator::StandardAcpTranslator::new(
-        standard_acp::profile_for("claude-code").unwrap(),
+        standard_acp::profile_for("antigravity").unwrap(),
         "image-session",
     )
     .unwrap();

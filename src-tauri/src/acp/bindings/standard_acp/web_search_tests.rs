@@ -50,7 +50,7 @@ fn tool(harness: &str, call: Value) -> (ToolCategory, Option<String>) {
 
 #[test]
 fn a_fetch_tool_whose_raw_input_is_a_query_is_a_web_search_for_every_profile() {
-    for harness in ["claude-code", "opencode"] {
+    for harness in ["antigravity", "opencode"] {
         let (category, query) = tool(
             harness,
             json!({"sessionUpdate": "tool_call", "toolCallId": "web-1", "kind": "fetch",
@@ -70,7 +70,7 @@ fn a_fetch_with_a_url_or_without_a_query_stays_a_fetch() {
         json!({}),
     ] {
         let (category, _) = tool(
-            "claude-code",
+            "antigravity",
             json!({"sessionUpdate": "tool_call", "toolCallId": "fetch-1", "kind": "fetch",
                    "title": "Fetch", "status": "in_progress", "rawInput": raw}),
         );

@@ -28,6 +28,12 @@ Required keys:
 - `blocker` — required when the harness has no profile, and when `events` asserts
   nothing.
 
+The `claude-code`, `cursor-agent` and `gemini-cli` Standard ACP profiles are
+retired (Claude Code runs through `claude-code-sdk`; Gemini CLI and Cursor Agent
+are discovery-only). Their traces still replay through test-only copies of those
+profiles' translation settings in `standard_acp/retired_replay_profiles.rs`, so
+the shared translator stays pinned to them.
+
 ## Capture status
 
 | Harness | Scenarios | Status |

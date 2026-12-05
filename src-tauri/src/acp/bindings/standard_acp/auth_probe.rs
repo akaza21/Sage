@@ -60,9 +60,6 @@ fn run_acp_auth_session(
         binding_environment(binding).ok_or(StandardAcpAuthError::LaunchUnavailable)?;
     let cwd = profile_directory(&environment).ok_or(StandardAcpAuthError::LaunchUnavailable)?;
     let mut args: Vec<OsString> = Vec::new();
-    if let Some(entrypoint) = &binding.candidate().entrypoint {
-        args.push(OsString::from(&entrypoint.path));
-    }
     args.extend(binding.profile().fixed_args.iter().map(OsString::from));
     args.extend(binding.extension().args.iter().map(OsString::from));
     let mut handshake = StandardAcpHandshake::new(binding.profile());

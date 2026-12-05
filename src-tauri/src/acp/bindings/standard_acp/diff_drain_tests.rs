@@ -76,7 +76,7 @@ impl ResourceMapper for RedirectingResources {
 }
 
 fn claude() -> &'static StandardAcpProfile {
-    profile_for("claude-code").expect("claude profile")
+    profile_for("antigravity").expect("profile")
 }
 
 fn opened() -> StandardAcpTranslator {

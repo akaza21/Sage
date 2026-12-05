@@ -318,7 +318,7 @@ mod tests {
     }
 
     fn saturated_translator(session: &str) -> StandardAcpTranslator {
-        let profile = super::super::super::profile::profile_for("claude-code").expect("profile");
+        let profile = super::super::super::profile::profile_for("antigravity").expect("profile");
         let mut translator = StandardAcpTranslator::new(profile, session).expect("translator");
         let exact = SafeText::new("toolOutput", "x".repeat(65_536)).expect("exact output");
         for index in 0..128 {
@@ -412,7 +412,7 @@ mod tests {
 
     #[test]
     fn fetch_output_summary_stays_href_only_and_never_promotes_content_text() {
-        let profile = super::super::super::profile::profile_for("claude-code").expect("profile");
+        let profile = super::super::super::profile::profile_for("antigravity").expect("profile");
         let mut translator =
             StandardAcpTranslator::new(profile, "claude-fetch-authority").expect("translator");
         translator
@@ -485,7 +485,7 @@ mod tests {
 
     #[test]
     fn command_snapshot_aggregate_cap_accepts_exact_and_rejects_plus_one() {
-        let profile = super::super::super::profile::profile_for("claude-code").expect("profile");
+        let profile = super::super::super::profile::profile_for("antigravity").expect("profile");
         let mut translator =
             StandardAcpTranslator::new(profile, "claude-command-cap").expect("translator");
         let exact = SafeText::new("toolOutput", "x".repeat(65_536)).expect("exact output");

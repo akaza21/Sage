@@ -52,7 +52,7 @@ impl ResourceMapper for ExistingFile {
 
 fn translator() -> StandardAcpTranslator {
     let mut translator = StandardAcpTranslator::new(
-        profile_for("claude-code").unwrap(),
+        profile_for("antigravity").unwrap(),
         "fixture-persisted-session-1",
     )
     .unwrap();

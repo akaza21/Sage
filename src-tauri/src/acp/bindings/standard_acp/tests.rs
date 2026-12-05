@@ -6,7 +6,7 @@ use super::{
     handshake::{StandardAcpHandshake, StandardAcpHandshakeError},
     launch::AcpLaunchAuthority,
     opencode::candidate_from_global_npm_shim,
-    profile::{StandardAcpLaunch, profile_for},
+    profile::profile_for,
 };
 use crate::{acp::process::BoundedEnvironment, project_registry::ProjectRootAuthority};
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
@@ -59,8 +59,8 @@ fn reader(
 }
 
 #[test]
-fn gemini_passes_through_the_project_selection_a_workspace_account_needs() {
-    let profile = profile_for("gemini-cli").expect("Gemini profile");
+fn antigravity_passes_through_the_project_selection_a_workspace_account_needs() {
+    let profile = profile_for("antigravity").expect("Antigravity profile");
     let resolved = passthrough(
         profile,
         reader(&[
@@ -73,20 +73,20 @@ fn gemini_passes_through_the_project_selection_a_workspace_account_needs() {
         resolved,
         vec![
             (
-                std::ffi::OsString::from("GOOGLE_CLOUD_PROJECT"),
-                std::ffi::OsString::from("sage-dev")
-            ),
-            (
                 std::ffi::OsString::from("GEMINI_API_KEY"),
                 std::ffi::OsString::from("key")
+            ),
+            (
+                std::ffi::OsString::from("GOOGLE_CLOUD_PROJECT"),
+                std::ffi::OsString::from("sage-dev")
             ),
         ]
     );
 }
 
 #[test]
-fn claude_reuses_its_existing_login_instead_of_passing_through_credentials() {
-    let profile = profile_for("claude-code").expect("Claude profile");
+fn opencode_reuses_its_existing_login_instead_of_passing_through_credentials() {
+    let profile = profile_for("opencode").expect("OpenCode profile");
     assert!(profile.passthrough_env.is_empty());
     let resolved = passthrough(
         profile,
@@ -100,7 +100,7 @@ fn claude_reuses_its_existing_login_instead_of_passing_through_credentials() {
 
 #[test]
 fn an_unset_passthrough_variable_is_absent_rather_than_empty() {
-    let profile = profile_for("gemini-cli").expect("Gemini profile");
+    let profile = profile_for("antigravity").expect("Antigravity profile");
     let resolved = passthrough(profile, reader(&[("GOOGLE_CLOUD_PROJECT", "")]));
     assert!(resolved.is_empty());
 }
@@ -119,11 +119,11 @@ fn every_profile_offers_remediation_and_passes_through_only_its_own_variables() 
 }
 
 #[test]
-fn gemini_profile_truthfully_advertises_filesystem_capabilities() {
-    let profile = profile_for("gemini-cli").expect("Gemini profile");
+fn antigravity_profile_truthfully_advertises_filesystem_capabilities() {
+    let profile = profile_for("antigravity").expect("Antigravity profile");
     assert!(profile.client_capabilities.read_text_file);
     assert!(!profile.client_capabilities.write_text_file);
-    assert_eq!(profile.fixed_args, ["--experimental-acp"]);
+    assert_eq!(profile.fixed_args, ["acp"]);
 }
 
 #[test]
@@ -134,31 +134,31 @@ fn opencode_profile_advertises_only_implemented_client_file_capabilities() {
 }
 
 #[test]
-fn cursor_profile_carries_its_sign_in_guidance() {
-    let profile = profile_for("cursor-agent").expect("Cursor profile");
+fn only_the_registered_curated_profiles_remain() {
+    let ids: Vec<_> = super::PROFILES
+        .iter()
+        .map(|profile| (profile.harness_id, profile.binding_id))
+        .collect();
     assert_eq!(
-        profile.auth_hint().expect("Cursor sign-in").command,
-        "cursor-agent login"
+        ids,
+        [
+            ("opencode", "opencode-acp"),
+            ("antigravity", "antigravity-acp")
+        ]
     );
-    assert_eq!(profile.fixed_args, ["acp"]);
+    for retired in ["claude-code", "gemini-cli", "cursor-agent"] {
+        assert!(profile_for(retired).is_none(), "{retired}");
+    }
 }
 
 #[test]
-fn node_profile_refuses_a_candidate_without_an_entrypoint() {
-    let root = std::env::temp_dir().join(format!("sage-standard-acp-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&root).expect("create root");
-    let runtime_path = root.join("node.exe");
-    fs::write(&runtime_path, b"runtime").expect("write runtime");
-    let candidate = StandardAcpCandidate {
-        runtime: artifact(runtime_path),
-        entrypoint: None,
-        package_manifest: None,
-        reported_version: "0.1.22".into(),
-    };
-    let profile = profile_for("gemini-cli").expect("Gemini profile");
-    assert_eq!(profile.launch, StandardAcpLaunch::NodeEntrypoint);
-    assert!(admit(profile, candidate).is_err());
-    fs::remove_dir_all(root).expect("remove root");
+fn antigravity_profile_carries_its_sign_in_guidance() {
+    let profile = profile_for("antigravity").expect("Antigravity profile");
+    assert_eq!(
+        profile.auth_hint().expect("Antigravity sign-in").command,
+        "agy acp --login"
+    );
+    assert_eq!(profile.fixed_args, ["acp"]);
 }
 
 #[test]
@@ -171,7 +171,6 @@ fn admission_refuses_a_runtime_whose_recorded_size_does_not_match() {
     runtime.byte_len = runtime.byte_len.saturating_add(1);
     let candidate = StandardAcpCandidate {
         runtime,
-        entrypoint: None,
         package_manifest: None,
         reported_version: "1.18.21".into(),
     };
@@ -191,16 +190,13 @@ fn a_profile_without_a_manifest_contract_refuses_a_candidate_that_supplies_one()
     let root = std::env::temp_dir().join(format!("sage-standard-acp-{}", uuid::Uuid::new_v4()));
     let npm = root.join("npm");
     fs::create_dir_all(npm.join("node_modules").join("opencode-ai")).expect("create layout");
-    let runtime_path = root.join("node.exe");
-    let entrypoint_path = root.join("cli.js");
+    let runtime_path = root.join("agy.exe");
     fs::write(&runtime_path, b"runtime").expect("write runtime");
-    fs::write(&entrypoint_path, b"entrypoint").expect("write entrypoint");
     write_opencode_manifest(&npm, "1.18.21", "./bin/opencode.exe");
-    let profile = profile_for("gemini-cli").expect("Gemini profile");
+    let profile = profile_for("antigravity").expect("Antigravity profile");
     assert!(profile.package_manifest.is_none());
     let candidate = StandardAcpCandidate {
         runtime: artifact(runtime_path),
-        entrypoint: Some(artifact(entrypoint_path)),
         package_manifest: Some(npm_artifact(&npm, "node_modules/opencode-ai/package.json")),
         reported_version: "0.1.22".into(),
     };
@@ -230,7 +226,6 @@ fn opencode_candidate_comes_only_from_the_native_executable_under_its_global_npm
     let candidate = candidate_from_global_npm_shim(&shim, "1.18.21".into()).expect("candidate");
 
     assert_eq!(candidate.runtime.path, runtime);
-    assert_eq!(candidate.entrypoint, None);
     assert_eq!(candidate.runtime.byte_len, b"native-opencode".len() as u64);
     assert_eq!(
         profile_for("opencode")
@@ -485,7 +480,7 @@ fn admitted_direct_binding_owns_its_artifact_identity_and_revalidates_before_lau
 
 #[test]
 fn generic_runtime_maps_standard_auth_refusal_without_a_harness_branch() {
-    let profile = profile_for("cursor-agent").expect("Cursor profile");
+    let profile = profile_for("opencode").expect("OpenCode profile");
     let mut runtime = StandardAcpHandshake::new(profile);
     runtime.initialize().expect("initialize request");
     runtime
@@ -509,19 +504,16 @@ fn generic_runtime_maps_standard_auth_refusal_without_a_harness_branch() {
 }
 
 #[test]
-fn launch_authority_preserves_node_entrypoint_then_profile_arguments() {
+fn launch_authority_runs_the_direct_runtime_with_profile_arguments() {
     let root =
         std::env::temp_dir().join(format!("sage-standard-acp-launch-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&root).expect("create root");
-    let runtime = root.join("node.exe");
-    let entrypoint = root.join("adapter.js");
+    let runtime = root.join("agy.exe");
     fs::write(&runtime, b"runtime").expect("write runtime");
-    fs::write(&entrypoint, b"entrypoint").expect("write entrypoint");
     let binding = admit(
-        profile_for("gemini-cli").expect("Gemini profile"),
+        profile_for("antigravity").expect("Antigravity profile"),
         StandardAcpCandidate {
             runtime: artifact(runtime.clone()),
-            entrypoint: Some(artifact(entrypoint.clone())),
             package_manifest: None,
             reported_version: "0.1.22".into(),
         },
@@ -551,10 +543,7 @@ fn launch_authority_preserves_node_entrypoint_then_profile_arguments() {
             .iter()
             .map(|value| value.to_string_lossy().into_owned())
             .collect::<Vec<_>>(),
-        vec![
-            entrypoint.to_string_lossy().into_owned(),
-            "--experimental-acp".into()
-        ]
+        vec!["acp".to_owned()]
     );
     drop(spec);
     fs::remove_dir_all(root).expect("remove root");
@@ -625,7 +614,6 @@ fn a_user_named_batch_file_is_refused_as_a_direct_launch() {
             profile,
             StandardAcpCandidate {
                 runtime: artifact(path),
-                entrypoint: None,
                 package_manifest: None,
                 reported_version: String::new(),
             },

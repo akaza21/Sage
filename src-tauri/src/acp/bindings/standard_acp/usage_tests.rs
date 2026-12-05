@@ -15,7 +15,7 @@ impl ResourceMapper for NoResources {
 }
 
 fn translator() -> StandardAcpTranslator {
-    StandardAcpTranslator::new(profile_for("gemini-cli").unwrap(), "session-1").unwrap()
+    StandardAcpTranslator::new(profile_for("opencode").unwrap(), "session-1").unwrap()
 }
 
 fn update(translator: &mut StandardAcpTranslator, update: Value) -> Vec<AdapterEvent> {

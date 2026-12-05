@@ -7,7 +7,8 @@ use serde_json::{Map, Value, json};
 
 use super::{
     handshake::{StandardAcpHandshake, StandardAcpHandshakeError},
-    profile::{StandardAcpProfile, profile_for},
+    profile::StandardAcpProfile,
+    retired_replay_profiles::replay_profile,
     translator::{AdapterEvent, PromptTerminal, ResourceMapper, StandardAcpTranslator},
 };
 use sage_acp_protocol::intent::{NormalizedPayload, SafeResourceRef, UnavailableResourceReason};
@@ -392,7 +393,7 @@ fn every_captured_trace_projects_exactly_what_its_contract_declares() {
     let mut found = Vec::new();
     for scenario in scenarios() {
         let expected = scenario.expected();
-        let Some(profile) = profile_for(&scenario.harness) else {
+        let Some(profile) = replay_profile(&scenario.harness) else {
             assert!(
                 pending_blocker(&expected).is_some(),
                 "{} has no profile and declares no blocker explaining why",
@@ -426,7 +427,7 @@ fn pending_blocker(expected: &Value) -> Option<&str> {
 #[test]
 fn every_captured_handshake_reaches_the_outcome_its_contract_declares() {
     for scenario in scenarios() {
-        let Some(profile) = profile_for(&scenario.harness) else {
+        let Some(profile) = replay_profile(&scenario.harness) else {
             continue;
         };
         let expected = scenario.expected();

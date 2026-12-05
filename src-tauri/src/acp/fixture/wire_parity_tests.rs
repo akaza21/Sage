@@ -197,7 +197,7 @@ fn claude_web_search_and_mixed_cases_classify_from_protocol_fields() {
             &claude_requests(&[json!({"id":4,"method":"session/close"})]),
         );
         let mut translator =
-            StandardAcpTranslator::new(profile_for("claude-code").unwrap(), SESSION).unwrap();
+            StandardAcpTranslator::new(profile_for("antigravity").unwrap(), SESSION).unwrap();
         translator.begin_prompt("3").unwrap();
         let mut categories = Vec::new();
         for frame in frames

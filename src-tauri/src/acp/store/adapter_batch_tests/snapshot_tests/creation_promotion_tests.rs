@@ -92,7 +92,7 @@ impl Harness {
         let project = project.canonicalize().unwrap();
         let resources = NativeRoots::new(&project);
         let mut translator =
-            StandardAcpTranslator::new(profile_for("claude-code").unwrap(), "session-1").unwrap();
+            StandardAcpTranslator::new(profile_for("antigravity").unwrap(), "session-1").unwrap();
         translator.begin_prompt("prompt-1").unwrap();
         Self {
             fixture: snapshot_fixture(),

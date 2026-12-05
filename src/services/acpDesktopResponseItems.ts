@@ -27,7 +27,8 @@ import {
   safeToolPresentation,
 } from "./acpDesktopResponsePayloads";
 
-const MAX_PLAN_ENTRIES = 512;
+// Matches the native `NormalizedPayload::Plan` bound (`BoundedVec<_, 128>`).
+const MAX_PLAN_ENTRIES = 128;
 const TOOL_STATES = [
   "pending",
   "inProgress",

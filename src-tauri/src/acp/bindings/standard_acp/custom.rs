@@ -16,8 +16,8 @@ use super::{
     admission::{StandardAcpLaunchExtension, admit_extended},
     custom_executable::check_custom_executable,
     profile::{
-        StandardAcpCapabilityCeiling, StandardAcpClientCapabilities, StandardAcpLaunch,
-        StandardAcpLaunchPolicy, StandardAcpProfile, StandardAcpVersionShape,
+        StandardAcpCapabilityCeiling, StandardAcpClientCapabilities, StandardAcpLaunchPolicy,
+        StandardAcpProfile, StandardAcpVersionShape,
     },
 };
 
@@ -28,7 +28,6 @@ const fn custom_profile(id: &'static str) -> StandardAcpProfile {
     StandardAcpProfile {
         harness_id: id,
         binding_id: id,
-        launch: StandardAcpLaunch::DirectExecutable,
         fixed_args: &[],
         version_probe_args: &[],
         version_shape: StandardAcpVersionShape::Unprobed,
@@ -272,7 +271,6 @@ fn admit_agent(
             path,
             provenance: StandardAcpArtifactProvenance::Direct,
         },
-        entrypoint: None,
         package_manifest: None,
         reported_version: String::new(),
     };

@@ -44,12 +44,7 @@ fn input(events: &[AdapterEvent]) -> Option<&str> {
 
 #[test]
 fn only_curated_task_tools_carry_lifecycle_wording_through_completion() {
-    for (harness, expected) in [
-        ("claude-code", Some(true)),
-        ("opencode", None),
-        ("gemini-cli", None),
-        ("cursor-agent", None),
-    ] {
+    for (harness, expected) in [("antigravity", Some(true)), ("opencode", None)] {
         let mut translator = translator(harness);
         for update_value in [
             json!({"sessionUpdate":"tool_call","toolCallId":"task-1","kind":"other",
@@ -71,7 +66,7 @@ fn only_curated_task_tools_carry_lifecycle_wording_through_completion() {
 
 #[test]
 fn task_permission_relabel_and_settlement_preserve_only_curated_lifecycle_metadata() {
-    for (harness, expected) in [("claude-code", Some(true)), ("opencode", None)] {
+    for (harness, expected) in [("antigravity", Some(true)), ("opencode", None)] {
         for cancelled in [false, true] {
             let mut translator = translator(harness);
             update(
@@ -117,7 +112,7 @@ fn task_permission_relabel_and_settlement_preserve_only_curated_lifecycle_metada
 #[test]
 fn claude_execute_input_is_sanitized_and_retained_without_permission() {
     let events = update(
-        &mut translator("claude-code"),
+        &mut translator("antigravity"),
         json!({
             "sessionUpdate": "tool_call", "toolCallId": "tool-1", "kind": "execute", "status": "in_progress",
             "title": "Run command", "rawInput": {"command": "echo\n--token 'private value'"}
@@ -128,7 +123,7 @@ fn claude_execute_input_is_sanitized_and_retained_without_permission() {
 
 #[test]
 fn a_same_state_late_command_update_is_emitted_and_survives_completion() {
-    let mut translator = translator("claude-code");
+    let mut translator = translator("antigravity");
     let started = update(
         &mut translator,
         json!({
@@ -181,7 +176,7 @@ fn missing_malformed_hidden_or_oversized_commands_do_not_invent_input() {
         json!({"command": "x".repeat(65_537)}),
     ] {
         let events = update(
-            &mut translator("claude-code"),
+            &mut translator("antigravity"),
             json!({
                 "sessionUpdate": "tool_call", "toolCallId": "tool-1", "kind": "execute", "status": "in_progress",
                 "title": "npm run lint", "rawInput": raw
@@ -199,7 +194,7 @@ fn an_explicit_invalid_command_field_clears_stale_input_but_an_absent_field_reta
         json!({}),
         Value::Null,
     ] {
-        let mut translator = translator("claude-code");
+        let mut translator = translator("antigravity");
         update(
             &mut translator,
             json!({
@@ -243,7 +238,7 @@ fn an_explicit_invalid_command_field_clears_stale_input_but_an_absent_field_reta
 #[test]
 fn long_multibyte_command_input_is_retained_without_ellipsizing() {
     let events = update(
-        &mut translator("claude-code"),
+        &mut translator("antigravity"),
         json!({
             "sessionUpdate": "tool_call", "toolCallId": "tool-1", "kind": "execute", "status": "in_progress",
             "rawInput": {"command": format!("echo {}", "\u{1f680}".repeat(1_000))}
@@ -260,7 +255,7 @@ fn command_detail_retains_the_exact_bound_and_redacts_secrets_after_the_old_row_
         format!("echo {} --token sk-hidden", "x".repeat(1_000)),
     ] {
         let events = update(
-            &mut translator("claude-code"),
+            &mut translator("antigravity"),
             json!({
                 "sessionUpdate": "tool_call", "toolCallId": "tool-1", "kind": "execute",
                 "rawInput": {"command": command}
@@ -281,7 +276,7 @@ fn claude_command_output_projects_raw_or_console_content_once_and_retains_it_at_
         json!({"content": [{"type":"content","content":{"type":"text","text":"```console\nok --token 'private value'\n```"}}]}),
         json!({"content": [{"type":"text","text":"ok --token 'private value'"}]}),
     ] {
-        let mut translator = translator("claude-code");
+        let mut translator = translator("antigravity");
         let mut frame = json!({"sessionUpdate":"tool_call","toolCallId":"command","kind":"execute","status":"in_progress"});
         frame
             .as_object_mut()
@@ -325,7 +320,7 @@ fn retained_command_input_never_admits_a_path_beyond_the_old_row_limit() {
         "`/home/alice/private.txt`",
     ] {
         let events = update(
-            &mut translator("claude-code"),
+            &mut translator("antigravity"),
             json!({"sessionUpdate": "tool_call", "toolCallId": "tool-1", "kind": "execute",
                 "rawInput": {"command": format!("echo {}{suffix}", "x".repeat(600))}}),
         );
@@ -336,12 +331,10 @@ fn retained_command_input_never_admits_a_path_beyond_the_old_row_limit() {
 #[test]
 fn every_standard_profile_carries_an_execute_command_and_no_other_kind_does() {
     for (harness, kind, expected) in [
-        ("claude-code", "edit", None),
-        ("gemini-cli", "read", None),
-        ("claude-code", "execute", Some("npm run lint")),
+        ("antigravity", "edit", None),
+        ("opencode", "read", None),
+        ("antigravity", "execute", Some("npm run lint")),
         ("opencode", "execute", Some("npm run lint")),
-        ("gemini-cli", "execute", Some("npm run lint")),
-        ("cursor-agent", "execute", Some("npm run lint")),
     ] {
         let events = update(
             &mut translator(harness),
@@ -372,7 +365,7 @@ fn execution_of(
 #[test]
 fn an_untitled_command_reads_as_its_command_line_not_a_stand_in() {
     let events = update(
-        &mut translator("gemini-cli"),
+        &mut translator("opencode"),
         json!({"sessionUpdate":"tool_call","toolCallId":"run","kind":"execute",
             "status":"in_progress","rawInput":{"command":"cargo test --token sk-hidden"}}),
     );
@@ -381,7 +374,7 @@ fn an_untitled_command_reads_as_its_command_line_not_a_stand_in() {
         Some("cargo test --token [redacted]")
     );
     let unknown = update(
-        &mut translator("gemini-cli"),
+        &mut translator("opencode"),
         json!({"sessionUpdate":"tool_call","toolCallId":"run","kind":"execute","status":"in_progress"}),
     );
     assert_eq!(
@@ -393,7 +386,7 @@ fn an_untitled_command_reads_as_its_command_line_not_a_stand_in() {
 #[test]
 fn a_reported_exit_code_survives_later_frames_and_content_output_is_not_repeated_in_the_tail() {
     for raw_output in [json!({"exitCode": 2}), json!({"exit_code": 2})] {
-        let mut translator = translator("gemini-cli");
+        let mut translator = translator("opencode");
         update(
             &mut translator,
             json!({"sessionUpdate":"tool_call","toolCallId":"run","kind":"execute",
@@ -416,7 +409,7 @@ fn a_reported_exit_code_survives_later_frames_and_content_output_is_not_repeated
             Some(2)
         );
     }
-    let mut unreported = translator("gemini-cli");
+    let mut unreported = translator("opencode");
     let events = update(
         &mut unreported,
         json!({"sessionUpdate":"tool_call","toolCallId":"run","kind":"execute","status":"completed",
@@ -442,7 +435,7 @@ fn emitted_empty_command_output_is_distinct_from_missing_or_unrecognized_output(
             .as_object_mut()
             .unwrap()
             .extend(fields.as_object().unwrap().clone());
-        let events = update(&mut translator("claude-code"), frame);
+        let events = update(&mut translator("antigravity"), frame);
         let outputs: Vec<_> = events
             .iter()
             .filter_map(|event| match event {
@@ -478,7 +471,7 @@ fn console_blocks_are_redacted_together_and_raw_output_retention_stays_bounded()
             .as_object_mut()
             .unwrap()
             .extend(fields.as_object().unwrap().clone());
-        let events = update(&mut translator("claude-code"), frame);
+        let events = update(&mut translator("antigravity"), frame);
         assert!(
             events
                 .iter()
@@ -492,7 +485,7 @@ fn console_blocks_are_redacted_together_and_raw_output_retention_stays_bounded()
 #[test]
 fn raw_output_control_marker_is_redacted_before_retention_discards_its_context() {
     let events = update(
-        &mut translator("claude-code"),
+        &mut translator("antigravity"),
         json!({
             "sessionUpdate":"tool_call", "toolCallId":"command", "kind":"execute", "status":"completed",
             "rawOutput": format!("Bearer\u{1}{}private-value", " ".repeat(70_000))
@@ -530,7 +523,7 @@ fn raw_and_console_output_reject_nul_before_retention_discards_the_bearer_marker
             .as_object_mut()
             .unwrap()
             .extend(fields.as_object().unwrap().clone());
-        let result = translator("claude-code").translate_notification_value(
+        let result = translator("antigravity").translate_notification_value(
             json!({
                 "method":"session/update", "params":{"sessionId":"session-1", "update": frame}
             }),

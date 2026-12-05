@@ -134,7 +134,6 @@ pub(crate) fn candidate_from_global_npm_shim(
     authentic_npm_global_descendant(&root, &runtime_relative).then_some(())?;
     Some(StandardAcpCandidate {
         runtime: artifact(&root, &runtime_relative, runtime)?,
-        entrypoint: None,
         package_manifest: Some(package_manifest),
         reported_version,
     })

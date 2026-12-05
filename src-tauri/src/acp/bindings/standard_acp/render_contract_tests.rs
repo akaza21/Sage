@@ -20,7 +20,7 @@ impl ResourceMapper for NoResources {
 
 fn opened() -> StandardAcpTranslator {
     let mut translator =
-        StandardAcpTranslator::new(profile_for("gemini-cli").unwrap(), "session-1").unwrap();
+        StandardAcpTranslator::new(profile_for("opencode").unwrap(), "session-1").unwrap();
     translator.begin_prompt("7").unwrap();
     translator
 }
