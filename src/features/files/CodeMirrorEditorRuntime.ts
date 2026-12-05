@@ -15,12 +15,12 @@ import {
   type EditorEditing,
 } from "./editorAppearance";
 import { editorLanguageForPath, loadEditorLanguage } from "./editorLanguage";
-import { isLargeFileContent } from "./largeFileMode";
 import { styleNonce } from "../../ports/styleNonce";
 import {
   appearanceExtensions,
   baseFor,
   editableExtensions,
+  isLargeFileContent,
   sameEditableConfiguration,
   sameText,
 } from "./codeMirrorExtensions";

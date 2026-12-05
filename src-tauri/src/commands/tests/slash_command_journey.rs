@@ -164,7 +164,7 @@ fn claude_slash_commands_run_through_the_command_route_with_the_live_revision() 
         });
         let list = state.acp.available_commands(&owner).unwrap().snapshot();
         let names: Vec<_> = list.commands.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["compact"]);
+        assert_eq!(names, ["status", "mcp", "compact"]);
         let revision = list.revision;
 
         let stale = run(

@@ -34,27 +34,36 @@ export function useChatViewport(
     const surface = scrollport.closest(".chat-surface") ?? scrollport;
     const intersecting = new Set<string>();
     const observed = new Set<HTMLElement>();
+    const SCROLL_SETTLE_MS = 250;
     let top = 0;
     let height = 0;
     let frame: number | null = null;
+    let scrollTimer: ReturnType<typeof setTimeout> | null = null;
     let rescan = true;
+    const clearScrollTimer = () => {
+      if (scrollTimer !== null) {
+        clearTimeout(scrollTimer);
+        scrollTimer = null;
+      }
+    };
     const intersection =
       typeof IntersectionObserver === "undefined"
         ? null
         : new IntersectionObserver(
             (entries) => {
+              if (navigationRef.current) return;
               for (const entry of entries) {
                 const id = (entry.target as HTMLElement).dataset.turnId;
                 if (id)
                   intersecting[entry.isIntersecting ? "add" : "delete"](id);
               }
-              request();
+              scheduleScroll();
             },
             { root: scrollport },
           );
     const read = () => {
       frame = null;
-      if (rescan) {
+      if (rescan && !navigationRef.current) {
         rescan = false;
         const rows = new Set(
           scrollport.querySelectorAll<HTMLElement>(".acp-turn"),
@@ -85,7 +94,15 @@ export function useChatViewport(
       );
     };
     const request = () => {
+      clearScrollTimer();
       frame ??= requestAnimationFrame(read);
+    };
+    const scheduleScroll = () => {
+      clearScrollTimer();
+      scrollTimer = setTimeout(() => {
+        scrollTimer = null;
+        request();
+      }, SCROLL_SETTLE_MS);
     };
     const measure = () => {
       const port = scrollport.getBoundingClientRect();
@@ -96,7 +113,10 @@ export function useChatViewport(
       rescan = true;
       request();
     };
-    const mutation = new MutationObserver(schedule.current);
+    const mutation = new MutationObserver(() => {
+      if (navigationRef.current) return;
+      schedule.current();
+    });
     mutation.observe(
       scrollport.querySelector(".acp-virtual-turns,.message-list__content") ??
         scrollport,
@@ -111,13 +131,14 @@ export function useChatViewport(
           });
     resize?.observe(scrollport);
     const onScroll = () => {
-      if (navigationRef.current) request();
+      if (navigationRef.current) scheduleScroll();
     };
     scrollport.addEventListener("scroll", onScroll, { passive: true });
     measure();
     read();
     return () => {
       schedule.current = () => {};
+      clearScrollTimer();
       scrollport.removeEventListener("scroll", onScroll);
       mutation.disconnect();
       resize?.disconnect();

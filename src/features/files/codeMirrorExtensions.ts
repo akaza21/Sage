@@ -39,6 +39,27 @@ export function sameText(left: EditorContent, right: EditorContent) {
     : String(left) === String(right);
 }
 
+const LARGE_FILE_BYTES = 2 * 1024 * 1024;
+const LARGE_FILE_LINES = 50_000;
+
+/**
+ * `isLargeFileContent`, restated: a value import of `largeFileMode` here would
+ * pull `largeFileMode` into `codemirror-deps` and make FileSurface load
+ * CodeMirror eagerly.
+ */
+export function isLargeFileContent(content: EditorContent): boolean {
+  if (content.length > LARGE_FILE_BYTES) return true;
+  if (typeof content !== "string") return content.lines > LARGE_FILE_LINES;
+  if (content.length < LARGE_FILE_LINES) return false;
+  let lines = 1;
+  for (let index = content.indexOf("\n"); index !== -1;) {
+    lines += 1;
+    if (lines > LARGE_FILE_LINES) return true;
+    index = content.indexOf("\n", index + 1);
+  }
+  return false;
+}
+
 const FONTS: Record<string, string> = {
   cascadiaCode: '"Cascadia Code"',
   consolas: "Consolas",

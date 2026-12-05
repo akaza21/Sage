@@ -2,17 +2,17 @@
   "schemaVersion": 1,
   "bundle": {
     "webEntryJsGzipBytes": 130000,
-    "webInitialStaticClosureGzipBytes": 97452,
+    "webInitialStaticClosureGzipBytes": 99200,
     "webPathJsGzipBytes": {
-      "initial": 97452,
-      "agentOneChat": 207700,
+      "initial": 99200,
+      "agentOneChat": 211600,
       "editorShell": 187377,
       "editorDiff": 190521,
       "editorSearch": 193112,
       "editorFile": 289989
     },
-    "webTotalJsGzipBytes": 461200,
-    "webTerminalLazyJsGzipBytes": 89516,
+    "webTotalJsGzipBytes": 469500,
+    "webTerminalLazyJsGzipBytes": 89900,
     "webSubagentLazyJsGzipBytes": 5580,
     "lazyFeatureChunks": [
       {
@@ -45,8 +45,8 @@
       },
       {
         "entry": "src/workbench/ProjectChatNavigation.tsx",
-        "maxGzipBytes": 3900,
-        "reason": "Bounded project chat navigation and hover card mount only for visible chat lists; menus and archived previews remain demand-loaded off the first-chat static closure."
+        "maxGzipBytes": 4300,
+        "reason": "Bounded project chat navigation, memoized ProjectChatRow, and hover card; menus and archived previews stay lazy. Measured 4231 B JS."
       },
       {
         "entry": "src/features/chatSearch/chatSearchExecution.ts",
@@ -297,9 +297,9 @@
       },
       {
         "entry": "src/features/chat/ChatNavigation.tsx",
-        "maxGzipBytes": 6967,
+        "maxGzipBytes": 7080,
         "maxCssGzipBytes": 1300,
-        "reason": "Turn navigator and Ctrl+F find in chat; loads after a Chat has Turns."
+        "reason": "Turn navigator (scroll-settle coalesced in useChatViewport for <= 0.1 commits/scroll frame) and Ctrl+F find in chat; loads after a Chat has Turns. Measured 7009 B JS."
       },
       {
         "entry": "src/features/chat/TranscriptInteractions.tsx",
@@ -370,8 +370,8 @@
       },
       {
         "entry": "src/app/fileRenameActions.ts",
-        "maxGzipBytes": 1600,
-        "reason": "File and folder rename with its projection and intent checks; loads with the first rename. Measured 1584 B."
+        "maxGzipBytes": 1680,
+        "reason": "File and folder rename with its projection, missing-file reconciliation, and intent checks; loads with the first rename. Measured 1643 B."
       },
       {
         "entry": "src/features/chat/ComposerQueuedPrompts.tsx",
@@ -405,8 +405,8 @@
       },
       {
         "entry": "src/workbench/AgentRailArchiveNotice.tsx",
-        "maxGzipBytes": 470,
-        "reason": "Archive Undo bottom-pinned toast; deferred until archive. Includes truncated title, inline Undo action, manual-restore cleanup, and explicit dismiss button. Measured 454 B JS."
+        "maxGzipBytes": 500,
+        "reason": "Memoized Archive Undo bottom-pinned toast; deferred until archive. Includes truncated title, inline Undo action, manual-restore cleanup, and explicit dismiss button. Measured 483 B JS."
       },
       {
         "entry": "src/features/outline/OutlineSurface.tsx",
@@ -425,8 +425,8 @@
       },
       {
         "entry": "src/features/files/FileFindBar.tsx",
-        "maxGzipBytes": 3974,
-        "reason": "Editor pack: Find and Replace bar of a File (EP-04 options, replace one and all, match marks, regex worker client); preloaded while the File surface is idle."
+        "maxGzipBytes": 4010,
+        "reason": "Editor pack: Find and Replace bar (EP-04 options, replace one/all, match marks, regex worker); preloaded idle. Measured 3977 B."
       },
       {
         "entry": "src/features/files/gitGutter/index.ts",
@@ -487,9 +487,9 @@
       },
       {
         "entry": "src/features/browser/BrowserSurface.tsx",
-        "maxGzipBytes": 8785,
+        "maxGzipBytes": 8980,
         "maxCssGzipBytes": 3147,
-        "reason": "Browser toolbar, persistent History and page host; loads only for a Browser resource. Combined History and overflow receive 150 B transferred from the core allowance."
+        "reason": "Browser toolbar, persistent History, page host, cover-snapshot LRU cache, and synchronous mode-switch hide; loads only for a Browser resource. Measured 8917 B JS."
       },
       {
         "entry": "src/features/chat/acp/BackgroundTerminals.tsx",

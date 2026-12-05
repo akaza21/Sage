@@ -137,37 +137,32 @@ function retainNewest(current: AcpChatPage | null, page: AcpChatPage) {
 }
 
 const initialState = {
-  scope: null,
-  page: null,
+  scope: null as AcpProjectionScope | null,
+  page: null as AcpChatPage | null,
   retainedBytes: 0,
   retentionIncomplete: false,
-  activeLoad: null,
-  historyLoad: null,
+  activeLoad: null as AcpPageLoadIntent | null,
+  historyLoad: null as AcpPageLoadIntent | null,
   requestSequence: 0,
-  pendingChange: null,
-  lastDelta: null,
-  pendingConfigChange: null,
-  error: null,
-  historyError: null,
+  pendingChange: null as AcpProjectionChangedEvent | null,
+  lastDelta: null as { sessionId: string; projectionRevision: string } | null,
+  pendingConfigChange: null as AcpSessionConfigChangedV1 | null,
+  error: null as string | null,
+  historyError: null as string | null,
   loadNonce: 0,
-} satisfies Pick<
-  AcpProjectionState,
-  | "scope"
-  | "page"
-  | "retainedBytes"
-  | "retentionIncomplete"
-  | "activeLoad"
-  | "historyLoad"
-  | "requestSequence"
-  | "pendingChange"
-  | "lastDelta"
-  | "pendingConfigChange"
-  | "error"
-  | "historyError"
-  | "loadNonce"
->;
+};
 
-export function createAcpProjectionStore() {
+export function createAcpProjectionStore(options?: { sharedCache?: boolean }) {
+  const sharedCache = options?.sharedCache ?? false;
+  const persistCache = (
+    page: AcpChatPage,
+    retainedBytes: number,
+    retentionIncomplete: boolean,
+  ) => {
+    if (sharedCache) {
+      writeCachedAcpPage({ page, retainedBytes, retentionIncomplete });
+    }
+  };
   return create<AcpProjectionState>((set, get) => ({
     ...initialState,
 
@@ -183,7 +178,9 @@ export function createAcpProjectionStore() {
               retainedBytes: state.retainedBytes,
               retentionIncomplete: state.retentionIncomplete,
             }
-          : peekCachedAcpPage(scope.projectId, scope.chatId);
+          : sharedCache
+            ? peekCachedAcpPage(scope.projectId, scope.chatId)
+            : null;
       set({
         ...initialState,
         scope,
@@ -249,11 +246,7 @@ export function createAcpProjectionStore() {
       const nextPage = retainUnchangedTurns(state.page, retained.page);
       const retentionIncomplete =
         state.retentionIncomplete || retained.retentionIncomplete;
-      writeCachedAcpPage({
-        page: nextPage,
-        retainedBytes: retained.retainedBytes,
-        retentionIncomplete,
-      });
+      persistCache(nextPage, retained.retainedBytes, retentionIncomplete);
       set({
         page: nextPage,
         retainedBytes: retained.retainedBytes,
@@ -301,11 +294,7 @@ export function createAcpProjectionStore() {
       const nextPage = retainUnchangedTurns(state.page, retained.page);
       const retentionIncomplete =
         state.retentionIncomplete || retained.retentionIncomplete;
-      writeCachedAcpPage({
-        page: nextPage,
-        retainedBytes: retained.retainedBytes,
-        retentionIncomplete,
-      });
+      persistCache(nextPage, retained.retainedBytes, retentionIncomplete);
       set({
         page: nextPage,
         retainedBytes: retained.retainedBytes,
@@ -334,11 +323,7 @@ export function createAcpProjectionStore() {
       const retained = trimToByteLimit(patched);
       const retentionIncomplete =
         state.retentionIncomplete || retained.retentionIncomplete;
-      writeCachedAcpPage({
-        page: retained.page,
-        retainedBytes: retained.retainedBytes,
-        retentionIncomplete,
-      });
+      persistCache(retained.page, retained.retainedBytes, retentionIncomplete);
       set({
         page: retained.page,
         retainedBytes: retained.retainedBytes,
@@ -420,7 +405,7 @@ export function createAcpProjectionStore() {
     },
     clear: (keepCache = false) => {
       const state = get();
-      if (!keepCache && state.scope) {
+      if (sharedCache && !keepCache && state.scope) {
         evictCachedAcpPage(state.scope.projectId, state.scope.chatId);
       }
       set({ ...initialState, requestSequence: state.requestSequence });
@@ -430,4 +415,6 @@ export function createAcpProjectionStore() {
 
 export type AcpProjectionStore = ReturnType<typeof createAcpProjectionStore>;
 
-export const useAcpProjectionStore = createAcpProjectionStore();
+export const useAcpProjectionStore = createAcpProjectionStore({
+  sharedCache: true,
+});

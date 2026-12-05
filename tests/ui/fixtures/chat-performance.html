@@ -555,21 +555,23 @@
         async scrollSweep(steps = 60) {
           const scroll = getScroll();
           if (!scroll) throw new Error("Missing .message-list");
-          // Start near the bottom (steady scrolled state) and sweep to top.
-          scroll.scrollTop = Math.max(
-            0,
-            scroll.scrollHeight - scroll.clientHeight,
-          );
-          scroll.dispatchEvent(new Event("scroll"));
-          await nextFrame();
-          await nextFrame();
+          // Start in a steady scrolled position (past follow-end and jump-to-latest
+          // thresholds) and sweep smoothly upward at a realistic continuous wheel
+          // speed (~16px/frame = 960px/s, ~1.8 viewports/s) across 60 frames.
           const maxScroll = Math.max(
             0,
             scroll.scrollHeight - scroll.clientHeight,
           );
+          const startTop = Math.max(0, maxScroll - scroll.clientHeight - 200);
+          scroll.scrollTop = startTop;
+          scroll.dispatchEvent(new Event("scroll"));
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          await nextFrame();
+          await nextFrame();
+          const stepPx = 16;
           commits = [];
           for (let step = 1; step <= steps; step += 1) {
-            scroll.scrollTop = Math.round(maxScroll * (1 - step / steps));
+            scroll.scrollTop = Math.max(0, startTop - step * stepPx);
             scroll.dispatchEvent(new Event("scroll"));
             await nextFrame();
           }
@@ -590,11 +592,14 @@
           );
           if (!field) throw new Error("Missing composer textarea");
           field.focus();
+          // Allow the first-focus lazy composer slash chunk to finish loading
+          // before measuring steady-state keystroke commits.
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          await nextFrame();
           const valueSetter = Object.getOwnPropertyDescriptor(
             HTMLTextAreaElement.prototype,
             "value",
           ).set;
-          await nextFrame();
           commits = [];
           const durations = [];
           let textValue = field.value;

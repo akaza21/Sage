@@ -45,7 +45,7 @@ pub(super) fn generic(scenario: Scenario) -> Option<Vec<Fact>> {
 }
 
 pub(super) fn antigravity(scenario: Scenario) -> Option<Vec<Fact>> {
-    Some(run_antigravity_runtime(scenario))
+    steerable(scenario).then(|| run_antigravity_runtime(scenario))
 }
 
 fn update(update: Value) -> Value {

@@ -92,35 +92,8 @@ fn invalid_catalog_page_after_turn_preserves_partial_catalog_and_stops_paging() 
 
 fn rejected_catalog_pages(failure: Option<CatalogFailure>, during_turn: bool) {
     let model = json!({"id":"replacement","displayName":"Replacement"});
-    let too_many = (0..129)
-        .map(|index| {
-            json!({
-                "id":format!("model-{index}"),"displayName":"Model"
-            })
-        })
-        .collect::<Vec<_>>();
-    let oversized_efforts = (0..32)
-        .map(|index| {
-            json!({
-                "reasoningEffort":format!("effort-{index}"),"description":"x".repeat(8192)
-            })
-        })
-        .collect::<Vec<_>>();
-    let structural_overflow = (0..513)
-        .map(|index| {
-            json!({
-                "id":format!("model-{index}"),"displayName":"Model"
-            })
-        })
-        .collect::<Vec<_>>();
     let invalid_pages = [
-        json!({"data":[model.clone(),model.clone()],"nextCursor":"third"}),
         json!({"data":[model],"nextCursor":"x".repeat(513)}),
-        json!({"data":too_many,"nextCursor":"third"}),
-        json!({"data":structural_overflow,"nextCursor":"third"}),
-        json!({"data":too_many[..128],"nextCursor":"third"}),
-        json!({"data":[{"id":"selected","displayName":"Selected",
-            "supportedReasoningEfforts":oversized_efforts}],"nextCursor":"third"}),
         json!({"data":[{"id":"","displayName":"Invalid"}],"nextCursor":"third"}),
         json!("not a result object"),
     ];

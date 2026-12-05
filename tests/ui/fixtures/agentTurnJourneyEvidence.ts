@@ -106,12 +106,12 @@ export function expectActionIdentityEvidence(result: JourneyAudit): void {
     } satisfies CancelAcpTurnRequest,
   ]);
   expect(result.publications).toEqual([
-    accepted("alpha", "2", 1, "1", "sending", "9"),
-    accepted("alpha", "3", 1, "2", "running", "9"),
-    accepted("beta", "2", 1, "1", "sending", "10"),
-    accepted("beta", "3", 1, "2", "running", "10"),
-    accepted("alpha", "4", 1, "3", "cancelling", "11"),
-    accepted("alpha", "5", 1, "4", "cancelled", "11"),
+    accepted("alpha", "2", 1, "1", "sending"),
+    accepted("alpha", "3", 1, "2", "running"),
+    accepted("beta", "2", 1, "1", "sending"),
+    accepted("beta", "3", 1, "2", "running"),
+    accepted("alpha", "4", 1, "3", "cancelling"),
+    accepted("alpha", "5", 1, "4", "cancelled"),
   ]);
 }
 
@@ -148,8 +148,8 @@ export function expectContinuityIdentityEvidence(result: JourneyAudit): void {
     accepted("alpha", "5", 2, "2", "completed"),
     accepted("alpha", "21", 10, "2", "completed"),
     accepted("alpha", "22", 11, "1", "sending"),
-    accepted("beta", "2", 1, "1", "sending", "8"),
-    accepted("beta", "3", 1, "2", "running", "8"),
+    accepted("beta", "2", 1, "1", "sending"),
+    accepted("beta", "3", 1, "2", "running"),
     // AP-A1: Beta is not displayed while Alpha is focused, so its live
     // publication is not applied to any projection; the authoritative page
     // supplies the completed result when Beta is selected again.
@@ -172,7 +172,7 @@ export function expectStaleIdentityEvidence(result: JourneyAudit): void {
     accepted("alpha", "2", 1, "1", "sending"),
     accepted("alpha", "3", 1, "2", "running"),
     {
-      ...accepted("alpha", "3", 1, "2", "running", "9"),
+      ...accepted("alpha", "3", 1, "2", "running", "8"),
       targetProjectId: JOURNEY_IDS.projectB,
       targetChatId: JOURNEY_IDS.gamma,
       disposition: "ignoredStaleIntent",

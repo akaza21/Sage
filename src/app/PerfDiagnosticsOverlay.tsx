@@ -1,10 +1,23 @@
-import { useEffect, useState } from "react";
+import { createElement, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
 
 import {
   getPerfDiagnosticsSnapshot,
   subscribePerfDiagnostics,
   type PerfDiagnosticsSnapshot,
 } from "./perfDiagnostics";
+
+export function mountPerfDiagnosticsPanel(onClose: () => void): () => void {
+  const host = document.createElement("div");
+  host.dataset.perfDiagnosticsHost = "true";
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  root.render(createElement(PerfDiagnosticsPanel, { onClose }));
+  return () => {
+    root.unmount();
+    host.remove();
+  };
+}
 
 function formatMs(value: number | null): string {
   return value === null ? "—" : `${value} ms`;

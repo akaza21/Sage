@@ -26,9 +26,8 @@ const fn capture_budget_millis() -> u64 {
 const fn capture_budget_millis() -> u64 {
     sage_test_support::test_wait::BUDGET.as_millis() as u64
 }
-// One capture per admitted live runtime, with no waiting queue.
-pub(crate) const MAX_CONCURRENT_CAPTURES: usize =
-    sage_core::limits::LIMITS.process.operational_live_trees as usize;
+// Bounded capture concurrency so optional Git snapshots never starve the journal control lane.
+pub(crate) const MAX_CONCURRENT_CAPTURES: usize = 4;
 mod capture;
 mod directory;
 mod history;

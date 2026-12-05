@@ -434,6 +434,11 @@
       "scenario": "steeredMessage",
       "harness": "acp",
       "reason": "ACP has no way to add a message to a running prompt; the binding refuses a steer, so the composer waits for the turn to end."
+    },
+    {
+      "scenario": "steeredMessage",
+      "harness": "antigravity",
+      "reason": "Antigravity disables active_turn_steer so follow-up messages queue cleanly until the turn ends."
     }
   ],
   "gaps": []

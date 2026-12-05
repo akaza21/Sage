@@ -32,6 +32,16 @@ const RenamePart = lazyParts<typeof RenameChunk>(
 );
 const loadChatRowErrorNotice = () => import("./ChatRowErrorNotice");
 
+export interface ProjectChatRowActions {
+  hoverShow: (chatId: string, row: HTMLElement) => void;
+  hoverHide: () => void;
+  actionMenu: (chatId: string, open: boolean) => void;
+  startRename: (chatId: string) => void;
+  closeRename: (chatId: string) => void;
+  regTrigger: (chatId: string, node: HTMLButtonElement | null) => void;
+  getTrigger: (chatId: string) => HTMLButtonElement | null;
+}
+
 export interface ProjectChatRowProps {
   tab: AgentRailChat;
   projectId: string;
@@ -40,31 +50,21 @@ export interface ProjectChatRowProps {
   recent: boolean;
   renaming: boolean;
   focused: boolean;
-  pairedUnfocused: boolean;
-  canSplitRow: boolean;
-  viewedChatId: string | null;
-  activeTabId: string | null;
+  paired: boolean;
+  canSplit: boolean;
+  viewedId: string | null;
+  activeId: string | null;
   status: SessionStatus | undefined;
-  trailingState: AgentRailTrailingState | null;
-  inlinePill: string;
-  approvalLabel: string;
+  trailing: AgentRailTrailingState | null;
+  approval: string;
   needsInput: boolean;
-  projectTransitioning: boolean;
+  transitioning: boolean;
   archiveDisabled: boolean;
   archiveError: ChatRowError | null;
-  actionMenuOpen: boolean;
+  menuOpen: boolean;
   subtitle?: ReactNode;
-  activeRowRef?: RefObject<HTMLButtonElement | null>;
-  onHoverShow: (chatId: string, row: HTMLElement) => void;
-  onHoverHide: () => void;
-  onActionMenuChange: (chatId: string, open: boolean) => void;
-  onStartRename: (chatId: string) => void;
-  onCloseRename: (chatId: string) => void;
-  onRegisterRenameTrigger: (
-    chatId: string,
-    node: HTMLButtonElement | null,
-  ) => void;
-  getRenameTrigger: (chatId: string) => HTMLButtonElement | null;
+  activeRef?: RefObject<HTMLButtonElement | null>;
+  actions: ProjectChatRowActions;
 }
 
 export const ProjectChatRow = memo(function ProjectChatRow({
@@ -75,28 +75,21 @@ export const ProjectChatRow = memo(function ProjectChatRow({
   recent,
   renaming,
   focused,
-  pairedUnfocused,
-  canSplitRow,
-  viewedChatId,
-  activeTabId,
+  paired,
+  canSplit,
+  viewedId,
+  activeId,
   status,
-  trailingState,
-  inlinePill,
-  approvalLabel,
+  trailing,
+  approval,
   needsInput,
-  projectTransitioning,
+  transitioning,
   archiveDisabled,
   archiveError,
-  actionMenuOpen,
+  menuOpen,
   subtitle,
-  activeRowRef,
-  onHoverShow,
-  onHoverHide,
-  onActionMenuChange,
-  onStartRename,
-  onCloseRename,
-  onRegisterRenameTrigger,
-  getRenameTrigger,
+  activeRef,
+  actions,
 }: ProjectChatRowProps) {
   const displayTitle = chatDisplayTitle(tab.title);
   if (renaming) {
@@ -106,10 +99,11 @@ export const ProjectChatRow = memo(function ProjectChatRow({
         chatId={tab.id}
         projectId={projectId}
         title={displayTitle}
-        onDone={onCloseRename}
+        onDone={actions.closeRename}
       />
     );
   }
+  const inlinePill = needsInput ? "" : approval;
   const PinIcon = tab.pinned ? PinOff : Pin;
   const pinAction = tab.pinned ? "Unpin" : "Pin";
   const archive = () =>
@@ -117,7 +111,7 @@ export const ProjectChatRow = memo(function ProjectChatRow({
   const rowClass = [
     "project-chat-row",
     focused && "project-chat-row--active",
-    pairedUnfocused && "project-chat-row--paired",
+    paired && "project-chat-row--paired",
     !selected && "project-chat-row--foreign",
     flat && "project-chat-row--flat",
   ]
@@ -128,13 +122,15 @@ export const ProjectChatRow = memo(function ProjectChatRow({
     <Fragment>
       <div
         className={rowClass}
-        onPointerEnter={(event) => onHoverShow(tab.id, event.currentTarget)}
-        onPointerLeave={onHoverHide}
-        onPointerDown={onHoverHide}
+        onPointerEnter={(event) =>
+          actions.hoverShow(tab.id, event.currentTarget)
+        }
+        onPointerLeave={actions.hoverHide}
+        onPointerDown={actions.hoverHide}
         onContextMenu={(event) => {
-          if (projectTransitioning) return;
+          if (transitioning) return;
           event.preventDefault();
-          onActionMenuChange(tab.id, true);
+          actions.actionMenu(tab.id, true);
         }}
       >
         <button
@@ -142,29 +138,27 @@ export const ProjectChatRow = memo(function ProjectChatRow({
             focused ? "project-chat project-chat--active" : "project-chat"
           }
           type="button"
-          ref={focused ? activeRowRef : undefined}
-          aria-label={`${recent ? "Open recent chat" : "Open chat"} ${displayTitle}${tab.pinned ? ", pinned" : ""}${approvalLabel ? `, ${approvalLabel}` : ""}`}
-          aria-description={
-            pairedUnfocused ? "Visible in split pane" : undefined
-          }
+          ref={focused ? activeRef : undefined}
+          aria-label={`${recent ? "Open recent chat" : "Open chat"} ${displayTitle}${tab.pinned ? ", pinned" : ""}${approval ? `, ${approval}` : ""}`}
+          aria-description={paired ? "Visible in split pane" : undefined}
           data-chat-id={tab.id}
           aria-current={focused ? "page" : undefined}
           onClick={() => {
-            onHoverHide();
+            actions.hoverHide();
             clearAgentRailUnread(tab.id);
             if (selected && sessionRailFinished(status))
               markChatRead(tab.id, tab.finishedAt ?? 0);
             if (selected)
               useAgentChatSplitStore
                 .getState()
-                .replaceFocusedSlot(projectId, viewedChatId, tab.id);
+                .replaceFocusedSlot(projectId, viewedId, tab.id);
             void openRailChat(projectId, tab.id);
           }}
         >
           <span className="project-chat__copy">
             <span className="project-chat__title">
               <span className="project-chat__title-label">{displayTitle}</span>
-              {pairedUnfocused ? (
+              {paired ? (
                 <Columns2
                   className="project-chat__paired"
                   size={12}
@@ -192,20 +186,20 @@ export const ProjectChatRow = memo(function ProjectChatRow({
             awaitingApproval={Boolean(inlinePill)}
             needsInput={needsInput}
             focused={focused}
-            state={trailingState}
+            state={trailing}
             updatedAt={tab.updatedAt}
           />
           <div className="project-chat__quick-actions">
-            {canSplitRow ? (
+            {canSplit ? (
               <button
                 type="button"
                 aria-label={`Open ${displayTitle} to the side`}
                 data-tooltip="Open to the side"
                 onClick={() => {
-                  onHoverHide();
+                  actions.hoverHide();
                   useAgentChatSplitStore
                     .getState()
-                    .openChatToSide(projectId, viewedChatId, tab.id);
+                    .openChatToSide(projectId, viewedId, tab.id);
                 }}
               >
                 <Columns2 size={14} aria-hidden="true" />
@@ -215,7 +209,7 @@ export const ProjectChatRow = memo(function ProjectChatRow({
               type="button"
               aria-label={`${pinAction} ${displayTitle}`}
               data-tooltip={`${pinAction} chat`}
-              disabled={projectTransitioning}
+              disabled={transitioning}
               onClick={() => pinRailChat(projectId, tab.id)}
             >
               <PinIcon size={14} aria-hidden="true" />
@@ -238,18 +232,18 @@ export const ProjectChatRow = memo(function ProjectChatRow({
             projectId={projectId}
             chatTitle={displayTitle}
             pinned={tab.pinned}
-            open={actionMenuOpen}
-            disabled={projectTransitioning}
+            open={menuOpen}
+            disabled={transitioning}
             archiveDisabled={archiveDisabled}
-            onOpenChange={(open) => onActionMenuChange(tab.id, open)}
-            onRename={() => onStartRename(tab.id)}
+            onOpenChange={(open) => actions.actionMenu(tab.id, open)}
+            onRename={() => actions.startRename(tab.id)}
             onMarkUnread={
               sessionRailFinished(status)
                 ? () => markRailChatUnread(tab.id)
                 : undefined
             }
             onArchive={archive}
-            triggerRef={(node) => onRegisterRenameTrigger(tab.id, node)}
+            triggerRef={(node) => actions.regTrigger(tab.id, node)}
           />
         </div>
       </div>
@@ -258,7 +252,7 @@ export const ProjectChatRow = memo(function ProjectChatRow({
           part="SubthreadRailList"
           projectId={projectId}
           parentChatId={tab.id}
-          activeTabId={activeTabId}
+          activeTabId={activeId}
         />
       ) : null}
       {archiveError ? (
@@ -269,7 +263,7 @@ export const ProjectChatRow = memo(function ProjectChatRow({
           render={(Notice) => (
             <Notice
               error={archiveError}
-              focusAfterDismiss={() => getRenameTrigger(tab.id)}
+              focusAfterDismiss={() => actions.getTrigger(tab.id)}
             />
           )}
         />

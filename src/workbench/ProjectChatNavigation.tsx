@@ -1,7 +1,6 @@
 import { Folder } from "../ui/leanIcons";
 import {
   memo,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -117,29 +116,26 @@ export const ProjectChatNavigation = memo(function ProjectChatNavigation({
       pendingFocusId.current = null;
     }
   }, [renamingChatId]);
-  const closeRename = useCallback((chatId: string) => {
-    pendingFocusId.current = chatId;
-    setRenamingChatId(null);
-  }, []);
-  const handleActionMenuChange = useCallback(
-    (chatId: string, open: boolean) =>
-      setActionMenuChatId(open ? chatId : null),
-    [],
-  );
-  const handleStartRename = useCallback(
-    (chatId: string) => setRenamingChatId(chatId),
-    [],
-  );
-  const registerRenameTrigger = useCallback(
-    (chatId: string, node: HTMLButtonElement | null) => {
-      if (node) renameTriggerRefs.current.set(chatId, node);
-      else renameTriggerRefs.current.delete(chatId);
-    },
-    [],
-  );
-  const getRenameTrigger = useCallback(
-    (chatId: string) => renameTriggerRefs.current.get(chatId) ?? null,
-    [],
+  const hoverCard = useRailHoverCard();
+  const rowActions = useMemo(
+    () => ({
+      hoverShow: hoverCard.show,
+      hoverHide: hoverCard.hide,
+      actionMenu: (chatId: string, open: boolean) =>
+        setActionMenuChatId(open ? chatId : null),
+      startRename: (chatId: string) => setRenamingChatId(chatId),
+      closeRename: (chatId: string) => {
+        pendingFocusId.current = chatId;
+        setRenamingChatId(null);
+      },
+      regTrigger: (chatId: string, node: HTMLButtonElement | null) => {
+        if (node) renameTriggerRefs.current.set(chatId, node);
+        else renameTriggerRefs.current.delete(chatId);
+      },
+      getTrigger: (chatId: string) =>
+        renameTriggerRefs.current.get(chatId) ?? null,
+    }),
+    [hoverCard.hide, hoverCard.show],
   );
   useHeldRailChatScope();
   const interactions = useAgentRailInteractions();
@@ -168,7 +164,6 @@ export const ProjectChatNavigation = memo(function ProjectChatNavigation({
       : (s.projects.find((p) => p.id === projectId)?.name ??
         (s.project?.id === projectId ? s.project.name : undefined)),
   );
-  const hoverCard = useRailHoverCard();
   const projectTransitioning = useWorkbenchStore((s) => s.projectTransitioning);
   const parentChatStatus = useParentChatStatus();
   const rows = useMemo<NormalizedRow[]>(() => {
@@ -297,10 +292,9 @@ export const ProjectChatNavigation = memo(function ProjectChatNavigation({
             : null;
         const needsInput =
           attention === "input" || awaitingInputIds.has(tab.id);
-        const approvalLabel = needsInput
+        const approval = needsInput
           ? "Needs input"
           : sessionRailPill(awaitingApprovalIds.has(tab.id), attention);
-        const inlinePill = needsInput ? "" : approvalLabel;
         return (
           <ProjectChatRow
             key={row.key}
@@ -311,28 +305,21 @@ export const ProjectChatNavigation = memo(function ProjectChatNavigation({
             recent={row.recent}
             renaming={renamingChatId === tab.id}
             focused={focused}
-            pairedUnfocused={pairedUnfocused}
-            canSplitRow={canSplitRow}
-            viewedChatId={viewedChatId}
-            activeTabId={activeTabId}
+            paired={pairedUnfocused}
+            canSplit={canSplitRow}
+            viewedId={viewedChatId}
+            activeId={activeTabId}
             status={status}
-            trailingState={trailingState}
-            inlinePill={inlinePill}
-            approvalLabel={approvalLabel}
+            trailing={trailingState}
+            approval={approval}
             needsInput={needsInput}
-            projectTransitioning={projectTransitioning}
+            transitioning={projectTransitioning}
             archiveDisabled={archiveDisabled}
             archiveError={archiveError}
-            actionMenuOpen={actionMenuChatId === tab.id}
+            menuOpen={actionMenuChatId === tab.id}
             subtitle={row.subtitle}
-            activeRowRef={activeRowRef}
-            onHoverShow={hoverCard.show}
-            onHoverHide={hoverCard.hide}
-            onActionMenuChange={handleActionMenuChange}
-            onStartRename={handleStartRename}
-            onCloseRename={closeRename}
-            onRegisterRenameTrigger={registerRenameTrigger}
-            getRenameTrigger={getRenameTrigger}
+            activeRef={activeRowRef}
+            actions={rowActions}
           />
         );
       })}

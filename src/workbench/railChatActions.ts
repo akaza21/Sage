@@ -3,10 +3,11 @@ import { usePinnedAgentChatOwner } from "../app/agentChatOwner";
 import { useWorkbenchStore } from "../app/store";
 import { markChatUnread } from "../features/chat/acp/chatReadMarks";
 import {
+  getActiveSplitSnapshot,
   loadAgentChatSplitStore,
+  subscribeActiveSplitSnapshot,
   useActiveSplitSnapshot,
 } from "./agentChatSplit";
-import { useAgentChatSplitStore } from "./agentChatSplitStore";
 import {
   clearAgentRailUnread,
   markAgentRailUnread,
@@ -42,8 +43,13 @@ export function useRailHoverCard() {
         hide();
       }
     });
-    const unsubSplit = useAgentChatSplitStore.subscribe((state, prev) => {
-      if (state.persistentPair !== prev.persistentPair) hide();
+    let previousPair = getActiveSplitSnapshot().pair;
+    const unsubSplit = subscribeActiveSplitSnapshot(() => {
+      const nextPair = getActiveSplitSnapshot().pair;
+      if (nextPair !== previousPair) {
+        previousPair = nextPair;
+        hide();
+      }
     });
     return () => {
       events.forEach((ev) => window.removeEventListener(ev, hide, true));

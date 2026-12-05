@@ -32,6 +32,13 @@ const beforeRepositories: ProjectRepositoryStatus = {
 
 const afterRepositories: ProjectRepositoryStatus = {
   ...beforeRepositories,
+  roots: [
+    {
+      ...beforeRepositories.roots[0]!,
+      remotes: ["origin", "upstream"],
+      elapsedMs: 2,
+    },
+  ],
   elapsedMs: 2,
 };
 

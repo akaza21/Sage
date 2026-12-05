@@ -204,24 +204,29 @@ fn expired_and_abandoned_optional_captures_never_commit_or_keep_staging() {
 #[test]
 fn saturated_optional_capture_workers_skip_fifth_capture_without_losing_capacity() {
     let _capture_guard = crate::turn_workspace::capture_test_lock();
-    let (committed, commits) = sync_channel(8);
+    let workers = crate::turn_workspace::MAX_CONCURRENT_CAPTURES;
+    let (committed, commits) = sync_channel(workers + 4);
     let (handle, runner) = JournalHandle::new(RecordingStore(committed));
     let database = crate::database::open_database(std::path::Path::new(":memory:")).unwrap();
     let handle = handle.with_workspace_tracking(database);
     let (cleanup, started, exited) =
         CaptureActor::start(&handle, runner, Arc::new(|_, _, _| Ok(())));
     let mut tickets = Vec::new();
-    for chat in ["one", "two", "three", "four"] {
+    for index in 0..workers {
         tickets.push(
             handle
-                .enqueue_one(JournalLane::Control, terminal(chat), 0)
+                .enqueue_one(
+                    JournalLane::Control,
+                    terminal(&format!("worker-{index}")),
+                    0,
+                )
                 .unwrap(),
         );
         started.recv_timeout(Duration::from_secs(5)).unwrap();
     }
-    assert_eq!(handle.retained_counts(), (0, 4));
+    assert_eq!(handle.retained_counts(), (0, workers));
     let mut held = Vec::new();
-    for _ in 4..control_count_limit() {
+    for _ in workers..control_count_limit() {
         let mut batch = handle.batch(JournalLane::Control).unwrap();
         batch.push(mutation("reserved")).unwrap();
         held.push(batch);
@@ -231,14 +236,14 @@ fn saturated_optional_capture_workers_skip_fifth_capture_without_losing_capacity
         Err(JournalError::Capacity { lane: "control" })
     ));
     drop(held.pop());
-    let fifth = handle
-        .enqueue_one(JournalLane::Control, terminal("fifth"), 0)
+    let overflow = handle
+        .enqueue_one(JournalLane::Control, terminal("overflow"), 0)
         .unwrap();
     assert_eq!(
         commits.recv_timeout(Duration::from_secs(2)).unwrap(),
-        "fifth:terminal"
+        "overflow:terminal"
     );
-    fifth.blocking_committed().unwrap();
+    overflow.blocking_committed().unwrap();
     handle
         .enqueue_one(JournalLane::Data, mutation("probe"), 0)
         .unwrap()
@@ -249,7 +254,7 @@ fn saturated_optional_capture_workers_skip_fifth_capture_without_losing_capacity
         Err(std::sync::mpsc::TryRecvError::Empty)
     ));
     drop(held);
-    assert_eq!(handle.retained_counts().1, 4);
+    assert_eq!(handle.retained_counts().1, workers);
     handle.close_when_drained();
     cleanup.release();
     for ticket in tickets {

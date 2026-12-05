@@ -1,6 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
 import type { AcpChatPage } from "../../domain/acpProjection";
+
+const noopSubscribe = () => () => {};
+const nullSnapshot = () => null;
 
 export function useChangesPage(
   suppliedPage: AcpChatPage | null,
@@ -9,25 +12,24 @@ export function useChangesPage(
   const [heldSuppliedPage, setHeldSuppliedPage] = useState<AcpChatPage | null>(
     () => suppliedPage,
   );
-  const [storePage, setStorePage] = useState<AcpChatPage | null>(() =>
-    storeChatId ? acpProjectionStoreFor(storeChatId).getState().page : null,
+  const subscribe = useCallback(
+    (onChange: () => void) =>
+      storeChatId
+        ? acpProjectionStoreFor(storeChatId).subscribe(onChange)
+        : noopSubscribe(),
+    [storeChatId],
   );
-  useEffect(() => {
-    if (!storeChatId) {
-      setStorePage(null);
-      return;
-    }
-    const store = acpProjectionStoreFor(storeChatId);
-    setStorePage(store.getState().page);
-    return store.subscribe((state) => {
-      setStorePage((prev) => (prev === state.page ? prev : state.page));
-    });
-  }, [storeChatId]);
+  const getSnapshot = useCallback(
+    () =>
+      storeChatId
+        ? acpProjectionStoreFor(storeChatId).getState().page
+        : nullSnapshot(),
+    [storeChatId],
+  );
+  const storePage = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   const refresh = () => {
     if (suppliedPage !== null) setHeldSuppliedPage(suppliedPage);
-    else if (storeChatId)
-      setStorePage(acpProjectionStoreFor(storeChatId).getState().page);
   };
 
   return {

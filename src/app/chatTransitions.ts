@@ -177,7 +177,7 @@ export function createChatTransitionContext(
     }
     if (!projectId || matchesProjectIntent(get(), generation, projectId)) {
       if (!sameProject) set({ projectTransitioning: false });
-      if (!rootsUnchanged) {
+      if (!(options?.sameProjectLayoutOnly && rootsUnchanged)) {
         try {
           // The watcher loads with the first Project, off the startup path.
           const { bindWorkspaceNotifyFromState } =

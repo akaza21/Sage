@@ -58,14 +58,18 @@ export function publishActiveSplitSnapshot(
   listeners.forEach((l) => l());
 }
 
-const getSnapshot = () => snapshot;
-const subscribe = (l: () => void) => {
+export const getActiveSplitSnapshot = () => snapshot;
+export const subscribeActiveSplitSnapshot = (l: () => void) => {
   listeners.add(l);
   return () => void listeners.delete(l);
 };
 
 export const useActiveSplitSnapshot = () =>
-  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  useSyncExternalStore(
+    subscribeActiveSplitSnapshot,
+    getActiveSplitSnapshot,
+    getActiveSplitSnapshot,
+  );
 
 export const loadAgentChatSplitStore = () => import("./agentChatSplitStore");
 

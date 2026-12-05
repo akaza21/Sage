@@ -49,19 +49,9 @@ export function useAgentDesktopSidebarWidths(
   });
 
   useEffect(() => {
-    let rafId = 0;
-    const resize = () => {
-      if (rafId) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = 0;
-        setViewportWidth(window.innerWidth);
-      });
-    };
+    const resize = () => setViewportWidth(window.innerWidth);
     window.addEventListener("resize", resize);
-    return () => {
-      window.removeEventListener("resize", resize);
-      if (rafId) cancelAnimationFrame(rafId);
-    };
+    return () => window.removeEventListener("resize", resize);
   }, []);
 
   const previewWidth = useCallback(

@@ -1773,15 +1773,14 @@ it("cancels a retained draft's retry when the user leaves and returns during its
     activeTabId: previousId,
   }));
   let release!: () => void;
-  vi.spyOn(workspaceNotify, "bindWorkspaceNotifyFromState")
-    .mockResolvedValue(undefined)
-    .mockResolvedValueOnce(undefined)
-    .mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          release = resolve;
-        }),
-    );
+  const activate = vi.mocked(ports.chat.activateChat).getMockImplementation()!;
+  vi.mocked(ports.chat.activateChat).mockImplementationOnce(async (...args) => {
+    const result = await activate(...args);
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return result;
+  });
   mount();
   await settleLazyModules();
   let reloading!: Promise<void>;

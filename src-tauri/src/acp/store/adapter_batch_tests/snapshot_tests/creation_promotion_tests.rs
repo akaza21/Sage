@@ -210,18 +210,29 @@ impl Harness {
     }
 
     fn changes(&self) -> Vec<FileChangeProjection> {
-        load_chat_page(&self.fixture.connection, project(), chat(), None)
-            .unwrap()
-            .turns
-            .as_slice()
-            .iter()
-            .flat_map(|turn| turn.items.as_slice())
-            .filter_map(|item| match &item.content {
-                ItemContent::FileChangeDiff { changes, .. } => Some(changes.as_slice().to_vec()),
-                _ => None,
-            })
-            .flatten()
-            .collect()
+        let mut out = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = load_chat_page(&self.fixture.connection, project(), chat(), cursor).unwrap();
+            out.extend(
+                page.turns
+                    .as_slice()
+                    .iter()
+                    .flat_map(|turn| turn.items.as_slice())
+                    .filter_map(|item| match &item.content {
+                        ItemContent::FileChangeDiff { changes, .. } => {
+                            Some(changes.as_slice().to_vec())
+                        }
+                        _ => None,
+                    })
+                    .flatten(),
+            );
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        out
     }
 
     fn only_change(&self) -> FileChangeProjection {

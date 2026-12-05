@@ -333,6 +333,9 @@ const REQUIRED_DYNAMIC_FACADES = [
   "src/workbench/TitleBarEditorControls.tsx",
   // The shared tooltip installs once the window is idle after startup.
   "src/ui/tooltips.ts",
+  // Guardrail 4 performance diagnostics overlay loads only on Ctrl+Shift+Alt+D.
+  "src/app/PerfDiagnosticsOverlay.tsx",
+  "src/app/perfDiagnostics.ts",
 ].sort();
 
 const ORDINARY_DYNAMIC_FACADES = [

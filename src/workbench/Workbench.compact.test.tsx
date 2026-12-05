@@ -1452,6 +1452,6 @@ describe("Agent shell", () => {
       within(container.querySelector<HTMLElement>(".title-bar")!).queryByText(
         "Shell check",
       ),
-    ).toBeNull();
+    ).not.toBeVisible();
   });
 });

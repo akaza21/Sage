@@ -2,7 +2,7 @@ import type {
   ProjectRepositoryStatus,
   RootRepositoryStatus,
 } from "../domain/repository";
-import { recordGitStatusElapsed } from "./perfDiagnostics";
+import { recordGitStatusElapsed } from "./perfDiagnosticsStore";
 
 /**
  * Keeps what did not change, so a refresh that finds nothing new re-renders

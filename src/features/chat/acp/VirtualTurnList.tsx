@@ -13,9 +13,11 @@ import type { TurnProjection } from "../../../domain/acp";
 import type { TurnListHost, VirtualTurnTarget } from "../chatScroll";
 import type { VirtualTurnBlock } from "./turnPresentationBlocks";
 import {
-  bsearch,
+  anchorAt,
   computeBlockLayout,
+  visibleWindow,
   type BlockLayout,
+  type SavedAnchor,
 } from "./virtualTurnLayout";
 
 const ESTIMATED_ROW_HEIGHT = 264;
@@ -23,45 +25,6 @@ const listTop = (l: HTMLElement, sp: HTMLElement) =>
   l.getBoundingClientRect().top - sp.getBoundingClientRect().top + sp.scrollTop;
 const atEnd = (sp: HTMLElement) =>
   sp.scrollHeight - sp.scrollTop - sp.clientHeight <= 1;
-
-type SavedAnchor = readonly [key: string, turnId: string, inset: number];
-
-function anchorAt(
-  blocks: readonly VirtualTurnBlock[],
-  blockOffsets: readonly number[],
-  relTop: number,
-): SavedAnchor | null {
-  if (!blocks.length) return null;
-  const target = Math.max(0, relTop + 16);
-  const i = bsearch(
-    Math.max(0, blocks.length - 1),
-    (m) => blockOffsets[m + 1]! - (blocks[m]![3] ? 24 : 12) <= target,
-  );
-  const b = blocks[i];
-  return b ? [b[0], b[1].id, blockOffsets[i]! - relTop] : null;
-}
-
-function visibleWindow(
-  blockOffsets: readonly number[],
-  blockCount: number,
-  top0: number,
-  vh: number,
-): readonly [number, number] {
-  const totalHeight = blockOffsets[blockCount]!;
-  const top = Number.isFinite(top0)
-    ? Math.max(0, top0)
-    : Math.max(0, totalHeight - vh);
-  const start = Math.max(
-    0,
-    bsearch(blockOffsets.length - 1, (m) => blockOffsets[m]! < top - vh) - 1,
-  );
-  const end = Math.min(
-    blockCount,
-    bsearch(blockOffsets.length - 1, (m) => blockOffsets[m]! < top + 2 * vh) +
-      1,
-  );
-  return [start, end];
-}
 
 export function VirtualTurnList({
   turns,
@@ -164,8 +127,21 @@ export function VirtualTurnList({
     }
     st.lt = scrollport.scrollTop;
     const height = scrollport.clientHeight;
+    const offs = st.ly[0];
+    const [curStart, curEnd] = st.win;
+    if (
+      event &&
+      !navigationAnchor.current &&
+      Number.isFinite(st.vp[0]) &&
+      st.vp[1] === height &&
+      curEnd > curStart &&
+      (curStart === 0 || (offs[curStart] ?? 0) <= nextTop - height * 0.15) &&
+      (curEnd >= st.b.length || (offs[curEnd] ?? 0) >= nextTop + height * 1.15)
+    ) {
+      return;
+    }
     const [nextStart, nextEnd] = visibleWindow(
-      st.ly[0],
+      offs,
       st.b.length,
       nextTop,
       height,

@@ -416,13 +416,14 @@ fn compaction_never_reuses_an_issued_snapshot_revision() {
 #[test]
 fn evolving_one_item_retains_exactly_32_immutable_versions_then_summary_only() {
     let mut fixture = snapshot_fixture();
-    for version in 1..=33 {
+    let limit = sage_core::limits::DIFFS_PER_TURN;
+    for version in 1..=(limit + 1) {
         apply_adapter_inbound_batch(
             &mut fixture.connection,
             pair_batch(&fixture.owner, "file", "old", &format!("new-{version}")),
         )
         .unwrap();
-        assert_eq!(pair_count(&fixture), version.min(32));
+        assert_eq!(pair_count(&fixture), version.min(limit));
         assert_reconciled(&fixture);
     }
     let payload: String = fixture

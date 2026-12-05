@@ -15,7 +15,7 @@ use sage_db::{
 use crate::acp::migration;
 use crate::side_chat_storage::SideChatStore;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-lane"))]
 pub(crate) fn open_database(path: &Path) -> AppResult<Database> {
     open_database_with_limits(path, StorageLimits::production())
 }
@@ -47,7 +47,7 @@ pub(crate) fn schedule_deferred_image_gc(database: Database) {
     });
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "native-lane"))]
 fn open_database_with_limits(path: &Path, storage_limits: StorageLimits) -> AppResult<Database> {
     open_database_inner(path, storage_limits, true)
 }

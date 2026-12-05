@@ -1,4 +1,4 @@
-import { useContext, useEffect } from "react";
+import { useContext, useEffect, useLayoutEffect } from "react";
 import { useStore } from "zustand";
 
 import {
@@ -77,6 +77,26 @@ export function useAcpChatProjection(
     if (!boundChatId || externallyOwned) return;
     return () => releaseAcpProjectionStore(boundChatId);
   }, [boundChatId, externallyOwned]);
+
+  useLayoutEffect(() => {
+    if (externallyOwned) return;
+    if (!enabled || !projectId || !resolvedChatId || projectTransitioning) {
+      return;
+    }
+    store.getState().activateScope({
+      projectId: projectId as SageProjectId,
+      projectGeneration: String(projectGeneration) as ProjectGeneration,
+      chatId: resolvedChatId as SageChatId,
+    });
+  }, [
+    enabled,
+    externallyOwned,
+    projectGeneration,
+    projectId,
+    projectTransitioning,
+    resolvedChatId,
+    store,
+  ]);
 
   useEffect(() => {
     const s = store.getState();
@@ -205,6 +225,13 @@ export function useAcpChatProjection(
 
   if (!enabled || projectTransitioning || !projectId || !resolvedChatId) {
     return null;
+  }
+  if (mode === "subscribe") {
+    return projectionScope?.projectId === projectId &&
+      projectionScope.projectGeneration === String(projectGeneration) &&
+      projectionScope.chatId === resolvedChatId
+      ? page
+      : null;
   }
   if (
     projectionScope?.projectId === projectId &&

@@ -2,7 +2,6 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
-import { installPerfDiagnosticsShortcut } from "./perfDiagnostics";
 import "../styles/global.css";
 import "../styles/shared-controls.css";
 import "../styles/searchable-picker-bounded-popover.css";
@@ -36,7 +35,28 @@ import "../styles/settings-surface.css";
 import "../styles/editor-highlight-language.css";
 
 export function mountApp(root: HTMLElement) {
-  installPerfDiagnosticsShortcut();
+  window.addEventListener("keydown", (event) => {
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      event.shiftKey &&
+      event.altKey &&
+      event.key.toLowerCase() === "d"
+    ) {
+      event.preventDefault();
+      void import("./perfDiagnostics").then((m) =>
+        m.togglePerfDiagnosticsOverlay(),
+      );
+    }
+  });
+  try {
+    if (localStorage.getItem("sage:perf-overlay") === "1") {
+      void import("./perfDiagnostics").then((m) =>
+        m.togglePerfDiagnosticsOverlay(true),
+      );
+    }
+  } catch {
+    /* ignore storage errors */
+  }
   createRoot(root).render(
     <StrictMode>
       <App />

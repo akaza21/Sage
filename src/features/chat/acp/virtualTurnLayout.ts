@@ -41,3 +41,42 @@ export function computeBlockLayout(
   turnOffsets[turnCount] = y;
   return [blockOffsets, turnOffsets, blockIndexByKey, firstBlockByTurnId];
 }
+
+export type SavedAnchor = readonly [key: string, turnId: string, inset: number];
+
+export function anchorAt(
+  blocks: readonly VirtualTurnBlock[],
+  blockOffsets: readonly number[],
+  relTop: number,
+): SavedAnchor | null {
+  if (!blocks.length) return null;
+  const target = Math.max(0, relTop + 16);
+  const i = bsearch(
+    Math.max(0, blocks.length - 1),
+    (m) => blockOffsets[m + 1]! - (blocks[m]![3] ? 24 : 12) <= target,
+  );
+  const b = blocks[i];
+  return b ? [b[0], b[1].id, blockOffsets[i]! - relTop] : null;
+}
+
+export function visibleWindow(
+  blockOffsets: readonly number[],
+  blockCount: number,
+  top0: number,
+  vh: number,
+): readonly [number, number] {
+  const totalHeight = blockOffsets[blockCount]!;
+  const top = Number.isFinite(top0)
+    ? Math.max(0, top0)
+    : Math.max(0, totalHeight - vh);
+  const start = Math.max(
+    0,
+    bsearch(blockOffsets.length - 1, (m) => blockOffsets[m]! < top - vh) - 1,
+  );
+  const end = Math.min(
+    blockCount,
+    bsearch(blockOffsets.length - 1, (m) => blockOffsets[m]! < top + 2 * vh) +
+      1,
+  );
+  return [start, end];
+}

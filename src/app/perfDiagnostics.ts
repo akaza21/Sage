@@ -1,13 +1,14 @@
-import type { ProjectRepositoryStatus } from "../domain/repository";
+import {
+  MAX_PERF_SAMPLES,
+  notifyPerfDiagnostics,
+  perfDiagnosticsData,
+  recordGitStatusElapsed,
+  type GitStatusSample,
+} from "./perfDiagnosticsStore";
 
-const MAX_SAMPLES = 32;
+export { recordGitStatusElapsed, type GitStatusSample };
+
 const STORAGE_FLAG = "sage:perf-overlay";
-
-export interface GitStatusSample {
-  elapsedMs: number;
-  roots: readonly { rootId: string; elapsedMs: number }[];
-  at: number;
-}
 
 export interface LongTaskSample {
   durationMs: number;
@@ -28,18 +29,11 @@ export interface PerfDiagnosticsSnapshot {
   longTaskSamples: readonly LongTaskSample[];
 }
 
-const gitStatusSamples: GitStatusSample[] = [];
 const longTaskSamples: LongTaskSample[] = [];
-let gitStatusCount = 0;
 let longTaskCount = 0;
 let longTaskMaxMs = 0;
 let observerStarted = false;
 let longTaskSupported = false;
-const listeners = new Set<() => void>();
-
-function notify() {
-  for (const listener of listeners) listener();
-}
 
 function percentile(values: readonly number[], p: number): number | null {
   if (values.length === 0) return null;
@@ -49,23 +43,6 @@ function percentile(values: readonly number[], p: number): number | null {
     Math.max(0, Math.ceil((p / 100) * sorted.length) - 1),
   );
   return Math.round(sorted[index]! * 10) / 10;
-}
-
-export function recordGitStatusElapsed(status: ProjectRepositoryStatus): void {
-  if (!Number.isFinite(status.elapsedMs)) return;
-  gitStatusCount += 1;
-  gitStatusSamples.push({
-    elapsedMs: status.elapsedMs,
-    roots: status.roots.map((root) => ({
-      rootId: root.rootId,
-      elapsedMs: root.elapsedMs,
-    })),
-    at: Date.now(),
-  });
-  if (gitStatusSamples.length > MAX_SAMPLES) {
-    gitStatusSamples.splice(0, gitStatusSamples.length - MAX_SAMPLES);
-  }
-  notify();
 }
 
 export function ensureLongTaskObserver(): void {
@@ -87,11 +64,11 @@ export function ensureLongTaskObserver(): void {
           startTime: Math.round(entry.startTime),
           name: entry.name || "self",
         });
-        if (longTaskSamples.length > MAX_SAMPLES) {
-          longTaskSamples.splice(0, longTaskSamples.length - MAX_SAMPLES);
+        if (longTaskSamples.length > MAX_PERF_SAMPLES) {
+          longTaskSamples.splice(0, longTaskSamples.length - MAX_PERF_SAMPLES);
         }
       }
-      if (listeners.size > 0) notify();
+      if (perfDiagnosticsData.listeners.size > 0) notifyPerfDiagnostics();
     });
     observer.observe({ type: "longtask", buffered: true });
   } catch {
@@ -100,6 +77,7 @@ export function ensureLongTaskObserver(): void {
 }
 
 export function getPerfDiagnosticsSnapshot(): PerfDiagnosticsSnapshot {
+  const { gitStatusSamples, gitStatusCount } = perfDiagnosticsData;
   const gitValues = gitStatusSamples.map((sample) => sample.elapsedMs);
   const taskValues = longTaskSamples.map((sample) => sample.durationMs);
   return {
@@ -118,19 +96,19 @@ export function getPerfDiagnosticsSnapshot(): PerfDiagnosticsSnapshot {
 
 export function subscribePerfDiagnostics(listener: () => void): () => void {
   ensureLongTaskObserver();
-  listeners.add(listener);
+  perfDiagnosticsData.listeners.add(listener);
   return () => {
-    listeners.delete(listener);
+    perfDiagnosticsData.listeners.delete(listener);
   };
 }
 
 export function resetPerfDiagnosticsForTest(): void {
-  gitStatusSamples.length = 0;
+  perfDiagnosticsData.gitStatusSamples.length = 0;
   longTaskSamples.length = 0;
-  gitStatusCount = 0;
+  perfDiagnosticsData.gitStatusCount = 0;
   longTaskCount = 0;
   longTaskMaxMs = 0;
-  notify();
+  notifyPerfDiagnostics();
 }
 
 let overlayMounted = false;
@@ -149,28 +127,12 @@ export async function togglePerfDiagnosticsOverlay(
   }
   overlayMounted = true;
   ensureLongTaskObserver();
-  const [{ createElement }, { createRoot }, { PerfDiagnosticsPanel }] =
-    await Promise.all([
-      import("react"),
-      import("react-dom/client"),
-      import("./PerfDiagnosticsOverlay"),
-    ]);
+  const { mountPerfDiagnosticsPanel } =
+    await import("./PerfDiagnosticsOverlay");
   if (!overlayMounted) return false;
-  const host = document.createElement("div");
-  host.dataset.perfDiagnosticsHost = "true";
-  document.body.appendChild(host);
-  const root = createRoot(host);
-  root.render(
-    createElement(PerfDiagnosticsPanel, {
-      onClose: () => {
-        void togglePerfDiagnosticsOverlay(false);
-      },
-    }),
-  );
-  unmountOverlay = () => {
-    root.unmount();
-    host.remove();
-  };
+  unmountOverlay = mountPerfDiagnosticsPanel(() => {
+    void togglePerfDiagnosticsOverlay(false);
+  });
   return true;
 }
 

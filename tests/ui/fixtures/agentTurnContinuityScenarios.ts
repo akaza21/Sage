@@ -199,13 +199,13 @@ export function registerAgentTurnContinuityScenarios() {
     ).toHaveAttribute("data-project-id", JOURNEY_IDS.projectB);
     const acceptedGammaOwner = {
       projectId: JOURNEY_IDS.projectB,
-      projectGeneration: 9,
+      projectGeneration: 8,
       nativeTransitionEpoch: 9,
       activeTabId: JOURNEY_IDS.gamma,
       pinnedAgentChatOwner: JOURNEY_IDS.gamma,
       gammaScope: {
         projectId: JOURNEY_IDS.projectB,
-        projectGeneration: "9",
+        projectGeneration: "8",
         chatId: JOURNEY_IDS.gamma,
       },
       gammaProjection: {
@@ -244,13 +244,13 @@ export function registerAgentTurnContinuityScenarios() {
     ).toBeEnabled();
     expect((await audit(page)).workbench).toMatchObject({
       projectId: JOURNEY_IDS.projectA,
-      projectGeneration: 11,
+      projectGeneration: 9,
       nativeTransitionEpoch: 11,
       activeTabId: JOURNEY_IDS.alpha,
       pinnedAgentChatOwner: JOURNEY_IDS.alpha,
       alphaScope: {
         projectId: JOURNEY_IDS.projectA,
-        projectGeneration: "11",
+        projectGeneration: "9",
         chatId: JOURNEY_IDS.alpha,
       },
     });

@@ -67,7 +67,7 @@ export function acpProjectionStoreFor(
       return useAcpProjectionStore;
     }
   }
-  const store = createAcpProjectionStore();
+  const store = createAcpProjectionStore({ sharedCache: true });
   slots.set(chatId, store);
   notifyRegistryListeners();
   return store;

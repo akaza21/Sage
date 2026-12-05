@@ -166,7 +166,8 @@ pub(super) fn emit_response(
             "codexHome": if shape == "initializeObserved" {
                 std::env::temp_dir().to_string_lossy().into_owned()
             } else {
-                std::env::var("CODEX_HOME").map_err(|_| FixtureError::InvalidArguments)?
+                std::env::var("CODEX_HOME")
+                    .unwrap_or_else(|_| std::env::temp_dir().to_string_lossy().into_owned())
             },
             "platformFamily": "windows",
             "platformOs": "windows"

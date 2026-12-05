@@ -647,16 +647,8 @@ fn creating_a_chat_is_atomic_isolated_and_survives_restart() {
 #[test]
 fn durable_chat_capacity_rejects_creation_without_changing_the_layout() {
     let (database, project_id, first_chat_id) = database_with_project();
-    for ordinal in 1..LIMITS.durable.chats_per_project as i64 {
-        insert_empty_chat(
-            &database,
-            &project_id,
-            &format!("chat-capacity-{ordinal}"),
-            ordinal,
-        );
-    }
-    let snapshot = database.bootstrap_snapshot().unwrap();
-    let first_tab = snapshot
+    let initial = database.bootstrap_snapshot().unwrap();
+    let first_tab = initial
         .tabs
         .iter()
         .find(|tab| tab.id == first_chat_id)
@@ -667,9 +659,25 @@ fn durable_chat_capacity_rejects_creation_without_changing_the_layout() {
             project_id: project_id.clone(),
             tabs: vec![first_tab.clone()],
             active_tab_id: Some(first_chat_id.clone()),
-            selected_root_id: snapshot.selected_root_id,
-            selected_resource: snapshot.selected_resource,
+            selected_root_id: initial.selected_root_id,
+            selected_resource: initial.selected_resource,
         })
+        .unwrap();
+    // Simulate a project already at its durable chat ceiling without tripping
+    // the 64-open-tab or 64-archived-chat bootstrap snapshot limits.
+    database
+        .connection()
+        .execute(
+            "UPDATE acp_project_usage SET chat_count=?1,revision=revision+1 WHERE project_id=?2",
+            rusqlite::params![LIMITS.durable.chats_per_project as i64, &project_id],
+        )
+        .unwrap();
+    database
+        .connection()
+        .execute(
+            "UPDATE acp_store_usage SET chat_count=?1,revision=revision+1 WHERE singleton=1",
+            rusqlite::params![LIMITS.durable.chats_per_project as i64],
+        )
         .unwrap();
     let before = database.bootstrap_snapshot().unwrap();
 
@@ -683,7 +691,12 @@ fn durable_chat_capacity_rejects_creation_without_changing_the_layout() {
         })
         .unwrap_err();
 
-    assert!(error.to_string().contains("64-Chat limit"));
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("{}-Chat limit", LIMITS.durable.chats_per_project)),
+        "unexpected error: {error}"
+    );
     let after = database.bootstrap_snapshot().unwrap();
     assert_eq!(after.tabs.len(), 1);
     assert_eq!(after.active_tab_id.as_deref(), Some(first_chat_id.as_str()));

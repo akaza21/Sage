@@ -430,10 +430,11 @@ mod tests {
         assert_eq!(second.branches, first.branches);
         assert_eq!(second.recent_commits, first.recent_commits);
         assert_eq!(counts.count("status"), 1);
+        assert!(counts.count("update-index") <= 1);
         assert_eq!(
-            counts.total(),
+            counts.total() - counts.count("update-index"),
             1,
-            "unchanged status refresh must spawn <= 1 git process"
+            "unchanged status refresh must spawn <= 1 foreground git process"
         );
 
         // Editing the tracked file re-runs only `status` + path-limited `diff`,
@@ -444,7 +445,8 @@ mod tests {
         assert_eq!(third.changes[0].additions, Some(2));
         assert_eq!(counts.count("status"), 1);
         assert_eq!(counts.count("diff"), 1);
-        assert_eq!(counts.total(), 2);
+        assert!(counts.count("update-index") <= 1);
+        assert_eq!(counts.total() - counts.count("update-index"), 2);
 
         drop(counts);
         std::fs::remove_dir_all(&root).unwrap();

@@ -452,17 +452,21 @@ describe("FileSurface durability cadence", () => {
       title: "shared.ts",
       resource: secondResource,
     };
+    const firstState = firstView.state;
     act(() => {
       setReadyEditor(secondTab, "shared content");
       rerender(<FileSurface tab={secondTab} />);
     });
 
-    expect(destroy).toHaveBeenCalledOnce();
+    // EditorStateCache reuses the mounted EditorView across tab switches while
+    // swapping to a distinct EditorState keyed by full Resource identity.
+    expect(destroy).not.toHaveBeenCalled();
     const secondEditor = await screen.findByRole("textbox", {
       name: "Edit src/shared.ts",
     });
     const secondView = viewForEditor(secondEditor);
-    expect(secondView).not.toBe(firstView);
+    expect(secondView).toBe(firstView);
+    expect(secondView.state).not.toBe(firstState);
 
     fireEvent.keyDown(secondEditor, { key: "z", ctrlKey: true });
 

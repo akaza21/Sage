@@ -44,7 +44,7 @@ impl AcpService {
         &self,
         session: &SageAgentSessionId,
     ) -> Option<SessionConfig> {
-        choices::restored(&self.database.connection(), session)
+        choices::restored(&self.database.read_connection(), session)
             .inspect_err(|error| tracing::warn!(?error, "stored session config was not read"))
             .ok()
             .flatten()
@@ -54,7 +54,7 @@ impl AcpService {
         &self,
         session: &SageAgentSessionId,
     ) -> Option<SessionConfig> {
-        choices::stored_only(&self.database.connection(), session)
+        choices::stored_only(&self.database.read_connection(), session)
             .inspect_err(|error| tracing::warn!(?error, "stored session config was not read"))
             .ok()
             .flatten()
