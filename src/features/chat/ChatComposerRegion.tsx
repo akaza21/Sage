@@ -106,15 +106,15 @@ export function ChatComposerRegion(props: ChatComposerRegionProps) {
     disabledReasonId,
     onTextChange,
   );
-  const queueing = activeTurn && queueAvailable && !composerDisabled;
   const dispatchBlocked =
     composerDisabled ||
     sendBlocked ||
-    (!queueing && actionBusy) ||
+    actionBusy ||
     (activeTurn && !queueAvailable) ||
     imageUploading ||
     imageInput.sendBlocked ||
     paste.blocksSend;
+  const queueing = activeTurn && queueAvailable && !composerDisabled;
   const hasContent = Boolean(
     text.trim() || attachedContext.length || paste.revision,
   );

@@ -12,7 +12,7 @@ export type {
   TurnProjection,
   TurnSessionActivity,
 } from "./acpProjection";
-import type { AcpChatPage } from "./acpProjection";
+import type { AcpChatPage, AcpItem } from "./acpProjection";
 import type { AcpSessionAction } from "./acpSessionAction";
 import type { AttachedContext } from "./attachedContext";
 export type { AcpReviewTarget, AcpSessionAction } from "./acpSessionAction";
@@ -347,6 +347,16 @@ export interface AcpProjectionChangedEvent {
   chatId: SageChatId;
   sessionId: SageAgentSessionId;
   projectionRevision: ProjectionRevision;
+}
+
+export interface AcpProjectionDeltaEvent {
+  projectId: SageProjectId;
+  chatId: SageChatId;
+  sessionId: SageAgentSessionId;
+  projectionRevision: ProjectionRevision;
+  turnId: SageTurnId;
+  turnRevision?: EntityRevision;
+  items: readonly AcpItem[];
 }
 
 type AcpCommandFailureDetail =

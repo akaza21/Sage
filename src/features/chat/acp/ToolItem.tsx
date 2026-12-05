@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { memo, useId } from "react";
 import { type AcpItem } from "../../../domain/acp";
 import { type ResourceRef } from "../../../domain/workbench";
 import type { AgentArtifactOpenIntent } from "../../../domain/agentArtifact";
@@ -21,7 +21,7 @@ export interface ToolItemProps {
   onOpenResource?: (resource: ResourceRef, target: OpenResourceTarget) => void;
 }
 
-export function ToolItem({
+export const ToolItem = memo(function ToolItem({
   item,
   compact = false,
   allowBrowse = true,
@@ -133,4 +133,4 @@ export function ToolItem({
       ) : null}
     </article>
   );
-}
+});

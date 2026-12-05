@@ -1,8 +1,17 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
+import { compareDecimalRevision } from "../../../app/acpProjectionMerge";
+import { applyDeltaToPage } from "./acpProjectionDelta";
+import {
+  peekAcpProjectionStore,
+  peekCachedAcpPage,
+  subscribeAcpProjectionRegistry,
+} from "../../../app/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../../app/store";
 import type {
+  AcpChatPage,
   AcpProjectionChangedEvent,
+  AcpProjectionDeltaEvent,
   ProjectGeneration,
   SageChatId,
   SageProjectId,
@@ -35,14 +44,45 @@ export function useAcpChatLiveSnapshot(
   const active = Boolean(
     enabled && projectId && chatId && !projectTransitioning,
   );
+  const sharedStore = useSyncExternalStore(
+    subscribeAcpProjectionRegistry,
+    () => (active ? peekAcpProjectionStore(chatId) : null),
+  );
+  const sharedPage = useSyncExternalStore(
+    (notify) => (sharedStore ? sharedStore.subscribe(notify) : () => undefined),
+    () => {
+      if (!sharedStore || !projectId) return null;
+      const page = sharedStore.getState().page;
+      return page?.projectId === projectId && page.chatId === chatId
+        ? page
+        : null;
+    },
+  );
+  const sharedSnapshot = useMemo(
+    () => (sharedPage ? projectChatLiveSnapshot(chatId, sharedPage) : null),
+    [chatId, sharedPage],
+  );
+
+  const cachedPage =
+    active && projectId && !sharedStore
+      ? (peekCachedAcpPage(projectId, chatId)?.page ?? null)
+      : null;
+  const cachedSnapshot = useMemo(
+    () => (cachedPage ? projectChatLiveSnapshot(chatId, cachedPage) : null),
+    [cachedPage, chatId],
+  );
 
   useEffect(() => {
-    if (!active || !projectId) {
+    if (!active || !projectId || sharedStore) {
       return;
     }
 
     let disposed = false;
     let unlisten: (() => void) | null = null;
+    let currentPage: AcpChatPage | null =
+      peekCachedAcpPage(projectId, chatId)?.page ?? null;
+    let lastDelta: { sessionId: string; projectionRevision: string } | null =
+      null;
 
     const refresh = coalescedRefresh(
       () =>
@@ -54,17 +94,48 @@ export function useAcpChatLiveSnapshot(
         })
           .then((page) => {
             if (disposed || page.chatId !== chatId) return;
+            currentPage = page;
             setSnapshot(projectChatLiveSnapshot(chatId, page));
           })
           .catch(() => {
-            if (!disposed) setSnapshot(null);
+            if (!disposed) {
+              currentPage = null;
+              setSnapshot(null);
+            }
           }),
       {
         onThrow: () => {
-          if (!disposed) setSnapshot(null);
+          if (!disposed) {
+            currentPage = null;
+            setSnapshot(null);
+          }
         },
       },
     );
+
+    const onDelta = (event: AcpProjectionDeltaEvent) => {
+      if (
+        disposed ||
+        event.projectId !== projectId ||
+        event.chatId !== chatId ||
+        !currentPage
+      ) {
+        return;
+      }
+      const cmp = compareDecimalRevision(
+        event.projectionRevision,
+        currentPage.projectionRevision,
+      );
+      if (cmp === null || cmp <= 0) return;
+      const patched = applyDeltaToPage(currentPage, event);
+      if (!patched) return;
+      currentPage = patched;
+      lastDelta = {
+        sessionId: event.sessionId,
+        projectionRevision: event.projectionRevision,
+      };
+      setSnapshot(projectChatLiveSnapshot(chatId, patched));
+    };
 
     const onChange = (event: AcpProjectionChangedEvent) => {
       if (
@@ -74,12 +145,28 @@ export function useAcpChatLiveSnapshot(
       ) {
         return;
       }
+      if (
+        lastDelta &&
+        lastDelta.sessionId === event.sessionId &&
+        (compareDecimalRevision(
+          event.projectionRevision,
+          lastDelta.projectionRevision,
+        ) ?? -1) <= 0
+      ) {
+        return;
+      }
       refresh.schedule();
     };
 
-    void acpDesktop
-      .subscribeProjectionChanges(onChange)
-      .then((disposeListener) => {
+    void Promise.allSettled([
+      acpDesktop.subscribeProjectionDeltas(onDelta),
+      acpDesktop.subscribeProjectionChanges(onChange),
+    ])
+      .then((listeners) => {
+        const disposeListener = () =>
+          listeners.forEach((listener) => {
+            if (listener.status === "fulfilled") listener.value();
+          });
         if (disposed) {
           disposeListener();
           return;
@@ -96,7 +183,10 @@ export function useAcpChatLiveSnapshot(
       refresh.dispose();
       unlisten?.();
     };
-  }, [active, chatId, nativeTransitionEpoch, projectId]);
+  }, [active, chatId, nativeTransitionEpoch, projectId, sharedStore]);
 
-  return active && snapshot?.chatId === chatId ? snapshot : idle;
+  if (!active) return idle;
+  if (sharedSnapshot) return sharedSnapshot;
+  if (snapshot?.chatId === chatId) return snapshot;
+  return cachedSnapshot ?? idle;
 }

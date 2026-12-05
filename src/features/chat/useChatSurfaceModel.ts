@@ -52,7 +52,7 @@ export function useChatSurfaceModel({
   selectedModelId: string | null;
   page: AcpChatPage | null;
   discoveryPhase: HarnessDiscoveryPhase;
-  composerText: string;
+  composerText?: string;
   attachedContext: readonly AttachedContext[];
   imageUploading?: boolean;
   sending: boolean;
@@ -177,45 +177,43 @@ export function useChatSurfaceModel({
   const actionBusy = useNativeAcp ? acpActions.busy : sending;
   const legacyAttachments = !useNativeAcp && attachedContext.length > 0;
   const oversize = sizeReason(composerText, attachedContext);
-  const sendBlocked =
+  const baseSendBlocked =
     queueSavePending ||
     (useNativeAcp && chatLoadFailed) ||
-    oversize !== null ||
     imageUploading ||
     (attachedContext.some((context) => context.kind === "image") &&
       !model.imageInput.available);
-  const pendingFirstTurn = useNativeAcp && Boolean(acpActions.pendingPrompt);
+  const sendBlocked = baseSendBlocked || oversize !== null;
   const queueAvailable = !!(
     useNativeAcp &&
-    ((activeAcpTurn && liveTurnStates.has(activeAcpTurn.state)) ||
-      pendingFirstTurn) &&
+    activeAcpTurn &&
+    liveTurnStates.has(activeAcpTurn.state) &&
     canPrompt &&
+    !actionBusy &&
     !projectTransitioning &&
     !queueSavePending &&
     queuedPromptCount < MAX_QUEUED_CHAT_PROMPTS
   );
   const composerEnabled =
     canPrompt && !(useNativeAcp && chatLoadFailed) && !legacyAttachments;
-  const reason =
-    accessReason ??
-    oversize ??
-    (legacyAttachments
-      ? "Attached context requires an ACP harness. Remove it or select an ACP harness."
-      : queueSavePending
-        ? "Saving queued message."
-        : activeAcpTurn && queuedPromptCount >= MAX_QUEUED_CHAT_PROMPTS
-          ? `Queue is full (${MAX_QUEUED_CHAT_PROMPTS} messages).`
-          : queueAvailable
-            ? null
-            : composerDisabledReason({
-                ...model,
-                actionBusy,
-                activeTurn: !!activeAcpTurn,
-                chatLoadFailed,
-                chatLoading: !page && !chatLoadFailed,
-                harnessDiscoveryPhase: discoveryPhase,
-                projectTransitioning,
-              }));
+  const fallbackReason = legacyAttachments
+    ? "Attached context requires an ACP harness. Remove it or select an ACP harness."
+    : queueSavePending
+      ? "Saving queued message."
+      : activeAcpTurn && queuedPromptCount >= MAX_QUEUED_CHAT_PROMPTS
+        ? `Queue is full (${MAX_QUEUED_CHAT_PROMPTS} messages).`
+        : queueAvailable
+          ? null
+          : composerDisabledReason({
+              ...model,
+              actionBusy,
+              activeTurn: !!activeAcpTurn,
+              chatLoadFailed,
+              chatLoading: !page && !chatLoadFailed,
+              harnessDiscoveryPhase: discoveryPhase,
+              projectTransitioning,
+            });
+  const reason = accessReason ?? oversize ?? fallbackReason;
   const disabledReason =
     reason ?? (queueAvailable || canPrompt ? null : SESSION_PROMPT_REFUSAL);
   // The session's own refusal: it lacks prompts and no other reason applies,
@@ -224,10 +222,15 @@ export function useChatSurfaceModel({
     !reason && !queueAvailable && sessionRefusesPrompts;
   const submit = useCallback(
     // The composer names the batch it staged; a queued message never does.
-    (event: FormEvent, stagedRevision?: string | null) => {
+    (
+      event: FormEvent,
+      stagedRevision?: string | null,
+      submittedText?: string,
+    ) => {
       event.preventDefault();
-      if (sendBlocked) return;
-      if (activeAcpTurn || pendingFirstTurn) {
+      const text = submittedText ?? composerText;
+      if (baseSendBlocked || sizeReason(text, attachedContext) !== null) return;
+      if (activeAcpTurn) {
         if (queueAvailable && bindingId) void queuePrompt?.(bindingId, modelId);
         return;
       }
@@ -240,7 +243,7 @@ export function useChatSurfaceModel({
         )
           return;
         void acpActions.submit(
-          composerText,
+          text,
           attachedContext,
           bindingId,
           modelId,
@@ -256,16 +259,15 @@ export function useChatSurfaceModel({
       activeAcpTurn,
       actionBusy,
       attachedContext,
+      baseSendBlocked,
       bindingId,
       composerEnabled,
       composerText,
       legacyAttachments,
       modelId,
-      pendingFirstTurn,
       projectTransitioning,
       queueAvailable,
       queuePrompt,
-      sendBlocked,
       sendPrompt,
       useNativeAcp,
     ],
@@ -353,6 +355,12 @@ export function useChatSurfaceModel({
     usage,
     composerEnabled,
     sendBlocked,
+    composerSizing: {
+      accessReason,
+      baseSendBlocked,
+      fallbackReason,
+      sessionRefusesPrompts,
+    },
     queueAvailable,
     composerHotkeyEnabled:
       focused && composerEnabled && !actionBusy && !projectTransitioning,

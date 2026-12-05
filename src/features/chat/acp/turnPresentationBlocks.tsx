@@ -68,22 +68,132 @@ export type VirtualTurnBlock = [
   render: () => ReactNode,
 ];
 
+export interface TurnBlockCacheEntry {
+  turn: TurnProjection;
+  revision: TurnProjection["revision"];
+  turnIndex: number;
+  latest: boolean;
+  dayTs: number | null | undefined;
+  workspaceIncomplete: boolean;
+  onRetry: TurnRenderContext["onRetry"];
+  sessionSurface: unknown;
+  blocks: VirtualTurnBlock[];
+}
+
+export interface TurnBlocksCache {
+  shared: {
+    projectId: string;
+    chatId: string;
+    currentSessionId: string | null;
+    rootLabels: TurnRenderContext["rootLabels"];
+    workspaceChanges: TurnRenderContext["workspaceChanges"];
+    onOpenResource: TurnRenderContext["onOpenResource"];
+    onOpenInEditor: TurnRenderContext["onOpenInEditor"];
+    onReviewChanges: TurnRenderContext["onReviewChanges"];
+    countIncomplete: boolean | undefined;
+    fileSummaryInDock: boolean | undefined;
+    inherited: boolean;
+    renderCompactTurn: (turn: TurnProjection, index: number) => ReactNode;
+  } | null;
+  byTurnId: Map<string, TurnBlockCacheEntry>;
+}
+
+export function createTurnBlocksCache(): TurnBlocksCache {
+  return { shared: null, byTurnId: new Map() };
+}
+
 export function projectTurnBlocks(
   turns: readonly TurnProjection[],
   ctx: TurnRenderContext,
   renderCompactTurn: (turn: TurnProjection, index: number) => ReactNode,
+  cache?: TurnBlocksCache,
 ): VirtualTurnBlock[] {
   const blocks: VirtualTurnBlock[] = [];
   const { dayTimestamps, incompleteTurnIds, inherited = false } = ctx;
+  if (cache) {
+    const prev = cache.shared;
+    const sharedChanged =
+      !prev ||
+      prev.projectId !== ctx.page.projectId ||
+      prev.chatId !== ctx.page.chatId ||
+      prev.currentSessionId !== ctx.page.currentSessionId ||
+      prev.rootLabels !== ctx.rootLabels ||
+      prev.workspaceChanges !== ctx.workspaceChanges ||
+      prev.onOpenResource !== ctx.onOpenResource ||
+      prev.onOpenInEditor !== ctx.onOpenInEditor ||
+      prev.onReviewChanges !== ctx.onReviewChanges ||
+      prev.countIncomplete !== ctx.countIncomplete ||
+      prev.fileSummaryInDock !== ctx.fileSummaryInDock ||
+      prev.inherited !== inherited ||
+      prev.renderCompactTurn !== renderCompactTurn;
+    if (sharedChanged) {
+      cache.byTurnId.clear();
+      cache.shared = {
+        projectId: ctx.page.projectId,
+        chatId: ctx.page.chatId,
+        currentSessionId: ctx.page.currentSessionId,
+        rootLabels: ctx.rootLabels,
+        workspaceChanges: ctx.workspaceChanges,
+        onOpenResource: ctx.onOpenResource,
+        onOpenInEditor: ctx.onOpenInEditor,
+        onReviewChanges: ctx.onReviewChanges,
+        countIncomplete: ctx.countIncomplete,
+        fileSummaryInDock: ctx.fileSummaryInDock,
+        inherited,
+        renderCompactTurn,
+      };
+    }
+  }
+  const seenIds = cache ? new Set<string>() : null;
 
   turns.forEach((turn, turnIndex) => {
+    const latest = turnIndex === turns.length - 1;
+    const dayTs = dayTimestamps[turnIndex];
+    const workspaceIncomplete = incompleteTurnIds.has(turn.id);
+    const turnRetry = latest ? ctx.onRetry : undefined;
+    const turnSurface = latest ? ctx.page.sessionSurface : undefined;
+    seenIds?.add(turn.id);
+    if (cache) {
+      const hit = cache.byTurnId.get(turn.id);
+      if (
+        hit &&
+        hit.turn === turn &&
+        hit.revision === turn.revision &&
+        hit.turnIndex === turnIndex &&
+        hit.latest === latest &&
+        hit.dayTs === dayTs &&
+        hit.workspaceIncomplete === workspaceIncomplete &&
+        hit.onRetry === turnRetry &&
+        hit.sessionSurface === turnSurface
+      ) {
+        blocks.push(...hit.blocks);
+        return;
+      }
+    }
+    const turnBlocks: VirtualTurnBlock[] = [];
     const maySplit =
       turn.activities.length > ROLLUP_SPLIT_THRESHOLD ||
       (!terminalTurnStates.has(turn.state) &&
         turn.items.length > ROLLUP_SPLIT_THRESHOLD) ||
       turn.items.some(isLongAnswer);
-    const compact = () =>
-      blocks.push([
+    const storeAndPush = () => {
+      if (cache) {
+        cache.byTurnId.set(turn.id, {
+          turn,
+          revision: turn.revision,
+          turnIndex,
+          latest,
+          dayTs,
+          workspaceIncomplete,
+          onRetry: turnRetry,
+          sessionSurface: turnSurface,
+          blocks: turnBlocks,
+        });
+      }
+      blocks.push(...turnBlocks);
+    };
+    const compact = () => {
+      turnBlocks.push([
         turn.id,
         turn,
         turnIndex,
@@ -91,12 +201,13 @@ export function projectTurnBlocks(
         264,
         () => renderCompactTurn(turn, turnIndex),
       ]);
+      storeAndPush();
+    };
     if (!maySplit) {
       compact();
       return;
     }
 
-    const latest = turnIndex === turns.length - 1;
     const [
       terminal,
       workingItems,
@@ -109,13 +220,7 @@ export function projectTurnBlocks(
       answer,
       footer,
       compactHeader,
-    ] = buildTurnParts(
-      turn,
-      ctx,
-      inherited,
-      latest,
-      incompleteTurnIds.has(turn.id),
-    );
+    ] = buildTurnParts(turn, ctx, inherited, latest, workspaceIncomplete);
     const text = finalAnswer?.payload.text;
     const chunks =
       text && text.length > ANSWER_SPLIT_THRESHOLD
@@ -145,7 +250,7 @@ export function projectTurnBlocks(
       estimatedHeight: number,
       render: () => ReactNode,
     ) =>
-      blocks.push([
+      turnBlocks.push([
         `${turn.id}:${suffix}`,
         turn,
         turnIndex,
@@ -154,7 +259,6 @@ export function projectTurnBlocks(
         render,
       ]);
 
-    const dayTs = dayTimestamps[turnIndex];
     if (dayTs != null) {
       push("day", 36, () => <TurnDaySeparator timestamp={dayTs} />);
     }
@@ -201,9 +305,16 @@ export function projectTurnBlocks(
       ));
     }
 
-    const last = blocks[blocks.length - 1]!;
+    const last = turnBlocks[turnBlocks.length - 1]!;
     last[3] = true;
+    storeAndPush();
   });
+
+  if (cache && seenIds) {
+    for (const key of cache.byTurnId.keys()) {
+      if (!seenIds.has(key)) cache.byTurnId.delete(key);
+    }
+  }
 
   return blocks;
 }

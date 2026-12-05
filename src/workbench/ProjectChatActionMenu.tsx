@@ -34,6 +34,8 @@ const ActionsPart = lazyParts<typeof ActionsChunk>(() =>
   ]).then(([chunk]) => chunk),
 );
 const preloadMenu = () => void preloadAgentHeaderMenu().catch(() => undefined);
+const preloadRowActions = () =>
+  void ActionsPart.preload().catch(() => undefined);
 export interface ProjectChatMenuProps {
   chatId: string;
   chatTitle: string;
@@ -81,6 +83,8 @@ export function ProjectChatActionMenu(props: ProjectChatMenuProps) {
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
+        onPointerEnter={preloadRowActions}
+        onFocus={preloadRowActions}
         onClick={() => {
           setOpeningFocus("first");
           onOpenChange(!open);

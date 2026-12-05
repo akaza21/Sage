@@ -11,7 +11,8 @@ import type { EndedPage } from "./endedSession";
 // A chat's own access (live or drafted), its menu, errors, modes and icons
 // load off the chat path. The chunk reports what the trigger shows; until
 // then it shows the default, and the same trigger stays mounted throughout.
-const ChatAccess = lazy(() => import("./ChatAccessSelection"));
+import { preloadChatAccess } from "./composerPreload";
+const ChatAccess = lazy(preloadChatAccess);
 
 export interface AccessView {
   candidates: readonly SessionAccessModeCapability[];

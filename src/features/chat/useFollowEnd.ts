@@ -65,6 +65,8 @@ export function useFollowEnd({
   const [jumpKey, setJumpKey] = useState("");
   const showJumpToLatest: boolean | "activity" =
     jumpKey === `${ownerKey}:a` ? "activity" : jumpKey === `${ownerKey}:1`;
+  const followKeyRef = useRef(followKey);
+  const jumpKeyRef = useRef(jumpKey);
   const frameRef = useRef<number | null>(null);
   const jumpingRef = useRef(false);
   // Own anchor steps keep following until arrival, reader input, backward
@@ -81,8 +83,10 @@ export function useFollowEnd({
   const followedHeightRef = useRef(Infinity);
 
   useEffect(() => {
+    followKeyRef.current = followKey;
+    jumpKeyRef.current = jumpKey;
     followingEndRef.current = followingEnd;
-  }, [followingEnd]);
+  }, [followKey, jumpKey, followingEnd]);
 
   const cancelFrame = useCallback(() => {
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
@@ -101,19 +105,25 @@ export function useFollowEnd({
   const setFollow = useCallback(
     (following: boolean) => {
       followingEndRef.current = following;
-      setFollowKey(`${ownerKey}:${following ? 1 : 0}`);
+      const next = `${ownerKey}:${following ? 1 : 0}`;
+      if (followKeyRef.current === next) return;
+      followKeyRef.current = next;
+      setFollowKey(next);
     },
     [ownerKey],
   );
   const setJump = useCallback(
-    (visible: boolean | "activity") =>
-      setJumpKey(
+    (visible: boolean | "activity") => {
+      const next =
         visible === "activity"
           ? `${ownerKey}:a`
           : visible
             ? `${ownerKey}:1`
-            : "",
-      ),
+            : "";
+      if (jumpKeyRef.current === next) return;
+      jumpKeyRef.current = next;
+      setJumpKey(next);
+    },
     [ownerKey],
   );
   const jumpFor = useCallback(

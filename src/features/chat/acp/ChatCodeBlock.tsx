@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Copy, Check } from "../../../ui/leanIcons";
 import {
   editorLanguageForPath,
@@ -13,7 +20,7 @@ const LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
   rust: "rs",
 };
 
-export function ChatCodeBlock({
+export const ChatCodeBlock = memo(function ChatCodeBlock({
   language,
   source,
   streaming = false,
@@ -156,4 +163,4 @@ export function ChatCodeBlock({
       </pre>
     </section>
   );
-}
+});

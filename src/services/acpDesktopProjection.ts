@@ -5,14 +5,20 @@ import {
   type GetAcpChatPageRequest,
   type TurnState,
   type AcpProjectionChangedEvent,
+  type AcpProjectionDeltaEvent,
 } from "../domain/acp";
 import {
   isOneOf,
   isRecord,
+  safeCounter,
   safeIdentifier,
+  safeList,
   safeText,
   safeTimestamp,
 } from "./acpDesktopGuards";
+import { safeItem } from "./acpDesktopResponseItems";
+
+const MAX_DELTA_ITEMS = 8;
 
 export function safeProjectionChanged(
   value: unknown,
@@ -40,6 +46,57 @@ export function safeProjectionChanged(
     sessionId,
     projectionRevision,
   } as AcpProjectionChangedEvent;
+}
+
+export function safeProjectionDelta(
+  value: unknown,
+): AcpProjectionDeltaEvent | null {
+  if (!isRecord(value)) return null;
+  const projectId = safeIdentifier(value.projectId);
+  const chatId = safeIdentifier(value.chatId);
+  const sessionId = safeIdentifier(value.sessionId);
+  const turnId = safeIdentifier(value.turnId);
+  const projectionRevision = safeCounter(value.projectionRevision, false);
+  const turnRevision =
+    value.turnRevision === undefined
+      ? undefined
+      : safeCounter(value.turnRevision, true);
+  const items = safeList(value.items, MAX_DELTA_ITEMS, safeItem);
+  if (
+    !projectId ||
+    !chatId ||
+    !sessionId ||
+    !turnId ||
+    !projectionRevision ||
+    turnRevision === null ||
+    !items ||
+    items.length === 0 ||
+    items.some(
+      (item) =>
+        item.projectId !== projectId ||
+        item.chatId !== chatId ||
+        item.sessionId !== sessionId ||
+        item.turnId !== turnId,
+    )
+  ) {
+    return null;
+  }
+  return {
+    projectId: projectId as AcpProjectionDeltaEvent["projectId"],
+    chatId: chatId as AcpProjectionDeltaEvent["chatId"],
+    sessionId: sessionId as AcpProjectionDeltaEvent["sessionId"],
+    projectionRevision:
+      projectionRevision as AcpProjectionDeltaEvent["projectionRevision"],
+    turnId: turnId as AcpProjectionDeltaEvent["turnId"],
+    ...(turnRevision
+      ? {
+          turnRevision: turnRevision as NonNullable<
+            AcpProjectionDeltaEvent["turnRevision"]
+          >,
+        }
+      : {}),
+    items,
+  };
 }
 
 export function safeChatStatus(value: unknown): AcpChatStatus | null {

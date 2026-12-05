@@ -41,6 +41,28 @@ function anchorAt(
   return b ? [b[0], b[1].id, blockOffsets[i]! - relTop] : null;
 }
 
+function visibleWindow(
+  blockOffsets: readonly number[],
+  blockCount: number,
+  top0: number,
+  vh: number,
+): readonly [number, number] {
+  const totalHeight = blockOffsets[blockCount]!;
+  const top = Number.isFinite(top0)
+    ? Math.max(0, top0)
+    : Math.max(0, totalHeight - vh);
+  const start = Math.max(
+    0,
+    bsearch(blockOffsets.length - 1, (m) => blockOffsets[m]! < top - vh) - 1,
+  );
+  const end = Math.min(
+    blockCount,
+    bsearch(blockOffsets.length - 1, (m) => blockOffsets[m]! < top + 2 * vh) +
+      1,
+  );
+  return [start, end];
+}
+
 export function VirtualTurnList({
   turns,
   blocks: suppliedBlocks,
@@ -87,6 +109,8 @@ export function VirtualTurnList({
     e: false,
     lt: null as number | null,
     vp: [Infinity, 700] as readonly [number, number],
+    win: [0, 0] as readonly [number, number],
+    lo: null as number | null,
     ly: null as unknown as BlockLayout,
     b: blocks as readonly VirtualTurnBlock[],
   });
@@ -116,18 +140,10 @@ export function VirtualTurnList({
   }, [blockIndexByKey, blocks, layout]);
 
   const [top0, vh] = viewport;
-  const top = Number.isFinite(top0)
-    ? Math.max(0, top0)
-    : Math.max(0, totalHeight - vh);
-  const start = Math.max(
-    0,
-    bsearch(blockOffsets.length - 1, (m) => blockOffsets[m]! < top - vh) - 1,
-  );
-  const end = Math.min(
-    blocks.length,
-    bsearch(blockOffsets.length - 1, (m) => blockOffsets[m]! < top + 2 * vh) +
-      1,
-  );
+  const [start, end] = visibleWindow(blockOffsets, blocks.length, top0, vh);
+  useLayoutEffect(() => {
+    stRef.current.win = [start, end];
+  }, [start, end]);
 
   const port = () => listRef.current?.closest<HTMLElement>(".message-list");
   const readViewport = useCallback((event?: Event) => {
@@ -135,7 +151,8 @@ export function VirtualTurnList({
     const list = listRef.current;
     const scrollport = port();
     if (!list || !scrollport) return;
-    const nextTop = scrollport.scrollTop - listTop(list, scrollport);
+    if (!event || st.lo === null) st.lo = listTop(list, scrollport);
+    const nextTop = scrollport.scrollTop - st.lo;
     if (
       !navigationAnchor.current &&
       (event || st.p || st.lt !== null) &&
@@ -147,11 +164,20 @@ export function VirtualTurnList({
     }
     st.lt = scrollport.scrollTop;
     const height = scrollport.clientHeight;
+    const [nextStart, nextEnd] = visibleWindow(
+      st.ly[0],
+      st.b.length,
+      nextTop,
+      height,
+    );
     if (
-      st.vp[1] !== height ||
-      Math.abs(nextTop - st.vp[0]) >= Math.max(120, height / 3)
+      nextStart !== st.win[0] ||
+      nextEnd !== st.win[1] ||
+      !Number.isFinite(st.vp[0]) ||
+      st.vp[1] !== height
     ) {
       st.vp = [nextTop, height];
+      st.win = [nextStart, nextEnd];
       setViewport(st.vp);
     }
   }, []);

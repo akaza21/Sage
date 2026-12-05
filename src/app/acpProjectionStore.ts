@@ -10,23 +10,32 @@ import type {
   AcpChatPage,
   AcpPageCursor,
   AcpProjectionChangedEvent,
+  AcpProjectionDeltaEvent,
   ProjectGeneration,
   SageChatId,
   SageProjectId,
-  TurnProjection,
 } from "../domain/acp";
+import {
+  evictCachedAcpPage,
+  peekCachedAcpPage,
+  writeCachedAcpPage,
+} from "./acpProjectionCache";
 import {
   compareDecimalRevision,
   mergeHistoryPage,
   mergeNewestPage,
   retainUnchangedTurns,
+  sameNoticeTuple,
 } from "./acpProjectionMerge";
-import { pageByteLength } from "./acpProjectionBytes";
+import {
+  MAX_RETAINED_BYTES,
+  MAX_RETAINED_ITEMS,
+  MAX_RETAINED_TURNS,
+  trimToByteLimit,
+} from "./acpProjectionBytes";
 import { errorField, loadSlot, rejectedRevision } from "./acpProjectionLoads";
 
-export const MAX_RETAINED_TURNS = 100;
-export const MAX_RETAINED_ITEMS = 1_000;
-export const MAX_RETAINED_BYTES = 8 * 1024 * 1024;
+export { MAX_RETAINED_BYTES, MAX_RETAINED_ITEMS, MAX_RETAINED_TURNS };
 
 const MAX_REQUEST_SEQUENCE = Number.MAX_SAFE_INTEGER;
 
@@ -50,6 +59,9 @@ export type ProjectionCommitDisposition =
 export type ProjectionNoticeDisposition =
   "queued" | "coalesced" | "ignoredStale" | "requiresBootstrap";
 
+export type ProjectionDeltaDisposition =
+  "applied" | "ignoredStale" | "requiresRefresh";
+
 interface AcpProjectionState {
   scope: AcpProjectionScope | null;
   page: AcpChatPage | null;
@@ -60,6 +72,7 @@ interface AcpProjectionState {
   historyLoad: AcpPageLoadIntent | null;
   requestSequence: number;
   pendingChange: AcpProjectionChangedEvent | null;
+  lastDelta: { sessionId: string; projectionRevision: string } | null;
   pendingConfigChange: AcpSessionConfigChangedV1 | null;
   enqueueSessionConfigChange: (
     scope: AcpProjectionScope,
@@ -84,11 +97,18 @@ interface AcpProjectionState {
     scope: AcpProjectionScope,
     page: AcpChatPage,
   ) => ProjectionCommitDisposition;
+  applyProjectionDelta: (
+    event: AcpProjectionDeltaEvent,
+    patchPage: (
+      current: AcpChatPage,
+      event: AcpProjectionDeltaEvent,
+    ) => AcpChatPage | null,
+  ) => ProjectionDeltaDisposition;
   enqueueProjectionChange: (
     event: AcpProjectionChangedEvent,
   ) => ProjectionNoticeDisposition;
   takeProjectionChange: () => AcpProjectionChangedEvent | null;
-  clear: () => void;
+  clear: (keepCache?: boolean) => void;
 }
 
 function sameScope(
@@ -100,93 +120,6 @@ function sameScope(
     left.projectGeneration === right.projectGeneration &&
     left.chatId === right.chatId
   );
-}
-
-function sameNoticeTuple(
-  left: AcpProjectionChangedEvent,
-  right: AcpProjectionChangedEvent,
-): boolean {
-  return (
-    left.projectId === right.projectId &&
-    left.chatId === right.chatId &&
-    left.sessionId === right.sessionId
-  );
-}
-
-function countItems(turns: readonly TurnProjection[]): number {
-  return turns.reduce((total, turn) => total + turn.items.length, 0);
-}
-
-function countActivities(turns: readonly TurnProjection[]): number {
-  return turns.reduce((total, turn) => total + turn.activities.length, 0);
-}
-
-function capTurnAndItemCounts(
-  turns: readonly TurnProjection[],
-): TurnProjection[] {
-  const retained = turns.slice(-MAX_RETAINED_TURNS);
-
-  let overflow = countItems(retained) - MAX_RETAINED_ITEMS;
-  for (let index = 0; overflow > 0 && index < retained.length; index += 1) {
-    const turn = retained[index];
-    const remove = Math.min(overflow, turn.items.length);
-    retained[index] = { ...turn, items: turn.items.slice(remove) };
-    overflow -= remove;
-  }
-  return retained;
-}
-
-function trimToByteLimit(page: AcpChatPage): {
-  page: AcpChatPage;
-  retainedBytes: number;
-  retentionIncomplete: boolean;
-} {
-  const sourceTurnCount = page.turns.length;
-  const sourceItemCount = countItems(page.turns);
-  const sourceActivityCount = countActivities(page.turns);
-  let turns = capTurnAndItemCounts(page.turns);
-  let candidate = { ...page, turns };
-  let retainedBytes = pageByteLength(candidate);
-  while (retainedBytes > MAX_RETAINED_BYTES && turns.length > 1) {
-    const excessRatio = (retainedBytes - MAX_RETAINED_BYTES) / retainedBytes;
-    const remove = Math.max(1, Math.floor(turns.length * excessRatio));
-    turns = turns.slice(remove);
-    candidate = { ...candidate, turns };
-    retainedBytes = pageByteLength(candidate);
-  }
-
-  while (
-    retainedBytes > MAX_RETAINED_BYTES &&
-    turns.length === 1 &&
-    turns[0].items.length > 0
-  ) {
-    const turn = turns[0];
-    const excessRatio = (retainedBytes - MAX_RETAINED_BYTES) / retainedBytes;
-    const remove = Math.max(1, Math.floor(turn.items.length * excessRatio));
-    turns = [{ ...turn, items: turn.items.slice(remove) }];
-    candidate = { ...candidate, turns };
-    retainedBytes = pageByteLength(candidate);
-  }
-
-  while (
-    retainedBytes > MAX_RETAINED_BYTES &&
-    turns.length === 1 &&
-    turns[0].activities.length > 0
-  ) {
-    const turn = turns[0];
-    turns = [{ ...turn, activities: turn.activities.slice(1) }];
-    candidate = { ...candidate, turns };
-    retainedBytes = pageByteLength(candidate);
-  }
-
-  return {
-    page: candidate,
-    retainedBytes,
-    retentionIncomplete:
-      turns.length < sourceTurnCount ||
-      countItems(turns) < sourceItemCount ||
-      countActivities(turns) < sourceActivityCount,
-  };
 }
 
 /**
@@ -212,6 +145,7 @@ const initialState = {
   historyLoad: null,
   requestSequence: 0,
   pendingChange: null,
+  lastDelta: null,
   pendingConfigChange: null,
   error: null,
   historyError: null,
@@ -226,6 +160,7 @@ const initialState = {
   | "historyLoad"
   | "requestSequence"
   | "pendingChange"
+  | "lastDelta"
   | "pendingConfigChange"
   | "error"
   | "historyError"
@@ -237,12 +172,24 @@ export function createAcpProjectionStore() {
     ...initialState,
 
     activateScope: (scope) => {
-      if (sameScope(get().scope, scope)) return;
+      const state = get();
+      if (sameScope(state.scope, scope)) return;
+      const sameChat =
+        state.page &&
+        state.page.projectId === scope.projectId &&
+        state.page.chatId === scope.chatId
+          ? {
+              page: state.page,
+              retainedBytes: state.retainedBytes,
+              retentionIncomplete: state.retentionIncomplete,
+            }
+          : peekCachedAcpPage(scope.projectId, scope.chatId);
       set({
         ...initialState,
         scope,
-        requestSequence: get().requestSequence,
-        loadNonce: get().loadNonce,
+        ...(sameChat ?? {}),
+        requestSequence: state.requestSequence,
+        loadNonce: state.loadNonce,
       });
     },
 
@@ -299,11 +246,18 @@ export function createAcpProjectionStore() {
       const retained = source
         ? trimToByteLimit(preserveNewerConfig(state.page, source))
         : retainNewest(state.page, page);
-      set({
-        page: retainUnchangedTurns(state.page, retained.page),
+      const nextPage = retainUnchangedTurns(state.page, retained.page);
+      const retentionIncomplete =
+        state.retentionIncomplete || retained.retentionIncomplete;
+      writeCachedAcpPage({
+        page: nextPage,
         retainedBytes: retained.retainedBytes,
-        retentionIncomplete:
-          state.retentionIncomplete || retained.retentionIncomplete,
+        retentionIncomplete,
+      });
+      set({
+        page: nextPage,
+        retainedBytes: retained.retainedBytes,
+        retentionIncomplete,
         ...settled,
       });
       return "accepted";
@@ -344,15 +298,58 @@ export function createAcpProjectionStore() {
       }
       if (!sameRevisionOwner(state.page, page)) return "ignoredStaleIntent";
       const retained = retainNewest(state.page, page);
-      set({
-        page: retainUnchangedTurns(state.page, retained.page),
+      const nextPage = retainUnchangedTurns(state.page, retained.page);
+      const retentionIncomplete =
+        state.retentionIncomplete || retained.retentionIncomplete;
+      writeCachedAcpPage({
+        page: nextPage,
         retainedBytes: retained.retainedBytes,
-        retentionIncomplete:
-          state.retentionIncomplete || retained.retentionIncomplete,
+        retentionIncomplete,
+      });
+      set({
+        page: nextPage,
+        retainedBytes: retained.retainedBytes,
+        retentionIncomplete,
         activeLoad: null,
         error: null,
       });
       return "accepted";
+    },
+
+    applyProjectionDelta: (event, patchPage) => {
+      const state = get();
+      if (
+        state.scope?.projectId !== event.projectId ||
+        state.scope.chatId !== event.chatId
+      )
+        return "ignoredStale";
+      if (!state.page) return "requiresRefresh";
+      const cmp = compareDecimalRevision(
+        event.projectionRevision,
+        state.page.projectionRevision,
+      );
+      if (cmp === null || cmp <= 0) return "ignoredStale";
+      const patched = patchPage(state.page, event);
+      if (!patched) return "requiresRefresh";
+      const retained = trimToByteLimit(patched);
+      const retentionIncomplete =
+        state.retentionIncomplete || retained.retentionIncomplete;
+      writeCachedAcpPage({
+        page: retained.page,
+        retainedBytes: retained.retainedBytes,
+        retentionIncomplete,
+      });
+      set({
+        page: retained.page,
+        retainedBytes: retained.retainedBytes,
+        retentionIncomplete,
+        lastDelta: {
+          sessionId: event.sessionId,
+          projectionRevision: event.projectionRevision,
+        },
+        error: null,
+      });
+      return "applied";
     },
 
     enqueueProjectionChange: (event) => {
@@ -360,20 +357,27 @@ export function createAcpProjectionStore() {
       if (
         state.scope?.projectId !== event.projectId ||
         state.scope.chatId !== event.chatId
-      ) {
+      )
         return "ignoredStale";
-      }
+      if (
+        state.lastDelta?.sessionId === event.sessionId &&
+        (compareDecimalRevision(
+          event.projectionRevision,
+          state.lastDelta.projectionRevision,
+        ) ?? -1) <= 0
+      )
+        return "ignoredStale";
       const pending = state.pendingChange;
       if (!pending) {
         set({ pendingChange: event });
         return "queued";
       }
       if (!sameNoticeTuple(pending, event)) return "requiresBootstrap";
-      const comparison = compareDecimalRevision(
+      const cmp = compareDecimalRevision(
         event.projectionRevision,
         pending.projectionRevision,
       );
-      if (comparison === null || comparison <= 0) return "ignoredStale";
+      if (cmp === null || cmp <= 0) return "ignoredStale";
       set({ pendingChange: event });
       return "coalesced";
     },
@@ -414,8 +418,13 @@ export function createAcpProjectionStore() {
       if (pending) set({ pendingConfigChange: null });
       return pending;
     },
-    clear: () =>
-      set({ ...initialState, requestSequence: get().requestSequence }),
+    clear: (keepCache = false) => {
+      const state = get();
+      if (!keepCache && state.scope) {
+        evictCachedAcpPage(state.scope.projectId, state.scope.chatId);
+      }
+      set({ ...initialState, requestSequence: state.requestSequence });
+    },
   }));
 }
 

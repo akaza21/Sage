@@ -196,7 +196,7 @@ export function turnPropsUnchanged(
     left.fileSummaryInDock === right.fileSummaryInDock &&
     left.onOpenResource === right.onOpenResource &&
     left.onOpenInEditor === right.onOpenInEditor &&
-    left.onRetry === right.onRetry &&
+    (!(left.latest || right.latest) || left.onRetry === right.onRetry) &&
     left.onReviewChanges === right.onReviewChanges
   );
 }

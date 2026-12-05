@@ -1,4 +1,4 @@
-import { useContext, useRef } from "react";
+import { useCallback, useContext, useLayoutEffect, useRef } from "react";
 import { useRetainedElement } from "../../ui/useRetainedElement";
 import {
   AgentSessionChromeContext,
@@ -6,7 +6,7 @@ import {
 } from "../../app/agentChatOwner";
 import { useWorkbenchStore } from "../../app/store";
 import { composerProblem } from "./ComposerStatusNotices";
-import { ChatComposerRegion } from "./ChatComposerRegion";
+import { BoundChatComposerRegion } from "./BoundChatComposerRegion";
 import { ChatTranscript } from "./ChatTranscript";
 import { useUsageRequest } from "./acp/useUsageRequest";
 import {
@@ -25,10 +25,9 @@ import { isSideChatId } from "../../workbench/sideChatState";
 import { isNewProjectChat } from "./newProjectChat";
 import { useAgentSessionChromePublisher } from "./useAgentSessionChromePublisher";
 import { useApprovalSlot } from "./useApprovalSlot";
-import { useBoundChatComposer } from "./useBoundChatComposer";
+import { useBoundChatComposerMeta } from "./useBoundChatComposer";
 import { useChatHarnessSelection } from "./useChatHarnessSelection";
 import { useChatSurfaceModel } from "./useChatSurfaceModel";
-import { useFollowEnd } from "./useFollowEnd";
 import { useTerminalTurnFocus } from "./useTerminalTurnFocus";
 import {
   restoredSessionConfigView,
@@ -39,6 +38,8 @@ const SessionHeaderPart = lazyParts<typeof SessionHeaderChunk>(
   () => import("./ChatSessionHeader"),
 );
 import { SlashPart } from "./composerLazyParts";
+
+const EMPTY_PROJECT_ROOTS = [] as const;
 
 export function ChatSurface({ chatId }: { chatId?: string } = {}) {
   const focusedChatId = usePinnedAgentChatOwner();
@@ -55,7 +56,6 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
     chooseModel,
   } = useChatHarnessSelection(chatId);
   const {
-    composerText,
     attachedContext,
     imagePreviews,
     imageUploading,
@@ -69,7 +69,7 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
     queuePrompt,
     updateQueuedPrompt,
     steerQueuedPrompt,
-  } = useBoundChatComposer(chatId, acpPage ?? null);
+  } = useBoundChatComposerMeta(chatId, acpPage ?? null);
   const projectTransitioning = useWorkbenchStore((s) => s.projectTransitioning);
   const epoch = useWorkbenchStore((state) => state.nativeTransitionEpoch);
   const project = useWorkbenchStore((state) => state.project);
@@ -105,13 +105,11 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
     sessionHarnessId,
     accessTarget,
     sessionModelId,
-    sessionPromptUnavailable,
     usage,
     composerEnabled,
-    sendBlocked,
+    composerSizing,
     queueAvailable,
     composerHotkeyEnabled,
-    disabledReason,
     imageInput,
     submit,
     closeSession,
@@ -126,7 +124,6 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
     selectedModelId,
     page: acpPage,
     discoveryPhase,
-    composerText,
     attachedContext,
     imageUploading,
     sending,
@@ -178,32 +175,52 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
       ? pendingFirstSend.text.trim()
       : "") ||
       null);
-  const { showJumpToLatest, updateFollowEnd, jumpToLatest } = useFollowEnd({
-    ownerKey: chatId ?? "primary",
-    revision: `${messages.length}:${acpPage?.projectionRevision ?? ""}${optimisticPrompt ? ":1" : ""}`,
-    running: Boolean(activeAcpTurn || optimisticPrompt),
-    transcriptRef: messageListRef,
-    contentRef: transcriptContentRef,
-    endRef,
-  });
-  const sessionAction = (kind: keyof typeof sessionActions) => {
-    const action = sessionActions[kind];
-    return useNativeAcp &&
-      !actionBusy &&
-      !projectTransitioning &&
-      sessionActionAvailable(acpPage, action.kind)
-      ? () => void acpActions.runSessionAction(action)
-      : undefined;
-  };
+  const canSessionAction = (kind: keyof typeof sessionActions) =>
+    useNativeAcp &&
+    !actionBusy &&
+    !projectTransitioning &&
+    sessionActionAvailable(acpPage, sessionActions[kind].kind);
   const retry = acpPage && latestRetryPrompt(acpPage);
-  // Offered only while idle and with a retry (see onRetry), and it closes over
-  // that same render's values.
-  const retryLastTurn = () => {
-    if (retry!.action) return void acpActions.runSessionAction(retry!.action);
+  const latestActionsRef = useRef({ acpActions, retry, setComposerText });
+  useLayoutEffect(() => {
+    latestActionsRef.current = { acpActions, retry, setComposerText };
+  });
+  const retryLastTurn = useCallback(() => {
+    const { retry: r, acpActions: a } = latestActionsRef.current;
+    if (!r) return;
+    if (r.action) return void a.runSessionAction(r.action);
     // Retry resends what that turn carried, never the next one's paste.
-    const { prompt, bindingId, modelId, turnId } = retry!;
-    void acpActions.submit(prompt, [], bindingId, modelId, { retryOf: turnId });
-  };
+    void a.submit(r.prompt, [], r.bindingId, r.modelId, { retryOf: r.turnId });
+  }, []);
+  const reviewChanges = useCallback(
+    () =>
+      void latestActionsRef.current.acpActions.runSessionAction(
+        sessionActions.reviewChanges,
+      ),
+    [],
+  );
+  const compactSession = useCallback(
+    () =>
+      void latestActionsRef.current.acpActions.runSessionAction(
+        sessionActions.compact,
+      ),
+    [],
+  );
+  const selectStarter = useCallback((prompt: string) => {
+    latestActionsRef.current.setComposerText(prompt);
+    composerRef.current?.focus();
+  }, []);
+  const canRetry = Boolean(
+    useNativeAcp &&
+    !projectTransitioning &&
+    !actionBusy &&
+    !activeAcpTurn &&
+    retry &&
+    (!retry.action || sessionActionAvailable(acpPage, retry.action.kind)),
+  );
+  const canReviewChanges = canSessionAction("reviewChanges");
+  const canCompact = canSessionAction("compact");
+  const followEndRevision = `${messages.length}:${acpPage?.projectionRevision ?? ""}${optimisticPrompt ? ":1" : ""}`;
 
   useTerminalTurnFocus({
     page: acpPage,
@@ -223,7 +240,6 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
     ...acpHistory,
     retentionIncomplete: acpRetentionIncomplete,
   });
-  const pendingPrompt = acpActions.pendingPrompt?.trim();
   const boundSession =
     acpPage?.sessions.find(
       (session) => session.id === acpPage.currentSessionId,
@@ -263,42 +279,32 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         transcriptRef={messageListRef}
         contentRef={transcriptContentRef}
         endRef={endRef}
-        onScroll={updateFollowEnd}
         projectTransitioning={projectTransitioning}
         project={project}
         useNativeAcp={useNativeAcp}
         page={acpPage}
         focused={focused}
-        projectRoots={project?.roots ?? []}
+        projectRoots={project?.roots ?? EMPTY_PROJECT_ROOTS}
         retentionIncomplete={acpRetentionIncomplete}
         onOpenResource={openResource}
         onOpenInEditor={openResourceInEditor}
         {...acpHistory}
         messages={messages}
         developmentSimulator={selectedHarness?.source === "development"}
-        onRetry={
-          useNativeAcp &&
-          !projectTransitioning &&
-          !actionBusy &&
-          !activeAcpTurn &&
-          retry &&
-          (!retry.action || sessionActionAvailable(acpPage, retry.action.kind))
-            ? retryLastTurn
-            : undefined
-        }
-        onReviewChanges={sessionAction("reviewChanges")}
-        showJumpToLatest={showJumpToLatest}
-        onJumpToLatest={jumpToLatest}
+        onRetry={canRetry ? retryLastTurn : undefined}
+        onReviewChanges={canReviewChanges ? reviewChanges : undefined}
+        followEndOwnerKey={chatId ?? "primary"}
+        followEndRevision={followEndRevision}
+        followEndRunning={Boolean(activeAcpTurn || optimisticPrompt)}
         pendingPrompt={activeAcpTurn ? null : optimisticPrompt}
         homeHarnessName={selectedHarness?.name}
         homeModelId={selectedModelId}
-        onSelectStarter={(prompt) => {
-          setComposerText(prompt);
-          composerRef.current?.focus();
-        }}
+        onSelectStarter={selectStarter}
       />
 
-      <ChatComposerRegion
+      <BoundChatComposerRegion
+        chatId={chatId}
+        sizing={composerSizing}
         approvalSlot={approval.slot}
         onEditSummaryMount={setEditSummaryContainer}
         composerRef={composerRef}
@@ -308,11 +314,6 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         sessionId={acpPage?.currentSessionId ?? null}
         descriptionId={`${composerFieldId}-description`}
         disabledReasonId={`${composerFieldId}-disabled-reason`}
-        text={
-          pendingPrompt && (composerText ?? "").trim() === pendingPrompt
-            ? ""
-            : composerText
-        }
         attachedContext={attachedContext}
         pasteSession={selectedSession}
         imagePreviews={imagePreviews}
@@ -321,11 +322,8 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         imageInputDisabledReason={imageInput.reason}
         onAddImages={useNativeAcp ? addImages : undefined}
         enabled={composerEnabled && !firstSendPending}
-        sendBlocked={sendBlocked}
         actionBusy={actionBusy || firstSendPending}
-        activeTurn={
-          Boolean(activeAcpTurn || acpActions.pendingPrompt) || firstSendPending
-        }
+        activeTurn={Boolean(activeAcpTurn) || firstSendPending}
         onStop={
           firstSendPending
             ? () => useWorkbenchStore.setState({ pendingFirstSend: null })
@@ -358,7 +356,6 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         sessionModelId={sessionModelId}
         selectedHarnessId={selectedHarnessId}
         selectedModelId={selectedModelId}
-        sessionPromptUnavailable={sessionPromptUnavailable}
         modelChangeDuringTurn={Boolean(
           boundSession?.runtimeEpoch &&
           boundSession.capabilities.modelChangeDuringTurn,
@@ -377,11 +374,10 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         focused={focused}
         onSetSessionMode={acpActions.setSessionMode}
         onSetSessionConfigOption={acpActions.setSessionConfigOption}
-        onCompact={sessionAction("compact")}
+        onCompact={canCompact ? compactSession : undefined}
         onSelectHarness={chooseHarness}
         onSelectModel={chooseModel}
         missingBindingNotice={useNativeAcp && !availableBinding}
-        disabledReason={disabledReason}
         onRetryLoad={acpLoadFailure.error ? acpLoadFailure.retry : null}
         project={sideChat ? null : project}
         newChat={newChat && !sideChat}
@@ -393,7 +389,7 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
             ? boundSession.capabilities.goal
             : undefined
         }
-        onSubmit={submit}
+        onSubmitText={submit}
         onTextChange={setComposerText}
         onRemoveContext={removeAttachedContext}
         onCancelTurn={cancelTurn}

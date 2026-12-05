@@ -1,4 +1,4 @@
-import { Fragment, memo, useMemo, useRef } from "react";
+import { Fragment, memo, useCallback, useMemo, useRef } from "react";
 
 import type { AcpChatPage, TurnProjection } from "../../../domain/acp";
 import { isTauriRuntime } from "../../../ports/desktopRuntime";
@@ -9,8 +9,10 @@ import { turnPropsUnchanged } from "./acpTurnState";
 import { projectRootLabelKey, projectRootLabels } from "./turnOwnerHelpers";
 import { VirtualTurnList } from "./VirtualTurnList";
 import {
+  createTurnBlocksCache,
   estimateTurnBlockCount,
   projectTurnBlocks,
+  type TurnBlocksCache,
 } from "./turnPresentationBlocks";
 import { buildTurnParts, renderTurnShell } from "./turnViewModel";
 import { PromptPageContext } from "./TurnPrompts";
@@ -101,39 +103,85 @@ export const AcpChatPresentation = memo(function AcpChatPresentation({
   const labels = useMemo(() => projectRootLabels(projectRoots), [labelsKey]);
   const fileSummaryInDock = editSummaryContainer !== undefined;
   const rootLabels = projectRoots.length > 0 ? labels : undefined;
-  const turnContext = {
-    page,
-    rootLabels,
-    workspaceChanges,
-    onOpenResource,
-    onOpenInEditor,
-    onRetry,
-    onReviewChanges,
-    countIncomplete,
-    fileSummaryInDock,
-  };
-  const renderTurn = (turn: TurnProjection, index: number) => (
-    <Fragment key={turn.id}>
-      <TurnDaySeparator timestamp={dayTimestamps[index]} />
-      <Turn
-        {...turnContext}
-        turn={turn}
-        workspaceIncomplete={incompleteTurnIds.has(turn.id)}
-        latest={index === page.turns.length - 1}
-      />
-    </Fragment>
+  const turnContext = useMemo(
+    () => ({
+      page,
+      rootLabels,
+      workspaceChanges,
+      onOpenResource,
+      onOpenInEditor,
+      onRetry,
+      onReviewChanges,
+      countIncomplete,
+      fileSummaryInDock,
+    }),
+    [
+      countIncomplete,
+      fileSummaryInDock,
+      onOpenInEditor,
+      onOpenResource,
+      onRetry,
+      onReviewChanges,
+      page,
+      rootLabels,
+      workspaceChanges,
+    ],
   );
-  const virtualize =
-    page.turns.length > 40 ||
-    page.turns.reduce((sum, turn) => sum + estimateTurnBlockCount(turn), 0) >
-      48;
-  const virtualBlocks = virtualize
-    ? projectTurnBlocks(
-        page.turns,
-        { ...turnContext, dayTimestamps, incompleteTurnIds },
-        renderTurn,
-      )
-    : [];
+  const latestRenderRef = useRef({
+    turnContext,
+    dayTimestamps,
+    incompleteTurnIds,
+    onRetry,
+    turnCount: page.turns.length,
+  });
+  latestRenderRef.current = {
+    turnContext,
+    dayTimestamps,
+    incompleteTurnIds,
+    onRetry,
+    turnCount: page.turns.length,
+  };
+  const renderTurn = useCallback((turn: TurnProjection, index: number) => {
+    const current = latestRenderRef.current;
+    const latest = index === current.turnCount - 1;
+    return (
+      <Fragment key={turn.id}>
+        <TurnDaySeparator timestamp={current.dayTimestamps[index]} />
+        <Turn
+          {...current.turnContext}
+          onRetry={latest ? current.onRetry : undefined}
+          turn={turn}
+          workspaceIncomplete={current.incompleteTurnIds.has(turn.id)}
+          latest={latest}
+        />
+      </Fragment>
+    );
+  }, []);
+  const virtualize = useMemo(
+    () =>
+      page.turns.length > 40 ||
+      page.turns.reduce((sum, turn) => sum + estimateTurnBlockCount(turn), 0) >
+        48,
+    [page.turns],
+  );
+  const blocksCacheRef = useRef<TurnBlocksCache | null>(null);
+  const virtualBlocks = useMemo(() => {
+    if (!virtualize) return [];
+    blocksCacheRef.current ??= createTurnBlocksCache();
+    return projectTurnBlocks(
+      page.turns,
+      { ...turnContext, dayTimestamps, incompleteTurnIds },
+      renderTurn,
+      blocksCacheRef.current,
+    );
+  }, [
+    dayTimestamps,
+    incompleteTurnIds,
+    page.turns,
+    renderTurn,
+    turnContext,
+    virtualize,
+  ]);
   const chatKey = `${page.projectId}:${page.chatId}`;
   return (
     <>

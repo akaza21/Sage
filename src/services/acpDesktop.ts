@@ -2,6 +2,7 @@ import type {
   AcpChatPage,
   AcpMutationResult,
   AcpProjectionChangedEvent,
+  AcpProjectionDeltaEvent,
   ActivateAcpSessionRequest,
   AgentEditDisposition,
   CancelAcpTurnRequest,
@@ -26,7 +27,11 @@ import { isTauriRuntime, listenNative } from "../ports/desktopRuntime";
 import { invokeNative } from "../ports/nativeInvoke";
 import { resolvePermissionDecision } from "./acpDesktopPermission";
 import { subscribePreviewProjectionChanges } from "./acpDesktopPreview";
-import { getChatStatus, safeProjectionChanged } from "./acpDesktopProjection";
+import {
+  getChatStatus,
+  safeProjectionChanged,
+  safeProjectionDelta,
+} from "./acpDesktopProjection";
 import { isRecord, safeIdentifier } from "./acpDesktopGuards";
 import { safeAcpMutationResponse } from "./acpDesktopResponses";
 
@@ -35,6 +40,7 @@ import { sessionConfigDesktop } from "./acpSessionConfigDesktop";
 export { AcpDesktopError, safeFailure } from "./acpDesktopCommand";
 
 export const ACP_PROJECTION_CHANGED_EVENT = "acp-projection-changed-v1";
+export const ACP_PROJECTION_DELTA_EVENT = "acp-projection-delta-v1";
 
 export async function invokeAcpMutation<Request extends object>(
   command: string,
@@ -194,6 +200,16 @@ export const acpDesktop = {
     return listenNative<unknown>(ACP_PROJECTION_CHANGED_EVENT, (event) => {
       const normalized = safeProjectionChanged(event.payload);
       if (normalized) onChange(normalized);
+    });
+  },
+
+  async subscribeProjectionDeltas(
+    onDelta: (event: AcpProjectionDeltaEvent) => void,
+  ): Promise<() => void> {
+    if (!isTauriRuntime()) return () => undefined;
+    return listenNative<unknown>(ACP_PROJECTION_DELTA_EVENT, (event) => {
+      const normalized = safeProjectionDelta(event.payload);
+      if (normalized) onDelta(normalized);
     });
   },
 

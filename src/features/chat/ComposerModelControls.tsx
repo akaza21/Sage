@@ -25,8 +25,9 @@ import { ComposerMenuLoading } from "./ComposerMenuLoading";
 import { ComposerEffortControl } from "./ComposerEffortControl";
 import type { DraftEffort } from "./DraftEffortControl";
 
-const ModelMenu = lazy(() => import("./ComposerModelMenu"));
-const DraftEffortControl = lazy(() => import("./DraftEffortControl"));
+import { preloadDraftEffortControl, preloadModelMenu } from "./composerPreload";
+const ModelMenu = lazy(preloadModelMenu);
+const DraftEffortControl = lazy(preloadDraftEffortControl);
 
 export interface UnifiedHarnessPickerProps {
   harnesses: readonly HarnessDefinition[];
@@ -191,6 +192,8 @@ export function ComposerModelControls({
           disabled={
             !open && (!openable || (pending && !levelReachable && !unified))
           }
+          onPointerEnter={() => void preloadModelMenu().catch(() => undefined)}
+          onFocus={() => void preloadModelMenu().catch(() => undefined)}
           onPointerDown={(event) => event.currentTarget.blur()}
           onClick={onToggle}
         >
