@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -73,7 +67,6 @@ beforeEach(() => {
   setQuickOpenInvoke(invoke);
 });
 afterEach(() => {
-  cleanup();
   invoke.mockReset();
   setQuickOpenInvoke(null);
   useWorkbenchStore.setState(initial, true);

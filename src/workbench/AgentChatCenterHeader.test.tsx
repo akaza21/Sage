@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { AgentSessionChrome } from "../app/agentChatOwner";
@@ -68,7 +68,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
 });
 

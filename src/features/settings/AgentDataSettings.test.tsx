@@ -26,7 +26,6 @@ resetWorkbenchPortsForTests();
 const initialState = useWorkbenchStore.getState();
 
 afterEach(() => {
-  cleanup();
   invoke.mockClear();
   useWorkbenchStore.setState(initialState, true);
 });

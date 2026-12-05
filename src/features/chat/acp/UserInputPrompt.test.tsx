@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ComponentProps } from "react";
@@ -17,7 +11,6 @@ import { UserInputPrompt } from "./UserInputPrompt";
 type PermissionProjectionItem = Extract<AcpItem, { kind: "permissionRequest" }>;
 
 afterEach(() => {
-  cleanup();
   clearApprovalDecisions();
   vi.restoreAllMocks();
   vi.useRealTimers();

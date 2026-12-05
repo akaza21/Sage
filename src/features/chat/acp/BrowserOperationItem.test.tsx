@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 
 import { browserOperationFixture } from "../../../domain/browserOperation.fixture";
 import { BrowserOperations } from "./BrowserOperations";
@@ -13,7 +13,6 @@ function BrowserOperationItem({
   return <BrowserOperations operations={[operation]} collapsed={0} />;
 }
 
-afterEach(cleanup);
 
 it("reads a call refused while the user holds the tab as paused, not blocked", () => {
   const { rerender } = render(

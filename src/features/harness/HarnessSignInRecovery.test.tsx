@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { useWorkbenchStore } from "../../app/store";
@@ -32,7 +26,6 @@ let nativeTime = 100;
 vi.mock("../../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   resetHarnessSignInForTest();
   clearMocks();
   useWorkbenchStore.setState(initial, true);

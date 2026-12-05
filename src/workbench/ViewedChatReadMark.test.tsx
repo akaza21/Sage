@@ -1,4 +1,4 @@
-import { cleanup, render } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { useWorkbenchStore } from "../app/store";
@@ -36,7 +36,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initial, true);
   resetChatReadMarks();
 });

@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   clearAcpProjectionRegistry,
@@ -94,13 +87,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   clearAgentChatOwner();
   useAgentSettingsState.getState().close();
   clearAcpProjectionRegistry();
   useWorkbenchStore.setState(initial, true);
   useSessionAccessModeStore.setState(initialAccess, true);
-  vi.restoreAllMocks();
 });
 
 it.each([false, true])(

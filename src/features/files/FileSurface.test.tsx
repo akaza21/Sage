@@ -114,11 +114,9 @@ function setReadyEditor(
 }
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
   useEditorCaretStore.setState(initialCaret, true);
   vi.useRealTimers();
-  vi.restoreAllMocks();
 });
 
 describe("FileSurface document language", () => {

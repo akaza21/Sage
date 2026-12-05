@@ -1,12 +1,11 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { composerMenuSections } from "./composerMenuSections";
 import { composerNativeRows } from "./composerNativeRows";
 import { ComposerMenuSections } from "./ComposerSectionList";
 import type { AvailableAcpCommand } from "../../services/acpCommandsDesktop";
 import { decodeCommandList } from "../../services/acpCommandsDesktop";
 
-afterEach(cleanup);
 it.each(["", "legacy", "More"])(
   "keeps an older decoded catalog in More for search %j",
   (query) => {

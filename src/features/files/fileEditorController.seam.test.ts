@@ -57,7 +57,6 @@ function fakeEditorPort(): EditorPort {
 afterEach(() => {
   vi.useRealTimers();
   useEditorSettingsStore.setState({ settings: DEFAULT_EDITOR_SETTINGS });
-  vi.restoreAllMocks();
 });
 
 describe("file editor controller seam", () => {

@@ -1,9 +1,8 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 
 import { PreviewLifecycleStatus } from "./PreviewLifecycleStatus";
 
-afterEach(cleanup);
 
 it("reads an exit while watching in the same polite status, without an alert", () => {
   const scope = "project:chat:root:dev";

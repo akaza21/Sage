@@ -1,11 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 import { useWorkbenchStore } from "../../app/store";
@@ -17,7 +10,6 @@ beforeAll(() => preloadSearchablePicker());
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initial, true);
 });
 

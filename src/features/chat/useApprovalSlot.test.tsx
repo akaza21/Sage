@@ -1,10 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -12,7 +6,6 @@ import type { AcpItem, TurnProjection } from "../../domain/acp";
 import { clearApprovalDecisions, useApprovalSlot } from "./useApprovalSlot";
 
 afterEach(() => {
-  cleanup();
   clearApprovalDecisions();
   vi.useRealTimers();
   document.body.replaceChildren();

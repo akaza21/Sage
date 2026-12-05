@@ -1,10 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ComposerTurnControl } from "../ComposerTurnControl";
@@ -34,9 +28,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-  vi.restoreAllMocks();
 });
 
 function ClippedComposerHarness() {

@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { pinAgentChatOwner } from "../../app/agentChatOwner";
@@ -39,7 +32,6 @@ vi.mock("../../ports/nativeBrowserPort", () => ({
 }));
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   native.reads = [];
   native.attached = null;
   native.capture = null;

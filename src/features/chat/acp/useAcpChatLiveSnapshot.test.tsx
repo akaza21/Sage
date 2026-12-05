@@ -119,7 +119,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   cleanup();
-  vi.restoreAllMocks();
 });
 
 describe("useAcpChatLiveSnapshot", () => {

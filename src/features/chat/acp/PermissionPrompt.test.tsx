@@ -14,7 +14,6 @@ import { PermissionPrompt } from "./PermissionPrompt";
 import { clearApprovalDecisions, resolveApproval } from "../useApprovalSlot";
 
 afterEach(() => {
-  cleanup();
   clearApprovalDecisions();
   vi.restoreAllMocks();
   vi.useRealTimers();

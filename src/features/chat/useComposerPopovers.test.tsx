@@ -1,8 +1,7 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { useComposerPopovers } from "./useChatHarnessSelection";
 
-afterEach(cleanup);
 
 it("ignores stale harness dismissals after opening another composer picker", () => {
   const { result } = renderHook(() => useComposerPopovers());

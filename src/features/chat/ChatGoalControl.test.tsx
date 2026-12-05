@@ -1,14 +1,7 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import { ChatGoalControl } from "./ChatGoalControl";
 
-afterEach(cleanup);
 
 it.each([
   ["active", "Pursuing goal"],

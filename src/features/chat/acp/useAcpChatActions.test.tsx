@@ -1,13 +1,5 @@
 import { composerProblem } from "../ComposerStatusNotices";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  renderHook,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 
@@ -140,7 +132,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   clearMocks();
   Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   resetHarnessSignInForTest();

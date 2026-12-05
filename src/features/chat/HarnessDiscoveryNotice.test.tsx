@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
@@ -8,7 +8,6 @@ import { SettingsHarnessNotices } from "../settings/SettingsHarnessNotices";
 const initialState = useWorkbenchStore.getState();
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
 });
 

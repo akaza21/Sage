@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -235,7 +228,6 @@ function seedWorkbench(overrides: Partial<typeof initialWorkbenchState> = {}) {
 }
 
 afterEach(() => {
-  cleanup();
   clearEditorReviewSession();
   clearAgentChatOwner();
   clearAcpProjectionRegistry();

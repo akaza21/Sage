@@ -1,11 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TransactionSpec } from "@codemirror/state";
@@ -22,8 +15,6 @@ import { WorkspaceSearchView } from "./WorkspaceSearchView";
 const initialStore = useWorkbenchStore.getState();
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initialStore, true);
 });
 

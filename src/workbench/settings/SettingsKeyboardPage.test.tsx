@@ -1,8 +1,7 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { SettingsKeyboardPage } from "./SettingsKeyboardPage";
 
-afterEach(cleanup);
 
 it("names the Agent chat shortcut group with a valid heading reference", () => {
   render(

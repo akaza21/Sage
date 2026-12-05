@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as NativeInvoke from "../../ports/nativeInvoke";
 import type * as NativePasswordsPort from "../../ports/nativePasswordsPort";
@@ -48,10 +41,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   useAgentSettingsState.getState().close();
   vi.clearAllMocks();
-  vi.restoreAllMocks();
 });
 
 it("forgets revealed and typed passwords when the window is minimized", async () => {

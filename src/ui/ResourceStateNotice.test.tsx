@@ -1,11 +1,8 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import { ResourceStateNotice } from "./ResourceStateNotice";
 
-afterEach(() => {
-  cleanup();
-});
 
 describe("ResourceStateNotice", () => {
   it("renders idle as a quiet status notice without a loader or alert icon", () => {

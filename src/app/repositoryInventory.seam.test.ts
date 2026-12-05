@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { diffCacheKey, isNestedRepository } from "../domain/diffIdentity";
 import { resourceKey } from "../domain/resourceIdentity";
@@ -62,9 +62,6 @@ describe("IDE-3 nested Diff identity seam", () => {
     });
   });
 
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
 
   it("does not fall through V1 getFileDiff for a nested Diff", async () => {
     expect(isNestedRepository(nested)).toBe(true);

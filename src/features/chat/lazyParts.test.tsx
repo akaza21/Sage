@@ -1,5 +1,5 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 
 vi.mock("./TranscriptInteractions", () => ({
   TranscriptInteractions: () => <p>first part</p>,
@@ -9,7 +9,6 @@ vi.mock("./TranscriptInteractions", () => ({
 import { Component, type ReactNode } from "react";
 import { ChatHandoffControl, lazyParts, TranscriptPart } from "./lazyParts";
 
-afterEach(cleanup);
 
 it("preloads without rendering, then opens a part without a fallback commit", async () => {
   const load = vi.fn(async () => ({ Card: () => <p>ready card</p> }));

@@ -13,7 +13,6 @@ import { useSessionAccessModeStore } from "./sessionAccessModeStore";
 import { useUiAppearanceStore } from "./uiAppearanceStore";
 
 beforeEach(async () => {
-  vi.restoreAllMocks();
   resetWorkbenchPortsForTests();
   await getPorts().settings.setSessionAccessModes({
     "binding-test": DEFAULT_SESSION_ACCESS_MODE,

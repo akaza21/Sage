@@ -106,7 +106,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   useWorkbenchStore.setState(initialState, true);
 });

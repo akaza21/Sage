@@ -20,7 +20,6 @@ beforeEach(async () => {
   await useWorkbenchStore.getState().openNewChatDraft();
 });
 afterEach(() => {
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initial, true);
   resetBrowserDesktopForTests();
 });

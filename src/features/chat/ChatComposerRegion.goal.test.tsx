@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 
@@ -31,7 +25,6 @@ vi.mock("./BoundChatGoalControl", async (importOriginal) => {
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   clearAcpProjectionRegistry();
   useWorkbenchStore.setState(initial, true);
 });

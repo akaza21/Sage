@@ -1,11 +1,10 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { createRef } from "react";
-import { afterEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 
 import type { AcpChatPage, AcpItem, TurnProjection } from "../domain/acp";
 import { AgentArtifactCollapsedPane } from "./AgentArtifactCollapsedPane";
 
-afterEach(cleanup);
 
 function collaboration(
   id: string,

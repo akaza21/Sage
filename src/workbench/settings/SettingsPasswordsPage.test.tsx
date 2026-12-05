@@ -55,15 +55,12 @@ const ready = (entries = [ADA]) => ({
 });
 
 beforeEach(() => {
-  vi.clearAllMocks();
   runtime.desktop = true;
   native.overview.mockResolvedValue(ready([]));
 });
 
 afterEach(() => {
-  cleanup();
   vi.useRealTimers();
-  vi.restoreAllMocks();
 });
 
 it("shows the empty Codex page: search, count, Refresh and no passwords", async () => {

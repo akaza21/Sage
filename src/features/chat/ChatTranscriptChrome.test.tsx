@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { page, textItem } from "./acp/acpProjection.fixture";
@@ -16,7 +9,6 @@ import { AnswerActions } from "./AnswerActions";
 import { ChatTranscriptTurnSummary } from "./ChatTranscriptFooter";
 
 afterEach(() => {
-  cleanup();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });

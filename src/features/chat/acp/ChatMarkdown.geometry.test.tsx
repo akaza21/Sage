@@ -1,10 +1,9 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import { ChatMarkdown } from "./ChatMarkdown";
 import { FileMarkdownPreview } from "../../files/FileMarkdownPreview";
 
-afterEach(cleanup);
 
 describe("CP-28 Chat list gutter", () => {
   it.each([

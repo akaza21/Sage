@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useFieldDictation } from "./useFieldDictation";
@@ -50,9 +50,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-  vi.restoreAllMocks();
 });
 
 function DictationProbe({

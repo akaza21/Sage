@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -17,7 +11,6 @@ import { useExplorerActionDialog } from "./explorerActionDialogController";
 const initialState = useWorkbenchStore.getState();
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
 });
 

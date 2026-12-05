@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { clearAgentChatOwner, pinAgentChatOwner } from "../app/agentChatOwner";
@@ -72,7 +66,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   resetAgentChatHistory();
   clearAgentChatOwner();
   useWorkbenchStore.setState(initialState, true);

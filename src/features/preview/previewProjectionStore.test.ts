@@ -1,5 +1,5 @@
 import { StrictMode, createElement } from "react";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const subscribePreviewChanges = vi.hoisted(() => vi.fn());
@@ -49,7 +49,6 @@ async function settleListener(): Promise<void> {
 }
 
 afterEach(() => {
-  cleanup();
   subscribePreviewChanges.mockReset();
 });
 

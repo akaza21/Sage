@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { useAgentPaneViews } from "../../workbench/agentPaneViews";
@@ -162,11 +155,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   Reflect.deleteProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__");
   useWorkbenchStore.setState(initialWorkbench, true);
-  vi.clearAllMocks();
 });
 
 describe("artifactEditorialHelpers", () => {

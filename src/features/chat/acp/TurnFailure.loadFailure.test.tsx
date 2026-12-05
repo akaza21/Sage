@@ -1,12 +1,6 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { HarnessSignInPart } from "../lazyParts";
 import { page } from "./acpProjection.fixture";
 import { TurnFailure } from "./TurnFailure";
@@ -16,7 +10,6 @@ vi.mock("../../harness/HarnessSignInStatus", () => {
   throw new Error("Harness view could not load");
 });
 
-afterEach(cleanup);
 
 it.each([true, false])(
   "keeps the explanation and remediation when sign-in controls cannot load (retry=%s)",

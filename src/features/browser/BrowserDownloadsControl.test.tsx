@@ -1,14 +1,7 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Activity, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import type { BrowserDownload } from "../../ports/nativeBrowserDownloadsPort";
 import { BrowserDownloadsControl } from "./BrowserDownloadsControl";
@@ -56,11 +49,7 @@ function Harness({ onPaneKeyDown }: { onPaneKeyDown?: () => void }) {
   );
 }
 
-beforeEach(() => {
-  vi.clearAllMocks();
-});
 
-afterEach(cleanup);
 
 it.each(["registration", "read"])(
   "keeps the newest download state when an event arrives during %s",

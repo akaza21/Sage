@@ -1,12 +1,5 @@
 import { composerProblem } from "./ComposerStatusNotices";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 
@@ -25,7 +18,6 @@ import {
 const png = () => new File(["png"], "sample.png", { type: "image/png" });
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   clearAcpProjectionRegistry();
   useWorkbenchStore.setState(initial, true);
 });

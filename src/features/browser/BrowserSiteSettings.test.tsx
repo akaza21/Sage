@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { listen } from "@tauri-apps/api/event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 const list = vi.fn();
 const set = vi.fn();
@@ -61,10 +61,6 @@ beforeEach(() => {
   list.mockResolvedValue(view([camera, location]));
 });
 
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
 
 function renderSettings() {
   render(

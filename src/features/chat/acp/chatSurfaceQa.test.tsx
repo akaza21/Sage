@@ -1,5 +1,5 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { page, textItem } from "./acpProjection.fixture";
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import { projectChatLiveSnapshot } from "./chatLiveSnapshot";
@@ -7,7 +7,6 @@ import { TurnFileActivity } from "./TurnFileActivity";
 import { snapshotPage } from "../../../app/agentDiff.fixture";
 import { settleLazyModules } from "../../../test/settleLazyModules";
 
-afterEach(cleanup);
 
 it("waits for the dock to mount without creating a duplicate inline file card", async () => {
   const next = snapshotPage();

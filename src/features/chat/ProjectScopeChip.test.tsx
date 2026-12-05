@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { browserDirectories } from "../../../tests/ui/simulator/browserWorkspaceFixture";
@@ -28,8 +21,6 @@ beforeEach(async () => {
   await useWorkbenchStore.getState().openNewChatDraft();
 });
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useChatEffortDraft.setState({ draft: null });
   useChatAccessDrafts.setState({ drafts: {} });
   useWorkbenchStore.setState(initial, true);

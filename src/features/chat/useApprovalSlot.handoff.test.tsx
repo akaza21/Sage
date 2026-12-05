@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -27,8 +20,6 @@ vi.mock("./acp/PermissionPrompt", async (importOriginal) => {
 import { clearApprovalDecisions, useApprovalSlot } from "./useApprovalSlot";
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   clearApprovalDecisions();
 });
 

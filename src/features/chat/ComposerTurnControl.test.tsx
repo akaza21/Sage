@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ComposerTurnControl } from "./ComposerTurnControl";
@@ -64,9 +57,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   vi.unstubAllGlobals();
-  vi.restoreAllMocks();
 });
 
 it("keeps mic muted/unready until the offline Parakeet model is downloaded and opens setup popover on click", async () => {

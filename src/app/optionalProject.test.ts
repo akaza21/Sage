@@ -12,7 +12,6 @@ beforeEach(async () => {
   await useWorkbenchStore.getState().initialize();
 });
 afterEach(() => {
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initial, true);
 });
 

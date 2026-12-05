@@ -1,8 +1,7 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { useNavigationFocusCarry } from "./useNavigationFocusCarry";
 
-afterEach(cleanup);
 
 // The folded rail loads lazily: right after a fold only its empty fallback is
 // mounted, and the rail itself arrives in a later commit.

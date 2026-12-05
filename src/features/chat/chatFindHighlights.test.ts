@@ -5,7 +5,6 @@ import type { ChatMatch } from "./chatFindModel";
 afterEach(() => {
   document.body.replaceChildren();
   vi.unstubAllGlobals();
-  vi.restoreAllMocks();
 });
 
 function match(itemId: string, segment: number, start: number, end: number) {

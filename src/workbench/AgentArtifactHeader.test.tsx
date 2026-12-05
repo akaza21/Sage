@@ -15,7 +15,6 @@ const tab = {
 
 afterEach(() => {
   vi.useRealTimers();
-  vi.restoreAllMocks();
 });
 
 describe("AgentArtifactHeader", () => {

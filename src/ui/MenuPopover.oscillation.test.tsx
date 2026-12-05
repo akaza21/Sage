@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -20,7 +20,6 @@ vi.mock("./menuPopoverPosition", async (importOriginal) => {
 });
 
 afterEach(() => {
-  cleanup();
   calls = 0;
 });
 

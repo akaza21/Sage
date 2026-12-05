@@ -1,10 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../app/store";
@@ -15,8 +9,6 @@ import { TabStrip } from "./TabStrip";
 const initialState = useWorkbenchStore.getState();
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initialState, true);
 });
 

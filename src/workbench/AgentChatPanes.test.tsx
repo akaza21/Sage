@@ -1,12 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AgentChatRuntimeContext } from "./AgentChatRuntimeContext";
 import { Profiler, useState } from "react";
 import {
@@ -155,7 +147,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   localStorage.clear();
   clearBrowseSessions();
   clearAcpProjectionRegistry();

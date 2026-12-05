@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -152,7 +145,6 @@ beforeEach(() => {
   acpProjectionStoreFor("chat-a").setState({ page: livePage() });
 });
 afterEach(() => {
-  cleanup();
   setQuickOpenInvoke(null);
   clearAcpProjectionRegistry();
   useWorkbenchStore.setState(initial, true);

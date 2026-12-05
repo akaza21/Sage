@@ -5,7 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { useChatAccessDrafts } from "../../app/chatAccessDrafts";
 import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
 import type {
@@ -88,7 +88,6 @@ beforeEach(() => {
   useSessionAccessModeStore.setState({ modes: {}, ready: true, error: null });
   useChatAccessDrafts.setState({ drafts: {} });
 });
-afterEach(cleanup);
 
 it("lets a new chat choose its access before the first message", async () => {
   renderNewChat("chat-1");

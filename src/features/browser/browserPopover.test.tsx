@@ -1,10 +1,9 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { browserMenuKeyDown } from "./browserPopover";
 
-afterEach(cleanup);
 
 function Menu({ onDismiss = () => undefined }: { onDismiss?: () => void }) {
   const ref = useRef<HTMLDivElement>(null);

@@ -1,5 +1,5 @@
 import { createElement } from "react";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   acpProjectionStoreFor,
@@ -68,7 +68,6 @@ function show() {
   render(createElement(AgentChatPanes));
 }
 afterEach(() => {
-  cleanup();
   clearBrowseSessions();
   clearAcpProjectionRegistry();
   useWorkbenchStore.setState(initial, true);

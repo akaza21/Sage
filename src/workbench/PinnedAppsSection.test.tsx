@@ -1,11 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
 import {
@@ -164,7 +157,6 @@ function makeBrowserTab(overrides: Partial<WorkbenchTab> = {}): WorkbenchTab {
 }
 
 afterEach(() => {
-  cleanup();
   delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
   clearAgentChatOwner();
   resetAgentRailViewPrefs();

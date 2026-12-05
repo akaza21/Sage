@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { projectChatLiveSnapshot } from "../features/chat/acp/chatLiveSnapshot";
 import { sessionRailStatusLabel } from "../features/chat/acp/sessionRail";
@@ -10,7 +10,6 @@ import {
 import { useSideChatState } from "./sideChatState";
 
 afterEach(() => {
-  cleanup();
   useSideChatState.setState({ sides: [] });
   resetAgentRailInteractions();
 });

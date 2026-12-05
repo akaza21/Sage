@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { HarnessDefinition } from "../../domain/harness";
 import HarnessConfigDrawer from "./HarnessConfigDrawer";
 
@@ -36,9 +30,6 @@ beforeEach(() => {
   ipcMock.invokeNative.mockReset();
 });
 
-afterEach(() => {
-  cleanup();
-});
 
 it("verifies binary override path and renders live version or error feedback", async () => {
   ipcMock.invokeNative

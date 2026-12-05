@@ -1,12 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../app/store";
@@ -218,7 +210,6 @@ it.each([false, true])(
 );
 
 afterEach(() => {
-  cleanup();
   resetAgentRailInteractions();
   useAgentSettingsState.getState().close();
   clearChatSearchFolderRequest();

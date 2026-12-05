@@ -1,4 +1,4 @@
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../app/store";
 import type { AcpChatStatus, AcpProjectionChangedEvent } from "../domain/acp";
@@ -13,7 +13,6 @@ import { useAgentRailStatus } from "./useAgentRailStatus";
 vi.mock("../ports/desktopRuntime", () => ({ isTauriRuntime: () => true }));
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
   resetAgentRailInteractions();

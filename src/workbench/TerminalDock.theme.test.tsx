@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Terminal } from "@xterm/xterm";
 
@@ -193,7 +193,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   forcedColorsRules?.remove();
   forcedColorsRules = null;
   theme.remove();

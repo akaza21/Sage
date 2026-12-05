@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import { readFile } from "node:fs/promises";
 import type { AcpItem, ToolPresentation } from "../../../domain/acp";
 import { AcpChatPresentation } from "./AcpChatPresentation";
@@ -28,7 +28,6 @@ function ToolActivityRollup({
   );
 }
 
-afterEach(cleanup);
 
 it("removes dead partial chrome and turns the always-visible row chevron when open", async () => {
   const css = await readFile("src/features/chat/acp/acp-chat.css", "utf8");

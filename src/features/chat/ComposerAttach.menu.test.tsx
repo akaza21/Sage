@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -17,7 +11,6 @@ vi.mock("../../ports/nativeInvoke", async (importOriginal) => ({
 }));
 
 afterEach(() => {
-  cleanup();
   clearAcpProjectionRegistry();
 });
 

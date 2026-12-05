@@ -1,15 +1,11 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AcpItem } from "../../../domain/acp";
 import { acpDesktop } from "../../../services/acpDesktop";
 import { PermissionItem } from "./PermissionItem";
 import { getPermissionStatus } from "./statusSemantics";
 
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
 
 type PermissionProjectionItem = Extract<AcpItem, { kind: "permissionRequest" }>;
 

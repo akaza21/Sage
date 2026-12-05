@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../app/store";
@@ -264,7 +257,6 @@ it("uses persisted appearance settings and exposes AGY-parity Appearance control
 });
 
 afterEach(() => {
-  cleanup();
   useAgentSettingsState.getState().close();
   useWorkbenchStore.setState(workbench, true);
   useSessionAccessModeStore.setState(access, true);

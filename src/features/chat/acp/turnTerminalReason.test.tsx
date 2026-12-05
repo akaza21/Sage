@@ -1,5 +1,5 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import type { TurnTerminalReason } from "../../../domain/acp";
 import { settleLazyModules } from "../../../test/settleLazyModules";
@@ -28,7 +28,6 @@ function header(): HTMLElement {
   return found;
 }
 
-afterEach(cleanup);
 
 describe("turn terminal reason", () => {
   it("keeps the failed status chip separate from the single failure cause", async () => {

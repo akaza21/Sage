@@ -1,13 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  renderHook,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type {
   BrowserHistoryCursor,
@@ -62,7 +53,6 @@ beforeEach(() => {
 const opens = (text: string) => new RegExp(`^(?!Remove ).*${text}`);
 
 afterEach(() => {
-  cleanup();
   vi.useRealTimers();
 });
 

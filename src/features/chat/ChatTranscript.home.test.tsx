@@ -1,12 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { preloadSearchablePicker } from "../../ui/searchablePickerLoad";
 import { readFile } from "node:fs/promises";
@@ -32,7 +24,6 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
   useAcpProjectionStore.getState().clear();
   clearAcpProjectionRegistry();

@@ -1,12 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import { ComposerModelControls } from "./ComposerModelControls";
 
 const loading = vi.hoisted(() => {
@@ -17,7 +11,6 @@ const loading = vi.hoisted(() => {
   return { promise, resolve };
 });
 vi.mock("./ComposerModelMenu", () => loading.promise);
-afterEach(cleanup);
 
 it("cancels a cold model import without stealing focus and unmounts a closed menu", async () => {
   const mounted = vi.fn();

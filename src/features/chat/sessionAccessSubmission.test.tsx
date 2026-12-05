@@ -1,5 +1,5 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { FormEvent } from "react";
 import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
 import { useChatSurfaceModel } from "./useChatSurfaceModel";
@@ -14,7 +14,6 @@ const readOnly = {
 beforeEach(() =>
   useSessionAccessModeStore.setState({ modes: {}, ready: true, error: null }),
 );
-afterEach(cleanup);
 function args(modes = [readOnly]) {
   return {
     harnesses: [

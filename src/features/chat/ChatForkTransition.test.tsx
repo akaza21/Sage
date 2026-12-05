@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
@@ -17,10 +11,8 @@ const initial = useWorkbenchStore.getState();
 const previousFork = getWorkbenchPorts().chat.forkChat;
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initial, true);
   getWorkbenchPorts().chat.forkChat = previousFork;
-  vi.restoreAllMocks();
 });
 
 it("keeps a refused fork visible when the project transition clears its answer", async () => {

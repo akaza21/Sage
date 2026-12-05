@@ -1,14 +1,7 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Activity } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { BrowserSitePermissions } from "./BrowserSitePermissions";
 
@@ -51,7 +44,6 @@ beforeEach(() => {
   revoke.mockResolvedValue(undefined);
 });
 
-afterEach(cleanup);
 
 it.each(["registration", "read"])(
   "keeps revoked site access when an event arrives during %s",

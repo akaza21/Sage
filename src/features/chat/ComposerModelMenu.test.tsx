@@ -1,12 +1,5 @@
 import { useState } from "react";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
@@ -93,8 +86,6 @@ const modelsByHarness: Record<string, typeof initialStore.models> = {
 };
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useAgentSettingsState.getState().close();
   useWorkbenchStore.setState(initialStore, true);
 });

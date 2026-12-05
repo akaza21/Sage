@@ -283,7 +283,6 @@ describe("workbench resource and project navigation", () => {
   });
 
   afterEach(() => {
-    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 

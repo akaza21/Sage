@@ -1,10 +1,9 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { useRef, useState } from "react";
 import { ComposerQueuedPrompts } from "./ComposerQueuedPrompts";
 import type { QueuedChatPrompt } from "../../domain/chatOwnership";
 
-afterEach(cleanup);
 
 it("removes queued flow rows and returns focus to their own composer", () => {
   function Chat({ name }: { name: string }) {

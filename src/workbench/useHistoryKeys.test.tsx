@@ -1,4 +1,4 @@
-import { cleanup, renderHook } from "@testing-library/react";
+import { renderHook } from "@testing-library/react";
 import { Terminal } from "@xterm/xterm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -96,7 +96,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   apple.value = false;
   vi.unstubAllGlobals();
   document.body.innerHTML = "";

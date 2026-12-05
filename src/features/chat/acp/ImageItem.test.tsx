@@ -1,11 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AcpItem } from "../../../domain/acp";
@@ -23,7 +16,6 @@ vi.mock("../../../services/acpDesktopResponseImage", async (original) => {
 });
 
 afterEach(() => {
-  cleanup();
   vi.mocked(responseImage.admittedImageDataUrl).mockClear();
 });
 

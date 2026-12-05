@@ -88,7 +88,6 @@ afterEach(() => {
   vi.useRealTimers();
   cleanup();
   useWorkbenchStore.setState(initialState, true);
-  vi.restoreAllMocks();
 });
 
 describe("OutlineSurface", () => {

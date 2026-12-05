@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -6,7 +6,6 @@ import { AgentChatSplitter } from "./AgentChatSplitter";
 import { SIDE_CHAT_SPLIT, useSideChatState } from "./sideChatState";
 
 afterEach(() => {
-  cleanup();
   useSideChatState.setState({ split: SIDE_CHAT_SPLIT });
 });
 

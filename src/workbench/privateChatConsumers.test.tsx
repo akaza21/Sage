@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { useWorkbenchStore } from "../app/store";
 import { resetBrowserDesktopForTests } from "../../tests/ui/simulator/browserDesktop";
@@ -23,7 +16,6 @@ beforeEach(async () => {
   publicProject = useWorkbenchStore.getState().project!.id;
 });
 afterEach(() => {
-  cleanup();
   setAgentRailArchiveUndo(null);
   useWorkbenchStore.setState(initial, true);
 });

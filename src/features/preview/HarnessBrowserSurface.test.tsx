@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { HarnessBrowserSurface } from "./HarnessBrowserSurface";
@@ -31,7 +31,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   clearBrowseSessions();
 });
 

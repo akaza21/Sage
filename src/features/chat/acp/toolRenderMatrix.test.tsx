@@ -1,11 +1,10 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import type { AcpItem } from "../../../domain/acp";
 import { ToolItem } from "./ToolItem";
 import createdFileStandardAcp from "./createdFileStandardAcp.fixture.json";
 
-afterEach(cleanup);
 
 type ToolProjectionItem = Extract<AcpItem, { kind: "toolCall" }>;
 type ToolPresentation = ToolProjectionItem["payload"]["presentation"];

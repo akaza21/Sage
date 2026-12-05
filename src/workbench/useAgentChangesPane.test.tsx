@@ -1,11 +1,10 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useAgentChangesPane, useChangesOnExpand } from "./useAgentChangesPane";
 import { useAgentChangesState } from "./agentChangesState";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 
 afterEach(() => {
-  cleanup();
   useAgentChangesState.getState().close();
 });
 it("scopes the Changes tab to its Chat, session and project lifetime", () => {

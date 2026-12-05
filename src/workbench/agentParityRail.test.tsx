@@ -26,7 +26,6 @@ afterEach(() => {
   resetAgentRailViewPrefs();
   resetChatReadMarks();
   useWorkbenchStore.setState(initial, true);
-  vi.restoreAllMocks();
 });
 
 function seed() {

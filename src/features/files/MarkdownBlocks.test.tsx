@@ -1,12 +1,11 @@
 import { MarkdownBlocks } from "./MarkdownBlocks";
 import { renderMarkdownPreview } from "./markdownPreview";
 import { ChatMarkdown } from "../chat/acp/ChatMarkdown";
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 
-afterEach(cleanup);
 
 describe("MarkdownBlocks lists", () => {
   it.each(["preview", "chat"])(

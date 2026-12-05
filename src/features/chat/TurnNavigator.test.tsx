@@ -1,17 +1,10 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { TurnProjection } from "../../domain/acp";
 import { page, textItem } from "./acp/acpProjection.fixture";
 import { TurnNavigator } from "./TurnNavigator";
 
 afterEach(() => {
-  cleanup();
   vi.useRealTimers();
 });
 

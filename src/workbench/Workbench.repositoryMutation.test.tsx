@@ -1,10 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../app/store";
@@ -51,9 +45,7 @@ function tab(kind: WorkbenchTab["kind"]): WorkbenchTab {
 beforeEach(() => writeWorkbenchLayout({ windowMode: "editor" }));
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
-  vi.restoreAllMocks();
 });
 
 describe("Workbench repository mutation errors", () => {

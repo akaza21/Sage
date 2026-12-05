@@ -1,16 +1,9 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import { safeSessionNotices } from "../../../services/acpSessionNotices";
 import { SessionNoticeStrip } from "./SessionNoticeStrip";
 
-afterEach(cleanup);
 
 const notices = safeSessionNotices([
   {

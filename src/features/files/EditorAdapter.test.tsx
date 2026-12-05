@@ -1,14 +1,7 @@
 import { createRef } from "react";
 import { EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useEditorSettingsStore } from "../../app/editorSettingsStore";
@@ -17,7 +10,6 @@ import { EditorAdapter, type EditorAdapterHandle } from "./EditorAdapter";
 const initialSettings = useEditorSettingsStore.getState();
 
 afterEach(() => {
-  cleanup();
   useEditorSettingsStore.setState(initialSettings, true);
 });
 

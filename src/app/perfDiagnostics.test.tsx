@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { ProjectRepositoryStatus } from "../domain/repository";
@@ -32,7 +32,6 @@ describe("perfDiagnostics overlay (Guardrail 4)", () => {
   afterEach(async () => {
     await togglePerfDiagnosticsOverlay(false);
     resetPerfDiagnosticsForTest();
-    cleanup();
   });
 
   it("records Rust elapsed_ms even on unchanged shareRepositoryStatus refreshes and toggles via shortcut", async () => {

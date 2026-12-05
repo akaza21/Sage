@@ -1,4 +1,4 @@
-import { cleanup, renderHook } from "@testing-library/react";
+import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useEditorSettingsStore } from "../app/editorSettingsStore";
@@ -87,7 +87,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState({ project: null, projectTransitioning: false });
   setAutoRefresh(true);
   vi.restoreAllMocks();

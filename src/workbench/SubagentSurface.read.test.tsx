@@ -1,12 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import type {
   AcpChatPage,
@@ -53,7 +45,6 @@ beforeAll(async () => {
   await import("../features/chat/acp/ChatMarkdown");
 });
 afterEach(() => {
-  cleanup();
   readChild.mockReset();
   childNotices.clear();
   subscribeGate.wait = null;

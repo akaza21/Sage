@@ -1,8 +1,7 @@
-import { cleanup, fireEvent, render } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import { useNavigationOverlayDismiss } from "./useNavigationOverlayDismiss";
 
-afterEach(cleanup);
 
 function Harness({
   open,

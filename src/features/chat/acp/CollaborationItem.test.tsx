@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import type { AcpItem } from "../../../domain/acp";
 import { safeItem } from "../../../services/acpDesktopResponseItems";
@@ -16,7 +10,6 @@ import {
 } from "../../../app/subagentPaneStore";
 import { CollaborationItem } from "./CollaborationItem";
 
-afterEach(cleanup);
 
 describe("CollaborationItem", () => {
   it.each(["running", "completed"])(

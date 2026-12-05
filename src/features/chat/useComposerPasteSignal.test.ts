@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import type { ClipboardEvent } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { MAX_CHAT_COMPOSER_BYTES } from "../../domain/chatOwnership";
 import { PROMPT_ATTACHMENT_TOTAL_BYTES } from "../../ports/promptAttachments";
@@ -41,9 +41,6 @@ function setup() {
 
 const overCap = "x".repeat(MAX_CHAT_COMPOSER_BYTES + 1);
 
-afterEach(() => {
-  vi.restoreAllMocks();
-});
 
 describe("composer paste signal", () => {
   it("keeps only the size of a paste over the attachment limit", () => {

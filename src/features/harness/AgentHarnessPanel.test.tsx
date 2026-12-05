@@ -1,10 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import type { HarnessDefinition } from "../../domain/harness";
@@ -13,7 +7,6 @@ import { AgentHarnessPanel } from "./AgentHarnessPanel";
 
 const initialState = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   useAgentSettingsState.getState().close();
   useWorkbenchStore.setState(initialState, true);
 });

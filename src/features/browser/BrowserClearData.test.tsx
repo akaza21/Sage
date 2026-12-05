@@ -1,12 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
@@ -41,7 +33,6 @@ vi.mock("../../ports/nativeBrowserPort", () => ({
 const original = useWorkbenchStore.getState();
 
 beforeEach(() => {
-  vi.clearAllMocks();
   resetBrowserClearDataForTests();
   clearDataEvent = undefined;
   closeBrowser.mockResolvedValue(undefined);
@@ -63,8 +54,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   useWorkbenchStore.setState({
     tabs: original.tabs,

@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { decodeSessionSurface } from "../../../services/acpSessionSurface";
 import { SessionSurfacePanel } from "./SessionSurfacePanel";
 
@@ -13,7 +13,6 @@ beforeEach(() => {
   run.mockReset();
   status = { kind: "idle" };
 });
-afterEach(cleanup);
 
 const KEY = "0123456789abcdef01234567";
 const TURN = "turn-6f9619ff-8b86-4011-b42d-00cf4fc964ff";

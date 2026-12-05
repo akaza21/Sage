@@ -1,12 +1,4 @@
-import {
-  act,
-  cleanup,
-  createEvent,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useLayoutEffect } from "react";
 
@@ -18,8 +10,6 @@ import { WorkspaceSearchView } from "./WorkspaceSearchView";
 const initialSettings = useEditorSettingsStore.getState();
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useEditorSettingsStore.setState(initialSettings, true);
 });
 

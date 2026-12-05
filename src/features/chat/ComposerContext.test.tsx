@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AcpUsageRequest } from "../../domain/acpUsage";
@@ -8,7 +8,6 @@ import { ComposerContext } from "./ComposerContext";
 import { UsageReport } from "./ComposerUsageLimits";
 
 afterEach(() => {
-  cleanup();
   vi.useRealTimers();
 });
 
@@ -84,7 +83,6 @@ describe("ComposerContext", () => {
     expect(dialog).toHaveTextContent(
       `${compact.format(300_000)} / ${compact.format(272_000)} tokens used`,
     );
-    vi.restoreAllMocks();
   });
 
   it("keeps usage reachable from an empty ring while the context count is unknown", async () => {
@@ -114,7 +112,6 @@ describe("ComposerContext", () => {
     fireEvent.click(trigger);
     const dialog = await screen.findByRole("dialog", { name: "Usage" });
     expect(dialog).not.toHaveTextContent("Context window");
-    vi.restoreAllMocks();
   });
 
   it("clamps only the visual and numeric progressbar value when usage is over capacity", async () => {

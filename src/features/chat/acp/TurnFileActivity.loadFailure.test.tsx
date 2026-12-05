@@ -1,5 +1,5 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import { snapshotPage } from "../../../app/agentDiff.fixture";
 import { NavigationPart } from "../lazyParts";
 import { TurnFileActivity } from "./TurnFileActivity";
@@ -8,7 +8,6 @@ vi.mock("../ChatNavigation", () => {
   throw new Error("Navigation could not load");
 });
 
-afterEach(cleanup);
 
 it("keeps the incomplete-workspace warning visible if navigation cannot load", async () => {
   const page = snapshotPage();

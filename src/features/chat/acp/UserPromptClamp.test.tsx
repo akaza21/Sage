@@ -1,8 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { UserPromptClamp } from "./UserPromptClamp";
 
-afterEach(cleanup);
 
 it("clamps a prompt until Expand releases it", () => {
   const { container } = render(

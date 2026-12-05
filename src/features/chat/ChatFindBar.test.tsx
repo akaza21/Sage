@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useRef, useState } from "react";
 import { ChatFindController } from "./ChatFindController";
@@ -15,7 +8,6 @@ import type { TurnListNavigation } from "./chatScroll";
 import type { TurnProjection } from "../../domain/acp";
 
 afterEach(() => {
-  cleanup();
   vi.useRealTimers();
 });
 

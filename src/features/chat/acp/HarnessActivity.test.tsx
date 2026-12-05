@@ -1,16 +1,9 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import type { AcpItem, HarnessActivityProjection } from "../../../domain/acp";
 import { HarnessActivity } from "./HarnessActivity";
 
-afterEach(cleanup);
 
 describe("HarnessActivity", () => {
   it("groups bounded child items in a roving keyboard tree", () => {

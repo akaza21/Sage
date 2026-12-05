@@ -1,4 +1,4 @@
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useAcpProjectionStore } from "../../../app/acpProjectionStore";
 import { useWorkbenchStore } from "../../../app/store";
@@ -12,8 +12,6 @@ import * as goalDesktop from "../../../services/acpGoalDesktop";
 import { useAcpChatProjection } from "./useAcpChatProjection";
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useAcpProjectionStore.getState().clear();
 });
 it("coalesces config wake hints into a 50ms authoritative reload without durable revision change", async () => {

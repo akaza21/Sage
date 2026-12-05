@@ -101,7 +101,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialWorkbenchState, true);
 });
 

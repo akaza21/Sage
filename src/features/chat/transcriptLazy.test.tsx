@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { emptyChatOwnershipEntry } from "../../app/chatOwnershipProjection";
 import { useWorkbenchStore } from "../../app/store";
@@ -36,7 +36,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   window.getSelection()?.removeAllRanges();
   content.remove();
   useWorkbenchStore.setState(initialState, true);

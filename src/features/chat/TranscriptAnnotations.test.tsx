@@ -1,12 +1,10 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { attachedContextKey } from "../../domain/attachedContext";
 import { TranscriptAnnotations } from "./TranscriptAnnotations";
 
 afterEach(() => {
-  cleanup();
   vi.unstubAllGlobals();
-  vi.restoreAllMocks();
 });
 
 it("highlights only the open comment, keeps its badge after confirmation, and cleans up on send", async () => {

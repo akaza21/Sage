@@ -93,8 +93,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   autoFilled.clear();
   acpProjectionStoreFor("chat-b").getState().clear();
   useAcpProjectionStore.getState().clear();

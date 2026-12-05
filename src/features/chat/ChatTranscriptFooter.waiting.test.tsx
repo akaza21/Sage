@@ -1,10 +1,9 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 
 import { page } from "./acp/acpProjection.fixture";
 import { ChatTranscriptTurnSummary } from "./ChatTranscriptFooter";
 
-afterEach(cleanup);
 
 it("says the turn waits on the user instead of counting it as working", () => {
   const turn = {

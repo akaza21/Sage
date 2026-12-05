@@ -76,7 +76,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   useWorkbenchStore.setState(initial, true);
-  vi.restoreAllMocks();
 });
 
 it("drops an archive started before a Project switch that finished while its actions loaded", async () => {

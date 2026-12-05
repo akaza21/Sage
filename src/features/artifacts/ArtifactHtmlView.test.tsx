@@ -1,11 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { ArtifactHtmlView } from "./ArtifactHtmlView";
 
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
 
 describe("ArtifactHtmlView", () => {
   it("renders HTML inside an isolated allow-scripts sandbox with strict CSP and theme sync", () => {

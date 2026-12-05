@@ -64,7 +64,6 @@ function makeSnapshot(
 
 describe("chat-vs-project transitions (Phase 2.1 / 2.2)", () => {
   afterEach(async () => {
-    vi.restoreAllMocks();
     resetWorkspaceNotifyComposeForTests();
     await syncLiveProjectWorkspaceNotify(null, {
       watch: vi.fn().mockResolvedValue({ generation: 0 }),

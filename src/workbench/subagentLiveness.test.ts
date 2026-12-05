@@ -1,4 +1,4 @@
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import {
@@ -31,7 +31,6 @@ vi.mock("../ports/nativeInvoke", async (importOriginal) => ({
 }));
 
 afterEach(() => {
-  cleanup();
   reads.length = 0;
   held.length = 0;
   vi.restoreAllMocks();

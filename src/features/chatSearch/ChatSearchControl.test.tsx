@@ -1,12 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   afterEach,
   beforeAll,
@@ -79,7 +71,6 @@ const response: ProjectChatSearchResponse = {
 };
 
 describe("ChatSearchControl", () => {
-  afterEach(cleanup);
 
   beforeEach(() => {
     closeProjectCreation();
@@ -139,7 +130,6 @@ describe("ChatSearchControl", () => {
       activeTabId: "chat-a",
       selectedRootId: "root-a",
     });
-    vi.restoreAllMocks();
   });
 
   afterEach(() => {

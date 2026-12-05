@@ -1,9 +1,8 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import { BrowserNewTab } from "./BrowserNewTab";
 import { BrowserNewTabHistorySections } from "./BrowserNewTabHistory";
 
-afterEach(cleanup);
 
 it("offers Sage tools with real shortcuts and no invented history", () => {
   const onTool = vi.fn();

@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
@@ -25,7 +19,6 @@ vi.mock("../../services/acpGoalDesktop", async (importOriginal) => ({
 }));
 
 afterEach(() => {
-  cleanup();
   getGoalChatPage.mockReset();
 });
 

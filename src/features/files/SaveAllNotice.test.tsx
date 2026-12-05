@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import type { ResourceRef } from "../../domain/workbench";
@@ -6,7 +6,6 @@ import { SaveAllNotice } from "./SaveAllNotice";
 
 const initialState = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
 });
 

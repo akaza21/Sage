@@ -1,12 +1,11 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 
 import { useAgentArtifactPaneFocus } from "./useAgentArtifactPaneFocus";
 import { BrowserNavigationControls } from "../features/browser/BrowserNavigationControls";
 import { createCodeMirrorEditorRuntime } from "../features/files/CodeMirrorEditorRuntime";
 
-afterEach(cleanup);
 
 function BrowserResourceFixture({
   overlay,

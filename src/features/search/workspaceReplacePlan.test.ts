@@ -141,7 +141,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initialStore, true);
 });
 

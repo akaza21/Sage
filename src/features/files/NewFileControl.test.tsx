@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  waitFor,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, waitFor, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
@@ -19,9 +12,7 @@ const created = { rootId: "root-a", relativePath: "src/new.ts" };
 const existing = { rootId: "root-a", relativePath: "src/old.ts" };
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
-  vi.restoreAllMocks();
 });
 
 const loading = (resource: typeof created) =>

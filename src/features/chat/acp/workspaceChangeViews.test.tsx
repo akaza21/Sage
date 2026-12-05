@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { snapshotPage } from "../../../app/agentDiff.fixture";
 import { useWorkbenchStore } from "../../../app/store";
@@ -19,8 +12,6 @@ vi.mock("../../../ports/desktopRuntime", () => ({
 }));
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   resetTurnWorkspaceChangesForTest();
 });
 

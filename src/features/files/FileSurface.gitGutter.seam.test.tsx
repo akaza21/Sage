@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useEditorSettingsStore } from "../../app/editorSettingsStore";
@@ -112,10 +112,8 @@ function stubBase(staged = () => ({ oid: "oid-1", content: "one\ntwo\n" })) {
 }
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
   useEditorSettingsStore.setState(initialSettings, true);
-  vi.restoreAllMocks();
 });
 
 describe("FileSurface change markers", () => {

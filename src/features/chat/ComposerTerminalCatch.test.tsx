@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { useRef, useState } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import type {
   AcpChatPage,
   ClientIntentId,
@@ -24,7 +24,6 @@ import { ComposerTerminalCatch } from "./ComposerTerminalCatch";
 import "./ComposerSlashController";
 import "./ComposerCommandRuntime";
 
-afterEach(cleanup);
 
 const scope = {
   projectId: "project-a" as SageProjectId,

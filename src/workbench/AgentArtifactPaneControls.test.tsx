@@ -1,9 +1,8 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { createRef, useState } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { AgentArtifactPaneControls } from "./AgentArtifactPaneControls";
 
-afterEach(cleanup);
 it("expands the actual resource pane, restores it, and opens the new tab launcher without a duplicate collapse button", () => {
   const paneRef = createRef<HTMLElement>();
   const onNewTab = vi.fn();

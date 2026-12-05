@@ -1,13 +1,4 @@
-import {
-  act,
-  cleanup,
-  createEvent,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   afterEach,
   beforeAll,
@@ -406,14 +397,12 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   resetHarnessSignInForTest();
   useAgentSettingsState.getState().close();
   useWorkbenchStore.setState(initialState, true);
   clearAcpProjectionRegistry();
   clearAgentChatOwner();
   vi.unstubAllGlobals();
-  vi.clearAllMocks();
 });
 
 describe("ChatSurface approval slot", () => {

@@ -1,10 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { useChatArtifactsStore } from "../../workbench/chatArtifactsStore";
@@ -227,10 +221,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   delete tauriGlobals.__TAURI_INTERNALS__;
   useWorkbenchStore.setState(initialWorkbench, true);
-  vi.clearAllMocks();
 });
 
 describe("ArtifactSurface Markdown & annotation review flow", () => {

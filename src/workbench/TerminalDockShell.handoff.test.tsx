@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../app/store";
@@ -64,7 +57,6 @@ let closeOther: () => void = () => undefined;
 let mountDock: () => void = () => undefined;
 let disconnect: (() => void) | undefined;
 afterEach(() => {
-  cleanup();
   disconnect?.();
   disconnect = undefined;
   useWorkbenchStore.setState(original, true);

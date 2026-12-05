@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  render,
-  renderHook,
-  screen,
-} from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../app/store";
 import { AgentRailArchiveNotice } from "./AgentRailArchiveNotice";
@@ -17,7 +11,6 @@ import {
   useAgentRailInteractions,
 } from "./agentRailInteractions";
 afterEach(() => {
-  cleanup();
   resetAgentRailInteractions();
   vi.useRealTimers();
 });

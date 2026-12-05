@@ -11,7 +11,6 @@ import loadTurnWorkspaceChanges, {
 const signal = new AbortController().signal;
 
 afterEach(() => {
-  vi.restoreAllMocks();
   resetTurnWorkspaceChangesForTest();
 });
 

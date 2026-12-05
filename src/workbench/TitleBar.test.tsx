@@ -1,12 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 
@@ -48,7 +40,6 @@ it("keeps brand artwork and the wordmark out of the title bar", () => {
 });
 
 afterEach(() => {
-  cleanup();
   resetAgentChatHistory();
   resetEditorHistory();
   useTerminalDockStore.setState({ visible: false, ready: false, error: null });

@@ -1,5 +1,5 @@
 import { EditorView } from "@codemirror/view";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { Profiler, type ComponentType, type ReactNode } from "react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 
@@ -113,7 +113,6 @@ const tabs: WorkbenchTab[] = [
 beforeEach(() => writeWorkbenchLayout({ windowMode: "editor" }));
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
   vi.restoreAllMocks();
   vi.useRealTimers();

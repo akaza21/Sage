@@ -1,11 +1,5 @@
 import { createElement } from "react";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import {
   beforeEach,
   afterEach,
@@ -70,7 +64,6 @@ function seedArtifactOwner(): void {
 beforeEach(() => writeWorkbenchLayout({ windowMode: "editor" }));
 
 afterEach(() => {
-  cleanup();
   localStorage.clear();
   compactViewport = false;
   clearAcpProjectionRegistry();

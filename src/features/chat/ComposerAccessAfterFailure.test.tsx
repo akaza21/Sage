@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useChatAccessDrafts } from "../../app/chatAccessDrafts";
 import { useChatAccessStore } from "../../app/sessionAccessActions";
 import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
@@ -93,7 +87,6 @@ beforeEach(() => {
   useChatAccessStore.setState({ modes: {}, error: null });
   useChatAccessDrafts.setState({ drafts: {} });
 });
-afterEach(cleanup);
 
 it("shows the access the failed session hands the next one", async () => {
   renderAfterFailure();

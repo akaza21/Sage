@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as NativeInvoke from "../../ports/nativeInvoke";
 import {
@@ -56,11 +49,9 @@ const onCancel = vi.fn();
 let unregister = () => {};
 
 beforeEach(() => {
-  vi.clearAllMocks();
   invokeNative.mockReset();
 });
 afterEach(() => {
-  cleanup();
   unregister();
 });
 

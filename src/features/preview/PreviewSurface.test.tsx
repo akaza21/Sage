@@ -166,7 +166,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   setHarnessBrowseOwner(null);
   clearAcpProjectionRegistry();
   useWorkbenchStore.setState(initialState, true);

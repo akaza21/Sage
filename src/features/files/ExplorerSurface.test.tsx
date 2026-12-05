@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { useEditorSettingsStore } from "../../app/editorSettingsStore";
@@ -28,7 +21,6 @@ const initialState = useWorkbenchStore.getState();
 const initialSettings = useEditorSettingsStore.getState();
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
   useEditorSettingsStore.setState(initialSettings, true);
 });

@@ -1,5 +1,5 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { beforeAll, expect, it, vi } from "vitest";
 
 const { invokeNative } = vi.hoisted(() => ({ invokeNative: vi.fn() }));
 vi.mock("../../ports/nativeInvoke", async (original) => ({
@@ -22,7 +22,6 @@ beforeAll(async () => {
     import("./acp/AcpChatPresentation"),
   ]);
 });
-afterEach(cleanup);
 
 it("renders the imported Turns as inherited Turns, an unfinished one stopped", async () => {
   useWorkbenchStore.setState({

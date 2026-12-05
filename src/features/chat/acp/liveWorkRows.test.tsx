@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it } from "vitest";
 
 import type {
   AcpChatPage,
@@ -16,7 +10,6 @@ import type {
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import { page, textItem } from "./acpProjection.fixture";
 
-afterEach(cleanup);
 
 const answer = (id: string) => ({ ...textItem(), id }) as unknown as AcpItem;
 

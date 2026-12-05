@@ -18,7 +18,6 @@ afterEach(async () => {
   await flushEditorSettingsPersistence();
   useWorkbenchStore.setState(initial, true);
   useEditorSettingsStore.setState(initialSettings, true);
-  vi.restoreAllMocks();
 });
 
 function navigate() {

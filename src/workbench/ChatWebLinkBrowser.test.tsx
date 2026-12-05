@@ -159,12 +159,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   delete tauriGlobals.__TAURI_INTERNALS__;
   clearAcpProjectionRegistry();
   clearAgentChatOwner();
   useWorkbenchStore.setState(initialStore, true);
-  vi.clearAllMocks();
 });
 
 describe("Chat web link clicks open multi-tab in-app browser in the right pane", () => {

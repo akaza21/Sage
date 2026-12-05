@@ -1,15 +1,8 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import { AnnotationChip, SentAnnotations } from "./AnnotationChip";
 import { requestAnnotation } from "./transcriptSelection";
 
-afterEach(cleanup);
 
 const quote = {
   kind: "transcriptQuote" as const,

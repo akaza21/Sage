@@ -1,4 +1,4 @@
-import { cleanup, render } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 
 import type { AgentRailChat } from "../domain/workbench";
@@ -6,7 +6,6 @@ import { resetChatReadMarks } from "../features/chat/acp/chatReadMarks";
 import { CollapsedProjectStatus } from "./CollapsedProjectStatus";
 
 afterEach(() => {
-  cleanup();
   resetChatReadMarks();
 });
 

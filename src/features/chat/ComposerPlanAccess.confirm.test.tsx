@@ -1,11 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useChatAccessDrafts } from "../../app/chatAccessDrafts";
 import { useChatAccessStore } from "../../app/sessionAccessActions";
@@ -120,7 +113,6 @@ beforeEach(() => {
   useChatAccessDrafts.setState({ drafts: {} });
 });
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initial, true);
 });
 

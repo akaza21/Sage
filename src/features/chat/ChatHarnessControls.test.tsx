@@ -1,12 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { readFile } from "node:fs/promises";
 import {
   afterEach,
@@ -110,7 +102,6 @@ function renderControls(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(async () => {
-  vi.restoreAllMocks();
   toolbarStyle.textContent ||= await readFile(
     "src/styles/chat-container-controls.css",
     "utf8",
@@ -144,7 +135,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  cleanup();
   toolbarStyle.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();

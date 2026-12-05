@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { startTransition, useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PreviewProjectionChangedEvent } from "../domain/previewProjection";
@@ -129,14 +123,12 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   useAgentSettingsState.getState().close();
   clearBrowseSessions();
   clearAcpProjectionRegistry();
   clearAgentChatOwner();
   vi.unstubAllGlobals();
   useWorkbenchStore.setState(initialState, true);
-  vi.clearAllMocks();
 });
 
 async function openPreview() {

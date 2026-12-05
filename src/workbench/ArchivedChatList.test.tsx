@@ -23,7 +23,6 @@ resetWorkbenchPortsForTests();
 const initialState = useWorkbenchStore.getState();
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
 });
 

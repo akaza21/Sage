@@ -1,13 +1,5 @@
 import { useAgentSettingsState } from "../features/settings/agentSettingsState";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useEditorSettingsStore } from "../app/editorSettingsStore";
@@ -27,11 +19,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   useSettingsPageRequest.setState({ page: null });
   useAgentSettingsState.getState().close();
   useEditorSettingsStore.setState(initial, true);
-  vi.restoreAllMocks();
 });
 
 async function renderSettings() {

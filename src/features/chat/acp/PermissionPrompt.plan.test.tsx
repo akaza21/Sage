@@ -68,9 +68,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   clearApprovalDecisions();
-  vi.restoreAllMocks();
 });
 
 describe("PermissionPrompt plan approval", () => {

@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { useUiAppearanceStore } from "../../app/uiAppearanceStore";
 import { DEFAULT_UI_APPEARANCE } from "../../domain/uiAppearance";
@@ -15,7 +9,6 @@ import { page as fixturePage } from "./acp/acpProjection.fixture";
 const initialAppearance = useUiAppearanceStore.getState();
 
 afterEach(() => {
-  cleanup();
   useUiAppearanceStore.setState(initialAppearance, true);
 });
 

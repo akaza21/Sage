@@ -1,11 +1,5 @@
 import { composerProblem } from "../chat/ComposerStatusNotices";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { useWorkbenchStore } from "../../app/store";
@@ -82,7 +76,6 @@ const harnesses: HarnessDefinition[] = [
   },
 ];
 afterEach(() => {
-  cleanup();
   resetHarnessSignInForTest();
   useWorkbenchStore.setState(initial, true);
   signedIn = false;

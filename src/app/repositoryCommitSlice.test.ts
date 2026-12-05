@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProjectRepositoryStatus } from "../domain/workbench";
 import { desktop } from "../services/desktop";
@@ -93,7 +93,6 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => vi.restoreAllMocks());
 
 describe("repository commit store", () => {
   it("refuses an empty message without calling git", async () => {

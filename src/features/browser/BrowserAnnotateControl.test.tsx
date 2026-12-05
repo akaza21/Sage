@@ -6,7 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type * as NativeInvoke from "../../ports/nativeInvoke";
 import { createRef } from "react";
 import type {
@@ -55,7 +55,6 @@ beforeEach(() => {
     height: 720,
   });
 });
-afterEach(cleanup);
 
 async function renderControl(current: BrowserNavigation | null = navigation) {
   render(

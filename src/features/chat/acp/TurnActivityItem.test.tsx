@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { AcpChatPage, AcpItem } from "../../../domain/acp";
 import { AgentTaskResourcesPart } from "../../../workbench/agentTaskHeaderLazy";
@@ -17,9 +11,6 @@ beforeAll(async () => {
   await AgentTaskResourcesPart.preload();
 });
 
-afterEach(() => {
-  cleanup();
-});
 
 function item<T extends AcpItem["kind"]>(
   kind: T,

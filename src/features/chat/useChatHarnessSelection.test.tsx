@@ -1,4 +1,4 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { useChatHarnessSelection } from "./useChatHarnessSelection";
@@ -6,7 +6,6 @@ import { useChatHarnessSelection } from "./useChatHarnessSelection";
 vi.mock("./acp", () => ({ useAcpChatProjection: () => null }));
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initial, true);
 });
 

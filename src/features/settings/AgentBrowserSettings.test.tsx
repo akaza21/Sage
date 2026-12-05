@@ -1,11 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { useAgentSettingsState } from "./agentSettingsState";
@@ -65,7 +58,6 @@ vi.mock("../../ports/nativeBrowserDownloadsPort", () => ({
 }));
 const initial = useWorkbenchStore.getState();
 beforeEach(() => {
-  vi.clearAllMocks();
   vi.mocked(isTauriRuntime).mockReturnValue(true);
   useAgentSettingsState.getState().open("Browser", "browser-b");
   useWorkbenchStore.setState({
@@ -90,7 +82,6 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initial, true);
   useAgentSettingsState.getState().close();
 });

@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type * as NativeBrowserPort from "../ports/nativeBrowserPort";
 
@@ -25,7 +19,6 @@ import { ActiveEditorCanvas } from "./ActiveEditorCanvas";
 import { EDITOR_CANVAS_KINDS } from "./workbenchWindowMode";
 
 afterEach(() => {
-  cleanup();
   clearBrowserAgentPresence("browser-7");
 });
 

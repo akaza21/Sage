@@ -25,7 +25,6 @@ beforeEach(() => {
 afterEach(async () => {
   await flushEditorSettingsPersistence();
   useEditorSettingsStore.setState(initial, true);
-  vi.restoreAllMocks();
 });
 
 const settings = () => useEditorSettingsStore.getState().settings;

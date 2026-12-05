@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { fireEvent, render } from "@testing-library/react";
+import { expect, it } from "vitest";
 
 import type { AcpItem, ToolPresentation } from "../../../domain/acp";
 import { PrimaryActivities } from "./PrimaryActivities";
@@ -22,7 +22,6 @@ function ToolActivityRollup({
 }
 import { WorkedTurnTerminal } from "./WorkedTurnTerminal";
 
-afterEach(cleanup);
 
 type ToolProjectionItem = Extract<AcpItem, { kind: "toolCall" }>;
 

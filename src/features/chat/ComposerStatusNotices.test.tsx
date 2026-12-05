@@ -1,6 +1,6 @@
 import { composerProblem } from "./ComposerStatusNotices";
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import {
   ComposerStatusNotices,
   type ComposerStatusNoticeProps,
@@ -32,10 +32,6 @@ const props: ComposerStatusNoticeProps = {
   imageStatus: null,
 };
 
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
 
 it("shows a shared failure once while retaining a different image failure", () => {
   render(

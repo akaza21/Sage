@@ -1,11 +1,10 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { snapshotPage } from "../../../app/agentDiff.fixture";
 import { createAcpProjectionStore } from "../../../app/acpProjectionStore";
 import type { AcpItem } from "../../../domain/acp";
 import * as agentSummary from "./agentEditSummary";
 import { projectChatEditSummary } from "./chatEditSummary";
 
-afterEach(() => vi.restoreAllMocks());
 
 it("deduplicates missing-resource harness deletions with ledger paths", () => {
   const page = snapshotPage();

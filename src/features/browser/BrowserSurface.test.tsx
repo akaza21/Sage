@@ -1,12 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { listen } from "@tauri-apps/api/event";
 import { Activity } from "react";
@@ -234,7 +226,6 @@ it("shows a New page creation failure in the browser without changing composer f
 });
 
 beforeEach(() => {
-  vi.clearAllMocks();
   vi.mocked(listen).mockResolvedValue(() => undefined);
   rustAgentControl = null;
   vi.stubGlobal(
@@ -256,11 +247,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   useAgentSettingsState.getState().close();
   pinAgentChatOwner(null);
   vi.unstubAllGlobals();
-  vi.restoreAllMocks();
 });
 
 it("routes Browser settings to Agent settings with the originating tab", async () => {

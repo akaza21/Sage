@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
 import { pinAgentChatOwner } from "../../app/agentChatOwner";
@@ -7,7 +7,6 @@ import { AgentToolsContext } from "../../workbench/AgentToolsProvider";
 import { ComposerSectionRows as ComposerAddActions } from "./ComposerSectionMenu";
 
 afterEach(() => {
-  cleanup();
   pinAgentChatOwner(null);
 });
 

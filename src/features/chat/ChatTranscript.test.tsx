@@ -1,12 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AcpChatPage } from "../../domain/acp";
@@ -21,7 +13,6 @@ import { safeAcpMutationResponse } from "../../services/acpDesktopResponses";
 import { snapshotPage } from "../../app/agentDiff.fixture";
 
 afterEach(() => {
-  cleanup();
   document
     .querySelectorAll(".chat-edit-summary-zone")
     .forEach((slot) => slot.remove());

@@ -1,10 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   seedSnapshotOwner,
@@ -21,7 +15,6 @@ import { AgentToolPanel } from "./AgentToolPanel";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   clearAcpProjectionRegistry();
   useAgentArtifactAdmissionStore.getState().clear();
   useAgentArtifactFollowStore.getState().clear();

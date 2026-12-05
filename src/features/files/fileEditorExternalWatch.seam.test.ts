@@ -1,14 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi, onTestFinished } from "vitest";
 
@@ -87,9 +80,7 @@ function ExternalWatchHarness({
 const initialWorkbench = useWorkbenchStore.getState();
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialWorkbench, true);
-  vi.restoreAllMocks();
 });
 
 describe("IDE-2 editor external watch seam", () => {

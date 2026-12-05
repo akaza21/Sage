@@ -1,13 +1,6 @@
-import {
-  act,
-  cleanup,
-  createEvent,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { useRef, useState } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   SearchablePicker,
@@ -17,7 +10,6 @@ import {
 import { preloadSearchablePicker } from "./searchablePickerLoad";
 
 beforeAll(() => preloadSearchablePicker());
-afterEach(() => cleanup());
 
 const options: readonly SearchablePickerOption[] = [
   { id: "one", label: "Root A — Repository root" },

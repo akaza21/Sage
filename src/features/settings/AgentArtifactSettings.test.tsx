@@ -1,10 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useChatArtifactsStore } from "../../workbench/chatArtifactsStore";
 import AgentArtifactSettings from "./AgentArtifactSettings";
@@ -27,9 +21,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   delete tauriGlobals.__TAURI_INTERNALS__;
-  vi.clearAllMocks();
 });
 
 describe("AgentArtifactSettings", () => {
