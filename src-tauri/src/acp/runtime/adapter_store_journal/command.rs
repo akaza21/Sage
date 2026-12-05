@@ -372,7 +372,8 @@ pub(super) fn verify_payload(
     payload: &NormalizedPayload,
     expected_digest: &str,
 ) -> Result<usize, PumpJournalError> {
-    if let Some(bytes) = crate::acp::store::lookup_encoded_payload_len(payload, expected_digest)
+    if let Some(bytes) =
+        crate::acp::store::facts::lookup_encoded_payload_len(payload, expected_digest)
         && bytes <= LIMITS.wire.normalized_item_bytes as usize
     {
         return Ok(bytes);

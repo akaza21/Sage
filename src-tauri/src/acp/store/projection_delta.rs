@@ -1,13 +1,27 @@
 use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, params};
-use sage_acp_protocol::contract::{EntityRevision, SageRootId, SageTurnId};
-use sage_core::encoded_len::encoded_len;
-
-use crate::acp::{
-    ipc::{ProjectionChangedV1, ProjectionDeltaV1},
-    projection::ItemProjection,
+use sage_acp_protocol::contract::{
+    EntityRevision, ProjectionRevision, SageAgentSessionId, SageChatId, SageProjectId, SageRootId,
+    SageTurnId,
 };
+use sage_core::encoded_len::encoded_len;
+use serde::Serialize;
+
+use crate::acp::{ipc::ProjectionChangedV1, projection::ItemProjection};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectionDeltaV1 {
+    pub project_id: SageProjectId,
+    pub chat_id: SageChatId,
+    pub session_id: SageAgentSessionId,
+    pub projection_revision: ProjectionRevision,
+    pub turn_id: SageTurnId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_revision: Option<EntityRevision>,
+    pub items: Vec<ItemProjection>,
+}
 
 use super::{
     StoreError,

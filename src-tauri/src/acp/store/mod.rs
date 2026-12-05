@@ -12,7 +12,7 @@ pub(crate) mod child_transcript;
 pub(crate) mod commands;
 mod database_store;
 pub(crate) mod edit_disposition;
-mod facts;
+pub(crate) mod facts;
 mod harness_turn;
 pub(crate) mod title_attempt;
 pub(crate) use harness_turn::prompted_turn;
@@ -107,11 +107,8 @@ pub(crate) use commands::prepare_turn;
 pub(crate) use commands::{lookup_active_turn, lookup_prepared_turn};
 #[cfg(test)]
 pub(crate) use facts::hex_digest;
-pub(crate) use facts::{
-    cache_encoded_payload, lookup_encoded_payload_len, next_projection_revision,
-};
-pub(crate) use history::load_chat_page_reserving;
-pub(crate) use history::load_fork_history;
+pub(crate) use facts::next_projection_revision;
+pub(crate) use history::{load_chat_page_reserving, load_fork_history};
 
 pub(crate) fn load_chat_page(
     connection: &rusqlite::Connection,
@@ -278,9 +275,8 @@ pub(crate) struct FactPayload {
 pub(crate) trait AcpStore: Send {
     fn commit(&mut self, batch: &[StoreMutation]) -> Result<StoreCommit, StoreError>;
 
-    /// Commits a bounded group of independent ready batches, optionally
-    /// coalescing them into one database transaction with per-batch savepoint
-    /// isolation so concurrent streaming chats share one WAL commit.
+    /// Commits a bounded group of ready batches, optionally coalescing them
+    /// into one database transaction with per-batch savepoint isolation.
     fn commit_group(
         &mut self,
         batches: &[&[StoreMutation]],

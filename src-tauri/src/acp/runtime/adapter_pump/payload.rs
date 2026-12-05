@@ -77,7 +77,11 @@ pub(super) fn payload_measure(
     serde_json::to_writer(&mut writer, payload).map_err(|_| AdapterPumpError::BatchCapacity)?;
     let (json, measurement) = writer.finish()?;
     if let Some(json) = json {
-        crate::acp::store::cache_encoded_payload(measurement.digest.clone(), payload.clone(), json);
+        crate::acp::store::facts::cache_encoded_payload(
+            measurement.digest.clone(),
+            payload.clone(),
+            json,
+        );
     }
     Ok(measurement)
 }

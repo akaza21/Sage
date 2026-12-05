@@ -1,5 +1,14 @@
 use super::*;
 
+pub(super) fn can_group_commit(envelope: &Envelope) -> bool {
+    envelope.workspace_result.is_none()
+        && matches!(
+            envelope.mutations.as_slice(),
+            [StoreMutation::AdapterInboundBatch(_)]
+        )
+        && !crate::turn_workspace::needs_terminal_capture(&envelope.mutations)
+}
+
 pub(super) fn execute_envelopes<S: AcpStore>(
     queue: &Arc<Queue>,
     store: &mut S,

@@ -361,12 +361,7 @@ pub fn run() {
                 None => main_window,
             };
             let _main_window = main_window.build()?;
-            window_placement::restore_main_window(&_main_window, &app.state::<AppState>().settings);
-            if let Ok(appearance) = app.state::<AppState>().settings.ui_appearance()
-                && let Some(window) = app.get_window("main")
-            {
-                settings_commands::apply_window_theme(&window, appearance.theme);
-            }
+            window_placement::configure_main_window(&_main_window, app.handle());
             #[cfg(windows)]
             {
                 let _ = _main_window.with_webview(|platform| {
