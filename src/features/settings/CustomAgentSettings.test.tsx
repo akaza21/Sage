@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
 import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
 import CustomAgentSettings, {
   draftArguments,
@@ -32,10 +26,6 @@ function agent(slot: number): CustomAcpAgent {
 
 beforeEach(() => {
   vi.mocked(isTauriRuntime).mockReturnValue(true);
-});
-afterEach(() => {
-  cleanup();
-  vi.clearAllMocks();
 });
 
 it("keeps each argument whole and reads variable names, never values", () => {

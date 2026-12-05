@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -235,7 +234,6 @@ function seedWorkbench(overrides: Partial<typeof initialWorkbenchState> = {}) {
 }
 
 afterEach(() => {
-  cleanup();
   clearEditorReviewSession();
   clearAgentChatOwner();
   clearAcpProjectionRegistry();

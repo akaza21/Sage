@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -218,7 +217,6 @@ it.each([false, true])(
 );
 
 afterEach(() => {
-  cleanup();
   resetAgentRailInteractions();
   useAgentSettingsState.getState().close();
   clearChatSearchFolderRequest();

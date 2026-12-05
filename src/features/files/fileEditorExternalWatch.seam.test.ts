@@ -3,7 +3,6 @@ import path from "node:path";
 
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -87,9 +86,7 @@ function ExternalWatchHarness({
 const initialWorkbench = useWorkbenchStore.getState();
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialWorkbench, true);
-  vi.restoreAllMocks();
 });
 
 describe("IDE-2 editor external watch seam", () => {

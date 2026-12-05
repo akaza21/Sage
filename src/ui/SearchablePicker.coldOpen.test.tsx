@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -52,7 +51,6 @@ beforeEach(async () => {
 });
 afterEach(() => {
   chunk.release();
-  cleanup();
 });
 
 const options = [

@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -90,7 +89,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   setQuickOpenInvoke(null);
   useWorkbenchStore.setState(initialState, true);
   vi.clearAllMocks();

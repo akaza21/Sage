@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -16,7 +15,6 @@ import { AnswerActions } from "./AnswerActions";
 import { ChatTranscriptTurnSummary } from "./ChatTranscriptFooter";
 
 afterEach(() => {
-  cleanup();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });

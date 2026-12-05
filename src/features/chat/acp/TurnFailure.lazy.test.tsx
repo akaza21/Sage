@@ -1,16 +1,8 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { page } from "./acpProjection.fixture";
 import { TurnFailure } from "./TurnFailure";
-
-afterEach(cleanup);
 
 it("loads a failed turn's details and preserves its retry action", async () => {
   function FailedChat() {

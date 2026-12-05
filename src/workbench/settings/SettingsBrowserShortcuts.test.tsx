@@ -1,9 +1,7 @@
 import { readFileSync } from "node:fs";
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { SettingsBrowserShortcuts } from "./SettingsBrowserShortcuts";
-
-afterEach(cleanup);
 
 it("covers every native browser shortcut action and its native-only aliases", () => {
   const native = readFileSync("src-tauri/src/browser/shortcuts.rs", "utf8");

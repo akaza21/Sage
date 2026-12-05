@@ -144,7 +144,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   resetBrowserDesktopForTests();
 });
 
@@ -344,7 +343,6 @@ describe("a File that changed on disk under unsaved edits", () => {
       "Your unsaved changes could not be stored for recovery.",
     );
     expect(screen.queryByText(/the disk is full/)).toBeNull();
-    cleanup();
   });
 
   it("still warns that edits are unprotected when disk moved on before the first copy", async () => {
@@ -384,7 +382,6 @@ describe("a File that changed on disk under unsaved edits", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Your unsaved changes could not be stored for recovery.",
     );
-    cleanup();
   });
 
   it("names a refused save plainly, then lets the disk change explain itself", async () => {
@@ -572,7 +569,6 @@ describe("a File that changed on disk under unsaved edits", () => {
     expect(
       await screen.findByText("This file changed outside Sage."),
     ).toBeVisible();
-    cleanup();
   });
 
   it("Keep mine on a deleted File that came back shows it as changed", async () => {
@@ -670,7 +666,6 @@ describe("a File that changed on disk under unsaved edits", () => {
     );
     expect(readyEditor()).toMatchObject({ content: "mine\n" });
     expect(tabOf(file).dirty).toBe(true);
-    cleanup();
   });
 
   it("the banner's Keep mine on a deleted File inside .git says why it refused", async () => {
@@ -696,7 +691,6 @@ describe("a File that changed on disk under unsaved edits", () => {
     ).not.toBeNull();
     expect(readyEditor()).toMatchObject({ content: "mine\n", saving: false });
     expect(readyEditor().document.conflict?.kind).toBe("deleted");
-    cleanup();
   });
 
   it.each(["Reload", "Keep mine"])(
@@ -917,6 +911,5 @@ describe("Save All", () => {
     expect(tabOf(broken).dirty).toBe(true);
     await act(async () => undefined);
     expect(screen.queryByRole("alert")).toBeNull();
-    cleanup();
   });
 });

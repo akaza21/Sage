@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../../app/store";
 import type {
   AcpChatPage,
@@ -69,10 +63,6 @@ const Dock = ({ page }: { page: AcpChatPage }) => (
 );
 
 beforeEach(() => useWorkbenchStore.setState({ nativeTransitionEpoch: 4 }));
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
 
 it("lists nothing for a session without background terminals", () => {
   const list = vi.spyOn(acpBackgroundTerminals, "list");

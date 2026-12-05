@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { AcpChatPage, AcpItem, TurnProjection } from "../../../domain/acp";
 import { settleLazyModules } from "../../../test/settleLazyModules";
@@ -23,8 +23,6 @@ type Gap = {
 const gaps: Gap[] = parity.gaps;
 
 const HARNESSES = ["claude", "codex", "pi", "acp", "antigravity"] as const;
-
-afterEach(cleanup);
 
 function chatPage({ turnState, items }: Projection): AcpChatPage {
   const base = page(turnState as TurnProjection["state"]);

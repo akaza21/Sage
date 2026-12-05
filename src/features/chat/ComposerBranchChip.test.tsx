@@ -1,5 +1,4 @@
 import {
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -24,8 +23,6 @@ vi.mock("./lazyParts", async (original) => {
 });
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(useWorkbenchStore.getInitialState(), true);
 });
 

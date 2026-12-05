@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { useState, type ReactNode } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import AgentWorkbenchBody from "./AgentWorkbenchBodyView";
 import { agentWorkbenchLayout } from "./agentWorkbenchLayout";
 vi.mock("./LeftSidebar", () => ({
@@ -28,7 +28,6 @@ vi.mock("./AgentArtifactPane", () => ({
     </aside>
   ),
 }));
-afterEach(cleanup);
 it("releases the Chat and rail after an external collapse of maximized resources", () => {
   function WorkbenchBody() {
     const [expanded, setExpanded] = useState(true);

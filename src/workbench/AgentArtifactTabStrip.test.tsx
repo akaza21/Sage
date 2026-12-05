@@ -1,11 +1,5 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 import {
   lazy,
   Suspense,
@@ -17,8 +11,6 @@ import { AgentArtifactTabStrip } from "./AgentArtifactTabStrip";
 import type { AgentArtifactTarget } from "../app/agentArtifactFollowStore";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import type { SubagentPaneTab } from "../app/subagentPaneStore";
-
-afterEach(cleanup);
 
 function Tabs({ changesTab }: { changesTab?: ReactNode }) {
   const [selected, select] = useState<AgentArtifactTarget>({

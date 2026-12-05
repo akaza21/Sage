@@ -1,12 +1,11 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { ChatCodeBlock } from "./ChatCodeBlock";
 
 const failedImport = vi.hoisted(() =>
@@ -15,7 +14,6 @@ const failedImport = vi.hoisted(() =>
   }),
 );
 vi.mock("../../files/CodeMirrorEditorRuntime", () => failedImport());
-afterEach(cleanup);
 
 it("keeps source, copy and wrap usable when the lazy syntax module import rejects", async () => {
   const source = "export const example = 2;";

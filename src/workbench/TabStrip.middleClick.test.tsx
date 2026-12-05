@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { useWorkbenchStore } from "../app/store";
@@ -16,7 +10,6 @@ import { EDITOR_CANVAS_KINDS } from "./workbenchWindowMode";
 const initialState = useWorkbenchStore.getState();
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
 });
 

@@ -1,9 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { Notice } from "./Notice";
 import { StrictMode } from "react";
-
-afterEach(cleanup);
 
 it("announces a warning politely as an inserted alert once per identity and keeps standing warnings quiet", () => {
   const props = { identity: "preview:chat-a", severity: "warning" as const };

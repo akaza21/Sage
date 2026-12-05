@@ -1,12 +1,11 @@
 import {
-  cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { AcpItem, TurnProjection } from "../../../domain/acp";
 import { snapshotPage } from "../../../app/agentDiff.fixture";
 import { acpBackgroundTerminals } from "../../../services/acpBackgroundTerminals";
@@ -15,11 +14,6 @@ import { resourceKey } from "../../../domain/resourceIdentity";
 import { useAgentChangesState } from "../../../workbench/agentChangesState";
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import * as fileChip from "./chatFileChip";
-
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
 
 it.each([
   [7, 4, "+11-5", "+7", "+4"],

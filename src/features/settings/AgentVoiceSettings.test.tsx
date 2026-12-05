@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as NativeInvoke from "../../ports/nativeInvoke";
 
 const native = vi.hoisted(() => ({
@@ -69,10 +63,6 @@ beforeEach(() => {
     snapshot: null,
     clipboardNotice: null,
   });
-});
-
-afterEach(() => {
-  cleanup();
 });
 
 describe("AgentVoiceSettings", () => {

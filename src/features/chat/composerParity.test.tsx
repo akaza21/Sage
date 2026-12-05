@@ -1,8 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import { ComposerSectionRows as ComposerAddActions } from "./ComposerSectionMenu";
-
-afterEach(cleanup);
 
 it("shows advertised modes by their own names and hides no id as a default", () => {
   const onSetSessionMode = vi.fn().mockResolvedValue(undefined);

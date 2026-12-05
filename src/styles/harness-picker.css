@@ -13,15 +13,6 @@
   background: var(--color-text-muted);
 }
 
-.composer__harness-status {
-  padding: var(--space-2);
-  white-space: normal;
-}
-
-.composer__harness-status:empty {
-  display: none;
-}
-
 .composer__harness-menu:has(.notice) {
   --picker-harness-menu-width: 360px;
 }
@@ -173,23 +164,6 @@
     var(--icon-size-md);
   gap: var(--picker-option-gap);
   padding: var(--space-1) var(--picker-option-inline-padding);
-}
-
-/* A sign-in action sits on its own line under the harness name and detail,
-   aligned with them, so it never takes their width in the narrow menu. */
-.composer__harness-menu .searchable-picker__option-row {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0;
-}
-
-.composer__harness-menu .searchable-picker__option-action {
-  align-self: flex-start;
-  margin: 0 0 var(--space-1)
-    calc(
-      var(--picker-option-inline-padding) + var(--picker-option-icon-size) +
-        var(--picker-option-gap)
-    );
 }
 
 /* The list grows to the popover's own height cap instead of the shared

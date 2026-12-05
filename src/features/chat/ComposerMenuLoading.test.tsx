@@ -1,15 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  act,
-} from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, act } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import { ComposerMenuLoading } from "./ComposerMenuLoading";
-
-afterEach(cleanup);
 
 it.each(["Escape", "Tab", "outside"])(
   "cancels a delayed menu on %s without reopening or stealing focus",

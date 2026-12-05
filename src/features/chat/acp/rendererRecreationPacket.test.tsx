@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { cleanup, render } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { useRef } from "react";
 
@@ -88,7 +88,6 @@ function saveFocusedTarget(unmount: () => void) {
 }
 
 afterEach(() => {
-  cleanup();
   clearAcpProjectionRegistry();
   resetRendererRecreationFocusEvidence();
   sessionStorage.clear();

@@ -85,6 +85,7 @@ describe("ComposerMcpServers", () => {
   });
 
   afterEach(() => {
+    // Unmount before this nested teardown; the global cleanup runs after it.
     cleanup();
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
     ipc.inventories = [];

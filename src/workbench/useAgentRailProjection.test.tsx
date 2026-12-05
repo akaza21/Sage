@@ -1,4 +1,4 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { normalizeProjectionPage } from "../app/acpProjectionMerge";
 import { useWorkbenchStore } from "../app/store";
@@ -21,7 +21,6 @@ import {
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   resetAgentRailInteractions();
   useWorkbenchStore.setState(initial, true);
 });

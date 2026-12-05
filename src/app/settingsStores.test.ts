@@ -1,3 +1,4 @@
+import { deferred } from "../test/factories";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -13,7 +14,6 @@ import { useSessionAccessModeStore } from "./sessionAccessModeStore";
 import { useUiAppearanceStore } from "./uiAppearanceStore";
 
 beforeEach(async () => {
-  vi.restoreAllMocks();
   resetWorkbenchPortsForTests();
   await getPorts().settings.setSessionAccessModes({
     "binding-test": DEFAULT_SESSION_ACCESS_MODE,
@@ -413,14 +413,6 @@ describe("ui appearance store", () => {
 
 function getPorts() {
   return getWorkbenchPorts();
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((accept) => {
-    resolve = accept;
-  });
-  return { promise, resolve };
 }
 
 function failNthSessionAccessModeWrite(...failed: number[]) {

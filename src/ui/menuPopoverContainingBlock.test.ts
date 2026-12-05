@@ -7,7 +7,6 @@ import {
 
 afterEach(() => {
   document.body.replaceChildren();
-  vi.restoreAllMocks();
 });
 
 it("opens downward when an upward composer menu would cover the empty-chat heading", () => {

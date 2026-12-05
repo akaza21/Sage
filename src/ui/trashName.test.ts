@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { trashName } from "./trashName";
 
@@ -8,8 +8,6 @@ function onPlatform(platform: string, userAgent = "") {
 }
 
 describe("trashName", () => {
-  afterEach(() => vi.restoreAllMocks());
-
   it("says Recycle Bin on Windows", () => {
     onPlatform("Win32");
     expect(trashName()).toBe("Recycle Bin");

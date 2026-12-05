@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -54,9 +53,7 @@ function document(
 }
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
-  vi.restoreAllMocks();
 });
 
 describe("IDE journey", () => {

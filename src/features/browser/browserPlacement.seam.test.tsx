@@ -1,4 +1,4 @@
-import { cleanup, renderHook } from "@testing-library/react";
+import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { useBrowserPlacement } from "./useBrowserPlacement";
@@ -22,7 +22,6 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
-  cleanup();
   document.body.replaceChildren();
   clearMocks();
   vi.unstubAllGlobals();

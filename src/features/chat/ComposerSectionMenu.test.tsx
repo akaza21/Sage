@@ -1,6 +1,5 @@
 import { useRef, useState } from "react";
 import {
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -15,7 +14,6 @@ import { ComposerOptionsMenu } from "./ComposerSectionMenu";
 const initialStore = useWorkbenchStore.getState();
 
 afterEach(() => {
-  cleanup();
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   delete (window as { __TAURI_EVENT_PLUGIN_INTERNALS__?: unknown })
     .__TAURI_EVENT_PLUGIN_INTERNALS__;

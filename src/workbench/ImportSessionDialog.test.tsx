@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type * as NativeSessionImport from "../services/nativeSessionImport";
 
@@ -25,7 +19,6 @@ import { ImportSessionDialog } from "./ImportSessionDialog";
 const initialState = useWorkbenchStore.getState();
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
 });
 

@@ -1,9 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 import type { HarnessDefinition } from "../../domain/harness";
 import { HarnessDiscoveryNotice } from "./HarnessDiscoveryNotice";
-
-afterEach(cleanup);
 
 it("separates compatibility warning from update information", () => {
   render(<HarnessDiscoveryNotice harness={{ ...harness, update }} />);

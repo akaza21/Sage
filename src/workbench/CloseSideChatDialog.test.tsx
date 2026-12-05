@@ -1,14 +1,6 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import { CloseSideChatDialog, SideChatHome } from "./SideChatChrome";
-
-afterEach(cleanup);
 
 it("uses the 24px empty side-chat icon (R3-12b)", () => {
   const { container } = render(<SideChatHome />);

@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -53,7 +52,6 @@ beforeAll(async () => {
   await import("../features/chat/acp/ChatMarkdown");
 });
 afterEach(() => {
-  cleanup();
   readChild.mockReset();
   childNotices.clear();
   subscribeGate.wait = null;

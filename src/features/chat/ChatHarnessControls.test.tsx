@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -110,7 +109,6 @@ function renderControls(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(async () => {
-  vi.restoreAllMocks();
   toolbarStyle.textContent ||= await readFile(
     "src/styles/chat-container-controls.css",
     "utf8",
@@ -144,7 +142,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  cleanup();
   toolbarStyle.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -459,8 +456,11 @@ it("lists a restored chat's models for the account signed in from the composer o
   await findEffort("Default");
 
   await act(() => useWorkbenchStore.getState().selectHarness("codex"));
-  act(() => useWorkbenchStore.getState().requestHarnessSignIn());
-  await act(() => useWorkbenchStore.getState().confirmHarnessSignIn());
+  await act(() =>
+    useWorkbenchStore
+      .getState()
+      .signInHarnessWith(acpHarnessDesktop.startCodexAuth, "waiting"),
+  );
   expect(useWorkbenchStore.getState().harnessDiscoveryPhase).toBe("ready");
   await act(() => useWorkbenchStore.getState().selectHarness("access-test"));
   view.rerenderControls({

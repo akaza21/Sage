@@ -201,7 +201,6 @@ beforeEach(() => {
   acpProjectionStoreFor("chat-a").setState({ page: livePage() });
 });
 afterEach(() => {
-  cleanup();
   clearAcpProjectionRegistry();
   onSubmit.mockClear();
 });

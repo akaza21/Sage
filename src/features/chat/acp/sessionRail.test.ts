@@ -4,7 +4,6 @@ import {
   sessionRailGitLabel,
   sessionRailLive,
   sessionRailPill,
-  sessionRailRelativeTime,
   sessionRailStatusLabel,
   sessionRailUnreadVisible,
 } from "./sessionRail";
@@ -77,26 +76,6 @@ describe("sessionRailUnreadVisible", () => {
     );
     expect(sessionRailUnreadVisible({ ...done, readThrough: 200 })).toBe(false);
     expect(sessionRailUnreadVisible({ ...done, readThrough: 100 })).toBe(true);
-  });
-});
-
-describe("sessionRailRelativeTime", () => {
-  const now = 1_700_000_000_000;
-
-  it("uses compact session-card ages", () => {
-    expect(sessionRailRelativeTime(now - 12_000, now)).toBe("now");
-    expect(sessionRailRelativeTime(now - 2 * 60_000, now)).toBe("2m");
-    expect(sessionRailRelativeTime(now - 3 * 3_600_000, now)).toBe("3h");
-    expect(sessionRailRelativeTime(now - 30 * 3_600_000, now)).toBe(
-      "yesterday",
-    );
-    expect(sessionRailRelativeTime(now - 4 * 86_400_000, now)).toBe("4d");
-  });
-
-  it("fails closed on invalid clocks", () => {
-    expect(sessionRailRelativeTime(Number.NaN, now)).toBe("");
-    expect(sessionRailRelativeTime(-1, now)).toBe("");
-    expect(sessionRailRelativeTime(now + 3_600_000, now)).toBe("");
   });
 });
 

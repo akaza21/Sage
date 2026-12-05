@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   renderHook,
@@ -55,8 +54,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   clearAcpProjectionRegistry();
   useAcpProjectionStore.getState().clear();
 });

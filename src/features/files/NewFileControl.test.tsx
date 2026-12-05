@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   waitFor,
   fireEvent,
   render,
@@ -19,9 +18,7 @@ const created = { rootId: "root-a", relativePath: "src/new.ts" };
 const existing = { rootId: "root-a", relativePath: "src/old.ts" };
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
-  vi.restoreAllMocks();
 });
 
 const loading = (resource: typeof created) =>

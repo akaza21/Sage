@@ -1,11 +1,5 @@
 import { useState } from "react";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const invokeEdge = vi.hoisted(() => vi.fn());
@@ -159,12 +153,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   delete tauriGlobals.__TAURI_INTERNALS__;
   clearAcpProjectionRegistry();
   clearAgentChatOwner();
   useWorkbenchStore.setState(initialStore, true);
-  vi.clearAllMocks();
 });
 
 describe("Chat web link clicks open multi-tab in-app browser in the right pane", () => {

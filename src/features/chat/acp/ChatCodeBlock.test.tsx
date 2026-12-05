@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -22,7 +21,6 @@ beforeEach(() => {
   vi.mocked(highlightCodeSource).mockReset();
 });
 afterEach(() => {
-  cleanup();
   vi.unstubAllGlobals();
 });
 

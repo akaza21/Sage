@@ -1,5 +1,4 @@
 import {
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -116,7 +115,6 @@ beforeEach(() => {
   useChatAccessDrafts.setState({ drafts: {} });
 });
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initial, true);
 });
 

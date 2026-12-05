@@ -685,7 +685,6 @@ beforeEach(async () => {
     .openNewChatDraft(useWorkbenchStore.getState().project!.id);
 });
 afterEach(() => {
-  cleanup();
   clearAgentChatOwner();
   clearAcpProjectionRegistry();
   useSideChatState.setState({ sides: [], pairedId: null, pendingClose: null });

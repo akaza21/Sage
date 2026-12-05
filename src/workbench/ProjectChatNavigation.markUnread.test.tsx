@@ -86,7 +86,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  cleanup();
   Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   resetChatReadMarks();
   clearAgentRailUnread();

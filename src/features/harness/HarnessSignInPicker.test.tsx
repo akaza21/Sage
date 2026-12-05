@@ -1,10 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { useWorkbenchStore } from "../../app/store";
@@ -17,7 +11,6 @@ vi.mock("../../services/acpDesktop", () => ({
 }));
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initial, true);
 });
 

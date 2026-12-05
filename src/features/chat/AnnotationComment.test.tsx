@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { TranscriptQuoteContext } from "../../domain/transcriptQuote";
 import { AnnotationComment } from "./AnnotationComment";
 
@@ -12,8 +12,6 @@ const quote = {
   startOffset: 0,
   endOffset: 6,
 };
-
-afterEach(cleanup);
 
 function mount(current: TranscriptQuoteContext = quote) {
   const onSave = vi.fn();

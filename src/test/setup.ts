@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
+import { cleanup } from "@testing-library/react";
 
-import { beforeAll, beforeEach, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, vi } from "vitest";
 
 import { resetHarnessModelCache } from "../app/harnessModelCache";
 
@@ -13,6 +14,12 @@ beforeAll(async () => {
 
 beforeEach(() => {
   resetHarnessModelCache();
+});
+
+// Unmount first: vite.config.ts sets `sequence.hooks: "list"`, so this runs
+// before each test file's own top-level afterEach resets stores or globals.
+afterEach(() => {
+  cleanup();
 });
 
 // jsdom does not implement Range geometry, but CodeMirror schedules layout

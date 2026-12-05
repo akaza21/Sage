@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -70,7 +69,6 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
-  cleanup();
   clearAgentChatOwner();
   vi.useRealTimers();
 });

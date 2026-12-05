@@ -1,11 +1,9 @@
-import { cleanup, render } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { render } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { ChatMarkdown } from "./acp/ChatMarkdown";
 import { page, textItem } from "./acp/acpProjection.fixture";
 import { findChatMatches } from "./chatFindModel";
 import { chatMatchRanges } from "./chatFindHighlights";
-
-afterEach(cleanup);
 
 it.each([
   "> Note\n\nAfter",

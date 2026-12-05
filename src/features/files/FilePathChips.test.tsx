@@ -1,9 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import { FileEditorHeader } from "./FileEditorHeader";
-
-afterEach(cleanup);
 
 describe("FilePathChips", () => {
   it("renders a bounded chip trail for the open editor path", () => {

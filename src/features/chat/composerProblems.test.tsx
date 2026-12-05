@@ -1,9 +1,7 @@
-import { render, screen, cleanup } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { ComposerNoticeFrame } from "./ComposerStatusNotices";
 import { composerProblem } from "./ComposerStatusNotices";
-
-afterEach(cleanup);
 
 it("renders three channels for the same attachment problem once at its owner", () => {
   render(

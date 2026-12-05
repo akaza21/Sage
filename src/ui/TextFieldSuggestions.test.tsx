@@ -1,9 +1,8 @@
 import { createRef } from "react";
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { TextFieldSuggestions } from "./TextFieldSuggestions";
 
-afterEach(cleanup);
 it("keeps the source label visible and named for a single plugin group", () => {
   render(
     <TextFieldSuggestions

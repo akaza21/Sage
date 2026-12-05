@@ -33,11 +33,8 @@ export function HarnessDiscoveryNotice({
   const globalPhase = useWorkbenchStore((s) => s.harnessDiscoveryPhase);
   const error = useWorkbenchStore((s) => s.harnessDiscoveryError);
   const transitioning = useWorkbenchStore((s) => s.projectTransitioning);
-  const {
-    retryHarnessDiscovery: retry,
-    confirmHarnessSignIn: confirm,
-    cancelHarnessSignIn: cancel,
-  } = useWorkbenchStore.getState();
+  const { retryHarnessDiscovery: retry, cancelHarnessSignIn: cancel } =
+    useWorkbenchStore.getState();
   const localDismissal = useState<HarnessNoticeDismissal[0]>({});
   const [dismissed, setDismissed] = dismissal ?? localDismissal;
   const dismiss = (kind: "build" | "release", identity: string) => () =>
@@ -123,22 +120,15 @@ export function HarnessDiscoveryNotice({
         ? null
         : phase === "checking"
           ? `Checking the ${harness.name} account and available models…`
-          : phase === "consent"
-            ? `Sage will open this harness's official sign-in page in your browser. ${harness.name} stores credentials; Sage does not receive or retain them.`
-            : phase === "waiting"
-              ? "Finish signing in through your browser."
-              : null;
+          : phase === "waiting"
+            ? "Finish signing in through your browser."
+            : null;
   const actions =
-    phase === "consent"
-      ? ([
-          ["Continue", confirm],
-          ["Cancel", cancel],
-        ] as const)
-      : phase === "waiting"
-        ? ([["Cancel", cancel]] as const)
-        : phase === "error"
-          ? ([["Retry", retry]] as const)
-          : [];
+    phase === "waiting"
+      ? ([["Cancel", cancel]] as const)
+      : phase === "error"
+        ? ([["Retry", retry]] as const)
+        : [];
   const buttons =
     message &&
     actions.map(([label, run]) => (

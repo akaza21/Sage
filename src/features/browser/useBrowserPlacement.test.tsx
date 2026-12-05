@@ -1,4 +1,4 @@
-import { cleanup, render, renderHook, waitFor } from "@testing-library/react";
+import { render, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -72,7 +72,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   document.body.replaceChildren();
   vi.unstubAllGlobals();
   vi.mocked(positionBrowser).mockClear();

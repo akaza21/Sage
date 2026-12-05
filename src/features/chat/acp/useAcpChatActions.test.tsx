@@ -1,7 +1,7 @@
+import { deferred } from "../../../test/factories";
 import { composerProblem } from "../ComposerStatusNotices";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   renderHook,
@@ -51,16 +51,6 @@ const projectPort = getWorkbenchPorts().project;
 
 const bindingId = "binding-a" as CuratedBindingId;
 const initialWorkbench = useWorkbenchStore.getState();
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((accept, decline) => {
-    resolve = accept;
-    reject = decline;
-  });
-  return { promise, resolve, reject };
-}
 
 function page(): AcpChatPage {
   return {
@@ -140,7 +130,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   clearMocks();
   Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   resetHarnessSignInForTest();

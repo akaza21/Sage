@@ -1,3 +1,4 @@
+import { deferred } from "../../../test/factories";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AcpProjectionScope } from "../../../app/acpProjectionStore";
@@ -101,16 +102,6 @@ function page(
     turns,
     nextCursor: null,
   };
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((accept, decline) => {
-    resolve = accept;
-    reject = decline;
-  });
-  return { promise, resolve, reject };
 }
 
 async function nextMicrotask(): Promise<void> {

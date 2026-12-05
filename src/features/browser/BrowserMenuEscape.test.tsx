@@ -1,19 +1,11 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createRef, useRef } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { useAgentArtifactPaneFocus } from "../../workbench/useAgentArtifactPaneFocus";
 import { BrowserNavigationControls } from "./BrowserNavigationControls";
 
 vi.mock("../../ports/nativeInvoke", () => ({ isTauriRuntime: () => false }));
-
-afterEach(cleanup);
 
 function Pane({
   onExpandedChange,

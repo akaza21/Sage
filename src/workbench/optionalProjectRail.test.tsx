@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -19,7 +18,6 @@ import { chatDisplayTitle } from "../domain/chatTitle";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   resetAgentRailViewPrefs();
   resetAgentRailInteractions();
   useWorkbenchStore.setState(initial, true);

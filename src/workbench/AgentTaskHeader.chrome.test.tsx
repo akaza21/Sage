@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../app/store";
 import { AgentTaskHeader } from "./AgentTaskHeader";
@@ -31,7 +31,6 @@ it.each(["waiting", "failed", "working", "idle"] as const)(
 );
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
 });
 

@@ -31,7 +31,6 @@ beforeEach(() => {
   set(resourceTabUpdate(get(), "diff", resource, undefined, ref));
 });
 afterEach(() => {
-  vi.restoreAllMocks();
   clearAcpProjectionRegistry();
   set(initial, true);
 });

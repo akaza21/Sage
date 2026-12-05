@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -162,11 +161,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   Reflect.deleteProperty(window, "__TAURI_INTERNALS__");
   Reflect.deleteProperty(window, "__TAURI_EVENT_PLUGIN_INTERNALS__");
   useWorkbenchStore.setState(initialWorkbench, true);
-  vi.clearAllMocks();
 });
 
 describe("artifactEditorialHelpers", () => {

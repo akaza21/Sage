@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
 
 const getPreferences = vi.fn();
 const setPreferences = vi.fn();
@@ -48,7 +42,6 @@ import { SettingsBrowserPage } from "./SettingsBrowserPage";
 const all = () => matchingSettingsEntryIds("", "browser");
 
 beforeEach(() => {
-  vi.clearAllMocks();
   runtime.desktop = true;
   getPreferences.mockResolvedValue({ showFullUrl: false });
   setPreferences.mockImplementation(async (value: unknown) => value);
@@ -65,8 +58,6 @@ beforeEach(() => {
   });
   resetBrowserPreferencesForTests();
 });
-
-afterEach(cleanup);
 
 it("lists the General settings that Sage's browser supports", async () => {
   render(<SettingsBrowserPage visible={all()} />);

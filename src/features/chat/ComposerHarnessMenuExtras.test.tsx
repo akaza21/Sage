@@ -1,10 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import type { HarnessDefinition } from "../../domain/harness";
@@ -14,8 +8,6 @@ import { ComposerHarnessMenuExtras } from "./ComposerHarnessMenuExtras";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initial, true);
 });
 

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ChatLegacyTranscript } from "./ChatLegacyTranscript";
 
@@ -6,7 +6,6 @@ import { useWorkbenchStore } from "../../app/store";
 const initial = useWorkbenchStore.getState();
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initial, true);
   vi.unstubAllEnvs();
 });

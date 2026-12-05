@@ -1,5 +1,5 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { ChatMarkdown } from "../chat/acp/ChatMarkdown";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import { MarkdownBlocks } from "./MarkdownBlocks";
@@ -7,8 +7,6 @@ import {
   MAX_MARKDOWN_PREVIEW_BLOCKS,
   renderMarkdownPreview,
 } from "./markdownPreview";
-
-afterEach(cleanup);
 
 it.each(
   ["preview", "chat"].flatMap((surface) =>

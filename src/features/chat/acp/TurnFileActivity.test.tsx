@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import {
   snapshotPage,
   snapshotRef,
@@ -14,8 +8,6 @@ import {
 import type { AcpItem } from "../../../domain/acp";
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import { TurnFileActivity } from "./TurnFileActivity";
-
-afterEach(cleanup);
 
 it("qualifies same-path files across roots and preserves each saved diff identity", () => {
   const page = snapshotPage();

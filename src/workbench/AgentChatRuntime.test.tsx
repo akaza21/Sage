@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -94,13 +93,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   clearAgentChatOwner();
   useAgentSettingsState.getState().close();
   clearAcpProjectionRegistry();
   useWorkbenchStore.setState(initial, true);
   useSessionAccessModeStore.setState(initialAccess, true);
-  vi.restoreAllMocks();
 });
 
 it.each([false, true])(

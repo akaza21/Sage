@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -21,7 +20,6 @@ import { safeAcpMutationResponse } from "../../services/acpDesktopResponses";
 import { snapshotPage } from "../../app/agentDiff.fixture";
 
 afterEach(() => {
-  cleanup();
   document
     .querySelectorAll(".chat-edit-summary-zone")
     .forEach((slot) => slot.remove());

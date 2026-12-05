@@ -1,5 +1,5 @@
-import { cleanup, render } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { render } from "@testing-library/react";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import { MarkdownBlocks } from "../../files/MarkdownBlocks";
 import { renderMarkdownPreview } from "../../files/markdownPreview";
@@ -9,7 +9,6 @@ import { loadStreamRuns } from "./ChatMarkdown";
 
 // The run tracker is a lazy chunk that starts loading with ChatMarkdown.
 beforeAll(() => loadStreamRuns());
-afterEach(cleanup);
 
 const doc = renderMarkdownPreview;
 const newestRuns = (

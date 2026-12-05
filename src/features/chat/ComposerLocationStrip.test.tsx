@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -14,8 +13,6 @@ import { desktop } from "../../services/desktop";
 import { ComposerLocationStrip } from "./ComposerLocationStrip";
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(useWorkbenchStore.getInitialState(), true);
 });
 

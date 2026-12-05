@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AcpItem } from "../../../domain/acp";
@@ -59,7 +59,6 @@ const row = (name: string) => screen.getByRole("status", { name });
 const queryRow = (name: string) => screen.queryByRole("status", { name });
 
 afterEach(() => {
-  cleanup();
   useSubagentPaneStore.getState().clear();
 });
 

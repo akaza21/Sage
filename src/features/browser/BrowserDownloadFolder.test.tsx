@@ -1,12 +1,11 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 const port = vi.hoisted(() => ({
   get: vi.fn(),
@@ -39,13 +38,10 @@ import { BrowserDownloadFolder } from "./BrowserDownloadFolder";
 const FOLDER = "/downloads/remembered";
 
 beforeEach(() => {
-  vi.clearAllMocks();
   port.emit = null;
   port.get.mockResolvedValue({ path: null, available: false });
   port.reset.mockResolvedValue({ path: null, available: false });
 });
-
-afterEach(cleanup);
 
 const change = () => screen.getByRole("button", { name: "Change…" });
 const reset = () => screen.getByRole("button", { name: "Reset" });

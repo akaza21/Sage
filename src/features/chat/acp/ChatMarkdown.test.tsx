@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import { ChatMarkdown } from "./ChatMarkdown";
 import { resourceKey } from "../../../domain/resourceIdentity";
@@ -30,11 +24,6 @@ vi.mock("../../../app/openAgentArtifact", () => ({
   openAgentFolderInEditor: vi.fn().mockReturnValue(true),
   agentArtifactOwnerIsCurrent: vi.fn().mockReturnValue(true),
 }));
-
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-});
 
 describe("ChatMarkdown stream fade", () => {
   it("finishes the fade of blocks present at mount and leaves later blocks to animate", () => {

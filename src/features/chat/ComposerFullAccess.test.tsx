@@ -5,7 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { useChatAccessStore } from "../../app/sessionAccessActions";
 import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
 import type { SessionAccessModeCapability } from "../../domain/sessionAccessMode";
@@ -110,7 +110,6 @@ beforeEach(() => {
   });
   useChatAccessStore.setState({ modes: {}, error: null });
 });
-afterEach(cleanup);
 
 async function confirm(label: string, heading: string, button: string) {
   fireEvent.click(await screen.findByRole("menuitemradio", { name: label }));

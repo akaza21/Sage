@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -48,7 +47,6 @@ it("keeps brand artwork and the wordmark out of the title bar", () => {
 });
 
 afterEach(() => {
-  cleanup();
   resetAgentChatHistory();
   resetEditorHistory();
   useTerminalDockStore.setState({ visible: false, ready: false, error: null });

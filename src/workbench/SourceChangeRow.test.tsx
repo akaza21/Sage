@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 
 import type { ComponentProps } from "react";
 import type * as ConflictPresentation from "../features/git/conflictPresentation";
@@ -38,8 +38,6 @@ vi.mock("../features/git/conflictPresentation", async (importOriginal) => ({
   ...(await importOriginal<typeof ConflictPresentation>()),
   sourceChangeStatusChip,
 }));
-
-afterEach(cleanup);
 
 const resource = {
   rootId: "root-a",

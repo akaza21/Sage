@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -121,8 +120,6 @@ function openFolderOfRepositories(options: { truncated?: boolean } = {}) {
 }
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initialState, true);
 });
 

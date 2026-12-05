@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -21,7 +20,6 @@ const initialSettings = useEditorSettingsStore.getState();
 const initialCaret = useEditorCaretStore.getState();
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
   useEditorSettingsStore.setState(initialSettings, true);
   useEditorCaretStore.setState(initialCaret, true);

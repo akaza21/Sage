@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it } from "vitest";
 import type { AcpItem } from "../../../domain/acp";
 import { PrimaryActivities } from "./PrimaryActivities";
 import { settleLazyModules } from "../../../test/settleLazyModules";
@@ -14,8 +8,6 @@ import { AcpChatPresentation } from "./AcpChatPresentation";
 import { page, textItem } from "./acpProjection.fixture";
 import { projectRecentAgents } from "../../../workbench/agentArtifactTabPresentation";
 import { ToolItem } from "./ToolItem";
-
-afterEach(cleanup);
 
 it("offers no dead expandDetails prop on Worked rows", () => {
   // Type-level: tsc fails if the public owner accepts the removed prop.

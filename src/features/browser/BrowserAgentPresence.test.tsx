@@ -1,9 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 
 import { BrowserAgentPresence } from "./BrowserAgentPresence";
-
-afterEach(cleanup);
 
 function renderPresence(userControl: boolean) {
   const handlers = {

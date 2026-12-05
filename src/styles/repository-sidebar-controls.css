@@ -317,19 +317,6 @@
   margin: 0 var(--space-2) var(--space-1);
 }
 
-.source-branch-create__label,
-.source-branch-create__label input,
-.source-branch-create__label .searchable-picker {
-  min-width: 0;
-  flex: 1;
-}
-
-.source-branch-create__label .searchable-picker {
-  --picker-field-padding: var(--space-1) var(--space-2);
-  --picker-field-border-color: var(--color-border-subtle);
-}
-
-.source-branch-create__label input,
 .source-branch-create > input {
   width: 100%;
   padding: var(--space-1) var(--space-2);

@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -93,8 +92,6 @@ const modelsByHarness: Record<string, typeof initialStore.models> = {
 };
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useAgentSettingsState.getState().close();
   useWorkbenchStore.setState(initialStore, true);
 });

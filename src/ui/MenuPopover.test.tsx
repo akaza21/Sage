@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Profiler, useId, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -15,8 +9,6 @@ const INITIAL_INNER_HEIGHT = window.innerHeight;
 const INITIAL_INNER_WIDTH = window.innerWidth;
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   Object.defineProperty(window, "innerHeight", {
     configurable: true,

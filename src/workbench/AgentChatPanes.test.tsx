@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -9,16 +8,7 @@ import {
 } from "@testing-library/react";
 import { AgentChatRuntimeContext } from "./AgentChatRuntimeContext";
 import { Profiler, useState } from "react";
-import {
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
-import { preloadAgentHeaderMenu } from "./agentTaskHeaderLazy";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   acpProjectionStoreFor,
@@ -54,8 +44,6 @@ import {
   useAgentChatSplitStore,
 } from "./agentChatSplitStore";
 import { WORKBENCH_LAYOUT_STORAGE_KEY } from "./workbenchLayoutStorage";
-
-beforeAll(() => preloadAgentHeaderMenu());
 
 let resizeCallback: ResizeObserverCallback | null = null;
 const disconnect = vi.fn();
@@ -158,7 +146,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   localStorage.clear();
   clearBrowseSessions();
   clearAcpProjectionRegistry();

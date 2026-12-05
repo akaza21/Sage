@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -53,7 +52,6 @@ beforeAll(async () => {
 beforeEach(() => writeWorkbenchLayout({ windowMode: "editor" }));
 
 afterEach(() => {
-  cleanup();
   useAgentSettingsState.getState().close();
   localStorage.clear();
   compactViewport = false;

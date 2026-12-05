@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -166,7 +165,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   setHarnessBrowseOwner(null);
   clearAcpProjectionRegistry();
   useWorkbenchStore.setState(initialState, true);

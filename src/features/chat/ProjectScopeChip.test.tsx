@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -28,8 +27,6 @@ beforeEach(async () => {
   await useWorkbenchStore.getState().openNewChatDraft();
 });
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useChatEffortDraft.setState({ draft: null });
   useChatAccessDrafts.setState({ drafts: {} });
   useWorkbenchStore.setState(initial, true);

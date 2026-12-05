@@ -1,5 +1,4 @@
 import {
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -27,7 +26,6 @@ const claude: HarnessDefinition = {
 };
 
 afterEach(() => {
-  cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   useWorkbenchStore.setState(initial, true);

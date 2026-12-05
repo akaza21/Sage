@@ -1,12 +1,10 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import { WorkbenchSidebarSplitter } from "./WorkbenchSidebarSplitter";
 import { resizeWorkbenchSidebar } from "./workbenchSidebarResize";
 
 const WIDTH = { defaultWidth: 360, minWidth: 280, maxWidth: 720 };
-
-afterEach(cleanup);
 
 describe("WorkbenchSidebarSplitter", () => {
   it("keeps the trailing artifact splitter semantic without synthetic hit-target metadata", () => {

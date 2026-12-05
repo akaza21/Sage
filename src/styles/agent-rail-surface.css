@@ -575,11 +575,6 @@
   outline: none;
 }
 
-.rail-popover.rail-usage-popover {
-  min-width: 344px;
-  padding: var(--space-3);
-}
-
 .rail-popover.rail-host-popover {
   min-width: 220px;
   padding: var(--space-2);
@@ -652,18 +647,6 @@
   stroke: var(--color-danger);
 }
 
-.ur-idle .ur-trk {
-  stroke: var(--color-text-muted);
-  opacity: 0.35;
-}
-
-.ur-val {
-  position: absolute;
-  font-size: var(--font-size-2xs);
-  font-weight: 600;
-  color: var(--color-text-primary);
-}
-
 .ur-sec {
   display: flex;
   flex-direction: column;
@@ -675,28 +658,6 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-}
-
-.ur-tog {
-  display: inline-flex;
-  padding: 2px;
-  border-radius: var(--radius-sm);
-  background: var(--color-hairline);
-}
-
-.ur-tog > button {
-  padding: 2px var(--space-2);
-  border: 0;
-  border-radius: var(--radius-xs);
-  color: var(--color-text-secondary);
-  background: transparent;
-  font-size: var(--font-size-2xs);
-  cursor: pointer;
-}
-
-.ur-tog > button[aria-pressed="true"] {
-  color: var(--color-text-primary);
-  background: var(--color-fill-active);
 }
 
 .ur-ref {

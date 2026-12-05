@@ -3,7 +3,6 @@ import { EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -17,7 +16,6 @@ import { EditorAdapter, type EditorAdapterHandle } from "./EditorAdapter";
 const initialSettings = useEditorSettingsStore.getState();
 
 afterEach(() => {
-  cleanup();
   useEditorSettingsStore.setState(initialSettings, true);
 });
 

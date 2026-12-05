@@ -1,12 +1,11 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { pinAgentChatOwner } from "../../app/agentChatOwner";
 import { BrowserAttachmentControls } from "./BrowserAttachmentControls";
 
@@ -23,11 +22,6 @@ vi.mock("../../ports/nativeBrowserPort", () => ({
   detachBrowserTab: detach,
   browserAttachmentStatus: status,
 }));
-
-afterEach(() => {
-  cleanup();
-  vi.clearAllMocks();
-});
 
 it("does not let a stale initial status erase a successful attachment", async () => {
   let resolveStatus!: (value: { tabId: string; url: string } | null) => void;

@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import type {
   AcpChatPage,
@@ -17,8 +11,6 @@ import { AcpChatPresentation } from "./AcpChatPresentation";
 import { page, textItem } from "./acpProjection.fixture";
 import { ToolItem } from "./ToolItem";
 import { TurnActivityItem } from "./TurnActivityItem";
-
-afterEach(cleanup);
 
 function makeTool(
   id: string,

@@ -1,10 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../../app/store";
 import { useAgentPaneViews } from "../../../workbench/agentPaneViews";
@@ -63,7 +57,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   useAgentPaneViews.setState({
     views: [],
     selected: null,

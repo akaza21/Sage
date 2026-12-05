@@ -1,15 +1,7 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 
 import { SearchablePicker } from "./SearchablePicker";
-
-afterEach(() => cleanup());
 
 const options = [
   { id: "one", label: "Root A" },

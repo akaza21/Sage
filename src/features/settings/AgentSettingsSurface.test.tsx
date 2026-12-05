@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -264,7 +263,6 @@ it("uses persisted appearance settings and exposes AGY-parity Appearance control
 });
 
 afterEach(() => {
-  cleanup();
   useAgentSettingsState.getState().close();
   useWorkbenchStore.setState(workbench, true);
   useSessionAccessModeStore.setState(access, true);

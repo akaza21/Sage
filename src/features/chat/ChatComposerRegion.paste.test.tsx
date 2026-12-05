@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   createEvent,
   fireEvent,
   render,
@@ -80,7 +79,6 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initial, true);
 });
 

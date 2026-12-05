@@ -1,6 +1,6 @@
+import { deferred } from "../test/factories";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -20,14 +20,6 @@ import {
 import { DirtyTabDialog } from "./DirtyTabDialog";
 
 const initialState = useWorkbenchStore.getState();
-
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((next) => {
-    resolve = next;
-  });
-  return { promise, resolve };
-}
 
 const fileTabs = [
   {
@@ -51,7 +43,6 @@ const fileTabs = [
 ];
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
 });
 

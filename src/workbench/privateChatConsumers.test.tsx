@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -23,7 +22,6 @@ beforeEach(async () => {
   publicProject = useWorkbenchStore.getState().project!.id;
 });
 afterEach(() => {
-  cleanup();
   setAgentRailArchiveUndo(null);
   useWorkbenchStore.setState(initial, true);
 });

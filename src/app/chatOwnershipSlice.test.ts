@@ -1,3 +1,4 @@
+import { deferred } from "../test/factories";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -41,16 +42,6 @@ const initialState = useWorkbenchStore.getState();
 type AgentSendResult = Awaited<
   ReturnType<ReturnType<typeof getWorkbenchPorts>["agent"]["sendPrompt"]>
 >;
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((accept, decline) => {
-    resolve = accept;
-    reject = decline;
-  });
-  return { promise, resolve, reject };
-}
 
 function projection(
   tabs: WorkbenchTab[],
@@ -117,7 +108,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initialState, true);
 });
 

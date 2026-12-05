@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   createEvent,
   fireEvent,
   render,
@@ -406,14 +405,12 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   resetHarnessSignInForTest();
   useAgentSettingsState.getState().close();
   useWorkbenchStore.setState(initialState, true);
   clearAcpProjectionRegistry();
   clearAgentChatOwner();
   vi.unstubAllGlobals();
-  vi.clearAllMocks();
 });
 
 describe("ChatSurface approval slot", () => {

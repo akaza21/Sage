@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { nativeNotificationPort } from "../../ports/nativeNotificationPort";
 import AgentNotificationSettings from "./AgentNotificationSettings";
@@ -30,10 +24,6 @@ beforeEach(() => {
   vi.mocked(isTauriRuntime).mockReturnValue(true);
   port.getPreference.mockResolvedValue("off");
   port.setPreference.mockImplementation(async (value) => value);
-});
-afterEach(() => {
-  cleanup();
-  vi.clearAllMocks();
 });
 
 it("shows the saved preference and turns notices on", async () => {

@@ -1,10 +1,8 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { settleLazyModules } from "../../../test/settleLazyModules";
 import { AcpChatProjection } from "./AcpChatProjection";
 import { page, textItem } from "./acpProjection.fixture";
-
-afterEach(cleanup);
 
 it.each(["", " \n\t "])(
   "does not claim a retained partial answer for blank assistant text %j",

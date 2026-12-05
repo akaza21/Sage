@@ -1,13 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { useWorkbenchStore } from "./store";
 
 describe("repository inventory", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
   it("selects a nested repository through the nested status port", async () => {
     const repository = getWorkbenchPorts().repository;
     const ref = { rootId: "root-a", relativePath: "packages/tool" };

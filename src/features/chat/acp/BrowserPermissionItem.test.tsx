@@ -16,7 +16,6 @@ afterEach(() => {
   clearAgentChatOwner();
   clearApprovalDecisions();
   cleanup();
-  vi.restoreAllMocks();
 });
 
 const browserItem = {

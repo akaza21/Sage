@@ -29,13 +29,7 @@ import { safeFailure } from "../services/acpDesktopCommand";
 import { errorMessage } from "../domain/errors";
 
 export type HarnessDiscoveryPhase =
-  | "idle"
-  | "checking"
-  | "signInRequired"
-  | "consent"
-  | "waiting"
-  | "ready"
-  | "error";
+  "idle" | "checking" | "signInRequired" | "waiting" | "ready" | "error";
 
 export function preferredModelId(
   models: ModelOption[] | null,
@@ -75,8 +69,6 @@ export interface HarnessSlice {
     projectId: string,
   ) => Promise<void>;
   retryHarnessDiscovery: () => Promise<void>;
-  requestHarnessSignIn: () => void;
-  confirmHarnessSignIn: () => Promise<void>;
   cancelHarnessSignIn: () => Promise<void>;
   logoutHarness: () => Promise<void>;
   signInHarnessWith: (
@@ -353,27 +345,10 @@ export const createHarnessSlice: StateCreator<
       const harnessId = get().selectedHarnessId;
       if (harnessId) await get().selectHarness(harnessId, true);
     },
-    requestHarnessSignIn: () => {
-      if (get().harnessDiscoveryPhase === "signInRequired") {
-        set({ harnessDiscoveryPhase: "consent", harnessDiscoveryError: null });
-      }
-    },
-    confirmHarnessSignIn: async () => {
-      if (get().harnessDiscoveryPhase === "consent")
-        await changeAccount(
-          acpHarnessDesktop.startCodexAuth,
-          "signedIn",
-          "waiting",
-        );
-    },
     cancelHarnessSignIn: async () => {
       const pending = get().pendingHarnessSignIn;
       if (pending) {
         await acpHarnessDesktop.cancelCodexAuth(pending);
-        return;
-      }
-      if (get().harnessDiscoveryPhase === "consent") {
-        set({ harnessDiscoveryPhase: "signInRequired" });
       }
     },
     logoutHarness: async () => {

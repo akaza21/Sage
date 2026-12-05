@@ -1,4 +1,4 @@
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { snapshotPage } from "../../../app/agentDiff.fixture";
 import * as acpDesktop from "../../../services/acpDesktop";
@@ -6,8 +6,6 @@ import { useTurnWorkspaceChanges } from "./turnWorkspaceBridge";
 import { resetTurnWorkspaceChangesForTest } from "./turnWorkspaceChanges";
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   resetTurnWorkspaceChangesForTest();
 });
 

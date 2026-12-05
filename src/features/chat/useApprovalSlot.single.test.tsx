@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -7,9 +7,7 @@ import { logCardArrival } from "./acp/approvalCard";
 import { clearApprovalDecisions, useApprovalSlot } from "./useApprovalSlot";
 
 afterEach(() => {
-  cleanup();
   clearApprovalDecisions();
-  vi.restoreAllMocks();
 });
 
 function permission(

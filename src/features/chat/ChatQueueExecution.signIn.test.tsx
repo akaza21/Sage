@@ -1,5 +1,5 @@
-import { cleanup, render } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { render } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 
 import type { AcpChatPage } from "../../domain/acp";
 import ChatQueueExecution from "./ChatQueueExecution";
@@ -16,8 +16,6 @@ const pageEndingWith = (turn: object) =>
       { sessionId: "session-1", ...turn },
     ],
   }) as unknown as AcpChatPage;
-
-afterEach(cleanup);
 
 it("holds a queued prompt after a sign-in failure until a newer turn replaces it", () => {
   const submit = vi.fn(async () => "applied" as const);

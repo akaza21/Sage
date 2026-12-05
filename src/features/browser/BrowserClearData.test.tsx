@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -41,7 +40,6 @@ vi.mock("../../ports/nativeBrowserPort", () => ({
 const original = useWorkbenchStore.getState();
 
 beforeEach(() => {
-  vi.clearAllMocks();
   resetBrowserClearDataForTests();
   clearDataEvent = undefined;
   closeBrowser.mockResolvedValue(undefined);
@@ -63,8 +61,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   useWorkbenchStore.setState({
     tabs: original.tabs,

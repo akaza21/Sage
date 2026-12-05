@@ -1,9 +1,7 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 import type { AcpItem } from "../../../domain/acp";
 import { ToolItem } from "./ToolItem";
-
-afterEach(cleanup);
 
 it("renders tool resources and command output synchronously without per-row loading UI", () => {
   const item = {

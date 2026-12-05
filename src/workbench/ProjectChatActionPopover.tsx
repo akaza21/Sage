@@ -9,9 +9,8 @@ import {
   X,
 } from "../ui/leanIcons";
 import { CircleDot, FolderInput, Pin, PinOff } from "../ui/leanIconNodesLazy";
-import { useContext, useState, type RefObject } from "react";
+import { useState, type RefObject } from "react";
 import { MenuPopover } from "../ui/MenuPopover";
-import { AgentHeaderMenuContext } from "./AgentToolsProvider";
 import { useWorkbenchStore } from "../app/store";
 import { useSplitMenuState } from "./railChatActions";
 import { agentChatMoveDestinations } from "./agentChatRail";
@@ -45,7 +44,6 @@ export function ProjectChatActionPopover({
     setPreviousScope(scope);
     setMoving(false);
   }
-  const headerMenu = useContext(AgentHeaderMenuContext);
   const split = useSplitMenuState(projectId, chatId);
   const projects = useWorkbenchStore((state) =>
     open && moving ? state.projects : null,
@@ -61,8 +59,6 @@ export function ProjectChatActionPopover({
 
   const completeAction = (action: () => void) => {
     closeAndRestoreFocus();
-    headerMenu?.close();
-    headerMenu?.returnFocus();
     action();
   };
 
@@ -135,10 +131,8 @@ export function ProjectChatActionPopover({
                 }
                 menuItem
                 returnFocusRef={localTriggerRef}
-                onReturnFocus={headerMenu?.returnFocus}
                 onOpen={() => {
                   onOpenChange(false);
-                  headerMenu?.close();
                 }}
               />
               {sessionChrome.canCloseSession ? (

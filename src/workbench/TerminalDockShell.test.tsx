@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
 import { StrictMode, useState } from "react";
 
 const native = vi.hoisted(() => ({
@@ -68,8 +62,6 @@ beforeEach(() => {
   native.create.mockImplementation(async () => session(++index));
   native.close.mockResolvedValue(undefined);
 });
-
-afterEach(() => cleanup());
 
 it("releases the terminal placeholder while its host is covered and restores it on reveal", () => {
   const original = useWorkbenchStore.getState();

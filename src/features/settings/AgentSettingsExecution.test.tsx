@@ -1,4 +1,4 @@
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   acpProjectionStoreFor,
@@ -18,11 +18,9 @@ const initial = useWorkbenchStore.getState();
 const initialAccess = useSessionAccessModeStore.getState();
 
 afterEach(() => {
-  cleanup();
   clearAcpProjectionRegistry();
   useWorkbenchStore.setState(initial, true);
   useSessionAccessModeStore.setState(initialAccess, true);
-  vi.restoreAllMocks();
 });
 
 function page(

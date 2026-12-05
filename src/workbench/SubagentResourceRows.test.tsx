@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   render,
   renderHook,
   screen,
@@ -33,7 +32,6 @@ vi.mock("../services/acpChildTranscript", async (importOriginal) => ({
 }));
 
 afterEach(() => {
-  cleanup();
   childNotices.clear();
 });
 

@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -75,7 +74,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   window.getSelection()?.removeAllRanges();
   scrollport.remove();
   composer.remove();

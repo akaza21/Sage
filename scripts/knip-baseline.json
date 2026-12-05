@@ -1,5 +1,5 @@
 {
-  "count": 166,
+  "count": 165,
   "entries": [
     "export:src/app/PerfDiagnosticsOverlay.tsx:PerfDiagnosticsPanel",
     "export:src/app/acpProjectionCache.ts:MAX_CACHED_ACP_BYTES",
@@ -69,7 +69,6 @@
     "export:src/workbench/spacesDrag.ts:normalizeSpaceUrl",
     "export:src/workbench/spacesDrag.ts:pinTabToSpaces",
     "export:src/workbench/spacesDrag.ts:triggerSpacesRailPulse",
-    "file:src/workbench/agentRailNavigation.ts",
     "type:src/app/acpProjectionStore.ts:ProjectionDeltaDisposition",
     "type:src/app/acpProjectionStore.ts:ProjectionNoticeDisposition",
     "type:src/app/editorConflictSlice.ts:SaveAllReport",

@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -56,7 +55,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  cleanup();
   clearAcpProjectionRegistry();
   useSideChatState.setState({ sides: [], pairedId: null });
   useAgentSettingsState.getState().close();

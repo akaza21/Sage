@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -176,7 +175,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialWorkbenchState, true);
   vi.unstubAllGlobals();
 });

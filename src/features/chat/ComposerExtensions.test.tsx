@@ -1,18 +1,10 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it } from "vitest";
 import frame from "../../../src-tauri/testdata/pi/extension-commands.json";
 import { ComposerExtensions } from "./ComposerExtensions";
 import { decodeCommandList } from "../../services/acpCommandsDesktop";
 import { safeItem } from "../../services/acpDesktopResponseItems";
 import ExtensionMessage from "./acp/ExtensionMessage";
-
-afterEach(cleanup);
 
 it("shows get_commands provenance without attributing unrelated resources and searches within 100 rows", () => {
   // Pi 1.5.0 get_commands response, with the fixture root substituted for privacy.

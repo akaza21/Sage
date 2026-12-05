@@ -19,7 +19,6 @@ import {
 } from "./browserPreferencesStore";
 
 beforeEach(() => {
-  vi.clearAllMocks();
   resetBrowserPreferencesForTests();
 });
 

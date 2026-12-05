@@ -1,17 +1,9 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import type { AcpItem, TurnProjection } from "../../../domain/acp";
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import { page, textItem } from "./acpProjection.fixture";
-
-afterEach(cleanup);
 
 function renderTurn(state: TurnProjection["state"], items: AcpItem[]) {
   const projection = page(state);

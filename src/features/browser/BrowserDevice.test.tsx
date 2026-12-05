@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -95,7 +94,6 @@ function frameRect(this: HTMLElement) {
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
   vi.mocked(listen).mockResolvedValue(() => undefined);
   vi.stubGlobal(
     "ResizeObserver",
@@ -121,9 +119,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   vi.unstubAllGlobals();
-  vi.restoreAllMocks();
 });
 
 async function openDevice() {

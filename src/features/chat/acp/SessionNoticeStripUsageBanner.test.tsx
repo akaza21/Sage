@@ -5,7 +5,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 
 import type { AcpChatPage } from "../../../domain/acpProjection";
@@ -18,8 +18,6 @@ import {
 } from "./SessionNoticeStripUsageBanner";
 import { composerProblem } from "../ComposerStatusNotices";
 import { settleLazyModules } from "../../../test/settleLazyModules";
-
-afterEach(cleanup);
 
 // The session notices as the native projection serializes them.
 const inAnHour = () => Math.floor(Date.now() / 1_000) + 3_600;

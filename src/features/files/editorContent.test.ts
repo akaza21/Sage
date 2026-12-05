@@ -1,9 +1,7 @@
 import { Text } from "@codemirror/state";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { contentText, sameContent } from "./editorContent";
-
-afterEach(() => vi.restoreAllMocks());
 
 const text = (value: string) => Text.of(value.split("\n"));
 

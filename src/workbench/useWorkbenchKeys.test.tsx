@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, renderHook } from "@testing-library/react";
+import { fireEvent, renderHook } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 
 import { useWorkbenchStore } from "../app/store";
@@ -8,7 +8,6 @@ import type { WorkbenchWindowMode } from "./workbenchWindowMode";
 const initialState = useWorkbenchStore.getState();
 
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
 });
 

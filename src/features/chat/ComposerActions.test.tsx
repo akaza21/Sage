@@ -1,5 +1,4 @@
 import {
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -17,7 +16,6 @@ beforeAll(() => preloadSearchablePicker());
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initial, true);
 });
 

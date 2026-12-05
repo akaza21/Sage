@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -64,7 +63,6 @@ let closeOther: () => void = () => undefined;
 let mountDock: () => void = () => undefined;
 let disconnect: (() => void) | undefined;
 afterEach(() => {
-  cleanup();
   disconnect?.();
   disconnect = undefined;
   useWorkbenchStore.setState(original, true);

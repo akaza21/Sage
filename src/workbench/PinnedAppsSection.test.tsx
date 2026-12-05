@@ -1,5 +1,4 @@
 import {
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -164,7 +163,6 @@ function makeBrowserTab(overrides: Partial<WorkbenchTab> = {}): WorkbenchTab {
 }
 
 afterEach(() => {
-  cleanup();
   delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
   clearAgentChatOwner();
   resetAgentRailViewPrefs();

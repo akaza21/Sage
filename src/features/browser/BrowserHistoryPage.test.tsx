@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   renderHook,
@@ -62,7 +61,6 @@ beforeEach(() => {
 const opens = (text: string) => new RegExp(`^(?!Remove ).*${text}`);
 
 afterEach(() => {
-  cleanup();
   vi.useRealTimers();
 });
 

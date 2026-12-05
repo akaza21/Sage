@@ -1,3 +1,4 @@
+import { deferred } from "../test/factories";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resourceKey } from "../domain/resourceIdentity";
@@ -52,14 +53,6 @@ function result(): CreateProjectFileResult {
   };
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-}
-
 beforeEach(() => {
   useWorkbenchStore.setState({
     phase: "ready",
@@ -106,7 +99,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   useWorkbenchStore.setState(initialState, true);
 });

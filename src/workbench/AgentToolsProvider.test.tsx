@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   waitFor,
@@ -40,7 +39,6 @@ beforeEach(() => {
   pinAgentChatOwner("chat-a");
 });
 afterEach(() => {
-  cleanup();
   useAgentChangesState.getState().close();
   clearAgentChatOwner();
   clearAcpProjectionRegistry();

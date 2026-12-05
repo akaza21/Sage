@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   createEvent,
   fireEvent,
   render,
@@ -18,8 +17,6 @@ import { WorkspaceSearchView } from "./WorkspaceSearchView";
 const initialSettings = useEditorSettingsStore.getState();
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useEditorSettingsStore.setState(initialSettings, true);
 });
 

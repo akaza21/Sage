@@ -1,15 +1,5 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
-import { afterEach, beforeAll, expect, it, vi } from "vitest";
-import { preloadAgentHeaderMenu } from "./agentTaskHeaderLazy";
-
-// The header menu body loads when the window first idles.
-beforeAll(() => preloadAgentHeaderMenu());
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../app/store";
 import type { WorkbenchTab } from "../domain/workbench";
 import { AgentTaskHeader } from "./AgentTaskHeader";
@@ -33,7 +23,6 @@ vi.mock("./AgentTaskResources", async (original) => {
 
 const initialState = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
 });
 

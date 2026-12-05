@@ -1,9 +1,7 @@
-import { cleanup, render } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { render } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { PickerLogo } from "./PickerLogo";
 import { SageMark } from "./leanIconCore";
-
-afterEach(cleanup);
 
 it.each(["antigravity", "claude", "codex"])(
   "uses the published %s SVG mark as a decorative inline icon",

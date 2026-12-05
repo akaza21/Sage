@@ -1,10 +1,4 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { ComposerBranchChip } from "./ComposerBranchChip";
@@ -18,8 +12,6 @@ vi.mock("./lazyParts", async (original) => {
   return { ...actual, lazyParts: () => actual.lazyParts(() => loader.load()) };
 });
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(useWorkbenchStore.getInitialState(), true);
 });
 

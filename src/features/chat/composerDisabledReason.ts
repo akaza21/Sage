@@ -23,7 +23,6 @@ export type SurfaceHarness = Pick<
 const DISCOVERY_STATUS: Partial<Record<HarnessDiscoveryPhase, string>> = {
   checking: "Checking",
   signInRequired: "Sign in required",
-  consent: "Sign-in consent",
   waiting: "Waiting for sign in",
   error: "Unavailable",
 };
@@ -102,7 +101,6 @@ interface ComposerAvailability {
 /** Discovery phases that wait for the user to finish signing in. */
 export const SIGN_IN_PHASES: readonly HarnessDiscoveryPhase[] = [
   "signInRequired",
-  "consent",
   "waiting",
 ];
 

@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -32,7 +31,6 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initialState, true);
   useAcpProjectionStore.getState().clear();
   clearAcpProjectionRegistry();

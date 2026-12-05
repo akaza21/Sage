@@ -1,12 +1,5 @@
 import { createElement } from "react";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   afterEach,
   beforeEach,
@@ -122,7 +115,6 @@ beforeEach(() => {
 beforeEach(() => writeWorkbenchLayout({ windowMode: "editor" }));
 
 afterEach(() => {
-  cleanup();
   useSideChatState.setState({ sides: [], pairedId: null });
   useAgentPanelView.setState({ view: "home" });
   useAgentSettingsState.getState().close();
@@ -130,7 +122,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   useWorkbenchStore.setState(initialState, true);
-  vi.restoreAllMocks();
 });
 
 describe("compact Workbench project tools", () => {

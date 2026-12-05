@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { clearAcpProjectionRegistry } from "../../app/acpProjectionRegistry";
 import {
@@ -18,8 +18,6 @@ beforeEach(() => {
   seedSnapshotOwner();
 });
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   clearChangesFileDiffCacheForTest();
   clearAcpProjectionRegistry();
   useWorkbenchStore.setState(initial, true);

@@ -1,7 +1,6 @@
 import { useAgentSettingsState } from "../settings/agentSettingsState";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -774,7 +773,6 @@ it("keeps Editor browser bounds at the frame rect", async () => {
 });
 
 beforeEach(() => {
-  vi.clearAllMocks();
   vi.mocked(listen).mockResolvedValue(() => undefined);
   vi.stubGlobal(
     "ResizeObserver",
@@ -795,10 +793,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   pinAgentChatOwner(null);
   vi.unstubAllGlobals();
-  vi.restoreAllMocks();
 });
 it("offers committed origin, copy, external open, zoom and find on the active tab", async () => {
   const clipboard = { writeText: vi.fn(async () => undefined) };

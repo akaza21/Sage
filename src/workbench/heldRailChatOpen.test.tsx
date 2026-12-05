@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../app/store";
 import type { AgentRailChat } from "../domain/workbench";
@@ -118,8 +118,6 @@ beforeEach(async () => {
   second = await privateChat();
 });
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initial, true);
   native.tauri = false;
   native.clicked = [];

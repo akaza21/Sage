@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../app/store";
@@ -94,7 +94,6 @@ const tabs: WorkbenchTab[] = [
 beforeEach(() => writeWorkbenchLayout({ windowMode: "editor" }));
 
 afterEach(() => {
-  cleanup();
   runtimeProbe.moduleLoaded.mockClear();
   runtimeProbe.create.mockClear();
   runtimeProbe.destroy.mockClear();

@@ -126,7 +126,6 @@ function snapshot(open: boolean, epoch = 1) {
   };
 }
 beforeEach(() => {
-  vi.clearAllMocks();
   Object.assign(fake.state, {
     projectGeneration: 0,
     nativeTransitionEpoch: 0,

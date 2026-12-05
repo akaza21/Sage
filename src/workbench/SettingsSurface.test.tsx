@@ -1,7 +1,6 @@
 import { useAgentSettingsState } from "../features/settings/agentSettingsState";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -27,11 +26,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   useSettingsPageRequest.setState({ page: null });
   useAgentSettingsState.getState().close();
   useEditorSettingsStore.setState(initial, true);
-  vi.restoreAllMocks();
 });
 
 async function renderSettings() {

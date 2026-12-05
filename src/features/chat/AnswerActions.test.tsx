@@ -18,7 +18,6 @@ import { AnswerCopyFeedback } from "./answerCopyFeedback";
 import { ConversationRequestContext } from "./forkChatRequest";
 
 afterEach(() => {
-  cleanup();
   acpProjectionStoreFor("chat-1").setState({ page: null });
   vi.unstubAllGlobals();
 });

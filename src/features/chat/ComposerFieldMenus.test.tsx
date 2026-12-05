@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -152,7 +151,6 @@ beforeEach(() => {
   acpProjectionStoreFor("chat-a").setState({ page: livePage() });
 });
 afterEach(() => {
-  cleanup();
   setQuickOpenInvoke(null);
   clearAcpProjectionRegistry();
   useWorkbenchStore.setState(initial, true);

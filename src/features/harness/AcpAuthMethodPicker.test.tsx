@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const invokeMock = vi.hoisted(() => vi.fn());
@@ -55,7 +55,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  cleanup();
   invokeMock.mockReset();
   harnessSignInEvidence.clear();
   Reflect.deleteProperty(window, "__TAURI_INTERNALS__");

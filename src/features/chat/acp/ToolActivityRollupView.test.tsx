@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 import { win32 } from "node:path";
 
 import type { AcpItem, SafeResourceLocation } from "../../../domain/acp";
@@ -30,8 +30,6 @@ import {
   toolRollupDurationLabel,
   toolRollupState,
 } from "./toolActivityRollup";
-
-afterEach(cleanup);
 
 it.each([
   [

@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -140,8 +139,6 @@ it("does not reannounce a failed stage when switching repositories and back", as
 });
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initialState, true);
 });
 

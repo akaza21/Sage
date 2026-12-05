@@ -1,8 +1,7 @@
 import { createElement } from "react";
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 import { SourceCommitList } from "../../workbench/SourceCommitList";
-afterEach(cleanup);
 const FIRST = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 describe("recent commits through Source Control", () => {
   it("admits only a 40-character hexadecimal SHA", () => {

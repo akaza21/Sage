@@ -245,12 +245,6 @@
   outline-offset: var(--focus-ring-offset);
 }
 
-/* A bordered card: hairline edge, 12 px radius. */
-.bordered-card {
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-lg);
-}
-
 .menu-popover {
   --menu-focus-edge: var(--color-focus-ring);
   --menu-selected-fill: var(--color-accent-muted);

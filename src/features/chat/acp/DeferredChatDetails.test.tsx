@@ -1,5 +1,5 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import type { AcpItemIdentity } from "../../../domain/acp";
 import {
   DeferredInlineSavedDiff,
@@ -25,7 +25,6 @@ vi.mock("./InlineSavedDiff", () => {
   );
   return { InlineSavedDiff, default: InlineSavedDiff };
 });
-afterEach(cleanup);
 
 it("keeps the edit card unloaded until a turn reports edits and lazy-loads the disclosure", async () => {
   const page = snapshotPage();

@@ -113,7 +113,6 @@ describe("typing in the active editor", () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    vi.restoreAllMocks();
   });
 
   it("changes the tabs list once, on the first dirty keystroke", () => {

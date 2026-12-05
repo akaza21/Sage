@@ -63,7 +63,6 @@ const restoredSnapshot: BootstrapSnapshot = {
 };
 
 afterEach(() => {
-  vi.restoreAllMocks();
   browserLiveTabs.mockReset();
   useWorkbenchStore.setState(original);
 });

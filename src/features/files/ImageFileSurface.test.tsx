@@ -1,10 +1,8 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 
 import { FileSurfaceResourceState } from "./FileSurfaceContent";
 import { canPreviewBinaryImage } from "./filePreviewKind";
-
-afterEach(cleanup);
 
 describe("binary and image file handling", () => {
   it("identifies binary image extensions for the dedicated Image Viewer", () => {

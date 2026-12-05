@@ -7,10 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { preloadAgentHeaderMenu } from "./agentTaskHeaderLazy";
-
-beforeAll(() => preloadAgentHeaderMenu());
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import {
   acpProjectionStoreFor,

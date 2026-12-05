@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -27,8 +26,6 @@ vi.mock("./acp/PermissionPrompt", async (importOriginal) => {
 import { clearApprovalDecisions, useApprovalSlot } from "./useApprovalSlot";
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   clearApprovalDecisions();
 });
 

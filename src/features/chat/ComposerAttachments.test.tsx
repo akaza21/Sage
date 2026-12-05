@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AgentDiffRef } from "../../domain/agentDiff";
 import { diffLineCommentContext } from "../../domain/attachedContext";
@@ -24,8 +18,6 @@ const ref = {
   relativePath: "src/app.ts",
   contentDigest: "a".repeat(64),
 } as AgentDiffRef;
-
-afterEach(cleanup);
 
 describe("ComposerAttachments", () => {
   it("shows a removable page chip with its source URL available for review", () => {

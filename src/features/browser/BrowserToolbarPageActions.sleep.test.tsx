@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -39,7 +38,6 @@ vi.mock("../../ports/nativeBrowserPort", () => ({
 }));
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   native.reads = [];
   native.attached = null;
   native.capture = null;

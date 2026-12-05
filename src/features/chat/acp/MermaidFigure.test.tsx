@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAgentPaneViews } from "../../../workbench/agentPaneViews";
 import MermaidEntry, { MermaidFigure } from "./MermaidFigure";
 
@@ -32,11 +26,6 @@ beforeEach(() => {
     tab: null,
     opened: 0,
   });
-});
-
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
 });
 
 describe("Lazy MermaidFigure rendering", () => {

@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { BrowserOperationProjection } from "../../domain/browserOperation";
 import type { BrowserAgentControl } from "../../ports/nativeBrowserPort";
@@ -28,7 +28,6 @@ vi.mock("../../ports/nativeBrowserPort", () => ({
 }));
 
 afterEach(() => {
-  cleanup();
   native.control = null;
   native.listeners.clear();
   native.registration = null;

@@ -1,20 +1,17 @@
 import {
-  cleanup,
   fireEvent,
   render,
   screen,
   within,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { page } from "./acpProjection.fixture";
 import { TurnFailure } from "./TurnFailure";
 import { AcpAnnouncementRegions } from "./AcpAnnouncementRegions";
 import { TurnHeader } from "./TurnHeader";
 import { useWorkbenchStore } from "../../../app/store";
-
-afterEach(cleanup);
 
 describe("TurnFailure", () => {
   it("discloses the current failure diagnostics and unmounts them when closed", async () => {

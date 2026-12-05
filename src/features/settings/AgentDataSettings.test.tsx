@@ -1,10 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
@@ -26,7 +20,6 @@ resetWorkbenchPortsForTests();
 const initialState = useWorkbenchStore.getState();
 
 afterEach(() => {
-  cleanup();
   invoke.mockClear();
   useWorkbenchStore.setState(initialState, true);
 });

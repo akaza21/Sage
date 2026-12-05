@@ -1,10 +1,4 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   seedSnapshotOwner,
@@ -22,8 +16,6 @@ import { diffCacheKey } from "../domain/diffIdentity";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   clearAcpProjectionRegistry();
   useAgentArtifactAdmissionStore.getState().clear();
   useWorkbenchStore.setState(initial, true);

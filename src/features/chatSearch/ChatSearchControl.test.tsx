@@ -1,6 +1,6 @@
+import { deferred } from "../../test/factories";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -43,16 +43,6 @@ async function chatResults() {
   return group;
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<T>((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
-
 const response: ProjectChatSearchResponse = {
   projectId: "project-a",
   projectGeneration: 3,
@@ -79,8 +69,6 @@ const response: ProjectChatSearchResponse = {
 };
 
 describe("ChatSearchControl", () => {
-  afterEach(cleanup);
-
   beforeEach(() => {
     closeProjectCreation();
     vi.stubGlobal("matchMedia", () => ({
@@ -139,7 +127,6 @@ describe("ChatSearchControl", () => {
       activeTabId: "chat-a",
       selectedRootId: "root-a",
     });
-    vi.restoreAllMocks();
   });
 
   afterEach(() => {

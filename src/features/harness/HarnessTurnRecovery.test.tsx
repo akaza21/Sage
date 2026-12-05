@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
 import { acpDesktop } from "../../services/acpDesktop";
@@ -12,10 +12,8 @@ import { HarnessTurnFailureDetails } from "./HarnessTurnRecovery";
 
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   resetHarnessSignInForTest();
   useWorkbenchStore.setState(initial, true);
-  vi.restoreAllMocks();
 });
 
 it("keeps a refused turn's recovery hidden across remounts once a sign-in answered it", async () => {

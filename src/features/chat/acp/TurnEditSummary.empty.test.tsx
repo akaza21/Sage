@@ -1,8 +1,7 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { snapshotPage } from "../../../app/agentDiff.fixture";
 import { TurnEditSummary } from "./TurnEditSummary";
-afterEach(cleanup);
 it("hides the chat file summary when incomplete capture has no known edits", () => {
   const page = snapshotPage();
   page.turns[0].items = [];

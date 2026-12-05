@@ -1,5 +1,4 @@
 import {
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -22,8 +21,6 @@ import { WorkspaceSearchView } from "./WorkspaceSearchView";
 const initialStore = useWorkbenchStore.getState();
 
 afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
   useWorkbenchStore.setState(initialStore, true);
 });
 

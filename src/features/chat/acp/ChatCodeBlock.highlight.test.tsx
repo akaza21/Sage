@@ -1,9 +1,8 @@
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatMarkdown } from "./ChatMarkdown";
 
 afterEach(() => {
-  cleanup();
   vi.unstubAllGlobals();
 });
 

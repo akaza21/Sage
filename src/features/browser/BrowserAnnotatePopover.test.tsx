@@ -1,6 +1,5 @@
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -56,11 +55,9 @@ const onCancel = vi.fn();
 let unregister = () => {};
 
 beforeEach(() => {
-  vi.clearAllMocks();
   invokeNative.mockReset();
 });
 afterEach(() => {
-  cleanup();
   unregister();
 });
 

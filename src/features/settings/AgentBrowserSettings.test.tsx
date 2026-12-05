@@ -1,5 +1,4 @@
 import {
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -65,7 +64,6 @@ vi.mock("../../ports/nativeBrowserDownloadsPort", () => ({
 }));
 const initial = useWorkbenchStore.getState();
 beforeEach(() => {
-  vi.clearAllMocks();
   vi.mocked(isTauriRuntime).mockReturnValue(true);
   useAgentSettingsState.getState().open("Browser", "browser-b");
   useWorkbenchStore.setState({
@@ -90,7 +88,6 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
-  cleanup();
   useWorkbenchStore.setState(initial, true);
   useAgentSettingsState.getState().close();
 });

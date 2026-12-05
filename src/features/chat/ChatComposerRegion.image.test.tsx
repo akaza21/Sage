@@ -1,6 +1,5 @@
 import { composerProblem } from "./ComposerStatusNotices";
 import {
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -25,7 +24,6 @@ import {
 const png = () => new File(["png"], "sample.png", { type: "image/png" });
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   clearAcpProjectionRegistry();
   useWorkbenchStore.setState(initial, true);
 });

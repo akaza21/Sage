@@ -1,11 +1,5 @@
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { useChatAccessStore } from "../../app/sessionAccessActions";
 import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
@@ -66,7 +60,6 @@ beforeEach(() => {
   });
   useChatAccessStore.setState({ modes: {}, error: null });
 });
-afterEach(cleanup);
 
 it.each([
   ["readOnly", "Read-only", ".lucide-eye"],

@@ -1,5 +1,4 @@
 import {
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -23,7 +22,6 @@ vi.mock("../../../services/acpDesktopResponseImage", async (original) => {
 });
 
 afterEach(() => {
-  cleanup();
   vi.mocked(responseImage.admittedImageDataUrl).mockClear();
 });
 

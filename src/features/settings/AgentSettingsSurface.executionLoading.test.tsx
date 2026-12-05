@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AgentSettingsSurface } from "./AgentSettingsSurface";
 import { useAgentSettingsState } from "./agentSettingsState";
@@ -13,9 +13,7 @@ vi.mock(
 );
 
 afterEach(() => {
-  cleanup();
   useAgentSettingsState.getState().close();
-  vi.restoreAllMocks();
 });
 
 it("keeps headless execution loading and failures out of Settings grid placement", async () => {

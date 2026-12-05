@@ -1,3 +1,4 @@
+import { deferred } from "../../test/factories";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -20,12 +21,6 @@ import { loadWorkspaceSearchChecks } from "./workspaceSearchDesktop";
 // The panel preloads the Search checks on mount; load them once up front so
 // each Search settles within one act().
 beforeAll(() => loadWorkspaceSearchChecks());
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => (resolve = done));
-  return { promise, resolve };
-}
 
 function response(query: string): WorkspaceSearchResponse {
   return {

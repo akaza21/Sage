@@ -30,7 +30,6 @@ function makeRepo(changes: FileChange[]): ProjectRepositoryStatus {
 
 describe("optimistic stage/unstage UI (C6)", () => {
   afterEach(() => {
-    vi.restoreAllMocks();
     useWorkbenchStore.setState(initial, true);
   });
 

@@ -1,4 +1,4 @@
-import { cleanup, render } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useRef } from "react";
 
@@ -72,9 +72,7 @@ function DualFocusHarness({
 }
 
 afterEach(() => {
-  cleanup();
   sessionStorage.clear();
-  vi.restoreAllMocks();
 });
 
 function saveFocusedTarget(unmount: () => void) {

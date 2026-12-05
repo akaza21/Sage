@@ -1,7 +1,6 @@
 import { useState } from "react";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -58,11 +57,9 @@ function Artifacts() {
 }
 const initial = useWorkbenchStore.getState();
 afterEach(() => {
-  cleanup();
   clearAcpProjectionRegistry();
   clearAgentChatOwner();
   useWorkbenchStore.setState(initial, true);
-  vi.restoreAllMocks();
 });
 
 it("updates visible artifacts from native revisions while Chat sleeps, then restores the live Chat and draft", async () => {
