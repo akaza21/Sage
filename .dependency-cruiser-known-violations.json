@@ -6581,8 +6581,8 @@
   {
     "type": "cycle",
     "from": "src/features/artifacts/artifactStoreActions.ts",
-    "to": "src/workbench/chatArtifactsStore.ts",
-    "unresolvedTo": "../../workbench/chatArtifactsStore",
+    "to": "src/shared/state/chatArtifactsStore.ts",
+    "unresolvedTo": "../../shared/state/chatArtifactsStore",
     "dependencyTypes": [
       "local",
       "import"
@@ -6593,7 +6593,7 @@
     },
     "cycle": [
       {
-        "name": "src/workbench/chatArtifactsStore.ts",
+        "name": "src/shared/state/chatArtifactsStore.ts",
         "dependencyTypes": [
           "local",
           "import"
@@ -6618,8 +6618,8 @@
   {
     "type": "cycle",
     "from": "src/features/artifacts/artifactSync.ts",
-    "to": "src/workbench/chatArtifactsStore.ts",
-    "unresolvedTo": "../../workbench/chatArtifactsStore",
+    "to": "src/shared/state/chatArtifactsStore.ts",
+    "unresolvedTo": "../../shared/state/chatArtifactsStore",
     "dependencyTypes": [
       "local",
       "import"
@@ -6630,7 +6630,7 @@
     },
     "cycle": [
       {
-        "name": "src/workbench/chatArtifactsStore.ts",
+        "name": "src/shared/state/chatArtifactsStore.ts",
         "dependencyTypes": [
           "local",
           "import"
@@ -6681,185 +6681,6 @@
         ]
       },
       {
-        "name": "src/features/harness/HarnessSignInStatus.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerStatusNotices.tsx",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/chatComposerRegionProps.ts",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/chatHarnessControlsProps.ts",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerAddActions.tsx",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerExtensions.tsx",
-        "dependencyTypes": [
-          "local",
-          "export"
-        ]
-      },
-      {
-        "name": "src/features/chat/useSessionCommands.ts",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/useAcpChatActions.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/acpActionController.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerSlashController.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerCommandRuntime.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerTerminalCatch.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentToolsProvider.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/browser/BrowserNewTab.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      }
-    ]
-  },
-  {
-    "type": "cycle",
-    "from": "src/features/browser/BrowserNewTab.tsx",
-    "to": "src/workbench/AgentToolsProvider.tsx",
-    "unresolvedTo": "../../workbench/AgentToolsProvider",
-    "dependencyTypes": [
-      "local",
-      "type-only",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-circular"
-    },
-    "cycle": [
-      {
-        "name": "src/workbench/AgentToolsProvider.tsx",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/browser/BrowserNewTab.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      }
-    ]
-  },
-  {
-    "type": "cycle",
-    "from": "src/features/browser/BrowserNewTabHistory.tsx",
-    "to": "src/features/browser/BrowserNewTab.tsx",
-    "unresolvedTo": "./BrowserNewTab",
-    "dependencyTypes": [
-      "local",
-      "dynamic-import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-circular"
-    },
-    "cycle": [
-      {
-        "name": "src/features/browser/BrowserNewTab.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentToolPanel.tsx",
-        "dependencyTypes": [
-          "local",
-          "export"
-        ]
-      },
-      {
-        "name": "src/features/chat/ImportedHistory.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/lazyParts.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
         "name": "src/features/chat/acp/SessionNoticeStrip.tsx",
         "dependencyTypes": [
           "local",
@@ -6935,132 +6756,9 @@
           "local",
           "dynamic-import"
         ]
-      }
-    ]
-  },
-  {
-    "type": "cycle",
-    "from": "src/features/browser/BrowserNewTabHistory.tsx",
-    "to": "src/workbench/AgentToolsProvider.tsx",
-    "unresolvedTo": "../../workbench/AgentToolsProvider",
-    "dependencyTypes": [
-      "local",
-      "type-only",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-circular"
-    },
-    "cycle": [
-      {
-        "name": "src/workbench/AgentToolsProvider.tsx",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
       },
       {
         "name": "src/features/browser/BrowserNewTab.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentToolPanel.tsx",
-        "dependencyTypes": [
-          "local",
-          "export"
-        ]
-      },
-      {
-        "name": "src/features/chat/ImportedHistory.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/lazyParts.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/SessionNoticeStrip.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/MessageActionsTrigger.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/TurnPrompts.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/TurnActivityItem.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/WorkedRows.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/workbench/agentTaskHeaderLazy.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentTaskResources.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentResourcesPopover.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentPaneLauncher.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/browser/BrowserSurface.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/browser/BrowserNewTabHistory.tsx",
         "dependencyTypes": [
           "local",
           "dynamic-import"
@@ -7087,127 +6785,6 @@
         "dependencyTypes": [
           "local",
           "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/lazyParts.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/SessionNoticeStrip.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/MessageActionsTrigger.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/TurnPrompts.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/TurnActivityItem.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/WorkedRows.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/workbench/agentTaskHeaderLazy.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentTaskResources.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentResourcesPopover.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentPaneLauncher.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/browser/BrowserSurface.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      }
-    ]
-  },
-  {
-    "type": "cycle",
-    "from": "src/features/browser/BrowserSurface.tsx",
-    "to": "src/workbench/AgentToolsProvider.tsx",
-    "unresolvedTo": "../../workbench/AgentToolsProvider",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-circular"
-    },
-    "cycle": [
-      {
-        "name": "src/workbench/AgentToolsProvider.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/browser/BrowserNewTab.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentToolPanel.tsx",
-        "dependencyTypes": [
-          "local",
-          "export"
-        ]
-      },
-      {
-        "name": "src/features/chat/ImportedHistory.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
         ]
       },
       {
@@ -7401,141 +6978,6 @@
         "dependencyTypes": [
           "local",
           "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/useAcpChatActions.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/acpActionController.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      }
-    ]
-  },
-  {
-    "type": "cycle",
-    "from": "src/features/chat/acp/acpActionController.ts",
-    "to": "src/features/chat/slashCommandTurn.ts",
-    "unresolvedTo": "../slashCommandTurn",
-    "dependencyTypes": [
-      "local",
-      "type-only",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-circular"
-    },
-    "cycle": [
-      {
-        "name": "src/features/chat/slashCommandTurn.ts",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerTerminalCatch.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentToolsProvider.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/browser/BrowserNewTab.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentToolPanel.tsx",
-        "dependencyTypes": [
-          "local",
-          "export"
-        ]
-      },
-      {
-        "name": "src/features/chat/ImportedHistory.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/lazyParts.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/harness/HarnessSignInStatus.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerStatusNotices.tsx",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/chatComposerRegionProps.ts",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/chatHarnessControlsProps.ts",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerAddActions.tsx",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerExtensions.tsx",
-        "dependencyTypes": [
-          "local",
-          "export"
-        ]
-      },
-      {
-        "name": "src/features/chat/useSessionCommands.ts",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
         ]
       },
       {
@@ -9637,6 +9079,73 @@
   {
     "type": "cycle",
     "from": "src/features/chat/acp/useGoalMutation.ts",
+    "to": "src/features/chat/acp/acpActionController.ts",
+    "unresolvedTo": "./acpActionController",
+    "dependencyTypes": [
+      "local",
+      "type-only",
+      "import"
+    ],
+    "rule": {
+      "severity": "error",
+      "name": "no-circular"
+    },
+    "cycle": [
+      {
+        "name": "src/features/chat/acp/acpActionController.ts",
+        "dependencyTypes": [
+          "local",
+          "type-only",
+          "import"
+        ]
+      },
+      {
+        "name": "src/features/chat/ComposerSlashController.tsx",
+        "dependencyTypes": [
+          "local",
+          "dynamic-import"
+        ]
+      },
+      {
+        "name": "src/features/chat/ComposerCommandRuntime.tsx",
+        "dependencyTypes": [
+          "local",
+          "dynamic-import"
+        ]
+      },
+      {
+        "name": "src/features/chat/ComposerCommandPanel.tsx",
+        "dependencyTypes": [
+          "local",
+          "dynamic-import"
+        ]
+      },
+      {
+        "name": "src/features/chat/lazyParts.tsx",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      },
+      {
+        "name": "src/features/chat/BoundChatGoalControl.tsx",
+        "dependencyTypes": [
+          "local",
+          "dynamic-import"
+        ]
+      },
+      {
+        "name": "src/features/chat/acp/useGoalMutation.ts",
+        "dependencyTypes": [
+          "local",
+          "import"
+        ]
+      }
+    ]
+  },
+  {
+    "type": "cycle",
+    "from": "src/features/chat/acp/useGoalMutation.ts",
     "to": "src/features/chat/acp/acpActionProjection.ts",
     "unresolvedTo": "./acpActionProjection",
     "dependencyTypes": [
@@ -11605,153 +11114,6 @@
   {
     "type": "cycle",
     "from": "src/features/chat/ComposerCommandRuntime.tsx",
-    "to": "src/features/chat/slashCommandTurn.ts",
-    "unresolvedTo": "./slashCommandTurn",
-    "dependencyTypes": [
-      "local",
-      "export"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-circular"
-    },
-    "cycle": [
-      {
-        "name": "src/features/chat/slashCommandTurn.ts",
-        "dependencyTypes": [
-          "local",
-          "export"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerTerminalCatch.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentToolsProvider.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/browser/BrowserNewTab.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentToolPanel.tsx",
-        "dependencyTypes": [
-          "local",
-          "export"
-        ]
-      },
-      {
-        "name": "src/features/chat/ImportedHistory.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/lazyParts.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/harness/HarnessSignInStatus.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerStatusNotices.tsx",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/chatComposerRegionProps.ts",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/chatHarnessControlsProps.ts",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerAddActions.tsx",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerExtensions.tsx",
-        "dependencyTypes": [
-          "local",
-          "export"
-        ]
-      },
-      {
-        "name": "src/features/chat/useSessionCommands.ts",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/useAcpChatActions.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/acpActionController.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerSlashController.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerCommandRuntime.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      }
-    ]
-  },
-  {
-    "type": "cycle",
-    "from": "src/features/chat/ComposerCommandRuntime.tsx",
     "to": "src/features/chat/useSessionCommands.ts",
     "unresolvedTo": "./useSessionCommands",
     "dependencyTypes": [
@@ -12618,103 +11980,6 @@
   },
   {
     "type": "cycle",
-    "from": "src/features/chat/ComposerSectionMenu.tsx",
-    "to": "src/workbench/AgentToolsProvider.tsx",
-    "unresolvedTo": "../../workbench/AgentToolsProvider",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-circular"
-    },
-    "cycle": [
-      {
-        "name": "src/workbench/AgentToolsProvider.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/browser/BrowserNewTab.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentToolPanel.tsx",
-        "dependencyTypes": [
-          "local",
-          "export"
-        ]
-      },
-      {
-        "name": "src/features/chat/ImportedHistory.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/lazyParts.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/harness/HarnessSignInStatus.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerStatusNotices.tsx",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/chatComposerRegionProps.ts",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/chatHarnessControlsProps.ts",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerAddActions.tsx",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerSectionMenu.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      }
-    ]
-  },
-  {
-    "type": "cycle",
     "from": "src/features/chat/ComposerSlashController.tsx",
     "to": "src/features/chat/lazyParts.tsx",
     "unresolvedTo": "./lazyParts",
@@ -12773,148 +12038,6 @@
       },
       {
         "name": "src/features/chat/composerLazyParts.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerSlashController.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      }
-    ]
-  },
-  {
-    "type": "cycle",
-    "from": "src/features/chat/ComposerSlashController.tsx",
-    "to": "src/features/chat/slashCommandTurn.ts",
-    "unresolvedTo": "./slashCommandTurn",
-    "dependencyTypes": [
-      "local",
-      "type-only",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-circular"
-    },
-    "cycle": [
-      {
-        "name": "src/features/chat/slashCommandTurn.ts",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerTerminalCatch.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentToolsProvider.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/browser/BrowserNewTab.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentToolPanel.tsx",
-        "dependencyTypes": [
-          "local",
-          "export"
-        ]
-      },
-      {
-        "name": "src/features/chat/ImportedHistory.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/lazyParts.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/harness/HarnessSignInStatus.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerStatusNotices.tsx",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/chatComposerRegionProps.ts",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/chatHarnessControlsProps.ts",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerAddActions.tsx",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/ComposerExtensions.tsx",
-        "dependencyTypes": [
-          "local",
-          "export"
-        ]
-      },
-      {
-        "name": "src/features/chat/useSessionCommands.ts",
-        "dependencyTypes": [
-          "local",
-          "type-only",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/useAcpChatActions.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/acpActionController.ts",
         "dependencyTypes": [
           "local",
           "import"
@@ -16452,99 +15575,6 @@
   },
   {
     "type": "cycle",
-    "from": "src/workbench/AgentToolsProvider.tsx",
-    "to": "src/features/chat/lazyParts.tsx",
-    "unresolvedTo": "../features/chat/lazyParts",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-circular"
-    },
-    "cycle": [
-      {
-        "name": "src/features/chat/lazyParts.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/SessionNoticeStrip.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/features/chat/MessageActionsTrigger.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/TurnPrompts.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/TurnActivityItem.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/features/chat/acp/WorkedRows.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/workbench/agentTaskHeaderLazy.ts",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentTaskResources.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentResourcesPopover.tsx",
-        "dependencyTypes": [
-          "local",
-          "dynamic-import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentPaneLauncher.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      },
-      {
-        "name": "src/workbench/AgentToolsProvider.tsx",
-        "dependencyTypes": [
-          "local",
-          "import"
-        ]
-      }
-    ]
-  },
-  {
-    "type": "cycle",
     "from": "src/workbench/LeftSidebar.tsx",
     "to": "src/workbench/AgentIconRail.tsx",
     "unresolvedTo": "./AgentIconRail",
@@ -17306,365 +16336,12 @@
   },
   {
     "type": "dependency",
-    "from": "src/features/artifacts/artifactMarkdownHelpers.tsx",
-    "to": "src/workbench/agentPaneViewOpen.ts",
-    "unresolvedTo": "../../workbench/agentPaneViewOpen",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/artifacts/artifactMarkdownHelpers.tsx",
-    "to": "src/workbench/chatArtifactsStore.ts",
-    "unresolvedTo": "../../workbench/chatArtifactsStore",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/artifacts/artifactMarkdownHelpers.tsx",
-    "to": "src/workbench/openPaneBrowser.ts",
-    "unresolvedTo": "../../workbench/openPaneBrowser",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/artifacts/ArtifactsListView.tsx",
-    "to": "src/workbench/agentPaneViewOpen.ts",
-    "unresolvedTo": "../../workbench/agentPaneViewOpen",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/artifacts/ArtifactsListView.tsx",
-    "to": "src/workbench/chatArtifactsStore.ts",
-    "unresolvedTo": "../../workbench/chatArtifactsStore",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/artifacts/artifactStoreActions.ts",
-    "to": "src/workbench/chatArtifactsStore.ts",
-    "unresolvedTo": "../../workbench/chatArtifactsStore",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/artifacts/ArtifactSurface.tsx",
-    "to": "src/workbench/agentPaneViews.ts",
-    "unresolvedTo": "../../workbench/agentPaneViews",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/artifacts/artifactSync.ts",
-    "to": "src/workbench/agentPaneViewOpen.ts",
-    "unresolvedTo": "../../workbench/agentPaneViewOpen",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/artifacts/artifactSync.ts",
-    "to": "src/workbench/agentPaneViews.ts",
-    "unresolvedTo": "../../workbench/agentPaneViews",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/artifacts/artifactSync.ts",
-    "to": "src/workbench/chatArtifactsStore.ts",
-    "unresolvedTo": "../../workbench/chatArtifactsStore",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/artifacts/useArtifactSurfaceState.ts",
-    "to": "src/workbench/chatArtifactsStore.ts",
-    "unresolvedTo": "../../workbench/chatArtifactsStore",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
     "from": "src/features/browser/BrowserNewTab.tsx",
     "to": "src/workbench/AgentToolPanel.tsx",
     "unresolvedTo": "../../workbench/AgentToolPanel",
     "dependencyTypes": [
       "local",
       "export"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/browser/BrowserNewTab.tsx",
-    "to": "src/workbench/AgentToolsProvider.tsx",
-    "unresolvedTo": "../../workbench/AgentToolsProvider",
-    "dependencyTypes": [
-      "local",
-      "type-only",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/browser/BrowserNewTabHistory.tsx",
-    "to": "src/workbench/AgentToolsProvider.tsx",
-    "unresolvedTo": "../../workbench/AgentToolsProvider",
-    "dependencyTypes": [
-      "local",
-      "type-only",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/browser/BrowserSurface.tsx",
-    "to": "src/workbench/AgentToolsProvider.tsx",
-    "unresolvedTo": "../../workbench/AgentToolsProvider",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/browser/useBrowserPlacement.ts",
-    "to": "src/workbench/workbenchWindowMode.ts",
-    "unresolvedTo": "../../workbench/workbenchWindowMode",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/chat/acp/ArtifactCard.tsx",
-    "to": "src/workbench/agentPaneViewOpen.ts",
-    "unresolvedTo": "../../../workbench/agentPaneViewOpen",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/chat/acp/BackgroundTerminalSlot.tsx",
-    "to": "src/workbench/agentPaneViewOpen.ts",
-    "unresolvedTo": "../../../workbench/agentPaneViewOpen",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/chat/acp/ChatMarkdown.tsx",
-    "to": "src/workbench/chatArtifactLinks.ts",
-    "unresolvedTo": "../../../workbench/chatArtifactLinks",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/chat/acp/ChatMarkdown.tsx",
-    "to": "src/workbench/chatArtifactsStore.ts",
-    "unresolvedTo": "../../../workbench/chatArtifactsStore",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/chat/acp/ChatMarkdown.tsx",
-    "to": "src/workbench/openPaneBrowser.ts",
-    "unresolvedTo": "../../../workbench/openPaneBrowser",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/chat/acp/MermaidFigure.tsx",
-    "to": "src/workbench/agentPaneViewOpen.ts",
-    "unresolvedTo": "../../../workbench/agentPaneViewOpen",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/chat/acp/rendererRecreationCollectorAdmission.ts",
-    "to": "src/workbench/workbenchWindowMode.ts",
-    "unresolvedTo": "../../../workbench/workbenchWindowMode",
-    "dependencyTypes": [
-      "local",
-      "type-only",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/chat/acp/SessionSurfacePanel.tsx",
-    "to": "src/workbench/agentPaneViewOpen.ts",
-    "unresolvedTo": "../../../workbench/agentPaneViewOpen",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/chat/acp/TurnEditSummary.tsx",
-    "to": "src/workbench/agentChangesState.ts",
-    "unresolvedTo": "../../../workbench/agentChangesState",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/chat/acp/turnViewModel.tsx",
-    "to": "src/workbench/sideChatState.ts",
-    "unresolvedTo": "../../../workbench/sideChatState",
-    "dependencyTypes": [
-      "local",
-      "import"
     ],
     "rule": {
       "severity": "error",
@@ -17701,51 +16378,9 @@
   },
   {
     "type": "dependency",
-    "from": "src/features/chat/AnnotationChip.tsx",
-    "to": "src/workbench/sideChatState.ts",
-    "unresolvedTo": "../../workbench/sideChatState",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
     "from": "src/features/chat/ChatProjectCreationSurface.tsx",
     "to": "src/workbench/CreateProjectDialog.tsx",
     "unresolvedTo": "../../workbench/CreateProjectDialog",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/chat/ChatSurface.tsx",
-    "to": "src/workbench/sideChatState.ts",
-    "unresolvedTo": "../../workbench/sideChatState",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/chat/ChatTranscript.tsx",
-    "to": "src/workbench/sideChatState.ts",
-    "unresolvedTo": "../../workbench/sideChatState",
     "dependencyTypes": [
       "local",
       "import"
@@ -17785,68 +16420,12 @@
   },
   {
     "type": "dependency",
-    "from": "src/features/chat/ComposerSectionMenu.tsx",
-    "to": "src/workbench/AgentToolsProvider.tsx",
-    "unresolvedTo": "../../workbench/AgentToolsProvider",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/chat/ComposerTerminalCatch.tsx",
-    "to": "src/workbench/AgentToolsProvider.tsx",
-    "unresolvedTo": "../../workbench/AgentToolsProvider",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
     "from": "src/features/chat/ComposerTerminalCatch.tsx",
     "to": "src/workbench/terminalDockCommands.tsx",
     "unresolvedTo": "../../workbench/terminalDockCommands",
     "dependencyTypes": [
       "local",
       "dynamic-import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/chat/conversationActionAvailability.ts",
-    "to": "src/workbench/sideChatState.ts",
-    "unresolvedTo": "../../workbench/sideChatState",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/chat/ForkChat.tsx",
-    "to": "src/workbench/sideChatState.ts",
-    "unresolvedTo": "../../workbench/sideChatState",
-    "dependencyTypes": [
-      "local",
-      "import"
     ],
     "rule": {
       "severity": "error",
@@ -17883,37 +16462,9 @@
   },
   {
     "type": "dependency",
-    "from": "src/features/chat/MessageActionsTrigger.tsx",
-    "to": "src/workbench/sideChatState.ts",
-    "unresolvedTo": "../../workbench/sideChatState",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
     "from": "src/features/chat/NewChatDraftSurface.tsx",
     "to": "src/workbench/agentNavigationLazy.ts",
     "unresolvedTo": "../../workbench/agentNavigationLazy",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/chat/TranscriptInteractions.tsx",
-    "to": "src/workbench/sideChatActions.ts",
-    "unresolvedTo": "../../workbench/sideChatActions",
     "dependencyTypes": [
       "local",
       "import"
@@ -17939,123 +16490,6 @@
   },
   {
     "type": "dependency",
-    "from": "src/features/chat/useAgentSessionChromePublisher.ts",
-    "to": "src/workbench/sideChatState.ts",
-    "unresolvedTo": "../../workbench/sideChatState",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/diff/ChangesSurface.tsx",
-    "to": "src/workbench/agentChangesState.ts",
-    "unresolvedTo": "../../workbench/agentChangesState",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/diff/DiffSurface.tsx",
-    "to": "src/workbench/surfaceRegistry.ts",
-    "unresolvedTo": "../../workbench/surfaceRegistry",
-    "dependencyTypes": [
-      "local",
-      "type-only",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/quickOpen/paletteCommands.ts",
-    "to": "src/workbench/workbenchWindowMode.ts",
-    "unresolvedTo": "../../workbench/workbenchWindowMode",
-    "dependencyTypes": [
-      "local",
-      "type-only",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/quickOpen/QuickOpen.tsx",
-    "to": "src/workbench/agentReturnAnchor.ts",
-    "unresolvedTo": "../../workbench/agentReturnAnchor",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/quickOpen/QuickOpen.tsx",
-    "to": "src/workbench/workbenchWindowMode.ts",
-    "unresolvedTo": "../../workbench/workbenchWindowMode",
-    "dependencyTypes": [
-      "local",
-      "type-only",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/quickOpen/QuickOpenHost.tsx",
-    "to": "src/workbench/workbenchWindowMode.ts",
-    "unresolvedTo": "../../workbench/workbenchWindowMode",
-    "dependencyTypes": [
-      "local",
-      "type-only",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/quickOpen/ShortcutKeys.tsx",
-    "to": "src/workbench/workbenchWindowMode.ts",
-    "unresolvedTo": "../../workbench/workbenchWindowMode",
-    "dependencyTypes": [
-      "local",
-      "type-only",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
     "from": "src/features/settings/AgentBrowserSettings.tsx",
     "to": "src/workbench/settings/SettingsBrowserPage.tsx",
     "unresolvedTo": "../../workbench/settings/SettingsBrowserPage",
@@ -18073,20 +16507,6 @@
     "from": "src/features/settings/AgentSettingsExecution.tsx",
     "to": "src/workbench/AgentChatRuntime.tsx",
     "unresolvedTo": "../../workbench/AgentChatRuntime",
-    "dependencyTypes": [
-      "local",
-      "import"
-    ],
-    "rule": {
-      "severity": "error",
-      "name": "no-features-to-workbench"
-    }
-  },
-  {
-    "type": "dependency",
-    "from": "src/features/settings/openEditorSettings.ts",
-    "to": "src/workbench/workbenchWindowMode.ts",
-    "unresolvedTo": "../../workbench/workbenchWindowMode",
     "dependencyTypes": [
       "local",
       "import"
