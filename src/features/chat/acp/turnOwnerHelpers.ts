@@ -4,7 +4,67 @@ import {
   safeOrdinal,
 } from "../../../domain/guards";
 import type { AcpChatPage, AcpItem, TurnProjection } from "../../../domain/acp";
-import type { ProjectRootSummary } from "../../../domain/workbench";
+import type {
+  AgentArtifactOpenHandler,
+  AgentArtifactOwner,
+} from "../../../domain/agentArtifact";
+import type {
+  ProjectRootSummary,
+  ResourceRef,
+} from "../../../domain/workbench";
+import type { AcpChatPresentationProps } from "./acpChatPresentationTypes";
+import type { OpenResourceTarget } from "./ToolItem";
+
+const MAX_CACHED_OWNERS = 32;
+const ownerCache = new Map<string, AgentArtifactOwner>();
+const openHandlerCache = new WeakMap<
+  NonNullable<AcpChatPresentationProps["onOpenResource"]>,
+  Map<string, AgentArtifactOpenHandler>
+>();
+
+export function stableFileReferenceOwner(
+  projectId: AcpChatPage["projectId"],
+  chatId: AcpChatPage["chatId"],
+  sessionId: NonNullable<AcpChatPage["currentSessionId"]>,
+): AgentArtifactOwner {
+  const key = `${projectId}\0${chatId}\0${sessionId}`;
+  const cached = ownerCache.get(key);
+  if (cached) return cached;
+  if (ownerCache.size >= MAX_CACHED_OWNERS) {
+    const oldest = ownerCache.keys().next().value;
+    if (oldest !== undefined) ownerCache.delete(oldest);
+  }
+  const owner: AgentArtifactOwner = { projectId, chatId, sessionId };
+  ownerCache.set(key, owner);
+  return owner;
+}
+
+export function stableOpenForTurn(
+  onOpenResource: NonNullable<AcpChatPresentationProps["onOpenResource"]>,
+  projectId: AcpChatPage["projectId"],
+  chatId: AcpChatPage["chatId"],
+  sessionId: TurnProjection["sessionId"],
+): AgentArtifactOpenHandler {
+  let byKey = openHandlerCache.get(onOpenResource);
+  if (!byKey) {
+    byKey = new Map();
+    openHandlerCache.set(onOpenResource, byKey);
+  }
+  const key = `${projectId}\0${chatId}\0${sessionId}`;
+  const cached = byKey.get(key);
+  if (cached) return cached;
+  if (byKey.size >= MAX_CACHED_OWNERS) {
+    const oldest = byKey.keys().next().value;
+    if (oldest !== undefined) byKey.delete(oldest);
+  }
+  const origin = { projectId, chatId, sessionId };
+  const handler: AgentArtifactOpenHandler = (
+    resource: ResourceRef,
+    target: OpenResourceTarget = "file",
+  ) => onOpenResource(resource, target, origin);
+  byKey.set(key, handler);
+  return handler;
+}
 
 type SummaryRoot = Pick<ProjectRootSummary, "id" | "name" | "ordinal">;
 

@@ -21,16 +21,15 @@
   --picker-trigger-hover-fill: var(--composer-control-hover);
 }
 
-/* The clear button is the chip's last flex item, so the hovered chip is one
-   pill around the name and the button. Before another chip, the chip lends
-   the button's width back to the row gap: idle it keeps no room after the
-   name, and showing the button moves nothing. */
-.project-scope--inline:has(> .project-scope__clear):not(:last-child) {
-  margin-inline-end: calc(-1 * var(--space-4));
+/* The clear button is the chip's last flex item, so the outer span owns one
+   uniform hover pill around the name and clear button without double-painting
+   the inner trigger's hover fill or overlapping the adjacent branch chip. */
+.project-scope--inline:has(> .project-scope__clear) {
+  --picker-trigger-hover-fill: transparent;
+  border-radius: var(--radius-picker-field);
 }
 
 .project-scope--inline:has(> .project-scope__clear):hover {
-  border-radius: var(--radius-picker-field);
   background: var(--composer-control-hover);
 }
 

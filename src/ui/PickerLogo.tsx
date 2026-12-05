@@ -15,6 +15,9 @@ export function PickerLogo({ logo, icon }: { logo?: string; icon?: string }) {
     </svg>
   ) : (
     <img
+      className="harness-icon"
+      width={14}
+      height={14}
       src={src}
       alt=""
       aria-hidden="true"

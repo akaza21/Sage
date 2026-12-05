@@ -2,7 +2,6 @@ import { type ReactNode } from "react";
 
 import type { AcpChatPage, AcpItem, TurnProjection } from "../../../domain/acp";
 import type { AgentArtifactOwner } from "../../../domain/agentArtifact";
-import type { ResourceRef } from "../../../domain/workbench";
 import { RotateCcw } from "../../../ui/leanIcons";
 import { TurnArtifactsSlot } from "../../../workbench/TurnArtifactsSlot";
 import { isSideChatId } from "../../../workbench/sideChatState";
@@ -17,7 +16,6 @@ import {
 import { RootHarnessActivities } from "./HarnessActivity";
 import { ImageItem } from "./ImageItem";
 import { PrimaryActivities } from "./PrimaryActivities";
-import { type OpenResourceTarget } from "./ToolItem";
 import { ToolRunningIndicator } from "./ToolRunningIndicator";
 import { ItemView } from "./TurnActivityItem";
 import { RetryTurnButton, TurnFailure } from "./TurnFailure";
@@ -37,6 +35,10 @@ import {
   turnReasonErrorItem,
 } from "./statusSemantics";
 import type { TurnWorkspaceChange } from "./turnWorkspaceChanges";
+import {
+  stableFileReferenceOwner,
+  stableOpenForTurn,
+} from "./turnOwnerHelpers";
 import { PlanChip } from "./WorkedRows";
 
 export interface TurnRenderContext {
@@ -193,18 +195,22 @@ export function buildTurnParts(
   );
   const interactive = !inherited && turn.sessionId === page.currentSessionId;
   const retryHandler = latest ? onRetry : undefined;
-  const ownerBase = { projectId: page.projectId, chatId: page.chatId };
   const fileReferenceOwner: AgentArtifactOwner | undefined =
     rootLabels && page.projectId && page.chatId && page.currentSessionId
-      ? { ...ownerBase, sessionId: page.currentSessionId }
+      ? stableFileReferenceOwner(
+          page.projectId,
+          page.chatId,
+          page.currentSessionId,
+        )
       : undefined;
   const openForTurn =
     interactive && onOpenResource
-      ? (resource: ResourceRef, target: OpenResourceTarget = "file") =>
-          onOpenResource(resource, target, {
-            ...ownerBase,
-            sessionId: turn.sessionId,
-          })
+      ? stableOpenForTurn(
+          onOpenResource,
+          page.projectId,
+          page.chatId,
+          turn.sessionId,
+        )
       : undefined;
   const viewItem = (
     item: AcpItem,
@@ -271,8 +277,8 @@ export function buildTurnParts(
             items={items}
             running={running}
             interactive={interactive}
+            fileReferenceOwner={fileReferenceOwner}
             onOpenResource={openForTurn}
-            renderItem={renderItem}
           />
         )}
         {withMeta && (

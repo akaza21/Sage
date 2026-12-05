@@ -16,10 +16,13 @@ import {
 } from "../../files/markdownStream";
 import { markdownListMarkerWidth } from "../../files/markdownTextLocations";
 import { MarkdownBlocks } from "../../files/MarkdownBlocks";
-import { resourceKey } from "../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../domain/workbench";
 import type { AgentArtifactOwner } from "../../../domain/agentArtifact";
-import { acpDesktop } from "../../../services/acpDesktop";
+import {
+  resolveMarkdownRefs,
+  type ResolvedChatFileRef,
+  type ResolvedInlineRef,
+} from "./ChatMarkdownFileRefCache";
 import {
   agentArtifactOwnerIsCurrent,
   openAgentArtifact,
@@ -133,113 +136,27 @@ export function ChatMarkdown({
   const [resolvedLinks, setResolvedLinks] = useState<{
     document: typeof document;
     ownerKey: string;
-    links: ({
-      resource: ResourceRef;
-      lineNumber: number | null;
-    } | null)[];
-    inlineRefs: ReadonlyMap<
-      string,
-      | { kind: "file"; resource: ResourceRef; lineNumber: number | null }
-      | { kind: "folder"; resource: ResourceRef }
-    >;
+    links: (ResolvedChatFileRef | null)[];
+    inlineRefs: ReadonlyMap<string, ResolvedInlineRef>;
   } | null>(null);
   useEffect(() => {
     let current = true;
-    if (ownerKey && projectId) {
-      const resolveFile = (dest: string) =>
-        acpDesktop.resolveChatFileReference(projectId, dest).catch(() => null);
-      void Promise.all([
-        Promise.all(
-          document.fileLinks.map((l) =>
-            l.destination.startsWith("artifact:")
-              ? Promise.resolve(null)
-              : resolveFile(l.destination),
-          ),
-        ),
-        Promise.all(
-          inlineCandidates.map(async (raw) => {
-            try {
-              const normalized =
-                raw.includes("\\") && !/^[A-Za-z]:\\/.test(raw)
-                  ? raw.replaceAll("\\", "/")
-                  : raw;
-              const hit = normalized.endsWith("/")
-                ? null
-                : await resolveFile(normalized);
-              if (hit) return [raw, { kind: "file" as const, ...hit }] as const;
-              const rel = normalized.replace(/\/+$/, "");
-              const wb = useWorkbenchStore.getState();
-              const root =
-                wb.project?.id === projectId ? wb.project.roots[0] : null;
-              if (
-                root &&
-                rel &&
-                !rel.includes(":") &&
-                (raw.endsWith("/") ||
-                  (rel.includes("/") &&
-                    !rel.slice(rel.lastIndexOf("/") + 1).includes(".")))
-              ) {
-                const slash = rel.lastIndexOf("/");
-                const parent: ResourceRef = {
-                  rootId: root.id,
-                  relativePath: slash >= 0 ? rel.slice(0, slash) : "",
-                };
-                const key = resourceKey(parent);
-                if (wb.directoryListings[key]?.phase !== "ready")
-                  await wb.loadDirectory(parent);
-                const list =
-                  useWorkbenchStore.getState().directoryListings[key];
-                if (
-                  list?.phase === "ready" &&
-                  list.value.entries.some(
-                    (e) =>
-                      e.kind === "directory" && e.name === rel.slice(slash + 1),
-                  )
-                )
-                  return [
-                    raw,
-                    {
-                      kind: "folder" as const,
-                      resource: { rootId: root.id, relativePath: rel },
-                    },
-                  ] as const;
-              }
-            } catch {
-              // Keep plain code when verification fails.
-            }
-            return [raw, null] as const;
-          }),
-        ),
-      ]).then(([links, inlineEntries]) => {
-        if (current)
-          setResolvedLinks({
-            document,
-            ownerKey,
-            links,
-            inlineRefs: new Map(
-              inlineEntries.filter(
-                (
-                  e,
-                ): e is [
-                  string,
-                  (
-                    | {
-                        kind: "file";
-                        resource: ResourceRef;
-                        lineNumber: number | null;
-                      }
-                    | { kind: "folder"; resource: ResourceRef }
-                  ),
-                ] => e[1] !== null,
-              ),
-            ),
-          });
-      });
+    if (streaming || !ownerKey || !projectId) {
+      return () => {
+        current = false;
+      };
     }
+    void resolveMarkdownRefs(
+      projectId,
+      document.fileLinks,
+      inlineCandidates,
+    ).then(({ links, inlineRefs }) => {
+      if (current) setResolvedLinks({ document, ownerKey, links, inlineRefs });
+    });
     return () => {
       current = false;
     };
-  }, [document, inlineCandidates, ownerKey, projectId]);
+  }, [document, inlineCandidates, ownerKey, projectId, streaming]);
   const fileLinks =
     resolvedLinks?.document === document && resolvedLinks.ownerKey === ownerKey
       ? resolvedLinks.links

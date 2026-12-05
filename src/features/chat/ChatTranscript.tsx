@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -33,8 +34,9 @@ import { composerWorkspaceName } from "./composerChrome";
 import { LegacyTranscriptPart, NoticePart } from "./lazyParts";
 import { isNewProjectChat } from "./newProjectChat";
 import { TranscriptInteractionsGate, TranscriptPart } from "./transcriptLazy";
+import { ChatFollowEndControl } from "./ChatFollowEndControl";
 
-export function ChatTranscript({
+export const ChatTranscript = memo(function ChatTranscript({
   editSummaryContainer = null,
   transcriptRef,
   contentRef,
@@ -62,8 +64,11 @@ export function ChatTranscript({
   developmentSimulator,
   onRetry,
   onReviewChanges,
-  showJumpToLatest,
+  showJumpToLatest = false,
   onJumpToLatest,
+  followEndOwnerKey,
+  followEndRevision,
+  followEndRunning,
   pendingPrompt = null,
   homeHarnessName,
   homeModelId,
@@ -73,7 +78,7 @@ export function ChatTranscript({
   transcriptRef: RefObject<HTMLDivElement | null>;
   contentRef: RefObject<HTMLDivElement | null>;
   endRef: RefObject<HTMLDivElement | null>;
-  onScroll: () => void;
+  onScroll?: () => void;
   projectTransitioning: boolean;
   project?: { id: string; name: string } | null;
   useNativeAcp: boolean;
@@ -113,8 +118,11 @@ export function ChatTranscript({
   onRetry?: () => void;
   onReviewChanges?: () => void;
   /** "activity": follow is paused and a running turn grew below. */
-  showJumpToLatest: boolean | "activity";
-  onJumpToLatest: () => void;
+  showJumpToLatest?: boolean | "activity";
+  onJumpToLatest?: () => void;
+  followEndOwnerKey?: string;
+  followEndRevision?: string | number;
+  followEndRunning?: boolean;
   pendingPrompt?: string | null;
   homeHarnessName?: string | null;
   homeModelId?: string | null;
@@ -327,18 +335,29 @@ export function ChatTranscript({
           ) : null}
         </div>
 
-        <button
-          className="chat-follow-end"
-          type="button"
-          hidden={!showJumpToLatest}
-          data-mode={showJumpToLatest === "activity" ? "activity" : undefined}
-          aria-label={jumpLabel}
-          title={jumpLabel}
-          onClick={onJumpToLatest}
-        >
-          <ArrowDown size={24} aria-hidden="true" />
-        </button>
+        {followEndOwnerKey !== undefined ? (
+          <ChatFollowEndControl
+            ownerKey={followEndOwnerKey}
+            revision={followEndRevision}
+            running={followEndRunning}
+            transcriptRef={transcriptRef}
+            contentRef={contentRef}
+            endRef={endRef}
+          />
+        ) : (
+          <button
+            className="chat-follow-end"
+            type="button"
+            hidden={!showJumpToLatest}
+            data-mode={showJumpToLatest === "activity" ? "activity" : undefined}
+            aria-label={jumpLabel}
+            title={jumpLabel}
+            onClick={onJumpToLatest}
+          >
+            <ArrowDown size={24} aria-hidden="true" />
+          </button>
+        )}
       </AnswerCopyFeedback.Provider>
     </ForkChatDialogHost>
   );
-}
+});

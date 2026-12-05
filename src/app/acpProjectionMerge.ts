@@ -1,9 +1,21 @@
 import type {
   AcpChatPage,
   AcpPageCursor,
+  AcpProjectionChangedEvent,
   EntityRevision,
   TurnProjection,
 } from "../domain/acp";
+
+export function sameNoticeTuple(
+  left: AcpProjectionChangedEvent,
+  right: AcpProjectionChangedEvent,
+): boolean {
+  return (
+    left.projectId === right.projectId &&
+    left.chatId === right.chatId &&
+    left.sessionId === right.sessionId
+  );
+}
 
 export function compareDecimalRevision(
   left: string,

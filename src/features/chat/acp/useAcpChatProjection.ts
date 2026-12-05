@@ -3,6 +3,7 @@ import { useStore } from "zustand";
 
 import {
   acpProjectionStoreFor,
+  peekCachedAcpPage,
   releaseAcpProjectionStore,
 } from "../../../app/acpProjectionRegistry";
 import { useWorkbenchStore } from "../../../app/store";
@@ -19,8 +20,8 @@ import {
 } from "../../../services/acpGoalDesktop";
 
 import { AcpProjectionOwnerContext } from "./AcpProjectionOwnerContext";
+import { applyDeltaToPage } from "./acpProjectionDelta";
 import { coalescedRefresh } from "./coalescedRefresh";
-import { currentNonterminalTurn } from "./currentNonterminalTurn";
 import { harnessSignInFailures } from "../../../services/acpHarnessDesktop";
 
 // The native side admits four page reads per Chat at once: these two, the live
@@ -81,7 +82,7 @@ export function useAcpChatProjection(
     const s = store.getState();
     if (externallyOwned) return;
     if (!enabled || !projectId || !resolvedChatId || projectTransitioning) {
-      s.clear();
+      s.clear(true);
       return;
     }
 
@@ -119,7 +120,6 @@ export function useAcpChatProjection(
             if (s.completePageLoad(intent, projection) === "accepted") {
               harnessSignInFailures.page(projection);
             }
-            if (currentNonterminalTurn(projection)) schedule(2500);
           })
           .catch((error: unknown) => {
             if (disposed) return;
@@ -142,8 +142,11 @@ export function useAcpChatProjection(
         s.takeSessionConfigChange();
       });
     };
-    // Install both wake channels before the authoritative bootstrap snapshot.
+    // Install wake and delta channels before the authoritative bootstrap snapshot.
     void Promise.allSettled([
+      acpDesktop.subscribeProjectionDeltas((event) => {
+        if (!disposed) s.applyProjectionDelta(event, applyDeltaToPage);
+      }),
       acpDesktop.subscribeProjectionChanges((event) =>
         scheduleRefresh(s.enqueueProjectionChange(event)),
       ),
@@ -200,13 +203,14 @@ export function useAcpChatProjection(
     store,
   ]);
 
-  return enabled &&
-    !projectTransitioning &&
-    projectId &&
-    resolvedChatId &&
+  if (!enabled || projectTransitioning || !projectId || !resolvedChatId) {
+    return null;
+  }
+  if (
     projectionScope?.projectId === projectId &&
-    projectionScope.projectGeneration === String(projectGeneration) &&
     projectionScope.chatId === resolvedChatId
-    ? page
-    : null;
+  ) {
+    return page;
+  }
+  return peekCachedAcpPage(projectId, resolvedChatId)?.page ?? null;
 }
