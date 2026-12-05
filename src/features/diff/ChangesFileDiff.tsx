@@ -175,7 +175,7 @@ export function ChangesFileDiff({
       cancelled = true;
     };
     // Saved snapshot descriptors and blob-hashed live Git entries are keyed by content.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- diff fetch is keyed by content descriptor key and refreshRevision
   }, [key, refreshRevision]);
 
   const renderUnifiedComment = canComment

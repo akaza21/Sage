@@ -79,7 +79,7 @@ export function useTurnWorkspaceChanges(
     return () => {
       controller.abort();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by explicit projectId/chatId/generation/terminalKey/reload tuple
   }, [enabled, page?.projectId, page?.chatId, generation, terminalKey, reload]);
   if (!enabled || !page || !terminalKey) return NONE;
   return loaded.owner === owner ? loaded.ledger : NONE;

@@ -17,6 +17,7 @@ import {
 } from "./css-highlight-policy.mjs";
 import { workbenchTransportParityErrors } from "./workbench-transport-parity.mjs";
 import { packageResourcePolicyErrors } from "./package-resource-policy.mjs";
+import { lineCountRatchetErrors } from "./line-count-ratchet.mjs";
 
 const reviewedSpawnModules = new Map([
   ["crates/sage-git/src/process.rs", "Git CLI execution boundary"],
@@ -659,6 +660,9 @@ for (const error of await acpTransportParityErrors(root)) {
   fail(error);
 }
 for (const error of await browserTestPolicyErrors(root)) {
+  fail(error);
+}
+for (const error of await lineCountRatchetErrors(root)) {
   fail(error);
 }
 

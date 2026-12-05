@@ -92,7 +92,7 @@ export function PermissionPrompt({
       () => setFocusState([item.id, false]),
     );
     // Focus is decided once per request; later renders never steal it.
-  }, [item?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [item?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- focus is decided once per permission request id
   if (!item) return null;
   const initialFocus = focusState?.[0] === item.id ? focusState[1] : null;
   const { payload } = item;

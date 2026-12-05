@@ -31,7 +31,7 @@ export interface DelegatedSubthreadSummary {
   updatedAt: number;
 }
 
-// eslint-disable-next-line react-refresh/only-export-components
+// eslint-disable-next-line react-refresh/only-export-components -- store co-located with delegated subthreads view chunk
 export const useDelegatedSubthreadsStore = create<{
   byProject: Readonly<Record<string, readonly DelegatedSubthreadSummary[]>>;
   loadedProjects: Readonly<Record<string, boolean>>;
@@ -41,7 +41,7 @@ const EMPTY: readonly DelegatedSubthreadSummary[] = [];
 let listening = false;
 const inFlight = new Set<string>();
 
-// eslint-disable-next-line react-refresh/only-export-components
+// eslint-disable-next-line react-refresh/only-export-components -- refresh helper co-located with delegated subthreads store
 export async function refreshProjectDelegatedSubthreads(projectId: string) {
   if (!projectId || !isTauriRuntime() || inFlight.has(projectId)) return;
   if (!listening) {
@@ -141,7 +141,7 @@ async function openDelegatedSubthread(
       ? { id: childChatId, projectId, parentChatId }
       : null,
   });
-  useWorkbenchStore.getState().activateTab(childChatId);
+  void useWorkbenchStore.getState().activateTab(childChatId);
 }
 
 async function cancelDelegatedSubthread(

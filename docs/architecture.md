@@ -68,5 +68,50 @@ docs/                     Architecture notes, render contracts, engineering spec
 ## 6. Security & Performance Guardrails
 
 - **Strict Tauri CSP:** Production builds enforce `script-src 'self'`, exact loopback/Tauri `connect-src`, and `'none'` for `object-src`, `base-uri`, and `form-action`.
-- **Policy Enforcement (`scripts/check-policy.mjs`):** CI and local gates statically enforce module size (`<= 400` non-comment lines), reviewed process-spawn modules, forbidden dependencies/primitives (`git2`, `electron`, `monaco-editor`, `mpsc::unbounded_channel`, `dangerouslySetInnerHTML`, `eval`), CSP parity, and transport contract parity.
+- **Policy Enforcement (`scripts/check-policy.mjs`):** CI and local gates statically enforce module size (`<= 400` non-comment lines), area line-count ratchets, reviewed process-spawn modules, forbidden dependencies/primitives (`git2`, `electron`, `monaco-editor`, `mpsc::unbounded_channel`, `dangerouslySetInnerHTML`, `eval`), CSP parity, and transport contract parity.
 - **Bundle & Runtime Budgets (`docs/performance/budgets.json`):** Verified on every build via `npm run test:web-bundle` and `npm run test:budgets` so startup chunks remain small and heavy features stay lazy-loaded.
+
+## 7. Target Crate Layers & Dependency Direction
+
+Sage's Rust workspace is migrating from one large `sage_lib` crate toward a one-way layered crate graph so edits rebuild and re-test only what they touch:
+
+```text
+Layer 0 (Foundations):      sage-core, sage-process
+Layer 1 (Protocol & Infra): sage-acp-protocol, sage-db, sage-domain,
+                            sage-workspace, sage-workspace-notify,
+                            sage-git, sage-images, sage-voice, sage-project
+Layer 2 (Engine Core):      sage-acp-core (adapter contract, host intents, leaf helpers)
+Layer 3 (Store & Bindings): sage-acp-store,
+                            sage-binding-claude, sage-binding-pi,
+                            sage-binding-acp, sage-binding-codex
+Layer 4 (Service & Domain): sage-acp-service, sage-browser, sage-dev-bridge (feature-gated)
+Layer 5 (Tauri Shell):      sage (src-tauri: Tauri commands, AppState, windows, wiring)
+Dev-Only Fixtures:          sage-test-support, sage-test-fixtures ([dev-dependencies] only)
+```
+
+### Rust Layering Invariants
+
+1. **Only the shell imports Tauri:** `deny.toml` `[bans]` restricts `tauri` to the app shell (`sage`) and Tauri plugins. Crates below the shell depend on narrow traits (event sink, settings reader, project root authority) instead of `&AppState` or `tauri::*`.
+2. **One-way crate graph, no new module cycles:** Bindings depend down on `sage-acp-core` and `sage-acp-protocol`, never upward into `store`, `runtime`, or `service`. Module-level two-way cycles are ratcheted and must never increase.
+3. **Test fixtures stay out of production:** `sage-test-support`, `sage-test-fixtures`, and `test-support` features are reachable only from `[dev-dependencies]` (enforced by `scripts/cargo-test-support-policy.mjs`).
+4. **Curated crate APIs and error ownership:** Every newly extracted crate keeps internals `pub(crate)`, enables `unreachable_pub`, owns its own `thiserror` error enum, and sets `doctest = false`.
+5. **Diagnostics target parity:** Log filtering accepts every `sage_*` workspace crate, not only `sage_lib`.
+
+## 8. Frontend Layering Rules
+
+Frontend modules follow a strict downward dependency flow enforced by `dependency-cruiser` (ratcheted via baseline so existing debt shrinks and no new violations land):
+
+```text
+src/app/         Application bootstrap & store wiring
+   ↓
+src/workbench/   Shell frame, layout, panes, title bar, Agent/Editor mode routing
+   ↓
+src/features/*   Feature slices (chat, files, diff, browser, artifacts, settings, ...)
+   ↓
+src/domain/, src/ui/, src/ports/, src/services/, src/styles/
+```
+
+- **No upward imports into the shell:** `src/features/**` must not import from `src/workbench/**`. Shared state needed by features belongs in shared domain/state modules or is passed via props/ports.
+- **No circular module dependencies:** Circular import chains across `src/**` are ratcheted to decrease toward zero.
+- **Public feature boundaries:** Cross-feature imports go through a feature's barrel/contract boundary rather than deep internal files.
+

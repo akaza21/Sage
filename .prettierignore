@@ -18,3 +18,8 @@ src-tauri/tests/fixtures/harness-traces/
 output/
 src-tauri/tests/fixtures/harness-wire/
 .impeccable/
+
+# Generated guardrail ratchet baselines.
+.dependency-cruiser-known-violations.json
+scripts/knip-baseline.json
+scripts/line-count-baseline.json

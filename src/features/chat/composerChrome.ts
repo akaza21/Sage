@@ -63,7 +63,7 @@ export function composerWorkspaceName(
 ): string | null {
   if (!project || project.isInternal) return null;
   const name = project.name.trim();
-  // eslint-disable-next-line no-control-regex
+  // eslint-disable-next-line no-control-regex -- rejects ASCII control characters in workspace names
   if (!name || /[\u0000-\u001f\u007f]/.test(name)) return null;
   if (name.length <= maxLength) return name;
   return `${name.slice(0, maxLength - 1)}…`;

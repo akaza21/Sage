@@ -1,4 +1,5 @@
 import eslint from "@eslint/js";
+import eslintComments from "@eslint-community/eslint-plugin-eslint-comments";
 import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 import globals from "globals";
@@ -115,8 +116,15 @@ export default tseslint.config(
     },
   },
   {
+    plugins: {
+      "@eslint-community/eslint-comments": eslintComments,
+    },
     rules: {
       "no-restricted-syntax": ["error", ...reactNamespaceRestrictions],
+      "@eslint-community/eslint-comments/require-description": [
+        "error",
+        { ignore: ["eslint-enable", "global"] },
+      ],
     },
   },
   {
@@ -170,6 +178,19 @@ export default tseslint.config(
     files: ["**/*.{js,mjs,cjs}"],
     languageOptions: {
       globals: globals.node,
+    },
+  },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/**/*.{test,spec,fixture}.{ts,tsx}"],
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    rules: {
+      "@typescript-eslint/no-floating-promises": "error",
     },
   },
   {

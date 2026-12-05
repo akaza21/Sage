@@ -154,7 +154,7 @@ export function UserInputPrompt({
       true,
     );
     // Focus is decided once per request; later renders never steal it.
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- focus is decided once on initial mount per request
   const pending = sent ?? approvalHold.denies.has(item.id);
   const complete =
     confirm ||

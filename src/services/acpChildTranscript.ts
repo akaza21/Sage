@@ -317,7 +317,7 @@ function printable(value: unknown, maximumBytes: number): string | null {
   return typeof value === "string" &&
     value.length > 0 &&
     utf8ByteLength(value) <= maximumBytes &&
-    // eslint-disable-next-line no-control-regex
+    // eslint-disable-next-line no-control-regex -- rejects ASCII control characters in printable header text
     !/[\u0000-\u001f\u007f]/.test(value)
     ? value
     : null;

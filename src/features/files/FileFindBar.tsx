@@ -178,7 +178,7 @@ export function FileFindBar({
         ? box
         : inputRef.current,
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refocuses find or replace input only when the open request changes
   }, [inputRef, shownRequest]);
 
   // Keyed on the search, not the content, so typing in the editor with the bar
