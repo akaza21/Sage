@@ -1,3 +1,4 @@
+import { deferred } from "../test/factories";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -13,13 +14,6 @@ import { DirtyTabDialog } from "./DirtyTabDialog";
 
 const initialState = useWorkbenchStore.getState();
 
-function deferred() {
-  let resolve!: () => void;
-  const promise = new Promise<void>((next) => {
-    resolve = next;
-  });
-  return { promise, resolve };
-}
 
 const fileTabs = [
   {

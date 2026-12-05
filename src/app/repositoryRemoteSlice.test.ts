@@ -1,16 +1,10 @@
+import { deferred } from "../test/factories";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProjectRepositoryStatus } from "../domain/workbench";
 import { desktop } from "../services/desktop";
 import { useWorkbenchStore } from "./store";
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 
 const beforeRepositories: ProjectRepositoryStatus = {
   roots: [

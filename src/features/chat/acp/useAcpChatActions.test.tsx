@@ -1,3 +1,4 @@
+import { deferred } from "../../../test/factories";
 import { composerProblem } from "../ComposerStatusNotices";
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -44,15 +45,6 @@ const projectPort = getWorkbenchPorts().project;
 const bindingId = "binding-a" as CuratedBindingId;
 const initialWorkbench = useWorkbenchStore.getState();
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((accept, decline) => {
-    resolve = accept;
-    reject = decline;
-  });
-  return { promise, resolve, reject };
-}
 
 function page(): AcpChatPage {
   return {

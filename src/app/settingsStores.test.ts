@@ -1,3 +1,4 @@
+import { deferred } from "../test/factories";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -414,13 +415,6 @@ function getPorts() {
   return getWorkbenchPorts();
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((accept) => {
-    resolve = accept;
-  });
-  return { promise, resolve };
-}
 
 function failNthSessionAccessModeWrite(...failed: number[]) {
   const settings = getPorts().settings;

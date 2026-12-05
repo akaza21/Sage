@@ -1,3 +1,4 @@
+import { deferred } from "../../test/factories";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   afterEach,
@@ -35,15 +36,6 @@ async function chatResults() {
   return group;
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<T>((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
 
 const response: ProjectChatSearchResponse = {
   projectId: "project-a",

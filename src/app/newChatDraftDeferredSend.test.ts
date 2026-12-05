@@ -1,3 +1,4 @@
+import { deferred } from "../test/factories";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { resetBrowserDesktopForTests } from "../../tests/ui/simulator/browserDesktop";
@@ -23,15 +24,6 @@ const catalog = {
   selectedModelId: "model-a",
 };
 
-function deferred() {
-  let resolve!: () => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<void>((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
 
 let load: ReturnType<typeof deferred>;
 let loading: ReturnType<typeof deferred>;
