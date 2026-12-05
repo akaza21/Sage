@@ -10,7 +10,12 @@ import {
 } from "../../app/harnessModelCache";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage } from "../../domain/acp";
+import type {
+  AcpConfigOption,
+  AcpSessionConfig,
+} from "../../domain/acpSessionConfig";
 import { useAcpChatProjection } from "./acp";
+import { composerOptionLabel } from "./composerChrome";
 import {
   useInheritedComposerModel,
   useInheritedStore,
@@ -234,4 +239,68 @@ export function useChatHarnessSelection(chatId?: string): {
     chooseHarness,
     chooseModel,
   };
+}
+
+export function formatContextWindow(tokens: number | undefined): string | null {
+  if (!tokens || !Number.isSafeInteger(tokens) || tokens <= 0) return null;
+  if (tokens >= 1_000_000 && tokens % 1_000_000 === 0)
+    return `${tokens / 1_000_000}M`;
+  if (tokens >= 1_000 && tokens % 1_000 === 0) return `${tokens / 1_000}K`;
+  return tokens.toLocaleString();
+}
+
+/**
+ * A model or effort picked while a turn runs, where the harness takes one
+ * (`modelChangeDuringTurn`). The host holds the pick and applies it when the
+ * running turn ends; until then the pill keeps the old model and notes that
+ * the pick is waiting. Disposable UI state: cleared when the turn ends.
+ */
+export function useMidTurnModelPick(turnBusy: boolean, capable: boolean) {
+  const [waiting, setWaiting] = useState(false);
+  if (waiting && !turnBusy) setWaiting(false);
+  const unlocked = turnBusy && capable;
+  return {
+    unlocked,
+    waiting: waiting && turnBusy,
+    /** Wraps a config change so a pick made mid-turn is noted as waiting. */
+    track:
+      <Args extends unknown[]>(change: (...args: Args) => Promise<unknown>) =>
+      (...args: Args) => {
+        if (unlocked) setWaiting(true);
+        return change(...args);
+      },
+  };
+}
+
+export function useConfirmedModelLabel(
+  scope: string,
+  modelOption: AcpConfigOption | undefined,
+  models: readonly { id: string; name: string }[],
+  sessionModel: AcpSessionConfig["confirmedModel"],
+): string | null {
+  const [confirmed, setConfirmed] = useState<{
+    scope: string;
+    modelId: string | null;
+    label: string | null;
+  } | null>(null);
+  const previous = confirmed?.scope === scope ? confirmed : null;
+  const modelId =
+    modelOption?.type === "select"
+      ? modelOption.currentValue
+      : (sessionModel?.id ?? previous?.modelId ?? null);
+  const label =
+    composerOptionLabel(modelOption) ??
+    sessionModel?.name ??
+    models.find((model) => model.id === modelId)?.name ??
+    (previous?.modelId === modelId ? previous.label : null) ??
+    sessionModel?.id ??
+    null;
+  if (
+    confirmed?.scope !== scope ||
+    confirmed.modelId !== modelId ||
+    confirmed.label !== label
+  ) {
+    setConfirmed({ scope, modelId, label });
+  }
+  return label;
 }
