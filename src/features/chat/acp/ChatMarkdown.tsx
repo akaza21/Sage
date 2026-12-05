@@ -35,7 +35,7 @@ import {
   findMatchingChatArtifact,
   inlineCandidatesFor,
   openChatArtifactView,
-} from "../../../workbench/chatArtifactLinks";
+} from "../../../shared/state/chatArtifactLinks";
 import { useChatArtifacts } from "../../../shared/state/chatArtifactsStore";
 import { MermaidFigureBoundary } from "./MermaidFigureBoundary";
 import { ChatCodeBlock } from "./ChatCodeBlock";

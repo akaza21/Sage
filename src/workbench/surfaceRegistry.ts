@@ -1,15 +1,13 @@
 import { createElement, type ComponentType, type ReactNode } from "react";
 
 import type { WorkbenchTab } from "../domain/workbench";
+import type { CanvasSurfaceOptions } from "../shared/state/canvasSurfaceTypes";
 
+export type { CanvasSurfaceOptions };
 export type CanvasSurfaceKind = "browser" | "chat" | "diff" | "file";
 export type ToolSurfaceId =
   "explorer" | "search" | "sourceControl" | "preview" | "outline";
 
-export type CanvasSurfaceOptions = {
-  readOnly?: boolean;
-  hostHeader?: boolean;
-};
 type CanvasSurface = ComponentType<
   { tab: WorkbenchTab } & CanvasSurfaceOptions
 >;

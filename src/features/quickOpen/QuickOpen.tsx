@@ -22,7 +22,7 @@ import type * as PaletteCommandsModule from "./paletteCommands";
 import type { PaletteCommand } from "./paletteCommands";
 import { queryQuickOpen } from "./quickOpenGateway";
 import { recentFiles } from "./quickOpenState";
-import { captureAgentChatReturnAnchor } from "../../workbench/agentReturnAnchor";
+import { captureAgentChatReturnAnchor } from "../../shared/state/agentReturnAnchor";
 import type { WorkbenchWindowMode } from "../../shared/state/workbenchWindowMode";
 import { pinnedAgentChatOwner } from "../../app/agentChatOwner";
 import {
