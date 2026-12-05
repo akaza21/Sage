@@ -1,11 +1,15 @@
 import type { StoreApi } from "zustand";
 import { rejectedGitCommand } from "../domain/gitMutation";
-import type { GitFileMutationResult } from "../domain/workbench";
+import type {
+  GitFileMutationResult,
+  ProjectRepositoryStatus,
+} from "../domain/workbench";
 import {
   idleAtEpoch,
   matchesProjectIntent,
   repositoryBusy,
 } from "./projectIntent";
+import { shareRepositoryStatus } from "./shareRepositoryStatus";
 import type { WorkbenchState } from "./store";
 
 type OperationSlot =
@@ -23,6 +27,7 @@ export async function runRepositoryCommand<K extends OperationSlot>(
     projectId: string,
     epoch: number,
   ) => Promise<GitFileMutationResult & { rootId?: string }>,
+  optimisticRepositories?: ProjectRepositoryStatus,
 ): Promise<boolean> {
   const initial = get();
   const projectId = initial.project?.id;
@@ -35,13 +40,21 @@ export async function runRepositoryCommand<K extends OperationSlot>(
     get().project?.roots.some((root) => root.id === rootId);
   const errorSlot = `${slot}Error` as const;
   if (!projectId || repositoryBusy(initial) || !rootAdmitted()) return false;
-  set({ [slot]: operation, [errorSlot]: null });
+  const previousRepositories = initial.repositories;
+  set({
+    [slot]: operation,
+    [errorSlot]: null,
+    ...(optimisticRepositories ? { repositories: optimisticRepositories } : {}),
+  });
   const owned = () => get()[slot] === operation;
   const current = () =>
     owned() &&
     idleAtEpoch(get(), epoch) &&
     matchesProjectIntent(get(), generation, projectId) &&
     (!fileMutation || rootAdmitted());
+  const rollback = optimisticRepositories
+    ? { repositories: previousRepositories }
+    : {};
   try {
     const result = await invoke(projectId, epoch);
     if (
@@ -51,22 +64,26 @@ export async function runRepositoryCommand<K extends OperationSlot>(
       result.transitionEpoch !== epoch ||
       !rootAdmitted()
     ) {
-      if (owned()) set({ [slot]: null });
+      if (owned()) set({ [slot]: null, ...rollback });
       return false;
     }
-    set({
-      repositories: result.repositories,
+    set((state) => ({
+      repositories: shareRepositoryStatus(
+        state.repositories,
+        result.repositories,
+      ),
       [slot]: null,
       [errorSlot]: result.error ? { ...operation, ...result.error } : null,
-    });
+    }));
     return result.error === null;
   } catch (error) {
     if (current())
       set({
         [slot]: null,
         [errorSlot]: { ...operation, ...rejectedGitCommand(error) },
+        ...rollback,
       });
-    else if (owned()) set({ [slot]: null });
+    else if (owned()) set({ [slot]: null, ...rollback });
     return false;
   }
 }

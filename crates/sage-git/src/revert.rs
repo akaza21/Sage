@@ -103,6 +103,7 @@ mod tests {
             worktree_status: "conflicted".into(),
             additions: None,
             deletions: None,
+            blob_hash: None,
         }
     }
 

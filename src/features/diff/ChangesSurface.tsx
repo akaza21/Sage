@@ -46,16 +46,34 @@ export const ChangesSurface = memo(function ChangesSurface({
     paneState.owner !== null &&
     (chatId === null || paneState.owner.chatId === chatId);
 
-  const [page, setPage] = useState(
-    () =>
-      suppliedPage ??
-      (chatId ? acpProjectionStoreFor(chatId).getState().page : null),
+  const storeChatId =
+    suppliedPage === null ? (chatId ?? paneState.owner?.chatId ?? null) : null;
+  const [heldSuppliedPage, setHeldSuppliedPage] = useState<AcpChatPage | null>(
+    () => suppliedPage,
   );
+  const [storePage, setStorePage] = useState<AcpChatPage | null>(() =>
+    storeChatId ? acpProjectionStoreFor(storeChatId).getState().page : null,
+  );
+  useEffect(() => {
+    if (!storeChatId) {
+      setStorePage(null);
+      return;
+    }
+    const store = acpProjectionStoreFor(storeChatId);
+    setStorePage(store.getState().page);
+    return store.subscribe((state) => {
+      setStorePage((prev) => (prev === state.page ? prev : state.page));
+    });
+  }, [storeChatId]);
+  const page = suppliedPage !== null ? heldSuppliedPage : storePage;
   const repositories = useWorkbenchStore((s) => s.repositories);
   const project = useWorkbenchStore((s) => s.project);
   const refreshRepository = useWorkbenchStore((s) => s.refreshRepository);
   const requestedScope = paneState.options?.scope ?? null;
   const focusResourceKey = paneState.options?.focusResourceKey ?? null;
+  const requestedTurnId = stateMatchesChat
+    ? (paneState.options?.turnId ?? null)
+    : null;
   const [scope, setScope] = useState<ChangesScope>(() =>
     stateMatchesChat && requestedScope ? requestedScope : "thisTurn",
   );
@@ -85,10 +103,11 @@ export const ChangesSurface = memo(function ChangesSurface({
     if (paneState.request === handledRequestRef.current) return;
     handledRequestRef.current = paneState.request;
     if (!stateMatchesChat) return;
-    setPage(
-      suppliedPage ??
-        (chatId ? acpProjectionStoreFor(chatId).getState().page : null),
-    );
+    if (suppliedPage !== null) {
+      setHeldSuppliedPage(suppliedPage);
+    } else if (storeChatId) {
+      setStorePage(acpProjectionStoreFor(storeChatId).getState().page);
+    }
     if (requestedScope) setScope(requestedScope);
     if (focusResourceKey !== null) {
       setSelectedKey(focusResourceKey);
@@ -98,17 +117,17 @@ export const ChangesSurface = memo(function ChangesSurface({
     }
     setError("");
   }, [
-    chatId,
     focusResourceKey,
     paneState.request,
     requestedScope,
     stateMatchesChat,
+    storeChatId,
     suppliedPage,
   ]);
 
   const workspaceChanges = useTurnWorkspaceChanges(
     page,
-    (scope === "thisTurn" || scope === "thisChat") && isTauriRuntime(),
+    Boolean(page) && isTauriRuntime(),
     revision,
   );
 
@@ -120,8 +139,9 @@ export const ChangesSurface = memo(function ChangesSurface({
         repositories,
         workspaceChanges.changes,
         workspaceChanges.incompleteTurnIds,
+        requestedTurnId,
       ),
-    [page, repositories, workspaceChanges],
+    [page, repositories, requestedTurnId, workspaceChanges],
   );
   const thisChatResult = useMemo(
     () =>
@@ -217,10 +237,11 @@ export const ChangesSurface = memo(function ChangesSurface({
   const handleRefresh = () => {
     if (scope === "thisTurn" || scope === "thisChat") {
       setRevision((value) => value + 1);
-      setPage(
-        suppliedPage ??
-          (chatId ? acpProjectionStoreFor(chatId).getState().page : null),
-      );
+      if (suppliedPage !== null) {
+        setHeldSuppliedPage(suppliedPage);
+      } else if (storeChatId) {
+        setStorePage(acpProjectionStoreFor(storeChatId).getState().page);
+      }
       setSelectedKey(null);
       return;
     }
@@ -388,10 +409,11 @@ export const ChangesSurface = memo(function ChangesSurface({
                   <p className="resource-state">{activeEntry.unavailable}</p>
                 ) : (
                   <ChangesFileDiff
-                    key={`${scope}:${activeKey}:${revision}`}
+                    key={`${scope}:${activeKey}`}
                     entry={activeEntry}
                     diffStyle={effectiveDiffStyle}
                     chatId={effectiveChatId}
+                    refreshRevision={revision}
                     showHeader
                   />
                 )}

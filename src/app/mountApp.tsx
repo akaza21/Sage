@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
+import { installPerfDiagnosticsShortcut } from "./perfDiagnostics";
 import "../styles/global.css";
 import "../styles/shared-controls.css";
 import "../styles/searchable-picker-bounded-popover.css";
@@ -35,6 +36,7 @@ import "../styles/settings-surface.css";
 import "../styles/editor-highlight-language.css";
 
 export function mountApp(root: HTMLElement) {
+  installPerfDiagnosticsShortcut();
   createRoot(root).render(
     <StrictMode>
       <App />

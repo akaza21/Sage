@@ -31,6 +31,7 @@ export type ChangesEntry = {
   source?: ChangesEntrySource;
   diffRef?: AgentDiffRef;
   gitScope?: "staged" | "unstaged";
+  blobHash?: string | null;
   unavailable?: string;
 };
 
@@ -204,6 +205,7 @@ function projectSummaryEntries(
         statusBadge,
         source: "shellEdit",
         gitScope: hasWorking ? "unstaged" : "staged",
+        blobHash: gitChange.blobHash ?? null,
       });
     } else {
       byResource.set(key, {
@@ -231,9 +233,13 @@ export function projectChanges(
   repositories: ProjectRepositoryStatus | null,
   workspaceChanges: readonly TurnWorkspaceChange[] = [],
   workspaceIncompleteTurns: ReadonlySet<string> = new Set(),
+  focusTurnId: string | null = null,
 ): { entries: ChangesEntry[]; truncated: boolean } {
   if (scope === "thisTurn") {
-    const turn = latestCurrentSessionTurn(page);
+    const turn =
+      (focusTurnId
+        ? page?.turns.find((candidate) => candidate.id === focusTurnId)
+        : null) ?? latestCurrentSessionTurn(page);
     if (!page || !turn) return { entries: [], truncated: false };
     const summary = projectTurnEditSummary(
       page,
@@ -300,6 +306,7 @@ export function projectChanges(
         statusBadge: badgeForGitStatus(status),
         source: scope,
         gitScope: scope,
+        blobHash: change.blobHash ?? null,
         unavailable,
       });
     }

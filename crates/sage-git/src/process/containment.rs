@@ -29,6 +29,9 @@ use reaper::handoff_reaper;
 pub(super) use reaper::reap_quarantine;
 
 const GIT_REAPER_CAPACITY: usize = 8;
+/// Background Git reads (status/polling) can hold at most 6 of the 8 slots so
+/// 2 slots stay immediately available for user-initiated diffs and mutations.
+const GIT_BACKGROUND_CAPACITY: usize = GIT_REAPER_CAPACITY - 2;
 const GIT_REAPER_ATTEMPTS: usize = 40;
 const REAPER_WAIT_TIMEOUT: Duration = Duration::from_millis(100);
 const REAPER_RETRY_DELAY: Duration = Duration::from_millis(25);
@@ -38,17 +41,23 @@ const TEST_RELEASE_GATE_TIMEOUT: Duration = sage_test_support::test_wait::HANG_G
 pub(super) struct ContainmentRegistry {
     abandoning: AtomicBool,
     reaper_capacity: Arc<Semaphore>,
+    background_capacity: Arc<Semaphore>,
     unconfirmed_exits: AtomicUsize,
     uncertain_terminations: AtomicUsize,
     active_reapers: AtomicUsize,
     quarantined: Mutex<Vec<QuarantinedGitProcess>>,
 }
 
+pub(super) struct ReaperLease {
+    _reaper: OwnedSemaphorePermit,
+    _background: Option<OwnedSemaphorePermit>,
+}
+
 struct QuarantinedGitProcess {
     _child: Child,
     _tree: ProcessTree,
     _readers: ReaderTasks,
-    _reaper_lease: OwnedSemaphorePermit,
+    _reaper_lease: ReaperLease,
     _exit_charge: ExitCharge,
     _root_authority: Option<GitRootAuthority>,
 }
@@ -67,6 +76,7 @@ impl ContainmentRegistry {
         Arc::new(Self {
             abandoning: AtomicBool::new(false),
             reaper_capacity: Arc::new(Semaphore::new(GIT_REAPER_CAPACITY)),
+            background_capacity: Arc::new(Semaphore::new(GIT_BACKGROUND_CAPACITY)),
             unconfirmed_exits: AtomicUsize::new(0),
             uncertain_terminations: AtomicUsize::new(0),
             active_reapers: AtomicUsize::new(0),
@@ -139,7 +149,7 @@ impl Drop for ActiveReaper {
 pub(super) async fn cleanup_failure(
     git: GitChild,
     mut readers: ReaderTasks,
-    reaper_lease: OwnedSemaphorePermit,
+    reaper_lease: ReaperLease,
     failure: PostSpawnFailure,
     policy: GitProcessPolicy,
     registry: Arc<ContainmentRegistry>,
@@ -257,17 +267,45 @@ fn settled_failure(visible_effect: bool, message: String) -> AppError {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(super) async fn reserve_reaper_owner(
     registry: Arc<ContainmentRegistry>,
     admission_timeout: Duration,
-) -> AppResult<OwnedSemaphorePermit> {
-    timeout(
-        admission_timeout,
+) -> AppResult<ReaperLease> {
+    reserve_reaper_owner_with_priority(registry, admission_timeout, true).await
+}
+
+pub(super) async fn reserve_reaper_owner_with_priority(
+    registry: Arc<ContainmentRegistry>,
+    admission_timeout: Duration,
+    high_priority: bool,
+) -> AppResult<ReaperLease> {
+    let started = Instant::now();
+    let background = if high_priority {
+        None
+    } else {
+        Some(
+            timeout(
+                admission_timeout,
+                Arc::clone(&registry.background_capacity).acquire_owned(),
+            )
+            .await
+            .map_err(|_| AppError::ResourceLimit("the bounded Git reaper is at capacity".into()))?
+            .map_err(|_| AppError::Git("the bounded Git reaper is unavailable".into()))?,
+        )
+    };
+    let remaining = admission_timeout.saturating_sub(started.elapsed());
+    let reaper = timeout(
+        remaining,
         Arc::clone(&registry.reaper_capacity).acquire_owned(),
     )
     .await
     .map_err(|_| AppError::ResourceLimit("the bounded Git reaper is at capacity".into()))?
-    .map_err(|_| AppError::Git("the bounded Git reaper is unavailable".into()))
+    .map_err(|_| AppError::Git("the bounded Git reaper is unavailable".into()))?;
+    Ok(ReaperLease {
+        _reaper: reaper,
+        _background: background,
+    })
 }
 
 pub(super) fn git_containment() -> Arc<ContainmentRegistry> {
@@ -286,6 +324,7 @@ pub fn abandon_cleanup_on_exit() {
 
 fn abandon(registry: &ContainmentRegistry) {
     registry.abandoning.store(true, Ordering::Release);
+    registry.background_capacity.close();
     registry.reaper_capacity.close();
     let mut owners = registry
         .quarantined
@@ -409,6 +448,55 @@ mod tests {
                 Err(AppError::ResourceLimit(_))
             ));
             drop(second);
+            assert_eq!(
+                registry.reaper_capacity.available_permits(),
+                GIT_REAPER_CAPACITY
+            );
+        });
+    }
+
+    #[test]
+    fn user_priority_slots_remain_available_when_background_capacity_is_full() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let registry = ContainmentRegistry::isolated();
+            let mut background = Vec::new();
+            for _ in 0..GIT_BACKGROUND_CAPACITY {
+                background.push(
+                    reserve_reaper_owner_with_priority(
+                        Arc::clone(&registry),
+                        Duration::from_millis(50),
+                        false,
+                    )
+                    .await
+                    .unwrap(),
+                );
+            }
+            // A 7th background caller is held back so 2 slots stay free for user actions.
+            assert!(matches!(
+                reserve_reaper_owner_with_priority(
+                    Arc::clone(&registry),
+                    Duration::from_millis(10),
+                    false,
+                )
+                .await,
+                Err(AppError::ResourceLimit(_))
+            ));
+            // Two high-priority user callers (diff / stage) succeed immediately.
+            let mut user = Vec::new();
+            for _ in 0..(GIT_REAPER_CAPACITY - GIT_BACKGROUND_CAPACITY) {
+                user.push(
+                    reserve_reaper_owner_with_priority(
+                        Arc::clone(&registry),
+                        Duration::from_millis(50),
+                        true,
+                    )
+                    .await
+                    .unwrap(),
+                );
+            }
+            assert_eq!(registry.reaper_capacity.available_permits(), 0);
+            drop(user);
+            drop(background);
             assert_eq!(
                 registry.reaper_capacity.available_permits(),
                 GIT_REAPER_CAPACITY

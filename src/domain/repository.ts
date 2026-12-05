@@ -94,6 +94,7 @@ export interface FileChange {
   worktreeStatus: GitFileState;
   additions: number | null;
   deletions: number | null;
+  blobHash?: string | null;
 }
 
 export type RepositoryRootState =

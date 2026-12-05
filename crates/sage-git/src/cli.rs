@@ -67,6 +67,26 @@ pub async fn run_git(root: &Path, args: &[&str], stdout_limit: usize) -> AppResu
     }
 }
 
+/// User-initiated read (e.g. file diff) that uses the reserved priority slots
+/// ahead of background status/polling work.
+pub(crate) async fn run_git_user(
+    root: &Path,
+    args: &[&str],
+    stdout_limit: usize,
+) -> AppResult<GitOutput> {
+    match run_git_with_policy(
+        root,
+        args,
+        stdout_limit,
+        GitProcessPolicy::user_read(budget::READ),
+    )
+    .await
+    {
+        Err(AppError::GitEffectUnknown(message)) => Err(AppError::Git(message)),
+        result => result,
+    }
+}
+
 pub async fn run_git_with_policy(
     root: &Path,
     args: &[&str],

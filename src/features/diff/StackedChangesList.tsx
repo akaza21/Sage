@@ -135,10 +135,11 @@ function StackedLiveCard({
             onClick={() => onSelect(entryKey)}
           >
             <ChangesFileDiff
-              key={`${scope}:${entryKey}:${revision}`}
+              key={`${scope}:${entryKey}`}
               entry={entry}
               diffStyle={diffStyle}
               chatId={chatId}
+              refreshRevision={revision}
               showHeader={false}
             />
           </div>

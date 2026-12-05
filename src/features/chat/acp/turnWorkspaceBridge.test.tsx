@@ -96,3 +96,39 @@ it("retains a stable ledger while newly terminal turns load", async () => {
     },
   ]);
 });
+
+it("does not refetch or allocate a new ledger on streaming tool-call updates", async () => {
+  const page = snapshotPage();
+  const load = vi
+    .spyOn(acpDesktop, "getTurnWorkspaceChanges")
+    .mockResolvedValue({
+      rootId: "root-a",
+      tracked: true,
+      truncated: false,
+      changes: [{ relativePath: "shell.ts", operation: "updated" }],
+    });
+  const hook = renderHook(
+    ({ current }) => useTurnWorkspaceChanges(current, true),
+    { initialProps: { current: page } },
+  );
+  await waitFor(() =>
+    expect(hook.result.current.changes[0]?.relativePath).toBe("shell.ts"),
+  );
+  expect(load).toHaveBeenCalledTimes(1);
+  const stableLedger = hook.result.current;
+
+  // Simulate a new running turn streaming tool calls — terminal set did not change.
+  const runningTurn = {
+    ...page.turns[0],
+    id: "turn-streaming" as never,
+    ordinal: 2,
+    state: "running" as const,
+  };
+  hook.rerender({
+    current: { ...page, turns: [...page.turns, runningTurn] },
+  });
+  await act(async () => {});
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(hook.result.current).toBe(stableLedger);
+  expect(hook.result.current.changes).toBe(stableLedger.changes);
+});

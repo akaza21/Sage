@@ -6,7 +6,7 @@ use tauri::State;
 
 use crate::{
     preview_lifecycle::on_committed_project_transition_epoch,
-    resource_commands::build_bootstrap_snapshot, state::AppState,
+    resource_commands::build_lightweight_bootstrap_snapshot, state::AppState,
     workbench_persistence::validate_layout,
 };
 use sage_db::database::Database;
@@ -194,7 +194,9 @@ where
         Err(error) => return Err(AppError::InvalidRequest(error.to_string())),
     };
     let snapshot = if before_snapshot().is_ok() {
-        build_bootstrap_snapshot(state, response_epoch).await.ok()
+        build_lightweight_bootstrap_snapshot(state, response_epoch)
+            .await
+            .ok()
     } else {
         None
     };

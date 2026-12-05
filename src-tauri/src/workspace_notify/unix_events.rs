@@ -266,7 +266,27 @@ pub(super) fn unix_watch_deliveries_from_inotify_bytes(
     }
 }
 
-pub(super) const MAX_UNIX_WATCH_DIRECTORIES: usize = 64;
+pub(super) const MAX_UNIX_WATCH_DIRECTORIES: usize = 4096;
+
+/// Directories pruned from Unix recursive watches so inotify descriptors are not
+/// spent on heavy build/cache trees (`.git` and `node_modules` are also skipped
+/// by `skip_workspace_directory_name`).
+const EXTRA_IGNORED_WATCH_DIRS: &[&str] = &[
+    "target",
+    "dist",
+    "build",
+    ".next",
+    ".turbo",
+    ".venv",
+    "__pycache__",
+];
+
+pub(super) fn skip_unix_watch_directory_name(name: &std::ffi::OsStr) -> bool {
+    sage_workspace::directory_skip::skip_workspace_directory_name(name)
+        || name
+            .to_str()
+            .is_some_and(|text| EXTRA_IGNORED_WATCH_DIRS.contains(&text))
+}
 
 #[cfg(test)]
 pub(super) fn unix_workspace_notify_supported() -> bool {
@@ -278,12 +298,13 @@ pub(super) const MAX_UNIX_WATCH_ENTRIES: u64 = sage_workspace::file_walk::MAX_WO
 pub(super) fn bounded_watch_directories(
     root: &Path,
 ) -> Result<(Vec<PathBuf>, bool), WorkspaceNotifyError> {
-    bounded_watch_directories_within(root, MAX_UNIX_WATCH_ENTRIES)
+    bounded_watch_directories_within(root, MAX_UNIX_WATCH_ENTRIES, MAX_UNIX_WATCH_DIRECTORIES)
 }
 
 fn bounded_watch_directories_within(
     root: &Path,
     max_entries: u64,
+    max_directories: usize,
 ) -> Result<(Vec<PathBuf>, bool), WorkspaceNotifyError> {
     let root = root
         .canonicalize()
@@ -313,10 +334,10 @@ fn bounded_watch_directories_within(
             if file_type.is_symlink() || !file_type.is_dir() {
                 continue;
             }
-            if sage_workspace::directory_skip::skip_workspace_directory_name(&entry.file_name()) {
+            if skip_unix_watch_directory_name(&entry.file_name()) {
                 continue;
             }
-            if found.len() >= MAX_UNIX_WATCH_DIRECTORIES {
+            if found.len() >= max_directories {
                 truncated = true;
                 break;
             }
@@ -664,7 +685,9 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir(&root).expect("root");
-        for index in 0..MAX_UNIX_WATCH_DIRECTORIES {
+        assert_eq!(MAX_UNIX_WATCH_DIRECTORIES, 4096);
+        let test_cap = 64;
+        for index in 0..test_cap {
             std::fs::create_dir(root.join(format!("dir-{index}"))).expect("child dir");
         }
         let link = root.join("link-dir");
@@ -682,9 +705,11 @@ mod tests {
                 false
             }
         };
-        let (directories, truncated) = bounded_watch_directories(&root).expect("walk");
+        let (directories, truncated) =
+            bounded_watch_directories_within(&root, MAX_UNIX_WATCH_ENTRIES, test_cap)
+                .expect("walk");
         assert!(truncated);
-        assert_eq!(directories.len(), MAX_UNIX_WATCH_DIRECTORIES);
+        assert_eq!(directories.len(), test_cap);
         if linked {
             assert!(directories.iter().all(|path| path != &link));
         }
@@ -702,7 +727,9 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(root.join("a").join("b").join("c")).expect("nested folders");
-        let walk = |max_entries| bounded_watch_directories_within(&root, max_entries);
+        let walk = |max_entries| {
+            bounded_watch_directories_within(&root, max_entries, MAX_UNIX_WATCH_DIRECTORIES)
+        };
         let (within, within_truncated) = walk(3).expect("walk within the limit");
         let (past, past_truncated) = walk(2).expect("walk past the limit");
         std::fs::remove_dir_all(&root).expect("cleanup");
@@ -732,6 +759,8 @@ mod tests {
         std::fs::create_dir(root.join("vendor")).expect("vendor");
         std::fs::create_dir(root.join(".git")).expect("git");
         std::fs::create_dir_all(root.join("node_modules").join("pkg")).expect("modules");
+        std::fs::create_dir_all(root.join("target").join("debug")).expect("target");
+        std::fs::create_dir_all(root.join("dist").join("assets")).expect("dist");
 
         let (directories, truncated) = bounded_watch_directories(&root).expect("walk");
         let names = directories
@@ -746,6 +775,8 @@ mod tests {
         assert!(!names.contains(&".git"));
         assert!(!names.contains(&"node_modules"));
         assert!(!names.contains(&"pkg"));
+        assert!(!names.contains(&"target"));
+        assert!(!names.contains(&"dist"));
         std::fs::remove_dir_all(root).expect("cleanup");
     }
 }

@@ -11,6 +11,7 @@ import type { FileDiff } from "../../domain/workbench";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { acpDesktop } from "../../services/acpDesktop";
 import { ChangesFileDiff } from "./ChangesFileDiff";
+import { clearChangesFileDiffCacheForTest } from "./changesFileDiffCache";
 
 const initial = useWorkbenchStore.getState();
 beforeEach(() => {
@@ -19,6 +20,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  clearChangesFileDiffCacheForTest();
   clearAcpProjectionRegistry();
   useWorkbenchStore.setState(initial, true);
 });
@@ -187,6 +189,52 @@ it("refreshes a live Git diff when content changes with unchanged line counts", 
   view.rerender(<ChangesFileDiff entry={{ ...entry }} />);
   await vi.waitFor(() =>
     expect(screen.getByRole("table")).toHaveTextContent("second content"),
+  );
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("caches live Git diffs by path + blobHash without refetching or flashing Loading diff", async () => {
+  const diff = (text: string): FileDiff => ({
+    resource: snapshotResource,
+    binary: false,
+    truncated: false,
+    hunks: [
+      {
+        header: "@@ -0,0 +1 @@",
+        lines: [{ kind: "added", oldLine: null, newLine: 1, text }],
+      },
+    ],
+  });
+  const read = vi
+    .spyOn(getWorkbenchPorts().repository, "getFileDiff")
+    .mockResolvedValueOnce(diff("cached v1"))
+    .mockResolvedValueOnce(diff("updated v2"));
+  const entry = {
+    resource: snapshotResource,
+    gitScope: "unstaged" as const,
+    blobHash: "aaa:bbb:100:1000",
+    additions: 1,
+    deletions: 0,
+  };
+  const view = render(<ChangesFileDiff entry={entry} />);
+  const table = await screen.findByRole("table");
+  expect(table).toHaveTextContent("cached v1");
+  expect(read).toHaveBeenCalledTimes(1);
+
+  // Re-render with a fresh entry object and identical blobHash: 0 refetches, no Loading flash.
+  view.rerender(<ChangesFileDiff entry={{ ...entry }} />);
+  expect(screen.queryByText("Loading diff...")).toBeNull();
+  expect(screen.getByRole("table")).toBe(table);
+  await act(async () => {});
+  expect(read).toHaveBeenCalledTimes(1);
+
+  // When blobHash changes, refreshes in-place without flashing Loading diff.
+  view.rerender(
+    <ChangesFileDiff entry={{ ...entry, blobHash: "aaa:bbb:105:2000" }} />,
+  );
+  expect(screen.queryByText("Loading diff...")).toBeNull();
+  await vi.waitFor(() =>
+    expect(screen.getByRole("table")).toHaveTextContent("updated v2"),
   );
   expect(read).toHaveBeenCalledTimes(2);
 });

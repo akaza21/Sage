@@ -15,6 +15,7 @@ import {
 import type { ChangesDiffStyle } from "./ChangesToolbar";
 import { DiffHunks } from "./DiffHunks";
 import { DiffHunksSplit } from "./DiffHunksSplit";
+import { readCachedDiff, writeCachedDiff } from "./changesFileDiffCache";
 import { snapshotFileDiff } from "./snapshotDiff";
 
 export function ChangesFileDiff({
@@ -22,19 +23,38 @@ export function ChangesFileDiff({
   diffStyle = "unified",
   chatId = null,
   showHeader = false,
+  refreshRevision = 0,
 }: {
   entry: ChangesEntry;
   diffStyle?: ChangesDiffStyle;
   chatId?: string | null;
   showHeader?: boolean;
+  refreshRevision?: number;
 }) {
-  const key = entry.diffRef ? JSON.stringify(entry.diffRef) : entry;
+  const projectId = useWorkbenchStore((state) => state.project?.id ?? "");
+  const resourceId = resourceKey(entry.resource);
+  const cacheKey = entry.diffRef
+    ? `snap:${JSON.stringify(entry.diffRef)}`
+    : entry.blobHash
+      ? `git:${projectId}:${resourceId}:${entry.gitScope ?? "all"}:${entry.blobHash}`
+      : null;
+  // Saved snapshots and blob-hashed Git entries use a stable string key so
+  // unrelated status refreshes never refetch or flash "Loading diff...".
+  // Entries without a blobHash fall back to object identity so edits with
+  // identical line counts still revalidate in-place.
+  const key = cacheKey ?? entry;
+  const cached =
+    cacheKey && refreshRevision === 0 ? readCachedDiff(cacheKey) : undefined;
   const [result, setResult] = useState<{
+    resourceId: string;
     key: string | ChangesEntry;
     diff?: FileDiff;
     error?: string;
-  } | null>(null);
-  const diff = result?.key === key ? result.diff : null;
+  } | null>(() => (cached ? { resourceId, key, diff: cached } : null));
+  const sameResource = result?.resourceId === resourceId;
+  const diff =
+    cached ??
+    (result?.key === key ? result.diff : sameResource ? result?.diff : null);
   const error = result?.key === key ? result.error : "";
 
   const effectiveChatId = chatId ?? entry.diffRef?.chatId ?? null;
@@ -71,10 +91,13 @@ export function ChangesFileDiff({
   };
 
   useEffect(() => {
+    if (cacheKey && refreshRevision === 0 && readCachedDiff(cacheKey)) {
+      return;
+    }
     let cancelled = false;
     const { getState } = useWorkbenchStore;
     const initial = getState();
-    const projectId = initial.project?.id;
+    const activeProjectId = initial.project?.id;
     const generation = initial.projectGeneration;
     const ref = entry.diffRef;
     const revision = ref ? snapshotProjectionRevision(initial, ref) : null;
@@ -83,13 +106,13 @@ export function ChangesFileDiff({
       return (
         !cancelled &&
         !state.projectTransitioning &&
-        state.project?.id === projectId &&
+        state.project?.id === activeProjectId &&
         state.projectGeneration === generation
       );
     };
     async function read() {
       if (
-        !projectId ||
+        !activeProjectId ||
         initial.projectTransitioning ||
         !initial.project?.roots.some(
           (root) => root.id === entry.resource.rootId,
@@ -119,13 +142,16 @@ export function ChangesFileDiff({
           throw new Error(
             "The chat changed while loading this edit. Refresh changes.",
           );
+        const computed = snapshotFileDiff(
+          entry.resource,
+          snapshot.oldText,
+          snapshot.newText,
+        );
+        if (cacheKey) writeCachedDiff(cacheKey, computed);
         setResult({
+          resourceId,
           key,
-          diff: snapshotFileDiff(
-            entry.resource,
-            snapshot.oldText,
-            snapshot.newText,
-          ),
+          diff: computed,
         });
       } else {
         const value = await getWorkbenchPorts().repository.getFileDiff(
@@ -133,22 +159,24 @@ export function ChangesFileDiff({
           entry.gitScope,
         );
         if (!current()) return;
-        if (getState().repositories !== initial.repositories)
+        if (!entry.blobHash && getState().repositories !== initial.repositories)
           throw new Error(
             "Git status changed while loading this diff. Refresh changes.",
           );
-        setResult({ key, diff: value });
+        if (cacheKey) writeCachedDiff(cacheKey, value);
+        setResult({ resourceId, key, diff: value });
       }
     }
     void read().catch((cause: unknown) => {
-      if (current()) setResult({ key, error: String(cause).slice(0, 512) });
+      if (current())
+        setResult({ resourceId, key, error: String(cause).slice(0, 512) });
     });
     return () => {
       cancelled = true;
     };
-    // Saved snapshot descriptors are immutable; live Git entries retain refresh identity.
+    // Saved snapshot descriptors and blob-hashed live Git entries are keyed by content.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, refreshRevision]);
 
   const renderUnifiedComment = canComment
     ? (line: DiffLine) => {

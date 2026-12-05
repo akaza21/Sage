@@ -12,6 +12,7 @@ struct CaptureJob {
     before: Option<WorkspaceMark>,
     ambiguous: bool,
     baseline_failed: bool,
+    skip_capture: bool,
 }
 
 type TerminalScope<'a> = (&'a str, &'a str, &'a str, u64, Option<&'a str>);
@@ -110,7 +111,27 @@ fn pending_scoped(
     if !active {
         return Ok(Vec::new());
     }
-    pending(connection, session)
+    let mut jobs = pending(connection, session)?;
+    if let Some(turn_id) = turn {
+        let has_tools: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM items WHERE project_id=?1 AND chat_id=?2 AND session_id=?3 AND turn_id=?4 AND kind IN ('toolCall', 'toolUpdateResult', 'fileChangeDiff'))",
+            params![project, chat, session, turn_id],
+            |row| row.get(0),
+        )?;
+        // Only skip terminal git capture when the turn actually has recorded
+        // items proving it was read-only or pure structured-diff; synthetic
+        // tests without tool items still exercise `capture_after`.
+        if has_tools
+            && crate::commands::acp::turn_workspace::turn_untracked_edit_scope(
+                connection, project, chat, session, turn_id,
+            )? == crate::commands::acp::turn_workspace::TurnUntrackedEditScope::None
+        {
+            for job in &mut jobs {
+                job.skip_capture = true;
+            }
+        }
+    }
+    Ok(jobs)
 }
 
 fn pending(connection: &Connection, session: &str) -> Result<Vec<CaptureJob>, StoreError> {
@@ -125,6 +146,7 @@ fn pending(connection: &Connection, session: &str) -> Result<Vec<CaptureJob>, St
                 baseline_failed: baseline.as_deref() == Some(super::FAILED_BASELINE_JSON),
                 before: baseline.and_then(|json| serde_json::from_str(&json).ok()),
                 ambiguous: row.get(3)?,
+                skip_capture: false,
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -135,7 +157,13 @@ fn pending(connection: &Connection, session: &str) -> Result<Vec<CaptureJob>, St
 }
 
 fn snapshot(job: &CaptureJob, budget: Duration) -> Result<String, StoreError> {
-    let changes = if job.baseline_failed {
+    let changes = if job.skip_capture {
+        TurnWorkspaceChanges {
+            tracked: true,
+            truncated: false,
+            changes: Vec::new(),
+        }
+    } else if job.baseline_failed {
         TurnWorkspaceChanges::incomplete()
     } else if job.ambiguous {
         TurnWorkspaceChanges::untracked()
@@ -321,6 +349,7 @@ mod tests {
             before: None,
             ambiguous: false,
             baseline_failed: false,
+            skip_capture: false,
         };
         save(&connection, &job, "{}").unwrap();
         let result: (bool,i64) = connection.query_row("SELECT terminal_json IS NULL,length(baseline_json)+length(root_path)+length(root_id)+coalesce(length(terminal_json),0) FROM acp_turn_workspace_changes",[],|row| Ok((row.get(0)?,row.get(1)?))).unwrap();

@@ -226,7 +226,9 @@ mod linux {
                     return Ok((folders, root_id));
                 }
                 if !matches!(kind, libc::DT_DIR | libc::DT_UNKNOWN)
-                    || skip_workspace_directory_name(OsStr::from_bytes(name.to_bytes()))
+                    || unix_events::skip_unix_watch_directory_name(OsStr::from_bytes(
+                        name.to_bytes(),
+                    ))
                 {
                     continue;
                 }

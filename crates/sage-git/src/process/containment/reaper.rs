@@ -9,7 +9,7 @@ use super::*;
 pub(super) fn handoff_reaper(
     git: GitChild,
     mut readers: ReaderTasks,
-    reaper_lease: OwnedSemaphorePermit,
+    reaper_lease: ReaperLease,
     exit_charge: ExitCharge,
     #[cfg(any(test, feature = "test-support"))] control: Option<Arc<ReaperTestControl>>,
     root_authority: Option<GitRootAuthority>,
@@ -108,7 +108,7 @@ fn quarantine(
     registry: &Arc<ContainmentRegistry>,
     git: GitChild,
     readers: ReaderTasks,
-    reaper_lease: OwnedSemaphorePermit,
+    reaper_lease: ReaperLease,
     exit_charge: ExitCharge,
     root_authority: Option<GitRootAuthority>,
 ) {

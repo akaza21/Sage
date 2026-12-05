@@ -2,15 +2,18 @@ import type {
   ProjectRepositoryStatus,
   RootRepositoryStatus,
 } from "../domain/repository";
+import { recordGitStatusElapsed } from "./perfDiagnostics";
 
 /**
  * Keeps what did not change, so a refresh that finds nothing new re-renders
- * nothing. How long Git took is not a change.
+ * nothing. How long Git took is not a change, though it is recorded for the
+ * hidden diagnostics overlay.
  */
 export function shareRepositoryStatus(
   previous: ProjectRepositoryStatus,
   next: ProjectRepositoryStatus,
 ): ProjectRepositoryStatus {
+  recordGitStatusElapsed(next);
   const roots = next.roots.map((root) => {
     const old = previous.roots.find((item) => item.rootId === root.rootId);
     return old && sameRoot(old, root) ? old : root;

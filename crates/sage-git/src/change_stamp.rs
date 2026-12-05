@@ -33,6 +33,18 @@ const CHECKOUT_FILES: &[&str] = &[
 /// packed refs or an in-progress merge or rebase change. Ref folders count as
 /// well: Git writes each ref through a lock file renamed into its folder.
 pub fn change_stamp(root: &Path) -> u64 {
+    stamp_inner(root, true)
+}
+
+/// Like [`change_stamp`], excluding `.git/index`, and folding in `HEAD` and
+/// ref names/targets so staging/unstaging does not invalidate cached branches,
+/// history, remotes, or in-progress markers, while back-to-back ref updates
+/// within one filesystem clock tick still change the stamp.
+pub(crate) fn ref_stamp(root: &Path) -> u64 {
+    stamp_inner(root, false)
+}
+
+fn stamp_inner(root: &Path, include_index: bool) -> u64 {
     let mut hasher = DefaultHasher::new();
     let dot_git = root.join(".git");
     // Only whether it is there: Git creates and renames lock files in it.
@@ -45,6 +57,9 @@ pub fn change_stamp(root: &Path) -> u64 {
     };
     let common = common_dir(&git_dir);
     for name in CHECKOUT_FILES {
+        if !include_index && *name == "index" {
+            continue;
+        }
         hash_metadata(&mut hasher, &git_dir.join(name));
     }
     for name in [
@@ -58,7 +73,12 @@ pub fn change_stamp(root: &Path) -> u64 {
         hash_metadata(&mut hasher, &common.join(name));
     }
     let mut ref_dir_budget = MAX_REF_DIRS;
-    hash_ref_dirs(&mut hasher, &common.join("refs/heads"), &mut ref_dir_budget);
+    hash_ref_dirs(
+        &mut hasher,
+        &common.join("refs/heads"),
+        &mut ref_dir_budget,
+        !include_index,
+    );
     let mut remotes = fs::read_dir(common.join("refs/remotes"))
         .map(|entries| {
             entries
@@ -70,34 +90,75 @@ pub fn change_stamp(root: &Path) -> u64 {
     remotes.sort();
     remotes.truncate(MAX_REMOTES);
     for remote in &remotes {
-        hash_ref_dirs(&mut hasher, remote, &mut ref_dir_budget);
+        hash_ref_dirs(&mut hasher, remote, &mut ref_dir_budget, !include_index);
     }
-    if let Some(branch) = read_pointer(&git_dir.join("HEAD"))
+    let head = read_pointer(&git_dir.join("HEAD"));
+    if !include_index {
+        head.hash(&mut hasher);
+        // Hash small config content so same-tick `git remote add` / upstream
+        // changes in tests always invalidate ref-level caches.
+        hash_small_file(&mut hasher, &common.join("config"), 64 * 1024);
+    }
+    if let Some(branch) = head
         .as_deref()
         .and_then(|head| head.strip_prefix("ref: refs/heads/"))
         .filter(|branch| safe_ref_path(branch))
     {
         // A branch in a folder (`feature/one`) changes that folder only.
-        hash_metadata(&mut hasher, &common.join("refs/heads").join(branch));
+        let branch_ref = common.join("refs/heads").join(branch);
+        hash_metadata(&mut hasher, &branch_ref);
+        if !include_index {
+            read_pointer(&branch_ref).hash(&mut hasher);
+        }
         for remote in &remotes {
-            hash_metadata(&mut hasher, &remote.join(branch));
+            let remote_ref = remote.join(branch);
+            hash_metadata(&mut hasher, &remote_ref);
+            if !include_index {
+                read_pointer(&remote_ref).hash(&mut hasher);
+            }
         }
     }
     hasher.finish()
 }
 
-fn hash_ref_dirs(hasher: &mut DefaultHasher, dir: &Path, budget: &mut usize) {
+fn hash_small_file(hasher: &mut DefaultHasher, path: &Path, max_bytes: u64) {
+    let Ok(metadata) = fs::metadata(path) else {
+        return;
+    };
+    if !metadata.is_file() || metadata.len() > max_bytes {
+        return;
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    if fs::File::open(path)
+        .ok()
+        .and_then(|file| file.take(max_bytes).read_to_end(&mut bytes).ok())
+        .is_some()
+    {
+        bytes.hash(hasher);
+    }
+}
+
+fn hash_ref_dirs(hasher: &mut DefaultHasher, dir: &Path, budget: &mut usize, hash_names: bool) {
     let mut queue = std::collections::VecDeque::from([dir.to_path_buf()]);
     while let Some(current) = queue.pop_front() {
         hash_metadata(hasher, &current);
         let Ok(entries) = fs::read_dir(&current) else {
             continue;
         };
-        let mut children: Vec<PathBuf> = entries
-            .flatten()
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .map(|entry| entry.path())
-            .collect();
+        let mut children: Vec<PathBuf> = Vec::new();
+        let mut names: Vec<std::ffi::OsString> = Vec::new();
+        for entry in entries.flatten() {
+            if hash_names && names.len() < 512 {
+                names.push(entry.file_name());
+            }
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                children.push(entry.path());
+            }
+        }
+        if hash_names {
+            names.sort();
+            names.hash(hasher);
+        }
         children.sort();
         for child in children {
             if *budget == 0 {

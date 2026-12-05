@@ -93,6 +93,10 @@ function trashProjection(
   );
   expandedDirectories[parentKey] = true;
   const snapshot = result.snapshot;
+  const snapshotHasRepositories =
+    snapshot !== null &&
+    (snapshot.repositories.roots.length > 0 ||
+      state.repositories.roots.length === 0);
   return {
     nativeTransitionEpoch: result.transitionEpoch,
     ...(snapshot
@@ -102,7 +106,9 @@ function trashProjection(
           activeTabId: snapshot.activeTabId,
           selectedRootId: snapshot.selectedRootId,
           selectedResource: snapshot.selectedResource,
-          repositories: snapshot.repositories,
+          ...(snapshotHasRepositories
+            ? { repositories: snapshot.repositories }
+            : {}),
           recoveryNotice: snapshot.recoveryNotice,
         }
       : result.resourceConfirmed
@@ -272,6 +278,11 @@ async function trashResource(
         get().loadDirectory(parent),
         get().refreshRepository(),
       ]);
+    } else if (
+      !result.snapshot ||
+      result.snapshot.repositories.roots.length === 0
+    ) {
+      void get().refreshRepository();
     }
     return true;
   } catch (error) {

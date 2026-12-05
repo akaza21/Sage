@@ -18,6 +18,10 @@ pub struct FileChange {
     pub worktree_status: String,
     pub additions: Option<u64>,
     pub deletions: Option<u64>,
+    /// Optional content fingerprint (Git HEAD/index object hashes + worktree
+    /// stat) so diff views can cache unchanged files without refetching.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blob_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

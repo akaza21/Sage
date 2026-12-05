@@ -1,15 +1,20 @@
 use std::{
-    path::Path,
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
 use super::directory::Directory;
-use super::{MAX_TURN_WORKSPACE_CHANGES, WorkspaceMark, history, parse_mark};
+use super::{
+    Fingerprint, MAX_TURN_WORKSPACE_CHANGES, WorkspaceMark, excluded_path, history, parse_mark,
+};
 use sage_git::{RepositoryBoundary, repository_boundary, run_git};
 use sage_workspace::file_walk::MAX_WORKSPACE_FILES;
 
 const MAX_INDEX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_STATUS_BYTES: usize = 1024 * 1024;
+const MAX_CACHED_SIZE_CHECKS: usize = 16;
 // Optional evidence must leave send and journal capacity available promptly.
 const CAPTURE_DEADLINE: Duration = Duration::from_millis(super::CAPTURE_BUDGET_MILLIS);
 static SNAPSHOTS: tokio::sync::Semaphore =
@@ -21,9 +26,84 @@ pub(crate) enum BaselineCapture {
     Failed,
 }
 
+fn size_check_cache() -> &'static Mutex<HashMap<PathBuf, u64>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, u64>>> = OnceLock::new();
+    CACHE.get_or_init(Mutex::default)
+}
+
+fn has_cached_size_ok(root: &Path, stamp: u64) -> bool {
+    size_check_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(root)
+        .copied()
+        == Some(stamp)
+}
+
+fn record_size_ok(root: &Path, stamp: u64) {
+    let mut cache = size_check_cache().lock().unwrap_or_else(|e| e.into_inner());
+    if !cache.contains_key(root)
+        && cache.len() >= MAX_CACHED_SIZE_CHECKS
+        && let Some(evict) = cache.keys().next().cloned()
+    {
+        cache.remove(&evict);
+    }
+    cache.insert(root.to_path_buf(), stamp);
+}
+
+/// Builds a baseline mark from the latest cached `sage_git::status` snapshot
+/// when its change stamp still matches disk — zero Git spawns on Send.
+fn capture_from_cached_status(root: &Path) -> Option<WorkspaceMark> {
+    let cached = sage_git::cached_status_baseline(root)?;
+    let anchor = Directory::root(root)?;
+    let identity = anchor.identity()?;
+    if root.canonicalize().ok()?.as_path() != root {
+        return None;
+    }
+    let mut entries = BTreeMap::new();
+    let mut truncated = cached.truncated;
+    for (path, status) in cached.entries {
+        if excluded_path(&path) {
+            continue;
+        }
+        if entries.len() == MAX_TURN_WORKSPACE_CHANGES {
+            truncated = true;
+            break;
+        }
+        let entry = anchor.entry_status(Path::new(&path))?;
+        entries.insert(
+            path,
+            Fingerprint {
+                status,
+                len: entry.map(|e| e.len),
+                modified_nanos: entry.and_then(|e| e.modified_nanos),
+            },
+        );
+    }
+    let head = match cached.head_oid {
+        Some(oid) => history::HeadMark::Commit(oid),
+        None => history::HeadMark::Unborn,
+    };
+    let current = Directory::root(root)?;
+    if current.identity()? != identity {
+        return None;
+    }
+    Some(WorkspaceMark {
+        root_identity: Some(identity),
+        entries,
+        truncated,
+        head: Some(head),
+        committed: BTreeMap::new(),
+        terminal_presence: BTreeMap::new(),
+    })
+}
+
 pub(crate) async fn capture_baseline(root: &Path) -> BaselineCapture {
     if Directory::root(root).is_none() {
         return BaselineCapture::Failed;
+    }
+    if let Some(mark) = capture_from_cached_status(root) {
+        return BaselineCapture::Captured(Box::new(mark));
     }
     tokio::time::timeout(CAPTURE_DEADLINE, async {
         match repository_boundary(root).await {
@@ -120,46 +200,56 @@ async fn capture_known_repository(root: &Path, limit: u64) -> Option<WorkspaceMa
     }
     // HEAD and the size check are independent reads of the same repository,
     // so they run side by side. The status walk waits for the size check, so a
-    // repository too large to mark never pays for it, and a capture never holds
-    // more than two of the git pool's processes. At the capture limit that can
-    // briefly fill the pool, but only for the length of a `rev-parse`.
-    let (head, index) = tokio::join!(
-        history::read_head(root),
-        run_git(
-            root,
-            &[
-                "--no-literal-pathspecs",
-                "ls-files",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-                "-z",
-                "--",
-                ".",
-                ":(exclude,icase)node_modules/**",
-                ":(exclude,icase)**/node_modules/**",
-                ":(exclude,icase).git/**",
-                ":(exclude,icase)**/.git/**",
-            ],
-            MAX_INDEX_BYTES,
-        ),
-    );
-    let head = head?;
-    let index = index.ok()?;
-    if !index.succeeded() || index.stdout_truncated {
-        return None;
-    }
-    for (seen, path) in index
-        .stdout
-        .split(|byte| *byte == 0)
-        .filter(|path| !path.is_empty())
-        .enumerate()
-    {
-        if seen as u64 >= limit {
+    // repository too large to mark never pays for it. Reuse the cached
+    // under-limit verdict when the repository stamp has not moved so we do not
+    // re-walk up to 200k files via `git ls-files` on every turn.
+    let stamp = sage_git::change_stamp::change_stamp(root);
+    let size_cached = limit == MAX_WORKSPACE_FILES && has_cached_size_ok(root, stamp);
+    let head = if size_cached {
+        history::read_head(root).await?
+    } else {
+        let (head, index) = tokio::join!(
+            history::read_head(root),
+            run_git(
+                root,
+                &[
+                    "--no-literal-pathspecs",
+                    "ls-files",
+                    "--cached",
+                    "--others",
+                    "--exclude-standard",
+                    "-z",
+                    "--",
+                    ".",
+                    ":(exclude,icase)node_modules/**",
+                    ":(exclude,icase)**/node_modules/**",
+                    ":(exclude,icase).git/**",
+                    ":(exclude,icase)**/.git/**",
+                ],
+                MAX_INDEX_BYTES,
+            ),
+        );
+        let head = head?;
+        let index = index.ok()?;
+        if !index.succeeded() || index.stdout_truncated {
             return None;
         }
-        std::str::from_utf8(path).ok()?;
-    }
+        for (seen, path) in index
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .enumerate()
+        {
+            if seen as u64 >= limit {
+                return None;
+            }
+            std::str::from_utf8(path).ok()?;
+        }
+        if limit == MAX_WORKSPACE_FILES {
+            record_size_ok(root, stamp);
+        }
+        head
+    };
     let status = run_git(
         root,
         &[
