@@ -13,7 +13,10 @@ impl BrowserAttachments {
         self.attach_agent_tab(project, chat, session, tab_label, url, revision, None)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "distinct required inputs; a parameter struct would only rename them"
+    )]
     pub(super) fn attach_agent_tab(
         &self,
         project: SageProjectId,

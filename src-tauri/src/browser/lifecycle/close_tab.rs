@@ -67,7 +67,9 @@ pub(crate) async fn close_browser_tab(
                     Ok(())
                 })
             {
-                eprintln!("browser native download cancellation failed during tab close: {error}");
+                tracing::warn!(
+                    "browser native download cancellation failed during tab close: {error}"
+                );
                 if let Ok(registry) = state.downloads.lock() {
                     let _ = app.emit_to(
                         "main",

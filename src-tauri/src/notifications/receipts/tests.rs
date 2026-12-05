@@ -1,3 +1,8 @@
+#![allow(
+    clippy::print_stderr,
+    reason = "tests print evidence into captured test output"
+)]
+
 use super::*;
 use sage_acp_protocol::contract::{
     ProjectionRevision, SageAgentSessionId, SageChatId, SageProjectId,

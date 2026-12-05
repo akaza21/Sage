@@ -108,7 +108,10 @@ impl AcpService {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "distinct required inputs; a parameter struct would only rename them"
+    )]
     async fn checked<E: std::fmt::Display>(
         &self,
         owner: &RuntimeOwner,

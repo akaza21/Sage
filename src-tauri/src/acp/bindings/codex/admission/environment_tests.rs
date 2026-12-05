@@ -10,7 +10,7 @@ use super::{AdmittedCodexBinding, CodexAdmissionUnavailable, ObservedLaunchInput
 struct LaunchState {
     variables: BTreeMap<String, String>,
     config: Result<Option<Vec<u8>>, CodexAdmissionUnavailable>,
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "Windows build only"))]
     node: Option<PathBuf>,
 }
 

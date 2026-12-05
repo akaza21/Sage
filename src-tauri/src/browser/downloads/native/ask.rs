@@ -73,7 +73,7 @@ fn on_ui(
             registry.settle(id, "error");
         }
         emit_views(app, tab_id);
-        eprintln!("browser download dispatch failed: {error}");
+        tracing::warn!("browser download dispatch failed: {error}");
     }
 }
 

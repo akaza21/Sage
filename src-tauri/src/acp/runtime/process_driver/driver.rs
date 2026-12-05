@@ -94,7 +94,10 @@ impl WorkerResponder {
 
 // Worker envelopes are bounded by the single reserved mailbox; keeping them
 // inline avoids a heap allocation on every control-lane handoff.
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "short-lived value moved once; boxing would only add an allocation"
+)]
 #[cfg_attr(
     not(test),
     expect(

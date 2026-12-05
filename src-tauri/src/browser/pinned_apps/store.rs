@@ -22,7 +22,7 @@ impl PinnedAppStore {
     pub(crate) fn open(path: &Path) -> Self {
         let connection =
             open_connection(path.to_str().unwrap_or(":memory:")).unwrap_or_else(|error| {
-                eprintln!("pinned browser apps store fallback to memory: {error}");
+                tracing::warn!("pinned browser apps store fallback to memory: {error}");
                 open_connection(":memory:").expect("in-memory sqlite")
             });
         Self {

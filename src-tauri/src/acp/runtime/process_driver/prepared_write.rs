@@ -239,7 +239,10 @@ where
         Ok(self)
     }
 
-    #[allow(clippy::type_complexity)]
+    #[allow(
+        clippy::type_complexity,
+        reason = "spells out the generic driver types used only at this site"
+    )]
     pub(crate) fn try_into_completed(
         self,
         mailbox: &DriverMailbox,

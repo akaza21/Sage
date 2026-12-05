@@ -121,7 +121,7 @@ pub(crate) fn append_fact(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "one input per fact column")]
 pub(crate) fn append_fact_payload(
     transaction: &Transaction<'_>,
     project_id: &str,

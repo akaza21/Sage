@@ -1,4 +1,10 @@
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(
+    not(windows),
+    allow(
+        dead_code,
+        reason = "some artifact helpers are used only by the Windows build"
+    )
+)]
 
 pub(crate) mod mcp_tools;
 pub(crate) mod partial_json;

@@ -100,7 +100,10 @@ fn validate_download_url(raw: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "distinct required inputs; a parameter struct would only rename them"
+)]
 pub(crate) fn copy_with_progress(
     reader: &mut impl Read,
     writer: &mut impl Write,

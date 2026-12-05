@@ -329,7 +329,7 @@ pub(super) fn increment_session_usage(
     ensure_one(transaction.execute("UPDATE acp_store_usage SET session_count=session_count+1,revision=revision+1 WHERE singleton=1",[])?,"global usage")
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "one input per fact column")]
 pub(super) fn append_intent_fact(
     transaction: &Transaction<'_>,
     project: &SageProjectId,

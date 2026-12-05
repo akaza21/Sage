@@ -127,12 +127,12 @@ impl BrowsingHistory {
             Err(TrySendError::Full(_)) => {
                 let dropped = shared.dropped.fetch_add(1, Ordering::Relaxed) + 1;
                 if dropped.is_power_of_two() {
-                    eprintln!("browsing history queue full; {dropped} writes dropped");
+                    tracing::warn!("browsing history queue full; {dropped} writes dropped");
                 }
             }
             Err(TrySendError::Disconnected(_)) => {
                 if !shared.stopped.swap(true, Ordering::Relaxed) {
-                    eprintln!("browsing history worker stopped; visits are not recorded");
+                    tracing::warn!("browsing history worker stopped; visits are not recorded");
                 }
             }
         }
@@ -209,7 +209,7 @@ impl Shared {
             {
                 // The receiver is gone with the closure: writes are dropped
                 // and reads report the store unavailable.
-                eprintln!("browsing history worker failed to start: {error}");
+                tracing::warn!("browsing history worker failed to start: {error}");
             }
             sender
         })
@@ -274,7 +274,7 @@ fn connect<'a>(
         match opened {
             Ok(opened) => *connection = Some(opened),
             Err(error) => {
-                eprintln!("browsing history could not open: {error}");
+                tracing::warn!("browsing history could not open: {error}");
                 return Err(UNAVAILABLE.into());
             }
         }
@@ -298,7 +298,7 @@ fn flush(
     });
     if let Err(error) = result {
         writer.invalidate_visits(writes);
-        eprintln!("browsing history write failed: {error}");
+        tracing::warn!("browsing history write failed: {error}");
     }
     writes.clear();
 }

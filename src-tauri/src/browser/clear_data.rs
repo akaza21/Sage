@@ -256,13 +256,15 @@ pub(crate) async fn browser_clear_data(
                                 "browser:clear-data-complete",
                                 final_result,
                             ) {
-                                eprintln!("browser data clear completion event failed: {error}");
+                                tracing::warn!(
+                                    "browser data clear completion event failed: {error}"
+                                );
                             }
                         },
                     )
                     .await
                     {
-                        eprintln!("browser data clear failed: {error}");
+                        tracing::warn!("browser data clear failed: {error}");
                     }
                 });
                 gate.disarm();

@@ -28,7 +28,10 @@ pub(super) fn handler(
     .into()
 }
 
-#[allow(non_snake_case)]
+#[allow(
+    non_snake_case,
+    reason = "COM interface method names are fixed by the Windows API"
+)]
 impl ICoreWebView2CallDevToolsProtocolMethodCompletedHandler_Impl for ResponseHandler_Impl {
     fn Invoke(&self, outcome: HRESULT, json: &PCWSTR) -> windows_core::Result<()> {
         let completed = self.completed.borrow_mut().take();

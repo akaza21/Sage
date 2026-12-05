@@ -244,7 +244,7 @@ impl fmt::Debug for McpAdmission {
 }
 
 impl McpAdmission {
-    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    #[cfg_attr(not(any(windows, test)), allow(dead_code, reason = "Windows + tests"))]
     pub(crate) fn set_artifact_capability(&mut self, capability: Arc<dyn ArtifactCapability>) {
         self.artifact_capability = Some(capability);
     }

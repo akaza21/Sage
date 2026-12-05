@@ -24,7 +24,10 @@ pub(crate) struct AbortActivationCommand {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(clippy::enum_variant_names)] // Durable wire categories are frozen.
+#[allow(
+    clippy::enum_variant_names,
+    reason = "durable wire categories are frozen"
+)]
 pub(crate) enum ActivationAbortCategory {
     LaunchFailure,
     AssemblyFailure,

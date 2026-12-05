@@ -39,7 +39,10 @@ impl Deref for FolderEntry<'_> {
 }
 
 impl SearchEngine {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "distinct required inputs; a parameter struct would only rename them"
+    )]
     pub(super) fn search_root(
         &self,
         root_id: &str,

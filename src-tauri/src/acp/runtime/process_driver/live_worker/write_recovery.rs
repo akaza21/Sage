@@ -23,7 +23,11 @@ pub(super) fn map_write(error: &PreparedWriteError) -> HostError {
 
 // Recovery owns this already-boxed typestate; unboxing and reboxing it at the
 // caller would add churn without reducing the bounded live-state footprint.
-#[allow(clippy::boxed_local, clippy::type_complexity)]
+#[allow(
+    clippy::boxed_local,
+    clippy::type_complexity,
+    reason = "forwards the caller's boxed failure and spells out its generic driver types"
+)]
 pub(super) fn retain_active_after_write_error<A, R, T, C>(
     failure: Box<
         super::super::PreparedWriteFailure<
@@ -48,7 +52,10 @@ where
     FirstTurnWorkerState::Active(Box::new(active))
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(
+    clippy::type_complexity,
+    reason = "spells out the generic driver types used only at this site"
+)]
 pub(super) fn classify_begin_send_failure<A, R, T, C>(
     failure: Box<
         super::super::PreparedWriteFailure<
@@ -89,7 +96,10 @@ where
     }
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(
+    clippy::type_complexity,
+    reason = "spells out the generic driver types used only at this site"
+)]
 pub(super) fn classify_observe_failure<A, R, T, C>(
     failure: Box<
         super::super::PreparedWriteFailure<

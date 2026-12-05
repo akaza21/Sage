@@ -301,7 +301,7 @@ impl super::AcpService {
                     if result == SweepResult::Exhausted {
                         app.state::<crate::browser::BrowserState>()
                             .quarantine_failed_close(&label);
-                        eprintln!("agent browser cleanup requires app restart");
+                        tracing::warn!("agent browser cleanup requires app restart");
                     }
                     app.state::<crate::state::AppState>()
                         .acp

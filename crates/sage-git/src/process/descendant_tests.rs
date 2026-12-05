@@ -1,3 +1,8 @@
+#![allow(
+    clippy::print_stderr,
+    reason = "test watchdog reports a stuck fixture in captured test output"
+)]
+
 #[cfg(unix)]
 use std::path::PathBuf;
 use std::{fs, time::Duration};

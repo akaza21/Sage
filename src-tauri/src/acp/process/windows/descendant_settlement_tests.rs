@@ -1,4 +1,10 @@
 //! SUPERVISOR-DESCENDANT-SETTLEMENT: accounting and object signaling are distinct.
+
+#![allow(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "test fixtures write child output and settlement evidence"
+)]
 use std::{
     fs,
     io::Read,

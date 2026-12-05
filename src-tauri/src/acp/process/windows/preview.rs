@@ -327,6 +327,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::print_stdout,
+        reason = "test prints the shell output it verified"
+    )]
     fn app_preview_system_shell_child() {
         let cmd = preview_cmd_exe().unwrap();
         let output = Command::new(cmd)

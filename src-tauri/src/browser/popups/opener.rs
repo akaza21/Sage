@@ -145,7 +145,7 @@ pub(crate) fn navigation_admitted(app: &AppHandle, tab_id: &str, uri: &str) -> b
         tauri::async_runtime::spawn(async move {
             let state = close_app.state::<BrowserState>();
             if let Err(error) = super::cleanup::abandon_child(&close_app, &state, &tab_id).await {
-                eprintln!("browser abandoned popup close failed: {error}");
+                tracing::warn!("browser abandoned popup close failed: {error}");
             }
         });
     }

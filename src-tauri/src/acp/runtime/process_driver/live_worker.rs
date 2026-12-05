@@ -102,7 +102,10 @@ where
 
 // The explicit generic states are intentionally verbose: each recovery
 // variant retains exactly one non-replayable operation and its ownership.
-#[allow(clippy::type_complexity)]
+#[allow(
+    clippy::type_complexity,
+    reason = "spells out the generic driver types used only at this site"
+)]
 pub(crate) enum FirstTurnWorkerRecovery<A, R, T, C>
 where
     A: HarnessAdapter,

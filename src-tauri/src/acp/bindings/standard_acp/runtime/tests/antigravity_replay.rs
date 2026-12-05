@@ -7,6 +7,10 @@
 //!   `acp_turn_terminal_reasons` `'usageLimit'` persistence, and an explicit `#[ignore]` live
 //!   `agy.exe` end-to-end smoke test.
 
+#![allow(
+    clippy::print_stdout,
+    reason = "replay tests print probe evidence into captured test output"
+)]
 use std::{
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},

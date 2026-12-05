@@ -49,7 +49,10 @@ impl From<ActivationStartupStep> for RunnerStartSubstep {
 
 // Recovery variants deliberately retain their unique driver/handoff by value;
 // callers must consume exactly one authority instead of sharing indirection.
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "short-lived value moved once; boxing would only add an allocation"
+)]
 pub(crate) enum ActivationStartFailure<A, R, T, C = RunnerControl>
 where
     A: HarnessAdapter,

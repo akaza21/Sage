@@ -166,7 +166,10 @@ windows-sys = { version = "=0.61.2", default-features = false, features = [
 unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
+allow_attributes_without_reason = "deny"
 dbg_macro = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
 todo = "deny"
 
 [profile.dev]

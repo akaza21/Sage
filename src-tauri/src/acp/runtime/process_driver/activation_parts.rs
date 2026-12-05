@@ -105,7 +105,10 @@ where
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "distinct required inputs; a parameter struct would only rename them"
+    )]
     fn recovery(
         phase: &'static str,
         adapter: A,

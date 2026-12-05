@@ -99,7 +99,10 @@ pub(super) fn insert_chat(connection: &Connection, project_id: &str, id: &str, o
         .unwrap();
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "fixture seed takes one argument per seeded column"
+)]
 pub(super) fn insert_session(
     connection: &Connection,
     project_id: &str,
@@ -208,7 +211,10 @@ pub(super) fn insert_item(
 
 // This test-only helper mirrors the eight independently constrained columns in
 // the production activity table so individual fixture vectors stay explicit.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "fixture seed takes one argument per seeded column"
+)]
 pub(super) fn insert_activity(
     connection: &Connection,
     id: &str,

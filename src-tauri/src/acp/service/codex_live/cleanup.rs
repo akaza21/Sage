@@ -1,7 +1,7 @@
 use super::*;
 
 impl Lane<'_> {
-    #[allow(clippy::result_large_err)]
+    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub(super) fn shutdown_journal_after_startup_host(
         &self,
         abort: ActivationAbortIntent,
@@ -34,7 +34,7 @@ impl Lane<'_> {
         }
     }
 
-    #[allow(clippy::result_large_err)]
+    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub(super) fn release_runtime_slot(
         &self,
         owner: RuntimeOwner,
@@ -120,7 +120,10 @@ impl Lane<'_> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)] // Explicit ownership-bearing cleanup inputs.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "explicit ownership-bearing cleanup inputs"
+    )]
     pub(super) async fn abort_pre_runner(
         &self,
         abort: &ActivationAbortIntent,
@@ -206,7 +209,10 @@ impl Lane<'_> {
         Err(CodexSessionError::LaunchSetup(launch_setup))
     }
 
-    #[allow(clippy::too_many_arguments)] // Explicit ownership-bearing cleanup inputs.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "explicit ownership-bearing cleanup inputs"
+    )]
     pub(super) async fn abort_driver_before_runner(
         &self,
         abort: &ActivationAbortIntent,

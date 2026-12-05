@@ -57,7 +57,7 @@ impl PrepareRecovery {
     // The error owns the exact scheduler reservation/dispatch so callers cannot
     // accidentally release capacity while authoritative recovery is pending.
     #[cfg(test)]
-    #[allow(clippy::result_large_err)]
+    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub(crate) fn committed_dispatch(self) -> Result<ActiveDispatch, Self> {
         match self {
             Self::Committed(dispatch) => Ok(*dispatch),
@@ -160,7 +160,7 @@ pub(super) fn released(
 
 // The error tuple deliberately returns both single-owner values without an
 // extra allocation so the caller can recover or release them exactly once.
-#[allow(clippy::result_large_err)]
+#[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
 pub(super) fn build_active_dispatch(
     reservation: TurnReservation,
     journal: &JournalHandle,

@@ -150,7 +150,7 @@ fn request(
             // The event loop is gone, so the apartment-bound deferral cannot be
             // completed from here; release the bounded reservation at least.
             release(&dispatch_app, id, None);
-            eprintln!("browser popup dispatch failed; WebView2 deferral left open: {error}");
+            tracing::warn!("browser popup dispatch failed; WebView2 deferral left open: {error}");
         }
     });
 }
@@ -195,7 +195,7 @@ fn attach(app: &AppHandle, id: u64) {
         Settlement::Abandoned(reason) => {
             // WebView2 may already host the popup: close it, never duplicate it.
             release(app, id, label);
-            eprintln!("browser popup closed without fallback: {reason}");
+            tracing::warn!("browser popup closed without fallback: {reason}");
         }
     }
 }
@@ -302,7 +302,7 @@ fn release_then(
     tauri::async_runtime::spawn(async move {
         let state = close_app.state::<BrowserState>();
         if let Err(error) = super::cleanup::close_popup(&close_app, &state, id, &label).await {
-            eprintln!("browser popup cleanup close failed: {error}");
+            tracing::warn!("browser popup cleanup close failed: {error}");
             return;
         }
         after(&close_app);
@@ -318,7 +318,7 @@ fn deny_and_enqueue(
     reason: &str,
 ) {
     if let Err(error) = unsafe { args.SetHandled(true) } {
-        eprintln!("browser popup SetHandled failed: {error}");
+        tracing::warn!("browser popup SetHandled failed: {error}");
     }
     fall_back(app, opener, requested, reason);
 }
@@ -330,5 +330,5 @@ fn fall_back(app: &AppHandle, opener: &str, requested: &str, reason: &str) {
     } else {
         "denied"
     };
-    eprintln!("browser popup {outcome}: {reason}");
+    tracing::warn!("browser popup {outcome}: {reason}");
 }
