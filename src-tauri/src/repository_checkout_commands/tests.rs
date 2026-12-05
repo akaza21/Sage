@@ -3,13 +3,14 @@ use std::{fs, path::Path};
 use super::*;
 use crate::{
     acp::{store::*, transcript_quote::Prompt},
-    project_registry::create::ProjectCreateStore,
+    project_registry::{ProjectRegistryStore, create::ProjectCreateStore},
 };
 use sage_acp_protocol::{
     contract::*,
     intent::{BindingId, CapabilitySnapshotV1, ExternalId},
     lifecycle::{DeliveryState, TurnState},
 };
+use sage_workspace::Workspace;
 
 struct Fixture {
     base: std::path::PathBuf,
