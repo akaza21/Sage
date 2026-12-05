@@ -232,18 +232,27 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = Object.freeze([
   page(
     "appearance",
     "Appearance",
-    "Theme, interface font size, and workbench density.",
+    "Theme, colors, typography, conversation layout, and accessibility.",
     [
-      ["theme", "Theme", "Switch between Dark, Light, or System appearance."],
       [
-        "fontSize",
-        "Interface font size",
-        "Adjust interface and chat text, not the code editor.",
+        "conversationSteps",
+        "Conversation steps",
+        "Choose Default or Verbose detail in conversations.",
       ],
       [
-        "density",
-        "Interface density",
-        "Standard or compact row heights and spacing across the workbench.",
+        "theme",
+        "Theme, contrast, font, size, density",
+        "System, Light, or Dark theme; Default or Strong contrast; Font family, Interface font size, and Interface density.",
+      ],
+      [
+        "themeColors",
+        "Dark and Light Theme preset & colors",
+        "Preset, Background, Foreground, Accent, and Code Preview.",
+      ],
+      [
+        "advanced",
+        "Advanced layout & accessibility",
+        "Conversation width (Narrow, Default, Wide, Fill), Context and quota indicator, and Reduce motion.",
       ],
     ],
   ),

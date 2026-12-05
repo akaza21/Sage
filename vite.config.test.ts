@@ -272,6 +272,7 @@ const REQUIRED_DYNAMIC_FACADES = [
   "src/features/settings/AgentSettingsSurface.tsx",
   "src/features/settings/AgentTitleSettings.tsx",
   "src/features/settings/AgentVoiceSettings.tsx",
+  "src/features/settings/AppearanceThemeCustomizer.tsx",
   "src/features/settings/openEditorSettings.ts",
   "src/workbench/ActiveEditorCanvas.tsx",
   // Option C Editor review lens, diff stepper, and chat popover load lazily on explicit entry.

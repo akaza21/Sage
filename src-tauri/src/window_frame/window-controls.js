@@ -56,7 +56,13 @@
         });
         paletteChanges.observe(document.documentElement, {
           attributes: true,
-          attributeFilter: ["data-theme", "class"],
+          attributeFilter: [
+            "data-theme",
+            "data-contrast",
+            "data-custom-theme",
+            "class",
+            "style",
+          ],
         });
       }
     }
@@ -103,7 +109,10 @@
       }
       const headerColors = getComputedStyle(header);
       const background = headerColors.backgroundColor;
-      const paletteKey = `${document.documentElement.dataset.theme || ""}|${background}|${devicePixelRatio}`;
+      const foregroundToken = headerColors
+        .getPropertyValue("--color-text-primary")
+        .trim();
+      const paletteKey = `${document.documentElement.dataset.theme || ""}|${document.documentElement.dataset.contrast || ""}|${background}|${foregroundToken}|${devicePixelRatio}`;
       if (paletteKey !== lastPaletteKey) {
         const colors = getComputedStyle(host);
         const value = (name) =>

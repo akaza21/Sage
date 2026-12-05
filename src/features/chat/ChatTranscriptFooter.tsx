@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
+import { useUiAppearanceStore } from "../../app/uiAppearanceStore";
 import { ChevronRight } from "../../ui/leanIcons";
 
 import type { AcpItem, TurnProjection } from "../../domain/acp";
@@ -35,7 +36,11 @@ export function ChatTranscriptTurnSummary({
   aside?: ReactNode;
 }) {
   const terminal = terminalTurnStates.has(turn.state);
-  const [expanded, setExpanded] = useState(false);
+  const verbose = useUiAppearanceStore(
+    (s) => s.appearance.conversationSteps === "verbose",
+  );
+  const [manualExpanded, setManualExpanded] = useState<boolean | null>(null);
+  const expanded = manualExpanded ?? verbose;
   const [nowMs, setNowMs] = useState(() => Date.now());
   const groupsId = useId();
   useEffect(() => {
@@ -94,7 +99,7 @@ export function ChatTranscriptTurnSummary({
           className="chat-transcript-work__heading chat-transcript-work__toggle"
           aria-expanded={expanded}
           aria-controls={expanded ? groupsId : undefined}
-          onClick={() => setExpanded(!expanded)}
+          onClick={() => setManualExpanded(!expanded)}
         >
           {duration}
           <ChevronRight

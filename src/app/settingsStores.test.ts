@@ -240,36 +240,36 @@ describe("session access mode store", () => {
 
 describe("ui appearance store", () => {
   it("starts at the reference defaults", () => {
-    expect(useUiAppearanceStore.getState().appearance).toEqual({
-      fontSize: 14,
-      density: "comfortable",
-      theme: "dark",
-    });
+    expect(useUiAppearanceStore.getState().appearance).toEqual(
+      DEFAULT_UI_APPEARANCE,
+    );
   });
 
   it("restores and writes through the settings port", async () => {
     await useUiAppearanceStore.getState().restore();
     expect(useUiAppearanceStore.getState().ready).toBe(true);
-    useUiAppearanceStore
-      .getState()
-      .setAppearance({ fontSize: 16, density: "compact", theme: "light" });
-    expect(useUiAppearanceStore.getState().appearance).toEqual({
-      fontSize: 16,
-      density: "compact",
-      theme: "light",
-    });
+    const updated = {
+      ...DEFAULT_UI_APPEARANCE,
+      fontSize: 16 as const,
+      density: "compact" as const,
+      theme: "light" as const,
+    };
+    useUiAppearanceStore.getState().setAppearance(updated);
+    expect(useUiAppearanceStore.getState().appearance).toEqual(updated);
     await useUiAppearanceStore.getState().flush();
-    expect(await getPorts().settings.getUiAppearance()).toEqual({
-      fontSize: 16,
-      density: "compact",
-      theme: "light",
-    });
+    expect(await getPorts().settings.getUiAppearance()).toEqual(updated);
   });
 
   it("admits an out-of-ramp persisted value to the default", async () => {
     vi.spyOn(getPorts().settings, "getUiAppearance").mockResolvedValue({
       fontSize: 11,
       density: "roomy",
+      darkTheme: {
+        preset: "bad;preset",
+        background: "not-a-hex",
+        foreground: "#fff",
+        accent: "url(x)",
+      },
     } as never);
     await useUiAppearanceStore.getState().restore();
     expect(useUiAppearanceStore.getState().appearance).toEqual(
@@ -277,28 +277,107 @@ describe("ui appearance store", () => {
     );
   });
 
+  it("projects custom colors before sage:theme-change, clears on default fast path, and isolates dark/light", async () => {
+    await useUiAppearanceStore.getState().restore();
+    const observedAtEvent: {
+      customTheme?: string;
+      bg?: string;
+      fg?: string;
+      accent?: string;
+      accentInk?: string;
+      contrast?: string;
+      width?: string;
+      reducedMotion?: string;
+    } = {};
+    const onThemeChange = () => {
+      const s = document.documentElement.style;
+      observedAtEvent.customTheme =
+        document.documentElement.dataset.customTheme;
+      observedAtEvent.bg = s.getPropertyValue("--custom-bg");
+      observedAtEvent.fg = s.getPropertyValue("--custom-fg");
+      observedAtEvent.accent = s.getPropertyValue("--custom-accent");
+      observedAtEvent.accentInk = s.getPropertyValue("--custom-accent-ink");
+      observedAtEvent.contrast = document.documentElement.dataset.contrast;
+      observedAtEvent.width = document.documentElement.dataset.chatWidth;
+      observedAtEvent.reducedMotion =
+        document.documentElement.dataset.reducedMotion;
+    };
+    window.addEventListener("sage:theme-change", onThemeChange);
+    try {
+      useUiAppearanceStore.getState().setAppearance({
+        ...DEFAULT_UI_APPEARANCE,
+        theme: "dark",
+        contrast: "strong",
+        fontFamily: "system",
+        conversationWidth: "wide",
+        reducedMotion: true,
+        darkTheme: {
+          preset: "nord",
+          background: "#2E3440",
+          foreground: "#ECEFF4",
+          accent: "#EBCB8B",
+        },
+      });
+      expect(observedAtEvent).toEqual({
+        customTheme: "true",
+        bg: "#2E3440",
+        fg: "#ECEFF4",
+        accent: "#EBCB8B",
+        accentInk: "#07111C",
+        contrast: "strong",
+        width: "wide",
+        reducedMotion: "true",
+      });
+      expect(document.documentElement.dataset.font).toBe("system");
+      expect(localStorage.getItem("sage:resolved-bg")).toBe("#2E3440");
+
+      // Switching to Light uses default light fast path without clobbering darkTheme.
+      useUiAppearanceStore.getState().setAppearance({
+        ...useUiAppearanceStore.getState().appearance,
+        theme: "light",
+        contrast: "default",
+        fontFamily: "googleSans",
+        conversationWidth: "default",
+        reducedMotion: false,
+      });
+      expect(document.documentElement.dataset.customTheme).toBeUndefined();
+      expect(
+        document.documentElement.style.getPropertyValue("--custom-bg"),
+      ).toBe("");
+      expect(document.documentElement.dataset.font).toBeUndefined();
+      expect(document.documentElement.dataset.chatWidth).toBeUndefined();
+      expect(localStorage.getItem("sage:resolved-bg")).toBeNull();
+      expect(useUiAppearanceStore.getState().appearance.darkTheme.preset).toBe(
+        "nord",
+      );
+    } finally {
+      window.removeEventListener("sage:theme-change", onThemeChange);
+    }
+  });
+
   it("keeps the newest persisted appearance when an older queued write fails", async () => {
     await useUiAppearanceStore.getState().restore();
     failNthUiAppearanceWrite(1);
 
-    useUiAppearanceStore
-      .getState()
-      .setAppearance({ fontSize: 12, density: "compact", theme: "dark" });
-    useUiAppearanceStore
-      .getState()
-      .setAppearance({ fontSize: 16, density: "comfortable", theme: "light" });
+    useUiAppearanceStore.getState().setAppearance({
+      ...DEFAULT_UI_APPEARANCE,
+      fontSize: 12,
+      density: "compact",
+      theme: "dark",
+    });
+    const finalAppearance = {
+      ...DEFAULT_UI_APPEARANCE,
+      fontSize: 16 as const,
+      density: "comfortable" as const,
+      theme: "light" as const,
+    };
+    useUiAppearanceStore.getState().setAppearance(finalAppearance);
     await useUiAppearanceStore.getState().flush();
 
-    expect(await getPorts().settings.getUiAppearance()).toEqual({
-      fontSize: 16,
-      density: "comfortable",
-      theme: "light",
-    });
-    expect(useUiAppearanceStore.getState().appearance).toEqual({
-      fontSize: 16,
-      density: "comfortable",
-      theme: "light",
-    });
+    expect(await getPorts().settings.getUiAppearance()).toEqual(
+      finalAppearance,
+    );
+    expect(useUiAppearanceStore.getState().appearance).toEqual(finalAppearance);
     expect(useUiAppearanceStore.getState().error).toBeNull();
   });
 
@@ -306,12 +385,18 @@ describe("ui appearance store", () => {
     await useUiAppearanceStore.getState().restore();
     failNthUiAppearanceWrite(1, 2);
 
-    useUiAppearanceStore
-      .getState()
-      .setAppearance({ fontSize: 12, density: "compact", theme: "dark" });
-    useUiAppearanceStore
-      .getState()
-      .setAppearance({ fontSize: 16, density: "comfortable", theme: "system" });
+    useUiAppearanceStore.getState().setAppearance({
+      ...DEFAULT_UI_APPEARANCE,
+      fontSize: 12,
+      density: "compact",
+      theme: "dark",
+    });
+    useUiAppearanceStore.getState().setAppearance({
+      ...DEFAULT_UI_APPEARANCE,
+      fontSize: 16,
+      density: "comfortable",
+      theme: "system",
+    });
     await useUiAppearanceStore.getState().flush();
 
     expect(await getPorts().settings.getUiAppearance()).toEqual(

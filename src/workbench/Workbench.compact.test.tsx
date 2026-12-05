@@ -967,7 +967,12 @@ describe("compact Workbench project tools", () => {
     const initialAppearance = useUiAppearanceStore.getState().appearance;
     act(() =>
       useUiAppearanceStore.setState({
-        appearance: { fontSize: 16, density: "compact", theme: "dark" },
+        appearance: {
+          ...initialAppearance,
+          fontSize: 16,
+          density: "compact",
+          theme: "dark",
+        },
       }),
     );
     await vi.waitFor(() =>

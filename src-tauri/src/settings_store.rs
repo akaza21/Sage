@@ -3,9 +3,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 use sage_db::error::SqliteResultExt;
-use serde::{Deserialize, Serialize};
 
 mod access;
 mod chat_access;
@@ -30,6 +29,7 @@ mod side_chat;
 mod starred_models;
 mod terminal_dock;
 mod title_preferences;
+mod ui_appearance;
 mod voice_preferences;
 mod window_placement;
 mod workbench_layout;
@@ -53,63 +53,12 @@ pub use harness_overrides::HarnessOverride;
 pub use new_chat_defaults::NewChatDefaults;
 use sage_core::error::{AppError, AppResult};
 pub use title_preferences::TitlePreferences;
+#[cfg(test)]
+pub use ui_appearance::UiDensity;
+pub use ui_appearance::{UiAppearance, UiTheme};
 pub use voice_preferences::VoicePreferences;
 pub use window_placement::WindowPlacement;
 pub use workbench_layout::WorkbenchLayout;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum UiTheme {
-    #[default]
-    Dark,
-    Light,
-    System,
-}
-
-impl UiTheme {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Dark => "dark",
-            Self::Light => "light",
-            Self::System => "system",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum UiDensity {
-    Comfortable,
-    Compact,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UiAppearance {
-    pub font_size: u8,
-    pub density: UiDensity,
-    #[serde(default)]
-    pub theme: UiTheme,
-}
-
-impl Default for UiAppearance {
-    fn default() -> Self {
-        Self {
-            font_size: 14,
-            density: UiDensity::Comfortable,
-            theme: UiTheme::Dark,
-        }
-    }
-}
-
-fn admitted_ui(value: UiAppearance) -> AppResult<UiAppearance> {
-    if !matches!(value.font_size, 12 | 13 | 14 | 16) {
-        return Err(AppError::InvalidRequest(
-            "ui appearance is outside the supported values".into(),
-        ));
-    }
-    Ok(value)
-}
 
 #[derive(Debug, Clone)]
 pub struct SettingsStore(Arc<Mutex<Connection>>);
@@ -143,15 +92,6 @@ impl SettingsStore {
                 .db()?;
             access::migrate(&migration)?;
             chat_access::migrate(&migration)?;
-            migration
-                .execute_batch(
-                    "CREATE TABLE IF NOT EXISTS ui_appearance (
-                   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                   font_size INTEGER NOT NULL CHECK (font_size IN (12, 13, 14, 16)),
-                   density TEXT NOT NULL CHECK (density IN ('comfortable', 'compact'))
-                 ) STRICT;",
-                )
-                .db()?;
             if !table_has_column(&migration, "editor_appearance", "line_numbers")? {
                 migration
                     .execute_batch(
@@ -170,15 +110,7 @@ impl SettingsStore {
                     )
                     .db()?;
             }
-            if !table_has_column(&migration, "ui_appearance", "theme")? {
-                migration
-                    .execute_batch(
-                        "ALTER TABLE ui_appearance
-                     ADD COLUMN theme TEXT NOT NULL DEFAULT 'dark'
-                     CHECK (theme IN ('dark', 'light', 'system'));",
-                    )
-                    .db()?;
-            }
+            ui_appearance::migrate(&migration, table_has_column)?;
             // The fixed columns above are the legacy record; values now live
             // in the catalogue's rows, copied from it once.
             editor_settings::migrate(&migration)?;
@@ -210,79 +142,6 @@ impl SettingsStore {
     #[cfg(test)]
     pub fn in_memory() -> AppResult<Self> {
         Self::open(Path::new(":memory:"))
-    }
-
-    pub fn ui_appearance(&self) -> AppResult<UiAppearance> {
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        connection
-            .query_row(
-                "SELECT font_size, density, theme FROM ui_appearance WHERE singleton = 1",
-                [],
-                |row| {
-                    Ok((
-                        row.get::<_, u8>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
-                },
-            )
-            .or_else(|error| match error {
-                rusqlite::Error::QueryReturnedNoRows => {
-                    Ok((14, "comfortable".to_owned(), "dark".to_owned()))
-                }
-                error => Err(error),
-            })
-            .and_then(|(font_size, density, theme)| {
-                let density =
-                    serde_json::from_value(serde_json::Value::String(density)).map_err(|_| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            1,
-                            rusqlite::types::Type::Text,
-                            Box::new(std::fmt::Error),
-                        )
-                    })?;
-                let theme =
-                    serde_json::from_value(serde_json::Value::String(theme)).map_err(|_| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            2,
-                            rusqlite::types::Type::Text,
-                            Box::new(std::fmt::Error),
-                        )
-                    })?;
-                Ok(UiAppearance {
-                    font_size,
-                    density,
-                    theme,
-                })
-            })
-            .db()
-    }
-
-    pub fn set_ui_appearance(&self, value: UiAppearance) -> AppResult<UiAppearance> {
-        let value = admitted_ui(value)?;
-        let density = match value.density {
-            UiDensity::Comfortable => "comfortable",
-            UiDensity::Compact => "compact",
-        };
-        let theme = value.theme.as_str();
-        let connection = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        connection
-            .execute(
-                "INSERT INTO ui_appearance(singleton, font_size, density, theme) VALUES (1, ?1, ?2, ?3)
-             ON CONFLICT(singleton) DO UPDATE SET
-               font_size=excluded.font_size,
-               density=excluded.density,
-               theme=excluded.theme",
-                params![value.font_size, density, theme],
-            )
-            .db()?;
-        Ok(value)
     }
 }
 
@@ -320,8 +179,9 @@ mod tests {
             font_size: 16,
             density: UiDensity::Compact,
             theme: UiTheme::Light,
+            ..UiAppearance::default()
         };
-        assert_eq!(store.set_ui_appearance(value).unwrap(), value);
+        assert_eq!(store.set_ui_appearance(value.clone()).unwrap(), value);
         assert_eq!(store.ui_appearance().unwrap(), value);
         assert!(
             store
@@ -343,10 +203,11 @@ mod tests {
             font_size: 12,
             density: UiDensity::Compact,
             theme: UiTheme::Light,
+            ..UiAppearance::default()
         };
         SettingsStore::open(&path)
             .unwrap()
-            .set_ui_appearance(value)
+            .set_ui_appearance(value.clone())
             .unwrap();
         assert_eq!(
             SettingsStore::open(&path).unwrap().ui_appearance().unwrap(),

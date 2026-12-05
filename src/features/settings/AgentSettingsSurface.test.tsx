@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
 import { useWorkbenchStore } from "../../app/store";
 import { useUiAppearanceStore } from "../../app/uiAppearanceStore";
+import { DEFAULT_UI_APPEARANCE } from "../../domain/uiAppearance";
 import type { SessionAccessModes } from "../../domain/sessionAccessMode";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { AgentSettingsSurface } from "./AgentSettingsSurface";
@@ -159,20 +160,19 @@ it("restores an archived chat through the existing project-scoped action", async
   expect(await screen.findByText("Chat unarchived.")).toBeVisible();
 });
 
-it("uses persisted appearance settings and exposes Sage Dark/Light/System theme selector", () => {
+it("uses persisted appearance settings and exposes AGY-parity Appearance controls", async () => {
   const setAppearance = vi.fn();
   useUiAppearanceStore.setState({
     ready: true,
     error: null,
-    appearance: { fontSize: 14, density: "comfortable", theme: "dark" },
+    appearance: DEFAULT_UI_APPEARANCE,
     setAppearance,
   });
   render(<AgentSettingsSurface />);
   fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
-  fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Light" }));
   expect(setAppearance).toHaveBeenCalledWith({
-    fontSize: 14,
-    density: "comfortable",
+    ...DEFAULT_UI_APPEARANCE,
     theme: "light",
   });
   fireEvent.change(
@@ -180,18 +180,85 @@ it("uses persisted appearance settings and exposes Sage Dark/Light/System theme 
     { target: { value: "16" } },
   );
   expect(setAppearance).toHaveBeenCalledWith({
+    ...DEFAULT_UI_APPEARANCE,
     fontSize: 16,
-    density: "comfortable",
-    theme: "dark",
   });
   fireEvent.change(
     screen.getByRole("combobox", { name: "Interface density" }),
     { target: { value: "compact" } },
   );
   expect(setAppearance).toHaveBeenCalledWith({
-    fontSize: 14,
+    ...DEFAULT_UI_APPEARANCE,
     density: "compact",
-    theme: "dark",
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Verbose" }));
+  expect(setAppearance).toHaveBeenCalledWith({
+    ...DEFAULT_UI_APPEARANCE,
+    conversationSteps: "verbose",
+  });
+  fireEvent.click(screen.getByRole("radio", { name: "Strong" }));
+  expect(setAppearance).toHaveBeenCalledWith({
+    ...DEFAULT_UI_APPEARANCE,
+    contrast: "strong",
+  });
+  fireEvent.change(screen.getByRole("combobox", { name: "Font" }), {
+    target: { value: "system" },
+  });
+  expect(setAppearance).toHaveBeenCalledWith({
+    ...DEFAULT_UI_APPEARANCE,
+    fontFamily: "system",
+  });
+
+  // Lazy Dark Theme customizer: preset selection & hex validation.
+  const preset = await screen.findByRole("combobox", { name: "Preset" });
+  expect(
+    screen.getByRole("heading", { level: 3, name: "Dark Theme" }),
+  ).toBeVisible();
+  fireEvent.change(preset, { target: { value: "nord" } });
+  expect(setAppearance).toHaveBeenCalledWith({
+    ...DEFAULT_UI_APPEARANCE,
+    darkTheme: {
+      preset: "nord",
+      background: "#2E3440",
+      foreground: "#ECEFF4",
+      accent: "#88C0D0",
+    },
+  });
+
+  const bgHex = screen.getByRole("textbox", { name: "Background hex" });
+  fireEvent.change(bgHex, { target: { value: "#123" } });
+  fireEvent.keyDown(bgHex, { key: "Enter" });
+  expect(setAppearance).toHaveBeenCalledWith({
+    ...DEFAULT_UI_APPEARANCE,
+    darkTheme: {
+      ...DEFAULT_UI_APPEARANCE.darkTheme,
+      preset: "custom",
+      background: "#112233",
+    },
+  });
+  fireEvent.change(bgHex, { target: { value: "zzzz" } });
+  expect(bgHex).toHaveAttribute("aria-invalid", "true");
+  fireEvent.blur(bgHex);
+  expect(bgHex).toHaveValue("#070708");
+
+  // Advanced Settings: conversation width, context indicator, reduce motion.
+  fireEvent.click(screen.getByText("Advanced Settings"));
+  fireEvent.click(screen.getByRole("radio", { name: "Wide" }));
+  expect(setAppearance).toHaveBeenCalledWith({
+    ...DEFAULT_UI_APPEARANCE,
+    conversationWidth: "wide",
+  });
+  fireEvent.click(
+    screen.getByRole("switch", { name: "Context and quota indicator" }),
+  );
+  expect(setAppearance).toHaveBeenCalledWith({
+    ...DEFAULT_UI_APPEARANCE,
+    showContextUsage: false,
+  });
+  fireEvent.click(screen.getByRole("switch", { name: "Reduce motion" }));
+  expect(setAppearance).toHaveBeenCalledWith({
+    ...DEFAULT_UI_APPEARANCE,
+    reducedMotion: true,
   });
   expect(screen.queryByRole("switch", { name: "Code folding" })).toBeNull();
 });
