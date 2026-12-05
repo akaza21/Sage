@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
+import { useChangesPage } from "./useChangesPage";
 import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage } from "../../domain/acpProjection";
 import { resourceKey } from "../../domain/resourceIdentity";
@@ -48,24 +48,10 @@ export const ChangesSurface = memo(function ChangesSurface({
 
   const storeChatId =
     suppliedPage === null ? (chatId ?? paneState.owner?.chatId ?? null) : null;
-  const [heldSuppliedPage, setHeldSuppliedPage] = useState<AcpChatPage | null>(
-    () => suppliedPage,
+  const { page, refresh: refreshPage } = useChangesPage(
+    suppliedPage,
+    storeChatId,
   );
-  const [storePage, setStorePage] = useState<AcpChatPage | null>(() =>
-    storeChatId ? acpProjectionStoreFor(storeChatId).getState().page : null,
-  );
-  useEffect(() => {
-    if (!storeChatId) {
-      setStorePage(null);
-      return;
-    }
-    const store = acpProjectionStoreFor(storeChatId);
-    setStorePage(store.getState().page);
-    return store.subscribe((state) => {
-      setStorePage((prev) => (prev === state.page ? prev : state.page));
-    });
-  }, [storeChatId]);
-  const page = suppliedPage !== null ? heldSuppliedPage : storePage;
   const repositories = useWorkbenchStore((s) => s.repositories);
   const project = useWorkbenchStore((s) => s.project);
   const refreshRepository = useWorkbenchStore((s) => s.refreshRepository);
@@ -103,11 +89,7 @@ export const ChangesSurface = memo(function ChangesSurface({
     if (paneState.request === handledRequestRef.current) return;
     handledRequestRef.current = paneState.request;
     if (!stateMatchesChat) return;
-    if (suppliedPage !== null) {
-      setHeldSuppliedPage(suppliedPage);
-    } else if (storeChatId) {
-      setStorePage(acpProjectionStoreFor(storeChatId).getState().page);
-    }
+    refreshPage();
     if (requestedScope) setScope(requestedScope);
     if (focusResourceKey !== null) {
       setSelectedKey(focusResourceKey);
@@ -237,11 +219,7 @@ export const ChangesSurface = memo(function ChangesSurface({
   const handleRefresh = () => {
     if (scope === "thisTurn" || scope === "thisChat") {
       setRevision((value) => value + 1);
-      if (suppliedPage !== null) {
-        setHeldSuppliedPage(suppliedPage);
-      } else if (storeChatId) {
-        setStorePage(acpProjectionStoreFor(storeChatId).getState().page);
-      }
+      refreshPage();
       setSelectedKey(null);
       return;
     }

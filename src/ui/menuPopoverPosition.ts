@@ -177,3 +177,51 @@ export function inFixedContainingBlock(
   }
   return position;
 }
+
+export function observePopoverLayout(
+  popover: HTMLElement,
+  trigger: HTMLElement,
+  portalRoot: HTMLElement,
+  onUpdate: () => void,
+): () => void {
+  const resizeObserver =
+    typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onUpdate);
+  resizeObserver?.observe(popover);
+  const pane = trigger.closest(".agent-chat-pane, .agent-chat-center");
+  for (
+    let ancestor: HTMLElement | null = trigger;
+    ancestor;
+    ancestor = ancestor.parentElement
+  ) {
+    resizeObserver?.observe(ancestor);
+    if (ancestor === pane || ancestor === portalRoot) break;
+  }
+  const scrollAncestors: HTMLElement[] = [];
+  for (
+    let ancestor = trigger.parentElement;
+    ancestor &&
+    ancestor !== document.body &&
+    ancestor !== document.documentElement;
+    ancestor = ancestor.parentElement
+  ) {
+    const style = getComputedStyle(ancestor);
+    if (
+      /(auto|scroll|overlay)/.test(
+        `${style.overflow}${style.overflowX}${style.overflowY}`,
+      )
+    ) {
+      scrollAncestors.push(ancestor);
+      ancestor.addEventListener("scroll", onUpdate, { passive: true });
+    }
+  }
+  window.addEventListener("resize", onUpdate);
+  window.addEventListener("scroll", onUpdate, { passive: true });
+  return () => {
+    window.removeEventListener("resize", onUpdate);
+    window.removeEventListener("scroll", onUpdate);
+    for (const ancestor of scrollAncestors) {
+      ancestor.removeEventListener("scroll", onUpdate);
+    }
+    resizeObserver?.disconnect();
+  };
+}

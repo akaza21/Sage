@@ -83,12 +83,8 @@ export default function QuickOpen({
   useEffect(() => {
     if (!commandMode || paletteMod) return;
     let active = true;
-    void loadPaletteModule().then((mod) => {
-      if (active) setPaletteMod(mod);
-    });
-    return () => {
-      active = false;
-    };
+    void loadPaletteModule().then((mod) => active && setPaletteMod(mod));
+    return () => void (active = false);
   }, [commandMode, paletteMod]);
   const commands =
     commandMode && paletteMod

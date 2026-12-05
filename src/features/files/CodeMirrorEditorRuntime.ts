@@ -1,21 +1,13 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { indentUnit, syntaxHighlighting } from "@codemirror/language";
+import { syntaxHighlighting } from "@codemirror/language";
 import {
   Compartment,
   EditorSelection,
   EditorState,
   Transaction,
-  type Extension,
   type Text,
 } from "@codemirror/state";
-import {
-  EditorView,
-  highlightActiveLine,
-  highlightActiveLineGutter,
-  highlightWhitespace,
-  keymap,
-  lineNumbers,
-} from "@codemirror/view";
+import { EditorView, keymap } from "@codemirror/view";
 import {
   DEFAULT_EDITOR_APPEARANCE,
   sameValues,
@@ -25,7 +17,13 @@ import {
 import { editorLanguageForPath, loadEditorLanguage } from "./editorLanguage";
 import { isLargeFileContent } from "./largeFileMode";
 import { styleNonce } from "../../ports/styleNonce";
-
+import {
+  appearanceExtensions,
+  baseFor,
+  editableExtensions,
+  sameEditableConfiguration,
+  sameText,
+} from "./codeMirrorExtensions";
 import {
   EditorStateCache,
   type CachedEditorDocumentBase,
@@ -85,78 +83,6 @@ type DocumentBase = CachedEditorDocumentBase;
  */
 const basesOfEmitted = new WeakMap<Text, DocumentBase>();
 
-function baseFor(content: string, document: Text): DocumentBase | null {
-  // CodeMirror reads a lone "\r" as a line break, so its document would not
-  // round-trip to `content`; the controller then compares text instead.
-  return content.includes("\r") ? null : { content, document };
-}
-
-/**
- * `sameContent`, restated: a value import of `editorContent` would make the
- * File surface load CodeMirror eagerly.
- */
-function sameText(left: EditorContent, right: EditorContent) {
-  if (left === right) return true;
-  if (left.length !== right.length) return false;
-  return typeof left !== "string" && typeof right !== "string"
-    ? left.eq(right)
-    : String(left) === String(right);
-}
-
-const FONTS: Record<string, string> = {
-  cascadiaCode: '"Cascadia Code"',
-  consolas: "Consolas",
-  jetbrainsMono: '"JetBrains Mono"',
-  firaCode: '"Fira Code"',
-};
-
-function appearanceExtensions(
-  appearance: EditorAppearance,
-  largeFile = false,
-): Extension {
-  const font = FONTS[appearance.fontFamily];
-  return [
-    EditorState.tabSize.of(appearance.tabSize),
-    indentUnit.of(
-      appearance.insertSpaces ? " ".repeat(appearance.tabSize) : "\t",
-    ),
-    appearance.wordWrap ? EditorView.lineWrapping : [],
-    appearance.highlightActiveLine ? highlightActiveLine() : [],
-    appearance.lineNumbers
-      ? [
-          lineNumbers(),
-          appearance.highlightActiveLine ? highlightActiveLineGutter() : [],
-        ]
-      : [],
-    !largeFile && appearance.indentGuides && editingModule
-      ? editingModule.indentGuides(appearance.tabSize)
-      : [],
-    !largeFile && appearance.showWhitespace ? highlightWhitespace() : [],
-    EditorView.theme({
-      "&.cm-editor .cm-scroller": {
-        fontSize: `${appearance.fontSize}px`,
-        ...(font && { fontFamily: `${font},var(--font-family-mono)` }),
-        lineHeight: appearance.lineHeight,
-      },
-    }),
-  ];
-}
-
-function editableExtensions(props: RuntimeProps): Extension {
-  return [
-    // Read-only, not uneditable: the content stays focusable for keyboard users
-    // and while a save briefly locks the editor.
-    EditorState.readOnly.of(props.disabled),
-    EditorView.contentAttributes.of({
-      "aria-label": props.ariaLabel,
-      "aria-multiline": "true",
-      "aria-readonly": props.disabled ? "true" : "false",
-      "data-max-content-bytes": String(props.maxContentLength),
-      spellcheck: "false",
-    }),
-  ];
-}
-
 type EditingModule = typeof EditingFeatures;
 
 let editingModule: EditingModule | null = null;
@@ -180,17 +106,6 @@ function loadEditing(): Promise<EditingModule> {
     },
   );
   return editingLoad;
-}
-
-function sameEditableConfiguration(
-  left: RuntimeProps,
-  right: RuntimeProps,
-): boolean {
-  return (
-    left.ariaLabel === right.ariaLabel &&
-    left.disabled === right.disabled &&
-    left.maxContentLength === right.maxContentLength
-  );
 }
 
 export function createCodeMirrorEditorRuntime(
@@ -233,7 +148,7 @@ export function createCodeMirrorEditorRuntime(
         editableCompartment.of(editableExtensions(current)),
         languageCompartment.of([]),
         appearanceCompartment.of(
-          appearanceExtensions(current.appearance, largeFile),
+          appearanceExtensions(current.appearance, largeFile, editingModule),
         ),
         themeModeCompartment.of(themeModeExtension(isDarkTheme())),
         utf8LengthField,
@@ -308,7 +223,11 @@ export function createCodeMirrorEditorRuntime(
                 editingExtensionsFor(current.editing, largeFile),
               ),
               appearanceCompartment.reconfigure(
-                appearanceExtensions(current.appearance, largeFile),
+                appearanceExtensions(
+                  current.appearance,
+                  largeFile,
+                  editingModule,
+                ),
               ),
             ],
           });
@@ -405,7 +324,7 @@ export function createCodeMirrorEditorRuntime(
             effects: [
               editableCompartment.reconfigure(editableExtensions(next)),
               appearanceCompartment.reconfigure(
-                appearanceExtensions(next.appearance, largeFile),
+                appearanceExtensions(next.appearance, largeFile, editingModule),
               ),
               editingCompartment.reconfigure(
                 editingExtensionsFor(next.editing, largeFile),
@@ -453,7 +372,7 @@ export function createCodeMirrorEditorRuntime(
       ) {
         effects.push(
           appearanceCompartment.reconfigure(
-            appearanceExtensions(next.appearance, largeFile),
+            appearanceExtensions(next.appearance, largeFile, editingModule),
           ),
         );
       }

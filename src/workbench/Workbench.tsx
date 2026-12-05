@@ -1,5 +1,4 @@
 import {
-  Activity,
   useCallback,
   useEffect,
   useMemo,
@@ -12,7 +11,6 @@ import { useEditorSettingsStore } from "../app/editorSettingsStore";
 import { useSessionAccessModeStore } from "../app/sessionAccessModeStore";
 import { useWorkbenchStore } from "../app/store";
 import { useUiAppearanceStore } from "../app/uiAppearanceStore";
-import { ExplorerReleasesOpenFiles } from "../features/files/explorerOpenFiles";
 import { usePreviewTargetLifetime } from "../features/preview/usePreviewTargetLifetime";
 import { useQuickOpenStore } from "../features/quickOpen/quickOpenState";
 import { useAgentSettingsState } from "../features/settings/agentSettingsState";
@@ -25,9 +23,7 @@ import "./harness-browser-mode.css";
 import { registerWorkbenchSurfaces } from "./registeredSurfaces";
 import { AgentChatToolbarContext } from "./AgentChatRuntimeContext";
 import { WorkbenchNotices } from "./WorkbenchNotices";
-import { RightSidebar } from "./RightSidebar";
 import { StatusBar } from "./StatusBar";
-import type { TabStripProps } from "./TabStrip";
 import { TitleBar } from "./TitleBar";
 import { useAgentDesktopSidebarWidths } from "./useAgentDesktopSidebarWidths";
 import { useCompactWorkbenchLayout } from "./useCompactWorkbenchLayout";
@@ -45,11 +41,8 @@ import {
   readWorkbenchLayout,
   writeWorkbenchLayout,
 } from "./workbenchLayoutStorage";
-import {
-  EDITOR_ACTIVITY_BAR_WIDTH,
-  EDITOR_TOOL_RAIL_WIDTH,
-} from "./workbenchSidebarResize";
-import { WorkbenchSidebarSplitter } from "./WorkbenchSidebarSplitter";
+import { EDITOR_ACTIVITY_BAR_WIDTH } from "./workbenchSidebarResize";
+import { WorkbenchEditorBody } from "./WorkbenchEditorBody";
 import {
   DEFAULT_WORKBENCH_WINDOW_MODE,
   EDITOR_CANVAS_KINDS,
@@ -63,11 +56,8 @@ registerWorkbenchSurfaces();
 
 const loadAgentWorkbenchBody = () => import("./AgentWorkbenchBody");
 const loadRailStatus = () => import("./useAgentRailStatus");
-const loadEditorCanvas = () => import("./ActiveEditorCanvas");
 const loadQuickOpenHost = () => import("../features/quickOpen/QuickOpenHost");
 const loadDirtyTabDialog = () => import("./DirtyTabDialog");
-// The Editor's tab strip stays off the Agent startup path.
-const loadTabStrip = () => import("./TabStrip");
 const loadTerminalDock = () => import("./TerminalDockShell");
 const loadAgentSettings = () =>
   import("../features/settings/AgentSettingsSurface");
@@ -276,12 +266,6 @@ export function Workbench() {
     documentVisible &&
     !agentSettingsPage &&
     (windowMode === "agent" ? agentCenterVisible : !drawerOpen);
-  const bodyStyle = compact
-    ? undefined
-    : {
-        // A hidden side bar returns its width to the editor canvas.
-        gridTemplateColumns: `${sidebarOpen ? `${editorToolRailWidth + EDITOR_ACTIVITY_BAR_WIDTH}px 8px` : `${EDITOR_ACTIVITY_BAR_WIDTH}px 0`} minmax(0, 1fr)`,
-      };
   return (
     <main
       className={`workbench workbench--${windowMode}${compact ? " workbench--compact" : ""}${agentLayout.navigationCollapsed ? " workbench--navigation-collapsed" : ""}`}
@@ -336,63 +320,18 @@ export function Workbench() {
         />
       ) : null}
       {windowMode === "editor" && !agentSettingsPage ? (
-        <Activity mode={documentVisible ? "visible" : "hidden"}>
-          <div
-            className="workbench__body"
-            style={bodyStyle}
-            data-editor-tools={editorToolMode}
-          >
-            <ExplorerReleasesOpenFiles.Provider value={true}>
-              <RightSidebar compact={compact} />
-            </ExplorerReleasesOpenFiles.Provider>
-            {!compact ? (
-              <WorkbenchSidebarSplitter
-                ariaLabel="Resize Editor tool rail"
-                side="leading"
-                value={editorToolRailWidth}
-                width={EDITOR_TOOL_RAIL_WIDTH}
-                pointerOffsetAdjustment={EDITOR_ACTIVITY_BAR_WIDTH}
-                onPreview={(width, splitter) => {
-                  if (splitter.parentElement) {
-                    splitter.parentElement.style.gridTemplateColumns = `${sidebarOpen ? `${width + EDITOR_ACTIVITY_BAR_WIDTH}px 8px` : `${EDITOR_ACTIVITY_BAR_WIDTH}px 0`} minmax(0, 1fr)`;
-                  }
-                }}
-                onChange={setEditorToolRailWidth}
-              />
-            ) : null}
-            <div
-              className={`center-region surface surface--card${hasEditorTabs ? "" : " center-region--empty-tabs"}`}
-              inert={drawerOpen}
-              aria-hidden={drawerOpen || undefined}
-            >
-              <Activity mode={!drawerOpen ? "visible" : "hidden"}>
-                <div className="workbench__tabs">
-                  <LazyModuleBoundary<TabStripProps>
-                    label="tabs"
-                    load={loadTabStrip}
-                    fallback={null}
-                    render={(TabStrip) => (
-                      <TabStrip
-                        kinds={[...EDITOR_CANVAS_KINDS]}
-                        showNewChat={false}
-                      />
-                    )}
-                  />
-                </div>
-                <LazyModuleBoundary
-                  label="Editor"
-                  load={loadEditorCanvas}
-                  render={(ActiveEditorCanvas) => (
-                    <ActiveEditorCanvas
-                      onOpenAgent={() => setWindowMode("agent")}
-                    />
-                  )}
-                />
-                {editorTerminalDockSlot}
-              </Activity>
-            </div>
-          </div>
-        </Activity>
+        <WorkbenchEditorBody
+          compact={compact}
+          documentVisible={documentVisible}
+          drawerOpen={drawerOpen}
+          editorToolMode={editorToolMode}
+          editorToolRailWidth={editorToolRailWidth}
+          hasEditorTabs={hasEditorTabs}
+          sidebarOpen={sidebarOpen}
+          onEditorToolRailWidthChange={setEditorToolRailWidth}
+          onOpenAgent={() => setWindowMode("agent")}
+          terminalDockSlot={editorTerminalDockSlot}
+        />
       ) : null}
       {(windowMode === "editor" || quickOpenOpen) && !agentSettingsPage ? (
         <LazyModuleBoundary

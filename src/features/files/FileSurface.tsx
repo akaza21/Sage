@@ -62,36 +62,31 @@ function selectBreadcrumbFolder(rootId: string, dir: string) {
   void s.revealFile({ rootId, relativePath: `${dir}/_` });
 }
 
-export function FileSurface({
-  tab,
-  readOnly = false,
-  hostHeader = false,
-}: {
+export function FileSurface(props: {
   tab: WorkbenchTab;
   readOnly?: boolean;
   hostHeader?: boolean;
 }) {
+  const { tab, readOnly = false, hostHeader = false } = props;
   const resource = tab.resource;
   const path = resource?.relativePath ?? tab.title;
-  if (resource && canPreviewBinaryImage(path)) {
-    return (
-      <Suspense fallback={<p role="status">Loading image preview...</p>}>
-        <ImageFileSurface
-          key={`${resource.rootId}\0${resource.relativePath}`}
-          resource={resource}
-          path={path}
-          hostHeader={hostHeader}
-          onSelectBreadcrumbFolder={
-            readOnly
-              ? undefined
-              : (dir) => selectBreadcrumbFolder(resource.rootId, dir)
-          }
-        />
-      </Suspense>
-    );
+  if (!resource || !canPreviewBinaryImage(path)) {
+    return <TextFileSurface {...props} />;
   }
   return (
-    <TextFileSurface tab={tab} readOnly={readOnly} hostHeader={hostHeader} />
+    <Suspense fallback={<p role="status">Loading image preview...</p>}>
+      <ImageFileSurface
+        key={`${resource.rootId}\0${resource.relativePath}`}
+        resource={resource}
+        path={path}
+        hostHeader={hostHeader}
+        onSelectBreadcrumbFolder={
+          readOnly
+            ? undefined
+            : (dir) => selectBreadcrumbFolder(resource.rootId, dir)
+        }
+      />
+    </Suspense>
   );
 }
 

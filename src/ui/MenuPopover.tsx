@@ -21,6 +21,7 @@ import {
   inFixedContainingBlock,
   type MenuPlacement,
   menuPopoverPosition,
+  observePopoverLayout,
   PopoverPlacementContext,
 } from "./menuPopoverPosition";
 import {
@@ -243,48 +244,7 @@ export function MenuPopover({
       !trigger.checkVisibility()
         ? hiddenTriggerRef.current()
         : measureRef.current();
-    const resizeObserver =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(updatePosition);
-    resizeObserver?.observe(popover);
-    const pane = trigger.closest(".agent-chat-pane, .agent-chat-center");
-    for (
-      let ancestor: HTMLElement | null = trigger;
-      ancestor;
-      ancestor = ancestor.parentElement
-    ) {
-      resizeObserver?.observe(ancestor);
-      if (ancestor === pane || ancestor === portalRoot) break;
-    }
-    const scrollAncestors: HTMLElement[] = [];
-    for (
-      let ancestor = trigger.parentElement;
-      ancestor &&
-      ancestor !== document.body &&
-      ancestor !== document.documentElement;
-      ancestor = ancestor.parentElement
-    ) {
-      const style = getComputedStyle(ancestor);
-      if (
-        /(auto|scroll|overlay)/.test(
-          `${style.overflow}${style.overflowX}${style.overflowY}`,
-        )
-      ) {
-        scrollAncestors.push(ancestor);
-        ancestor.addEventListener("scroll", updatePosition, { passive: true });
-      }
-    }
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, { passive: true });
-    return () => {
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition);
-      for (const ancestor of scrollAncestors) {
-        ancestor.removeEventListener("scroll", updatePosition);
-      }
-      resizeObserver?.disconnect();
-    };
+    return observePopoverLayout(popover, trigger, portalRoot, updatePosition);
   }, [open, portalRoot, triggerRef]);
 
   useLayoutEffect(() => {
