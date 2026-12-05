@@ -9,6 +9,10 @@ try {
     const d = document.documentElement;
     d.dataset.theme = d.style.colorScheme = s;
   }
+  const bg = localStorage.getItem("sage:resolved-bg");
+  if (bg && /^#[0-9a-f]{6}$/i.test(bg)) {
+    document.documentElement.style.background = bg;
+  }
 } catch {
   // Ignore unavailable storage during bootstrap.
 }

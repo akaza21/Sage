@@ -1,4 +1,5 @@
 import { memo, useContext, useState } from "react";
+import { useUiAppearanceStore } from "../../../app/uiAppearanceStore";
 import { type AgentArtifactOpenHandler } from "../../../domain/agentArtifact";
 import { ChevronRight } from "../../../ui/leanIcons";
 import { ToolItem } from "./ToolItem";
@@ -43,7 +44,11 @@ export const ToolActivityRollup = memo(
     /** A row inside an opened Worked-for row names its own file or command. */
     nested?: boolean;
   }) {
-    const [expanded, setExpanded] = useState(false);
+    const verbose = useUiAppearanceStore(
+      (s) => s.appearance.conversationSteps === "verbose",
+    );
+    const [manualExpanded, setManualExpanded] = useState<boolean | null>(null);
+    const expanded = manualExpanded ?? (!nested && verbose);
     const turnEnded = useContext(WorkedTurnTerminal);
     const current = liveToolItem(rollup.items, turnEnded);
     const label =
@@ -66,7 +71,10 @@ export const ToolActivityRollup = memo(
         data-activity-kind={rollup.kind}
         data-activity-state={state}
         open={expanded}
-        onToggle={(event) => setExpanded(event.currentTarget.open)}
+        onToggle={(event) => {
+          const next = event.currentTarget.open;
+          if (next !== expanded) setManualExpanded(next);
+        }}
       >
         <summary
           aria-label={[

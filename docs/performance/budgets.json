@@ -5,13 +5,13 @@
     "webInitialStaticClosureGzipBytes": 99200,
     "webPathJsGzipBytes": {
       "initial": 99200,
-      "agentOneChat": 211600,
+      "agentOneChat": 212600,
       "editorShell": 187377,
       "editorDiff": 190521,
       "editorSearch": 193112,
       "editorFile": 289989
     },
-    "webTotalJsGzipBytes": 469500,
+    "webTotalJsGzipBytes": 471000,
     "webTerminalLazyJsGzipBytes": 89900,
     "webSubagentLazyJsGzipBytes": 5580,
     "lazyFeatureChunks": [
@@ -256,6 +256,12 @@
         "maxGzipBytes": 7450,
         "maxCssGzipBytes": 1800,
         "reason": "Unified searchable Settings body (including artifact preferences) shared by Agent modal and Editor Settings tab."
+      },
+      {
+        "entry": "src/features/settings/AppearanceThemeCustomizer.tsx",
+        "maxGzipBytes": 3200,
+        "maxCssGzipBytes": 900,
+        "reason": "Appearance settings page (steps, theme/contrast/font, Dark/Light presets, color pickers, Code Preview, Advanced width/quota/motion); loads on Settings > Appearance."
       },
       {
         "entry": "src/features/settings/AgentHarnessSettings.tsx",

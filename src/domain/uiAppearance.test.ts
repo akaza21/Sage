@@ -6,22 +6,29 @@ import {
   UI_FONT_SIZES,
   UI_THEMES,
   admitUiAppearance,
+  normalizeHex,
   resolveUiTheme,
 } from "./uiAppearance";
 import { uiDensityCopy, uiThemeCopy } from "./uiAppearanceCopy";
 
 describe("ui appearance", () => {
   it("offers the bounded font size, density, and theme ramps", () => {
-    expect([...UI_FONT_SIZES]).toEqual([12, 13, 14, 16]);
+    expect([...UI_FONT_SIZES]).toEqual([12, 13, 14, 15, 16, 18]);
     expect([...UI_DENSITIES]).toEqual(["comfortable", "compact"]);
-    expect([...UI_THEMES]).toEqual(["dark", "light", "system"]);
+    expect([...UI_THEMES]).toEqual(["system", "light", "dark"]);
   });
 
   it("defaults to the reference body size at comfortable density and dark theme", () => {
-    expect(DEFAULT_UI_APPEARANCE).toEqual({
+    expect(DEFAULT_UI_APPEARANCE).toMatchObject({
       fontSize: 14,
       density: "comfortable",
       theme: "dark",
+      contrast: "default",
+      fontFamily: "googleSans",
+      conversationSteps: "default",
+      conversationWidth: "default",
+      showContextUsage: true,
+      reducedMotion: false,
     });
   });
 
@@ -31,12 +38,15 @@ describe("ui appearance", () => {
     ).toEqual(DEFAULT_UI_APPEARANCE);
     expect(admitUiAppearance(null)).toEqual(DEFAULT_UI_APPEARANCE);
     expect(admitUiAppearance(undefined)).toEqual(DEFAULT_UI_APPEARANCE);
+    expect(normalizeHex("#abc")).toBe("#AABBCC");
+    expect(normalizeHex("invalid")).toBeNull();
   });
 
   it("keeps admitted values and resolves system theme", () => {
     expect(
       admitUiAppearance({ fontSize: 16, density: "compact", theme: "light" }),
     ).toEqual({
+      ...DEFAULT_UI_APPEARANCE,
       fontSize: 16,
       density: "compact",
       theme: "light",

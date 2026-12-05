@@ -8,7 +8,7 @@
   --chat-column-gutter: var(--space-4);
   --chat-column-text-inset: var(--space-2);
   --chat-column-width: min(
-    768px,
+    var(--chat-column-max-width, 768px),
     calc(100cqw - var(--chat-column-gutter) - var(--chat-column-gutter))
   );
   --chat-column-start: calc((100cqw - var(--chat-column-width)) / 2);

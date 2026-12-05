@@ -1,3 +1,4 @@
+import { useUiAppearanceStore } from "../../app/uiAppearanceStore";
 import { lazyParts } from "./lazyParts";
 import type * as UsageChunk from "./ComposerUsageContext";
 import type { AcpUsageRequest } from "../../domain/acpUsage";
@@ -17,11 +18,15 @@ export function ComposerContext({
   usageRequest?: AcpUsageRequest | null;
   visible?: boolean;
 }) {
+  const showContextUsage = useUiAppearanceStore(
+    (s) => s.appearance.showContextUsage,
+  );
   if (
-    !usageRequest &&
-    (!usage ||
-      !Number.isSafeInteger(usage.contextWindow) ||
-      usage.contextWindow! <= 0)
+    !showContextUsage ||
+    (!usageRequest &&
+      (!usage ||
+        !Number.isSafeInteger(usage.contextWindow) ||
+        usage.contextWindow! <= 0))
   )
     return null;
   return (

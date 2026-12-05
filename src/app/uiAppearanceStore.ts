@@ -2,14 +2,17 @@ import { create } from "zustand";
 import {
   DEFAULT_UI_APPEARANCE,
   admitUiAppearance,
+  isDefaultThemeColors,
   resolveUiTheme,
   type ResolvedUiTheme,
+  type ThemeColors,
   type UiAppearance,
 } from "../domain/uiAppearance";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { createSettingWriter } from "./settingWriteQueue";
 
 export const RESOLVED_THEME_STORAGE_KEY = "sage:resolved-theme";
+export const RESOLVED_BG_STORAGE_KEY = "sage:resolved-bg";
 
 const appearanceError = (verb: string) =>
   `Appearance settings could not be ${verb}.`;
@@ -26,11 +29,57 @@ interface UiAppearanceStore {
 const writes = createSettingWriter<UiAppearance>(DEFAULT_UI_APPEARANCE);
 let detachSystem: (() => void) | null = null;
 
-function applyResolvedTheme(resolved: ResolvedUiTheme) {
+function accentInk(hex: string): string {
+  const w = [0.2126, 0.7152, 0.0722];
+  let sum = 0;
+  for (let i = 0; i < 3; i += 1) {
+    const ch = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255;
+    sum += w[i]! * (ch <= 0.04045 ? ch / 12.92 : ((ch + 0.055) / 1.055) ** 2.4);
+  }
+  return sum > 0.36 ? "#07111C" : "#FFFFFF";
+}
+
+function applyThemeColors(
+  d: HTMLElement,
+  resolved: ResolvedUiTheme,
+  colors: ThemeColors,
+): string | null {
+  const s = d.style;
+  if (isDefaultThemeColors(resolved, colors)) {
+    delete d.dataset.customTheme;
+    for (const k of [
+      "--custom-bg",
+      "--custom-fg",
+      "--custom-accent",
+      "--custom-accent-ink",
+    ])
+      s.removeProperty(k);
+    return null;
+  }
+  d.dataset.customTheme = "true";
+  s.setProperty("--custom-bg", colors.background);
+  s.setProperty("--custom-fg", colors.foreground);
+  s.setProperty("--custom-accent", colors.accent);
+  s.setProperty("--custom-accent-ink", accentInk(colors.accent));
+  return colors.background;
+}
+
+function applyResolvedTheme(
+  resolved: ResolvedUiTheme,
+  appearance: UiAppearance,
+) {
   const d = document.documentElement;
+  d.style.removeProperty("background");
   d.dataset.theme = d.style.colorScheme = resolved;
+  const customBg = applyThemeColors(
+    d,
+    resolved,
+    resolved === "light" ? appearance.lightTheme : appearance.darkTheme,
+  );
   try {
     localStorage.setItem(RESOLVED_THEME_STORAGE_KEY, resolved);
+    if (customBg) localStorage.setItem(RESOLVED_BG_STORAGE_KEY, customBg);
+    else localStorage.removeItem(RESOLVED_BG_STORAGE_KEY);
   } catch {
     // Storage may be unavailable in restricted contexts.
   }
@@ -73,19 +122,43 @@ useUiAppearanceStore.subscribe(({ appearance }, prev) => {
   if (appearance !== prev.appearance) projectUiAppearance(appearance);
 });
 
+const setAttr = (d: HTMLElement, key: string, value: string | null) => {
+  if (value) d.dataset[key] = value;
+  else delete d.dataset[key];
+};
+
 export function projectUiAppearance(appearance: UiAppearance) {
-  const style = document.documentElement.style;
-  style.setProperty("--font-size-md", `${appearance.fontSize}px`);
+  const d = document.documentElement;
+  const s = d.style;
+  s.setProperty("--font-size-md", `${appearance.fontSize}px`);
   const h = appearance.density === "compact" ? "28px" : "32px";
-  style.setProperty("--row-height-default", h);
-  style.setProperty("--control-height-default", h);
+  s.setProperty("--row-height-default", h);
+  s.setProperty("--control-height-default", h);
+  setAttr(
+    d,
+    "font",
+    appearance.fontFamily === "googleSans" ? null : appearance.fontFamily,
+  );
+  setAttr(
+    d,
+    "chatWidth",
+    appearance.conversationWidth === "default"
+      ? null
+      : appearance.conversationWidth,
+  );
+  setAttr(d, "contrast", appearance.contrast === "strong" ? "strong" : null);
+  setAttr(d, "reducedMotion", appearance.reducedMotion ? "true" : null);
+
   detachSystem?.();
   detachSystem = null;
   const mq = window.matchMedia?.("(prefers-color-scheme: light)") ?? null;
-  applyResolvedTheme(resolveUiTheme(appearance.theme, Boolean(mq?.matches)));
+  applyResolvedTheme(
+    resolveUiTheme(appearance.theme, Boolean(mq?.matches)),
+    appearance,
+  );
   if (appearance.theme === "system" && mq) {
     const onChange = () =>
-      applyResolvedTheme(resolveUiTheme("system", mq.matches));
+      applyResolvedTheme(resolveUiTheme("system", mq.matches), appearance);
     mq.addEventListener("change", onChange);
     detachSystem = () => mq.removeEventListener("change", onChange);
   }

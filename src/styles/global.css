@@ -807,6 +807,187 @@
   --term-bright-white: #111114;
 }
 
+/* Strong contrast overrides work on both default Dark and Light themes. */
+:root[data-contrast="strong"] {
+  --color-hairline: rgb(255 255 255 / 16%);
+  --color-hairline-strong: rgb(255 255 255 / 26%);
+  --color-text-secondary: #dcdee6;
+  --color-text-muted: #b0b2bc;
+  --color-text-placeholder: #a4a6b0;
+}
+
+:root[data-theme="light"][data-contrast="strong"] {
+  --color-hairline: rgb(17 17 20 / 20%);
+  --color-hairline-strong: rgb(17 17 20 / 32%);
+  --color-text-secondary: #22242a;
+  --color-text-muted: #3f424a;
+  --color-text-placeholder: #464952;
+}
+
+/* Custom Dark/Light theme palette derived in pure CSS from 3 user colors. */
+:root[data-custom-theme="true"] {
+  --color-card: var(--custom-bg);
+  --color-window: color-mix(in srgb, var(--custom-bg) 96%, var(--custom-fg));
+  --color-raised: color-mix(in srgb, var(--custom-bg) 92%, var(--custom-fg));
+  --color-row-selected: color-mix(
+    in srgb,
+    var(--custom-bg) 87%,
+    var(--custom-fg)
+  );
+  --color-panel-raised-hover: color-mix(
+    in srgb,
+    var(--custom-fg) 7.5%,
+    var(--color-raised)
+  );
+  --composer-frame: color-mix(in srgb, var(--custom-bg) 97%, var(--custom-fg));
+  --composer-fill: color-mix(in srgb, var(--custom-bg) 93%, var(--custom-fg));
+  --color-text-primary: var(--custom-fg);
+  --color-text-emphasis: var(--custom-fg);
+  --color-text-secondary: color-mix(
+    in srgb,
+    var(--custom-fg) 76%,
+    var(--custom-bg)
+  );
+  --color-text-muted: color-mix(
+    in srgb,
+    var(--custom-fg) 58%,
+    var(--custom-bg)
+  );
+  --color-text-placeholder: color-mix(
+    in srgb,
+    var(--custom-fg) 54%,
+    var(--custom-bg)
+  );
+  --color-text-disabled: color-mix(
+    in srgb,
+    var(--custom-fg) 40%,
+    var(--custom-bg)
+  );
+  --color-status-foreground: var(--custom-fg);
+  --color-hairline: color-mix(in srgb, var(--custom-fg) 8%, transparent);
+  --color-hairline-strong: color-mix(
+    in srgb,
+    var(--custom-fg) 13%,
+    transparent
+  );
+  --color-fill-hover: color-mix(in srgb, var(--custom-fg) 5%, transparent);
+  --color-fill-soft: color-mix(in srgb, var(--custom-fg) 8.5%, transparent);
+  --color-fill-active: color-mix(in srgb, var(--custom-fg) 12%, transparent);
+  --color-accent: var(--custom-accent);
+  --color-accent-hover: color-mix(
+    in srgb,
+    var(--custom-accent) 82%,
+    var(--custom-fg)
+  );
+  --color-accent-muted: color-mix(
+    in srgb,
+    var(--custom-accent) 22%,
+    var(--custom-bg)
+  );
+  --color-accent-text: color-mix(
+    in srgb,
+    var(--custom-accent) 68%,
+    var(--custom-fg)
+  );
+  --color-accent-foreground: var(--custom-accent-ink);
+  --color-selection: color-mix(
+    in srgb,
+    var(--custom-accent) 32%,
+    var(--custom-bg)
+  );
+  --doc-accent: var(--color-accent);
+  --doc-accent-hover: var(--color-accent-hover);
+  --doc-accent-muted: var(--color-accent-muted);
+  --doc-accent-foreground: var(--color-accent-foreground);
+  --doc-focus-ring: var(--color-accent);
+  --doc-selection: var(--color-selection);
+  --doc-selection-background: var(--color-selection);
+  --doc-selection-foreground: var(--custom-fg);
+  --doc-code-foreground: color-mix(
+    in srgb,
+    var(--custom-fg) 85%,
+    var(--custom-bg)
+  );
+  --doc-gutter-foreground: color-mix(
+    in srgb,
+    var(--custom-fg) 48%,
+    var(--custom-bg)
+  );
+  --doc-gutter-divider: var(--color-hairline);
+  --doc-active-line: var(--color-fill-hover);
+  --doc-caret: var(--custom-fg);
+}
+
+:root[data-theme="light"][data-custom-theme="true"] {
+  --color-window: color-mix(in srgb, var(--custom-bg) 95%, var(--custom-fg));
+  --color-raised: var(--custom-bg);
+  --color-row-selected: color-mix(
+    in srgb,
+    var(--custom-bg) 90%,
+    var(--custom-fg)
+  );
+  --color-panel-raised-hover: color-mix(
+    in srgb,
+    var(--custom-fg) 5%,
+    var(--color-raised)
+  );
+  --composer-frame: color-mix(in srgb, var(--custom-bg) 93%, var(--custom-fg));
+  --composer-fill: var(--custom-bg);
+}
+
+:root[data-contrast="strong"][data-custom-theme="true"] {
+  --color-hairline: color-mix(in srgb, var(--custom-fg) 18%, transparent);
+  --color-hairline-strong: color-mix(
+    in srgb,
+    var(--custom-fg) 28%,
+    transparent
+  );
+  --color-text-secondary: color-mix(
+    in srgb,
+    var(--custom-fg) 86%,
+    var(--custom-bg)
+  );
+  --color-text-muted: color-mix(
+    in srgb,
+    var(--custom-fg) 72%,
+    var(--custom-bg)
+  );
+  --color-text-placeholder: color-mix(
+    in srgb,
+    var(--custom-fg) 68%,
+    var(--custom-bg)
+  );
+}
+
+:root[data-font="system"] {
+  --font-family-ui:
+    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text",
+    "Segoe UI", sans-serif;
+  --font-family-agent: var(--font-family-ui);
+}
+
+:root[data-font="serif"] {
+  --font-family-ui: ui-serif, Georgia, Cambria, "Times New Roman", serif;
+  --font-family-agent: var(--font-family-ui);
+}
+
+:root[data-font="mono"] {
+  --font-family-ui: var(--font-family-mono);
+  --font-family-agent: var(--font-family-mono);
+}
+
+:root[data-chat-width="narrow"] {
+  --chat-column-max-width: 640px;
+}
+
+:root[data-chat-width="wide"] {
+  --chat-column-max-width: 960px;
+}
+
+:root[data-chat-width="fill"] {
+  --chat-column-max-width: 100cqw;
+}
+
 @supports not (backdrop-filter: blur(1px)) {
   :root {
     --glass-fill: #292d30;
@@ -1099,6 +1280,37 @@ textarea:disabled,
     animation-duration: 0s !important;
     animation-iteration-count: 1 !important;
   }
+}
+
+:root[data-reduced-motion="true"] {
+  --motion-duration-fast: 0ms;
+  --motion-duration-normal: 0ms;
+  --motion-duration-menu: 0ms;
+  --motion-duration-panel: 0ms;
+  --motion-duration-overview: 0ms;
+  --motion-duration-resizer-in: 0ms;
+  --motion-delay-resizer: 0ms;
+  --motion-duration-resizer-out: 0ms;
+  --motion-duration-pulse: 0ms;
+  --motion-duration-spin: 0ms;
+  --motion-duration-shimmer: 0ms;
+  --motion-duration-stream: 0ms;
+  --motion-duration-chevron: 0ms;
+  --motion-duration-row: 0ms;
+  --motion-stagger: 0ms;
+  --motion-duration-exit: 0ms;
+  --motion-duration-fade: 0ms;
+  --motion-duration-bounce: 0ms;
+  --motion-duration-indicator: 0ms;
+}
+
+:root[data-reduced-motion="true"] *,
+:root[data-reduced-motion="true"] *::before,
+:root[data-reduced-motion="true"] *::after {
+  scroll-behavior: auto;
+  transition-duration: 0s;
+  animation-duration: 0s;
+  animation-iteration-count: 1;
 }
 
 @media (forced-colors: active) {

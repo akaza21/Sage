@@ -183,7 +183,7 @@
 
 .switch:checked {
   --switch-track: var(--color-accent);
-  --switch-knob: var(--color-text-emphasis);
+  --switch-knob: var(--color-accent-foreground);
 }
 
 .switch:checked::before {

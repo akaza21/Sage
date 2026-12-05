@@ -43,7 +43,12 @@ describe("Sage Dark & Sage Light theme tokens and appearance admission", () => {
     expect(DEFAULT_UI_APPEARANCE.theme).toBe("dark");
     expect(
       admitUiAppearance({ fontSize: 14, density: "compact", theme: "light" }),
-    ).toEqual({ fontSize: 14, density: "compact", theme: "light" });
+    ).toEqual({
+      ...DEFAULT_UI_APPEARANCE,
+      fontSize: 14,
+      density: "compact",
+      theme: "light",
+    });
     expect(admitUiAppearance({ theme: "invalid" }).theme).toBe("dark");
     expect(resolveUiTheme("dark", true)).toBe("dark");
     expect(resolveUiTheme("light", false)).toBe("light");
