@@ -242,50 +242,6 @@ impl Workspace {
         })
     }
 
-    /// P-02 leaf-identity read. Unlike `read_text_file`, this never
-    /// canonicalizes the leaf and reopens it: component validation plus the
-    /// held-root walk compare the admitted final handle before reading it.
-    pub fn read_text_file_with_identity(
-        &self,
-        resource: &ResourceRef,
-        expected_file: RootIdentity,
-    ) -> AppResult<TextFile> {
-        if resource.root_id != self.root_id {
-            return Err(AppError::InvalidRequest(
-                "resource root does not match workspace".into(),
-            ));
-        }
-        validate_relative_path(&resource.relative_path, false)?;
-        let mut file = open_workspace_text_file(
-            &self.root,
-            self.root_identity,
-            &resource.relative_path,
-            Some(expected_file),
-        )?;
-        let metadata = file.metadata()?;
-        if metadata.len() > MAX_TEXT_FILE_BYTES {
-            return Err(AppError::ResourceLimit(format!(
-                "file exceeds the {} MiB text-view limit",
-                MAX_TEXT_FILE_BYTES / 1024 / 1024
-            )));
-        }
-        let bytes = read_text_bytes_bounded(&mut file)?;
-        let content = decode_text_bytes(bytes)?;
-        let line_ending = detect_line_ending(&content).into();
-        let modified_at = metadata
-            .modified()
-            .ok()
-            .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
-            .map(|duration| duration.as_millis() as u64);
-        Ok(TextFile {
-            resource: self.resource_unchecked(&resource.relative_path),
-            byte_len: content.len() as u64,
-            content,
-            line_ending,
-            modified_at,
-        })
-    }
-
     pub fn validate_resource(&self, resource: &ResourceRef, allow_root: bool) -> AppResult<String> {
         if resource.root_id != self.root_id {
             return Err(AppError::InvalidRequest(

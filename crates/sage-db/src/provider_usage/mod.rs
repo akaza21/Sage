@@ -133,6 +133,7 @@ impl ProviderUsageStore {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn merge_quota_window(
         &self,
         harness_id: &str,

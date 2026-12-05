@@ -9,11 +9,13 @@ use sage_acp_protocol::lifecycle::classify_terminal;
 #[cfg(test)]
 use super::SessionTerminalCommand;
 #[cfg(test)]
+use super::TurnMutationCommand;
+#[cfg(test)]
 use super::facts::next_projection_revision;
 #[cfg(test)]
 use super::state::{parse_session_state, session_state_text};
 use super::{
-    EntityMutation, FactPayload, MutationDisposition, StoreError, TurnMutationCommand,
+    EntityMutation, FactPayload, MutationDisposition, StoreError,
     facts::{append_fact_payload, entity_revision_from_i64, projection_from_i64},
 };
 
@@ -97,6 +99,7 @@ pub(crate) fn apply_session_terminal(
     Ok(applied(revision, projection))
 }
 
+#[cfg(test)]
 pub(crate) fn apply_turn_terminal(
     connection: &mut rusqlite::Connection,
     command: TurnMutationCommand,

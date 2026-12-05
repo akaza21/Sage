@@ -90,9 +90,7 @@ pub(crate) use activation_outcome::{
     AbortActivationCommand, ActivationAbortCategory, CompleteActivationCommand,
     FailActivationCommand, abort_activation, complete_activation, fail_activation,
 };
-pub(crate) use activity_ingress::{
-    ActivityIngressCommand, ActivityIngressMutation, apply_activity_ingress,
-};
+pub(crate) use activity_ingress::ActivityIngressCommand;
 #[cfg(test)]
 pub(crate) use adapter_batch::apply_adapter_inbound_batch;
 pub(crate) use adapter_batch::{
@@ -118,7 +116,7 @@ pub(crate) fn load_chat_page(
 ) -> Result<crate::acp::projection::AcpChatPage, StoreError> {
     load_chat_page_reserving(connection, project_id, chat_id, cursor, 0)
 }
-pub(crate) use item_ingress::{ItemIngressCommand, ItemIngressMutation, apply_item_ingress};
+pub(crate) use item_ingress::ItemIngressCommand;
 pub(crate) use mutations::{StoreMutation, StoreMutationResult};
 pub(crate) use paging::{RecoveryCandidate, load_recovery_candidates};
 pub(crate) use request_terminal::apply_request_state;
@@ -145,13 +143,16 @@ pub(crate) use sessions::{
 };
 pub(crate) use snapshots::{FilePairCommand, read_snapshot};
 pub(crate) use store_error::StoreError;
-#[cfg(test)]
-pub(crate) use terminal::apply_session_terminal;
-pub(crate) use terminal::apply_turn_terminal;
 pub(crate) use terminal_reason::recordable as recordable_terminal_reason;
 pub(crate) use terminalize::{terminalize_epoch, terminalize_recovery_epoch};
 pub(crate) use turn_undo::{
     TurnUndoneCommand, UndoneThread, pending_thread_rewind, record_turn_undone,
+};
+#[cfg(test)]
+pub(crate) use {
+    activity_ingress::{ActivityIngressMutation, apply_activity_ingress},
+    item_ingress::{ItemIngressMutation, apply_item_ingress},
+    terminal::{apply_session_terminal, apply_turn_terminal},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

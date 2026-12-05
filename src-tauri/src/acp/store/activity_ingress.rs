@@ -46,6 +46,7 @@ pub(crate) struct ActivityIngressMutation {
     pub entity: EntityMutation,
 }
 
+#[cfg(test)]
 pub(crate) fn apply_activity_ingress(
     connection: &mut rusqlite::Connection,
     command: ActivityIngressCommand,

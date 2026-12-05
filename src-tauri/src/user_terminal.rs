@@ -17,8 +17,10 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
+pub use output::TerminalOutputPage;
 use output::TerminalOutputSink;
-pub use output::{TerminalOutputPage, TerminalOutputSnapshot};
+#[cfg(test)]
+pub use output::TerminalOutputSnapshot;
 
 pub const MAX_PER_CHAT: usize = 4;
 pub const MAX_PER_PROJECT: usize = 16;
@@ -353,6 +355,7 @@ impl TerminalSessionPort {
         .await
     }
 
+    #[cfg(test)]
     pub async fn output_snapshot(
         &self,
         authority: &TerminalAuthority<'_>,

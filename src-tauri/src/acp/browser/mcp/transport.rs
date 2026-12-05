@@ -1,5 +1,6 @@
 //! Production admission remains deliberately separate.
 use super::{BrowserMcpError, BrowserMcpServer, BrowserMcpToken, read_bounded_line};
+#[cfg(test)]
 use crate::acp::browser::BrowserCapability;
 use sage_core::limits::BROWSER_LIMITS;
 use std::io::{BufRead, Write};
@@ -14,6 +15,7 @@ pub(crate) enum BrowserMcpSessionState {
     Ended,
 }
 
+#[cfg(any(windows, test))]
 fn now_ms() -> Result<u64, BrowserMcpError> {
     u64::try_from(sage_core::time::now_millis()).map_err(|_| BrowserMcpError::Unavailable)
 }
@@ -26,6 +28,7 @@ pub trait MessagePipe {
     fn write(&mut self, bytes: &[u8]) -> Result<(), BrowserMcpError>;
 }
 
+#[cfg(test)]
 pub fn serve_authenticated<P: BrowserCapability>(
     server: &mut BrowserMcpServer<P>,
     pipe: &mut impl MessagePipe,

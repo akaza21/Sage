@@ -76,14 +76,6 @@ pub enum BrowserCommand {
     },
 }
 
-impl BrowserCommand {
-    /// Whether this command needs a developer-mode grant rather than an
-    /// ordinary browser permission.
-    pub fn is_elevated(&self) -> bool {
-        matches!(self, Self::Cdp { .. })
-    }
-}
-
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ElementHandle(String);
@@ -256,14 +248,6 @@ pub struct BrowserResponse {
 }
 
 pub use super::pinned_error::BrowserCapability;
-
-pub fn admit_request_json(bytes: &[u8]) -> Result<BrowserRequest, BrowserFailure> {
-    admit_count(bytes.len(), BROWSER_LIMITS.request_bytes)?;
-    let request: BrowserRequest =
-        serde_json::from_slice(bytes).map_err(|_| BrowserFailure::InvalidRequest)?;
-    validate_request(&request)?;
-    Ok(request)
-}
 
 pub fn dispatch_json<P: BrowserCapability>(
     port: &mut P,

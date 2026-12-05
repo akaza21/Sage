@@ -87,6 +87,7 @@ pub(super) fn mutation_retained_bytes(mutation: &StoreMutation) -> usize {
                 + command.artifact_digest.len()
                 + command.category.as_str().len()
         }
+        #[cfg(test)]
         StoreMutation::TurnTerminal { command, .. } => {
             session_command_bytes(
                 command.project_id.as_str(),
@@ -137,6 +138,7 @@ pub(super) fn mutation_retained_bytes(mutation: &StoreMutation) -> usize {
             ) + command.turn_id.as_str().len()
                 + command.request_id.as_str().len()
         }
+        #[cfg(test)]
         StoreMutation::ItemIngress(command) => {
             session_command_bytes(
                 command.project_id.as_str(),
@@ -151,6 +153,7 @@ pub(super) fn mutation_retained_bytes(mutation: &StoreMutation) -> usize {
                 + command.payload_digest.len()
                 + LIMITS.wire.normalized_item_bytes as usize
         }
+        #[cfg(test)]
         StoreMutation::ActivityIngress(command) => {
             session_command_bytes(
                 command.project_id.as_str(),

@@ -103,10 +103,7 @@ pub(in crate::acp::bindings::pi::runtime) fn map_pi(error: AdapterError) -> Adap
 
 /// Pi sends a provider's words, not a code, so only unmistakable wording
 /// names a reason; anything else, a rate limit included, stays `Other`.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "failure_detail delegates to shared error_format")
-)]
+#[cfg(test)]
 fn terminal_reason(message: &str) -> TurnTerminalReason {
     let text = message.to_ascii_lowercase();
     let signed_out = [
