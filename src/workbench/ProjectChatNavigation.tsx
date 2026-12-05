@@ -35,7 +35,7 @@ import {
   isSideChatId,
   useParentChatStatus,
   useRailChatId,
-} from "./sideChatState";
+} from "../shared/state/sideChatState";
 import {
   isChatInSplitPair,
   useAgentChatSplitStore,

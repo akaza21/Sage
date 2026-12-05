@@ -5,7 +5,7 @@ import {
   collectChatTabIds,
   focusedAgentChatId,
   lastArtifactTabId,
-} from "./workbenchWindowMode";
+} from "../shared/state/workbenchWindowMode";
 
 describe("Agent visible chat selection", () => {
   it("collects and selects the last native-admitted tab", () => {

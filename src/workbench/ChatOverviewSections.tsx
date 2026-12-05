@@ -5,7 +5,7 @@ import type { AcpChatPage } from "../domain/acpProjection";
 import type { ArtifactSummary } from "../features/artifacts/types";
 import { openAgentArtifact } from "../app/openAgentArtifact";
 import { useSubagentPaneStore } from "../app/subagentPaneStore";
-import { openAgentPaneView } from "./agentPaneViewOpen";
+import { openAgentPaneView } from "../shared/state/agentPaneViewOpen";
 import type { TaskChange } from "./taskResourceProjection";
 
 export const MAX_COLLAPSED = 4;

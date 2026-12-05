@@ -3,7 +3,7 @@ import {
   isSideChatId,
   SIDE_CHAT_SPLIT,
   useSideChatState,
-} from "./sideChatState";
+} from "../shared/state/sideChatState";
 
 it("recognises only Rust-minted temporary Chat ids", () => {
   expect(isSideChatId("side-0b6f2b8e-6a3c-4b71-9d1e-2f9b3e7c5a10")).toBe(true);

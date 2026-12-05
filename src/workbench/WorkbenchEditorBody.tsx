@@ -8,7 +8,7 @@ import {
   EDITOR_TOOL_RAIL_WIDTH,
 } from "./workbenchSidebarResize";
 import { WorkbenchSidebarSplitter } from "./WorkbenchSidebarSplitter";
-import { EDITOR_CANVAS_KINDS } from "./workbenchWindowMode";
+import { EDITOR_CANVAS_KINDS } from "../shared/state/workbenchWindowMode";
 
 const loadEditorCanvas = () => import("./ActiveEditorCanvas");
 // The Editor's tab strip stays off the Agent startup path.

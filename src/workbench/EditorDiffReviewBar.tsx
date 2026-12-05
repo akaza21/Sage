@@ -14,7 +14,7 @@ import {
 import { useWorkbenchStore } from "../app/store";
 import { sameResource } from "../domain/resourceIdentity";
 import type { WorkbenchTab } from "../domain/workbench";
-import { returnToAgentMode } from "./workbenchWindowMode";
+import { returnToAgentMode } from "../shared/state/workbenchWindowMode";
 
 export function EditorDiffReviewCanvas({
   tab,

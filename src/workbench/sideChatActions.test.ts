@@ -107,8 +107,8 @@ import {
   closeSideChat,
   openSideChat,
   requestCloseSideChat,
-} from "./sideChatActions";
-import { useSideChatState } from "./sideChatState";
+} from "../shared/state/sideChatActions";
+import { useSideChatState } from "../shared/state/sideChatState";
 
 const quote = {
   turnId: "turn",

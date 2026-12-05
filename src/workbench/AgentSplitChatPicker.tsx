@@ -16,7 +16,7 @@ import { useAcpChatLiveSnapshot } from "../features/chat/acp/useAcpChatLiveSnaps
 import { TranscriptPart } from "../features/chat/transcriptLazy";
 import type { AgentChatCenterHeaderProps } from "./AgentChatCenterHeader";
 import { AgentNavigationPart } from "./agentNavigationLazy";
-import { isSideChatId } from "./sideChatState";
+import { isSideChatId } from "../shared/state/sideChatState";
 import {
   isPersistentChatId,
   useAgentChatSplitStore,

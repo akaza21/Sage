@@ -20,7 +20,10 @@ import type { WorkbenchTab } from "../domain/workbench";
 import { currentOrLatestTurn } from "../features/chat/acp/statusSemantics";
 import { itemOwnershipMatches } from "../features/chat/acp/turnOwnerHelpers";
 import { agentArtifactVisible } from "./agentArtifactAdmission";
-import { useArtifactSync, useChatArtifacts } from "./chatArtifactsStore";
+import {
+  useArtifactSync,
+  useChatArtifacts,
+} from "../shared/state/chatArtifactsStore";
 
 function hasFocusedChatStatsForTab(
   tab: WorkbenchTab,

@@ -11,9 +11,9 @@ import { useWorkbenchStore } from "../app/store";
 import { clearAgentChatOwner, pinAgentChatOwner } from "../app/agentChatOwner";
 import { clearAcpProjectionRegistry } from "../app/acpProjectionRegistry";
 import { AgentToolsContext, AgentToolsProvider } from "./AgentToolsProvider";
-import { useSideChatState } from "./sideChatState";
+import { useSideChatState } from "../shared/state/sideChatState";
 import { BrowserNewTab } from "../features/browser/BrowserNewTab";
-import { useAgentChangesState } from "./agentChangesState";
+import { useAgentChangesState } from "../shared/state/agentChangesState";
 
 vi.mock(import("../ports/nativeInvoke"), async (importOriginal) => ({
   ...(await importOriginal()),

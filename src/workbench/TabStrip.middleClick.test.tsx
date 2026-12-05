@@ -5,7 +5,7 @@ import { useWorkbenchStore } from "../app/store";
 import type { WorkbenchTab } from "../domain/workbench";
 import { DirtyTabDialog } from "./DirtyTabDialog";
 import { TabStrip } from "./TabStrip";
-import { EDITOR_CANVAS_KINDS } from "./workbenchWindowMode";
+import { EDITOR_CANVAS_KINDS } from "../shared/state/workbenchWindowMode";
 
 const initialState = useWorkbenchStore.getState();
 

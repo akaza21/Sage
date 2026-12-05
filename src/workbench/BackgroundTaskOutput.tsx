@@ -5,7 +5,7 @@ import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
 import { readBackgroundTaskOutput } from "../services/acpBackgroundTaskOutput";
 import { controlAcpSession } from "../services/acpSessionSurface";
 import { useUsageRequest } from "../features/chat/acp/useUsageRequest";
-import { useAgentPaneViews } from "./agentPaneViews";
+import { useAgentPaneViews } from "../shared/state/agentPaneViews";
 
 /** Characters the view keeps; older output scrolls out of it. */
 const KEPT_CHARS = 256 * 1024;

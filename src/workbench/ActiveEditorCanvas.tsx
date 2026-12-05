@@ -6,7 +6,7 @@ import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import { Notice } from "../ui/Notice";
 import { EditorWelcome } from "./EditorWelcome";
 import { renderFileOrDiffCanvas } from "./surfaceRegistry";
-import { isAgentArtifactTabKind } from "./workbenchWindowMode";
+import { isAgentArtifactTabKind } from "../shared/state/workbenchWindowMode";
 
 const loadSettingsSurface = () =>
   import("./SettingsSurface").then((m) => ({ default: m.SettingsSurface }));

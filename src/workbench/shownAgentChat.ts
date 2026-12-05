@@ -8,12 +8,12 @@ import {
   railChatIdIn,
   useSideChatState,
   type SideChatEntry,
-} from "./sideChatState";
+} from "../shared/state/sideChatState";
 import {
   collectChatTabIds,
   focusedAgentChatId,
   type AgentCenterScanTab,
-} from "./workbenchWindowMode";
+} from "../shared/state/workbenchWindowMode";
 
 function focusedRailChatId(input: {
   tabs: ReadonlyArray<AgentCenterScanTab>;

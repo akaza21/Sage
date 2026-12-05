@@ -5,7 +5,7 @@ import {
   AGENT_CENTER_CHAT_SCAN_LIMIT,
   type AgentCenterScanTab,
   agentCenterNeedsDraft,
-} from "./workbenchWindowMode";
+} from "../shared/state/workbenchWindowMode";
 
 describe("agentCenterNeedsDraft scan bounds", () => {
   it("scans no more than the 64-tab native layout maximum", () => {

@@ -11,17 +11,17 @@ import { sameRepository } from "../domain/diffIdentity";
 import { sameResource } from "../domain/resourceIdentity";
 import { sameAgentArtifactOwner } from "../domain/agentArtifact";
 import { agentDiffKey } from "../domain/agentDiffIdentity";
-import { useAgentChangesState } from "../workbench/agentChangesState";
+import { useAgentChangesState } from "../shared/state/agentChangesState";
 import {
   clearPaneOverlays,
   selectAgentPaneView,
-} from "../workbench/agentPaneViews";
+} from "../shared/state/agentPaneViews";
 import { useSubagentPaneStore } from "./subagentPaneStore";
 import type { RepositoryRef, ResourceRef } from "../domain/workbench";
 import {
   currentWorkbenchWindowMode,
   notifyEditorReviewActiveResource,
-} from "../workbench/workbenchWindowMode";
+} from "../shared/state/workbenchWindowMode";
 
 const get = useWorkbenchStore.getState;
 

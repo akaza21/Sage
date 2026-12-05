@@ -162,7 +162,7 @@ for (const owner of ["single", "parent", "side"] as const) {
     await page.evaluate(async (owner) => {
       const { useWorkbenchStore } = await import("/src/app/store.ts");
       const { useSideChatState } =
-        await import("/src/workbench/sideChatState.ts");
+        await import("/src/shared/state/sideChatState.ts");
       const parentId = useWorkbenchStore.getState().activeTabId!;
       if (owner !== "single") {
         await useWorkbenchStore.getState().createChat();
