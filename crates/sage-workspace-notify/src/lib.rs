@@ -21,10 +21,10 @@ mod git_relevance;
 mod relevance;
 mod tracked;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-pub(crate) mod unix;
-#[cfg(any(not(windows), test))]
-pub(crate) mod unix_events;
-pub(crate) mod watch;
+pub mod unix;
+#[cfg(any(not(windows), test, feature = "test-support"))]
+pub mod unix_events;
+pub mod watch;
 #[cfg(windows)]
 mod windows;
 
@@ -34,8 +34,8 @@ const MAX_IDENTIFIER_BYTES: usize = 512;
 const MAX_RESOURCE_PATH_BYTES: usize = 16 * 1024;
 const MAX_ROOTS: usize = 8;
 const MAX_WATCHES: usize = 8;
-pub(crate) const OVERFLOW_NOTIFY_ACTION: u32 = 8;
-pub(crate) const OVERFLOW_RELATIVE_PATH: &str = "lost-notices";
+pub const OVERFLOW_NOTIFY_ACTION: u32 = 8;
+pub const OVERFLOW_RELATIVE_PATH: &str = "lost-notices";
 /// Something changed inside the ignored folder the record names.
 pub(crate) const IGNORED_BELOW_NOTIFY_ACTION: u32 = 9;
 
@@ -85,7 +85,7 @@ pub struct WorkspaceNotifySession {
     queue: Vec<WorkspaceNotifyNotice>,
 }
 
-pub(crate) fn reject(code: &'static str) -> WorkspaceNotifyError {
+pub fn reject(code: &'static str) -> WorkspaceNotifyError {
     WorkspaceNotifyError { code }
 }
 
@@ -219,7 +219,7 @@ fn registry() -> std::sync::MutexGuard<'static, NotifyRegistry> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-pub(crate) fn cancel_all_workspace_watches() -> bool {
+pub fn cancel_all_workspace_watches() -> bool {
     for watch in registry().watches.values() {
         watch.cancelled.store(true, Ordering::Release);
     }
@@ -319,7 +319,7 @@ fn emit_queued_workspace_notices(
 /// Binds the watch `value` asks for and starts its root watchers, returning
 /// the watch's generation. `resolve_roots` turns the bound root IDs into
 /// their authenticated paths, and `emit` sends each batch of notices.
-pub(crate) fn watch_workspace_notify(
+pub fn watch_workspace_notify(
     value: &Value,
     resolve_roots: impl FnOnce(
         &str,

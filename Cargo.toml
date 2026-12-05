@@ -21,6 +21,7 @@ sage-process = { path = "crates/sage-process" }
 sage-test-support = { path = "crates/sage-test-support" }
 sage-voice = { path = "crates/sage-voice" }
 sage-workspace = { path = "crates/sage-workspace" }
+sage-workspace-notify = { path = "crates/sage-workspace-notify" }
 
 base64 = "=0.22.1"
 # Offline voice dictation (`crates/sage-voice`): cross-platform microphone

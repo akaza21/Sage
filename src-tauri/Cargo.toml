@@ -43,6 +43,7 @@ sage-images.workspace = true
 sage-process.workspace = true
 sage-voice.workspace = true
 sage-workspace.workspace = true
+sage-workspace-notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -67,6 +68,7 @@ sage-git = { workspace = true, features = ["test-support"] }
 sage-images = { workspace = true, features = ["test-support"] }
 sage-test-support.workspace = true
 sage-workspace = { workspace = true, features = ["test-support"] }
+sage-workspace-notify = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc.workspace = true

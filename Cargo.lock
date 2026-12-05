@@ -3230,6 +3230,7 @@ dependencies = [
  "sage-test-support",
  "sage-voice",
  "sage-workspace",
+ "sage-workspace-notify",
  "serde",
  "serde_json",
  "sha2",
@@ -3386,6 +3387,23 @@ dependencies = [
  "uuid",
  "windows 0.61.3",
  "windows-core 0.61.2",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "sage-workspace-notify"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "sage-core",
+ "sage-git",
+ "sage-test-support",
+ "sage-workspace",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 

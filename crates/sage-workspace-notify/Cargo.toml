@@ -1,0 +1,39 @@
+[package]
+name = "sage-workspace-notify"
+description = "Sage's native Project file watcher behind workspace-notify-v2."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+sage-core.workspace = true
+sage-git.workspace = true
+sage-workspace.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+sage-git = { workspace = true, features = ["test-support"] }
+sage-test-support.workspace = true
+sage-workspace = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[features]
+default = []
+# Test-only helpers the app's tests use. Enabled only from
+# `[dev-dependencies]`, never from `[dependencies]`.
+test-support = []

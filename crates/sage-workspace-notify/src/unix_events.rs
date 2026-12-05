@@ -1,18 +1,20 @@
 #[cfg(any(target_os = "linux", test))]
 use std::collections::HashMap;
+#[cfg(any(not(windows), test))]
 use std::path::{Path, PathBuf};
 
+#[cfg(any(not(windows), test))]
+use super::reject;
 use super::{
-    OVERFLOW_NOTIFY_ACTION, OVERFLOW_RELATIVE_PATH, WorkspaceNotifyError, reject,
-    relative_from_notify_name,
+    OVERFLOW_NOTIFY_ACTION, OVERFLOW_RELATIVE_PATH, WorkspaceNotifyError, relative_from_notify_name,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(
-    not(any(target_os = "linux", test)),
-    expect(dead_code, reason = "only inotify reports creates and renames")
+    not(any(target_os = "linux", test, feature = "test-support")),
+    allow(dead_code, reason = "only inotify reports creates and renames")
 )]
-pub(crate) enum UnixWatchKind {
+pub enum UnixWatchKind {
     Created,
     Deleted,
     Changed,
@@ -21,7 +23,7 @@ pub(crate) enum UnixWatchKind {
     Overflow,
 }
 
-pub(crate) fn unix_watch_delivery(
+pub fn unix_watch_delivery(
     name: Option<&str>,
     kind: UnixWatchKind,
 ) -> Result<(String, u32), WorkspaceNotifyError> {
@@ -266,11 +268,13 @@ pub(super) fn unix_watch_deliveries_from_inotify_bytes(
     }
 }
 
+#[cfg(any(not(windows), test))]
 pub(super) const MAX_UNIX_WATCH_DIRECTORIES: usize = 4096;
 
 /// Directories pruned from Unix recursive watches so inotify descriptors are not
 /// spent on heavy build/cache trees (`.git` and `node_modules` are also skipped
 /// by `skip_workspace_directory_name`).
+#[cfg(any(not(windows), test))]
 const EXTRA_IGNORED_WATCH_DIRS: &[&str] = &[
     "target",
     "dist",
@@ -281,6 +285,7 @@ const EXTRA_IGNORED_WATCH_DIRS: &[&str] = &[
     "__pycache__",
 ];
 
+#[cfg(any(not(windows), test))]
 pub(super) fn skip_unix_watch_directory_name(name: &std::ffi::OsStr) -> bool {
     sage_workspace::directory_skip::skip_workspace_directory_name(name)
         || name
@@ -293,14 +298,17 @@ pub(super) fn unix_workspace_notify_supported() -> bool {
     cfg!(any(target_os = "macos", target_os = "linux"))
 }
 
+#[cfg(any(not(windows), test))]
 pub(super) const MAX_UNIX_WATCH_ENTRIES: u64 = sage_workspace::file_walk::MAX_WORKSPACE_FILES;
 
+#[cfg(any(not(windows), test))]
 pub(super) fn bounded_watch_directories(
     root: &Path,
 ) -> Result<(Vec<PathBuf>, bool), WorkspaceNotifyError> {
     bounded_watch_directories_within(root, MAX_UNIX_WATCH_ENTRIES, MAX_UNIX_WATCH_DIRECTORIES)
 }
 
+#[cfg(any(not(windows), test))]
 fn bounded_watch_directories_within(
     root: &Path,
     max_entries: u64,

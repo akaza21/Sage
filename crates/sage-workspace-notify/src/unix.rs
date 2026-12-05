@@ -58,7 +58,7 @@ pub(crate) fn prepare_watch(directories: &[PathBuf]) -> std::io::Result<linux::P
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn run_prepared(
+pub fn run_prepared(
     prepared: macos::Prepared,
     cancelled: &AtomicBool,
     deliver: &mut impl FnMut(String, u32),
@@ -67,7 +67,7 @@ pub(crate) fn run_prepared(
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn run_prepared(
+pub fn run_prepared(
     prepared: linux::Prepared,
     cancelled: &AtomicBool,
     deliver: &mut impl FnMut(String, u32),
@@ -76,15 +76,15 @@ pub(crate) fn run_prepared(
 }
 
 #[cfg(target_os = "macos")]
-mod macos;
+pub mod macos;
 
 #[cfg(target_os = "macos")]
-pub(crate) fn prepare_editor_watch(path: &std::path::Path) -> std::io::Result<macos::Prepared> {
+pub fn prepare_editor_watch(path: &std::path::Path) -> std::io::Result<macos::Prepared> {
     macos::prepare_editor(path)
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn prepare_editor_watch(path: &std::path::Path) -> std::io::Result<linux::Prepared> {
+pub fn prepare_editor_watch(path: &std::path::Path) -> std::io::Result<linux::Prepared> {
     let parent = path.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "editor watch parent")
     })?;
@@ -92,7 +92,7 @@ pub(crate) fn prepare_editor_watch(path: &std::path::Path) -> std::io::Result<li
 }
 
 #[cfg(target_os = "linux")]
-mod linux {
+pub mod linux {
     use super::{AtomicBool, Ordering, unix_events};
     use sage_workspace::{directory_skip::skip_workspace_directory_name, file_walk::walk_over_cap};
     use std::{
@@ -142,7 +142,7 @@ mod linux {
 
     type FolderId = (u64, u64);
 
-    pub(crate) struct Prepared {
+    pub struct Prepared {
         fd: c_int,
         root: PathBuf,
         /// A rewatch that finds anything else at the root's path stops the watch.

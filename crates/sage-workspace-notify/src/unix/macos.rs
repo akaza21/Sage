@@ -79,7 +79,7 @@ struct Target {
     missing_notified: bool,
 }
 
-pub(crate) struct Prepared {
+pub struct Prepared {
     kq: OwnedFd,
     directories: Vec<File>,
     target: Option<Target>,
