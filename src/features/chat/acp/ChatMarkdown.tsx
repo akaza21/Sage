@@ -30,13 +30,13 @@ import {
 } from "../../../app/openAgentArtifact";
 import { FileText, Folder, Globe2 } from "../../../ui/leanIcons";
 import { useWorkbenchStore } from "../../../app/store";
-import { openPaneBrowser } from "../../../workbench/openPaneBrowser";
+import { openPaneBrowser } from "../../../shared/state/openPaneBrowser";
 import {
   findMatchingChatArtifact,
   inlineCandidatesFor,
   openChatArtifactView,
 } from "../../../workbench/chatArtifactLinks";
-import { useChatArtifacts } from "../../../workbench/chatArtifactsStore";
+import { useChatArtifacts } from "../../../shared/state/chatArtifactsStore";
 import { MermaidFigureBoundary } from "./MermaidFigureBoundary";
 import { ChatCodeBlock } from "./ChatCodeBlock";
 import type { StreamRuns } from "./streamTail";

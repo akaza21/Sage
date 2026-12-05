@@ -1,7 +1,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 
 import type { AgentSessionChrome } from "../../app/agentChatOwner";
-import { useSideChatState } from "../../workbench/sideChatState";
+import { useSideChatState } from "../../shared/state/sideChatState";
 
 type Published = Omit<AgentSessionChrome, "chatId" | "actions">;
 

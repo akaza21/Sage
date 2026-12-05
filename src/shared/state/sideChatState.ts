@@ -1,6 +1,6 @@
 import { create } from "zustand";
-import { draftShownFor } from "../app/newChatDraftSlice";
-import { useWorkbenchStore } from "../app/store";
+import { draftShownFor } from "../../app/newChatDraftSlice";
+import { useWorkbenchStore } from "../../app/store";
 
 /** Rust owns temporary chats; this is the disposable mirror. */
 export interface SideChatEntry {

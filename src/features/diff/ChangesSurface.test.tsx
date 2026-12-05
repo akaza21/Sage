@@ -12,7 +12,7 @@ import {
 import { useWorkbenchStore } from "../../app/store";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { acpDesktop } from "../../services/acpDesktop";
-import { useAgentChangesState } from "../../workbench/agentChangesState";
+import { useAgentChangesState } from "../../shared/state/agentChangesState";
 import {
   OPEN_REVIEW_IN_EDITOR_EVENT,
   type OpenReviewInEditorPayload,

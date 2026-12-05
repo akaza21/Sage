@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { create } from "zustand";
-import { useWorkbenchStore } from "../app/store";
-import { useSubagentPaneStore } from "../app/subagentPaneStore";
+import { useWorkbenchStore } from "../../app/store";
+import { useSubagentPaneStore } from "../../app/subagentPaneStore";
 import { useAgentChangesState } from "./agentChangesState";
 
 /**

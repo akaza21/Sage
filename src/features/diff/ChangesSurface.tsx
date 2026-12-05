@@ -4,7 +4,7 @@ import { useWorkbenchStore } from "../../app/store";
 import type { AcpChatPage } from "../../domain/acpProjection";
 import { resourceKey } from "../../domain/resourceIdentity";
 import { isTauriRuntime } from "../../ports/desktopRuntime";
-import { useAgentChangesState } from "../../workbench/agentChangesState";
+import { useAgentChangesState } from "../../shared/state/agentChangesState";
 import { useTurnWorkspaceChanges } from "../chat/acp/turnWorkspaceBridge";
 import {
   latestCurrentSessionTurn,

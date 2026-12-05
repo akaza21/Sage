@@ -1,5 +1,5 @@
 import type { HarnessDefinition } from "../../../domain/harness";
-import type { WorkbenchWindowMode } from "../../../workbench/workbenchWindowMode";
+import type { WorkbenchWindowMode } from "../../../shared/state/workbenchWindowMode";
 
 export interface RendererRecreationCollectorCandidate {
   windowMode: WorkbenchWindowMode;

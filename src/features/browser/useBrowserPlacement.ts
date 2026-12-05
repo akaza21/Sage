@@ -3,7 +3,7 @@ import {
   nativePageOverlapped,
   subscribeNativePageLayers,
 } from "../../ui/nativePageLayers";
-import { subscribeWorkbenchWindowMode } from "../../workbench/workbenchWindowMode";
+import { subscribeWorkbenchWindowMode } from "../../shared/state/workbenchWindowMode";
 import { browserErrorMessage } from "./browserTabEvents";
 import {
   coverBrowser,

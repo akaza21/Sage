@@ -1,6 +1,6 @@
 import type { AcpChatPage, TurnProjection } from "../../domain/acp";
 import { decodeSessionSurface } from "../../services/acpSessionSurface";
-import { isSideChatId } from "../../workbench/sideChatState";
+import { isSideChatId } from "../../shared/state/sideChatState";
 
 /** Only an open menu folds the bounded page; closed rows retain no summary. */
 function conversationState(page: AcpChatPage) {

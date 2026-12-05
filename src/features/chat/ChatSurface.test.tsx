@@ -45,7 +45,7 @@ import { desktop } from "../../services/desktop";
 import { settleLazyModules } from "../../test/settleLazyModules";
 import { resetHarnessSignInForTest } from "../harness/harnessSignIn";
 import { HarnessAccountMenu } from "../harness/HarnessSignInStatus";
-import { useSideChatState } from "../../workbench/sideChatState";
+import { useSideChatState } from "../../shared/state/sideChatState";
 import { Workbench } from "../../workbench/Workbench";
 import { AgentChatRuntimeHarness } from "../../test/AgentChatRuntimeHarness";
 import { AgentChatPanes } from "../../workbench/AgentChatPanes";

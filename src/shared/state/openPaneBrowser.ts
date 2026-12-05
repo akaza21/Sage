@@ -1,7 +1,7 @@
 import { create } from "zustand";
-import { useWorkbenchStore } from "../app/store";
-import type { WorkbenchTab } from "../domain/workbench";
-import { isTauriRuntime } from "../ports/nativeInvoke";
+import { useWorkbenchStore } from "../../app/store";
+import type { WorkbenchTab } from "../../domain/workbench";
+import { isTauriRuntime } from "../../ports/nativeInvoke";
 
 export const useBrowserPaneError = create(() => ({
   error: null as { projectId: string; message: string } | null,

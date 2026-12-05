@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useStore } from "zustand";
 import { acpProjectionStoreFor } from "../../../app/acpProjectionRegistry";
-import { openBackgroundTaskView } from "../../../workbench/agentPaneViewOpen";
+import { openBackgroundTaskView } from "../../../shared/state/agentPaneViewOpen";
 import { decodeSessionSurface } from "../../../services/acpSessionSurface";
 import { FileRewindPreview, useFileRewindPreview } from "../FileRewindPreview";
 import "./session-surface.css";

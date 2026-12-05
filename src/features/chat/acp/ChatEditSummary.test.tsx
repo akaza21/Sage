@@ -11,7 +11,7 @@ import { snapshotPage } from "../../../app/agentDiff.fixture";
 import { acpBackgroundTerminals } from "../../../services/acpBackgroundTerminals";
 import { acpDesktop } from "../../../services/acpDesktop";
 import { resourceKey } from "../../../domain/resourceIdentity";
-import { useAgentChangesState } from "../../../workbench/agentChangesState";
+import { useAgentChangesState } from "../../../shared/state/agentChangesState";
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import * as fileChip from "./chatFileChip";
 

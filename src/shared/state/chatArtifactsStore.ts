@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { create } from "zustand";
-import type { ArtifactSummary } from "../features/artifacts/types";
+import type { ArtifactSummary } from "../../features/artifacts/types";
 
 const EMPTY_ARTIFACTS: readonly ArtifactSummary[] = [];
 
@@ -47,7 +47,7 @@ export function useArtifactSync(
     if (!projectId || !chatId) return;
     let disposed = false;
     let release = () => {};
-    void import("../features/artifacts/artifactSync").then(
+    void import("../../features/artifacts/artifactSync").then(
       ({ retainArtifactEventSync, syncArtifactsForChat }) => {
         if (disposed) return;
         release = retainArtifactEventSync();

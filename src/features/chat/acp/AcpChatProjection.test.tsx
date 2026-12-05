@@ -22,7 +22,7 @@ import { AcpChatProjection as Projection } from "./AcpChatProjection";
 import { page, textItem } from "./acpProjection.fixture";
 import { MAX_AGENT_EDIT_SUMMARY_FILES } from "./agentEditSummary";
 import { projectTaskResources } from "../../../workbench/taskResourceProjection";
-import { useAgentPaneViews } from "../../../workbench/agentPaneViews";
+import { useAgentPaneViews } from "../../../shared/state/agentPaneViews";
 import createdFileEvent from "./createdFileEvent.fixture.json";
 
 function AcpChatProjection(props: ComponentProps<typeof Projection>) {

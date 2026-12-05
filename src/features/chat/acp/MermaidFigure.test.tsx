@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useAgentPaneViews } from "../../../workbench/agentPaneViews";
+import { useAgentPaneViews } from "../../../shared/state/agentPaneViews";
 import MermaidEntry, { MermaidFigure } from "./MermaidFigure";
 
 const mermaidMock = vi.hoisted(() => ({

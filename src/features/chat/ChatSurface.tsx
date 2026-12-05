@@ -21,7 +21,7 @@ import {
 } from "./acp";
 import { useComposerFocusHotkey } from "./composerChrome";
 import { lazyParts } from "./lazyParts";
-import { isSideChatId } from "../../workbench/sideChatState";
+import { isSideChatId } from "../../shared/state/sideChatState";
 import { isNewProjectChat } from "./newProjectChat";
 import { useAgentSessionChromePublisher } from "./useAgentSessionChromePublisher";
 import { useApprovalSlot } from "./useApprovalSlot";
