@@ -61,7 +61,7 @@ const reviewedSpawnModules = new Map([
   ],
   ["src-tauri/src/acp/bindings/pi/probe.rs", "Bounded Pi model probe"],
   [
-    "src-tauri/src/acp/bindings/native_probe.rs",
+    "src-tauri/src/acp/core/native_probe.rs",
     "Bounded passive model probe stdio exchange for Pi and Claude Code",
   ],
   [
@@ -73,7 +73,7 @@ const reviewedSpawnModules = new Map([
     "Admitted Pi title launch with the main session's configuration",
   ],
   [
-    "src-tauri/src/acp/bindings/title_process.rs",
+    "src-tauri/src/acp/core/title_process.rs",
     "Bounded no-session Pi and Claude Code title process with tree cleanup",
   ],
   [
@@ -618,7 +618,7 @@ function productionLineCount(source) {
 for (const file of productionFiles) {
   const source = await readFile(path.join(root, file), "utf8");
   if (
-    file.startsWith("src-tauri/src/acp/transport/") &&
+    file.startsWith("src-tauri/src/acp/core/transport/") &&
     source.includes("#![allow(dead_code")
   ) {
     fail(`${file} must not use module-wide dead-code suppression.`);
