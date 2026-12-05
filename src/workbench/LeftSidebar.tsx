@@ -35,13 +35,13 @@ import {
   expandAgentRailSection,
   useAgentRailViewPrefs,
 } from "./agentRailViewPrefs";
-import type * as CreateProjectChunk from "./CreateProjectDialog";
+import type * as CreateProjectChunk from "../features/chat/CreateProjectDialog";
 import { useRailChatId } from "./sideChatState";
 const ArchiveNoticePart = lazyParts<typeof ArchiveNoticeChunk>(
   () => import("./AgentRailArchiveNotice"),
 );
 const CreateProjectPart = lazyParts<typeof CreateProjectChunk>(
-  () => import("./CreateProjectDialog"),
+  () => import("../features/chat/CreateProjectDialog"),
 );
 
 export function ChatSearchGate({

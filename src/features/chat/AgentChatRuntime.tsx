@@ -1,11 +1,11 @@
-import { useWorkbenchStore } from "../app/store";
+import { useWorkbenchStore } from "../../app/store";
 import { useMemo } from "react";
-import { ChatQueueOwner } from "../features/chat/ChatQueueOwner";
-import { AcpProjectionOwnerContext } from "../features/chat/acp/AcpProjectionOwnerContext";
-import { useAcpChatProjection } from "../features/chat/acp/useAcpChatProjection";
-import { useAgentChatFocus } from "../app/agentChatOwner";
-import { useAgentSettingsState } from "../features/settings/agentSettingsState";
-import { useDocumentVisible } from "../ui/useDocumentVisible";
+import { ChatQueueOwner } from "./ChatQueueOwner";
+import { AcpProjectionOwnerContext } from "./acp/AcpProjectionOwnerContext";
+import { useAcpChatProjection } from "./acp/useAcpChatProjection";
+import { useAgentChatFocus } from "../../app/agentChatOwner";
+import { useAgentSettingsState } from "../settings/agentSettingsState";
+import { useDocumentVisible } from "../../ui/useDocumentVisible";
 
 function ChatProjectionOwner({
   chatId,

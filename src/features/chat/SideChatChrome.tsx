@@ -1,24 +1,24 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "zustand";
-import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
-import { useWorkbenchStore } from "../app/store";
-import { ModalDialog } from "../ui/ModalDialog";
-import { lucideIcon } from "../ui/leanIconCore";
-import { X } from "../ui/leanIcons";
-import { acpDesktop } from "../services/acpDesktop";
+import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
+import { useWorkbenchStore } from "../../app/store";
+import { ModalDialog } from "../../ui/ModalDialog";
+import { lucideIcon } from "../../ui/leanIconCore";
+import { X } from "../../ui/leanIcons";
+import { acpDesktop } from "../../services/acpDesktop";
 import {
   cancelCloseSideChat,
   closeSideChat,
   requestCloseSideChat,
-} from "./sideChatActions";
+} from "../../shared/state/sideChatActions";
 import {
   MAX_SIDE_CHATS,
   useSideChatState,
   type SideChatEntry,
-} from "./sideChatState";
-import { useAcpChatLiveSnapshot } from "../features/chat/acp/useAcpChatLiveSnapshot";
-import { invokeNative, isTauriRuntime } from "../ports/nativeInvoke";
-import "../features/chat/transcript-interactions.css";
+} from "../../shared/state/sideChatState";
+import { useAcpChatLiveSnapshot } from "./acp/useAcpChatLiveSnapshot";
+import { invokeNative, isTauriRuntime } from "../../ports/nativeInvoke";
+import "./transcript-interactions.css";
 
 const MessageCirclePlus = lucideIcon("message-circle-plus", [
   "M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719",

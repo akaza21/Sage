@@ -1,37 +1,37 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { hideBrowser } from "../ports/nativeBrowserPort";
-import { isTauriRuntime } from "../ports/nativeInvoke";
+import { hideBrowser } from "../../ports/nativeBrowserPort";
+import { isTauriRuntime } from "../../ports/nativeInvoke";
 import { useStore } from "zustand";
-import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
-import { useAgentArtifactAdmissionStore } from "../app/agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "../app/agentArtifactFollowStore";
+import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
+import { useAgentArtifactAdmissionStore } from "../../app/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "../../app/agentArtifactFollowStore";
 import {
   agentArtifactOwnerIsCurrent,
   openAgentArtifact,
-} from "../app/openAgentArtifact";
-import { useWorkbenchStore } from "../app/store";
+} from "../../app/openAgentArtifact";
+import { useWorkbenchStore } from "../../app/store";
 import {
   ownerFromFocusedPage,
   validFocusedSubagentPage,
-} from "../app/subagentPaneStore";
-import { ModalDialog } from "../ui/ModalDialog";
-import { resourceKey } from "../domain/resourceIdentity";
+} from "../../app/subagentPaneStore";
+import { ModalDialog } from "../../ui/ModalDialog";
+import { resourceKey } from "../../domain/resourceIdentity";
 import {
   pinAgentChatOwner,
   pinnedAgentChatOwner,
   usePinnedAgentChatOwner,
-} from "../app/agentChatOwner";
-import { useSideChatState } from "./sideChatState";
+} from "../../app/agentChatOwner";
+import { useSideChatState } from "../../shared/state/sideChatState";
 import type {
   AgentLaunch,
   AgentToolLaunch,
   AgentToolRequest,
-} from "./AgentToolsProvider";
-import { lazyParts } from "../features/chat/lazyParts";
-import type * as ImportChunk from "../features/chat/ImportedHistory";
+} from "../../shared/state/agentToolsContext";
+import { lazyParts } from "../chat/lazyParts";
+import type * as ImportChunk from "../chat/ImportedHistory";
 import "./agent-tool-panel.css";
-import { useAgentChangesState } from "./agentChangesState";
-import { useSubagentPaneStore } from "../app/subagentPaneStore";
+import { useAgentChangesState } from "../../shared/state/agentChangesState";
+import { useSubagentPaneStore } from "../../app/subagentPaneStore";
 
 import {
   agentToolResources,
@@ -72,7 +72,7 @@ export async function launchSideChat(
     return;
   }
   const { readTranscriptQuote, openSideChat } =
-    await import("../features/chat/TranscriptInteractions");
+    await import("../chat/TranscriptInteractions");
   if (
     staleLaunchOwner(
       useWorkbenchStore.getState(),
@@ -105,7 +105,7 @@ function launchRequest(launch: AgentToolLaunch): AgentToolRequest | null {
 }
 
 const ImportPart = lazyParts<typeof ImportChunk>(
-  () => import("../features/chat/ImportedHistory"),
+  () => import("../chat/ImportedHistory"),
 );
 
 export function AgentToolHost({ launch }: { launch: AgentLaunch }) {

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { whenIdle } from "../../ui/whenIdle";
+import { preloadWorkbenchChatRowMenu } from "../../shared/state/workbenchSlots";
 import { ComposerOptionsPart, preloadChatHandoffControl } from "./lazyParts";
 import { SlashPart } from "./composerLazyParts";
 
@@ -16,9 +17,7 @@ export function preloadComposerLazyChunks(): void {
   void preloadChatAccess().catch(() => undefined);
   void SlashPart.preload().catch(() => undefined);
   void ComposerOptionsPart.preload().catch(() => undefined);
-  void import("../../workbench/ProjectChatActionPopover").catch(
-    () => undefined,
-  );
+  void preloadWorkbenchChatRowMenu().catch(() => undefined);
   void preloadChatHandoffControl().catch(() => undefined);
 }
 

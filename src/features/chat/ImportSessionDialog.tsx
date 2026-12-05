@@ -2,19 +2,19 @@ import { useEffect, useId, useRef, useState } from "react";
 import {
   commitIdentityChatResult,
   createChatTransitionContext,
-} from "../app/chatTransitions";
-import { currentProjectLayout } from "../app/projectProjection";
-import { useWorkbenchStore } from "../app/store";
-import { errorMessage } from "../domain/errors";
-import { dayTimeLabel } from "../features/chat/chatTimestamp";
+} from "../../app/chatTransitions";
+import { currentProjectLayout } from "../../app/projectProjection";
+import { useWorkbenchStore } from "../../app/store";
+import { errorMessage } from "../../domain/errors";
+import { dayTimeLabel } from "./chatTimestamp";
 import {
   canListMoreSessions,
   importNativeSession,
   listNativeSessions,
   type ImportLister,
   type NativeSessionSummary,
-} from "../services/nativeSessionImport";
-import { ModalDialog } from "../ui/ModalDialog";
+} from "../../services/nativeSessionImport";
+import { ModalDialog } from "../../ui/ModalDialog";
 
 async function openSession(
   session: NativeSessionSummary,

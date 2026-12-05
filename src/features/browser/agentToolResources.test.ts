@@ -1,10 +1,10 @@
 import { expect, it } from "vitest";
-import type { AcpChatPage } from "../domain/acp";
+import type { AcpChatPage } from "../../domain/acp";
 import type {
   AgentArtifactAdmission,
   AgentArtifactOwner,
-} from "../domain/agentArtifact";
-import type { WorkbenchTab } from "../domain/workbench";
+} from "../../domain/agentArtifact";
+import type { WorkbenchTab } from "../../domain/workbench";
 import { agentToolResources } from "./agentToolResources";
 
 const owner = {

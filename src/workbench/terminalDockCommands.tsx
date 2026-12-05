@@ -10,10 +10,6 @@ import {
 } from "../domain/keymapRegistry";
 import { usesMetaModifier } from "../ui/shortcutLabel";
 
-// The composer reads and ends a dock it opened through this lazy chunk, so
-// the store stays in it rather than in a shared chunk.
-export { useTerminalDockStore };
-
 export function connectTerminalDock(
   blocked: () => boolean,
   onChange: (snapshot: TerminalDockProjection) => void,

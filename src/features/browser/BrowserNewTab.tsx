@@ -13,7 +13,7 @@ import { MenuPopover } from "../../ui/MenuPopover";
 import type { BrowserSuggestedSites } from "./browserSuggestions";
 import { BrowserFavicon } from "./browserFavicon";
 import "./BrowserNewTab.css";
-export { AgentToolHost } from "../../workbench/AgentToolPanel";
+export { AgentToolHost } from "./AgentToolPanel";
 
 type NewTabProps = {
   suggestions: BrowserSuggestedSites;

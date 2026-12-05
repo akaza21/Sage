@@ -1,14 +1,14 @@
 import { useEffect } from "react";
 
-import { BrowserClearData } from "../../features/browser/BrowserClearData";
-import { BrowserDeveloperModeSetting } from "../../features/browser/BrowserDeveloperModeSetting";
-import { BrowserDownloadFolder } from "../../features/browser/BrowserDownloadFolder";
-import { BrowserSitePermissionsGroup } from "../../features/browser/BrowserSiteSettings";
+import { BrowserClearData } from "../browser/BrowserClearData";
+import { BrowserDeveloperModeSetting } from "../browser/BrowserDeveloperModeSetting";
+import { BrowserDownloadFolder } from "../browser/BrowserDownloadFolder";
+import { BrowserSitePermissionsGroup } from "../browser/BrowserSiteSettings";
 import {
   DEFAULT_BROWSER_PREFERENCES,
   ensureBrowserPreferences,
   useBrowserPreferencesStore,
-} from "../../features/browser/browserPreferencesStore";
+} from "../browser/browserPreferencesStore";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
 
 const SHOW_FULL_URL = "browser-show-full-url";

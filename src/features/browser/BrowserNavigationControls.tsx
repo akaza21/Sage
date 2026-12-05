@@ -17,7 +17,7 @@ import type {
   BrowserNavigation,
 } from "../../ports/nativeBrowserPort";
 import type { WorkbenchTab } from "../../domain/workbench";
-import { BrowserMenuPinControl } from "../chat/lazyParts";
+import { WorkbenchBrowserMenuPinControl } from "../../shared/state/workbenchSlots";
 import { useAddressText, type BrowserPageIdentity } from "./browserAddressText";
 import { BrowserAnnotateControl } from "./BrowserAnnotateControl";
 import { BrowserZoomMenuRow } from "./BrowserZoomControl";
@@ -220,7 +220,7 @@ export function BrowserNavigationControls(p: BrowserNavigationProps) {
             )}
             {menuItem("Take a screenshot", p.onScreenshot, !page)}
             {p.tab && (
-              <BrowserMenuPinControl
+              <WorkbenchBrowserMenuPinControl
                 tab={p.tab}
                 page={page}
                 navigation={navigation}

@@ -29,6 +29,9 @@ import {
   RESIZE_EDGES,
   useEditorChatResize,
 } from "./editorChatPopoverResize";
+import { registerAgentWorkbenchSlots } from "./registerAgentWorkbenchSlots";
+
+registerAgentWorkbenchSlots();
 
 const loadChatSurface = () =>
   import("../features/chat/ChatSurface").then((m) => ({

@@ -19,7 +19,7 @@ import {
   EDITOR_SETTING_CHOICE_LABELS,
   EDITOR_SETTING_GROUPS,
   EDITOR_SETTING_UNITS,
-} from "../workbench/settings/editorSettingControlCopy";
+} from "../features/settings/editorSettingControlCopy";
 import { MAX_PATH_GLOB_BYTES } from "./pathGlob";
 
 const spec = (key: string): EditorSettingSpec => {

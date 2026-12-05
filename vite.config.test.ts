@@ -1,10 +1,12 @@
 // @vitest-environment node
 
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { build, resolveConfig, type InlineConfig } from "vite";
 import { describe, expect, it } from "vitest";
 
 import {
+  CHAT_SETUP_MODULES,
   DESKTOP_NATIVE_BUILD_MODE,
   DESKTOP_NATIVE_CODE_SPLITTING_GROUPS,
   resolveSimulatorWorkbenchRuntime,
@@ -144,198 +146,52 @@ const REQUEST_ONLY_DYNAMIC_FACADES = [
   // Archived chats load with their settings page.
   "src/features/settings/AgentArchivedSettings.tsx",
 ];
-const REQUIRED_DYNAMIC_FACADES = [
-  "src/features/chat/ComposerLocationStrip.tsx",
-  "src/features/chatSearch/ChatSearchPalette.tsx",
-  "src/workbench/CollapsedProjectStatus.tsx",
-  "src/workbench/ProjectChatNavigation.tsx",
-  ...REQUEST_ONLY_DYNAMIC_FACADES,
-  ...COMPOSER_MENU_DYNAMIC_FACADES,
-  ...Object.values(CODEMIRROR_LANGUAGE_DYNAMIC_FACADES),
+const BUDGETED_LAZY_FEATURE_FACADES: readonly string[] = (
+  JSON.parse(
+    readFileSync(path.join(root, "docs/performance/budgets.json"), "utf8"),
+  ) as { bundle: { lazyFeatureChunks: readonly { entry: string }[] } }
+).bundle.lazyFeatureChunks.map((chunk) => chunk.entry);
+
+// Dynamic facades that do not carry a per-feature budget entry in
+// `docs/performance/budgets.json` (vendor APIs, folded deferred-js entries,
+// terminal/subagent chunks with dedicated top-level budgets, diagnostics).
+const UNBUDGETED_DYNAMIC_FACADES = [
   "node_modules/@tauri-apps/api/core.js",
   "node_modules/@tauri-apps/api/event.js",
-  // Releasing an open File's tabs for a move (ED-16) loads with that move.
+  "src/app/PerfDiagnosticsOverlay.tsx",
   "src/app/openFileRelease.ts",
-  // The workspace watcher session and its listing refreshes load with the
-  // first bound Project.
+  "src/app/perfDiagnostics.ts",
   "src/app/workspaceNotifyLifecycle.ts",
-  "src/features/files/workspaceNotifyRefreshes.ts",
-  // Explorer's files.exclude matcher loads beside the startup bundle.
   "src/domain/pathGlobMatcher.ts",
-  // The device toolbar, its state, handles and styles load when first shown.
-  "src/features/browser/BrowserDeviceController.tsx",
-  // The browser downloads popover body loads on its first open.
-  "src/features/browser/BrowserDownloadsPanel.tsx",
-  // Annotate's composer chips and hover card load with the first element.
-  "src/features/browser/BrowserElementChips.tsx",
-  // The History page loads on its first open (BF-7c).
-  "src/features/browser/BrowserHistoryPage.tsx",
-  // The Agent New tab page and its chat resource picker load on first use.
-  "src/features/browser/BrowserNewTab.tsx",
-  "src/features/browser/BrowserNewTabHistory.tsx",
-  "src/features/browser/BrowserSurface.tsx",
-  // A live chat's own access loads beside its composer.
+  "src/features/artifacts/mermaidEngine.ts",
   "src/features/chat/ChatAccessSelection.tsx",
-  // A native Goal's control and mutations load with the first chat that
-  // shows one.
-  "src/features/chat/BoundChatGoalControl.tsx",
-  "src/features/chat/GoalDetails.tsx",
-  "src/services/acpGoalSubscription.ts",
-  // The Hand off trigger loads with the Editor chat header or a row menu.
-  "src/features/chat/ChatHandoffControl.tsx",
-  "src/features/chat/ChatHandoffDialog.tsx",
-  // Only a chat without a native session loads the legacy transcript.
-  "src/features/chat/ChatLegacyTranscript.tsx",
-  // Attachment chips load with the first context attached to a draft.
-  "src/features/chat/ComposerAttachments.tsx",
-  "src/features/chat/ChatNavigation.tsx",
-  "src/features/chat/ChatQueueExecution.tsx",
   "src/features/chat/ChatQueueRuntime.tsx",
-  // Recovery notices, sign-in actions and the sign-in sentence stay off the
-  // ready Chat path.
-  "src/features/chat/HarnessDiscoveryNotice.tsx",
-  // Queued-message rows load with the first queued message.
-  "src/features/chat/ComposerQueuedPrompts.tsx",
-  // Pasted-text staging, chips and messages load with a native chat's
-  // composer or over-cap input; only the size check stays eager.
-  "src/features/chat/ComposerPaste.tsx",
-  "src/features/chat/ConversationActions.tsx",
-  // An imported session's history and the session picker load on first use.
+  "src/features/chat/ComposerMcpServers.tsx",
   "src/features/chat/ImportedHistory.tsx",
-  "src/features/chat/TranscriptInteractions.tsx",
-  "src/features/chat/acp/MermaidFigure.tsx",
-  // The pending-approval card loads only when a request awaits a decision.
-  "src/features/chat/acp/PermissionPrompt.tsx",
-  // The question card loads only when a harness asks the user questions.
-  "src/features/chat/acp/UserInputPrompt.tsx",
-  // Harness session notices load with the first notice.
-  "src/features/chat/acp/SessionNoticeStrip.tsx",
-  "src/features/chat/acp/TurnFileActivity.tsx",
-  // The stream-fade run tracker loads beside the transcript, off its path.
-  "src/features/chat/acp/streamTail.ts",
-  // A terminal turn's Git workspace changes load after the turn settles.
-  "src/features/chat/acp/turnWorkspaceChanges.ts",
-  "src/features/chat/acp/TurnEditSummary.tsx",
-  // The background terminal strip loads only while one runs.
-  "src/features/chat/acp/BackgroundTerminals.tsx",
-  // Multi-method ACP auth picker loads only when a harness offers >1 authMethods.
-  "src/features/harness/AcpAuthMethodPicker.tsx",
-  "src/features/harness/HarnessSignInStatus.tsx",
-  // The Chat search dialog loads on the first Search chats request.
-  "src/features/chatSearch/ChatSearchControl.tsx",
-  "src/features/chat/chatImageTransfer.ts",
-  "src/features/diff/DiffSurface.tsx",
-  "src/features/diff/ChangesSurface.tsx",
-  // The Find and Replace bar (EP-04) loads on the first Find or Replace.
-  "src/features/files/FileFindBar.tsx",
-  // Explorer loads on first show, off the Agent startup path.
-  "src/features/files/ExplorerSurface.tsx",
-  "src/features/files/FileSurface.tsx",
-  "src/features/files/ImageFileSurface.tsx",
-  "src/services/acpHarnessAuthResponse.ts",
-  "src/features/files/MixedEolFileView.tsx",
-  // New File hands focus to the editor through this, off the startup path.
   "src/features/files/editorFocusRequest.ts",
-  // Workspace Replace reaches an open File's editor through this.
   "src/features/files/editorTextReplace.ts",
-  // The editing features (EP-03) load with the first editable File.
-  "src/features/files/editorEditing.ts",
-  // Git marks (EP-13) load only while on and a repository is open.
+  "src/features/files/workspaceNotifyRefreshes.ts",
   "src/features/git/gitDecorationsUi.ts",
-  // The Editor tab strip loads with the Editor.
-  "src/workbench/TabStrip.tsx",
-  // Change markers (EP-14) load with the first File in a repository.
-  "src/features/files/gitGutter/index.ts",
-  // Outline is an Editor tool panel; its syntax parse loads with CodeMirror.
-  "src/features/outline/OutlineSurface.tsx",
-  "src/features/outline/syntaxOutline.ts",
-  "src/features/preview/AgentPreviewPresentation.tsx",
-  "src/features/preview/PreviewSurface.tsx",
-  // Quick Open (EP-08) loads on its first open, or while idle.
-  "src/features/quickOpen/QuickOpen.tsx",
   "src/features/quickOpen/QuickOpenHost.tsx",
-  "src/features/quickOpen/paletteCommands.ts",
-  "src/features/search/SearchSurface.tsx",
-  // Replace loads when opened, or while idle; the Search checks load with
-  // the Search panel, after it shows.
-  "src/features/search/WorkspaceReplaceParts.tsx",
-  "src/features/search/workspaceReplaceApply.ts",
-  "src/features/search/workspaceSearchDomain.ts",
-  "src/features/settings/AgentBrowserSettings.tsx",
-  // The Harnesses page loads on its first open.
-  "src/features/settings/AgentHarnessSettings.tsx",
-  // The Your ACP agents editor loads with the Harnesses page, below its list.
-  "src/features/settings/CustomAgentSettings.tsx",
-  // The native turn-notice preference loads with the Chats page.
-  "src/features/settings/AgentNotificationSettings.tsx",
-  "src/features/settings/AgentSettingsExecution.tsx",
-  "src/features/settings/AgentSettingsSurface.tsx",
-  "src/features/settings/AgentTitleSettings.tsx",
-  "src/features/settings/AgentVoiceSettings.tsx",
-  "src/features/settings/AppearanceThemeCustomizer.tsx",
-  "src/features/settings/openEditorSettings.ts",
-  "src/workbench/ActiveEditorCanvas.tsx",
-  // Option C Editor review lens, diff stepper, and chat popover load lazily on explicit entry.
-  "src/workbench/editorReviewLazy.ts",
-  "src/workbench/pinnedAppsLazy.ts",
-  // The sidebar options menu and archived view load on first open.
-  "src/workbench/AgentArchivedChatsView.tsx",
-  "src/workbench/AgentRailAdvancedOptions.tsx",
-  "src/workbench/AgentRailOptionsPopover.tsx",
-  "src/workbench/DelegatedSubthreads.tsx",
-  "src/workbench/AgentTaskResources.tsx",
-  "src/workbench/AgentArtifactHeader.tsx",
-  "src/workbench/AgentArtifactTabStrip.tsx",
-  "src/workbench/AgentChatSplitter.tsx",
-  "src/workbench/AgentCollapsedNavigation.tsx",
-  "src/workbench/AgentResourcesPopover.tsx",
-  "src/workbench/AgentSplitChatPicker.tsx",
-  "src/workbench/BackgroundTaskOutput.tsx",
-  "src/workbench/AgentProjectMenu.tsx",
-  "src/workbench/AgentRailArchiveNotice.tsx",
   "src/workbench/AgentRecentChats.tsx",
-  "src/app/chatArchiveActions.ts",
   "src/workbench/ArchivedChatList.tsx",
   "src/workbench/ChatRowErrorNotice.tsx",
-  "src/workbench/useAgentRailStatus.ts",
-  "src/workbench/ProjectChatActionPopover.tsx",
-  "src/workbench/ProjectChatRename.tsx",
-  "src/workbench/SettingsSurface.tsx",
-  // The Browser settings page remains a lazy facade.
-  "src/workbench/settings/SettingsBrowserPage.tsx",
-  // So does the Passwords settings page (BF-7b-1).
-  "src/workbench/settings/SettingsPasswordsPage.tsx",
-  "src/workbench/SourceControlView.tsx",
-  "src/workbench/StatusBarDetails.tsx",
   "src/workbench/SubagentSurface.tsx",
-  "src/workbench/TerminalContextMenu.tsx",
   "src/workbench/TerminalDock.tsx",
   "src/workbench/TerminalDockShell.tsx",
-  // Terminal controls load outside the shared workbench.
   "src/workbench/terminalDockCommands.tsx",
-  // Local artifacts: viewer, sandboxed HTML view, sync and lazy Mermaid engine load on demand.
-  "src/features/artifacts/ArtifactHtmlView.tsx",
-  "src/features/artifacts/ArtifactSurface.tsx",
-  "src/features/artifacts/artifactSync.ts",
-  "src/features/artifacts/mermaidEngine.ts",
-  // Browser operations and inline artifact cards load only when a turn shows them.
-  "src/features/chat/acp/ArtifactCard.tsx",
-  "src/features/chat/acp/BrowserOperations.tsx",
-  // The MCP servers tab inside the composer command panel loads on demand.
-  "src/features/chat/ComposerMcpServers.tsx",
-  // Per-harness config drawer loads only when opened.
-  "src/features/settings/HarnessConfigDrawer.tsx",
-  // Editor-only title bar, status bar, overflow picker and tab context menu controls stay off Agent.
-  "src/workbench/EditorStatusItems.tsx",
-  "src/workbench/TabContextMenu.tsx",
-  "src/workbench/TabOverflowPicker.tsx",
-  "src/workbench/TitleBarEditorControls.tsx",
-  // The shared tooltip installs once the window is idle after startup.
-  "src/ui/tooltips.ts",
-  // Guardrail 4 performance diagnostics overlay loads only on Ctrl+Shift+Alt+D.
-  "src/app/PerfDiagnosticsOverlay.tsx",
-  "src/app/perfDiagnostics.ts",
-].sort();
+  "src/workbench/useAgentRailStatus.ts",
+] as const;
+
+const REQUIRED_DYNAMIC_FACADES = Array.from(
+  new Set([
+    ...BUDGETED_LAZY_FEATURE_FACADES,
+    ...REQUEST_ONLY_DYNAMIC_FACADES,
+    ...COMPOSER_MENU_DYNAMIC_FACADES,
+    ...Object.values(CODEMIRROR_LANGUAGE_DYNAMIC_FACADES),
+    ...UNBUDGETED_DYNAMIC_FACADES,
+  ]),
+).sort();
 
 const ORDINARY_DYNAMIC_FACADES = [
   ...REQUIRED_DYNAMIC_FACADES,
@@ -399,28 +255,7 @@ const DEFERRED_JS_FOLDED_FACADES = [
 ];
 
 const DEFERRED_CHAT_GROUPS: Record<string, readonly string[]> = {
-  "chat-setup": [
-    "src/app/sessionAccessActions.ts",
-    "src/app/chatAccessDrafts.ts",
-    "src/features/chat/chatAccessMode.ts",
-    "src/features/chat/chatAccessIcons.ts",
-    "src/features/chat/ChatAccessSelection.tsx",
-    "src/features/chat/ChatAccessDraftSelection.tsx",
-    "src/app/chatEffortDraft.ts",
-    "src/features/chat/DraftEffortControl.tsx",
-    "src/app/runCreateChat.ts",
-    "src/app/newChatDraftActions.ts",
-    "src/app/newChatDraftNavigation.ts",
-    "src/features/chat/harnessBlockReason.ts",
-    "src/features/chat/HarnessBlockNotice.tsx",
-    "src/features/chat/NewChatDraftSurface.tsx",
-    "src/features/chat/ChatAccessView.tsx",
-    "src/features/chat/endedSession.ts",
-    "src/features/chat/chatAccessChoice.ts",
-    "src/ports/chatAccessChanges.ts",
-    "src/features/chat/ChatSessionHeader.tsx",
-    "src/features/chat/SessionWorkingPill.tsx",
-  ],
+  "chat-setup": CHAT_SETUP_MODULES,
 };
 const GROUPED_DYNAMIC_FACADES = REQUIRED_DYNAMIC_FACADES.filter(
   (entry) =>

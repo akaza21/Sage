@@ -4,13 +4,13 @@ import {
   seedSnapshotOwner,
   snapshotRef,
   snapshotResource,
-} from "../app/agentDiff.fixture";
-import { clearAcpProjectionRegistry } from "../app/acpProjectionRegistry";
-import { useAgentArtifactAdmissionStore } from "../app/agentArtifactAdmissionStore";
-import { useAgentArtifactFollowStore } from "../app/agentArtifactFollowStore";
-import { useSubagentPaneStore } from "../app/subagentPaneStore";
-import { useWorkbenchStore } from "../app/store";
-import { useAgentChangesState } from "./agentChangesState";
+} from "../../app/agentDiff.fixture";
+import { clearAcpProjectionRegistry } from "../../app/acpProjectionRegistry";
+import { useAgentArtifactAdmissionStore } from "../../app/agentArtifactAdmissionStore";
+import { useAgentArtifactFollowStore } from "../../app/agentArtifactFollowStore";
+import { useSubagentPaneStore } from "../../app/subagentPaneStore";
+import { useWorkbenchStore } from "../../app/store";
+import { useAgentChangesState } from "../../shared/state/agentChangesState";
 import { AgentToolPanel } from "./AgentToolPanel";
 
 const initial = useWorkbenchStore.getState();

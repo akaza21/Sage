@@ -1,6 +1,6 @@
 import type { AcpItem } from "../../../domain/acp";
 import { Check } from "../../../ui/leanIcons";
-import { AgentTaskResourcesPart } from "../../../workbench/agentTaskHeaderLazy";
+import { WorkbenchPlanSummaryChip } from "../../../shared/state/workbenchSlots";
 
 type PlanItem = Extract<AcpItem, { kind: "plan" }>;
 
@@ -14,7 +14,7 @@ export const liveThinking = (
 /** Compact clickable Progress summary chip opening Overview. */
 export function PlanActivity({ item }: { item: PlanItem }) {
   return item.payload.entries.length > 0 ? (
-    <AgentTaskResourcesPart part="PlanSummaryChip" item={item} />
+    <WorkbenchPlanSummaryChip item={item} />
   ) : null;
 }
 

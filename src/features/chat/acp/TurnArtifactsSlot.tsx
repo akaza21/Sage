@@ -1,8 +1,8 @@
 import { lazy, Suspense, useMemo } from "react";
-import { useChatArtifacts } from "./chatArtifactsStore";
+import { useChatArtifacts } from "../../../shared/state/chatArtifactsStore";
 
 const LazyArtifactCards = lazy(() =>
-  import("../features/chat/acp/ArtifactCard").then((module) => ({
+  import("./ArtifactCard").then((module) => ({
     default: module.ArtifactCards,
   })),
 );
