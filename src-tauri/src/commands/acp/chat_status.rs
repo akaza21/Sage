@@ -5,12 +5,22 @@ use super::*;
 use crate::acp::store::StoreError;
 use sage_acp_protocol::{contract::SafeText, lifecycle::TurnState};
 
+const MAX_BATCH_CHAT_STATUS_IDS: usize = 64;
+
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChatStatusRequest {
     project_id: SageProjectId,
     project_generation: ProjectGeneration,
     chat_id: SageChatId,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChatStatusesRequest {
+    project_id: SageProjectId,
+    project_generation: ProjectGeneration,
+    chat_ids: Vec<SageChatId>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -45,6 +55,14 @@ pub async fn get_acp_chat_status(
     get_acp_chat_status_inner(&state, request).await
 }
 
+#[tauri::command]
+pub async fn get_acp_chat_statuses(
+    state: State<'_, AppState>,
+    request: ChatStatusesRequest,
+) -> Result<Vec<ChatStatus>, AcpIpcError> {
+    get_acp_chat_statuses_inner(&state, request).await
+}
+
 async fn get_acp_chat_status_inner(
     state: &AppState,
     request: ChatStatusRequest,
@@ -55,17 +73,59 @@ async fn get_acp_chat_status_inner(
         .map_err(page_admission_error)?;
     let _transition =
         lock_acp_context(state, &request.project_id, request.project_generation).await?;
-    let connection = state.database.connection();
-    let welcome =
-        crate::session_events::legacy_welcome::turn_id(&connection, request.chat_id.as_str())
-            .map_err(|error| store_error(StoreError::Database(error)))?;
-    load(
-        &connection,
-        request.project_id,
-        request.chat_id,
-        welcome.as_deref(),
-    )
-    .map_err(store_error)
+    sage_core::blocking::in_place(|| {
+        let connection = state.database.read_connection();
+        let welcome =
+            crate::session_events::legacy_welcome::turn_id(&connection, request.chat_id.as_str())
+                .map_err(|error| store_error(StoreError::Database(error)))?;
+        load(
+            &connection,
+            request.project_id,
+            request.chat_id,
+            welcome.as_deref(),
+        )
+        .map_err(store_error)
+    })
+}
+
+pub(crate) async fn get_acp_chat_statuses_inner(
+    state: &AppState,
+    request: ChatStatusesRequest,
+) -> Result<Vec<ChatStatus>, AcpIpcError> {
+    if request.chat_ids.len() > MAX_BATCH_CHAT_STATUS_IDS {
+        return Err(AcpIpcError::InvalidRequest {
+            message: safe_message("Chat status batch exceeds the 64-chat bound."),
+        });
+    }
+    let _transition =
+        lock_acp_context(state, &request.project_id, request.project_generation).await?;
+    if request.chat_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sage_core::blocking::in_place(|| {
+        let connection = state.database.read_connection();
+        let mut seen = std::collections::HashSet::with_capacity(request.chat_ids.len());
+        let mut statuses = Vec::with_capacity(request.chat_ids.len());
+        for chat_id in request.chat_ids {
+            if !seen.insert(chat_id.as_str().to_owned()) {
+                continue;
+            }
+            let welcome =
+                crate::session_events::legacy_welcome::turn_id(&connection, chat_id.as_str())
+                    .map_err(|error| store_error(StoreError::Database(error)))?;
+            match load(
+                &connection,
+                request.project_id.clone(),
+                chat_id,
+                welcome.as_deref(),
+            ) {
+                Ok(status) => statuses.push(status),
+                Err(StoreError::Conflict { resource: "chat" }) => {}
+                Err(error) => return Err(store_error(error)),
+            }
+        }
+        Ok(statuses)
+    })
 }
 
 fn load(
@@ -338,7 +398,7 @@ mod tests {
                     &state,
                     ChatStatusRequest {
                         project_generation: ProjectGeneration::new(0).unwrap(),
-                        ..request
+                        ..request.clone()
                     }
                 )
                 .await
@@ -346,6 +406,40 @@ mod tests {
                 .latest_turn
                 .is_none()
             );
+            // Batched rail-status IPC returns valid chats, omits missing chats,
+            // deduplicates IDs, and rejects batches > 64.
+            let batched = get_acp_chat_statuses_inner(
+                &state,
+                ChatStatusesRequest {
+                    project_id: request.project_id.clone(),
+                    project_generation: ProjectGeneration::new(0).unwrap(),
+                    chat_ids: vec![
+                        request.chat_id.clone(),
+                        request.chat_id.clone(),
+                        SageChatId::parse("missing-chat-id").unwrap(),
+                    ],
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(batched.len(), 1);
+            assert_eq!(batched[0].chat_id, request.chat_id);
+
+            let too_many: Vec<SageChatId> = (0..65)
+                .map(|i| SageChatId::parse(format!("chat-{i}")).unwrap())
+                .collect();
+            assert!(matches!(
+                get_acp_chat_statuses_inner(
+                    &state,
+                    ChatStatusesRequest {
+                        project_id: request.project_id,
+                        project_generation: ProjectGeneration::new(0).unwrap(),
+                        chat_ids: too_many,
+                    }
+                )
+                .await,
+                Err(AcpIpcError::InvalidRequest { .. })
+            ));
             std::fs::remove_dir_all(root).unwrap();
         });
     }

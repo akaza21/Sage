@@ -9,6 +9,7 @@
 //! crate a migrated connection; tables belong to the modules that use them.
 
 pub mod artifacts;
+pub mod chat_search_index;
 pub mod database;
 pub mod error;
 pub mod files;

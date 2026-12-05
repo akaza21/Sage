@@ -362,25 +362,19 @@ impl AcpService {
         cursor: Option<PageCursor>,
     ) -> Result<AcpChatPage, StoreError> {
         sage_core::blocking::in_place(|| {
-            let mut page = load_chat_page(
-                &self.database.connection(),
-                project_id.clone(),
-                chat_id.clone(),
-                cursor.clone(),
-            )?;
+            let reader = self.database.read_connection();
+            let mut page =
+                load_chat_page(&reader, project_id.clone(), chat_id.clone(), cursor.clone())?;
             self.compose_session_config(&mut page)?;
             let mut size = PageBytes::measure(&page)?;
             if let Some(reserve) = session_config::config_reserve(&mut page, &size)? {
                 page = crate::acp::store::load_chat_page_reserving(
-                    &self.database.connection(),
-                    project_id,
-                    chat_id,
-                    cursor,
-                    reserve,
+                    &reader, project_id, chat_id, cursor, reserve,
                 )?;
                 self.compose_session_config(&mut page)?;
                 size = PageBytes::measure(&page)?;
             }
+            drop(reader);
             self.fit_session_config_to_page_budget(&mut page, &size)?;
             self.compose_goal(&mut page);
             self.compose_usage(&mut page);

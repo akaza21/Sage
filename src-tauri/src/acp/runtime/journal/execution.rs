@@ -1,6 +1,68 @@
 use super::*;
 
-pub(super) fn execute_envelope<S: AcpStore>(
+pub(super) fn execute_envelopes<S: AcpStore>(
+    queue: &Arc<Queue>,
+    store: &mut S,
+    mut envelopes: Vec<Envelope>,
+    prepare: &Arc<workspace_capture::Prepare>,
+) {
+    if envelopes.len() == 1 {
+        execute_envelope(
+            queue,
+            store,
+            envelopes.pop().expect("single envelope"),
+            prepare,
+        );
+        return;
+    }
+    let now = now_millis();
+    let mut ready = Vec::with_capacity(envelopes.len());
+    for envelope in envelopes {
+        if now >= envelope.deadline_millis {
+            workspace_capture::discard(&envelope);
+            envelope
+                .acknowledgement
+                .complete(Err(JournalError::Deadline));
+            continue;
+        }
+        let execute = {
+            let state = lock(queue);
+            !state.aborted && envelope.acknowledgement.begin_execution()
+        };
+        if !execute {
+            envelope.acknowledgement.close();
+            workspace_capture::discard(&envelope);
+            continue;
+        }
+        ready.push(envelope);
+    }
+    if ready.is_empty() {
+        return;
+    }
+    let slices: Vec<&[StoreMutation]> = ready
+        .iter()
+        .map(|envelope| envelope.mutations.as_slice())
+        .collect();
+    let results = store.commit_group(&slices);
+    for (mut envelope, result) in ready.into_iter().zip(results) {
+        let store_commit_unknown = matches!(&result, Err(StoreError::CommitUnknown));
+        crate::turn_workspace::discard_rejected_staging(
+            envelope.workspace_database.as_ref(),
+            &envelope.mutations,
+            &result,
+        );
+        let caller_commit_unknown = envelope
+            .acknowledgement
+            .complete(result.map_err(JournalError::Store));
+        if (store_commit_unknown || caller_commit_unknown)
+            && let Some(reservation) = envelope.reservation.take()
+        {
+            lock(queue).unknown_reservations.push(reservation);
+        }
+    }
+}
+
+fn execute_envelope<S: AcpStore>(
     queue: &Arc<Queue>,
     store: &mut S,
     envelope: Envelope,

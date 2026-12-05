@@ -463,3 +463,131 @@ fn result_and_scan_limits_are_truthful_and_fail_closed() {
     assert!(deadline.to_string().contains("deadline"));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn fts5_searches_over_4096_items_and_skips_legacy_undecodable_rows() {
+    let (database, project_id, root) = database_with_project();
+    let chat_id = database
+        .bootstrap_snapshot()
+        .unwrap()
+        .active_tab_id
+        .unwrap();
+    database
+        .append_simulator_turn(&chat_id, "seed prompt", "seed answer")
+        .unwrap();
+    {
+        let mut connection = database.write_connection().unwrap();
+        let (session, turn, epoch, start_ordinal, now): (String, String, i64, i64, i64) =
+            connection
+                .query_row(
+                    "SELECT session_id,turn_id,runtime_epoch,MAX(ordinal)+1,MAX(created_at)
+                     FROM items WHERE chat_id=?1",
+                    [&chat_id],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
+                )
+                .unwrap();
+        let tx = connection.transaction().unwrap();
+        // Insert a legacy/undecodable primary text row that must be skipped, not fatal.
+        let bad_payload = r#"{"kind":"text","payload":{"unexpected":true}}"#;
+        tx.execute(
+            "INSERT INTO items(
+               id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,
+               kind,lifecycle,tool_state,payload_json,payload_bytes,payload_digest,
+               revision,created_at,updated_at,terminal_at
+             ) VALUES(?1,?2,?3,?4,?5,?6,?7,'primary','text','completed',
+                      NULL,?8,?9,?10,0,?11,?11,?11)",
+            rusqlite::params![
+                Uuid::new_v4().to_string(),
+                project_id,
+                chat_id,
+                session,
+                turn,
+                epoch,
+                start_ordinal,
+                bad_payload,
+                bad_payload.len() as i64,
+                format!("{:x}", Sha256::digest(bad_payload.as_bytes())),
+                now,
+            ],
+        )
+        .unwrap();
+        let mut stmt = tx
+            .prepare(
+                "INSERT INTO items(
+                   id,project_id,chat_id,session_id,turn_id,runtime_epoch,ordinal,origin,
+                   kind,lifecycle,tool_state,payload_json,payload_bytes,payload_digest,
+                   revision,created_at,updated_at,terminal_at
+                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,'primary','text','completed',
+                          NULL,?8,?9,?10,0,?11,?11,?11)",
+            )
+            .unwrap();
+        let filler = r#"{"kind":"text","payload":{"text":"ordinary filler text"}}"#;
+        let filler_digest = format!("{:x}", Sha256::digest(filler.as_bytes()));
+        for i in 1..=4_200_i64 {
+            stmt.execute(rusqlite::params![
+                format!("bulk-item-{i}"),
+                project_id,
+                chat_id,
+                session,
+                turn,
+                epoch,
+                start_ordinal + i,
+                filler,
+                filler.len() as i64,
+                filler_digest,
+                now + i,
+            ])
+            .unwrap();
+        }
+        let target = r#"{"kind":"text","payload":{"text":"unique fts5-needle-4201 marker"}}"#;
+        stmt.execute(rusqlite::params![
+            "bulk-item-target",
+            project_id,
+            chat_id,
+            session,
+            turn,
+            epoch,
+            start_ordinal + 4_201,
+            target,
+            target.len() as i64,
+            format!("{:x}", Sha256::digest(target.as_bytes())),
+            now + 4_201,
+        ])
+        .unwrap();
+        drop(stmt);
+        tx.commit().unwrap();
+    }
+
+    // Warm the FTS5 backfill (first search) and verify steady-state search is <= 200 ms.
+    let first = super::search_with_limits(
+        &database,
+        &request(&project_id, "fts5-needle-4201"),
+        SearchLimits {
+            deadline: Duration::from_secs(10),
+            ..SearchLimits::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(first.results.len(), 1);
+    assert_eq!(first.results[0].chat_id, chat_id);
+    assert!(
+        first.results[0]
+            .snippet
+            .as_deref()
+            .is_some_and(|s| s.contains("fts5-needle-4201"))
+    );
+
+    let second =
+        search_project_chats(&database, &request(&project_id, "fts5-needle-4201")).unwrap();
+    assert_eq!(second.results.len(), 1);
+    assert!(second.elapsed_ms <= 200);
+    fs::remove_dir_all(root).unwrap();
+}

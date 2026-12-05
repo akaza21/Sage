@@ -44,6 +44,42 @@ pub(super) fn classify_live(paths: &MigrationPaths) -> AppResult<SchemaClass> {
     })
 }
 
+/// Fast startup classification: when no WAL is present and the database is
+/// already at the current schema version, classifies from `sqlite_schema`
+/// without hashing the entire database file or running full integrity checks.
+/// On WAL presence (crash recovery) or version change, runs full inspection
+/// including `verify_sqlite`.
+pub(super) fn classify_live_fast(paths: &MigrationPaths) -> AppResult<(SchemaClass, bool)> {
+    paths.validate_containment()?;
+    recover_probe(paths)?;
+    let main_len = match fs::metadata(&paths.live) {
+        Ok(meta) => meta.len(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+        Err(error) => return Err(error.into()),
+    };
+    if main_len == 0 {
+        return Ok((SchemaClass::Fresh, false));
+    }
+    let has_wal = match fs::metadata(&paths.live_wal) {
+        Ok(meta) => meta.len() > 0,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+    if has_wal {
+        let schema = match inspect_live(paths)? {
+            Some(database) => database.schema,
+            None => SchemaClass::Fresh,
+        };
+        return Ok((schema, true));
+    }
+    let connection = open_read_only(&paths.live)?;
+    let schema = super::fingerprint::classify_connection(&connection)?;
+    if schema != super::fingerprint::CURRENT_SCHEMA_CLASS {
+        verify_sqlite(&connection)?;
+    }
+    Ok((schema, false))
+}
+
 pub(super) fn inspect_live(paths: &MigrationPaths) -> AppResult<Option<DatabaseFingerprint>> {
     with_live_snapshot(paths, |connection| {
         let database = database_fingerprint(connection)?;

@@ -83,7 +83,7 @@ pub(crate) async fn get_acp_chat_page_inner(
     let authoritative_bootstrap = request.cursor.is_none();
     if let Some(child) = request.fork_history_for {
         return crate::acp::store::load_fork_history(
-            &state.database.connection(),
+            &state.database.read_connection(),
             request.project_id,
             request.chat_id,
             child,

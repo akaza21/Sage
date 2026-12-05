@@ -49,6 +49,10 @@ pub(super) fn command_output_delta(
         .filter(|value| value.len() <= LIMITS.wire.frame_bytes as usize && !value.contains('\0'))
         .ok_or(IngressError::Malformed)?;
     let command = adapter.append_command_output_delta(turn, external, delta)?;
+    if !command.output_changed {
+        adapter.commit_command_item(turn, external, command)?;
+        return Ok(IngressDisposition::Events(Vec::new()));
+    }
     let (payload, tool_state, terminal) = normalize_materialized_command(&command)?;
     if terminal.is_some() || tool_state.is_none() {
         return Err(IngressError::Malformed);

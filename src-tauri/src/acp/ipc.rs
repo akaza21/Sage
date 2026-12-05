@@ -22,9 +22,26 @@ pub(crate) use super::runtime::notice_routes::MAX_PROJECTION_NOTICE_ROUTES;
 pub(crate) use super::runtime::notice_routes::{ProjectionNoticeRoutes, route_projection_notice};
 
 pub(crate) const ACP_PROJECTION_CHANGED_EVENT: &str = "acp-projection-changed-v1";
+/// Item-level incremental update pushed immediately before
+/// `acp-projection-changed-v1` during active streaming so the renderer patches
+/// only changed items instead of re-reading the full chat page.
+pub(crate) const ACP_PROJECTION_DELTA_EVENT: &str = "acp-projection-delta-v1";
 /// Only child transcripts changed: open Subagent views re-read, and the
 /// parent page, whose projection revision did not move, is not reloaded.
 pub(crate) const ACP_CHILD_PROJECTION_CHANGED_EVENT: &str = "acp-child-projection-changed-v1";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectionDeltaV1 {
+    pub project_id: SageProjectId,
+    pub chat_id: SageChatId,
+    pub session_id: SageAgentSessionId,
+    pub projection_revision: ProjectionRevision,
+    pub turn_id: SageTurnId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn_revision: Option<EntityRevision>,
+    pub items: Vec<super::projection::ItemProjection>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

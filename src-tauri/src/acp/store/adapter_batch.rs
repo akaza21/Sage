@@ -255,11 +255,23 @@ pub(super) fn apply_adapter_inbound_batch_ref(
 ) -> Result<AdapterBatchMutation, StoreError> {
     scope::preflight(command)?;
     let transaction = connection.transaction()?;
-    scope::verify_owner(&transaction, &command.owner)?;
-    let initial = scope::current_projection(&transaction, &command.owner)?;
+    let result = apply_adapter_inbound_batch_in(&transaction, command)?;
+    transaction
+        .commit()
+        .map_err(|_| StoreError::CommitUnknown)?;
+    Ok(result)
+}
+
+pub(super) fn apply_adapter_inbound_batch_in(
+    transaction: &Transaction<'_>,
+    command: &AdapterInboundBatchCommand,
+) -> Result<AdapterBatchMutation, StoreError> {
+    scope::preflight(command)?;
+    scope::verify_owner(transaction, &command.owner)?;
+    let initial = scope::current_projection(transaction, &command.owner)?;
     let child_epoch = || {
         super::child_transcript::child_projection_epoch(
-            &transaction,
+            transaction,
             command.owner.project_id.as_str(),
             command.owner.chat_id.as_str(),
         )
@@ -276,12 +288,12 @@ pub(super) fn apply_adapter_inbound_batch_ref(
         None
     };
     let user_cancelled = contains_user_cancel_terminal(&command.events)
-        && scope::has_durable_user_cancel_intent(&transaction, &command.owner)?;
-    let mut applied = file_pairs::apply_events(&transaction, &command.owner, &command.events)?;
-    let turn_cursor = turns::cursor(&transaction, &command.owner)?;
+        && scope::has_durable_user_cancel_intent(transaction, &command.owner)?;
+    let mut applied = file_pairs::apply_events(transaction, &command.owner, &command.events)?;
+    let turn_cursor = turns::cursor(transaction, &command.owner)?;
     if user_cancelled && user_cancel_terminal(turn_cursor.state()) {
         applied |= terminal_reason::apply(
-            &transaction,
+            transaction,
             &command.owner,
             &TurnTerminalReasonCommand {
                 reason: TurnTerminalReason::CancelledByUser,
@@ -297,9 +309,6 @@ pub(super) fn apply_adapter_inbound_batch_ref(
         Some(before) => Some(child_epoch()?).filter(|after| *after != before),
         None => None,
     };
-    transaction
-        .commit()
-        .map_err(|_| StoreError::CommitUnknown)?;
     Ok(AdapterBatchMutation {
         projection_revision: projection,
         disposition: if applied || projection != initial {

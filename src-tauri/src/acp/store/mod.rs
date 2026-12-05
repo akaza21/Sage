@@ -31,6 +31,7 @@ pub(crate) mod native_import;
 mod paging;
 mod permission_item;
 mod projection_decode;
+pub(crate) mod projection_delta;
 mod prompt_images;
 pub(crate) use projection_decode::decode_payload;
 mod request_identity;
@@ -106,7 +107,9 @@ pub(crate) use commands::prepare_turn;
 pub(crate) use commands::{lookup_active_turn, lookup_prepared_turn};
 #[cfg(test)]
 pub(crate) use facts::hex_digest;
-pub(crate) use facts::next_projection_revision;
+pub(crate) use facts::{
+    cache_encoded_payload, lookup_encoded_payload_len, next_projection_revision,
+};
 pub(crate) use history::load_chat_page_reserving;
 pub(crate) use history::load_fork_history;
 
@@ -274,6 +277,16 @@ pub(crate) struct FactPayload {
 /// Implementations may not expose a partial prefix on error.
 pub(crate) trait AcpStore: Send {
     fn commit(&mut self, batch: &[StoreMutation]) -> Result<StoreCommit, StoreError>;
+
+    /// Commits a bounded group of independent ready batches, optionally
+    /// coalescing them into one database transaction with per-batch savepoint
+    /// isolation so concurrent streaming chats share one WAL commit.
+    fn commit_group(
+        &mut self,
+        batches: &[&[StoreMutation]],
+    ) -> Vec<Result<StoreCommit, StoreError>> {
+        batches.iter().map(|batch| self.commit(batch)).collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

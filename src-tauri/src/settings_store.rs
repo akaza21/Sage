@@ -31,6 +31,7 @@ mod starred_models;
 mod terminal_dock;
 mod title_preferences;
 mod voice_preferences;
+mod window_placement;
 mod workbench_layout;
 pub use access::SessionAccessModes;
 pub use agent_chat_split::AgentChatSplit;
@@ -53,6 +54,7 @@ pub use new_chat_defaults::NewChatDefaults;
 use sage_core::error::{AppError, AppResult};
 pub use title_preferences::TitlePreferences;
 pub use voice_preferences::VoicePreferences;
+pub use window_placement::WindowPlacement;
 pub use workbench_layout::WorkbenchLayout;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,6 +201,7 @@ impl SettingsStore {
             custom_acp_agents::migrate(&migration).db()?;
             draft_commands::migrate(&migration)?;
             starred_models::migrate(&migration)?;
+            window_placement::migrate(&migration)?;
             migration.commit().db()?;
         }
         Ok(Self(Arc::new(Mutex::new(connection))))

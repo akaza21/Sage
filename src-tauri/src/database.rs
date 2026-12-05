@@ -15,11 +15,48 @@ use sage_db::{
 use crate::acp::migration;
 use crate::side_chat_storage::SideChatStore;
 
+#[cfg(test)]
 pub(crate) fn open_database(path: &Path) -> AppResult<Database> {
     open_database_with_limits(path, StorageLimits::production())
 }
 
+/// Opens the database for desktop startup without blocking window creation on
+/// image artifact hashing/GC; `schedule_deferred_image_gc` runs the reconcile
+/// pass once first paint settles.
+pub(crate) fn open_database_deferred_image_gc(path: &Path) -> AppResult<Database> {
+    open_database_inner(path, StorageLimits::production(), false)
+}
+
+pub(crate) fn reconcile_image_artifacts_for(database: &Database) {
+    // Image artifacts degrade, never block startup: reads verify each file
+    // and fail closed, so a missing, unreadable or damaged store only costs
+    // those images.
+    if let Ok(root) = database.image_artifact_root() {
+        match sage_images::reconcile_image_artifacts(&database.connection(), root) {
+            Ok(0) => {}
+            Ok(damaged) => tracing::warn!(damaged, "image artifacts missing or corrupt"),
+            Err(error) => tracing::warn!(?error, "image artifact reconcile skipped"),
+        }
+    }
+}
+
+pub(crate) fn schedule_deferred_image_gc(database: Database) {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::launch_trace::wait_for_first_paint(std::time::Duration::from_millis(2_000));
+        reconcile_image_artifacts_for(&database);
+    });
+}
+
+#[cfg(test)]
 fn open_database_with_limits(path: &Path, storage_limits: StorageLimits) -> AppResult<Database> {
+    open_database_inner(path, storage_limits, true)
+}
+
+fn open_database_inner(
+    path: &Path,
+    storage_limits: StorageLimits,
+    reconcile_images: bool,
+) -> AppResult<Database> {
     let (connection, live_path_anchor) = migration::open_or_migrate(path)?.into_parts();
     crate::turn_workspace::invalidate_active(&connection).map_err(|_| {
         sage_core::error::AppError::InvalidRequest("workspace summary recovery failed".into())
@@ -39,15 +76,8 @@ fn open_database_with_limits(path: &Path, storage_limits: StorageLimits) -> AppR
         tracing::warn!(?error, "temporary Chat cleanup will retry later");
     }
     crate::private_chat::cleanup_empty(&database);
-    // Image artifacts degrade, never block startup: reads verify each file
-    // and fail closed, so a missing, unreadable or damaged store only costs
-    // those images.
-    if let Ok(root) = database.image_artifact_root() {
-        match sage_images::reconcile_image_artifacts(&database.connection(), root) {
-            Ok(0) => {}
-            Ok(damaged) => tracing::warn!(damaged, "image artifacts missing or corrupt"),
-            Err(error) => tracing::warn!(?error, "image artifact reconcile skipped"),
-        }
+    if reconcile_images {
+        reconcile_image_artifacts_for(&database);
     }
     Ok(database)
 }
@@ -94,6 +124,49 @@ mod tests {
             .unwrap();
         assert_eq!(auto_checkpoint, 256);
         assert_eq!(journal_size_limit, 8 * 1024 * 1024);
+        let synchronous: i64 = connection
+            .pragma_query_value(None, "synchronous", |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            synchronous, 1,
+            "WAL mode must use PRAGMA synchronous=NORMAL"
+        );
+    }
+
+    #[test]
+    fn read_pool_does_not_wait_on_writer_and_clean_checkpoint_removes_wal() {
+        let directory =
+            std::env::temp_dir().join(format!("sage-wal-pool-close-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let db_path = directory.join("sage.db");
+        let database = open_database(&db_path).unwrap();
+        database.create_project_with_chat(&directory).unwrap();
+
+        // Read pool must serve reads concurrently while the writer mutex is held.
+        let writer = database.connection();
+        let db_for_reader = database.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let count: i64 = db_for_reader
+                .read_connection()
+                .query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0))
+                .unwrap();
+            tx.send(count).unwrap();
+        });
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap(),
+            1
+        );
+        drop(writer);
+        handle.join().unwrap();
+
+        // Clean quit checkpoint must leave no non-empty sage.db-wal on disk.
+        database.checkpoint_and_close().unwrap();
+        drop(database);
+        let wal_path = directory.join("sage.db-wal");
+        let wal_len = std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0);
+        assert_eq!(wal_len, 0, "clean quit must not leave a non-empty WAL file");
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]

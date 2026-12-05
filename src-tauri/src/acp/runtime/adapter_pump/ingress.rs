@@ -359,7 +359,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             self.pending.state(now_millis),
             DeferredIngressState::FlushNeeded { .. }
         );
-        if force || threshold {
+        if (force && (!self.pending.is_empty() || !egress.is_empty())) || threshold {
             self.commit_pending(egress).await?;
         }
         Ok(())

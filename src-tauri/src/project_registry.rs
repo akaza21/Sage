@@ -163,12 +163,12 @@ impl ProjectRegistryStore for Database {
     }
 
     fn project_list(&self) -> AppResult<Vec<ProjectListItem>> {
-        load_project_list(&self.connection())
+        load_project_list(&self.read_connection())
     }
 
     fn active_project_id(&self) -> AppResult<Option<String>> {
         Ok(self
-            .connection()
+            .read_connection()
             .query_row(
                 "SELECT active_project_id FROM app_state WHERE singleton = 1",
                 [],

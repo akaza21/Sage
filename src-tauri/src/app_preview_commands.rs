@@ -173,7 +173,7 @@ fn desktop_observer<'a>(
 async fn validate_current_owner<'state>(
     state: &'state AppState,
     owner: &PreviewProjectionOwner,
-) -> Result<tokio::sync::MutexGuard<'state, u64>, PreviewError> {
+) -> Result<tokio::sync::RwLockWriteGuard<'state, u64>, PreviewError> {
     let transition = state.project_transitions.lock().await;
     validate_transition_owner(*transition, owner)?;
     validate_session_owner(&state.database, owner)?;

@@ -96,8 +96,10 @@ pub(super) enum SchemaClass {
     CurrentDelegationAndLimits,
 }
 
+pub(super) const CURRENT_SCHEMA_CLASS: SchemaClass = SchemaClass::CurrentDelegationAndLimits;
+
 #[cfg(test)]
-pub(super) const CURRENT_SCHEMA: SchemaClass = SchemaClass::CurrentDelegationAndLimits;
+pub(super) const CURRENT_SCHEMA: SchemaClass = CURRENT_SCHEMA_CLASS;
 
 #[cfg(test)]
 pub(crate) const CURRENT_SCHEMA_VERSION: u32 = super::delegation_and_limits::VERSION;

@@ -1,11 +1,16 @@
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 use rusqlite::Connection;
 use sage_core::error::AppResult;
+
+const READ_POOL_SIZE: usize = 4;
 
 #[cfg(any(feature = "test-support", all(windows, feature = "fixture")))]
 use crate::physical_storage::WalConvergenceReceipt;
@@ -28,21 +33,105 @@ pub struct DatabaseOptions {
     pub storage_limits: StorageLimits,
 }
 
+#[derive(Debug)]
+struct ReadPool {
+    idle: Mutex<Vec<Connection>>,
+    available: Condvar,
+    closed: AtomicBool,
+}
+
+impl ReadPool {
+    fn open(
+        path: &Path,
+        anchor: &dyn PathAnchor,
+        busy_timeout: Duration,
+        size: usize,
+    ) -> AppResult<Self> {
+        let mut connections = Vec::with_capacity(size);
+        for _ in 0..size {
+            anchor.verify_path(path)?;
+            let reader = Connection::open_with_flags(
+                path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            .db()?;
+            reader.busy_timeout(busy_timeout).db()?;
+            reader.pragma_update(None, "query_only", true).db()?;
+            anchor.verify_path(path)?;
+            connections.push(reader);
+        }
+        Ok(Self {
+            idle: Mutex::new(connections),
+            available: Condvar::new(),
+            closed: AtomicBool::new(false),
+        })
+    }
+
+    fn acquire(&self) -> Option<Connection> {
+        let mut idle = self
+            .idle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            if self.closed.load(Ordering::Acquire) {
+                return None;
+            }
+            if let Some(connection) = idle.pop() {
+                return Some(connection);
+            }
+            idle = self
+                .available
+                .wait(idle)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+
+    fn release(&self, connection: Connection) {
+        if self.closed.load(Ordering::Acquire) {
+            drop(connection);
+            return;
+        }
+        let mut idle = self
+            .idle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.closed.load(Ordering::Acquire) {
+            drop(connection);
+            return;
+        }
+        idle.push(connection);
+        self.available.notify_one();
+    }
+
+    fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+        let mut idle = self
+            .idle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        idle.clear();
+        self.available.notify_all();
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Database {
     connection: Arc<Mutex<Connection>>,
-    search_reader: Option<Arc<Mutex<Connection>>>,
+    read_pool: Option<Arc<ReadPool>>,
+    search_reader: Option<Arc<Mutex<Option<Connection>>>>,
     physical_storage: Arc<PhysicalStorage>,
     live_path_anchor: Arc<dyn PathAnchor>,
     image_artifact_root: Option<Arc<PathBuf>>,
     provider_usage: Arc<crate::provider_usage::ProviderUsageStore>,
     artifacts: Arc<crate::artifacts::ArtifactStore>,
+    chat_search_index: Arc<crate::chat_search_index::ChatSearchIndex>,
 }
 
 impl Database {
     /// Takes the connection the migration brought up to date (after the
     /// app's crash recovery has run on it), applies the connection settings
-    /// and storage limits, and opens the chat search reader.
+    /// and storage limits, and opens the bounded read-only pool and chat search reader.
     pub fn open(
         path: &Path,
         connection: Connection,
@@ -50,6 +139,9 @@ impl Database {
         options: DatabaseOptions,
     ) -> AppResult<Self> {
         connection.pragma_update(None, "journal_mode", "WAL").db()?;
+        connection
+            .pragma_update(None, "synchronous", "NORMAL")
+            .db()?;
         connection.pragma_update(None, "foreign_keys", "ON").db()?;
         connection.pragma_update(None, "busy_timeout", 5_000).db()?;
         connection
@@ -60,7 +152,8 @@ impl Database {
             .db()?;
         let physical_storage = Arc::new(PhysicalStorage::new(path, options.storage_limits));
         physical_storage.configure(&connection)?;
-        let image_artifact_root = (path != Path::new(":memory:")).then(|| {
+        let is_memory = path == Path::new(":memory:");
+        let image_artifact_root = (!is_memory).then(|| {
             Arc::new(
                 path.parent()
                     .expect("validated database path")
@@ -72,27 +165,43 @@ impl Database {
         let artifacts = Arc::new(crate::artifacts::ArtifactStore::open_for_database_path(
             path,
         )?);
+        let chat_search_index =
+            Arc::new(crate::chat_search_index::ChatSearchIndex::open_for_database_path(path)?);
+        let read_pool = if is_memory {
+            None
+        } else {
+            Some(Arc::new(ReadPool::open(
+                path,
+                &live_path_anchor,
+                Duration::from_millis(5_000),
+                READ_POOL_SIZE,
+            )?))
+        };
+        let search_reader = if is_memory {
+            None
+        } else {
+            live_path_anchor.verify_path(path)?;
+            let reader = Connection::open_with_flags(
+                path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            .db()?;
+            reader.busy_timeout(options.reader_busy_timeout).db()?;
+            reader.pragma_update(None, "query_only", true).db()?;
+            live_path_anchor.verify_path(path)?;
+            Some(Arc::new(Mutex::new(Some(reader))))
+        };
         Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
-            search_reader: if path == Path::new(":memory:") {
-                None
-            } else {
-                live_path_anchor.verify_path(path)?;
-                let reader = Connection::open_with_flags(
-                    path,
-                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-                        | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-                )
-                .db()?;
-                reader.busy_timeout(options.reader_busy_timeout).db()?;
-                live_path_anchor.verify_path(path)?;
-                Some(Arc::new(Mutex::new(reader)))
-            },
+            read_pool,
+            search_reader,
             physical_storage,
             live_path_anchor: Arc::new(live_path_anchor),
             image_artifact_root,
             provider_usage,
             artifacts,
+            chat_search_index,
         })
     }
 
@@ -114,6 +223,10 @@ impl Database {
 
     pub fn artifacts(&self) -> &crate::artifacts::ArtifactStore {
         &self.artifacts
+    }
+
+    pub fn chat_search_index(&self) -> &crate::chat_search_index::ChatSearchIndex {
+        &self.chat_search_index
     }
 
     pub fn image_artifact_root(&self) -> AppResult<&Path> {
@@ -154,17 +267,61 @@ impl Database {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub fn chat_search_reader(&self) -> AppResult<Option<std::sync::MutexGuard<'_, Connection>>> {
-        self.search_reader
-            .as_ref()
-            .map(|reader| {
-                reader.try_lock().map_err(|_| {
-                    sage_core::error::AppError::ResourceLimit(
-                        "Chat search is already reading a snapshot".into(),
-                    )
+    /// Borrows a read-only SQLite connection from the bounded read pool so page
+    /// loads and status queries never block behind writers. Falls back to the
+    /// primary connection for `:memory:` stores or after shutdown.
+    pub fn read_connection(&self) -> ReadConnection<'_> {
+        if let Some(pool) = self.read_pool.as_deref()
+            && let Some(connection) = pool.acquire()
+        {
+            return ReadConnection(ReadConnectionInner::Pooled {
+                pool,
+                connection: Some(connection),
+            });
+        }
+        ReadConnection(ReadConnectionInner::Fallback(self.connection()))
+    }
+
+    pub fn chat_search_reader(&self) -> AppResult<Option<SearchReaderGuard<'_>>> {
+        let Some(reader) = self.search_reader.as_ref() else {
+            return Ok(None);
+        };
+        let guard = reader.try_lock().map_err(|_| {
+            sage_core::error::AppError::ResourceLimit(
+                "Chat search is already reading a snapshot".into(),
+            )
+        })?;
+        Ok(guard
+            .is_some()
+            .then_some(SearchReaderGuard { connection: guard }))
+    }
+
+    /// Closes all pooled read-only connections and checkpoints/truncates the WAL
+    /// before switching to DELETE mode so clean app exit leaves no `sage.db-wal`.
+    pub fn checkpoint_and_close(&self) -> AppResult<()> {
+        if let Some(pool) = &self.read_pool {
+            pool.close();
+        }
+        if let Some(reader) = &self.search_reader {
+            let mut guard = reader
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.take();
+        }
+        if self.physical_storage.path().is_some() {
+            self.chat_search_index.checkpoint_and_close();
+            let connection = self.connection();
+            let _: (i64, i64, i64) = connection
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
                 })
-            })
-            .transpose()
+                .db()?;
+            // Switching journal_mode to DELETE removes `-wal` and `-shm`
+            // immediately while the writer handle is still open. Next launch
+            // re-enables WAL in `Database::open`.
+            let _ = connection.pragma_update(None, "journal_mode", "DELETE");
+        }
+        Ok(())
     }
 
     #[cfg(feature = "test-support")]
@@ -217,5 +374,56 @@ impl std::ops::DerefMut for WriteConnection<'_> {
 impl Drop for WriteConnection<'_> {
     fn drop(&mut self) {
         self.physical_storage.observe_after_write(&self.connection);
+    }
+}
+
+pub struct ReadConnection<'a>(ReadConnectionInner<'a>);
+
+enum ReadConnectionInner<'a> {
+    Pooled {
+        pool: &'a ReadPool,
+        connection: Option<Connection>,
+    },
+    Fallback(std::sync::MutexGuard<'a, Connection>),
+}
+
+impl std::ops::Deref for ReadConnection<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Self::Target {
+        match &self.0 {
+            ReadConnectionInner::Pooled { connection, .. } => {
+                connection.as_ref().expect("pooled connection present")
+            }
+            ReadConnectionInner::Fallback(guard) => guard,
+        }
+    }
+}
+
+impl Drop for ReadConnection<'_> {
+    fn drop(&mut self) {
+        if let ReadConnectionInner::Pooled { pool, connection } = &mut self.0
+            && let Some(connection) = connection.take()
+        {
+            pool.release(connection);
+        }
+    }
+}
+
+pub struct SearchReaderGuard<'a> {
+    connection: std::sync::MutexGuard<'a, Option<Connection>>,
+}
+
+impl std::ops::Deref for SearchReaderGuard<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Self::Target {
+        self.connection.as_ref().expect("search reader present")
+    }
+}
+
+impl std::ops::DerefMut for SearchReaderGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.connection.as_mut().expect("search reader present")
     }
 }

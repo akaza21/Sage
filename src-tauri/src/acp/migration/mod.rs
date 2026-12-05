@@ -152,9 +152,9 @@ fn open_through_v18(path: &Path) -> AppResult<OpenedDatabase> {
         recover_unmanifested_stage(&paths)?;
     }
 
-    let source_schema = match &admitted_snapshot {
-        Some(snapshot) => snapshot.classify()?,
-        None => probe::classify_live(&paths)?,
+    let (source_schema, had_wal) = match &admitted_snapshot {
+        Some(snapshot) => (snapshot.classify()?, true),
+        None => probe::classify_live_fast(&paths)?,
     };
     if !source_schema.is_v18_or_later() {
         admitted_snapshot = None;
@@ -183,11 +183,14 @@ fn open_through_v18(path: &Path) -> AppResult<OpenedDatabase> {
             let anchor = platform::anchor_existing_sqlite(path, true)?;
             if let Some(snapshot) = admitted_snapshot.take() {
                 snapshot.verify_source()?;
-            } else if probe::classify_live(&paths)? != source_schema {
-                return invalid("current SQLite path changed before its anchored open");
             }
             let connection = Connection::open(path).db()?;
-            verify_current(&connection)?;
+            if fingerprint::classify_connection(&connection)? != source_schema {
+                return invalid("current SQLite path changed before its anchored open");
+            }
+            let needs_full_integrity =
+                had_wal || source_schema != fingerprint::CURRENT_SCHEMA_CLASS;
+            verify_current_with_integrity(&connection, needs_full_integrity)?;
             anchor.verify_path(path)?;
             Ok(opened_database(connection, anchor))
         }
@@ -348,10 +351,19 @@ fn checkpoint_source(
 }
 
 fn verify_current(connection: &Connection) -> AppResult<()> {
+    verify_current_with_integrity(connection, true)
+}
+
+fn verify_current_with_integrity(
+    connection: &Connection,
+    run_full_integrity: bool,
+) -> AppResult<()> {
     if !fingerprint::classify_connection(connection)?.is_v18_or_later() {
         return invalid("database did not reach an exact current schema");
     }
-    verify_sqlite(connection)?;
+    if run_full_integrity {
+        verify_sqlite(connection)?;
+    }
     let store_rows: i64 = connection
         .query_row(
             "SELECT COUNT(*) FROM acp_store_usage WHERE singleton=1",

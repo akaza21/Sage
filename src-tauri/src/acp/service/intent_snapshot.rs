@@ -27,7 +27,7 @@ pub(super) fn load_intent_snapshot(
     chat_id: SageChatId,
 ) -> Result<IntentSnapshot, StoreError> {
     let row: SnapshotRow = database
-        .connection()
+        .read_connection()
         .query_row(
             "SELECT c.projection_revision,c.intent_revision,h.session_id,e.runtime_epoch,t.id,t.state,t.revision
              FROM chats c

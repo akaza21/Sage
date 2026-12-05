@@ -1,5 +1,93 @@
+use std::{
+    collections::VecDeque,
+    sync::{Mutex, OnceLock},
+};
+
 use rusqlite::{OptionalExtension, Transaction, params};
+use sage_acp_protocol::intent::NormalizedPayload;
 use sha2::{Digest, Sha256};
+
+const PAYLOAD_CACHE_MAX_ENTRIES: usize = 16;
+const PAYLOAD_CACHE_MAX_BYTES: usize = 2 * 1024 * 1024;
+
+struct CachedPayload {
+    digest: String,
+    payload: NormalizedPayload,
+    json: String,
+}
+
+#[derive(Default)]
+struct PayloadCache {
+    entries: VecDeque<CachedPayload>,
+    total_bytes: usize,
+}
+
+fn payload_cache() -> &'static Mutex<PayloadCache> {
+    static CACHE: OnceLock<Mutex<PayloadCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(PayloadCache::default()))
+}
+
+pub(crate) fn cache_encoded_payload(digest: String, payload: NormalizedPayload, json: String) {
+    let bytes = json.len();
+    if bytes > PAYLOAD_CACHE_MAX_BYTES {
+        return;
+    }
+    let mut cache = payload_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if cache
+        .entries
+        .iter()
+        .any(|entry| entry.digest == digest && entry.payload == payload)
+    {
+        return;
+    }
+    while cache.entries.len() >= PAYLOAD_CACHE_MAX_ENTRIES
+        || cache.total_bytes.saturating_add(bytes) > PAYLOAD_CACHE_MAX_BYTES
+    {
+        let Some(evicted) = cache.entries.pop_front() else {
+            break;
+        };
+        cache.total_bytes = cache.total_bytes.saturating_sub(evicted.json.len());
+    }
+    cache.total_bytes = cache.total_bytes.saturating_add(bytes);
+    cache.entries.push_back(CachedPayload {
+        digest,
+        payload,
+        json,
+    });
+}
+
+pub(crate) fn lookup_encoded_payload_len(
+    payload: &NormalizedPayload,
+    expected_digest: &str,
+) -> Option<usize> {
+    let cache = payload_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    cache
+        .entries
+        .iter()
+        .rev()
+        .find(|entry| entry.digest == expected_digest && &entry.payload == payload)
+        .map(|entry| entry.json.len())
+}
+
+pub(crate) fn take_encoded_payload_json(
+    payload: &NormalizedPayload,
+    expected_digest: &str,
+) -> Option<String> {
+    let mut cache = payload_cache()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let index = cache
+        .entries
+        .iter()
+        .rposition(|entry| entry.digest == expected_digest && &entry.payload == payload)?;
+    let entry = cache.entries.remove(index)?;
+    cache.total_bytes = cache.total_bytes.saturating_sub(entry.json.len());
+    Some(entry.json)
+}
 
 use sage_acp_protocol::contract::{EntityRevision, ProjectionRevision};
 use sage_core::limits::LIMITS;
