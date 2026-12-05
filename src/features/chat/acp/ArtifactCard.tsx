@@ -6,7 +6,7 @@ import {
   MessageSquare,
 } from "../../../ui/leanIcons";
 import { SquareArrowOutUpRight, Workflow } from "../../../ui/leanIconNodesLazy";
-import { openAgentPaneView } from "../../../workbench/agentPaneViewOpen";
+import { openAgentPaneView } from "../../../shared/state/agentPaneViewOpen";
 import { submitPromptToChat } from "../../artifacts/artifactActions";
 import type {
   ArtifactLiveQueryDetail,

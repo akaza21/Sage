@@ -1,36 +1,14 @@
+import type {
+  ChatArchiveSlice,
+  ChatRowAction,
+  ChatRowError,
+} from "./storeSliceTypes";
+export type { ChatRowAction, ChatRowError };
 import type { StateCreator } from "zustand";
 
 import { errorMessage } from "../domain/errors";
 import type * as ArchiveActions from "./chatArchiveActions";
-import type { WorkbenchState } from "./store";
-
-export type ChatRowAction = "archive" | "restore" | "delete";
-
-export interface ChatRowError {
-  projectId: string;
-  chatId: string;
-  action: ChatRowAction;
-  message: string;
-}
-
-export type ChatActionReport = "row" | "workbench";
-
-export interface ChatArchiveSlice {
-  chatRowError: ChatRowError | null;
-  archiveChat: (
-    chatId: string,
-    projectId?: string,
-    report?: ChatActionReport,
-  ) => Promise<boolean>;
-  restoreChat: (
-    chatId: string,
-    projectId?: string,
-    report?: ChatActionReport,
-  ) => Promise<boolean>;
-  /** Permanent; callers confirm first. */
-  deleteChat: (chatId: string, projectId?: string) => Promise<boolean>;
-  dismissChatRowError: () => void;
-}
+import type { WorkbenchState } from "./storeTypes";
 
 /** Loaded with the first action used, outside the initial bundle. */
 export const createChatArchiveSlice: StateCreator<

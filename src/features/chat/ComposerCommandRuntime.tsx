@@ -26,7 +26,7 @@ import { ComposerCommandHint } from "./ComposerCommandHint";
 import { ComposerTerminalCatch } from "./ComposerTerminalCatch";
 import type * as MenuChunk from "./ComposerSlashMenu";
 import type * as PanelChunk from "./ComposerCommandPanel";
-import { lazyParts } from "./lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 import type { AcpCommandPanel } from "../../domain/acpCommand";
 import {
   pendingSlashCommandHint,

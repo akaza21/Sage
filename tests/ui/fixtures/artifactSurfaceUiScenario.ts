@@ -15,7 +15,7 @@ async function openSeededMarkdownArtifact(page: Page) {
   await page.evaluate(
     async ({ ids, artifactId }) => {
       const model = await import("/tests/ui/fixtures/agentTurnJourneyModel.ts");
-      const paneViews = await import("/src/workbench/agentPaneViewOpen.ts");
+      const paneViews = await import("/src/shared/state/agentPaneViewOpen.ts");
       const base = model.initialPage("alpha");
       const now = Date.UTC(2026, 8, 4, 12, 0, 0);
       const record = {

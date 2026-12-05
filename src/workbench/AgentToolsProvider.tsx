@@ -1,13 +1,17 @@
 import {
-  createContext,
   useCallback,
   useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from "react";
+import {
+  AgentToolsContext,
+  type AgentLaunch,
+  type AgentTool,
+} from "../shared/state/agentToolsContext";
 import { useWorkbenchStore } from "../app/store";
-import { lazyParts } from "../features/chat/lazyParts";
+import { lazyParts } from "../ui/lazyPartsFactory";
 import type * as NewTabChunk from "../features/browser/BrowserNewTab";
 import {
   pinnedAgentChatOwner,
@@ -17,32 +21,7 @@ import { keymapBinding, matchesPlatformChord } from "../domain/keymapRegistry";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { usesMetaModifier } from "../ui/shortcutLabel";
 
-export type AgentTool = "changes" | "terminal" | "files" | "sideChat";
-
-export const AgentToolsContext = createContext<{
-  launch: (tool: AgentTool | "sessionImport", chatId?: string) => void;
-  chatAvailable: boolean;
-  terminalAvailable: boolean;
-}>({
-  launch: () => undefined,
-  chatAvailable: false,
-  terminalAvailable: false,
-});
-
-export type AgentToolLaunch = {
-  tool: Exclude<AgentTool, "terminal">;
-  chatId: string;
-  focus: HTMLElement | null;
-  seq: number;
-};
-export type AgentLaunch =
-  AgentToolLaunch | (Omit<AgentToolLaunch, "tool"> & { tool: "sessionImport" });
-export type AgentToolRequest = {
-  tool: "changes" | "files";
-  projectId: string;
-  chatId: string;
-  generation: number;
-};
+export { AgentToolsContext, type AgentLaunch, type AgentTool };
 
 export const AgentToolsPart = lazyParts<typeof NewTabChunk>(
   () => import("../features/browser/BrowserNewTab"),

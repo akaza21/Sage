@@ -21,7 +21,7 @@ import {
   type TranscriptQuote,
   type TranscriptQuoteContext,
 } from "../../domain/transcriptQuote";
-import { openSideChat } from "../../workbench/sideChatActions";
+import { openSideChat } from "../../shared/state/sideChatActions";
 import { AnnotationComment } from "./AnnotationComment";
 import { TranscriptAnnotations } from "./TranscriptAnnotations";
 import { TranscriptSelectionPopover } from "./TranscriptSelectionPopover";
@@ -39,7 +39,7 @@ export {
   SideChatDialogs,
   SideChatHeader,
   SideChatHome,
-} from "../../workbench/SideChatChrome";
+} from "./SideChatChrome";
 
 const EMPTY: readonly AttachedContext[] = [];
 const STATUS_MS = 4000;

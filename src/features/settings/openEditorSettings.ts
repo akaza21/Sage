@@ -1,6 +1,6 @@
 import type { SettingsPageId } from "../../domain/settingsNavigation";
 import { requestSettingsPage } from "../../app/settingsPageRequest";
-import { pendingSettingsOpen } from "../../workbench/workbenchWindowMode";
+import { pendingSettingsOpen } from "../../shared/state/workbenchWindowMode";
 import type { StoreApi } from "zustand";
 import type { WorkbenchState } from "../../app/store";
 import { errorMessage } from "../../domain/errors";

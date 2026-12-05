@@ -724,13 +724,13 @@
         "reason": "Editor title bar navigation history, command palette trigger and layout toggles; loads only in Editor mode. Measured 1457 B JS."
       },
       {
-        "entry": "src/workbench/settings/SettingsPasswordsPage.tsx",
+        "entry": "src/features/settings/SettingsPasswordsPage.tsx",
         "maxGzipBytes": 3460,
         "maxCssGzipBytes": 780,
         "reason": "Browser passwords settings page; loads only on Settings > Passwords. Measured 3231 B JS, 728 B CSS."
       },
       {
-        "entry": "src/workbench/settings/SettingsBrowserPage.tsx",
+        "entry": "src/features/settings/SettingsBrowserPage.tsx",
         "maxGzipBytes": 2480,
         "maxCssGzipBytes": 260,
         "reason": "Editor Browser settings page; loads only on Settings > Browser. Measured 2313 B JS, 225 B CSS."

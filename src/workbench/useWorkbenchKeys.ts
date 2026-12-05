@@ -21,7 +21,7 @@ import {
   openQuickOpen,
 } from "../features/quickOpen/quickOpenState";
 import { usesMetaModifier } from "../ui/shortcutLabel";
-import type { WorkbenchWindowMode } from "./workbenchWindowMode";
+import type { WorkbenchWindowMode } from "../shared/state/workbenchWindowMode";
 
 export function useWorkbenchKeys({
   resourceModal,

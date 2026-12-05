@@ -16,23 +16,25 @@ import {
   sessionConfigControls,
   sessionModeActions,
 } from "../../domain/acpSessionConfigControls";
+import { formatModelDisplayName } from "../../domain/modelDisplayName";
 import { capitalizeLabel } from "../../domain/text";
 import { ComposerAccessControl } from "./ComposerAccessControl";
 import { composerOptionLabel } from "./composerChrome";
 import { useComposerToolbarFit } from "./useComposerToolbarFit";
-import { formatContextWindow } from "./composerModelContext";
 import { ComposerOptionsPart } from "./lazyParts";
 import { ComposerMenuLoading } from "./ComposerMenuLoading";
 import { ComposerModelControls } from "./ComposerModelControls";
 import type { DraftEffort } from "./DraftEffortControl";
-import { composerModelName } from "./composerModelName";
 import { useInheritedComposerModel } from "./inheritedComposerModelState";
 import { ProjectScopeChip } from "./LazyProjectScopeChip";
 import { usePlanAccess } from "./usePlanAccess";
-import { useComposerPopovers } from "./useChatHarnessSelection";
+import {
+  formatContextWindow,
+  useComposerPopovers,
+  useConfirmedModelLabel,
+  useMidTurnModelPick,
+} from "./useChatHarnessSelection";
 import { useComposerModelSelection } from "./useComposerModelChoices";
-import { useConfirmedModelLabel } from "./useConfirmedModelLabel";
-import { useMidTurnModelPick } from "./useMidTurnModelPick";
 
 export function ChatHarnessControls({
   modelsPending,
@@ -171,7 +173,7 @@ export function ChatHarnessControls({
     selectedModelId,
   );
   const currentModel = models.find((model) => model.id === currentModelId);
-  const modelLabel = composerModelName(
+  const modelLabel = formatModelDisplayName(
     confirmedModelLabel ??
       (modelsLoading
         ? "Loading…"

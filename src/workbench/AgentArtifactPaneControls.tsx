@@ -2,7 +2,10 @@ import { Maximize2, Plus } from "../ui/leanIcons";
 import { useWorkbenchStore } from "../app/store";
 import { chatDisplayTitle } from "../domain/chatTitle";
 import { useActiveSplitSnapshot } from "./agentChatSplit";
-import { browserTabCapacity, useBrowserPaneError } from "./openPaneBrowser";
+import {
+  browserTabCapacity,
+  useBrowserPaneError,
+} from "../shared/state/openPaneBrowser";
 
 export { browserTabCapacity, useBrowserPaneError };
 

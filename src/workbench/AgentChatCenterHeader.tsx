@@ -4,7 +4,7 @@ import type { ChatLiveSnapshot } from "../features/chat/acp/chatLiveSnapshot";
 import { useAcpChatLiveSnapshot } from "../features/chat/acp/useAcpChatLiveSnapshot";
 import { AgentTaskHeader } from "./AgentTaskHeader";
 import { AgentSplitChatPickerPart } from "./agentTaskHeaderLazy";
-import { isSideChatId } from "./sideChatState";
+import { isSideChatId } from "../shared/state/sideChatState";
 
 export interface AgentChatCenterHeaderProps {
   tabs: readonly WorkbenchTab[];

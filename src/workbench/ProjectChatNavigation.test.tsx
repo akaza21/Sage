@@ -18,7 +18,7 @@ import {
   setAgentRailAttention,
 } from "./agentRailInteractions";
 import { ProjectChatNavigation } from "./ProjectChatNavigation";
-import { useSideChatState } from "./sideChatState";
+import { useSideChatState } from "../shared/state/sideChatState";
 import { resetAgentRailViewPrefs } from "./agentRailViewPrefs";
 
 const initialState = useWorkbenchStore.getState();

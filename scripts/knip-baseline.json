@@ -1,5 +1,5 @@
 {
-  "count": 165,
+  "count": 161,
   "entries": [
     "export:src/app/PerfDiagnosticsOverlay.tsx:PerfDiagnosticsPanel",
     "export:src/app/acpProjectionCache.ts:MAX_CACHED_ACP_BYTES",
@@ -17,7 +17,6 @@
     "export:src/app/uiAppearanceStore.ts:RESOLVED_BG_STORAGE_KEY",
     "export:src/app/uiAppearanceStore.ts:RESOLVED_THEME_STORAGE_KEY",
     "export:src/app/uiAppearanceStore.ts:projectUiAppearance",
-    "export:src/domain/agentDiff.ts:MAX_AGENT_DIFFS_PER_TURN",
     "export:src/domain/attachedContext.ts:MAX_BROWSER_PAGE_TEXT_BYTES",
     "export:src/domain/attachedContext.ts:MAX_OUTGOING_IMAGE_BYTES",
     "export:src/domain/attachedContext.ts:parseArtifactAnnotationContext",
@@ -53,6 +52,7 @@
     "export:src/services/acpDesktop.ts:ACP_PROJECTION_DELTA_EVENT",
     "export:src/services/acpDesktopResponseImage.ts:IMAGE_DATA_URL_MAX_BYTES",
     "export:src/services/acpDesktopResponseImage.ts:isAdmittedMediaType",
+    "export:src/shared/state/agentReturnAnchor.ts:agentChatMessageList",
     "export:src/workbench/AgentArtifactPaneControls.tsx:browserTabCapacity",
     "export:src/workbench/AgentArtifactPaneControls.tsx:useBrowserPaneError",
     "export:src/workbench/AgentChangesViews.tsx:AgentChangesTab",
@@ -65,7 +65,6 @@
     "export:src/workbench/TitleBarEditorControls.tsx:EditorTitleHistory",
     "export:src/workbench/TitleBarEditorControls.tsx:EditorTitleLayoutControls",
     "export:src/workbench/agentChatRail.ts:MAX_AGENT_RAIL_PROJECTS",
-    "export:src/workbench/agentReturnAnchor.ts:agentChatMessageList",
     "export:src/workbench/spacesDrag.ts:normalizeSpaceUrl",
     "export:src/workbench/spacesDrag.ts:pinTabToSpaces",
     "export:src/workbench/spacesDrag.ts:triggerSpacesRailPulse",
@@ -92,11 +91,8 @@
     "type:src/domain/acp.ts:AcpConfigOption",
     "type:src/domain/acp.ts:AcpMutationIntent",
     "type:src/domain/acp.ts:AcpReviewTarget",
-    "type:src/domain/acp.ts:AcpRewindCapability",
-    "type:src/domain/acp.ts:AcpRewindEffects",
     "type:src/domain/acp.ts:AcpSessionConfig",
     "type:src/domain/acp.ts:AnswerUserInputResponse",
-    "type:src/domain/acp.ts:ConfigRevision",
     "type:src/domain/acp.ts:PermissionState",
     "type:src/domain/acpMcp.ts:McpAuth",
     "type:src/domain/acpSessionAction.ts:AcpReviewTarget",
@@ -157,14 +153,14 @@
     "type:src/ports/nativePinnedAppsPort.ts:PinnedAppLifecycle",
     "type:src/ports/promptAttachments.ts:PromptDraftOwner",
     "type:src/ports/workbenchPorts.ts:ForkChatRequest",
+    "type:src/shared/state/agentChangesState.ts:RequestedChangesScope",
+    "type:src/shared/state/agentPaneViews.ts:AgentPaneViewKind",
+    "type:src/shared/state/workbenchWindowMode.ts:AgentRightPaneSnapshot",
     "type:src/workbench/ProjectChatRow.tsx:ProjectChatRowActions",
-    "type:src/workbench/agentChangesState.ts:RequestedChangesScope",
     "type:src/workbench/agentChatRail.ts:AgentChatMoveKind",
-    "type:src/workbench/agentPaneViews.ts:AgentPaneViewKind",
     "type:src/workbench/agentRailStatusView.ts:AgentRailTrailingStateKind",
     "type:src/workbench/taskResourceProjection.ts:TaskOutput",
     "type:src/workbench/taskResourceProjection.ts:TaskSessionContext",
-    "type:src/workbench/taskResourceProjection.ts:TaskSessionHarness",
-    "type:src/workbench/workbenchWindowMode.ts:AgentRightPaneSnapshot"
+    "type:src/workbench/taskResourceProjection.ts:TaskSessionHarness"
   ]
 }

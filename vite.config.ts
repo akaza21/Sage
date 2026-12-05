@@ -41,6 +41,41 @@ type DesktopCodeSplitting = Exclude<
   boolean | undefined
 >;
 
+function exactSrcModuleRegex(modules: readonly string[]): RegExp {
+  const body = modules
+    .map((entry) =>
+      entry
+        .replace(/^src\//u, "")
+        .replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+        .replace(/\//gu, "[\\\\/]"),
+    )
+    .join("|");
+  return new RegExp(`src[\\\\/](?:${body})$`);
+}
+
+export const CHAT_SETUP_MODULES = [
+  "src/ports/chatAccessChanges.ts",
+  "src/app/chatAccessDrafts.ts",
+  "src/app/chatEffortDraft.ts",
+  "src/app/newChatDraftActions.ts",
+  "src/app/newChatDraftNavigation.ts",
+  "src/app/runCreateChat.ts",
+  "src/app/sessionAccessActions.ts",
+  "src/features/chat/ChatAccessDraftSelection.tsx",
+  "src/features/chat/ChatAccessSelection.tsx",
+  "src/features/chat/ChatAccessView.tsx",
+  "src/features/chat/ChatSessionHeader.tsx",
+  "src/features/chat/DraftEffortControl.tsx",
+  "src/features/chat/HarnessBlockNotice.tsx",
+  "src/features/chat/NewChatDraftSurface.tsx",
+  "src/features/chat/SessionWorkingPill.tsx",
+  "src/features/chat/chatAccessChoice.ts",
+  "src/features/chat/chatAccessIcons.ts",
+  "src/features/chat/chatAccessMode.ts",
+  "src/features/chat/endedSession.ts",
+  "src/features/chat/harnessBlockReason.ts",
+] as const;
+
 export const DESKTOP_NATIVE_CODE_SPLITTING_GROUPS: NonNullable<
   DesktopCodeSplitting["groups"]
 > = [
@@ -106,7 +141,7 @@ export const DESKTOP_NATIVE_CODE_SPLITTING_GROUPS: NonNullable<
     // Sharing its tiny controllers avoids request/import overhead while
     // keeping all of them outside Agent and Editor startup. First-send
     // project ownership and handoff retain their own bounded dynamic entry.
-    test: /src[\\/](?:ports[\\/]chatAccessChanges\.ts|app[\\/](?:newChatDraft(?:Actions|Navigation)|runCreateChat|sessionAccessActions|chat(?:AccessDrafts|EffortDraft))\.ts|features[\\/]chat[\\/](?:(?:chatAccess(?:Mode|Icons|Choice)|endedSession|harnessBlockReason)\.ts|(?:ChatAccess(?:Draft)?(?:Selection|View)|HarnessBlockNotice|NewChatDraftSurface|DraftEffortControl|ChatSessionHeader|SessionWorkingPill)\.tsx))$/,
+    test: exactSrcModuleRegex(CHAT_SETUP_MODULES),
   },
   {
     name: "codemirror-deps",
@@ -150,7 +185,7 @@ export const DESKTOP_NATIVE_CODE_SPLITTING_GROUPS: NonNullable<
     // Off-startup, CSS-free deferred modules shared by demand-loaded panels
     // and services. Keeping them CSS-free avoids leaking stylesheet preloads
     // into unrelated lazy chunks while eliminating duplicate chunk overhead.
-    test: /src[\\/](?:app[\\/](?:agentWorkingDiffRepository|browserAnnotations|browserNativeEvents|browserPopupNative|editorConflictActions|editorReviewScopeStore|openAgentInEditor|openFileRelease|terminalDockStore|workspaceNotifyLifecycle)\.ts|domain[\\/](?:acpSessionSurface|editorSettingsCopy|keymapDescriptions|settingsNavigation)\.ts|features[\\/]artifacts[\\/](?:artifactActions|artifactStoreActions|artifactsDesktop|svgSanitizer|types)\.ts|features[\\/]browser[\\/](?:(?:Browser(?:ClearData|AnnotatePopover|ElementChipsSlot|FindControls|SitePermissions|SiteSettings|ZoomControl)|ClosedBrowserSurface)\.tsx|(?:browserClearProgress|browserClipboard|browserPreferencesStore|browserShortcutRegistry|browserSiteSettingsModel|browserSuggestions|browserTabEvents|attachBrowserPageContext|useBrowserDownloads)\.ts)|features[\\/]chat[\\/](?:(?:ComposerMcpServers|ImportedHistory|ChatQueueRuntime)\.tsx|(?:composerAttachRefusal|conversationActionAvailability|harnessAvailability|inheritedComposerModel|starredModelsStore|useActiveHarnessBrand)\.ts)|features[\\/]chat[\\/]acp[\\/](?:ChatMarkdown\.tsx|(?:chatEditSummary|dispatchBrowse|toolHost)\.ts)|features[\\/]files[\\/](?:(?:FileConflictCompare|FileMarkdownPreview)\.tsx|(?:editorNoticeState|fileRenameResult|markdownTable|newFileResult|resourceTrashContract|workspaceNotifyRefreshes)\.ts)|features[\\/]harness[\\/](?:HarnessSignInAction\.tsx|(?:harnessSignIn(?:Provider)?|refreshHarnessDiscovery)\.ts)|features[\\/]preview[\\/](?:AgentPreviewSurface\.tsx|(?:harnessBrowse|previewDesktop|previewPresentation|previewProjectionStore)\.ts)|features[\\/]quickOpen[\\/](?:QuickOpenHost\.tsx|(?:quickOpenDomain|quickOpenGateway)\.ts)|features[\\/]settings[\\/](?:SettingsRow\.tsx|harnessOverrides\.ts)|ports[\\/](?:editorWatchSession|nativeBrowserDownloadsPort|nativeBrowserHistoryPort|nativeBrowserPreferencesPort|nativeBrowserSiteSettingsPort)\.ts|services[\\/](?:acpChildTranscript|acpDesktopUserInputAnswer|acpMcpDesktop|acpProviderUsageDesktop|acpSessionSurface|terminalDockSettingsDesktop|terminalHandoff)\.ts|ui[\\/](?:ConfirmDialog\.tsx|(?:coldOpen|leanIconNodesLazy|ownedFieldAttributes|textFieldSuggestionNavigation|usePortalHost)\.ts)|workbench[\\/](?:(?:ArchivedChatList|AgentRecentChats|ChatRowErrorNotice|DirtyTabDialog|ProjectChatRailGlyph|terminalDockCommands)\.tsx|(?:agentArtifactTabPresentation|agentChatSplitStore|agentPaneViewOpen|chatRowError|railChatActions|useAgentRailStatus)\.ts))$/,
+    test: /src[\\/](?:app[\\/](?:agentWorkingDiffRepository|browserAnnotations|browserNativeEvents|browserPopupNative|editorConflictActions|editorReviewScopeStore|openAgentInEditor|openFileRelease|terminalDockStore|workspaceNotifyLifecycle)\.ts|domain[\\/](?:acpSessionSurface|editorSettingsCopy|keymapDescriptions|settingsNavigation)\.ts|features[\\/]artifacts[\\/](?:artifactActions|artifactStoreActions|artifactsDesktop|svgSanitizer|types)\.ts|features[\\/]browser[\\/](?:(?:Browser(?:ClearData|AnnotatePopover|ElementChipsSlot|FindControls|SitePermissions|SiteSettings|ZoomControl)|ClosedBrowserSurface)\.tsx|(?:browserClearProgress|browserClipboard|browserPreferencesStore|browserShortcutRegistry|browserSiteSettingsModel|browserSuggestions|browserTabEvents|attachBrowserPageContext|useBrowserDownloads)\.ts)|features[\\/]chat[\\/](?:(?:ComposerMcpServers|ImportedHistory|ChatQueueRuntime)\.tsx|(?:composerAttachRefusal|conversationActionAvailability|harnessAvailability|inheritedComposerModel|starredModelsStore|useActiveHarnessBrand)\.ts)|features[\\/]chat[\\/]acp[\\/](?:ChatMarkdown\.tsx|(?:chatEditSummary|dispatchBrowse|toolHost)\.ts)|features[\\/]files[\\/](?:(?:FileConflictCompare|FileMarkdownPreview)\.tsx|(?:editorNoticeState|fileRenameResult|markdownTable|newFileResult|resourceTrashContract|workspaceNotifyRefreshes)\.ts)|features[\\/]harness[\\/](?:HarnessSignInAction\.tsx|(?:harnessSignIn(?:Provider)?|refreshHarnessDiscovery)\.ts)|features[\\/]preview[\\/](?:AgentPreviewSurface\.tsx|(?:harnessBrowse|previewDesktop|previewPresentation|previewProjectionStore)\.ts)|features[\\/]quickOpen[\\/](?:QuickOpenHost\.tsx|(?:quickOpenDomain|quickOpenGateway)\.ts)|features[\\/]settings[\\/](?:SettingsRow\.tsx|harnessOverrides\.ts)|ports[\\/](?:editorWatchSession|nativeBrowserDownloadsPort|nativeBrowserHistoryPort|nativeBrowserPreferencesPort|nativeBrowserSiteSettingsPort)\.ts|services[\\/](?:acpChildTranscript|acpDesktopUserInputAnswer|acpMcpDesktop|acpProviderUsageDesktop|acpSessionSurface|terminalDockSettingsDesktop|terminalHandoff)\.ts|ui[\\/](?:ConfirmDialog\.tsx|(?:coldOpen|leanIconNodesLazy|ownedFieldAttributes|textFieldSuggestionNavigation|usePortalHost)\.ts)|shared[\\/]state[\\/]agentPaneViewOpen\.ts|workbench[\\/](?:(?:ArchivedChatList|AgentRecentChats|ChatRowErrorNotice|DirtyTabDialog|ProjectChatRailGlyph|terminalDockCommands)\.tsx|(?:agentArtifactTabPresentation|agentChatSplitStore|chatRowError|railChatActions|useAgentRailStatus)\.ts))$/,
   },
 ];
 

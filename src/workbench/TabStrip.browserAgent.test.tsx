@@ -16,7 +16,7 @@ import { browserOperationFixture } from "../domain/browserOperation.fixture";
 import { closeBrowser } from "../ports/nativeBrowserPort";
 import { TabStrip } from "./TabStrip";
 import { ActiveEditorCanvas } from "./ActiveEditorCanvas";
-import { EDITOR_CANVAS_KINDS } from "./workbenchWindowMode";
+import { EDITOR_CANVAS_KINDS } from "../shared/state/workbenchWindowMode";
 
 afterEach(() => {
   clearBrowserAgentPresence("browser-7");

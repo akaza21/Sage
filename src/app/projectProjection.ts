@@ -5,7 +5,7 @@ import type {
 } from "../domain/workbench";
 import { browserLiveTabs } from "../ports/nativeBrowserPort";
 import { preferredAvailableHarness } from "../domain/harness";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 import { positionTab } from "./tabState";
 
 export function currentProjectLayout(

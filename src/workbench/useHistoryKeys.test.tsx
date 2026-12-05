@@ -12,7 +12,7 @@ const apple = vi.hoisted(() => ({ value: false }));
 vi.mock("../ui/shortcutLabel", () => ({ usesMetaModifier: () => apple.value }));
 
 import { useHistoryKeys } from "./useHistoryKeys";
-import type { WorkbenchWindowMode } from "./workbenchWindowMode";
+import type { WorkbenchWindowMode } from "../shared/state/workbenchWindowMode";
 
 const initialState = useWorkbenchStore.getState();
 const a: ResourceRef = { rootId: "root", relativePath: "src/a.ts" };

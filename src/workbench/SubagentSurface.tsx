@@ -3,7 +3,7 @@ import { useStore } from "zustand";
 import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
 import { useWorkbenchStore } from "../app/store";
 import type { AcpChatPage } from "../domain/acp";
-import type { AgentPaneView } from "./agentPaneViews";
+import type { AgentPaneView } from "../shared/state/agentPaneViews";
 import {
   formatEffortDisplayName,
   formatModelDisplayName,

@@ -30,7 +30,7 @@ import {
   DEFAULT_WORKBENCH_WINDOW_MODE,
   isWorkbenchWindowMode,
   WORKBENCH_WINDOW_MODES,
-} from "./workbenchWindowMode";
+} from "../shared/state/workbenchWindowMode";
 
 vi.mock("../features/chat/ChatSurface", () => ({
   ChatSurface: () =>

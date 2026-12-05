@@ -2,12 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { useWorkbenchStore } from "../../app/store";
 import { useColdOpen } from "../../ui/coldOpen";
 import { GitBranch } from "../../ui/leanIcons";
-import type * as BranchChunk from "../../workbench/StatusBarDetails";
-import { lazyParts } from "./lazyParts";
-
-const BranchPart = lazyParts<typeof BranchChunk>(
-  () => import("../../workbench/StatusBarDetails"),
-);
+import {
+  preloadWorkbenchBranchList,
+  WorkbenchSourceBranchList,
+} from "../../shared/state/workbenchSlots";
 
 export function ComposerBranchChip({
   disabled: submissionBusy,
@@ -63,7 +61,7 @@ export function ComposerBranchChip({
   useEffect(() => {
     if (!cold) return;
     let live = true;
-    BranchPart.preload().then(
+    preloadWorkbenchBranchList().then(
       () => {
         if (!live) return;
         if (focusMoved()) setOpen(false);
@@ -124,8 +122,7 @@ export function ComposerBranchChip({
   return (
     <div className="composer-branch" title={title}>
       {loadState === "requested" && ready ? (
-        <BranchPart
-          part="SourceBranchList"
+        <WorkbenchSourceBranchList
           key={`${project?.id}:${root.id}`}
           repository={repository}
           rootLabel={root.name}

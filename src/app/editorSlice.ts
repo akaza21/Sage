@@ -1,3 +1,4 @@
+import type { EditorSlice } from "./storeSliceTypes";
 import { type StateCreator, type StoreApi } from "zustand";
 import {
   parentResource,
@@ -6,12 +7,7 @@ import {
 } from "../domain/resourceIdentity";
 import { type ResourceRef } from "../domain/workbench";
 import {
-  type EditorContent,
-  type EditorContentBase,
-} from "../features/files/editorContent";
-import {
   getFileEditorController,
-  type ActiveEditorState,
   type EditorStateBridge,
 } from "../features/files/fileEditorController";
 import { enqueueEditorOperation } from "./editorOperations";
@@ -21,25 +17,9 @@ import {
   matchesProjectIntent,
   matchesRequestIntent,
 } from "./projectIntent";
-import { type WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 export type { ActiveEditorState } from "../features/files/fileEditorController";
-
-export interface EditorSlice {
-  activeEditor: ActiveEditorState | null;
-  pendingCloseTabId: string | null;
-  cancelCloseTab: () => void;
-  saveAndCloseTab: () => Promise<void>;
-  discardAndCloseTab: () => Promise<void>;
-  loadEditor: (resource: ResourceRef) => Promise<void>;
-  updateEditorContent: (
-    content: EditorContent,
-    base?: EditorContentBase | null,
-  ) => void;
-  flushActiveEditor: () => Promise<void>;
-  saveActiveEditor: () => Promise<boolean>;
-  discardActiveEditor: () => Promise<boolean>;
-}
 
 export const createEditorSlice: StateCreator<
   WorkbenchState,

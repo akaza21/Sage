@@ -3,8 +3,8 @@ import { create } from "zustand";
 import type { AgentDiffRef } from "../domain/agentDiff";
 import { resourceKey, sameResource } from "../domain/resourceIdentity";
 import type { RepositoryRef, ResourceRef } from "../domain/workbench";
-import { enterEditorModeFromChat } from "../workbench/agentReturnAnchor";
-import { registerEditorReviewReturnBridge } from "../workbench/workbenchWindowMode";
+import { enterEditorModeFromChat } from "../shared/state/agentReturnAnchor";
+import { registerEditorReviewReturnBridge } from "../shared/state/workbenchWindowMode";
 import { pinAgentChatOwner } from "./agentChatOwner";
 import { useWorkbenchStore } from "./store";
 

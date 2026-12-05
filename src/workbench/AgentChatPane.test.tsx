@@ -15,7 +15,7 @@ import {
   seenChatUnreadFingerprint,
 } from "../features/chat/acp/chatUnread";
 import { AgentChatPanes } from "./AgentChatPanes";
-import { useSideChatState } from "./sideChatState";
+import { useSideChatState } from "../shared/state/sideChatState";
 
 const initial = useWorkbenchStore.getState();
 const snapshot = {

@@ -7,7 +7,7 @@ import {
   sessionRailStatusLabel,
 } from "../features/chat/acp/sessionRail";
 import { useAgentRailInteractions } from "./agentRailInteractions";
-import { useParentChatStatus } from "./sideChatState";
+import { useParentChatStatus } from "../shared/state/sideChatState";
 
 export function AgentTaskStatus({
   chatId,

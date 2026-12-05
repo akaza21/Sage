@@ -5,12 +5,9 @@ import {
 } from "../domain/chatOwnership";
 import { chatAccessDraftPort } from "./chatAccessDraftPort";
 import { openNewChatDraft, selectDraftHarness } from "./newChatDraftNavigation";
-import {
-  liveDraftCreation,
-  type NewChatDraft,
-  type NewChatDraftSlice,
-} from "./newChatDraftSlice";
-import type { WorkbenchState } from "./store";
+import { liveDraftCreation } from "./newChatDraftSlice";
+import type { NewChatDraft, NewChatDraftSlice } from "./storeSliceTypes";
+import type { WorkbenchState } from "./storeTypes";
 
 /** Loaded before the first draft opens; its mutations then run synchronously. */
 export function createNewChatDraftActions(

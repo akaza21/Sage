@@ -2,12 +2,12 @@ import { useWorkbenchStore } from "../../app/store";
 import { isRecord } from "../../domain/guards";
 import { listenNative } from "../../ports/desktopRuntime";
 import { isTauriRuntime } from "../../ports/nativeInvoke";
-import { openAgentPaneView } from "../../workbench/agentPaneViewOpen";
+import { openAgentPaneView } from "../../shared/state/agentPaneViewOpen";
 import {
   closeAgentPaneView,
   useAgentPaneViews,
-} from "../../workbench/agentPaneViews";
-import { useChatArtifactsStore } from "../../workbench/chatArtifactsStore";
+} from "../../shared/state/agentPaneViews";
+import { useChatArtifactsStore } from "../../shared/state/chatArtifactsStore";
 import type {
   ArtifactLiveQueryDetail,
   ArtifactLiveState,

@@ -2,7 +2,7 @@ import { useMemo, type RefObject } from "react";
 import type { PromptPick } from "../../ports/promptAttachments";
 import type * as AttachChunk from "./ComposerAttach";
 import type * as MentionChunk from "./ComposerMentionController";
-import { lazyParts } from "./lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 import type { PickedImages } from "./pastedTextTypes";
 import type { useComposerFileContext } from "./useComposerFiles";
 import type { ImageAction } from "./useComposerImageInput";

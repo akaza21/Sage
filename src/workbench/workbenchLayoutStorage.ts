@@ -10,7 +10,7 @@ import {
   DEFAULT_WORKBENCH_WINDOW_MODE,
   isWorkbenchWindowMode,
   type WorkbenchWindowMode,
-} from "./workbenchWindowMode";
+} from "../shared/state/workbenchWindowMode";
 
 /** Where builds before the native store kept the layout, and where the
  *  browser-only simulator, which has no native store, still keeps it. */

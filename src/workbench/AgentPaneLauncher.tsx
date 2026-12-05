@@ -19,11 +19,14 @@ import {
   countBackgroundActivities,
   projectRecentAgents,
 } from "./agentArtifactTabPresentation";
-import { openPaneBrowser, useBrowserPaneDisabled } from "./openPaneBrowser";
-import { useAgentChangesState } from "./agentChangesState";
-import { openAgentPaneView } from "./agentPaneViewOpen";
-import { selectAgentPaneView } from "./agentPaneViews";
-import { useChatArtifacts } from "./chatArtifactsStore";
+import {
+  openPaneBrowser,
+  useBrowserPaneDisabled,
+} from "../shared/state/openPaneBrowser";
+import { useAgentChangesState } from "../shared/state/agentChangesState";
+import { openAgentPaneView } from "../shared/state/agentPaneViewOpen";
+import { selectAgentPaneView } from "../shared/state/agentPaneViews";
+import { useChatArtifacts } from "../shared/state/chatArtifactsStore";
 import {
   AgentToolsContext,
   AgentToolsPart,

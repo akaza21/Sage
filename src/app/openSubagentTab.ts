@@ -1,5 +1,5 @@
-import { selectAgentPaneView } from "../workbench/agentPaneViews";
-import { useAgentChangesState } from "../workbench/agentChangesState";
+import { selectAgentPaneView } from "../shared/state/agentPaneViews";
+import { useAgentChangesState } from "../shared/state/agentChangesState";
 import {
   type SubagentPaneShowInput,
   type SubagentPaneTarget,

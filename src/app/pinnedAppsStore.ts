@@ -21,7 +21,7 @@ import { ownerFromFocusedPage } from "./subagentPaneStore";
 import {
   clearPaneOverlays,
   selectAgentPaneView,
-} from "../workbench/agentPaneViews";
+} from "../shared/state/agentPaneViews";
 
 export const MAX_SIDEBAR_PINNED_APPS = 32;
 

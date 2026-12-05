@@ -4,9 +4,12 @@ import {
   useAgentArtifactFollowStore,
   type AgentArtifactTarget,
 } from "../app/agentArtifactFollowStore";
-import { useAgentChangesState } from "./agentChangesState";
-import { clearPaneOverlays, selectAgentPaneView } from "./agentPaneViews";
-import { consumeReturningToAgent } from "./workbenchWindowMode";
+import { useAgentChangesState } from "../shared/state/agentChangesState";
+import {
+  clearPaneOverlays,
+  selectAgentPaneView,
+} from "../shared/state/agentPaneViews";
+import { consumeReturningToAgent } from "../shared/state/workbenchWindowMode";
 import {
   agentArtifactOwnerKey,
   type AgentArtifactOwner,

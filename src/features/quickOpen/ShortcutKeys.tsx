@@ -1,5 +1,5 @@
 import { useWorkbenchStore } from "../../app/store";
-import type { WorkbenchWindowMode } from "../../workbench/workbenchWindowMode";
+import type { WorkbenchWindowMode } from "../../shared/state/workbenchWindowMode";
 import { highlightRuns, shortcutKeys } from "./quickOpenDomain";
 
 export function Highlighted({

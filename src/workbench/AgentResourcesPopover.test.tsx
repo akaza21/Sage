@@ -5,11 +5,11 @@ import { useWorkbenchStore } from "../app/store";
 import { clearAcpProjectionRegistry } from "../app/acpProjectionRegistry";
 import { AgentTaskHeader } from "./AgentTaskHeader";
 import { AgentToolsContext } from "./AgentToolsProvider";
-import { useAgentChangesState } from "./agentChangesState";
+import { useAgentChangesState } from "../shared/state/agentChangesState";
 import { openAgentArtifact } from "../app/openAgentArtifact";
 import { useSubagentPaneStore } from "../app/subagentPaneStore";
-import { useAgentPaneViews } from "./agentPaneViews";
-import { useChatArtifactsStore } from "./chatArtifactsStore";
+import { useAgentPaneViews } from "../shared/state/agentPaneViews";
+import { useChatArtifactsStore } from "../shared/state/chatArtifactsStore";
 import type { AcpChatPage, AcpItem } from "../domain/acp";
 
 vi.mock("../app/openAgentArtifact", () => ({ openAgentArtifact: vi.fn() }));

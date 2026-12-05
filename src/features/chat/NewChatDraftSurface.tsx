@@ -6,7 +6,7 @@ import {
 } from "../../app/newChatDraftNavigation";
 import { draftOwnedChatId, type DraftImage } from "../../app/newChatDraftSlice";
 import { useWorkbenchStore } from "../../app/store";
-import { AgentNavigationPart } from "../../workbench/agentNavigationLazy";
+import { WorkbenchNewChatButton } from "../../shared/state/workbenchSlots";
 import { ChatHome } from "./ChatHome";
 import { useComposerFocusHotkey } from "./composerChrome";
 import { composerProblem } from "./ComposerStatusNotices";
@@ -203,7 +203,7 @@ export function NewChatDraftSurface({
       {navigationCollapsed ? (
         <div className="agent-chat-center__header">
           <div className="agent-task-header">
-            <AgentNavigationPart part="AgentNewChatButton" />
+            <WorkbenchNewChatButton />
           </div>
         </div>
       ) : null}

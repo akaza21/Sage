@@ -1,7 +1,8 @@
 import { useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { Notice } from "../../ui/Notice";
 import { useWorkbenchStore, type TerminalHandoff } from "../../app/store";
-import { AgentToolsContext } from "../../workbench/AgentToolsProvider";
+import { useTerminalDockStore } from "../../app/terminalDockStore";
+import { AgentToolsContext } from "../../shared/state/agentToolsContext";
 
 type Caught = { input: string; name: string; command: string };
 type Catcher = (caught: Caught) => boolean;
@@ -165,17 +166,10 @@ export function ComposerTerminalCatch({
     setOpening(true);
     setError("");
     store.setState({ terminalHandoff: handoff });
-    // The Agent tools seam opens the dock; the dock takes the request. The
-    // dock's commands, loaded with the workbench, say whether it was shown.
-    void import("../../workbench/terminalDockCommands").then(
-      ({ useTerminalDockStore: dock }) => {
-        if (settled) return;
-        const { visible, setVisible } = dock.getState();
-        if (!visible) close = () => setVisible(false);
-        tools.launch("terminal", chatId);
-      },
-      () => settle(failed),
-    );
+    // The Agent tools seam opens the dock; the dock takes the request.
+    const { visible, setVisible } = useTerminalDockStore.getState();
+    if (!visible) close = () => setVisible(false);
+    tools.launch("terminal", chatId);
   };
   return (
     // The shared Notice explains; its resolutions sit beside it, as for a

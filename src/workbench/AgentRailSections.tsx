@@ -3,7 +3,7 @@ import { memo, useMemo, useState, type ReactNode } from "react";
 
 import { useWorkbenchStore } from "../app/store";
 import { useChatReadMarks } from "../features/chat/acp/chatReadMarks";
-import { lazyParts } from "../features/chat/lazyParts";
+import { lazyParts } from "../ui/lazyPartsFactory";
 import type { AgentRailChatItem, AgentRailProjectGroup } from "./agentChatRail";
 import {
   MAX_AGENT_RAIL_PROJECT_PREVIEW_CHATS,

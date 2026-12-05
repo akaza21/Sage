@@ -19,8 +19,8 @@ import {
   toEditorReviewFile,
   type OpenReviewInEditorPayload,
 } from "../features/diff/agentChanges";
-import { enterEditorModeFromChat } from "../workbench/agentReturnAnchor";
-import { isAgentArtifactTabKind } from "../workbench/workbenchWindowMode";
+import { enterEditorModeFromChat } from "../shared/state/agentReturnAnchor";
+import { isAgentArtifactTabKind } from "../shared/state/workbenchWindowMode";
 
 export type OpenAgentInEditorOwner = {
   projectId: string;

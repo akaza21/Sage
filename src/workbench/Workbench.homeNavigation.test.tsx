@@ -11,7 +11,7 @@ import { AgentCollapsedNavigation } from "./AgentCollapsedNavigation";
 import { acpDesktop } from "../services/acpDesktop";
 import type { AcpChatPage } from "../domain/acp";
 import { agentSessionFixture } from "../domain/acpProjection.fixture";
-import { useSideChatState } from "./sideChatState";
+import { useSideChatState } from "../shared/state/sideChatState";
 import { clearAcpProjectionRegistry } from "../app/acpProjectionRegistry";
 import { emptyChatOwnershipEntry } from "../app/chatOwnershipProjection";
 import { AgentCenterKeeper } from "./WorkbenchContinuity";

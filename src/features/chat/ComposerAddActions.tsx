@@ -8,7 +8,7 @@ import type { PlanAccessTarget } from "./ComposerPlanAccess";
 import type { AvailableAcpCommand } from "../../services/acpCommandsDesktop";
 import type { ImageAction } from "./useComposerImageInput";
 import type { ControlledDraftPickers } from "./chatHarnessControlsProps";
-import { lazyParts } from "./lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as SectionChunk from "./ComposerSectionMenu";
 const SectionPart = lazyParts<
   Pick<typeof SectionChunk, "ComposerOptionsMenu" | "ComposerSectionMenu">

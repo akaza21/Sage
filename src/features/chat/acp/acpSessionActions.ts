@@ -19,7 +19,7 @@ import type {
   AcpActionOrigin,
   AcpActionOutcome,
   AcpActionState,
-} from "./acpActionController";
+} from "./acpActionTypes";
 import { cancellableTurnId, currentSession } from "./acpTurnState";
 import { currentNonterminalTurn } from "./currentNonterminalTurn";
 

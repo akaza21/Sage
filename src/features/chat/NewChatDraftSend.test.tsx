@@ -51,8 +51,8 @@ import { ChatSurface } from "./ChatSurface";
 import { resetHarnessModelCache } from "../../app/harnessModelCache";
 import { useInheritedStore } from "./inheritedComposerModelState";
 import { LeftSidebar } from "../../workbench/LeftSidebar";
-import { openSideChat } from "../../workbench/sideChatActions";
-import { useSideChatState } from "../../workbench/sideChatState";
+import { openSideChat } from "../../shared/state/sideChatActions";
+import { useSideChatState } from "../../shared/state/sideChatState";
 
 const nativeAccess = vi.hoisted(() => ({ refuse: false }));
 

@@ -29,7 +29,7 @@ import { clearChatSearchFolderRequest } from "../features/chatSearch/chatSearchS
 import { LeftSidebar } from "./LeftSidebar";
 import { TitleBar } from "./TitleBar";
 import { preloadSearchablePicker } from "../ui/searchablePickerLoad";
-import { useSideChatState } from "./sideChatState";
+import { useSideChatState } from "../shared/state/sideChatState";
 import { resetAgentChatHistory } from "./agentChatHistory";
 
 beforeAll(() => preloadSearchablePicker());

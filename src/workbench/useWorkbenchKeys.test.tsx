@@ -3,7 +3,7 @@ import { afterEach, expect, it } from "vitest";
 
 import { useWorkbenchStore } from "../app/store";
 import { useWorkbenchKeys } from "./useWorkbenchKeys";
-import type { WorkbenchWindowMode } from "./workbenchWindowMode";
+import type { WorkbenchWindowMode } from "../shared/state/workbenchWindowMode";
 
 const initialState = useWorkbenchStore.getState();
 

@@ -2,7 +2,7 @@ import type { AcpChatPage } from "../domain/acp";
 import type { AgentDiffRef } from "../domain/agentDiff";
 import { acpProjectionStoreFor } from "./acpProjectionRegistry";
 import type { AcpProjectionScope } from "./acpProjectionStore";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 export function snapshotProjectionRevision(
   state: Pick<

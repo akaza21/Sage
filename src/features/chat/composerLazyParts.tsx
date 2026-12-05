@@ -1,6 +1,6 @@
 import type * as LocationChunk from "./ComposerLocationStrip";
 import type * as SlashChunk from "./ComposerSlashController";
-import { lazyParts } from "./lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 
 export const LocationPart = lazyParts<typeof LocationChunk>(
   () => import("./ComposerLocationStrip"),

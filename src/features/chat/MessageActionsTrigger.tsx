@@ -1,10 +1,10 @@
 import { useContext, useId, useState, type ComponentProps } from "react";
 import { lucideIcon } from "../../ui/leanIconCore";
 import { Ellipsis } from "../../ui/leanIcons";
-import { isSideChatId } from "../../workbench/sideChatState";
+import { isSideChatId } from "../../shared/state/sideChatState";
 import { AnswerActionButton, AnswerActions } from "./AnswerActions";
 import { ComposerMenuLoading } from "./ComposerMenuLoading";
-import { lazyParts } from "./lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 import type { AnswerMoreActions } from "./ForkChat";
 import type * as ConversationChunk from "./ConversationActions";
 import type { AcpChatPage, AcpItem, TurnProjection } from "../../domain/acp";

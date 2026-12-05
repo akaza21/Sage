@@ -8,7 +8,7 @@ import {
   closeAgentPaneView,
   selectAgentPaneView,
   type AgentPaneView,
-} from "./agentPaneViews";
+} from "../shared/state/agentPaneViews";
 
 function paneViewArtifactMeta(
   view: AgentPaneView,

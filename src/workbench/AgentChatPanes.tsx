@@ -30,7 +30,7 @@ import { ChatSurface } from "../features/chat/ChatSurface";
 import { pinUnreadAckIds } from "../features/chat/acp/chatUnread";
 import { AcpProjectionOwnerContext } from "../features/chat/acp/AcpProjectionOwnerContext";
 import { projectChatLiveSnapshot } from "../features/chat/acp/chatLiveSnapshot";
-import { lazyParts } from "../features/chat/lazyParts";
+import { lazyParts } from "../ui/lazyPartsFactory";
 import { TranscriptPart } from "../features/chat/transcriptLazy";
 import { AgentChatCenterHeader as ChatCenterHeader } from "./AgentChatCenterHeader";
 import {
@@ -46,11 +46,14 @@ import {
   useAgentPersistentSplit,
   useSplitNarrowCheck,
 } from "./agentChatSplit";
-import { isSideChatId, useSideChatState } from "./sideChatState";
+import { isSideChatId, useSideChatState } from "../shared/state/sideChatState";
 import { useRetainedHarnessBrowse } from "./useRetainedHarnessBrowse";
 import { useNotificationVisibility } from "./useTurnNotifications";
 import { ViewedChatReadMark } from "./ViewedChatReadMark";
-import { collectChatTabIds, focusedAgentChatId } from "./workbenchWindowMode";
+import {
+  collectChatTabIds,
+  focusedAgentChatId,
+} from "../shared/state/workbenchWindowMode";
 
 const SplitterPart = lazyParts<typeof SplitterChunk>(
   () => import("./AgentChatSplitter"),

@@ -5,20 +5,25 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 
 import type { DiffLine, DiffLineKind, FileDiff } from "../../domain/workbench";
 import type { highlightCodeSource } from "../files/CodeMirrorEditorRuntime";
 import { editorLanguageForPath } from "../files/editorLanguage";
 
-type HighlightSpan = readonly [from: number, to: number, className: string];
+export type HighlightSpan = readonly [
+  from: number,
+  to: number,
+  className: string,
+];
 type ChunkHighlights = ReadonlyMap<
   number,
   ReadonlyMap<number, readonly HighlightSpan[]>
 >;
 type DiffRow = DiffLine | string;
 
-const EMPTY_HIGHLIGHTS: ChunkHighlights = new Map();
+const EMPTY_MAP: ReadonlyMap<number, never> = new Map<number, never>();
 const linePrefix: Record<DiffLineKind, string> = {
   context: " ",
   added: "+",
@@ -35,6 +40,179 @@ function firstRowAtOrAfter(tops: readonly number[], y: number): number {
     else hi = mid;
   }
   return lo;
+}
+
+export function mapDiffHighlightSpans(
+  entries: readonly (readonly [number, number, number])[],
+  spans: readonly { from: number; to: number; className: string }[],
+  mapped: Map<number, readonly HighlightSpan[]>,
+): void {
+  let si = 0;
+  for (const [row, from, end] of entries) {
+    while (si < spans.length && spans[si]!.to <= from) si += 1;
+    const out: HighlightSpan[] = [];
+    for (let j = si; j < spans.length && spans[j]!.from < end; j += 1) {
+      const sp = spans[j]!;
+      const s = Math.max(0, sp.from - from);
+      const e = Math.min(end - from, sp.to - from);
+      if (e > s) out.push([s, e, sp.className]);
+    }
+    if (out.length) mapped.set(row, out);
+  }
+}
+
+export function renderHighlightedText(
+  text: string,
+  spans?: readonly HighlightSpan[],
+  prefix = "",
+): ReactNode {
+  if (!spans?.length) return prefix ? prefix + text : text;
+  const parts: ReactNode[] = prefix ? [prefix] : [];
+  let off = 0;
+  for (const [s, e, cls] of spans) {
+    if (s > off) parts.push(text.slice(off, s));
+    parts.push(
+      <span key={s} className={cls}>
+        {text.slice(s, e)}
+      </span>,
+    );
+    off = e;
+  }
+  if (off < text.length) parts.push(text.slice(off));
+  return parts;
+}
+
+export function diffEmptyState(diff: FileDiff): string | null {
+  return diff.binary
+    ? "Binary file changed."
+    : diff.hunks.length === 0 && !diff.truncated
+      ? "No textual changes for this file."
+      : null;
+}
+
+export function useVirtualDiffRange(
+  editorRef: RefObject<HTMLDivElement | null>,
+  rows: readonly unknown[],
+  tops: readonly number[],
+): readonly [number, number] {
+  const virtualized = rows.length > 160;
+  const [range, setRange] = useState<readonly [number, number]>([0, 59]);
+
+  useLayoutEffect(() => {
+    const el = editorRef.current;
+    if (!el || !virtualized) {
+      setRange([0, rows.length]);
+      return;
+    }
+    const outer = el.closest<HTMLElement>(".changes-surface, .message-list");
+    const target = outer && el.clientHeight >= el.scrollHeight - 1 ? outer : el;
+    let frame = 0;
+    const compute = () => {
+      frame = 0;
+      const h = target.clientHeight || 640;
+      const top =
+        target === outer
+          ? Math.max(
+              0,
+              outer.getBoundingClientRect().top -
+                el.getBoundingClientRect().top,
+            )
+          : el.scrollTop;
+      const s = firstRowAtOrAfter(tops, top - 384);
+      const e = Math.min(
+        rows.length,
+        firstRowAtOrAfter(tops, top + h + 384) + 1,
+      );
+      setRange((p) => (p[0] === s && p[1] === e ? p : [s, e]));
+    };
+    const schedule = () => {
+      frame ||= requestAnimationFrame(compute);
+    };
+    compute();
+    target.addEventListener("scroll", schedule, { passive: true });
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(schedule);
+    observer?.observe(target);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      target.removeEventListener("scroll", schedule);
+      observer?.disconnect();
+    };
+  }, [editorRef, rows, tops, virtualized]);
+
+  return [
+    virtualized ? Math.min(range[0], rows.length) : 0,
+    virtualized ? Math.min(range[1], rows.length) : rows.length,
+  ] as const;
+}
+
+export function useDiffChunkHighlights<Row, Chunk>(
+  rows: readonly Row[],
+  diff: FileDiff,
+  start: number,
+  end: number,
+  highlightChunk: (
+    rows: readonly Row[],
+    chunkStart: number,
+    chunkEnd: number,
+    highlight: typeof highlightCodeSource,
+    language: ReturnType<typeof editorLanguageForPath>,
+    alive: () => boolean,
+  ) => Promise<Chunk>,
+): ReadonlyMap<number, Chunk> {
+  const [hl, setHl] = useState<
+    readonly [readonly Row[], ReadonlyMap<number, Chunk>]
+  >(() => [[], EMPTY_MAP]);
+  const highlights = hl[0] === rows ? hl[1] : EMPTY_MAP;
+  const language = editorLanguageForPath(diff.resource.relativePath);
+  const firstChunk = Math.floor(start / 96);
+  const lastChunk = end > start ? Math.floor((end - 1) / 96) : -1;
+
+  useEffect(() => {
+    if (language === "plain" || lastChunk < firstChunk) return;
+    const missing: number[] = [];
+    for (let c = firstChunk; c <= lastChunk; c += 1) {
+      if (!highlights.has(c)) missing.push(c);
+    }
+    if (!missing.length) return;
+    let cancelled = false;
+    void import("../files/CodeMirrorEditorRuntime")
+      .then(async ({ highlightCodeSource }) => {
+        const added: Array<readonly [number, Chunk]> = [];
+        for (const chunkIdx of missing) {
+          if (cancelled) return;
+          const chunkStart = chunkIdx * 96;
+          added.push([
+            chunkIdx,
+            await highlightChunk(
+              rows,
+              chunkStart,
+              Math.min(rows.length, chunkStart + 96),
+              highlightCodeSource,
+              language,
+              () => !cancelled,
+            ),
+          ]);
+        }
+        if (cancelled) return;
+        setHl((prev) => {
+          const next = new Map(prev[0] === rows ? prev[1] : undefined);
+          for (const [idx, value] of added) {
+            if (next.size >= 32) next.delete(next.keys().next().value!);
+            next.set(idx, value);
+          }
+          return [rows, next];
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [diff, firstChunk, highlightChunk, highlights, language, lastChunk, rows]);
+
+  return highlights;
 }
 
 async function highlightDiffChunk(
@@ -66,42 +244,9 @@ async function highlightDiffChunk(
     const spans = entries.length
       ? await highlight(parts.join("\n"), language, alive, 4_096)
       : null;
-    if (!spans?.length) continue;
-    let si = 0;
-    for (const [row, from, end] of entries) {
-      while (si < spans.length && spans[si]!.to <= from) si += 1;
-      const out: HighlightSpan[] = [];
-      for (let j = si; j < spans.length && spans[j]!.from < end; j += 1) {
-        const sp = spans[j]!;
-        const s = Math.max(0, sp.from - from);
-        const e = Math.min(end - from, sp.to - from);
-        if (e > s) out.push([s, e, sp.className]);
-      }
-      if (out.length) mapped.set(row, out);
-    }
+    if (spans?.length) mapDiffHighlightSpans(entries, spans, mapped);
   }
   return mapped;
-}
-
-function renderLine(
-  line: DiffLine,
-  spans?: readonly HighlightSpan[],
-): ReactNode {
-  const prefix = linePrefix[line.kind];
-  if (!spans?.length) return prefix + line.text;
-  const parts: ReactNode[] = [prefix];
-  let off = 0;
-  for (const [s, e, cls] of spans) {
-    if (s > off) parts.push(line.text.slice(off, s));
-    parts.push(
-      <span key={s} className={cls}>
-        {line.text.slice(s, e)}
-      </span>,
-    );
-    off = e;
-  }
-  if (off < line.text.length) parts.push(line.text.slice(off));
-  return parts;
 }
 
 export function DiffHunks({
@@ -118,10 +263,6 @@ export function DiffHunks({
   renderComment?: (line: DiffLine) => ReactNode;
 }) {
   const editorRef = useRef<HTMLDivElement>(null);
-  const [hl, setHl] = useState<readonly [readonly DiffRow[], ChunkHighlights]>([
-    [],
-    EMPTY_HIGHLIGHTS,
-  ]);
 
   const [items, tops, clipped] = useMemo(() => {
     let left = Math.max(0, maxLines);
@@ -147,113 +288,18 @@ export function DiffHunks({
     return [flat, offsets, clip] as const;
   }, [diff, maxLines]);
   const totalHeight = tops[items.length]!;
-
-  const highlights = hl[0] === items ? hl[1] : EMPTY_HIGHLIGHTS;
-  const virtualized = items.length > 160;
-  const [range, setRange] = useState<readonly [number, number]>([0, 59]);
-
-  useLayoutEffect(() => {
-    const el = editorRef.current;
-    if (!el || !virtualized) {
-      setRange([0, items.length]);
-      return;
-    }
-    const outer = el.closest<HTMLElement>(".changes-surface, .message-list");
-    const target = outer && el.clientHeight >= el.scrollHeight - 1 ? outer : el;
-    let frame = 0;
-    const compute = () => {
-      frame = 0;
-      const h = target.clientHeight || 640;
-      const top =
-        target === outer
-          ? Math.max(
-              0,
-              outer.getBoundingClientRect().top -
-                el.getBoundingClientRect().top,
-            )
-          : el.scrollTop;
-      const s = firstRowAtOrAfter(tops, top - 384);
-      const e = Math.min(
-        items.length,
-        firstRowAtOrAfter(tops, top + h + 384) + 1,
-      );
-      setRange((p) => (p[0] === s && p[1] === e ? p : [s, e]));
-    };
-    const schedule = () => {
-      frame ||= requestAnimationFrame(compute);
-    };
-    compute();
-    target.addEventListener("scroll", schedule, { passive: true });
-    const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(schedule);
-    observer?.observe(target);
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-      target.removeEventListener("scroll", schedule);
-      observer?.disconnect();
-    };
-  }, [items, tops, virtualized]);
-
-  const start = virtualized ? Math.min(range[0], items.length) : 0;
-  const end = virtualized ? Math.min(range[1], items.length) : items.length;
-  const language = editorLanguageForPath(diff.resource.relativePath);
-  const firstChunk = Math.floor(start / 96);
-  const lastChunk = end > start ? Math.floor((end - 1) / 96) : -1;
-
-  useEffect(() => {
-    if (language === "plain" || lastChunk < firstChunk) return;
-    const missing: number[] = [];
-    for (let c = firstChunk; c <= lastChunk; c += 1) {
-      if (!highlights.has(c)) missing.push(c);
-    }
-    if (!missing.length) return;
-    let cancelled = false;
-    void import("../files/CodeMirrorEditorRuntime")
-      .then(async ({ highlightCodeSource }) => {
-        const added: Array<
-          readonly [number, Map<number, readonly HighlightSpan[]>]
-        > = [];
-        for (const chunkIdx of missing) {
-          if (cancelled) return;
-          const chunkStart = chunkIdx * 96;
-          added.push([
-            chunkIdx,
-            await highlightDiffChunk(
-              items,
-              chunkStart,
-              Math.min(items.length, chunkStart + 96),
-              highlightCodeSource,
-              language,
-              () => !cancelled,
-            ),
-          ]);
-        }
-        if (cancelled) return;
-        setHl((prev) => {
-          const next = new Map(prev[0] === items ? prev[1] : undefined);
-          for (const [idx, m] of added) {
-            if (next.size >= 32) next.delete(next.keys().next().value!);
-            next.set(idx, m);
-          }
-          return [items, next];
-        });
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [diff, firstChunk, highlights, items, language, lastChunk]);
+  const [start, end] = useVirtualDiffRange(editorRef, items, tops);
+  const highlights: ChunkHighlights = useDiffChunkHighlights(
+    items,
+    diff,
+    start,
+    end,
+    highlightDiffChunk,
+  );
 
   const spacer = (h: number) =>
     h > 0 ? <div aria-hidden="true" style={{ height: h }} /> : null;
-
-  const emptyState = diff.binary
-    ? "Binary file changed."
-    : diff.hunks.length === 0 && !diff.truncated
-      ? "No textual changes for this file."
-      : null;
+  const emptyState = diffEmptyState(diff);
 
   return (
     <div
@@ -292,7 +338,9 @@ export function DiffHunks({
             <div className="diff-line__comment-gutter" role="cell">
               {renderComment?.(row)}
             </div>
-            <code role="cell">{renderLine(row, spans)}</code>
+            <code role="cell">
+              {renderHighlightedText(row.text, spans, linePrefix[row.kind])}
+            </code>
           </div>
         );
       })}

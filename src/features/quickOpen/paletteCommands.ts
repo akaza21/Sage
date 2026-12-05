@@ -20,7 +20,7 @@ import {
   requestChatSearchInFolder,
 } from "../chatSearch/chatSearchScope";
 import { useAgentSettingsState } from "../settings/agentSettingsState";
-import type { WorkbenchWindowMode } from "../../workbench/workbenchWindowMode";
+import type { WorkbenchWindowMode } from "../../shared/state/workbenchWindowMode";
 import { isDeletedOnDisk } from "../files/editorDisk";
 import {
   fileSurfaceCommandAvailable,

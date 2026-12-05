@@ -100,7 +100,7 @@ mod workbench_diff_ref;
 mod workbench_persistence;
 mod workbench_restore;
 mod workspace_commands;
-mod workspace_notify;
+pub(crate) use sage_workspace_notify as workspace_notify;
 
 #[cfg(all(feature = "native-lane", not(all(windows, debug_assertions))))]
 compile_error!("the native-lane feature boots WebView2 and is for Windows debug builds only");
@@ -142,7 +142,7 @@ fn initialize_tracing() {
 ))]
 fn is_sage_target(metadata: &tracing::Metadata<'_>) -> bool {
     let target = metadata.target();
-    target == "sage_lib" || target.starts_with("sage_lib::")
+    target == "sage_lib" || target.starts_with("sage_")
 }
 
 #[cfg(not(any(debug_assertions, feature = "diagnostics")))]

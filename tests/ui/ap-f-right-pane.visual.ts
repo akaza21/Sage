@@ -140,7 +140,7 @@ test.describe("Agent right pane resources and viewer", () => {
       const { getWorkbenchPorts } =
         await import("/tests/ui/simulator/workbenchRuntime.ts");
       const { createInjectedEditorWatchDelivery } =
-        await import("/src/domain/editorWatch.ts");
+        await import("/src/domain/editorWatchDelivery.ts");
       const state = useWorkbenchStore.getState();
       // The shown Agent File is the active editor's resource; the scenario
       // also holds other File tabs.

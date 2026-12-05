@@ -10,7 +10,7 @@ import {
   lastArtifactTabId,
   pendingSettingsOpen,
   type WorkbenchWindowMode,
-} from "./workbenchWindowMode";
+} from "../shared/state/workbenchWindowMode";
 
 export function EditorContinuityKeeper({
   windowMode,

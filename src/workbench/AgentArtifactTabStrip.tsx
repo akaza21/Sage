@@ -1,5 +1,5 @@
 import { Eye, GitCompareArrows, Globe2, X } from "../ui/leanIcons";
-import { useChatArtifacts } from "./chatArtifactsStore";
+import { useChatArtifacts } from "../shared/state/chatArtifactsStore";
 import { AgentPaneViewTabs } from "./AgentPaneViewTabs";
 import { AgentArtifactFollowButton } from "./AgentArtifactFollowButton";
 
@@ -8,7 +8,7 @@ import type {
   SubagentPaneTarget,
 } from "../app/subagentPaneStore";
 import { useRef, type ReactNode } from "react";
-import { SpacesPart } from "../features/chat/lazyParts";
+import { SpacesPart } from "./spacesPart";
 import { useResourceTabStrip } from "./useResourceTabStrip";
 
 import {
@@ -28,7 +28,7 @@ import {
   clearPaneOverlays,
   selectAgentPaneView,
   type AgentPaneView,
-} from "./agentPaneViews";
+} from "../shared/state/agentPaneViews";
 import {
   AgentArtifactExpandedView as ExpandedView,
   type AgentArtifactExpandedViewProps,

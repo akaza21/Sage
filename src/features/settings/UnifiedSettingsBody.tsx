@@ -21,14 +21,14 @@ import {
   hasNavigationModifier,
   listIndexForKey,
 } from "../../ui/listNavigation";
-import { loadSettingsPasswordsPage } from "../../workbench/settings/settingsPageLoaders";
+import { loadSettingsPasswordsPage } from "./settingsPageLoaders";
 import { AgentAppearanceSettings } from "./AgentAppearanceSettings";
 import { AgentChatSettings } from "./AgentChatSettings";
 import type { HarnessNoticePresentation } from "../chat/harnessNoticePresentation";
 import { SettingsHarnessNotices } from "./SettingsHarnessNotices";
-import { SettingsBrowserShortcuts } from "../../workbench/settings/SettingsBrowserShortcuts";
-import { SettingsEditorPage } from "../../workbench/settings/SettingsEditorPage";
-import { SettingsKeyboardPage } from "../../workbench/settings/SettingsKeyboardPage";
+import { SettingsBrowserShortcuts } from "./SettingsBrowserShortcuts";
+import { SettingsEditorPage } from "./SettingsEditorPage";
+import { SettingsKeyboardPage } from "./SettingsKeyboardPage";
 
 type HarnessSettingsView = ComponentType<{
   presentation: HarnessNoticePresentation;

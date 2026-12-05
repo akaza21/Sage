@@ -6,7 +6,7 @@ import {
 } from "../../services/nativeSessionImport";
 import { NoticePart } from "./lazyParts";
 
-export { ImportSessionDialog } from "../../workbench/ImportSessionDialog";
+export { ImportSessionDialog } from "./ImportSessionDialog";
 
 export function ImportedHistory({ chatId }: { chatId: string }) {
   const projectId = useWorkbenchStore((state) => state.project?.id);

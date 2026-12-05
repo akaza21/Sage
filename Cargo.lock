@@ -3204,7 +3204,6 @@ dependencies = [
  "csv-core",
  "dbus",
  "flate2",
- "futures-util",
  "gdkwayland-sys",
  "getrandom 0.3.4",
  "gtk",
@@ -3223,24 +3222,25 @@ dependencies = [
  "sage-acp-protocol",
  "sage-core",
  "sage-db",
+ "sage-dev-bridge",
  "sage-domain",
  "sage-git",
  "sage-images",
  "sage-process",
+ "sage-project",
  "sage-test-support",
  "sage-voice",
  "sage-workspace",
+ "sage-workspace-notify",
  "serde",
  "serde_json",
  "sha2",
- "subtle",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "thiserror 2.0.19",
  "time",
  "tokio",
- "tokio-tungstenite",
  "toml 0.8.2",
  "tracing",
  "tracing-subscriber",
@@ -3286,6 +3286,23 @@ dependencies = [
  "rusqlite",
  "sage-core",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "sage-dev-bridge"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "futures-util",
+ "getrandom 0.3.4",
+ "sage-core",
+ "sage-test-support",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
 ]
 
 [[package]]
@@ -3342,6 +3359,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sage-project"
+version = "0.0.0"
+dependencies = [
+ "sage-acp-protocol",
+ "sage-core",
+ "sage-test-support",
+ "sage-workspace",
+ "thiserror 2.0.19",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "sage-test-support"
 version = "0.0.0"
 dependencies = [
@@ -3386,6 +3415,23 @@ dependencies = [
  "uuid",
  "windows 0.61.3",
  "windows-core 0.61.2",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "sage-workspace-notify"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "sage-core",
+ "sage-git",
+ "sage-test-support",
+ "sage-workspace",
+ "serde",
+ "serde_json",
+ "time",
+ "tokio",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 

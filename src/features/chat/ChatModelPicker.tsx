@@ -2,7 +2,7 @@ import { Fragment, useMemo } from "react";
 import { lucideIcon } from "../../ui/leanIconCore";
 import { PickerOption } from "../../ui/PickerOption";
 import type { SearchablePickerOption } from "../../ui/SearchablePicker";
-import { composerModelName } from "./composerModelName";
+import { formatModelDisplayName } from "../../domain/modelDisplayName";
 import { toggleModelStarred, useStarredModelIds } from "./starredModelsStore";
 
 const Star = lucideIcon("star", [
@@ -41,7 +41,7 @@ export function ChatModelPicker({
   const groups = useMemo(() => {
     const counts: Record<string, number> = {};
     const items = models.slice(0, MAX_VISIBLE_MODELS).map((m) => {
-      const label = composerModelName(m.name);
+      const label = formatModelDisplayName(m.name);
       counts[label] = (counts[label] ?? 0) + 1;
       return [m, label] as const;
     });

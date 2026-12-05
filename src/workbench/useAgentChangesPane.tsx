@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
-import { useAgentChangesState, type ChangesOwner } from "./agentChangesState";
+import {
+  useAgentChangesState,
+  type ChangesOwner,
+} from "../shared/state/agentChangesState";
 
 /** Only a Chat whose loaded projection confirms it has no session yet owns a
  * sessionless review. */

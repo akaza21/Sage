@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useAgentChangesPane, useChangesOnExpand } from "./useAgentChangesPane";
-import { useAgentChangesState } from "./agentChangesState";
+import { useAgentChangesState } from "../shared/state/agentChangesState";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 
 afterEach(() => {

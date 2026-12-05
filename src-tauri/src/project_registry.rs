@@ -1,6 +1,4 @@
 pub(crate) mod create;
-mod identity;
-mod launch_root;
 mod local;
 mod rail;
 pub(crate) use rail::{CHAT_FINISHED_AT, MAX_RAIL_CHATS, rail_chat_ids};
@@ -26,31 +24,13 @@ use sage_domain::{
 use sage_workspace::Workspace;
 
 pub use create::project_name;
-pub use identity::conservative_overlap_key;
-pub(crate) use launch_root::{ProjectRootAcquisitionError, ProjectRootAuthority};
-pub use sage_core::win32_path::authority_path_key;
+pub use sage_project::{
+    MAX_PROJECTS, MAX_ROOTS_PER_PROJECT, ProjectRootAcquisitionError, ProjectRootAuthority,
+    RootRecord, authority_path_key, conservative_overlap_key, persisted_path_text,
+};
 
 use self::rail::load_project_list;
 use self::seed::{active_project_in, insert_root};
-
-pub const MAX_PROJECTS: i64 = 64;
-pub const MAX_ROOTS_PER_PROJECT: i64 = 8;
-
-#[derive(Debug, Clone)]
-pub struct RootRecord {
-    pub id: String,
-    pub project_id: String,
-    pub absolute_path: PathBuf,
-    pub ordinal: i64,
-}
-
-pub(crate) fn persisted_path_text(path: &Path) -> AppResult<&str> {
-    path.to_str().ok_or_else(|| {
-        AppError::InvalidRequest(
-            "selected project root is not valid UTF-8 and cannot be persisted".into(),
-        )
-    })
-}
 
 pub(crate) trait ProjectRegistryStore {
     fn selected_project_root_authority(

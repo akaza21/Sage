@@ -1,7 +1,7 @@
 import { useEffect, type ComponentProps } from "react";
 
 import type * as PasteChunk from "./ComposerPaste";
-import { lazyParts } from "./lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 import type { ComposerPasteWiring } from "./useComposerPaste";
 
 const PastePart = lazyParts<typeof PasteChunk>(

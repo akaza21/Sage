@@ -11,7 +11,7 @@ import {
   UNCONFIRMED_CHAT_ERROR,
 } from "./newChatDraftNavigation";
 import type { DraftCreation, NewChatDraft } from "./newChatDraftSlice";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 export async function runNewChatDraftSend(
   set: StoreApi<WorkbenchState>["setState"],

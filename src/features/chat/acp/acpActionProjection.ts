@@ -3,7 +3,7 @@ import type {
   AcpProjectionScope,
   ProjectionCommitDisposition,
 } from "../../../app/acpProjectionStore";
-import type { AcpActionContext } from "./acpActionController";
+import type { AcpActionContext } from "./acpActionTypes";
 import { harnessSignInFailures } from "../../../services/acpHarnessDesktop";
 import { currentSession } from "./acpTurnState";
 

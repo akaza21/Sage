@@ -7,7 +7,7 @@ import {
   resizeAgentChatSplit,
 } from "./agentChatSplit";
 import { useAgentChatSplitStore } from "./agentChatSplitStore";
-import { useSideChatState } from "./sideChatState";
+import { useSideChatState } from "../shared/state/sideChatState";
 
 const clampSplit = (value: number) =>
   Math.min(AGENT_CHAT_SPLIT_MAX, Math.max(AGENT_CHAT_SPLIT_MIN, value));

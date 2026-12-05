@@ -21,6 +21,7 @@ import { whenIdle } from "../ui/whenIdle";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import "./harness-browser-mode.css";
 import { registerWorkbenchSurfaces } from "./registeredSurfaces";
+import { registerShellWorkbenchSlots } from "./registerShellWorkbenchSlots";
 import { AgentChatToolbarContext } from "./AgentChatRuntimeContext";
 import { WorkbenchNotices } from "./WorkbenchNotices";
 import { StatusBar } from "./StatusBar";
@@ -50,9 +51,10 @@ import {
   registerAgentRightPaneController,
   syncWorkbenchWindowMode,
   type WorkbenchWindowMode,
-} from "./workbenchWindowMode";
+} from "../shared/state/workbenchWindowMode";
 
 registerWorkbenchSurfaces();
+registerShellWorkbenchSlots();
 
 const loadAgentWorkbenchBody = () => import("./AgentWorkbenchBody");
 const loadRailStatus = () => import("./useAgentRailStatus");

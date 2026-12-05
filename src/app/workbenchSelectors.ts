@@ -1,5 +1,5 @@
 import type { EditorDocument, ProjectSummary } from "../domain/workbench";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 export function selectOpenProject(
   state: WorkbenchState,

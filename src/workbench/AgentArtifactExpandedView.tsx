@@ -18,7 +18,7 @@ import type {
 import type { AcpChatPage } from "../domain/acpProjection";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import type { WorkbenchTab } from "../domain/workbench";
-import { lazyParts } from "../features/chat/lazyParts";
+import { lazyParts } from "../ui/lazyPartsFactory";
 import { RetainedActivity } from "../ui/RetainedActivity";
 import {
   AgentArtifactPaneControls,
@@ -27,7 +27,10 @@ import {
 import { AgentChangesView } from "./AgentChangesViews";
 import { ChangesTab } from "../features/diff/ChangesTab";
 import type * as OverviewChunk from "./AgentResourcesPopover";
-import { showAgentPaneLauncher, type AgentPaneView } from "./agentPaneViews";
+import {
+  showAgentPaneLauncher,
+  type AgentPaneView,
+} from "../shared/state/agentPaneViews";
 import { loadSubagentSurface } from "./loadSubagentSurface";
 import {
   renderFileOrDiffCanvas,

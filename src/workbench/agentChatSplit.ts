@@ -11,7 +11,10 @@ import { useWorkbenchStore } from "../app/store";
 import type { ProjectGeneration } from "../domain/acp";
 import type { AcpChatPage } from "../domain/acpProjection";
 import type { HarnessBrowseOwner } from "../features/preview/harnessBrowse";
-import { isDelegatedSubthreadId, isSideChatId } from "./sideChatState";
+import {
+  isDelegatedSubthreadId,
+  isSideChatId,
+} from "../shared/state/sideChatState";
 
 const AGENT_CHAT_SPLIT_DEFAULT = 50;
 export const AGENT_CHAT_SPLIT_MIN = 30;

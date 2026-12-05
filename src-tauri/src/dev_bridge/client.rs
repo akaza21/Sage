@@ -1,16 +1,26 @@
-use super::connection::{self, SessionEvent};
-use super::protocol::{MAX_LISTENERS, Outbound, Request, admits_command};
-use super::transport::Session;
+use sage_dev_bridge::{
+    connection::{self, SessionEvent},
+    protocol::{BridgeResponse, MAX_LISTENERS, Outbound, Request, admits_command},
+    transport::{BridgeSocket, Session},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use tauri::{
     Listener, Manager,
-    ipc::{CallbackFn, InvokeBody},
+    ipc::{CallbackFn, InvokeBody, InvokeResponse, InvokeResponseBody},
     webview::InvokeRequest,
 };
-use tokio::net::TcpStream;
-use tokio_tungstenite::WebSocketStream;
+
+include!(concat!(env!("OUT_DIR"), "/bridge_commands.rs"));
+
+fn to_bridge_response(response: InvokeResponse) -> BridgeResponse {
+    match response {
+        InvokeResponse::Ok(InvokeResponseBody::Json(text)) => BridgeResponse::Json(text),
+        InvokeResponse::Ok(InvokeResponseBody::Raw(bytes)) => BridgeResponse::Raw(bytes),
+        InvokeResponse::Err(error) => BridgeResponse::Err(error.0),
+    }
+}
 
 enum Subscription {
     Native(tauri::EventId),
@@ -47,11 +57,7 @@ impl Listeners {
     }
 }
 
-pub(super) async fn serve(
-    socket: WebSocketStream<TcpStream>,
-    app: tauri::AppHandle,
-    session: Session,
-) {
+pub(super) async fn serve(socket: BridgeSocket, app: tauri::AppHandle, session: Session) {
     let mut listeners = Listeners {
         app: app.clone(),
         ids: HashMap::new(),
@@ -59,7 +65,7 @@ pub(super) async fn serve(
     connection::run(socket, session, |event, session, output| match event {
         SessionEvent::CloseRequested => listeners.forward_close(session, output),
         SessionEvent::Request(request, body_bytes) => {
-            if !admits_command(&request.cmd) {
+            if !admits_command(COMMANDS, &request.cmd) {
                 output.error(request.id, "command is not admitted by the browser bridge");
             } else if request.cmd == "plugin:event|listen" {
                 listen(&mut listeners, request, output, session);
@@ -192,7 +198,7 @@ fn dispatch(
     webview.on_message(
         invoke,
         Box::new(move |_, _, response, _, _| {
-            reply.respond(response);
+            reply.respond(to_bridge_response(response));
         }),
     );
 }
@@ -200,6 +206,29 @@ fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gate_admits_registered_commands_and_only_the_three_event_commands() {
+        for command in [
+            "get_bootstrap_snapshot",
+            "persist_project_layout_and_close",
+            "plugin:event|listen",
+            "plugin:event|unlisten",
+            "plugin:event|emit",
+        ] {
+            assert!(admits_command(COMMANDS, command), "{command}");
+        }
+        for command in [
+            "missing_command",
+            "plugin:dialog|open",
+            "plugin:shell|execute",
+            "plugin:window|destroy",
+            "plugin:event|emit_to",
+            "plugin:event|listen_extra",
+        ] {
+            assert!(!admits_command(COMMANDS, command), "{command}");
+        }
+    }
 
     #[test]
     fn listeners_are_admitted_only_for_events_the_main_webview_receives() {

@@ -14,7 +14,7 @@ import {
 } from "../../domain/attachedContext";
 
 const side = vi.hoisted(() => ({ open: vi.fn() }));
-vi.mock("../../workbench/sideChatActions", () => ({
+vi.mock("../../shared/state/sideChatActions", () => ({
   openSideChat: side.open,
 }));
 

@@ -1,3 +1,9 @@
+import type {
+  RepositoryMutation,
+  RepositoryMutationError,
+  RepositoryMutationSlice,
+} from "./storeRepositorySliceTypes";
+export type { RepositoryMutation, RepositoryMutationError };
 import type { StateCreator } from "zustand";
 
 import { resourceKey, sameResource } from "../domain/resourceIdentity";
@@ -9,40 +15,12 @@ import {
 import type {
   FileChange,
   GitFileMutationAction,
-  GitProcessState,
   ProjectRepositoryStatus,
   ResourceRef,
 } from "../domain/workbench";
 import { desktop } from "../services/desktop";
 import { runRepositoryCommand } from "./runRepositoryCommand";
-import type { WorkbenchState } from "./store";
-
-export interface RepositoryMutation {
-  resource: ResourceRef;
-  action: GitFileMutationAction;
-}
-
-export interface RepositoryMutationError extends RepositoryMutation {
-  kind: "failed" | "effectUnknown" | "containment";
-  message: string;
-  processState?: GitProcessState;
-}
-
-export interface RepositoryMutationSlice {
-  repositoryMutation: RepositoryMutation | null;
-  repositoryMutationError: RepositoryMutationError | null;
-  clearRepositoryMutationError: () => void;
-  mutateRepositoryFile: (
-    resource: ResourceRef,
-    action: GitFileMutationAction,
-    discardConfirmed?: boolean,
-  ) => Promise<boolean>;
-  mutateRepositoryPaths: (
-    resources: ResourceRef[],
-    action: "stage" | "unstage" | "discard",
-    discardConfirmed?: boolean,
-  ) => Promise<boolean>;
-}
+import type { WorkbenchState } from "./storeTypes";
 
 function eligibleMutation(
   state: WorkbenchState,

@@ -17,8 +17,8 @@ import * as nativeBrowser from "../ports/nativeBrowserPort";
 import { Workbench } from "./Workbench";
 import { writeWorkbenchLayout } from "./workbenchLayoutStorage";
 import { settleLazyModules } from "../test/settleLazyModules";
-import { useSideChatState } from "./sideChatState";
-import { useAgentChangesState } from "./agentChangesState";
+import { useSideChatState } from "../shared/state/sideChatState";
+import { useAgentChangesState } from "../shared/state/agentChangesState";
 import { useAgentPanelView } from "./agentPanelView";
 import { findWarning } from "../test/notice";
 

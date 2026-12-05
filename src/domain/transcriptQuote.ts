@@ -1,4 +1,3 @@
-import type { AttachedContext } from "./attachedContext";
 import { isRecord, safeOrdinal } from "./guards";
 import { utf8ByteLength } from "./text";
 
@@ -67,6 +66,6 @@ export function parseTranscriptQuoteContext(
     : null;
 }
 
-export const isTranscriptQuote = (
-  context: AttachedContext,
-): context is TranscriptQuoteContext => context.kind === "transcriptQuote";
+export const isTranscriptQuote = (context: {
+  kind: string;
+}): context is TranscriptQuoteContext => context.kind === "transcriptQuote";

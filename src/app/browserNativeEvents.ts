@@ -7,7 +7,7 @@ import type {
 } from "../ports/nativeBrowserPort";
 import { recordBrowserAgentOperation } from "./browserAgentActivityStore";
 import { matchesProjectIntent } from "./projectIntent";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 import { reconcileNativeClosedBrowserTabs } from "./tabClosing";
 
 export function subscribeNativeBrowserEvents(opts: {

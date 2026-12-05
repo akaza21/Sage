@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { useWorkbenchStore } from "../app/store";
 import { markChatRead } from "../features/chat/acp/chatReadMarks";
 import { sessionRailFinished } from "../features/chat/acp/sessionRail";
-import { isSideChatId, useSideChatState } from "./sideChatState";
+import { isSideChatId, useSideChatState } from "../shared/state/sideChatState";
 
 export function ViewedChatReadMark({
   chatIds,

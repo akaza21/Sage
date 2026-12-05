@@ -8,11 +8,9 @@ import {
   useState,
   useSyncExternalStore,
   type ComponentProps,
-  type ComponentType,
   type ReactNode,
   type RefObject,
 } from "react";
-import type { HarnessBrand } from "../domain/harness";
 import "../styles/searchable-picker.css";
 import { useColdOpen } from "./coldOpen";
 import { ChevronDown } from "./leanIcons";
@@ -29,20 +27,8 @@ import {
 import type * as PopoverChunk from "./SearchablePickerPopover";
 import { whenIdle } from "./whenIdle";
 
-export interface SearchablePickerOption {
-  id: string;
-  label: string;
-  subtitle?: string;
-  /** Keep a terminal action available while filtering the choices. */
-  alwaysVisible?: boolean;
-  leadingIcon?: ComponentType<{ size?: number }>;
-  separatorBefore?: boolean;
-  accessibleLabel?: string;
-  triggerLabel?: string;
-  disabledReason?: string;
-  icon?: HarnessBrand | "generic";
-  logo?: string;
-}
+import type { SearchablePickerOption } from "./searchablePickerTypes";
+export type { SearchablePickerOption };
 
 const preload = () => void preloadSearchablePicker().catch(() => undefined);
 

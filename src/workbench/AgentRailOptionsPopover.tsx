@@ -1,6 +1,6 @@
 import { useState, type RefObject } from "react";
 
-import { lazyParts } from "../features/chat/lazyParts";
+import { lazyParts } from "../ui/lazyPartsFactory";
 import { Check, ChevronDown } from "../ui/leanIcons";
 import { MenuPopover } from "../ui/MenuPopover";
 import { MenuSubmenu } from "../ui/MenuSubmenu";

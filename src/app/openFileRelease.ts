@@ -11,7 +11,7 @@ import { useAgentArtifactAdmissionStore } from "./agentArtifactAdmissionStore";
 import { useAgentArtifactFollowStore } from "./agentArtifactFollowStore";
 import { resourceTabUpdate } from "./resourceTabs";
 import { hasBlockingResourceMutation } from "./projectProjection";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 import { orderedTabs } from "./tabState";
 import {
   fileHasUnsavedChanges,

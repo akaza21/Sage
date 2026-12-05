@@ -1,5 +1,5 @@
 import type { StoreApi } from "zustand";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 import type { ProjectLayoutRequest } from "../domain/workbench";
 import type { ChatPort } from "../ports/workbenchPorts";
 import { currentProjectLayout } from "./projectProjection";

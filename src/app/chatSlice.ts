@@ -1,16 +1,11 @@
+import type { ChatSlice } from "./storeSliceTypes";
 import type { StateCreator } from "zustand";
 
 import { canonicalChatName, canonicalChatTitle } from "../domain/chatTitle";
-import type {
-  BootstrapSnapshot,
-  WorkbenchTab,
-  ProjectLayoutRequest,
-} from "../domain/workbench";
+import type { BootstrapSnapshot } from "../domain/workbench";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { currentProjectLayout } from "./projectProjection";
-import type { WorkbenchState } from "./store";
-import type { CreateChatResult } from "./runCreateChat";
-import type { ChatComposerDraft } from "../domain/chatOwnership";
+import type { WorkbenchState } from "./storeTypes";
 import {
   commitIdentityChatResult,
   createChatTransitionContext,
@@ -20,35 +15,6 @@ import {
   matchesRenameProjection,
   type ProjectionOutcome,
 } from "./chatTransitions";
-
-export interface ChatSlice {
-  setChatProject: (
-    targetProjectId: string | null,
-    sourceLayout?: ProjectLayoutRequest,
-    sourceComposer?: ChatComposerDraft,
-  ) => Promise<void>;
-  createChat: (
-    projectId?: string | null,
-    chatId?: string,
-  ) => Promise<CreateChatResult>;
-  pinChat: (chatId: string, projectId?: string) => Promise<void>;
-  moveChat: (
-    chatId: string,
-    targetProjectId: string,
-    sourceProjectId?: string,
-  ) => Promise<void>;
-  openRailChat: (projectId: string, chatId: string) => Promise<void>;
-  activateChat: (
-    chatId: string,
-    requestedTabs?: WorkbenchTab[],
-    submission?: NonNullable<WorkbenchState["pendingFirstSend"]>,
-  ) => Promise<void>;
-  renameChat: (
-    chatId: string,
-    title: string,
-    projectId?: string,
-  ) => Promise<boolean>;
-}
 
 const validId = (id: unknown): id is string =>
   typeof id === "string" && id.length > 0 && id.length <= 512;

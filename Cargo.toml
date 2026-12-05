@@ -14,13 +14,16 @@ publish = false
 sage-acp-protocol = { path = "crates/sage-acp-protocol" }
 sage-core = { path = "crates/sage-core" }
 sage-db = { path = "crates/sage-db" }
+sage-dev-bridge = { path = "crates/sage-dev-bridge" }
 sage-domain = { path = "crates/sage-domain" }
 sage-git = { path = "crates/sage-git" }
 sage-images = { path = "crates/sage-images" }
 sage-process = { path = "crates/sage-process" }
+sage-project = { path = "crates/sage-project" }
 sage-test-support = { path = "crates/sage-test-support" }
 sage-voice = { path = "crates/sage-voice" }
 sage-workspace = { path = "crates/sage-workspace" }
+sage-workspace-notify = { path = "crates/sage-workspace-notify" }
 
 base64 = "=0.22.1"
 # Offline voice dictation (`crates/sage-voice`): cross-platform microphone

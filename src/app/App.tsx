@@ -16,7 +16,7 @@ import {
 
 const loadWorkbench = () => import("../workbench/Workbench");
 const loadProjectCreation = () =>
-  import("../workbench/CreateProjectDialog").then((module) => ({
+  import("../features/chat/CreateProjectDialog").then((module) => ({
     default: module.CreateProjectDialog,
   }));
 

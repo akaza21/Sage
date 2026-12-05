@@ -37,8 +37,11 @@ import {
 import { settleLazyModules } from "../test/settleLazyModules";
 import { AgentChatPanes } from "./AgentChatPanes";
 import { AgentTaskHeader } from "./AgentTaskHeader";
-import { launchSideChat } from "./AgentToolPanel";
-import { SIDE_CHAT_SPLIT, useSideChatState } from "./sideChatState";
+import { launchSideChat } from "../features/browser/AgentToolPanel";
+import {
+  SIDE_CHAT_SPLIT,
+  useSideChatState,
+} from "../shared/state/sideChatState";
 import {
   AGENT_CHAT_SPLIT_STORAGE_KEY,
   useAgentChatSplitStore,

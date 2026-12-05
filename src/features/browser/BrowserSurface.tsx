@@ -7,7 +7,7 @@ import {
   useState,
   type ComponentType,
 } from "react";
-import { AgentToolsContext } from "../../workbench/AgentToolsProvider";
+import { AgentToolsContext } from "../../shared/state/agentToolsContext";
 import { useWorkbenchStore } from "../../app/store";
 import { useBrowserAgentPresence } from "../../app/browserAgentActivityStore";
 import type { WorkbenchTab } from "../../domain/workbench";
