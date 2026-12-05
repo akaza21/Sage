@@ -19,6 +19,7 @@ sage-domain = { path = "crates/sage-domain" }
 sage-git = { path = "crates/sage-git" }
 sage-images = { path = "crates/sage-images" }
 sage-process = { path = "crates/sage-process" }
+sage-project = { path = "crates/sage-project" }
 sage-test-support = { path = "crates/sage-test-support" }
 sage-voice = { path = "crates/sage-voice" }
 sage-workspace = { path = "crates/sage-workspace" }

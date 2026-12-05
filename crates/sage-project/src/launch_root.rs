@@ -9,7 +9,7 @@ use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_workspace::{RootIdentity, Workspace, root_identity_path};
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum ProjectRootAcquisitionError {
+pub enum ProjectRootAcquisitionError {
     #[error(transparent)]
     Intent(#[from] AppError),
     #[error("project folder is missing, moved or changed: {0}")]
@@ -26,7 +26,7 @@ impl From<ProjectRootAcquisitionError> for AppError {
 }
 
 /// It has no path-based production constructor and is intentionally not Clone.
-pub(crate) struct ProjectRootAuthority {
+pub struct ProjectRootAuthority {
     project_id: SageProjectId,
     generation: ProjectGeneration,
     root_id: SageRootId,
@@ -36,7 +36,7 @@ pub(crate) struct ProjectRootAuthority {
 }
 
 impl ProjectRootAuthority {
-    pub(super) fn acquire(
+    pub fn acquire(
         workspace: Workspace,
         project_id: SageProjectId,
         generation: ProjectGeneration,
@@ -67,32 +67,25 @@ impl ProjectRootAuthority {
         Ok(authority)
     }
 
-    pub(crate) fn scope(&self) -> (&SageProjectId, ProjectGeneration, &SageRootId) {
+    pub fn scope(&self) -> (&SageProjectId, ProjectGeneration, &SageRootId) {
         (&self.project_id, self.generation, &self.root_id)
     }
 
-    pub(crate) fn as_path(&self) -> &Path {
+    pub fn as_path(&self) -> &Path {
         &self.canonical_path
     }
 
     /// The retained root directory, so a launch can enter it by descriptor
     /// rather than by a path that could be replaced after revalidation.
-    #[cfg_attr(
-        not(any(target_os = "linux", target_os = "macos")),
-        expect(
-            dead_code,
-            reason = "only the Unix terminal enters the root by descriptor"
-        )
-    )]
-    pub(crate) fn directory(&self) -> &fs::File {
+    pub fn directory(&self) -> &fs::File {
         &self.directory
     }
 
-    pub(crate) fn identity_bytes(&self) -> [u8; 24] {
+    pub fn identity_bytes(&self) -> [u8; 24] {
         self.identity.stable_bytes()
     }
 
-    pub(crate) fn revalidate(&self) -> AppResult<()> {
+    pub fn revalidate(&self) -> AppResult<()> {
         let canonical = self.canonical_path.canonicalize().map_err(|_| {
             AppError::InvalidRequest("selected project root is missing or unavailable".into())
         })?;
@@ -113,8 +106,8 @@ impl ProjectRootAuthority {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(
         project_id: SageProjectId,
         generation: ProjectGeneration,
         root_id: SageRootId,
@@ -124,11 +117,8 @@ impl ProjectRootAuthority {
         Self::acquire(workspace, project_id, generation, root_id)
     }
 
-    #[cfg(test)]
-    pub(crate) fn adopt_foreign_root_identity_for_test(
-        &mut self,
-        other_root: &Path,
-    ) -> AppResult<()> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn adopt_foreign_root_identity_for_test(&mut self, other_root: &Path) -> AppResult<()> {
         let foreign = root_identity_path(other_root)?;
         if foreign == self.identity {
             return Err(AppError::InvalidRequest(
