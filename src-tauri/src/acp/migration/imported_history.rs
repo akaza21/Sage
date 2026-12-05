@@ -1,5 +1,4 @@
 use super::*;
-use sage_db::error::SqliteResultExt;
 
 /// The schema version that adds imported session histories. The migration's
 /// file name carries the same number; nothing else names it.
@@ -8,15 +7,7 @@ pub(super) const SQL: &str = include_str!("../../../migrations/029_imported_sess
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
     match fingerprint::classify_connection(connection)? {
-        SchemaClass::CurrentImportedHistory
-        | SchemaClass::CurrentSessionCapabilities
-        | SchemaClass::CurrentChildThreadStates
-        | SchemaClass::CurrentPrivateProjects
-        | SchemaClass::CurrentSignInEvidenceIndexes
-        | SchemaClass::CurrentAgentFileWrites
-        | SchemaClass::CurrentCatalogCapabilities
-        | SchemaClass::CurrentTurnUsageLimitReset
-        | SchemaClass::CurrentDelegationAndLimits => {
+        schema if schema.has_reached(SchemaClass::CurrentImportedHistory) => {
             return Ok(());
         }
         SchemaClass::CurrentTurnUndoIntentIndexes => {}
@@ -26,20 +17,7 @@ pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
             );
         }
     }
-    let transaction = connection
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .db()?;
-    transaction.execute_batch(SQL).db()?;
-    transaction
-        .execute(
-            "INSERT INTO schema_migrations(version,applied_at) VALUES (?1,?2)",
-            rusqlite::params![VERSION, now_millis()],
-        )
-        .db()?;
-    transaction
-        .pragma_update(None, "user_version", VERSION)
-        .db()?;
-    transaction.commit().db()?;
+    apply_step(connection, VERSION, SQL)?;
     if fingerprint::classify_connection(connection)? != SchemaClass::CurrentImportedHistory {
         return invalid("database did not reach the exact imported history schema");
     }

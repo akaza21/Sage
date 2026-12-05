@@ -33,6 +33,7 @@ mod session_resume_link;
 mod session_scope;
 mod sign_in_evidence_indexes;
 mod stage_owner;
+mod step;
 #[cfg(test)]
 mod test_failpoint;
 #[cfg(test)]
@@ -77,6 +78,7 @@ use self::{
     platform::{MigrationLock, sync_file},
     publish::recover_or_publish,
     schema_upgrade::{apply_through_v18, build_fresh_v18, upgrade_current_through_v9},
+    step::apply_step,
 };
 
 #[cfg(test)]
