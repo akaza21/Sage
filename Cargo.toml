@@ -89,7 +89,7 @@ csv-core = "=0.1.13"
 getrandom = "=0.3.4"
 zeroize = "=1.9.1"
 # Debug browser bridge only: no TLS, compression, or HTTP client stack.
-tokio-tungstenite = { version = "=0.28.0", default-features = false, features = ["handshake"] }
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 futures-util = { version = "=0.3.33", default-features = false, features = ["sink", "std"] }
 subtle = "=2.6.1"
 
