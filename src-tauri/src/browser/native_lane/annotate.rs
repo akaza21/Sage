@@ -22,7 +22,7 @@ impl Lane {
     }
 
     pub fn pick_annotation(&self, tab: &str, backend_node_id: u64) -> Result<(), String> {
-        annotate::pick(&self.app, tab, backend_node_id);
+        annotate::pick(&self.app, tab, backend_node_id, None);
         let deadline = Instant::now() + Duration::from_secs(10);
         while !self.state().annotate.is_frozen(tab) {
             if Instant::now() >= deadline {
@@ -35,6 +35,7 @@ impl Lane {
 
     pub fn place_browser(&self, tab: &str) -> Result<(), String> {
         tauri::async_runtime::block_on(bounds::browser_set_bounds(
+            self.app.clone(),
             self.state(),
             tab.to_owned(),
             0.0,
@@ -51,6 +52,7 @@ impl Lane {
             tab.to_owned(),
             Some(true),
         ))
+        .map(|_| ())
     }
 
     pub fn browser_visible(&self, tab: &str) -> Result<bool, String> {

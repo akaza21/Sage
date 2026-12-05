@@ -7,7 +7,11 @@ const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: "./tests/ui",
-  testMatch: ["**/*.visual.ts", "**/agent-turn-journeys.spec.ts"],
+  testMatch: [
+    "**/*.visual.ts",
+    "**/agent-turn-journeys.spec.ts",
+    "**/chat-performance-budgets.spec.ts",
+  ],
   snapshotPathTemplate:
     "{testDir}/workbench.visual.spec.ts-snapshots/{arg}-{projectName}-{platform}{ext}",
   fullyParallel: false,

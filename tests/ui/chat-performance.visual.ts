@@ -58,12 +58,21 @@ async function expectCapWorkerReachable(
   await work.click();
   await expect(work).toHaveAttribute("aria-expanded", "true");
   await expect(group).toBeVisible();
-  await expect(group.getByRole("status")).toHaveText(
+  await expect(group.getByRole("status")).toHaveAttribute(
+    "aria-label",
     `Worker ${turn}-8, Worker ${turn}-9 and Worker ${turn}-10 started working`,
   );
+  for (const member of [8, 9, 10]) {
+    await expect(
+      group.getByRole("button", {
+        name: `Open Subagent: Worker ${turn}-${member}`,
+        exact: true,
+      }),
+    ).toBeVisible();
+  }
   // Each grouped name is its own target; there is no disclosure to open.
   const worker = group.getByRole("button", {
-    name: `Open subagent Worker ${turn}-${ordinal}`,
+    name: `Open Subagent: Worker ${turn}-${ordinal}`,
     exact: true,
   });
   await expect(worker).toBeVisible();

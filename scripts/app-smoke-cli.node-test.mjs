@@ -84,7 +84,7 @@ const requiredControls = [
   "Open file README.md",
   "Search",
   "Search files",
-  "Open settings",
+  "Settings",
   "Agent",
   "New chat",
 ];
@@ -264,14 +264,14 @@ test(
   "a smoke run whose Settings entry is inert fails the required surface verdict",
   { timeout: 180_000 },
   async (t) => {
-    const site = await servePage(t, inertControls(["Open settings"]));
+    const site = await servePage(t, inertControls(["Settings"]));
     const run = await runSmoke(t, [`--url=http://127.0.0.1:${site.port}/`]);
 
     assert.equal(run.summary.fatal, null);
-    assert.ok(!run.summary.misses.includes("Open settings"));
+    assert.ok(!run.summary.misses.includes("Settings"));
     assert.ok(
       run.summary.requiredMisses.some((entry) =>
-        entry.startsWith("Open settings -> "),
+        entry.startsWith("Settings -> "),
       ),
     );
     assert.equal(run.code, 1);

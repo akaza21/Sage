@@ -32,6 +32,7 @@ impl Lane {
 
     pub fn place_device(&self, tab: &str, width: f64, height: f64) -> Result<(), String> {
         tauri::async_runtime::block_on(bounds::browser_set_bounds(
+            self.app.clone(),
             self.state(),
             tab.to_owned(),
             0.0,

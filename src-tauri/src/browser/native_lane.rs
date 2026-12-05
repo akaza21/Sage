@@ -146,7 +146,7 @@ fn boot(app: &mut tauri::App, root: &Path) -> Result<(), Box<dyn std::error::Err
         settings,
         app.handle().clone(),
     )?);
-    app.manage(crate::voice_input::VoiceInputState::default());
+    app.manage(crate::voice_input::VoiceInputState::new(root.join("voice")));
     let webview_dir = crate::browser::profile::win32_webview_path(
         profile
             .webview_dir()
@@ -195,6 +195,7 @@ impl Lane {
 
     pub fn navigate(&self, tab: &str, url: &str) -> Result<(), String> {
         tauri::async_runtime::block_on(page_controls::browser_navigate(
+            self.app.clone(),
             self.state(),
             tab.to_owned(),
             url.to_owned(),
@@ -319,7 +320,7 @@ impl Lane {
     }
 
     pub fn native_popups(&self) -> Vec<NativePopup> {
-        popups::browser_popup_pending(self.state())
+        tauri::async_runtime::block_on(popups::browser_popup_pending(self.app.clone()))
             .unwrap_or_default()
             .into_iter()
             .filter_map(|intent| {
@@ -338,12 +339,11 @@ impl Lane {
     }
 
     pub fn acknowledge_popup(&self, popup: &NativePopup) -> Result<(), String> {
-        popups::browser_popup_ack(
+        tauri::async_runtime::block_on(popups::browser_popup_ack(
             self.app.clone(),
-            self.state(),
             popup.id,
             popup.opener.clone(),
             popup.child.clone(),
-        )
+        ))
     }
 }

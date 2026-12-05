@@ -33,3 +33,27 @@ test("CP-24 retained Chat envelope stays within browser performance budgets", ()
   assert.equal(result.error, undefined, result.error?.message);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 });
+
+test("Chat runtime interaction budgets stay within docs/performance/budgets.json", () => {
+  const port = resolveUiPort();
+  const cli = path.join(root, "node_modules", "@playwright", "test", "cli.js");
+  const result = spawnSync(
+    process.execPath,
+    [
+      cli,
+      "test",
+      "tests/ui/chat-performance-budgets.spec.ts",
+      "--config",
+      "playwright.config.ts",
+    ],
+    {
+      cwd: root,
+      env: { ...process.env, SAGE_UI_PORT: String(port) },
+      encoding: "utf8",
+      timeout: 120_000,
+      maxBuffer: 4 * 1024 * 1024,
+    },
+  );
+  assert.equal(result.error, undefined, result.error?.message);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+});

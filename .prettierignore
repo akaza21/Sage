@@ -17,3 +17,4 @@ src-tauri/tests/fixtures/harness-traces/
 # Generated validation output and local test fixtures.
 output/
 src-tauri/tests/fixtures/harness-wire/
+.impeccable/

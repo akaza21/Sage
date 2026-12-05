@@ -265,7 +265,7 @@ try {
     .press("Escape", { timeout: 4000 })
     .catch(() => misses.push("Dismiss Quick Open"));
 
-  await reach("Open settings", 'section[aria-label="Settings"]');
+  await reach("Settings", 'section[aria-label="Settings"]');
   await shot("13-settings");
 
   await reach("Agent", AGENT_RAIL, "radio");

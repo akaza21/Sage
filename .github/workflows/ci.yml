@@ -125,8 +125,8 @@ jobs:
       - run: npm ci
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
-      - name: Run Playwright browser journey smoke tests
-        run: npx playwright test tests/ui/agent-turn-journeys.spec.ts
+      - name: Run Playwright browser journey smoke and perf budget tests
+        run: npx playwright test tests/ui/agent-turn-journeys.spec.ts tests/ui/chat-performance-budgets.spec.ts
 
   # Lint, tests, and the browser-bridge and release builds, as three jobs.
   # After merge calls the same workflow for Windows and macOS.

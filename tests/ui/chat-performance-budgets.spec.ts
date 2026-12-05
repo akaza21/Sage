@@ -1,0 +1,124 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "@playwright/test";
+
+interface RuntimeBudgets {
+  tabSwitchP95Ms: number;
+  inputToPaintP95Ms: number;
+  maxCommitsPerScrollFrame: number;
+  maxCommitsPerKeystroke: number;
+  maxCommitsPerStreamingUpdate: number;
+}
+
+declare global {
+  interface Window {
+    chatPerf: {
+      mount: (mode: "cap" | "stress") => {
+        mountMs: number;
+        commitCount: number;
+        commitDurationMs: number;
+        domNodes: number;
+        renderedTurns: number;
+        heapBytes: number | null;
+      };
+      stream: (count: number) => {
+        durations: number[];
+        commitCount: number;
+        domNodes: number;
+        heapBytes: number | null;
+      };
+      scrollSweep: (steps?: number) => Promise<{
+        steps: number;
+        commitCount: number;
+        commitsPerFrame: number;
+        commitDurationMs: number;
+      }>;
+      typeSweep: (sample: string) => Promise<{
+        count: number;
+        value: string;
+        durations: number[];
+        p95Ms: number;
+        commitCount: number;
+        commitsPerKeystroke: number;
+      }>;
+      switchChatSweep: (iterations?: number) => Promise<{
+        iterations: number;
+        durations: number[];
+        p95Ms: number;
+        commitCount: number;
+      }>;
+    };
+  }
+}
+
+function loadRuntimeBudgets(): RuntimeBudgets {
+  const root = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../..",
+  );
+  const raw = JSON.parse(
+    readFileSync(path.join(root, "docs/performance/budgets.json"), "utf8"),
+  ) as { runtime: RuntimeBudgets };
+  return raw.runtime;
+}
+
+test("ChatSurface runtime interaction budgets stay within docs/performance/budgets.json", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const budgets = loadRuntimeBudgets();
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/tests/ui/fixtures/chat-performance.html");
+  await page.waitForFunction(() => Boolean(window.chatPerf));
+  await page.evaluate(() => window.chatPerf.mount("cap"));
+
+  // Wait for demand-loaded Markdown and fonts to settle before measuring.
+  await page.waitForFunction(() => {
+    const messages = [...document.querySelectorAll(".acp-message")];
+    return (
+      messages.length > 0 &&
+      messages.every((message) => message.querySelector(".acp-markdown"))
+    );
+  });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+
+  const scroll = await page.evaluate(() => window.chatPerf.scrollSweep(60));
+  const sample = "The quick brown fox jumps over the lazy!";
+  const typing = await page.evaluate(
+    (text) => window.chatPerf.typeSweep(text),
+    sample,
+  );
+  const streaming = await page.evaluate(() => window.chatPerf.stream(30));
+  const chatSwitch = await page.evaluate(() =>
+    window.chatPerf.switchChatSweep(10),
+  );
+
+  const commitsPerStreamUpdate = streaming.commitCount / 30;
+  console.log(
+    JSON.stringify({
+      budgets,
+      measured: {
+        chatSwitchP95Ms: chatSwitch.p95Ms,
+        inputToPaintP95Ms: typing.p95Ms,
+        commitsPerScrollFrame: scroll.commitsPerFrame,
+        commitsPerKeystroke: typing.commitsPerKeystroke,
+        commitsPerStreamingUpdate: commitsPerStreamUpdate,
+      },
+    }),
+  );
+
+  expect(typing.value).toBe(sample);
+  expect(chatSwitch.p95Ms).toBeLessThanOrEqual(budgets.tabSwitchP95Ms);
+  expect(typing.p95Ms).toBeLessThanOrEqual(budgets.inputToPaintP95Ms);
+  expect(scroll.commitsPerFrame).toBeLessThanOrEqual(
+    budgets.maxCommitsPerScrollFrame,
+  );
+  expect(typing.commitsPerKeystroke).toBeLessThanOrEqual(
+    budgets.maxCommitsPerKeystroke,
+  );
+  expect(commitsPerStreamUpdate).toBeLessThanOrEqual(
+    budgets.maxCommitsPerStreamingUpdate,
+  );
+});

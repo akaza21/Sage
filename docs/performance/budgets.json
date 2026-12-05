@@ -772,6 +772,9 @@
     "warmWindowP95Ms": 1500,
     "tabSwitchP95Ms": 100,
     "inputToPaintP95Ms": 50,
+    "maxCommitsPerScrollFrame": 0.1,
+    "maxCommitsPerKeystroke": 1,
+    "maxCommitsPerStreamingUpdate": 1,
     "quickOpenFirstResultP95Ms": 100,
     "searchFirstBatchP95Ms": 200,
     "gitStatusP95Ms": 350
