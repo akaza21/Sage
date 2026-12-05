@@ -3,7 +3,10 @@ import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AgentChatSplitter } from "./AgentChatSplitter";
-import { SIDE_CHAT_SPLIT, useSideChatState } from "./sideChatState";
+import {
+  SIDE_CHAT_SPLIT,
+  useSideChatState,
+} from "../shared/state/sideChatState";
 
 afterEach(() => {
   useSideChatState.setState({ split: SIDE_CHAT_SPLIT });

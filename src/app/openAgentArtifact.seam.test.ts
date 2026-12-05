@@ -10,7 +10,7 @@ import {
   useAgentArtifactFollowStore,
 } from "./agentArtifactFollowStore";
 import { openAgentArtifact } from "./openAgentArtifact";
-import { useAgentChangesState } from "../workbench/agentChangesState";
+import { useAgentChangesState } from "../shared/state/agentChangesState";
 import { useSubagentPaneStore } from "./subagentPaneStore";
 import { useWorkbenchStore } from "./store";
 import type { AcpChatPage, ProjectGeneration } from "../domain/acp";

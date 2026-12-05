@@ -35,7 +35,7 @@ import {
 import {
   captureAgentChatReturnAnchor,
   takeAgentChatReturnAnchor,
-} from "./agentReturnAnchor";
+} from "../shared/state/agentReturnAnchor";
 import { useShownAgentChatId } from "./shownAgentChat";
 import {
   WORKBENCH_WINDOW_MODES,
@@ -43,7 +43,7 @@ import {
   returnToAgentMode,
   syncWorkbenchWindowMode,
   type WorkbenchWindowMode,
-} from "./workbenchWindowMode";
+} from "../shared/state/workbenchWindowMode";
 
 const TitleBarEditorSlot = lazy(() => import("./TitleBarEditorControls"));
 

@@ -11,7 +11,7 @@ import { provenanceLabel, type ChangesEntry } from "./agentChanges";
 import {
   ChangesLineCommentComposer,
   type WorkingTreeLineNote,
-} from "./ChangesLineCommentComposer";
+} from "./DiffLineCommentComposer";
 import type { ChangesDiffStyle } from "./ChangesToolbar";
 import { DiffHunks } from "./DiffHunks";
 import { DiffHunksSplit } from "./DiffHunksSplit";

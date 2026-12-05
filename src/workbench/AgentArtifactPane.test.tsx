@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useAgentChangesState } from "./agentChangesState";
+import { useAgentChangesState } from "../shared/state/agentChangesState";
 
 const previewBridge = vi.hoisted(() => ({
   discover: vi.fn(),
@@ -96,8 +96,8 @@ import {
 import { usePreviewTargetLifetime } from "../features/preview/usePreviewTargetLifetime";
 import { settleLazyModules } from "../test/settleLazyModules";
 import { AgentArtifactPane as Pane } from "./AgentArtifactPane";
-import { useAgentPaneViews } from "./agentPaneViews";
-import { openAgentPaneView } from "./agentPaneViewOpen";
+import { useAgentPaneViews } from "../shared/state/agentPaneViews";
+import { openAgentPaneView } from "../shared/state/agentPaneViewOpen";
 import { getWarning, queryWarning } from "../test/notice";
 function AgentArtifactPane(props: ComponentProps<typeof Pane>) {
   const publish = usePreviewTargetLifetime();

@@ -1,11 +1,14 @@
 import { afterEach, expect, it } from "vitest";
 import { useSubagentPaneStore } from "../app/subagentPaneStore";
-import { useAgentChangesState } from "./agentChangesState";
-import { closeAgentPaneView, useAgentPaneViews } from "./agentPaneViews";
+import { useAgentChangesState } from "../shared/state/agentChangesState";
+import {
+  closeAgentPaneView,
+  useAgentPaneViews,
+} from "../shared/state/agentPaneViews";
 import {
   MAX_PANE_VIEWS_PER_CHAT,
   openAgentPaneView,
-} from "./agentPaneViewOpen";
+} from "../shared/state/agentPaneViewOpen";
 
 afterEach(() => {
   useAgentPaneViews.setState({

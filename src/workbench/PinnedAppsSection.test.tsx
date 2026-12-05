@@ -21,10 +21,10 @@ import type {
   PinnedAppScope,
   PinnedAppView,
 } from "../ports/nativePinnedAppsPort";
-import { useAgentChangesState } from "./agentChangesState";
+import { useAgentChangesState } from "../shared/state/agentChangesState";
 import { AgentArtifactTabStrip } from "./AgentArtifactTabStrip";
 import { AgentIconRail } from "./AgentIconRail";
-import { useAgentPaneViewsFor } from "./agentPaneViews";
+import { useAgentPaneViewsFor } from "../shared/state/agentPaneViews";
 import { AgentRailSections } from "./AgentRailSections";
 import { resetAgentRailViewPrefs } from "./agentRailViewPrefs";
 import { setBrowserTabDrag } from "./spacesDrag";

@@ -27,7 +27,10 @@ import {
 import { AgentChangesView } from "./AgentChangesViews";
 import { ChangesTab } from "../features/diff/ChangesTab";
 import type * as OverviewChunk from "./AgentResourcesPopover";
-import { showAgentPaneLauncher, type AgentPaneView } from "./agentPaneViews";
+import {
+  showAgentPaneLauncher,
+  type AgentPaneView,
+} from "../shared/state/agentPaneViews";
 import { loadSubagentSurface } from "./loadSubagentSurface";
 import {
   renderFileOrDiffCanvas,

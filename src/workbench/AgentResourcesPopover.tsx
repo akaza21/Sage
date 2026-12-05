@@ -4,8 +4,8 @@ import { PickerLogo } from "../ui/PickerLogo";
 import { useWorkbenchStore } from "../app/store";
 import { formatModelDisplayName } from "../domain/modelDisplayName";
 import { MenuPopover } from "../ui/MenuPopover";
-import { openPaneBrowser } from "./openPaneBrowser";
-import { useChatArtifacts } from "./chatArtifactsStore";
+import { openPaneBrowser } from "../shared/state/openPaneBrowser";
+import { useChatArtifacts } from "../shared/state/chatArtifactsStore";
 import {
   AgentOverviewEntries,
   useOverviewPage,

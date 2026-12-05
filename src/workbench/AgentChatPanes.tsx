@@ -46,11 +46,14 @@ import {
   useAgentPersistentSplit,
   useSplitNarrowCheck,
 } from "./agentChatSplit";
-import { isSideChatId, useSideChatState } from "./sideChatState";
+import { isSideChatId, useSideChatState } from "../shared/state/sideChatState";
 import { useRetainedHarnessBrowse } from "./useRetainedHarnessBrowse";
 import { useNotificationVisibility } from "./useTurnNotifications";
 import { ViewedChatReadMark } from "./ViewedChatReadMark";
-import { collectChatTabIds, focusedAgentChatId } from "./workbenchWindowMode";
+import {
+  collectChatTabIds,
+  focusedAgentChatId,
+} from "../shared/state/workbenchWindowMode";
 
 const SplitterPart = lazyParts<typeof SplitterChunk>(
   () => import("./AgentChatSplitter"),

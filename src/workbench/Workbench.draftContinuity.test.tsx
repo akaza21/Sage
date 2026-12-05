@@ -13,7 +13,7 @@ import { useAgentSettingsState } from "../features/settings/agentSettingsState";
 import { resetBrowserDesktopForTests } from "../../tests/ui/simulator/browserDesktop";
 import { settleLazyModules } from "../test/settleLazyModules";
 import { Workbench } from "./Workbench";
-import { useSideChatState } from "./sideChatState";
+import { useSideChatState } from "../shared/state/sideChatState";
 
 // Isolate this mounted race so the draft actions chunk is not already cached.
 const actionsLoad = vi.hoisted(() => {

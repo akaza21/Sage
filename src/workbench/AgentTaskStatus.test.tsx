@@ -7,7 +7,7 @@ import {
   resetAgentRailInteractions,
   setAgentRailAttention,
 } from "./agentRailInteractions";
-import { useSideChatState } from "./sideChatState";
+import { useSideChatState } from "../shared/state/sideChatState";
 
 afterEach(() => {
   useSideChatState.setState({ sides: [] });

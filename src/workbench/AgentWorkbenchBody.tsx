@@ -1,7 +1,7 @@
 import { acpProjectionStoreFor } from "../app/acpProjectionRegistry";
 import { useWorkbenchStore } from "../app/store";
 import { currentShownAgentChatId } from "./shownAgentChat";
-import { isAgentArtifactTabKind } from "./workbenchWindowMode";
+import { isAgentArtifactTabKind } from "../shared/state/workbenchWindowMode";
 import {
   Activity,
   memo,

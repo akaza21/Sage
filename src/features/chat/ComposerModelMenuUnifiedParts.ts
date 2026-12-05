@@ -20,7 +20,7 @@ import {
   type HarnessDefinition,
 } from "../../domain/harness";
 import type { ComposerModelChoice } from "./ChatModelPicker";
-import { composerModelName } from "./composerModelName";
+import { formatModelDisplayName } from "../../domain/modelDisplayName";
 import type { DraftEffort } from "./DraftEffortControl";
 
 const isVisibleHarness = (h: HarnessDefinition) =>
@@ -62,7 +62,7 @@ export function collectStarredEntries(
         harness,
         bindingKey: key,
         modelId,
-        label: composerModelName(
+        label: formatModelDisplayName(
           known.find((m) => m.id === modelId)?.name ?? modelId,
         ),
       });

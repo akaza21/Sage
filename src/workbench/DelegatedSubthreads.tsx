@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { useWorkbenchStore } from "../app/store";
 import { isTauriRuntime, listenNative } from "../ports/desktopRuntime";
 import { invokeNative } from "../ports/nativeInvoke";
-import { useSideChatState } from "./sideChatState";
+import { useSideChatState } from "../shared/state/sideChatState";
 import { formatModelDisplayName } from "../domain/modelDisplayName";
 import { PickerLogo } from "../ui/PickerLogo";
 import { lucideIcon } from "../ui/leanIconCore";

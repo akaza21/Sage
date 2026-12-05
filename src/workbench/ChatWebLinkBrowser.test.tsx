@@ -36,9 +36,9 @@ import type {
 } from "../domain/acp";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import { ChatMarkdown } from "../features/chat/acp/ChatMarkdown";
-import { useAgentChangesState } from "./agentChangesState";
+import { useAgentChangesState } from "../shared/state/agentChangesState";
 import { AgentArtifactPane } from "./AgentArtifactPane";
-import { useAgentPaneViews } from "./agentPaneViews";
+import { useAgentPaneViews } from "../shared/state/agentPaneViews";
 import { registerCanvasSurface } from "./surfaceRegistry";
 
 const tauriGlobals = window as Window & { __TAURI_INTERNALS__?: unknown };

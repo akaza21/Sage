@@ -51,7 +51,7 @@ import {
   registerAgentRightPaneController,
   syncWorkbenchWindowMode,
   type WorkbenchWindowMode,
-} from "./workbenchWindowMode";
+} from "../shared/state/workbenchWindowMode";
 
 registerWorkbenchSurfaces();
 registerShellWorkbenchSlots();

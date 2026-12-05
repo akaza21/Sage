@@ -36,7 +36,7 @@ import {
   useAgentRailViewPrefs,
 } from "./agentRailViewPrefs";
 import type * as CreateProjectChunk from "../features/chat/CreateProjectDialog";
-import { useRailChatId } from "./sideChatState";
+import { useRailChatId } from "../shared/state/sideChatState";
 const ArchiveNoticePart = lazyParts<typeof ArchiveNoticeChunk>(
   () => import("./AgentRailArchiveNotice"),
 );

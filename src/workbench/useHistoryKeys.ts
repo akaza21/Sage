@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { keymapBinding, matchesPlatformChord } from "../domain/keymapRegistry";
 import { usesMetaModifier } from "../ui/shortcutLabel";
 import { goBackToPreviousChat, goForwardToNextChat } from "./agentChatHistory";
-import type { WorkbenchWindowMode } from "./workbenchWindowMode";
+import type { WorkbenchWindowMode } from "../shared/state/workbenchWindowMode";
 
 function travel(mode: WorkbenchWindowMode, forward: boolean) {
   if (mode === "agent") {
