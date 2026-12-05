@@ -21,7 +21,7 @@ import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { Copy, GitBranch } from "../../ui/leanIcons";
 import { MenuPopover } from "../../ui/MenuPopover";
 import { ModalDialog } from "../../ui/ModalDialog";
-import { isSideChatId } from "../../workbench/sideChatState";
+import { isSideChatId } from "../../shared/state/sideChatState";
 import { UserMessageActions } from "./UserMessageActions";
 import "./fork-chat.css";
 import { inheritComposerModel } from "./inheritedComposerModel";

@@ -4,7 +4,7 @@ import type { AcpChatPage, AcpItem, TurnProjection } from "../../../domain/acp";
 import type { AgentArtifactOwner } from "../../../domain/agentArtifact";
 import { RotateCcw } from "../../../ui/leanIcons";
 import { TurnArtifactsSlot } from "../../../workbench/TurnArtifactsSlot";
-import { isSideChatId } from "../../../workbench/sideChatState";
+import { isSideChatId } from "../../../shared/state/sideChatState";
 import { AnswerActionButton, AnswerActions } from "../AnswerActions";
 import { ChatTranscriptTurnSummary } from "../ChatTranscriptFooter";
 import { EditSummaryPart, NavigationPart, TranscriptPart } from "../lazyParts";

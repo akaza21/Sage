@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../../app/store";
-import { useAgentPaneViews } from "../../../workbench/agentPaneViews";
+import { useAgentPaneViews } from "../../../shared/state/agentPaneViews";
 import { ArtifactCards } from "./ArtifactCard";
 import type { ArtifactSummary } from "../../artifacts/types";
 

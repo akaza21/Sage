@@ -6,7 +6,7 @@ import {
 } from "../../../app/agentDiff.fixture";
 import { useWorkbenchStore } from "../../../app/store";
 import { resourceKey } from "../../../domain/resourceIdentity";
-import { useAgentChangesState } from "../../../workbench/agentChangesState";
+import { useAgentChangesState } from "../../../shared/state/agentChangesState";
 import { TurnEditSummary } from "./TurnEditSummary";
 
 const initial = useWorkbenchStore.getState();

@@ -1,7 +1,7 @@
 import { useContext, useId, useState, type ComponentProps } from "react";
 import { lucideIcon } from "../../ui/leanIconCore";
 import { Ellipsis } from "../../ui/leanIcons";
-import { isSideChatId } from "../../workbench/sideChatState";
+import { isSideChatId } from "../../shared/state/sideChatState";
 import { AnswerActionButton, AnswerActions } from "./AnswerActions";
 import { ComposerMenuLoading } from "./ComposerMenuLoading";
 import { lazyParts } from "./lazyParts";

@@ -10,11 +10,15 @@ const linter = new ESLint({
   overrideConfigFile: path.join(root, "eslint.config.js"),
 });
 
-// Load the real ESLint configuration once, outside the rule assertions' clock.
+// Load the real ESLint configuration and TypeScript projectService once,
+// outside the per-test assertions' clock.
 beforeAll(async () => {
   await linter.calculateConfigForFile(
     path.join(root, "src/react-import-policy-fixture.ts"),
   );
+  await linter.lintText("export const _warm = 0;", {
+    filePath: path.join(root, "src/domain/guards.ts"),
+  });
 }, 30_000);
 
 describe("React import policy", () => {

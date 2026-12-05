@@ -15,8 +15,8 @@ import {
   openAgentFolderInEditor,
 } from "../../../app/openAgentArtifact";
 import { useWorkbenchStore } from "../../../app/store";
-import { useAgentPaneViews } from "../../../workbench/agentPaneViews";
-import { useChatArtifactsStore } from "../../../workbench/chatArtifactsStore";
+import { useAgentPaneViews } from "../../../shared/state/agentPaneViews";
+import { useChatArtifactsStore } from "../../../shared/state/chatArtifactsStore";
 import type { AgentArtifactOwner } from "../../../domain/agentArtifact";
 
 vi.mock("../../../app/openAgentArtifact", () => ({

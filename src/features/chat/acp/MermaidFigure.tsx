@@ -9,7 +9,7 @@ import {
 import { pinnedAgentChatOwner } from "../../../app/agentChatOwner";
 import { ChevronRight, Copy } from "../../../ui/leanIcons";
 import { Workflow } from "../../../ui/leanIconNodesLazy";
-import { openAgentPaneView } from "../../../workbench/agentPaneViewOpen";
+import { openAgentPaneView } from "../../../shared/state/agentPaneViewOpen";
 import { diagramKindMeta, mermaidAccessibility } from "./mermaidAccessibility";
 
 const UNSAFE_DIAGRAM_SOURCE_RE = /<\s*script\b|javascript:/iu;

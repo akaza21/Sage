@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { Notice } from "../../ui/Notice";
 import { useWorkbenchStore, type TerminalHandoff } from "../../app/store";
-import { AgentToolsContext } from "../../workbench/AgentToolsProvider";
+import { AgentToolsContext } from "../../shared/state/agentToolsContext";
 
 type Caught = { input: string; name: string; command: string };
 type Catcher = (caught: Caught) => boolean;

@@ -1,11 +1,14 @@
 import {
-  createContext,
   useCallback,
   useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from "react";
+import {
+  AgentToolsContext,
+  type AgentTool,
+} from "../shared/state/agentToolsContext";
 import { useWorkbenchStore } from "../app/store";
 import { lazyParts } from "../features/chat/lazyParts";
 import type * as NewTabChunk from "../features/browser/BrowserNewTab";
@@ -17,17 +20,7 @@ import { keymapBinding, matchesPlatformChord } from "../domain/keymapRegistry";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { usesMetaModifier } from "../ui/shortcutLabel";
 
-export type AgentTool = "changes" | "terminal" | "files" | "sideChat";
-
-export const AgentToolsContext = createContext<{
-  launch: (tool: AgentTool | "sessionImport", chatId?: string) => void;
-  chatAvailable: boolean;
-  terminalAvailable: boolean;
-}>({
-  launch: () => undefined,
-  chatAvailable: false,
-  terminalAvailable: false,
-});
+export { AgentToolsContext, type AgentTool };
 
 export type AgentToolLaunch = {
   tool: Exclude<AgentTool, "terminal">;

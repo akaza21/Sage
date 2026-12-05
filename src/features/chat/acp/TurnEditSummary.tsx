@@ -15,7 +15,7 @@ import { resourceKey } from "../../../domain/resourceIdentity";
 import { isTauriRuntime } from "../../../ports/desktopRuntime";
 import { acpDesktop } from "../../../services/acpDesktop";
 import { useWorkbenchStore } from "../../../app/store";
-import { useAgentChangesState } from "../../../workbench/agentChangesState";
+import { useAgentChangesState } from "../../../shared/state/agentChangesState";
 import { editDiffAction, projectChatEditSummary } from "./chatEditSummary";
 import { chatFileChipBasename } from "./chatFileChip";
 import { DeferredInlineSavedDiff as InlineSavedDiff } from "./DeferredChatDetails";

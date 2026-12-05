@@ -10,7 +10,7 @@ import {
   nativePageOverlapped,
   useNativePageLayer,
 } from "../../ui/nativePageLayers";
-import { syncWorkbenchWindowMode } from "../../workbench/workbenchWindowMode";
+import { syncWorkbenchWindowMode } from "../../shared/state/workbenchWindowMode";
 import { ProjectChatHoverCard } from "../../workbench/ProjectChatHoverCard";
 import QuickOpen from "../quickOpen/QuickOpen";
 import { useBrowserPlacement } from "./useBrowserPlacement";

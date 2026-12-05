@@ -7,7 +7,7 @@ import {
   type BackgroundTerminal,
 } from "../../../services/acpBackgroundTerminals";
 import { lazyParts } from "../lazyParts";
-import { openBackgroundTaskView } from "../../../workbench/agentPaneViewOpen";
+import { openBackgroundTaskView } from "../../../shared/state/agentPaneViewOpen";
 import type * as StripChunk from "./BackgroundTerminals";
 import { terminalTurnStates } from "./statusSemantics";
 import { useUsageRequest } from "./useUsageRequest";

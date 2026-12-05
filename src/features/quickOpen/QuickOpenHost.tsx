@@ -10,7 +10,7 @@ import {
   useQuickOpenStore,
 } from "./quickOpenState";
 
-import type { WorkbenchWindowMode } from "../../workbench/workbenchWindowMode";
+import type { WorkbenchWindowMode } from "../../shared/state/workbenchWindowMode";
 
 const loadQuickOpen = () => import("./QuickOpen");
 /** Idle preloading avoids a cold import when Quick Open opens later. */

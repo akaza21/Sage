@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useStore } from "zustand";
 import { acpProjectionStoreFor } from "../../app/acpProjectionRegistry";
-import { AgentToolsContext } from "../../workbench/AgentToolsProvider";
+import { AgentToolsContext } from "../../shared/state/agentToolsContext";
 import { useActiveHarnessBrand } from "./useActiveHarnessBrand";
 import type {
   ComposerAddActionsProps,

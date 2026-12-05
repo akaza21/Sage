@@ -3,9 +3,9 @@ import { useWorkbenchStore } from "../../app/store";
 import type { ResourceRef } from "../../domain/workbench";
 import { acpDesktop } from "../../services/acpDesktop";
 import { AlertTriangle, Info, ShieldCheck, Sparkles } from "../../ui/leanIcons";
-import { openPaneBrowser } from "../../workbench/openPaneBrowser";
-import { openAgentPaneView } from "../../workbench/agentPaneViewOpen";
-import { useChatArtifacts } from "../../workbench/chatArtifactsStore";
+import { openPaneBrowser } from "../../shared/state/openPaneBrowser";
+import { openAgentPaneView } from "../../shared/state/agentPaneViewOpen";
+import { useChatArtifacts } from "../../shared/state/chatArtifactsStore";
 import {
   admitHttpWebUrl,
   type MarkdownPreviewDocument,

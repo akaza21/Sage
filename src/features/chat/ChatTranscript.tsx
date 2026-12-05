@@ -15,7 +15,7 @@ import {
 } from "../../domain/workbench";
 import { ArrowDown } from "../../ui/leanIcons";
 import { Notice } from "../../ui/Notice";
-import { isSideChatId } from "../../workbench/sideChatState";
+import { isSideChatId } from "../../shared/state/sideChatState";
 import { ChatHome } from "./ChatHome";
 import { ChatTranscriptFooter } from "./ChatTranscriptFooter";
 import { ForkChatDialogHost } from "./ForkChatDialogHost";

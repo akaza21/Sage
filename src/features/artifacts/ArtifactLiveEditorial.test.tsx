@@ -7,8 +7,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
-import { useAgentPaneViews } from "../../workbench/agentPaneViews";
-import { useChatArtifactsStore } from "../../workbench/chatArtifactsStore";
+import { useAgentPaneViews } from "../../shared/state/agentPaneViews";
+import { useChatArtifactsStore } from "../../shared/state/chatArtifactsStore";
 import { ArtifactCards } from "../chat/acp/ArtifactCard";
 import { renderMarkdownPreview } from "../files/markdownPreview";
 import { ArtifactSurface } from "./ArtifactSurface";

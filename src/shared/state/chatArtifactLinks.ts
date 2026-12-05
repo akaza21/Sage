@@ -1,8 +1,8 @@
-import type { ArtifactSummary } from "../features/artifacts/types";
+import type { ArtifactSummary } from "../../features/artifacts/types";
 import type {
   InlineFormat,
   MarkdownPreviewDocument,
-} from "../features/files/markdownPreview";
+} from "../../features/files/markdownPreview";
 import { openAgentPaneView } from "./agentPaneViewOpen";
 
 const BAD_INLINE_CH = /[\s?#<>*`"'=()[\]]/;
