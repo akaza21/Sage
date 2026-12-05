@@ -86,6 +86,10 @@ jobs:
       - run: npm run build
       - run: npm run test:web-bundle
       - run: npm run check:policy
+        env:
+          # rust.yml's lint lane installs cargo-modules and enforces the
+          # module-cycle ratchet; this Node lane does not build the crate.
+          SAGE_RUST_CYCLES_ENFORCED_ELSEWHERE: "1"
 
   vitest:
     name: Vitest (${{ matrix.shard }}/3)
