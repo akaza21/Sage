@@ -3,35 +3,6 @@ import { currentLocalBranchName } from "../../git/localBranches";
 
 const MAX_SESSION_RAIL_GIT_CHARS = 24;
 
-export function sessionRailRelativeTime(
-  updatedAtMs: number,
-  nowMs: number,
-): string {
-  if (
-    !Number.isFinite(updatedAtMs) ||
-    !Number.isFinite(nowMs) ||
-    updatedAtMs <= 0 ||
-    nowMs < updatedAtMs
-  ) {
-    return "";
-  }
-  const delta = nowMs - updatedAtMs;
-  if (delta < 45_000) {
-    return "now";
-  }
-  if (delta < 60 * 60_000) {
-    return `${Math.max(1, Math.round(delta / 60_000))}m`;
-  }
-  if (delta < 24 * 60 * 60_000) {
-    return `${Math.max(1, Math.round(delta / 3_600_000))}h`;
-  }
-  if (delta < 48 * 60 * 60_000) {
-    return "yesterday";
-  }
-  const days = Math.round(delta / 86_400_000);
-  return days > 99 ? "99d+" : `${days}d`;
-}
-
 export function sessionRailGitLabel(branch: string | null | undefined): string {
   const name = currentLocalBranchName(branch);
   if (!name) {

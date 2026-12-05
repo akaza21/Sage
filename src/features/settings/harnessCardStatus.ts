@@ -36,7 +36,6 @@ const CHECKING: readonly [HarnessBadge, string] = [
 const DISCOVERY: Partial<Record<Phase, readonly [HarnessBadge, string]>> = {
   ready: ["ready", "Signed in; account models discovered."],
   signInRequired: ["signInNeeded", SIGN_IN_REQUIRED],
-  consent: ["signInNeeded", SIGN_IN_REQUIRED],
   waiting: ["signInNeeded", "Waiting for sign-in."],
   checking: CHECKING,
 };

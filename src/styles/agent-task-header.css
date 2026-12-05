@@ -216,56 +216,11 @@
   }
 }
 
-.agent-header-more > button:focus-visible,
-.agent-header-more > button[aria-expanded="true"] {
-  outline: var(--focus-ring);
-  outline-offset: calc(-1 * var(--focus-ring-width));
-  border-radius: var(--radius-md);
-}
-
-.agent-header-more__menu.menu-popover {
-  width: 272px;
-  /* An auto grid column grows to the project name's min-content width and
-     scrolls the menu sideways; pin the single column to the menu instead. */
-  grid-template-columns: minmax(0, 1fr);
-  margin-left: 36px;
-}
-.agent-header-more__project {
-  display: flex;
-  min-height: 28px;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: 0 var(--space-1) 0 var(--space-2);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-xs);
-}
-.agent-header-more__project .project-chat__actions {
-  width: 24px;
-  height: 24px;
-  opacity: 1;
-}
-.agent-header-more__project > .project-chat-actions {
-  flex: none;
-}
-/* A flex item keeps min-width: auto and would push a long project name past
-   the 272 px menu; letting it shrink is what makes the ellipsis appear. */
-.agent-header-more__project > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 @media (forced-colors: active) {
   .agent-task-header__folder,
   .agent-task-header__resources > button::before {
     forced-color-adjust: none;
     color: ButtonText;
-  }
-
-  .agent-header-more > button[aria-expanded="true"],
-  .agent-header-more > button:focus-visible {
-    outline: 2px solid Highlight;
   }
 }
 

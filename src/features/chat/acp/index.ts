@@ -11,6 +11,4 @@ export { latestRetryPrompt } from "./acpTurnState";
 export { sessionActionAvailable } from "./sessionAction";
 export { sessionActions } from "../../../domain/acpSessionAction";
 export { useRendererRecreationFocus } from "./useRendererRecreationFocus";
-export { applyAgentFileIntent } from "./agentFileOps";
-export type { AgentFileIntent, AgentFileOperation } from "./agentFileOps";
 export type { OpenResourceTarget } from "./ToolItem";

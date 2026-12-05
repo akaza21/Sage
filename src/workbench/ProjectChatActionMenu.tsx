@@ -1,29 +1,11 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { useId, useRef, useState } from "react";
 import type { AgentSessionChrome } from "../app/agentChatOwner";
 import {
   lazyParts,
   preloadChatHandoffControl,
 } from "../features/chat/lazyParts";
-import { useColdOpen } from "../ui/coldOpen";
 import { MoreHorizontal } from "../ui/leanIcons";
-import type { MenuDismissReason } from "../ui/MenuPopover";
-import { ResourceStateNotice } from "../ui/ResourceStateNotice";
-import { whenIdle } from "../ui/whenIdle";
 import type * as ActionsChunk from "./ProjectChatActionPopover";
-import {
-  AgentHeaderMenuPart as MenuPart,
-  agentHeaderMenuReady,
-  preloadAgentHeaderMenu,
-  subscribeAgentHeaderMenu,
-} from "./agentTaskHeaderLazy";
 // The menu's Hand off item loads with it, so it renders in the menu's first
 // commit.
 const ActionsPart = lazyParts<typeof ActionsChunk>(() =>
@@ -33,7 +15,6 @@ const ActionsPart = lazyParts<typeof ActionsChunk>(() =>
     preloadChatHandoffControl().catch(() => undefined),
   ]).then(([chunk]) => chunk),
 );
-const preloadMenu = () => void preloadAgentHeaderMenu().catch(() => undefined);
 const preloadRowActions = () =>
   void ActionsPart.preload().catch(() => undefined);
 export interface ProjectChatMenuProps {
@@ -106,123 +87,6 @@ export function ProjectChatActionMenu(props: ProjectChatMenuProps) {
           menuId={menuId}
           openingFocus={openingFocus ?? "first"}
         />
-      ) : null}
-    </div>
-  );
-}
-
-export function AgentHeaderMore({
-  scope,
-  title,
-  projectName,
-  disabled,
-  onDismiss,
-  children,
-}: {
-  scope: string;
-  title: string;
-  projectName: string;
-  disabled: boolean;
-  onDismiss?: () => void;
-  children: ReactNode;
-}) {
-  // Open state belongs to one Chat scope: a Chat switch closes the menu
-  // without remounting the trigger, so focus can still return to it.
-  const [openScope, setOpenScope] = useState<string | null>(null);
-  const open = openScope === scope;
-  const [openingFocus, setOpeningFocus] = useState<"first" | "last">("first");
-  const [loadFailed, setLoadFailed] = useState(false);
-  if (open && loadFailed) setLoadFailed(false);
-  const close = useCallback(() => {
-    setOpenScope(null);
-    onDismiss?.();
-  }, [onDismiss]);
-  if (disabled && open) setOpenScope(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const menuId = useId();
-  const loaded = useSyncExternalStore(
-    subscribeAgentHeaderMenu,
-    agentHeaderMenuReady,
-  );
-  useEffect(
-    () => (agentHeaderMenuReady() ? undefined : whenIdle(preloadMenu)),
-    [],
-  );
-  useEffect(() => {
-    if (!open || loaded) return;
-    let live = true;
-    void preloadAgentHeaderMenu().catch(() => {
-      if (!live) return;
-      setLoadFailed(true);
-      close();
-    });
-    return () => {
-      live = false;
-    };
-  }, [close, loaded, open]);
-  const dismissCold = useCallback(
-    (reason: MenuDismissReason) => {
-      close();
-      if (reason === "escape") trigger.current?.focus();
-    },
-    [close],
-  );
-  const coldOpen = useColdOpen({
-    dismiss: dismissCold,
-    loaded,
-    open,
-    triggerRef: trigger,
-  });
-  return (
-    <div className="agent-header-more">
-      <button
-        ref={trigger}
-        className="project-chat__actions"
-        type="button"
-        aria-label={`Chat actions for ${title} task`}
-        aria-controls={loaded ? menuId : undefined}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        disabled={disabled}
-        onPointerEnter={preloadMenu}
-        onPointerDown={preloadMenu}
-        onFocus={preloadMenu}
-        onClick={() => {
-          setOpeningFocus("first");
-          if (open) close();
-          else setOpenScope(scope);
-        }}
-        onKeyDown={(event) => {
-          if (coldOpen.onKeyDown(event)) return;
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
-            setOpeningFocus(event.key === "ArrowUp" ? "last" : "first");
-            setOpenScope(scope);
-          }
-        }}
-      >
-        <MoreHorizontal size={16} aria-hidden="true" />
-      </button>
-      {loadFailed ? (
-        <ResourceStateNotice
-          state="error"
-          title="Chat tools could not be loaded."
-          detail="Open the menu again to retry."
-        />
-      ) : null}
-      {loaded ? (
-        <MenuPart
-          part="AgentHeaderMenu"
-          close={close}
-          focusMoved={coldOpen.focusMoved}
-          menuId={menuId}
-          open={open}
-          openingFocus={openingFocus}
-          projectName={projectName}
-          trigger={trigger}
-        >
-          {children}
-        </MenuPart>
       ) : null}
     </div>
   );

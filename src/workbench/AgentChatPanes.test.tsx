@@ -18,7 +18,6 @@ import {
   it,
   vi,
 } from "vitest";
-import { preloadAgentHeaderMenu } from "./agentTaskHeaderLazy";
 
 import {
   acpProjectionStoreFor,
@@ -54,8 +53,6 @@ import {
   useAgentChatSplitStore,
 } from "./agentChatSplitStore";
 import { WORKBENCH_LAYOUT_STORAGE_KEY } from "./workbenchLayoutStorage";
-
-beforeAll(() => preloadAgentHeaderMenu());
 
 let resizeCallback: ResizeObserverCallback | null = null;
 const disconnect = vi.fn();

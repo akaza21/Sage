@@ -3507,7 +3507,7 @@ describe("workbench resource and project navigation", () => {
     );
   });
 
-  it("advances signed-out through consent and waiting into automatic discovery", async () => {
+  it("advances signed-out through waiting into automatic discovery", async () => {
     const onlyRoot = useWorkbenchStore.getState().project!.roots[0];
     useWorkbenchStore.setState({
       project: { ...useWorkbenchStore.getState().project!, roots: [onlyRoot] },
@@ -3553,9 +3553,12 @@ describe("workbench resource and project navigation", () => {
     );
 
     await useWorkbenchStore.getState().selectHarness("account-harness");
-    useWorkbenchStore.getState().requestHarnessSignIn();
-    expect(useWorkbenchStore.getState().harnessDiscoveryPhase).toBe("consent");
-    const signingIn = useWorkbenchStore.getState().confirmHarnessSignIn();
+    expect(useWorkbenchStore.getState().harnessDiscoveryPhase).toBe(
+      "signInRequired",
+    );
+    const signingIn = useWorkbenchStore
+      .getState()
+      .signInHarnessWith(acpHarnessDesktop.startCodexAuth, "waiting");
     expect(useWorkbenchStore.getState().harnessDiscoveryPhase).toBe("waiting");
     login.resolve({
       projectId: "project-a",
@@ -3599,8 +3602,9 @@ describe("workbench resource and project navigation", () => {
     vi.spyOn(acpHarnessDesktop, "startCodexAuth").mockReturnValue(
       login.promise,
     );
-    useWorkbenchStore.getState().requestHarnessSignIn();
-    const signingIn = useWorkbenchStore.getState().confirmHarnessSignIn();
+    const signingIn = useWorkbenchStore
+      .getState()
+      .signInHarnessWith(acpHarnessDesktop.startCodexAuth, "waiting");
     const cancel = vi
       .spyOn(acpHarnessDesktop, "cancelCodexAuth")
       .mockImplementation(async (scope) => {
@@ -3655,7 +3659,7 @@ describe("workbench resource and project navigation", () => {
         },
       ],
       selectedHarnessId: "auth-stale",
-      harnessDiscoveryPhase: "consent",
+      harnessDiscoveryPhase: "signInRequired",
     });
     const pending =
       deferred<Awaited<ReturnType<typeof acpHarnessDesktop.startCodexAuth>>>();
@@ -3664,7 +3668,9 @@ describe("workbench resource and project navigation", () => {
     );
     const discover = vi.spyOn(acpHarnessDesktop, "discoverCodex");
 
-    const signingIn = useWorkbenchStore.getState().confirmHarnessSignIn();
+    const signingIn = useWorkbenchStore
+      .getState()
+      .signInHarnessWith(acpHarnessDesktop.startCodexAuth, "waiting");
     useWorkbenchStore.setState({ nativeTransitionEpoch: 1 });
     pending.resolve({
       projectId: "project-a",

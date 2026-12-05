@@ -298,8 +298,6 @@ const REQUIRED_DYNAMIC_FACADES = [
   "src/workbench/ArchivedChatList.tsx",
   "src/workbench/ChatRowErrorNotice.tsx",
   "src/workbench/useAgentRailStatus.ts",
-  // The Agent header menu body loads before its first open.
-  "src/workbench/AgentHeaderMenu.tsx",
   "src/workbench/ProjectChatActionPopover.tsx",
   "src/workbench/ProjectChatRename.tsx",
   "src/workbench/SettingsSurface.tsx",
@@ -393,7 +391,6 @@ const DEFERRED_JS_FOLDED_FACADES = [
   "src/features/files/workspaceNotifyRefreshes.ts",
   "src/features/quickOpen/QuickOpenHost.tsx",
   "src/services/acpDesktopUserInputAnswer.ts",
-  "src/workbench/AgentHeaderMenu.tsx",
   "src/workbench/AgentRecentChats.tsx",
   "src/workbench/ArchivedChatList.tsx",
   "src/workbench/ChatRowErrorNotice.tsx",
@@ -1164,12 +1161,6 @@ describe("desktop-native chunk topology", () => {
         path.join(root, module).split(path.sep).join("/"),
       );
     }
-    const headerMenuFile = groupedGraph.moduleFiles.get(
-      "src/workbench/AgentHeaderMenu.tsx",
-    );
-    expect(groupedGraph.chunkNames.get(headerMenuFile!)).toBe("deferred-js");
-    expect(headerMenuFile).not.toBe(menuFile);
-    expect(headerMenuFile).not.toBe(agentFile);
     expect(groupedGraph.allModules).toEqual(baselineGraph.allModules);
     expect(groupedGraph.initialModules).toEqual(baselineGraph.initialModules);
     expect(new Set(groupedGraph.allModules).size).toBe(

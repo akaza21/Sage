@@ -29,11 +29,6 @@ export const AgentToolsContext = createContext<{
   terminalAvailable: false,
 });
 
-export const AgentHeaderMenuContext = createContext<{
-  close: () => void;
-  returnFocus: () => void;
-} | null>(null);
-
 export type AgentToolLaunch = {
   tool: Exclude<AgentTool, "terminal">;
   chatId: string;

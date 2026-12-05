@@ -459,8 +459,11 @@ it("lists a restored chat's models for the account signed in from the composer o
   await findEffort("Default");
 
   await act(() => useWorkbenchStore.getState().selectHarness("codex"));
-  act(() => useWorkbenchStore.getState().requestHarnessSignIn());
-  await act(() => useWorkbenchStore.getState().confirmHarnessSignIn());
+  await act(() =>
+    useWorkbenchStore
+      .getState()
+      .signInHarnessWith(acpHarnessDesktop.startCodexAuth, "waiting"),
+  );
   expect(useWorkbenchStore.getState().harnessDiscoveryPhase).toBe("ready");
   await act(() => useWorkbenchStore.getState().selectHarness("access-test"));
   view.rerenderControls({
