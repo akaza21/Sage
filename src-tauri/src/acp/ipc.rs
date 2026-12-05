@@ -32,19 +32,6 @@ pub(crate) const ACP_CHILD_PROJECTION_CHANGED_EVENT: &str = "acp-child-projectio
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ProjectionDeltaV1 {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub projection_revision: ProjectionRevision,
-    pub turn_id: SageTurnId,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub turn_revision: Option<EntityRevision>,
-    pub items: Vec<super::projection::ItemProjection>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ChildProjectionChangedV1 {
     pub project_id: SageProjectId,
     pub chat_id: SageChatId,

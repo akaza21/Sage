@@ -379,15 +379,6 @@ impl Drop for Reservation {
     }
 }
 
-fn can_group_commit(envelope: &Envelope) -> bool {
-    envelope.workspace_result.is_none()
-        && matches!(
-            envelope.mutations.as_slice(),
-            [StoreMutation::AdapterInboundBatch(_)]
-        )
-        && !crate::turn_workspace::needs_terminal_capture(&envelope.mutations)
-}
-
 fn next_envelopes(queue: &Queue) -> Vec<Envelope> {
     let mut state = lock(queue);
     loop {
@@ -411,15 +402,15 @@ fn next_envelopes(queue: &Queue) -> Vec<Envelope> {
             let first = state.data.remove(index).expect("selected data envelope");
             workspace_capture::resume(&mut state, &first);
             let mut batch = vec![first];
-            if can_group_commit(&batch[0]) {
+            if execution::can_group_commit(&batch[0]) {
                 while batch.len() < MAX_GROUP_COMMIT_ENVELOPES {
                     let Some(next_idx) = state.data.iter().position(|envelope| {
-                        !workspace_capture::blocked(&state, envelope) && can_group_commit(envelope)
+                        !workspace_capture::blocked(&state, envelope)
+                            && execution::can_group_commit(envelope)
                     }) else {
                         break;
                     };
-                    let envelope = state.data.remove(next_idx).expect("selected data envelope");
-                    batch.push(envelope);
+                    batch.push(state.data.remove(next_idx).expect("selected data envelope"));
                 }
             }
             return batch;

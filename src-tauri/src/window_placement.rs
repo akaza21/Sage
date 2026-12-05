@@ -98,6 +98,14 @@ fn intersection_area(window: WindowPlacement, monitor: MonitorRect) -> u64 {
     (overlap_w as u64).saturating_mul(overlap_h as u64)
 }
 
+pub(crate) fn configure_main_window(window: &WebviewWindow, app: &AppHandle) {
+    let settings = &app.state::<AppState>().settings;
+    restore_main_window(window, settings);
+    if let Ok(appearance) = settings.ui_appearance() {
+        crate::settings_commands::apply_window_theme(&window.as_ref().window(), appearance.theme);
+    }
+}
+
 pub(crate) fn restore_main_window(window: &WebviewWindow, settings: &SettingsStore) {
     let saved = match settings.window_placement() {
         Ok(Some(placement)) => placement,
