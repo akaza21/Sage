@@ -149,7 +149,7 @@ pub(super) fn path_locations(
                     .get("path")
                     .and_then(Value::as_str)
                     .ok_or(TranslationError::MalformedFrame)?;
-                mapped.push(match resources.map_absolute(path) {
+                mapped.push(match resources.map_existing(path) {
                     Ok(resource) => SafeResourceLocation::Resource { resource },
                     Err(reason) => SafeResourceLocation::unavailable(reason),
                 });
@@ -309,7 +309,7 @@ mod tests {
     struct NoResources;
 
     impl ResourceMapper for NoResources {
-        fn map_absolute(
+        fn map_existing(
             &self,
             _absolute_path: &str,
         ) -> Result<SafeResourceRef, UnavailableResourceReason> {

@@ -12,7 +12,8 @@ use sage_acp_protocol::{
 
 use super::incoming::{ItemUpdateMode, UNPROJECTED_DIAGNOSTIC};
 use super::state::CodexAdapter;
-use super::{IncomingEvent, IngressDisposition, ResourceMapper};
+use super::{IncomingEvent, IngressDisposition};
+use crate::acp::bindings::adapter::ResourceMapper;
 
 const UNIMPLEMENTED_SERVER_REQUESTS: [&str; 4] = [
     "account/chatgptAuthTokens/refresh",

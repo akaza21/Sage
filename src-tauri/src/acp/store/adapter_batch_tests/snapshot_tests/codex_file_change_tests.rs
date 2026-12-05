@@ -8,14 +8,11 @@ use uuid::Uuid;
 
 use super::*;
 use crate::acp::{
-    bindings::{
-        adapter::ResourceMapper as NativeMapping,
-        codex::{CodexAdapter, IncomingEvent, IngressDisposition, ResourceMapper as CodexMapping},
-    },
+    bindings::codex::{CodexAdapter, IncomingEvent, IngressDisposition},
     resource_mapper::{ConfiguredResourceRoot, NativeResourceMapper},
     transcript_quote::Prompt,
 };
-use sage_acp_protocol::intent::{SafeResourceRef, UnavailableResourceReason};
+use sage_acp_protocol::intent::UnavailableResourceReason;
 
 struct Root(PathBuf);
 
@@ -33,36 +30,15 @@ impl Drop for Root {
     }
 }
 
-struct Mapper(NativeResourceMapper);
-
-impl CodexMapping for Mapper {
-    fn map_existing(
-        &self,
-        absolute_path: &str,
-    ) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        NativeMapping::map_existing(&self.0, absolute_path)
-    }
-
-    fn map_missing_display(&self, absolute_path: &str) -> Option<SafeResourceRef> {
-        NativeMapping::map_missing_display(&self.0, absolute_path)
-    }
-
-    fn read_diff_context(&self, resource: &SafeResourceRef) -> Option<String> {
-        NativeMapping::read_diff_context(&self.0, resource)
-    }
+fn mapper(root: &Root) -> NativeResourceMapper {
+    NativeResourceMapper::new([ConfiguredResourceRoot {
+        root_id: SageRootId::parse("root-one").unwrap(),
+        canonical_native_root: root.0.clone(),
+    }])
+    .unwrap()
 }
 
-fn mapper(root: &Root) -> Mapper {
-    Mapper(
-        NativeResourceMapper::new([ConfiguredResourceRoot {
-            root_id: SageRootId::parse("root-one").unwrap(),
-            canonical_native_root: root.0.clone(),
-        }])
-        .unwrap(),
-    )
-}
-
-fn adapter(owner: &AdapterStoreOwner, mapper: &Mapper) -> CodexAdapter {
+fn adapter(owner: &AdapterStoreOwner, mapper: &NativeResourceMapper) -> CodexAdapter {
     let mut adapter =
         CodexAdapter::for_test([0xaa; 32], owner.runtime_epoch, owner.session_id.clone());
     adapter.initialize(900).unwrap();

@@ -284,7 +284,7 @@ impl StandardAcpTranslator {
         resources: Option<&dyn ResourceMapper>,
     ) -> Option<Settlement> {
         let record = self.diff_records.get(key)?;
-        let completion_mapping = resources.map(|mapper| mapper.map_absolute(&record.bound_path));
+        let completion_mapping = resources.map(|mapper| mapper.map_existing(&record.bound_path));
         let missing_deletion = promotable
             && !record.poisoned()
             && record.frozen().is_none()

@@ -158,12 +158,6 @@ impl crate::acp::bindings::adapter::ResourceMapper for Mapper {
     }
 }
 
-impl crate::acp::bindings::standard_acp::translator::ResourceMapper for Mapper {
-    fn map_absolute(&self, path: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        self.map(path)
-    }
-}
-
 pub(super) fn frame(value: &Value) -> crate::acp::transport::Frame {
     let mut bytes = serde_json::to_vec(value).expect("json");
     bytes.push(b'\n');

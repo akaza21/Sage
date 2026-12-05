@@ -35,7 +35,7 @@ use deltas::{DeltaKind, command_output_delta, delta_event, summary_part_added};
 use plan::structured_plan;
 use turn_terminal::turn_completed;
 
-pub(super) fn notification<M: ResourceMapper>(
+pub(super) fn notification<M: ResourceMapper + ?Sized>(
     adapter: &mut CodexAdapter,
     method: &str,
     params: &Map<String, Value>,

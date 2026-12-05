@@ -1,13 +1,13 @@
 use std::{ffi::OsString, path::PathBuf};
 
-use uuid::Uuid;
-
 use crate::{
     acp::{
-        bindings::adapter::AdapterRuntimeError,
+        bindings::{
+            adapter::AdapterRuntimeError,
+            native_launch::{contained_launch_spec, digest_identity},
+        },
         process::{
-            ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec,
-            ManifestExpectation, ProcessDeadlines, RequiredContainment, TreeLimits,
+            ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ManifestExpectation,
         },
     },
     project_registry::ProjectRootAuthority,
@@ -153,24 +153,14 @@ impl AcpLaunchAuthority {
         project_root
             .revalidate()
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        Ok(LaunchSpec {
-            binding_id: digest_identity(self.binding_digest),
-            runtime_epoch: self.runtime_epoch,
+        Ok(contained_launch_spec(
+            digest_identity(self.binding_digest),
+            self.runtime_epoch,
             artifact,
             fixed_args,
-            environment: self.environment,
+            self.environment,
             project_root,
-            required_guarantee: if cfg!(windows) {
-                RequiredContainment::EnforcedTree
-            } else {
-                RequiredContainment::TrustedCooperativeTree
-            },
-            limits: TreeLimits::ade_0006a(),
-            deadlines: ProcessDeadlines::ade_0006a(),
-            absolute_cleanup_deadline: None,
-            #[cfg(all(test, windows))]
-            test_after_artifact_verified: None,
-        })
+        ))
     }
 
     fn fixed_args(&self) -> Vec<OsString> {
@@ -209,10 +199,4 @@ fn hex_nibble(value: u8) -> Result<u8, AdapterRuntimeError> {
         b'A'..=b'F' => Ok(value - b'A' + 10),
         _ => Err(AdapterRuntimeError::LaunchUnavailable),
     }
-}
-
-fn digest_identity(digest: [u8; 32]) -> Uuid {
-    let mut identity = [0_u8; 16];
-    identity.copy_from_slice(&digest[..16]);
-    Uuid::from_bytes(identity)
 }

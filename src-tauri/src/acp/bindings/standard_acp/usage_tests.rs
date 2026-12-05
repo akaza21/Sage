@@ -9,7 +9,7 @@ use sage_acp_protocol::intent::{NormalizedPayload, SafeResourceRef, UnavailableR
 struct NoResources;
 
 impl ResourceMapper for NoResources {
-    fn map_absolute(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
+    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
         Err(UnavailableResourceReason::Foreign)
     }
 }

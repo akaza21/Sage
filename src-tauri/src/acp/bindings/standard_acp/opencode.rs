@@ -1,6 +1,5 @@
 use std::{
     collections::BTreeMap,
-    io::Read,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -215,11 +214,9 @@ pub(super) fn runtime_relative(requirement: NpmPackageManifestRequirement) -> Op
 
 fn bounded_file_bytes(path: &Path) -> Option<Vec<u8>> {
     let file = std::fs::File::open(path).ok()?;
-    let mut bytes = Vec::new();
-    file.take(PACKAGE_BYTES_MAX.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .ok()?;
-    (u64::try_from(bytes.len()).ok()? <= PACKAGE_BYTES_MAX).then_some(bytes)
+    crate::acp::bindings::bounded_read::read_capped(file, PACKAGE_BYTES_MAX)
+        .ok()
+        .flatten()
 }
 
 fn manifest_matches(

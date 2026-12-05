@@ -14,7 +14,7 @@ use crate::acp::{
 /// The reply for one answered request; `None` for a shape outside the
 /// pinned schema. A listing skips an entry it cannot read and keeps its
 /// first terminals past the cap.
-pub(super) fn reply<M: ResourceMapper>(
+pub(super) fn reply<M: ResourceMapper + ?Sized>(
     kind: RequestKind,
     result: &Value,
     mapper: &M,
@@ -41,7 +41,7 @@ pub(super) fn reply<M: ResourceMapper>(
     }
 }
 
-fn listed<M: ResourceMapper>(terminal: &Value, mapper: &M) -> Option<BackgroundTerminal> {
+fn listed<M: ResourceMapper + ?Sized>(terminal: &Value, mapper: &M) -> Option<BackgroundTerminal> {
     let terminal = terminal.as_object()?;
     let handle = terminal
         .get("processId")?

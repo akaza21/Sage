@@ -10,7 +10,7 @@ use sage_acp_protocol::intent::{
 struct ForeignResources;
 
 impl ResourceMapper for ForeignResources {
-    fn map_absolute(
+    fn map_existing(
         &self,
         _absolute_path: &str,
     ) -> Result<SafeResourceRef, UnavailableResourceReason> {

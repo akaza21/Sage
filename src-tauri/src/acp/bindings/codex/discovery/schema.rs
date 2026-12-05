@@ -167,7 +167,7 @@ fn model_text<'a>(
 
 pub(super) struct NoResources;
 
-impl crate::acp::bindings::codex::incoming::ResourceMapper for NoResources {
+impl crate::acp::bindings::adapter::ResourceMapper for NoResources {
     fn map_existing(
         &self,
         _absolute_path: &str,

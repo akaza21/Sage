@@ -6,7 +6,7 @@ use crate::acp::bindings::codex::state::{TurnBinding, TurnStartFailure};
 /// key); a backend failure is an internal error.
 const INVALID_REQUEST: i64 = -32600;
 
-pub(super) fn response<M: ResourceMapper>(
+pub(super) fn response<M: ResourceMapper + ?Sized>(
     adapter: &mut CodexAdapter,
     object: &Map<String, Value>,
     mapper: &M,

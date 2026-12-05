@@ -305,7 +305,7 @@ impl CodexAdapter {
         self.pending.iter().any(|(_, pending)| *pending == kind)
     }
 
-    pub(crate) fn ingest<M: ResourceMapper>(
+    pub(crate) fn ingest<M: ResourceMapper + ?Sized>(
         &mut self,
         bytes: &[u8],
         mapper: &M,
@@ -313,7 +313,7 @@ impl CodexAdapter {
         ingest(self, bytes, mapper).map_err(AdapterError::Ingress)
     }
 
-    pub(crate) fn ingest_with_declarations<M: ResourceMapper>(
+    pub(crate) fn ingest_with_declarations<M: ResourceMapper + ?Sized>(
         &mut self,
         bytes: &[u8],
         mapper: &M,

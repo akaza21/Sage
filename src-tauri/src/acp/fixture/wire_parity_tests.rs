@@ -17,12 +17,6 @@ const FORK: &str = "fixture-fork-session-1";
 struct NoFiles;
 
 impl ResourceMapper for NoFiles {
-    fn map_absolute(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
-
-impl crate::acp::bindings::codex::ResourceMapper for NoFiles {
     fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
         Err(UnavailableResourceReason::Foreign)
     }

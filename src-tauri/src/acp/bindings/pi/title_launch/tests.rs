@@ -94,22 +94,19 @@ fn captured_launch_preserves_account_and_model_and_refuses_changed_authority() {
         .envs(spec.environment.as_slice().iter().cloned())
         .env("TITLE_FIXTURE_SCENARIO", "main");
     let mut main =
-        super::super::title_request::TitleRequest::start(main_command, "original main prompt")
-            .unwrap();
+        super::super::title_request::start(main_command, "original main prompt").unwrap();
     assert!(finish(&mut main).is_some());
     drop(main);
     let original = std::fs::read(&history).unwrap();
     assert!(String::from_utf8_lossy(&original).contains("original main prompt"));
-    let mut request = super::super::title_request::TitleRequest::start(
-        launch.command(&model).unwrap(),
-        "first exchange",
-    )
-    .unwrap();
+    let mut request =
+        super::super::title_request::start(launch.command(&model).unwrap(), "first exchange")
+            .unwrap();
     let result = finish(&mut request);
     assert_eq!(result.as_deref(), Some("Check Sage chat titles"));
     drop(request);
     // The same captured authority must support a later admitted title try.
-    let mut retry = super::super::title_request::TitleRequest::start(
+    let mut retry = super::super::title_request::start(
         launch.command(&model).unwrap(),
         "first exchange after foreground preemption",
     )

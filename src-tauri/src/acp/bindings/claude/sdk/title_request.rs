@@ -3,26 +3,19 @@
 use crate::acp::{
     bindings::{
         adapter::AdapterRuntimeError,
-        pi::title_request::platform::{OwnedTree, Process, contain, exit_code, isolate},
+        title_process::{
+            MAX_TITLE_INPUT_BYTES, TITLE_DEADLINE, TitleExchange, TitleOutcome, TitleProcess,
+            TitleReply,
+        },
     },
     process::LaunchSpec,
 };
-use std::{
-    ffi::OsString,
-    path::PathBuf,
-    process::{Command, Stdio},
-    sync::{Arc, mpsc},
-    time::{Duration, Instant},
-};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    sync::{Semaphore, oneshot},
-};
+use std::{ffi::OsString, path::PathBuf, process::Command, time::Instant};
+use tokio::{io::AsyncReadExt, process::ChildStdout, sync::Semaphore};
 
 use super::admission::AdmittedClaudeSdkBinding;
 
 pub(super) const DEFAULT_CLAUDE_TITLE_MODEL: &str = "haiku";
-const MAX_TITLE_INPUT_BYTES: usize = 4096;
 const MAX_TITLE_OUTPUT_BYTES: usize = 1024;
 const MAX_MODEL_ID_BYTES: usize = 128;
 
@@ -40,6 +33,32 @@ const TITLE_ARGS: &[&str] = &[
 ];
 
 static CAPACITY: Semaphore = Semaphore::const_new(1);
+
+/// `--print` reads the exchange until EOF and answers with plain text.
+static EXCHANGE: TitleExchange = TitleExchange {
+    harness: "claude",
+    capacity: &CAPACITY,
+    encode: |input| input.as_bytes().to_vec(),
+    close_stdin: true,
+    read: text_reply,
+};
+
+fn text_reply(stdout: ChildStdout) -> TitleReply {
+    Box::pin(async move {
+        let mut reader = stdout.take((MAX_TITLE_OUTPUT_BYTES + 1) as u64);
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await.ok()?;
+        if bytes.len() > MAX_TITLE_OUTPUT_BYTES {
+            return None;
+        }
+        let text = String::from_utf8(bytes).ok()?;
+        let title = text.trim().to_owned();
+        if title.is_empty() {
+            return None;
+        }
+        Some(title)
+    })
+}
 
 #[derive(Clone)]
 pub(super) struct ClaudeTitleLaunch {
@@ -91,13 +110,6 @@ pub(super) fn validated_model(model: Option<&str>) -> Option<&str> {
     Some(trimmed)
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum TitleOutcome {
-    Generated(String),
-    Failed,
-    Preempted,
-}
-
 #[derive(Default)]
 pub(super) struct ClaudeTitleState {
     launch: Option<ClaudeTitleLaunch>,
@@ -127,7 +139,7 @@ impl ClaudeTitleState {
             .launch
             .as_ref()
             .ok_or(AdapterRuntimeError::LaunchUnavailable)?;
-        self.request = Some(ClaudeTitleRequest::start(
+        self.request = Some(start_request(
             binding,
             launch,
             input,
@@ -163,162 +175,30 @@ impl ClaudeTitleState {
     }
 }
 
-pub(super) struct ClaudeTitleRequest {
-    cancel: Option<oneshot::Sender<()>>,
-    result: mpsc::Receiver<TitleOutcome>,
+type ClaudeTitleRequest = TitleProcess;
+
+fn start_request(
+    binding: &AdmittedClaudeSdkBinding,
+    launch: &ClaudeTitleLaunch,
+    input: &str,
+    model_override: Option<&str>,
+) -> Result<ClaudeTitleRequest, AdapterRuntimeError> {
+    let command = launch.command(binding, model_override)?;
+    start_command(command, input, Instant::now() + TITLE_DEADLINE)
 }
 
-impl ClaudeTitleRequest {
-    pub(super) fn start(
-        binding: &AdmittedClaudeSdkBinding,
-        launch: &ClaudeTitleLaunch,
-        input: &str,
-        model_override: Option<&str>,
-    ) -> Result<Self, AdapterRuntimeError> {
-        let command = launch.command(binding, model_override)?;
-        Self::start_command(command, input, Instant::now() + Duration::from_secs(15))
-    }
-
-    fn start_command(
-        mut command: Command,
-        input: &str,
-        deadline: Instant,
-    ) -> Result<Self, AdapterRuntimeError> {
-        if input.is_empty() || input.len() > MAX_TITLE_INPUT_BYTES {
-            return Err(AdapterRuntimeError::Operation);
-        }
-        let permit = CAPACITY
-            .try_acquire()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        isolate(&mut command);
-        let _runtime = sage_core::rt::handle().enter();
-        let child = tokio::process::Command::from(command)
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        let tree = contain(&child).map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        let tree = Arc::new(OwnedTree::new(tree));
-        let mut process = Process {
-            child,
-            tree: Arc::clone(&tree),
-        };
-        let mut stdin = process
-            .child
-            .stdin
-            .take()
-            .ok_or(AdapterRuntimeError::Operation)?;
-        let stdout = process
-            .child
-            .stdout
-            .take()
-            .ok_or(AdapterRuntimeError::Operation)?;
-        let payload = input.to_owned();
-        let (cancel, cancelled) = oneshot::channel();
-        let (send, result) = mpsc::sync_channel(1);
-        tracing::info!(
-            pid = process.child.id(),
-            "Isolated Claude title process started"
-        );
-        let _task = sage_core::rt::spawn(async move {
-            let operation = async {
-                if Instant::now() >= deadline {
-                    return None;
-                }
-                stdin.write_all(payload.as_bytes()).await.ok()?;
-                stdin.flush().await.ok()?;
-                drop(stdin);
-                let mut reader = stdout.take((MAX_TITLE_OUTPUT_BYTES + 1) as u64);
-                let mut bytes = Vec::new();
-                reader.read_to_end(&mut bytes).await.ok()?;
-                if bytes.len() > MAX_TITLE_OUTPUT_BYTES {
-                    return None;
-                }
-                let text = String::from_utf8(bytes).ok()?;
-                let title = text.trim().to_owned();
-                if title.is_empty() {
-                    return None;
-                }
-                let exit = async {
-                    loop {
-                        if let Some(code) = exit_code(&process.child) {
-                            break code;
-                        }
-                        tokio::time::sleep(Duration::from_millis(5)).await;
-                    }
-                };
-                match tokio::time::timeout(Duration::from_millis(500), exit).await {
-                    Ok(0) | Err(_) => Some(title),
-                    Ok(_) => None,
-                }
-            };
-            let outcome = tokio::select! {
-                biased;
-                result = tokio::time::timeout_at(deadline.into(), operation) => match result.ok().flatten() {
-                    Some(title) => TitleOutcome::Generated(title),
-                    None => TitleOutcome::Failed,
-                },
-                _ = cancelled => {
-                    if Instant::now() >= deadline || exit_code(&process.child).is_some_and(|code| code != 0) {
-                        TitleOutcome::Failed
-                    } else {
-                        TitleOutcome::Preempted
-                    }
-                },
-            };
-            process.tree.terminate();
-            let _ = process.child.start_kill();
-            let cleanup = async {
-                process.child.wait().await.ok()?;
-                while !process.tree.is_empty() {
-                    tokio::time::sleep(Duration::from_millis(2)).await;
-                }
-                Some(())
-            };
-            let clean = matches!(
-                tokio::time::timeout(Duration::from_secs(2), cleanup).await,
-                Ok(Some(()))
-            );
-            if clean {
-                drop(permit);
-            } else {
-                permit.forget();
-            }
-            let _ = send.send(if clean { outcome } else { TitleOutcome::Failed });
-        });
-        Ok(Self {
-            cancel: Some(cancel),
-            result,
-        })
-    }
-
-    pub(super) fn poll(&mut self) -> Option<TitleOutcome> {
-        match self.result.try_recv() {
-            Ok(result) => Some(result),
-            Err(mpsc::TryRecvError::Disconnected) => Some(TitleOutcome::Failed),
-            Err(mpsc::TryRecvError::Empty) => None,
-        }
-    }
-
-    pub(super) fn cancel(&mut self) {
-        if let Some(cancel) = self.cancel.take() {
-            let _ = cancel.send(());
-        }
-    }
-}
-
-impl Drop for ClaudeTitleRequest {
-    fn drop(&mut self) {
-        self.cancel();
-    }
+fn start_command(
+    command: Command,
+    input: &str,
+    deadline: Instant,
+) -> Result<ClaudeTitleRequest, AdapterRuntimeError> {
+    TitleProcess::spawn(command, input, deadline, &EXCHANGE)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn validates_title_model_override_and_rejects_flag_injection() {
@@ -339,7 +219,7 @@ mod tests {
         let mut cmd = Command::new("nonexistent");
         cmd.arg("--version");
         assert!(
-            ClaudeTitleRequest::start_command(
+            start_command(
                 Command::new("nonexistent"),
                 "",
                 Instant::now() + Duration::from_secs(1),
@@ -347,7 +227,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            ClaudeTitleRequest::start_command(
+            start_command(
                 cmd,
                 &"x".repeat(MAX_TITLE_INPUT_BYTES + 1),
                 Instant::now() + Duration::from_secs(1),
@@ -363,7 +243,7 @@ mod tests {
             "-e",
             "let data='';process.stdin.on('data',c=>data+=c);process.stdin.on('end',()=>{if(data.startsWith('User:\\n'))process.stdout.write('Chat title: Create parallel title swarm\\n');});",
         ]);
-        let mut request = ClaudeTitleRequest::start_command(
+        let mut request = start_command(
             command,
             "User:\nCan we create such a swarm",
             Instant::now() + Duration::from_secs(10),

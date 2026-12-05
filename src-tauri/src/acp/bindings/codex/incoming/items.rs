@@ -69,7 +69,7 @@ pub(super) fn normalize_materialized_command(
     Ok((payload, tool_state, terminal))
 }
 
-pub(super) fn normalize_item<M: ResourceMapper>(
+pub(super) fn normalize_item<M: ResourceMapper + ?Sized>(
     item: &Map<String, Value>,
     lifecycle: ItemLifecycle,
     mapper: &M,
@@ -120,7 +120,7 @@ pub(super) fn normalize_item<M: ResourceMapper>(
     }
 }
 
-fn image_view<M: ResourceMapper>(
+fn image_view<M: ResourceMapper + ?Sized>(
     item: &Map<String, Value>,
     mapper: &M,
     lifecycle: ItemLifecycle,
@@ -221,7 +221,7 @@ fn dynamic_tool(item: &Map<String, Value>) -> Result<ItemNormalization, IngressE
     tool(item, ToolCategory::Other, "Tool")
 }
 
-fn command_execution<M: ResourceMapper>(
+fn command_execution<M: ResourceMapper + ?Sized>(
     item: &Map<String, Value>,
     mapper: &M,
 ) -> Result<ItemNormalization, IngressError> {
@@ -290,7 +290,7 @@ fn is_well_formed_read_path(path: &str) -> bool {
         && !path.contains('\0')
 }
 
-fn mapped_location<M: ResourceMapper>(
+fn mapped_location<M: ResourceMapper + ?Sized>(
     absolute: &str,
     mapper: &M,
 ) -> sage_acp_protocol::intent::SafeResourceLocation {
@@ -300,7 +300,7 @@ fn mapped_location<M: ResourceMapper>(
     }
 }
 
-fn image_generation<M: ResourceMapper>(
+fn image_generation<M: ResourceMapper + ?Sized>(
     item: &Map<String, Value>,
     mapper: &M,
     lifecycle: ItemLifecycle,

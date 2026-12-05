@@ -4,29 +4,6 @@ use sage_acp_protocol::{contract::SafeText, intent::NormalizedPayload, lifecycle
 use serde::Serialize;
 use serde_json::Value;
 
-struct TranscriptMapper<'a, M: ?Sized>(&'a M);
-
-impl<M: ResourceMapper + ?Sized> crate::acp::bindings::codex::ResourceMapper
-    for TranscriptMapper<'_, M>
-{
-    fn map_existing(
-        &self,
-        absolute_path: &str,
-    ) -> Result<
-        sage_acp_protocol::intent::SafeResourceRef,
-        sage_acp_protocol::intent::UnavailableResourceReason,
-    > {
-        self.0.map_existing(absolute_path)
-    }
-
-    fn map_missing_display(
-        &self,
-        absolute_path: &str,
-    ) -> Option<sage_acp_protocol::intent::SafeResourceRef> {
-        self.0.map_missing_display(absolute_path)
-    }
-}
-
 const MAX_WIRE_BYTES: usize = 1_048_576;
 const MAX_TEXT_BYTES: usize = 16_384;
 
@@ -225,7 +202,7 @@ pub(crate) fn normalize_turns_page<M: ResourceMapper + ?Sized>(
                 | "functionCallOutput"
                 | "hookPrompt" => {
                     let object = item.as_object().ok_or(ChildTranscriptError::Malformed)?;
-                    normalize_transcript_item(object, lifecycle, &TranscriptMapper(mapper))
+                    normalize_transcript_item(object, lifecycle, mapper)
                         .map_err(|_| ChildTranscriptError::Malformed)?
                 }
                 _ => Some((

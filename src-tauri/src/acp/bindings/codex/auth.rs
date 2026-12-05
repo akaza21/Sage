@@ -333,7 +333,7 @@ fn require_response_id(frame: &Frame, expected: u64) -> Result<(), CodexAuthErro
 
 struct NoResources;
 
-impl crate::acp::bindings::codex::incoming::ResourceMapper for NoResources {
+impl crate::acp::bindings::adapter::ResourceMapper for NoResources {
     fn map_existing(
         &self,
         _: &str,

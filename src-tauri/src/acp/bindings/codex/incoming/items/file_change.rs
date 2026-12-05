@@ -39,7 +39,7 @@ pub(in crate::acp::bindings::codex::incoming) struct NormalizedFileEntry {
 /// Normalizes every changed file in a Codex `fileChange` item (1..=64 files),
 /// emitting each file's Edit tool row (when completed), per-file diff payload,
 /// and admitted before/after `FilePair` (when `retain_pair` is true).
-pub(in crate::acp::bindings::codex::incoming) fn normalize_all<M: ResourceMapper>(
+pub(in crate::acp::bindings::codex::incoming) fn normalize_all<M: ResourceMapper + ?Sized>(
     item: &Map<String, Value>,
     mapper: &M,
     retain_pair: bool,
@@ -71,7 +71,7 @@ pub(in crate::acp::bindings::codex::incoming) fn normalize_all<M: ResourceMapper
     Ok(entries)
 }
 
-pub(in crate::acp::bindings::codex::incoming) fn normalize<M: ResourceMapper>(
+pub(in crate::acp::bindings::codex::incoming) fn normalize<M: ResourceMapper + ?Sized>(
     item: &Map<String, Value>,
     mapper: &M,
     retain_pair: bool,
@@ -109,7 +109,7 @@ fn build_edit_tool(facts: &FileChangeFacts) -> Result<ItemNormalization, Ingress
     })
 }
 
-fn normalize_one<M: ResourceMapper>(
+fn normalize_one<M: ResourceMapper + ?Sized>(
     item: &Map<String, Value>,
     change: &Map<String, Value>,
     mut facts: FileChangeFacts,
@@ -177,7 +177,7 @@ fn refused_lifecycle(item: &Map<String, Value>) -> Option<ItemLifecycle> {
     }
 }
 
-fn describe_one<'a, M: ResourceMapper>(
+fn describe_one<'a, M: ResourceMapper + ?Sized>(
     change: &'a Map<String, Value>,
     mapper: &M,
 ) -> Result<DescribedChange<'a>, IngressError> {

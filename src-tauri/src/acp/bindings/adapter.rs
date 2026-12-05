@@ -68,6 +68,9 @@ pub(crate) enum AdapterCommand {
     },
 }
 
+/// The one resource-mapping seam shared by every harness binding. The absolute
+/// native path is transient and must not be retained in errors, events,
+/// SQLite, or WebView projections.
 pub(crate) trait ResourceMapper {
     fn map_existing(
         &self,

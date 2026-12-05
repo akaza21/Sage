@@ -59,7 +59,6 @@ pub(crate) use discovery::{
     CodexDiscoveryProtocol, DiscoveryTransport, RevalidationCheckpoint, run_discovery_protocol,
 };
 pub(crate) use host_presence::{CodexHostPresence, observe_codex_host_presence};
-pub(crate) use incoming::ResourceMapper;
 pub(crate) use incoming::normalize_transcript_item;
 #[cfg(test)]
 pub(crate) use incoming::{IncomingEvent, IngressDisposition};

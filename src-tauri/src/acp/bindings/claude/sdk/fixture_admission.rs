@@ -1,5 +1,7 @@
 use std::ffi::OsString;
 
+use crate::acp::process::{ProcessDeadlines, RequiredContainment, TreeLimits};
+
 use super::*;
 
 impl ClaudeSdkBindingRegistration {

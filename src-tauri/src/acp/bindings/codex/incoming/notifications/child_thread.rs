@@ -28,7 +28,7 @@ pub(super) fn native_id(
         .transpose()
 }
 
-pub(in crate::acp::bindings::codex::incoming) fn item_event<M: ResourceMapper>(
+pub(in crate::acp::bindings::codex::incoming) fn item_event<M: ResourceMapper + ?Sized>(
     adapter: &mut CodexAdapter,
     params: &Map<String, Value>,
     method: &str,

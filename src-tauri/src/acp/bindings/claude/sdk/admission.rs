@@ -11,11 +11,12 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     acp::{
-        bindings::{adapter::AdapterRuntimeError, release_version::ReleaseVersion},
-        process::{
-            ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
-            RequiredContainment, TreeLimits,
+        bindings::{
+            adapter::AdapterRuntimeError,
+            native_launch::{contained_launch_spec, digest_identity, hex, present_environment},
+            release_version::ReleaseVersion,
         },
+        process::{ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec},
     },
     harness_discovery::InstalledHarness,
 };
@@ -111,10 +112,6 @@ fn version_characterisation(version: &str) -> HarnessCharacterisation {
     } else {
         HarnessCharacterisation::NewerThanTested
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 impl AdmittedClaudeSdkBinding {
@@ -243,9 +240,7 @@ impl AdmittedClaudeSdkBinding {
             return self.fixture_launch(selection, epoch, root, session);
         }
         root.revalidate().map_err(unavailable)?;
-        let mut identity = [0_u8; 16];
-        identity.copy_from_slice(&self.binding_digest[..16]);
-        let identity = uuid::Uuid::from_bytes(identity);
+        let identity = digest_identity(self.binding_digest);
         let artifact = ArtifactExpectation::new(
             identity,
             self.executable.clone(),
@@ -265,24 +260,14 @@ impl AdmittedClaudeSdkBinding {
                 environment.push((key.into(), value.into()));
             }
         }
-        Ok(LaunchSpec {
-            binding_id: identity,
-            runtime_epoch: epoch,
-            artifact: artifact.map_err(unavailable)?,
-            fixed_args: BoundedOsArgs::new(args).map_err(unavailable)?,
-            environment: BoundedEnvironment::new(environment).map_err(unavailable)?,
-            project_root: root,
-            required_guarantee: if cfg!(windows) {
-                RequiredContainment::EnforcedTree
-            } else {
-                RequiredContainment::TrustedCooperativeTree
-            },
-            limits: TreeLimits::ade_0006a(),
-            deadlines: ProcessDeadlines::ade_0006a(),
-            absolute_cleanup_deadline: None,
-            #[cfg(all(test, windows))]
-            test_after_artifact_verified: None,
-        })
+        Ok(contained_launch_spec(
+            identity,
+            epoch,
+            artifact.map_err(unavailable)?,
+            BoundedOsArgs::new(args).map_err(unavailable)?,
+            BoundedEnvironment::new(environment).map_err(unavailable)?,
+            root,
+        ))
     }
 }
 
@@ -312,14 +297,7 @@ pub(crate) fn launch_environment() -> Vec<(OsString, OsString)> {
 /// Only values the user set pass through: Claude Code keys its macOS Keychain
 /// login by CLAUDE_CONFIG_DIR whenever it is set, even to the default folder.
 fn environment_from(read: impl Fn(&str) -> Option<OsString>) -> Vec<(OsString, OsString)> {
-    crate::acp::bindings::claude::LAUNCH_ENVIRONMENT_KEYS
-        .iter()
-        .filter_map(|key| {
-            read(key)
-                .filter(|value| !value.is_empty())
-                .map(|value| (OsString::from(key), value))
-        })
-        .collect()
+    present_environment(&crate::acp::bindings::claude::LAUNCH_ENVIRONMENT_KEYS, read)
 }
 
 #[derive(Debug)]

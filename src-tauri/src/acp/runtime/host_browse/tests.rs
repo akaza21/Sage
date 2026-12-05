@@ -27,7 +27,7 @@ fn curated_host_tools_advertise_browse_without_harness_names() {
 struct NoResources;
 
 impl ResourceMapper for NoResources {
-    fn map_absolute(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
+    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
         Err(UnavailableResourceReason::Foreign)
     }
 }

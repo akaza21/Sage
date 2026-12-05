@@ -3,17 +3,15 @@
 
 use std::{
     ffi::OsString,
-    io::{BufRead, BufReader, Read, Write},
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
+    path::Path,
+    process::Command,
     sync::{Mutex, mpsc},
-    thread,
     time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
 
-use crate::acp::process::graceful_exit;
+use crate::acp::bindings::native_probe::{LineProbe, exchange_lines, lock};
 use sage_core::limits::LIMITS;
 use sage_domain::harness::ModelOption;
 
@@ -24,7 +22,6 @@ use super::{
 };
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
-const PROBE_BYTES: u64 = 4 * 1024 * 1024;
 const RETRY_AFTER: Duration = Duration::from_secs(10);
 const STATE_ID: &str = "sage-pi-probe-state";
 const MODELS_ID: &str = "sage-pi-probe-models";
@@ -51,12 +48,6 @@ const MAX_CACHED_BINDINGS: usize = 8;
 
 static PROBED: Mutex<Vec<([u8; 32], Probed)>> = Mutex::new(Vec::new());
 static PROBING: Mutex<()> = Mutex::new(());
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 fn cache_entry(digest: [u8; 32], entry: Probed) {
     let mut cache = lock(&PROBED);
@@ -177,15 +168,6 @@ pub(crate) fn model_options(state: Option<&Value>, available: &Value) -> Vec<Mod
     build_options(models, current.as_deref())
 }
 
-fn profile_directory(environment: &[(OsString, OsString)]) -> Option<PathBuf> {
-    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    environment
-        .iter()
-        .find(|(name, _)| name == key)
-        .map(|(_, value)| PathBuf::from(value))
-        .filter(|path| path.is_absolute() && path.is_dir())
-}
-
 fn answer(line: &str) -> Option<(&'static str, Value)> {
     let value = serde_json::from_str::<Value>(line).ok()?;
     if value["type"] != "response" || value["success"] != Value::Bool(true) {
@@ -203,51 +185,18 @@ fn run(
     environment: &[(OsString, OsString)],
 ) -> Option<(Option<Value>, Value)> {
     let mut command = Command::new(node_path);
-    command
-        .arg(entrypoint_path)
-        .args(PROBE_ARGS)
-        .env_clear()
-        .envs(environment.iter().cloned())
-        .current_dir(profile_directory(environment)?)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(sage_process::console::CREATION_FLAGS);
-    }
-    let mut child = command.spawn().ok()?;
-    let stdout = child.stdout.take();
-    let mut stdin = child.stdin.take();
-    let (sender, receiver) = mpsc::sync_channel(2);
-    if let Some(stdout) = stdout {
-        thread::spawn(move || {
-            let lines = BufReader::new(stdout.take(PROBE_BYTES)).lines();
-            for reply in lines.map_while(Result::ok).filter_map(|line| answer(&line)) {
-                let _ = sender.try_send(reply);
-            }
-        });
-    }
-    let written = stdin.as_mut().is_some_and(|stdin| {
-        writeln!(stdin, "{}", json!({"type": "get_state", "id": STATE_ID}))
-            .and_then(|()| {
-                writeln!(
-                    stdin,
-                    "{}",
-                    json!({"type": "get_available_models", "id": MODELS_ID})
-                )
-            })
-            .and_then(|()| stdin.flush())
-            .is_ok()
-    });
-    let result = written.then(|| collect(&receiver)).flatten();
-    thread::spawn(move || {
-        let mut child = child;
-        drop(stdin);
-        graceful_exit::exit_or_kill(&mut child, Instant::now() + graceful_exit::EXIT_GRACE)
-    });
-    result
+    command.arg(entrypoint_path).args(PROBE_ARGS);
+    let requests = [
+        json!({"type": "get_state", "id": STATE_ID}),
+        json!({"type": "get_available_models", "id": MODELS_ID}),
+    ];
+    let probe = LineProbe {
+        environment,
+        requests: &requests,
+        capacity: 2,
+        answer,
+    };
+    exchange_lines(command, probe, collect).flatten()
 }
 
 fn collect(answers: &mpsc::Receiver<(&'static str, Value)>) -> Option<(Option<Value>, Value)> {

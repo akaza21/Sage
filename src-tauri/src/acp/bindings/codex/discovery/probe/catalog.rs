@@ -1,10 +1,12 @@
 use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicUsize},
+    sync::{Arc, Mutex, atomic::AtomicUsize},
     time::{Duration, Instant},
 };
 
 use sage_acp_protocol::usage::UsageSnapshot;
 use sage_domain::harness::ModelOption;
+
+use crate::acp::bindings::native_probe::lock;
 
 use super::{probe, probe_usage_only};
 use crate::acp::bindings::codex::{
@@ -205,8 +207,4 @@ impl CodexModelCatalog {
         state.listed = None;
         state.usage = None;
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

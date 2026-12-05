@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
     contract::RequiredText,
-    intent::{NormalizedPayload, SafeResourceRef, UnavailableResourceReason},
+    intent::NormalizedPayload,
     lifecycle::{ItemLifecycle, ToolState, TurnState},
 };
 use sage_core::limits::LIMITS;
@@ -23,7 +23,7 @@ use items::{normalize_item, normalize_materialized_command};
 
 type NormalizedItemParts = (NormalizedPayload, Option<ToolState>, Option<ItemLifecycle>);
 
-pub(crate) fn normalize_transcript_item<M: ResourceMapper>(
+pub(crate) fn normalize_transcript_item<M: ResourceMapper + ?Sized>(
     item: &Map<String, Value>,
     lifecycle: ItemLifecycle,
     mapper: &M,
@@ -51,20 +51,7 @@ mod model_catalog;
 use model_catalog::parse_models;
 pub(in crate::acp::bindings::codex) use model_catalog::parse_reasoning_efforts;
 
-pub(crate) trait ResourceMapper {
-    fn map_existing(
-        &self,
-        absolute_path: &str,
-    ) -> Result<SafeResourceRef, UnavailableResourceReason>;
-
-    fn map_missing_display(&self, _absolute_path: &str) -> Option<SafeResourceRef> {
-        None
-    }
-
-    fn read_diff_context(&self, _resource: &SafeResourceRef) -> Option<String> {
-        None
-    }
-}
+pub(in crate::acp::bindings::codex) use crate::acp::bindings::adapter::ResourceMapper;
 
 pub(in crate::acp::bindings::codex) const UNPROJECTED_DIAGNOSTIC: &str =
     "Codex emitted a message Sage does not project";
@@ -289,7 +276,7 @@ pub(in crate::acp::bindings::codex) fn ingress_error_note(error: IngressError) -
     }
 }
 
-pub(crate) fn ingest<M: ResourceMapper>(
+pub(crate) fn ingest<M: ResourceMapper + ?Sized>(
     adapter: &mut CodexAdapter,
     bytes: &[u8],
     mapper: &M,
@@ -302,7 +289,7 @@ pub(crate) fn ingest<M: ResourceMapper>(
     )
 }
 
-pub(crate) fn ingest_with_declarations<M: ResourceMapper>(
+pub(crate) fn ingest_with_declarations<M: ResourceMapper + ?Sized>(
     adapter: &mut CodexAdapter,
     bytes: &[u8],
     mapper: &M,
@@ -311,7 +298,7 @@ pub(crate) fn ingest_with_declarations<M: ResourceMapper>(
     ingest_inner(adapter, bytes, mapper, declarations)
 }
 
-pub(crate) fn ingest_dense_value<M: ResourceMapper>(
+pub(crate) fn ingest_dense_value<M: ResourceMapper + ?Sized>(
     adapter: &mut CodexAdapter,
     mut value: Value,
     bytes_len: usize,
@@ -332,7 +319,7 @@ pub(crate) fn ingest_dense_value<M: ResourceMapper>(
     }
 }
 
-fn ingest_inner<M: ResourceMapper>(
+fn ingest_inner<M: ResourceMapper + ?Sized>(
     adapter: &mut CodexAdapter,
     bytes: &[u8],
     mapper: &M,
@@ -359,7 +346,7 @@ fn ingest_inner<M: ResourceMapper>(
     ingest_parsed_value(adapter, value, mapper, declarations)
 }
 
-fn ingest_parsed_value<M: ResourceMapper>(
+fn ingest_parsed_value<M: ResourceMapper + ?Sized>(
     adapter: &mut CodexAdapter,
     value: Value,
     mapper: &M,

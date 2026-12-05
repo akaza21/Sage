@@ -1,7 +1,7 @@
 use super::Refusal;
 use sage_workspace::{Workspace, open_workspace_text_file};
 use serde::Deserialize;
-use std::{io::Read, path::Path};
+use std::path::Path;
 
 pub(crate) const MAX_BYTES: usize = 1_048_576;
 pub(crate) const MAX_COMMAND_BYTES: usize = 16_384;
@@ -169,13 +169,9 @@ pub(crate) fn read(workspace: &Workspace, relative: &str) -> Result<Option<Strin
     let file =
         open_workspace_text_file(workspace.root(), workspace.root_identity(), relative, None)
             .map_err(|_| Refusal::Unreadable)?;
-    let mut bytes = Vec::with_capacity(MAX_BYTES + 1);
-    file.take(MAX_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| Refusal::Unreadable)?;
-    if bytes.len() > MAX_BYTES {
-        return Err(Refusal::TooLarge);
-    }
+    let bytes = crate::acp::bindings::bounded_read::read_capped(file, MAX_BYTES as u64)
+        .map_err(|_| Refusal::Unreadable)?
+        .ok_or(Refusal::TooLarge)?;
     String::from_utf8(bytes)
         .map(Some)
         .map_err(|_| Refusal::Unreadable)

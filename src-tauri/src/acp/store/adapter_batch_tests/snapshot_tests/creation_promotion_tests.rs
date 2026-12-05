@@ -62,7 +62,7 @@ impl NativeRoots {
 }
 
 impl StandardMapper for NativeRoots {
-    fn map_absolute(
+    fn map_existing(
         &self,
         absolute_path: &str,
     ) -> Result<SafeResourceRef, UnavailableResourceReason> {

@@ -39,7 +39,7 @@ impl Drop for ExistingFile {
 }
 
 impl ResourceMapper for ExistingFile {
-    fn map_absolute(&self, path: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
+    fn map_existing(&self, path: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
         if path != self.path() || !std::path::Path::new(path).is_file() {
             return Err(UnavailableResourceReason::Foreign);
         }
@@ -47,12 +47,6 @@ impl ResourceMapper for ExistingFile {
             SafeResourceRef::new(SageRootId::parse("native-root").unwrap(), "src/example.ts")
                 .unwrap(),
         )
-    }
-}
-
-impl crate::acp::bindings::codex::ResourceMapper for ExistingFile {
-    fn map_existing(&self, path: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        self.map_absolute(path)
     }
 }
 

@@ -1,14 +1,12 @@
 use std::ffi::OsString;
 
-use uuid::Uuid;
-
 use super::CodexRuntime;
 use crate::acp::{
-    bindings::adapter::AdapterRuntimeError,
-    process::{
-        ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
-        RequiredContainment, TreeLimits,
+    bindings::{
+        adapter::AdapterRuntimeError,
+        native_launch::{contained_launch_spec, digest_identity},
     },
+    process::{ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec},
 };
 
 impl CodexRuntime {
@@ -110,27 +108,14 @@ impl CodexRuntime {
                 .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
         }
         let project_root = self.launch_authority.take_project_root()?;
-        Ok(LaunchSpec {
+        Ok(contained_launch_spec(
             binding_id,
             runtime_epoch,
             artifact,
             fixed_args,
             environment,
             project_root,
-            required_guarantee: if cfg!(windows) {
-                RequiredContainment::EnforcedTree
-            } else {
-                // WSL is an explicitly admitted functional-beta host. Its
-                // supervisor owns the root process only; it must never be
-                // presented as Windows Job-object tree containment.
-                RequiredContainment::TrustedCooperativeTree
-            },
-            limits: TreeLimits::ade_0006a(),
-            deadlines: ProcessDeadlines::ade_0006a(),
-            absolute_cleanup_deadline: None,
-            #[cfg(all(test, windows))]
-            test_after_artifact_verified: None,
-        })
+        ))
     }
 }
 
@@ -143,10 +128,4 @@ fn is_batch_launcher(path: &std::path::Path) -> bool {
             .as_deref(),
         Some("cmd" | "bat")
     )
-}
-
-fn digest_identity(digest: [u8; 32]) -> Uuid {
-    let mut identity = [0_u8; 16];
-    identity.copy_from_slice(&digest[..16]);
-    Uuid::from_bytes(identity)
 }

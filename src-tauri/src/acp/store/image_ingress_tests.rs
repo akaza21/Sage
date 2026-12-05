@@ -18,13 +18,7 @@ const PNG: &str =
 
 struct NoResources;
 
-impl standard_acp::translator::ResourceMapper for NoResources {
-    fn map_absolute(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
-
-impl codex::ResourceMapper for NoResources {
+impl crate::acp::bindings::adapter::ResourceMapper for NoResources {
     fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
         Err(UnavailableResourceReason::Foreign)
     }

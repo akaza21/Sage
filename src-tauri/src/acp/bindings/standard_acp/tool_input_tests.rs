@@ -9,7 +9,7 @@ use sage_acp_protocol::intent::{NormalizedPayload, SafeResourceRef, UnavailableR
 struct NoResources;
 
 impl ResourceMapper for NoResources {
-    fn map_absolute(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
+    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
         Err(UnavailableResourceReason::Foreign)
     }
 }
@@ -587,7 +587,7 @@ fn execute_extracts_command_line_cmd_title_fallback_and_workspace_safe_cwd() {
 
     struct SubdirResources;
     impl ResourceMapper for SubdirResources {
-        fn map_absolute(&self, path: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
+        fn map_existing(&self, path: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
             match path {
                 r"C:\repo\src-tauri" => Err(UnavailableResourceReason::Missing),
                 _ => Err(UnavailableResourceReason::Foreign),
@@ -1021,7 +1021,7 @@ fn read_file_completion_never_leaks_raw_native_paths_in_tool_label() {
 
     struct AlphaMapper;
     impl ResourceMapper for AlphaMapper {
-        fn map_absolute(&self, path: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
+        fn map_existing(&self, path: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
             if path.ends_with("alpha.txt") {
                 Ok(
                     SafeResourceRef::new(SageRootId::parse("root-1").unwrap(), "alpha.txt")
