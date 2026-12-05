@@ -66,7 +66,7 @@ export function safeResourceLocation(
   if (
     !path ||
     utf8ByteLength(path) > 512 ||
-    // eslint-disable-next-line no-control-regex
+    // eslint-disable-next-line no-control-regex -- rejects ASCII control characters in display resource paths
     /^\/|[\\:\0-\x1f\x7f-\x9f]/.test(path) ||
     path.split("/").some((part) => !part || part === "." || part === "..")
   ) {

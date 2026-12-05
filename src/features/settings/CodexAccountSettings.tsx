@@ -21,7 +21,8 @@ export function CodexAccountSettings({ disabled }: { disabled: boolean }) {
     event.preventDefault();
     const key = apiKey.trim();
     setApiKey("");
-    if (key) wb().signInHarnessWith((scope) => loginCodexApiKey(scope, key));
+    if (key)
+      void wb().signInHarnessWith((scope) => loginCodexApiKey(scope, key));
   };
   return (
     <>

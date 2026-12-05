@@ -148,10 +148,12 @@ export function BackgroundTaskOutput({
               disabled={action === "Stop"}
               onClick={() => {
                 setAction("Stop");
-                controlAcpSession({
+                void controlAcpSession({
                   ...request,
                   control: { kind: "stopActivity", activityKey: taskId },
-                }).finally(() => setAction(null));
+                })
+                  .catch(() => undefined)
+                  .finally(() => setAction(null));
               }}
             >
               Stop

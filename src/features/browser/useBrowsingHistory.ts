@@ -48,7 +48,11 @@ export function useBrowsingHistory(search: string): BrowsingHistoryView {
   useEffect(() => {
     let live = true;
     const run = () => {
-      browserHistoryPage({ search, before: null, limit: HISTORY_PAGE_SIZE })
+      void browserHistoryPage({
+        search,
+        before: null,
+        limit: HISTORY_PAGE_SIZE,
+      })
         .then(
           (page) => ({ search, ...page, error: null }),
           (cause) => ({

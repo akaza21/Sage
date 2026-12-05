@@ -30,12 +30,12 @@ async function runCloseStage(
   stage: CloseStage,
   work: () => Promise<void>,
 ): Promise<void> {
-  traceCloseStage(stage, "start");
+  void traceCloseStage(stage, "start");
   try {
     await work();
-    traceCloseStage(stage, "end");
+    void traceCloseStage(stage, "end");
   } catch (error) {
-    traceCloseStage(stage, "error");
+    void traceCloseStage(stage, "error");
     throw new Error(`Close ${stage} failed: ${errorMessage(error)}`, {
       cause: error,
     });

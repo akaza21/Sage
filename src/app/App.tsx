@@ -119,7 +119,7 @@ export function App() {
             await invokeNative("plugin:window|destroy", { label });
             return;
           }
-          traceCloseStage("closeRequested", "start");
+          void traceCloseStage("closeRequested", "start");
           let status: "end" | "error" = "end";
           try {
             closing = true;

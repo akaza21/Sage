@@ -90,7 +90,7 @@ export default function FileConflictNotice({
     void state.loadDirectory(parentResource(document.resource), true);
     void state.refreshRepository();
     // Once per deletion of this File.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refreshes directory and repo once per deleted resource key
   }, [deletedKey]);
   if (!conflict) {
     if (document.base.fingerprint !== ABSENT_FINGERPRINT) return null;

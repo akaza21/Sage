@@ -14,7 +14,7 @@ export function admitHarnessBrowseUrl(raw: string): HarnessBrowseUrl | null {
   if (
     !raw ||
     utf8ByteLength(raw) > MAX_HARNESS_BROWSE_URL_BYTES ||
-    // eslint-disable-next-line no-control-regex
+    // eslint-disable-next-line no-control-regex -- rejects ASCII control characters in browse URLs
     /[\0-\x1f\x7f]/.test(raw)
   )
     return null;

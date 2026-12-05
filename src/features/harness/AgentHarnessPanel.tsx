@@ -53,7 +53,7 @@ export function AgentHarnessPanel() {
                   s.agentCenter === "draft" &&
                   s.newChatDraft
                 )
-                  s.selectDraftHarness(h.id);
+                  void s.selectDraftHarness(h.id);
                 else openHarnessSettings();
               }}
             >

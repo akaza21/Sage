@@ -37,6 +37,7 @@ const GENERATED_FILES = new Set([
   "package-lock.json",
   "Cargo.lock",
   "scripts/line-count-baseline.json",
+  "scripts/knip-baseline.json",
   ".dependency-cruiser-known-violations.json",
 ]);
 

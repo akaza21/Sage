@@ -20,7 +20,7 @@ function admitLocalBranchName(name: string): string | null {
   ) {
     return null;
   }
-  // eslint-disable-next-line no-control-regex
+  // eslint-disable-next-line no-control-regex -- rejects ASCII control characters per git-check-ref-format
   return /[\u0000-\u001f\u007f\s~^:?*[]/u.test(name) ? null : name;
 }
 

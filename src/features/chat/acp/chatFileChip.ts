@@ -3,7 +3,7 @@ export const CHAT_FILE_CHIP_COUNT_CAP = 999;
 
 export function chatFileChipBasename(relativePath: string): string | null {
   const trimmed = relativePath.trim();
-  // eslint-disable-next-line no-control-regex
+  // eslint-disable-next-line no-control-regex -- rejects ASCII control characters in chip filenames
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
   const parts = trimmed.split(/[\\/]/u).filter(Boolean);
   const base = parts[parts.length - 1];

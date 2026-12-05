@@ -34,7 +34,7 @@ export function FileConflictCompare({
   });
   useEffect(() => {
     let cancelled = false;
-    getWorkbenchPorts()
+    void getWorkbenchPorts()
       .editor.readTextFile(resource)
       .then((file) => ({
         phase: "ready" as const,

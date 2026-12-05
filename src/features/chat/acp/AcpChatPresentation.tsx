@@ -99,7 +99,7 @@ export const AcpChatPresentation = memo(function AcpChatPresentation({
   const countIncomplete = unloaded || retentionIncomplete;
   const dayTimestamps = useTurnDayTimestamps(page.turns);
   const labelsKey = projectRootLabelKey(projectRoots);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- labelsKey serializes projectRoots identity and labels
   const labels = useMemo(() => projectRootLabels(projectRoots), [labelsKey]);
   const fileSummaryInDock = editSummaryContainer !== undefined;
   const rootLabels = projectRoots.length > 0 ? labels : undefined;

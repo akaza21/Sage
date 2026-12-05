@@ -44,7 +44,7 @@ import {
 const loadArchivedChatList = () => import("./ArchivedChatList");
 
 // Notification clicks load the held-open slot through this lazy rail entry.
-// eslint-disable-next-line react-refresh/only-export-components
+// eslint-disable-next-line react-refresh/only-export-components -- re-exported so notification clicks share this lazy rail chunk
 export { openChatWhenSettled };
 
 const EMPTY_ARCHIVED: ArchivedChatSummary[] = [];

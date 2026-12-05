@@ -276,7 +276,7 @@ export function StackedChangesList({
       setViewport([container.scrollTop, container.clientHeight || 720]);
     });
     return () => cancelAnimationFrame(frame);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- scrolls only when scrollRequest increments
   }, [scrollRequest]);
 
   const windowStart =
