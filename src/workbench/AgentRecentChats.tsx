@@ -1,12 +1,12 @@
+import { memo } from "react";
 import type { AgentRailChatItem, AgentRailProjectGroup } from "./agentChatRail";
 import { lazyParts } from "../features/chat/lazyParts";
-import { Folder } from "../ui/leanIcons";
 import type * as NavigationChunk from "./ProjectChatNavigation";
 const NavigationPart = lazyParts<
   Omit<typeof NavigationChunk, "openChatWhenSettled">
 >(() => import("./ProjectChatNavigation"));
 
-export function AgentRecentChats({
+export const AgentRecentChats = memo(function AgentRecentChats({
   items,
   groups = [],
   currentProjectId,
@@ -25,39 +25,20 @@ export function AgentRecentChats({
 }) {
   return (
     <>
-      <div className="agent-rail-flat-list">
-        {items.map((item) => {
-          const label =
-            showSubtitle && !item.isInternal
-              ? item.projectId === currentProjectId && currentBranch
-                ? `${item.projectName} · ${currentBranch}`
-                : item.projectName
-              : null;
-          return (
-            <NavigationPart
-              part="ProjectChatNavigation"
-              key={`${item.projectId}:${item.chat.id}`}
-              projectId={item.projectId}
-              chats={[item.chat]}
-              selected={item.projectId === currentProjectId}
-              hideArchived
-              flat
-              projectChatCount={item.projectChatCount}
-              recent={recent && !item.isInternal}
-              suppressActive={recent && !item.isInternal}
-              allowArchiveLast={item.isInternal}
-              subtitle={
-                label ? (
-                  <span className="project-chat__subtitle">
-                    <Folder size={11} aria-hidden="true" />
-                    <span>{label}</span>
-                  </span>
-                ) : null
-              }
-            />
-          );
-        })}
-      </div>
+      {items.length > 0 ? (
+        <div className="agent-rail-flat-list">
+          <NavigationPart
+            part="ProjectChatNavigation"
+            items={items}
+            currentProjectId={currentProjectId}
+            currentBranch={currentBranch}
+            showSubtitle={showSubtitle}
+            recent={recent}
+            hideArchived
+            flat
+          />
+        </div>
+      ) : null}
       {onSearchMore ? (
         <button
           className="project-chat-more"
@@ -80,4 +61,4 @@ export function AgentRecentChats({
       ))}
     </>
   );
-}
+});

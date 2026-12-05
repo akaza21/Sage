@@ -80,6 +80,8 @@ export function safeChatStatus(value: unknown): AcpChatStatus | null {
   };
 }
 
+const MAX_CHAT_STATUS_BATCH = 64;
+
 export async function getChatStatus(
   request: Omit<GetAcpChatPageRequest, "cursor">,
 ): Promise<AcpChatStatus> {
@@ -93,4 +95,34 @@ export async function getChatStatus(
   )
     throw new Error("Invalid bounded ACP chat status");
   return status;
+}
+
+export async function getChatStatuses(request: {
+  projectId: GetAcpChatPageRequest["projectId"];
+  projectGeneration: GetAcpChatPageRequest["projectGeneration"];
+  chatIds: readonly GetAcpChatPageRequest["chatId"][];
+}): Promise<AcpChatStatus[]> {
+  const chatIds = request.chatIds.slice(0, MAX_CHAT_STATUS_BATCH);
+  if (chatIds.length === 0) return [];
+  const raw = await invokeNative<unknown>("get_acp_chat_statuses", {
+    request: {
+      projectId: request.projectId,
+      projectGeneration: request.projectGeneration,
+      chatIds,
+    },
+  });
+  if (!Array.isArray(raw)) throw new Error("Invalid bounded ACP chat statuses");
+  const requested = new Set<string>(chatIds);
+  const statuses: AcpChatStatus[] = [];
+  for (const item of raw.slice(0, MAX_CHAT_STATUS_BATCH)) {
+    const status = safeChatStatus(item);
+    if (
+      status &&
+      status.projectId === request.projectId &&
+      requested.has(status.chatId)
+    ) {
+      statuses.push(status);
+    }
+  }
+  return statuses;
 }

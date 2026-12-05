@@ -287,14 +287,18 @@ export function TitleBar({
           editorSlot({ slot: "history", apple, disabled: projectTransitioning })
         )}
       </div>
-      {isAgent ? (
-        // Keyed so Editor never reuses this node for its own center slot.
-        <div key="chat" className="title-bar__chat" ref={chatSlotRef} />
-      ) : (
+      {/* Kept mounted in Editor so the Agent chat header portal never remounts. */}
+      <div
+        key="chat"
+        className="title-bar__chat"
+        ref={chatSlotRef}
+        hidden={!isAgent}
+      />
+      {!isAgent ? (
         <div key="center" className="title-bar__center">
           {editorSlot({ slot: "center", apple })}
         </div>
-      )}
+      ) : null}
       <div className="title-bar__end">
         {isAgent
           ? notices

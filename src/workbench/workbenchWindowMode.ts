@@ -107,6 +107,7 @@ type ReturnHandler = (
 ) => void;
 
 let currentMode: WorkbenchWindowMode = DEFAULT_WORKBENCH_WINDOW_MODE;
+const modeListeners = new Set<(mode: WorkbenchWindowMode) => void>();
 let modeSetter: ((mode: WorkbenchWindowMode) => void) | null = null;
 let settingsOpenPending = false;
 let returningToAgent = false;
@@ -115,14 +116,26 @@ let editorReviewBridge: EditorReviewReturnBridge | null = null;
 let returnHandler: ReturnHandler | null = null;
 
 export const currentWorkbenchWindowMode = () => currentMode;
+export const subscribeWorkbenchWindowMode = (
+  listener: (mode: WorkbenchWindowMode) => void,
+) => {
+  modeListeners.add(listener);
+  return () => {
+    modeListeners.delete(listener);
+  };
+};
 export const syncWorkbenchWindowMode = (mode: WorkbenchWindowMode) => {
+  const changed = currentMode !== mode;
   currentMode = mode;
+  if (changed) {
+    for (const listener of modeListeners) listener(mode);
+  }
 };
 export const switchWorkbenchWindowMode = (
   mode: WorkbenchWindowMode,
   fallback?: () => void,
 ) => {
-  currentMode = mode;
+  syncWorkbenchWindowMode(mode);
   if (modeSetter) modeSetter(mode);
   else fallback?.();
 };

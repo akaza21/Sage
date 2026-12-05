@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import {
   AGENT_ICON_RAIL_WIDTH,
@@ -24,12 +31,62 @@ export function useAgentDesktopSidebarWidths(
   );
   const [priority, setPriority] =
     useState<AgentDesktopSidebarPriority>("artifact");
+  const latestRef = useRef({
+    viewportWidth,
+    artifactExpanded,
+    navigationCollapsed,
+    navigationOverlayOpen,
+    widthRequests,
+  });
+  useLayoutEffect(() => {
+    latestRef.current = {
+      viewportWidth,
+      artifactExpanded,
+      navigationCollapsed,
+      navigationOverlayOpen,
+      widthRequests,
+    };
+  });
 
   useEffect(() => {
-    const resize = () => setViewportWidth(window.innerWidth);
+    let rafId = 0;
+    const resize = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        setViewportWidth(window.innerWidth);
+      });
+    };
     window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
+    return () => {
+      window.removeEventListener("resize", resize);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
   }, []);
+
+  const previewWidth = useCallback(
+    (
+      prioritize: AgentDesktopSidebarPriority,
+      width: number,
+      container: HTMLElement | null,
+    ) => {
+      if (!container) return;
+      const s = latestRef.current;
+      const preview = agentWorkbenchLayout({
+        viewportWidth: s.viewportWidth,
+        artifactExpanded: s.artifactExpanded,
+        navigationCollapsed: s.navigationCollapsed,
+        navigationOverlayOpen: s.navigationOverlayOpen,
+        requestedWidths: {
+          ...s.widthRequests,
+          [prioritize === "left" ? "leftRailWidth" : "artifactWidth"]: width,
+        },
+        prioritize,
+      });
+      container.style.gridTemplateColumns = preview.gridTemplateColumns;
+    },
+    [],
+  );
 
   const changeWidth = useCallback(
     (prioritize: AgentDesktopSidebarPriority, width: number) => {
@@ -66,5 +123,5 @@ export function useAgentDesktopSidebarWidths(
     ],
   );
 
-  return { changeWidth, layout };
+  return { changeWidth, previewWidth, layout };
 }

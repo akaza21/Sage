@@ -43,8 +43,8 @@ export const AgentChatPane = memo(function AgentChatPane({
     ackChatUnread(tab.id, activityFingerprint);
     if (!focused) {
       pinAgentChatOwner(tab.id, tab.id);
+      void activateTab(tab.id);
     }
-    void activateTab(tab.id);
   }
 
   return (

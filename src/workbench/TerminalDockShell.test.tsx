@@ -338,7 +338,7 @@ it("opens a workspace terminal in Editor mode even from Settings or with backgro
     }
     expect(onClose).not.toHaveBeenCalled();
 
-    // Switching Editor -> Agent releases the workspace scope and opens the chat scope cleanly.
+    // Switching Editor -> Agent keeps the workspace panel alive (no close) and opens the chat scope.
     rerender(
       <TerminalDockForWorkbench
         visible
@@ -356,7 +356,26 @@ it("opens a workspace terminal in Editor mode even from Settings or with backgro
         24,
       ),
     );
+    expect(native.close).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
+
+    // Returning Agent -> Editor restores the existing workspace terminal tabs without recreating them.
+    const createCountBeforeReturn = native.create.mock.calls.length;
+    rerender(
+      <TerminalDockForWorkbench
+        visible
+        open
+        container={document.body}
+        pinnedChatId="chat-1"
+        windowMode="editor"
+        setOpen={onClose}
+      />,
+    );
+    expect(
+      await screen.findByText(`Active session ${session(5).sessionId}`),
+    ).toBeVisible();
+    expect(native.create).toHaveBeenCalledTimes(createCountBeforeReturn);
+    expect(native.close).not.toHaveBeenCalled();
   } finally {
     unmount();
     useWorkbenchStore.setState(original, true);

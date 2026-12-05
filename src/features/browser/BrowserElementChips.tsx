@@ -16,6 +16,7 @@ import {
   type BrowserElementContext,
 } from "../../domain/attachedContext";
 import { Globe2, MessageSquare, Trash2, X } from "../../ui/leanIcons";
+import { useNativePageLayer } from "../../ui/nativePageLayers";
 import "./browser-element-chips.css";
 
 const HIDE_MS = 150;
@@ -168,6 +169,7 @@ function ElementChip({
       removeEventListener("scroll", placeCard, true);
     };
   }, [open, onRemove]);
+  useNativePageLayer(card, { open });
   const single = elements.length === 1 ? elements[0] : null;
   const label = single
     ? browserElementLabel(single)

@@ -1,6 +1,14 @@
 import { Plus, Search } from "../ui/leanIcons";
 
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import { useWorkbenchStore } from "../app/store";
 import { ChatSearchPart, lazyParts } from "../features/chat/lazyParts";
@@ -57,7 +65,7 @@ export function ChatSearchGate({
   ) : null;
 }
 
-export function LeftSidebar({
+export const LeftSidebar = memo(function LeftSidebar({
   inert = false,
   railRef,
 }: {
@@ -68,10 +76,6 @@ export function LeftSidebar({
   const unscopedChats = useWorkbenchStore((s) => s.unscopedChats);
   const project = useWorkbenchStore((s) => s.project);
   const tabs = useWorkbenchStore((s) => s.tabs);
-  const projectGeneration = useWorkbenchStore((s) => s.projectGeneration);
-  const nativeTransitionEpoch = useWorkbenchStore(
-    (s) => s.nativeTransitionEpoch,
-  );
   const projectTransitioning = useWorkbenchStore((s) => s.projectTransitioning);
   const activeTabId = useWorkbenchStore((s) => s.activeTabId);
   const railChatId = useRailChatId(activeTabId);
@@ -118,16 +122,16 @@ export function LeftSidebar({
     [groups, prefs.ordering, railChatId],
   );
 
+  const rootScopeKey = project
+    ? `${project.id}\0${project.roots.map((r) => `${r.id}:${r.availability}`).join(",")}`
+    : "";
   useEffect(() => {
+    if (!rootScopeKey || projectTransitioning) return;
     void useWorkbenchStore.getState().loadRepositoryInventory();
-  }, [
-    nativeTransitionEpoch,
-    project?.id,
-    projectGeneration,
-    projectTransitioning,
-  ]);
+  }, [rootScopeKey, projectTransitioning]);
 
   const createChat = useWorkbenchStore.getState().openNewChatDraft;
+  const openCreateProject = useCallback(() => setCreatingProject(true), []);
 
   return (
     <aside
@@ -187,7 +191,7 @@ export function LeftSidebar({
           currentProjectId={project?.id ?? null}
           currentChatId={railChatId}
           prefs={prefs}
-          onCreateProject={() => setCreatingProject(true)}
+          onCreateProject={openCreateProject}
           onShowMore={requestChatSearchInFolder}
         />
       </div>
@@ -196,4 +200,4 @@ export function LeftSidebar({
       ) : null}
     </aside>
   );
-}
+});

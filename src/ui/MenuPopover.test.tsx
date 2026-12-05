@@ -1080,3 +1080,32 @@ it("focuses a nested menu's first item after it moves into its parent popover", 
   ).toHaveFocus();
   expect(screen.getByRole("menu", { name: "Parent menu" })).toBeVisible();
 });
+
+it("ignores scroll events on unrelated containers without re-measuring", () => {
+  const positionAt = vi.fn(() => ({ left: 10, top: 20 }));
+  function Harness() {
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    return (
+      <>
+        <div data-testid="unrelated-scroller" style={{ overflowY: "auto" }} />
+        <button ref={triggerRef} type="button">
+          Open
+        </button>
+        <MenuPopover
+          id="scoped-scroll-menu"
+          open
+          ariaLabel="Scoped scroll"
+          triggerRef={triggerRef}
+          positionAt={positionAt}
+          onDismiss={vi.fn()}
+        >
+          <button role="menuitem">Item</button>
+        </MenuPopover>
+      </>
+    );
+  }
+  render(<Harness />);
+  const callsAfterOpen = positionAt.mock.calls.length;
+  fireEvent.scroll(screen.getByTestId("unrelated-scroller"));
+  expect(positionAt.mock.calls.length).toBe(callsAfterOpen);
+});

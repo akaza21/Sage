@@ -233,6 +233,7 @@ export default function TerminalDock({
         observer.observe(element);
         sync?.();
         followTheme();
+        if (terminal.rows > 0) terminal.refresh(0, terminal.rows - 1);
         terminal.focus();
       } else {
         observer.disconnect();

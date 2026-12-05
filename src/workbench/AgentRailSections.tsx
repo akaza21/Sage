@@ -1,5 +1,5 @@
 import { Folder, FolderOpen, Plus, SquarePen } from "../ui/leanIcons";
-import { useState, type ReactNode } from "react";
+import { memo, useMemo, useState, type ReactNode } from "react";
 
 import { useWorkbenchStore } from "../app/store";
 import { useChatReadMarks } from "../features/chat/acp/chatReadMarks";
@@ -55,7 +55,7 @@ const subNode = (text: string | null | undefined) =>
     </span>
   ) : null;
 
-function ProjectEntry({
+const ProjectEntry = memo(function ProjectEntry({
   group,
   selected,
   currentChatId,
@@ -72,28 +72,39 @@ function ProjectEntry({
 }) {
   const expanded = !agentRailSectionCollapsed(`project:${group.id}`);
   const [showAll, setShowAll] = useState(false);
-  const chats = visibleProjectChats(
-    group.chats,
-    selected ? currentChatId : null,
-    prefs.ordering,
-    showAll,
+  const chats = useMemo(
+    () =>
+      visibleProjectChats(
+        group.chats,
+        selected ? currentChatId : null,
+        prefs.ordering,
+        showAll,
+      ),
+    [group.chats, selected, currentChatId, prefs.ordering, showAll],
   );
   const hidden =
     group.chats.length > MAX_AGENT_RAIL_PROJECT_PREVIEW_CHATS && !showAll;
   const totalCount = group.totalChatCount ?? group.chats.length;
-  const more =
-    hidden || group.truncated
-      ? {
-          label: `See all (${totalCount})`,
-          onClick: () => (hidden ? setShowAll(true) : onShowAll(group.id)),
-        }
-      : showAll
-        ? { label: "Show less", onClick: () => setShowAll(false) }
-        : undefined;
+  const more = useMemo(
+    () =>
+      hidden || group.truncated
+        ? {
+            label: `See all (${totalCount})`,
+            onClick: () => (hidden ? setShowAll(true) : onShowAll(group.id)),
+          }
+        : showAll
+          ? { label: "Show less", onClick: () => setShowAll(false) }
+          : undefined,
+    [group.id, group.truncated, hidden, onShowAll, showAll, totalCount],
+  );
   const FolderIcon = expanded && group.chats.length > 0 ? FolderOpen : Folder;
   const { openNewChatDraft, switchProject } = useWorkbenchStore.getState();
   const newChat = () => void openNewChatDraft(group.id);
   const accessible = group.accessibleLabel ?? group.name;
+  const branchSubtitle = useMemo(
+    () => subNode(prefs.showSubtitle && selected ? currentBranch : null),
+    [prefs.showSubtitle, selected, currentBranch],
+  );
   return (
     <div className="project-entry">
       <div className="project-entry__header">
@@ -149,16 +160,14 @@ function ProjectEntry({
           more={more}
           selected={selected}
           projectChatCount={totalCount}
-          subtitle={subNode(
-            prefs.showSubtitle && selected ? currentBranch : null,
-          )}
+          subtitle={branchSubtitle}
         />
       ) : null}
     </div>
   );
-}
+});
 
-export function AgentRailSections({
+export const AgentRailSections = memo(function AgentRailSections({
   view = "home",
   pinned,
   projects,
@@ -229,26 +238,15 @@ export function AgentRailSections({
   const pinnedSection = pinned.length > 0 && (
     <AgentRailSection id="pinned" label="Pinned">
       <div className="agent-rail-flat-list">
-        {pinned.map((item) => (
-          <NavigationPart
-            part="ProjectChatNavigation"
-            key={`${item.projectId}:${item.chat.id}`}
-            projectId={item.projectId}
-            chats={[item.chat]}
-            selected={item.projectId === currentProjectId}
-            hideArchived
-            flat
-            projectChatCount={item.projectChatCount}
-            allowArchiveLast={item.isInternal}
-            subtitle={subNode(
-              prefs.showSubtitle && !item.isInternal
-                ? item.projectId === currentProjectId && currentBranch
-                  ? `${item.projectName} · ${currentBranch}`
-                  : item.projectName
-                : null,
-            )}
-          />
-        ))}
+        <NavigationPart
+          part="ProjectChatNavigation"
+          items={pinned}
+          currentProjectId={currentProjectId}
+          currentBranch={currentBranch}
+          showSubtitle={prefs.showSubtitle}
+          hideArchived
+          flat
+        />
       </div>
     </AgentRailSection>
   );
@@ -353,4 +351,4 @@ export function AgentRailSections({
       {body}
     </>
   );
-}
+});

@@ -89,6 +89,51 @@ export function hasBlockingResourceMutation(
   );
 }
 
+export function patchSameProjectProjection(
+  state: WorkbenchState,
+  snapshot: BootstrapReply,
+) {
+  const selectedHarnessId = snapshot.sessionId
+    ? snapshot.selectedHarnessId
+    : (preferredAvailableHarness(snapshot.harnesses, snapshot.selectedHarnessId)
+        ?.id ?? null);
+  const sameHarness = selectedHarnessId === state.selectedHarnessId;
+  return {
+    nativeTransitionEpoch: snapshot.transitionEpoch,
+    phase: "ready" as const,
+    error: null,
+    projects: snapshot.projects,
+    unscopedChats: snapshot.unscopedChats ?? [],
+    project: snapshot.project,
+    tabs: snapshot.tabs,
+    archivedChats: snapshot.archivedChats,
+    activeTabId: snapshot.activeTabId,
+    selectedRootId: snapshot.selectedRootId,
+    selectedResource: snapshot.selectedResource,
+    harnesses: snapshot.harnesses,
+    selectedHarnessId,
+    selectedModelId:
+      selectedHarnessId === snapshot.selectedHarnessId
+        ? snapshot.selectedModelId
+        : null,
+    sessionId: snapshot.sessionId,
+    messages: snapshot.messages,
+    ...(snapshot.repositories.roots.length > 0 && {
+      repositories: snapshot.repositories,
+    }),
+    turnChanges: snapshot.turnChanges,
+    recoveryNotice: snapshot.recoveryNotice,
+    ...(!sameHarness && {
+      models: snapshot.rememberedModels ?? [],
+      harnessDiscoveryPhase: "idle" as const,
+      harnessDiscoveryError: null,
+      harnessAccount: null,
+    }),
+    composerText: "",
+    sending: false,
+  };
+}
+
 export function snapshotProjection(snapshot: BootstrapReply) {
   const selectedHarnessId = snapshot.sessionId
     ? snapshot.selectedHarnessId

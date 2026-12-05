@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { Splitter } from "../ui/Splitter";
 import {
   type WorkbenchSidebarWidth,
@@ -10,6 +11,7 @@ export function WorkbenchSidebarSplitter({
   value,
   width,
   pointerOffsetAdjustment = 0,
+  onPreview,
   onChange,
 }: {
   ariaLabel: string;
@@ -17,8 +19,10 @@ export function WorkbenchSidebarSplitter({
   value: number;
   width: WorkbenchSidebarWidth;
   pointerOffsetAdjustment?: number;
+  onPreview?: (next: number, splitter: HTMLDivElement) => void;
   onChange: (next: number) => void;
 }) {
+  const draftWidthRef = useRef<number | null>(null);
   return (
     <Splitter
       ariaLabel={ariaLabel}
@@ -34,7 +38,21 @@ export function WorkbenchSidebarSplitter({
           side === "leading"
             ? clientX - bounds.left - pointerOffsetAdjustment
             : bounds.right - clientX;
-        onChange(resizeWorkbenchSidebar(width, { pointerOffset }));
+        const next = resizeWorkbenchSidebar(width, { pointerOffset });
+        if (onPreview) {
+          draftWidthRef.current = next;
+          splitter.setAttribute("aria-valuenow", String(next));
+          onPreview(next, splitter);
+        } else {
+          onChange(next);
+        }
+      }}
+      onPointerResizeEnd={() => {
+        if (draftWidthRef.current !== null) {
+          const committed = draftWidthRef.current;
+          draftWidthRef.current = null;
+          onChange(committed);
+        }
       }}
       onKeyResize={(key, shiftKey) => {
         onChange(

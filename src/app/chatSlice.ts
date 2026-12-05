@@ -120,6 +120,7 @@ export const createChatSlice: StateCreator<
       await runChatTransition({
         action: "activation",
         expectedTransitionEpoch,
+        optimisticActiveTabId: chatId,
         invoke: () => chat.activateChat(requested, expectedTransitionEpoch),
         classify,
       });

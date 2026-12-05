@@ -59,6 +59,7 @@ export const createChatHandoffSlice: StateCreator<
       return false;
     }
     const sourceComposer = source.composerText;
+    const sourceLayoutEpoch = source.chatLayoutEpoch;
     set({ projectTransitioning: true, error: null });
     try {
       await get().flushActiveEditor();
@@ -99,8 +100,10 @@ export const createChatHandoffSlice: StateCreator<
       !current.projectTransitioning &&
       current.error === null &&
       current.project?.id === intent.projectId &&
-      current.projectGeneration === intent.projectGeneration + 1 &&
-      current.nativeTransitionEpoch === intent.transitionEpoch + 1 &&
+      current.projectGeneration === intent.projectGeneration &&
+      (current.nativeTransitionEpoch === intent.transitionEpoch ||
+        current.nativeTransitionEpoch === intent.transitionEpoch + 1) &&
+      current.chatLayoutEpoch > sourceLayoutEpoch &&
       current.activeTabId === intent.targetChatId &&
       current.tabs.some(
         (tab) => tab.id === intent.targetChatId && tab.kind === "chat",

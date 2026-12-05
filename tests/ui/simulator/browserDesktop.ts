@@ -214,7 +214,12 @@ export const browserDesktop = {
       durableChatIds,
     );
     await this.persistProjectLayout(currentLayout, expectedTransitionEpoch);
-    return committedTransition();
+    return {
+      committed: true,
+      transitionEpoch: snapshot.transitionEpoch,
+      snapshot: structuredClone(snapshot),
+      recoveryError: null,
+    };
   },
   async renameChat(
     request: RenameChatRequest,

@@ -55,14 +55,20 @@ export function nextProjectGeneration(current: number): number {
 export function validateTransitionIntent(
   result: ProjectTransitionResult,
   expectedTransitionEpoch: number,
+  allowSameEpoch = false,
 ) {
-  const responseEpoch = result.committed
-    ? expectedTransitionEpoch + 1
-    : expectedTransitionEpoch;
+  const validEpoch =
+    result.committed && allowSameEpoch
+      ? result.transitionEpoch === expectedTransitionEpoch ||
+        result.transitionEpoch === expectedTransitionEpoch + 1
+      : result.transitionEpoch ===
+        (result.committed
+          ? expectedTransitionEpoch + 1
+          : expectedTransitionEpoch);
   if (
     !Number.isSafeInteger(expectedTransitionEpoch) ||
     !Number.isSafeInteger(result.transitionEpoch) ||
-    result.transitionEpoch !== responseEpoch
+    !validEpoch
   ) {
     throw new Error("native project transition returned a stale intent epoch");
   }

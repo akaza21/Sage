@@ -383,7 +383,8 @@ describe("workbench resource and project navigation", () => {
       messages: targetMessages,
       composerText: "Edited handoff prompt",
       nativeTransitionEpoch: 1,
-      projectGeneration: 1,
+      projectGeneration: 0,
+      chatLayoutEpoch: 1,
     });
     expect(useWorkbenchStore.getState().chatUiById).toMatchObject({
       [chatTab.id]: { composerText: "source draft stays source-only" },

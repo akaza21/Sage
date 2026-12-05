@@ -14,10 +14,10 @@ import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import { forScope } from "./terminalScope";
 import { ChevronDown, Plus, TerminalSquare, X } from "../ui/leanIcons";
 
-const loadTerminalView = () => {
-  void import("./TerminalContextMenu");
-  return import("./TerminalDock");
-};
+const loadTerminalView = () =>
+  Promise.all([import("./TerminalDock"), import("./TerminalContextMenu")]).then(
+    ([dock]) => dock,
+  );
 
 type SessionEntry = readonly [
   session: UserTerminalSession,

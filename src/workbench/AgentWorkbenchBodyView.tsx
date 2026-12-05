@@ -24,7 +24,9 @@ export default function AgentWorkbenchBodyView({
   onArtifactMaximizedChange,
   onArtifactExpandedChange,
   onAgentLeftRailWidthChange,
+  onAgentLeftRailWidthPreview,
   onAgentArtifactWidthChange,
+  onAgentArtifactWidthPreview,
   onOpenArtifactInEditor,
   onOpenTerminal,
   onPreviewTargetChange,
@@ -44,7 +46,15 @@ export default function AgentWorkbenchBodyView({
   onArtifactMaximizedChange: (maximized: boolean) => void;
   onArtifactExpandedChange: (expanded: boolean) => void;
   onAgentLeftRailWidthChange: (width: number) => void;
+  onAgentLeftRailWidthPreview?: (
+    width: number,
+    splitter: HTMLDivElement,
+  ) => void;
   onAgentArtifactWidthChange: (width: number) => void;
+  onAgentArtifactWidthPreview?: (
+    width: number,
+    splitter: HTMLDivElement,
+  ) => void;
   onOpenArtifactInEditor: (tabId: string) => void;
   onOpenTerminal?: () => void;
   bottomPanel?: ReactNode;
@@ -95,6 +105,7 @@ export default function AgentWorkbenchBodyView({
               side="leading"
               value={layout.leftRailWidth}
               width={layout.leftRailBounds}
+              onPreview={onAgentLeftRailWidthPreview}
               onChange={onAgentLeftRailWidthChange}
             />
           ) : null}
@@ -116,6 +127,7 @@ export default function AgentWorkbenchBodyView({
               side="trailing"
               value={layout.artifactWidth}
               width={layout.artifactBounds}
+              onPreview={onAgentArtifactWidthPreview}
               onChange={onAgentArtifactWidthChange}
             />
           ) : null}
