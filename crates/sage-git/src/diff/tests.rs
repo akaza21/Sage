@@ -1,4 +1,4 @@
-use std::{fs, path::Path};
+use std::fs;
 
 use sage_core::error::AppError;
 
@@ -14,17 +14,7 @@ impl Drop for Repository {
     }
 }
 
-fn git(root: &Path, args: &[&str]) {
-    assert!(
-        crate::process::fixture_git()
-            .arg("-C")
-            .arg(root)
-            .args(args)
-            .status()
-            .unwrap()
-            .success()
-    );
-}
+use crate::test_fixture::git;
 
 fn fixture() -> (Repository, Workspace) {
     let root = std::env::temp_dir().join(format!("sage-scoped-diff-{}", uuid::Uuid::new_v4()));

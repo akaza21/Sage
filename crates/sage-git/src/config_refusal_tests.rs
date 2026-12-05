@@ -1,7 +1,4 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::PathBuf};
 
 use sage_core::error::{AppError, AppResult};
 use uuid::Uuid;
@@ -101,15 +98,7 @@ impl Drop for Fixture {
     }
 }
 
-fn git(root: &Path, args: &[&str]) {
-    let status = crate::process::fixture_git()
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?} failed");
-}
+use crate::test_fixture::git;
 
 fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
     tokio::runtime::Runtime::new().unwrap().block_on(future)

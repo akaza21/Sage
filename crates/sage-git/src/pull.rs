@@ -73,17 +73,7 @@ mod tests {
 
     use super::*;
 
-    fn git(root: &Path, args: &[&str]) {
-        assert!(
-            crate::process::fixture_git()
-                .arg("-C")
-                .arg(root)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
+    use crate::test_fixture::git;
 
     fn git_stdout(root: &Path, args: &[&str]) -> String {
         let output = crate::process::fixture_git()

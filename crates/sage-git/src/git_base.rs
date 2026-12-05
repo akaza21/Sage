@@ -108,7 +108,7 @@ fn text_content(bytes: Vec<u8>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::Path};
+    use std::fs;
 
     use uuid::Uuid;
 
@@ -116,17 +116,7 @@ mod tests {
 
     const OID: &str = "0123456789abcdef0123456789abcdef01234567";
 
-    fn git(root: &Path, args: &[&str]) {
-        assert!(
-            crate::process::fixture_git()
-                .arg("-C")
-                .arg(root)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
+    use crate::test_fixture::git;
 
     fn repository() -> (std::path::PathBuf, Workspace) {
         let root = std::env::temp_dir().join(format!("sage-git-base-{}", Uuid::new_v4()));

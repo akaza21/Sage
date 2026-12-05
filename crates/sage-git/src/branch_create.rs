@@ -143,64 +143,9 @@ mod tests {
     }
 
     fn fixture_repository() -> (std::path::PathBuf, Workspace) {
-        use std::fs;
-        use uuid::Uuid;
-
-        let root = std::env::temp_dir().join(format!("sage-git-create-branch-{}", Uuid::new_v4()));
-        fs::create_dir_all(&root).unwrap();
-        for args in [
-            vec!["init", "-q"],
-            vec!["config", "user.email", "sage@example.invalid"],
-            vec!["config", "user.name", "Sage Test"],
-            vec!["config", "core.autocrlf", "false"],
-        ] {
-            assert!(
-                crate::process::fixture_git()
-                    .arg("-C")
-                    .arg(&root)
-                    .args(&args)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        }
-        fs::write(root.join("readme.txt"), "first\n").unwrap();
-        assert!(
-            crate::process::fixture_git()
-                .arg("-C")
-                .arg(&root)
-                .args(["add", "readme.txt"])
-                .status()
-                .unwrap()
-                .success()
-        );
-        assert!(
-            crate::process::fixture_git()
-                .arg("-C")
-                .arg(&root)
-                .args(["commit", "-q", "-m", "fixture"])
-                .status()
-                .unwrap()
-                .success()
-        );
-        assert!(
-            crate::process::fixture_git()
-                .arg("-C")
-                .arg(&root)
-                .args(["branch", "-m", "main"])
-                .status()
-                .unwrap()
-                .success()
-        );
-        assert!(
-            crate::process::fixture_git()
-                .arg("-C")
-                .arg(&root)
-                .args(["switch", "-q", "-c", "topic"])
-                .status()
-                .unwrap()
-                .success()
-        );
+        let root = crate::test_fixture::committed_repository("sage-git-create-branch", "fixture");
+        crate::test_fixture::git(&root, &["branch", "-m", "main"]);
+        crate::test_fixture::git(&root, &["switch", "-q", "-c", "topic"]);
         let workspace = Workspace::open("project-test", "root-test", &root).unwrap();
         (root, workspace)
     }

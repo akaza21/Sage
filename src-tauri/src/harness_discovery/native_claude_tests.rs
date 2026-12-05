@@ -9,14 +9,14 @@ use super::{
     candidates, validation,
 };
 
-struct Profile(PathBuf);
+struct Profile(sage_test_support::temp_dir::TestTempDir);
 
 impl Profile {
     fn new() -> Self {
-        let root = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("sage-native-claude-{}", uuid::Uuid::new_v4()));
+        let root = sage_test_support::temp_dir::TestTempDir::unique_in(
+            &std::env::temp_dir().canonicalize().unwrap(),
+            "sage-native-claude",
+        );
         fs::create_dir_all(root.join(".local/bin")).unwrap();
         fs::create_dir_all(root.join(".local/share/claude/versions")).unwrap();
         Self(root)
@@ -35,12 +35,6 @@ impl Profile {
         .unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         path
-    }
-}
-
-impl Drop for Profile {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

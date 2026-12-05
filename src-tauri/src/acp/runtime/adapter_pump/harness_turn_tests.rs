@@ -259,11 +259,7 @@ fn a_turn_codex_starts_that_sage_refuses_is_shown_before_the_session_fails_close
     runtime().block_on(async {
         let mut codex = ready_codex();
         let prompt = codex
-            .command(AdapterCommand::Prompt {
-                prompt: Prompt::new("prompt", "Write the fix").unwrap(),
-                client_message_id: RequiredText::new("client", "client-1").unwrap(),
-                access_mode: SessionAccessMode::WorkspaceWrite,
-            })
+            .command(prompt_cmd("Write the fix", RequiredText::new("client", "client-1").unwrap(), SessionAccessMode::WorkspaceWrite))
             .unwrap();
         let prompt_id = codex_request_id(&prompt);
         codex
@@ -440,11 +436,11 @@ fn a_narrower_prompt_codex_takes_into_its_own_wider_turn_is_refused() {
             let is_review = matches!(action, Some(SessionAction::Review { .. }));
             let mut codex = ready_codex();
             let prompt = codex
-                .command(AdapterCommand::Prompt {
-                    prompt: Prompt::new("prompt", "Reply with exactly the word READY.").unwrap(),
-                    client_message_id: RequiredText::new("client", "client-1").unwrap(),
-                    access_mode: SessionAccessMode::WorkspaceWrite,
-                })
+                .command(prompt_cmd(
+                    "Reply with exactly the word READY.",
+                    RequiredText::new("client", "client-1").unwrap(),
+                    SessionAccessMode::WorkspaceWrite,
+                ))
                 .unwrap();
             let prompt_id = codex_request_id(&prompt);
             codex

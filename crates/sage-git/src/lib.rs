@@ -42,6 +42,8 @@ pub mod sequence_abort;
 mod status;
 mod status_cache;
 pub mod summary;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_fixture;
 mod workspace;
 
 #[cfg(feature = "test-support")]
@@ -61,7 +63,7 @@ pub(crate) use crate::status::canonicalize_numstat_paths;
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::Path};
+    use std::fs;
 
     use uuid::Uuid;
 
@@ -72,17 +74,7 @@ mod tests {
     #[cfg(windows)]
     use std::collections::HashMap;
 
-    fn git(root: &Path, args: &[&str]) {
-        assert!(
-            crate::process::fixture_git()
-                .arg("-C")
-                .arg(root)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
+    use crate::test_fixture::git;
 
     #[test]
     fn reads_status_and_diff_from_the_git_cli() {

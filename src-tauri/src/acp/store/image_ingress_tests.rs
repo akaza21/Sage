@@ -24,19 +24,13 @@ impl crate::acp::bindings::adapter::ResourceMapper for NoResources {
     }
 }
 
-struct TestDir(std::path::PathBuf);
+struct TestDir(sage_test_support::temp_dir::TestTempDir);
 
 impl TestDir {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("sage-image-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        Self(sage_test_support::temp_dir::TestTempDir::new(
+            "sage-image-test",
+        ))
     }
 }
 

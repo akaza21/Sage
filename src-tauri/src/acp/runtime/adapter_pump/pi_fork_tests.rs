@@ -9,13 +9,13 @@ use serde_json::{Value, json};
 const HOME: &str = "2026-11-13T03-13-45-610Z_01a1d2e5-9c8a-74ad-872c-8747e8d4df99";
 const COPY: &str = "2026-11-13T03-15-47-158Z_01a1d2e7-7756-74ad-872c-8747e8d4df99";
 
-struct Sessions(std::path::PathBuf);
+struct Sessions(sage_test_support::temp_dir::TestTempDir);
 
 impl Sessions {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("sage-pi-fork-pump-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        Self(sage_test_support::temp_dir::TestTempDir::new(
+            "sage-pi-fork-pump",
+        ))
     }
 
     fn file(&self, key: &str) -> std::path::PathBuf {
@@ -26,12 +26,6 @@ impl Sessions {
         json!({"sessionFile":self.file(key), "sessionId":key.split_once('_').unwrap().1,
             "isStreaming":false, "thinkingLevel":"high",
             "model":{"provider":"openai","id":"gpt","name":"GPT"}})
-    }
-}
-
-impl Drop for Sessions {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -93,11 +87,11 @@ fn ready_pi(files: &Sessions) -> NativeRuntime {
 async fn completed_pi(files: &Sessions) -> CompletedPumpParts<NativeRuntime, FakeJournal, Mapper> {
     let mut adapter = ready_pi(files);
     let prompt = adapter
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Inspect only").unwrap(),
-            client_message_id: message(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(prompt_cmd(
+            "Inspect only",
+            message(),
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let prompt = written(&mut adapter, prompt);
     let state = answer(&mut adapter, &prompt, Value::Null).unwrap();

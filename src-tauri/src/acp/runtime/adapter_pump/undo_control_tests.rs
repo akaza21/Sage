@@ -17,11 +17,11 @@ fn undo() -> SessionControl {
 fn reverted_codex() -> CodexRuntime {
     let mut codex = ready_codex();
     let prompt = codex
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Inspect only").unwrap(),
-            client_message_id: RequiredText::new("client", TURN).unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(prompt_cmd(
+            "Inspect only",
+            RequiredText::new("client", TURN).unwrap(),
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let prompt_id = codex_request_id(&prompt);
     codex

@@ -3,7 +3,11 @@
 //!
 //! Each step keeps its own version number, SQL file, predecessor check and
 //! wording; only the bookkeeping lives here.
-use super::*;
+use rusqlite::{Connection, TransactionBehavior};
+use sage_core::{error::AppResult, time::now_millis};
+use sage_db::error::SqliteResultExt;
+
+use super::fingerprint::SchemaClass;
 
 /// Every schema from v18 on, oldest first. Each later schema only adds to the
 /// one before it, so a database at any entry has every earlier step applied.
@@ -67,6 +71,7 @@ pub(super) fn apply_step(connection: &mut Connection, version: u32, sql: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::acp::migration::fingerprint;
 
     #[test]
     fn the_chain_is_strictly_ordered_and_ends_at_the_current_schema() {

@@ -103,19 +103,7 @@ mod tests {
     use super::*;
     use std::{fs, path::Path};
 
-    fn git(root: &Path, args: &[&str]) {
-        let output = crate::process::fixture_git()
-            .arg("-C")
-            .arg(root)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
+    use crate::test_fixture::git;
 
     fn repository(path: &Path, branch: &str) {
         fs::create_dir_all(path).unwrap();

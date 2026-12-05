@@ -66,15 +66,7 @@ impl Drop for Scratch {
 
 // Keep clone/worktree operands relative: Git for Windows accepts canonical
 // verbatim paths for `-C`, but rejects them in these operands.
-fn git(root: &Path, args: &[&str]) {
-    let status = crate::process::fixture_git()
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .status()
-        .unwrap();
-    assert!(status.success(), "git {args:?} failed");
-}
+use crate::test_fixture::git;
 
 fn sage_git(root: &Path, args: &[&str]) -> AppResult<GitOutput> {
     tokio::runtime::Runtime::new()
