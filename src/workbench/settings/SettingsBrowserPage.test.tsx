@@ -59,7 +59,6 @@ beforeEach(() => {
   resetBrowserPreferencesForTests();
 });
 
-
 it("lists the General settings that Sage's browser supports", async () => {
   render(<SettingsBrowserPage visible={all()} />);
   expect(screen.getByRole("heading", { name: "Browser" })).toBeVisible();

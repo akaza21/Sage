@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { browserMenuKeyDown } from "./browserPopover";
 
-
 function Menu({ onDismiss = () => undefined }: { onDismiss?: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   return (

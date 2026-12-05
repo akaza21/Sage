@@ -13,7 +13,6 @@ const quote = {
   endOffset: 6,
 };
 
-
 function mount(current: TranscriptQuoteContext = quote) {
   const onSave = vi.fn();
   const content = document.createElement("div");

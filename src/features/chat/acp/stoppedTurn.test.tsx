@@ -4,7 +4,6 @@ import { settleLazyModules } from "../../../test/settleLazyModules";
 import { AcpChatProjection } from "./AcpChatProjection";
 import { page, textItem } from "./acpProjection.fixture";
 
-
 it.each(["", " \n\t "])(
   "does not claim a retained partial answer for blank assistant text %j",
   async (text) => {

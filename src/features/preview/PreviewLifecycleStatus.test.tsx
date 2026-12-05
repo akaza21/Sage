@@ -3,7 +3,6 @@ import { expect, it, vi } from "vitest";
 
 import { PreviewLifecycleStatus } from "./PreviewLifecycleStatus";
 
-
 it("reads an exit while watching in the same polite status, without an alert", () => {
   const scope = "project:chat:root:dev";
   const { rerender } = render(

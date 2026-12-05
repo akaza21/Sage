@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 
-
 describe("MarkdownBlocks lists", () => {
   it.each(["preview", "chat"])(
     "keeps marker-like task labels and their accessible names in %s",

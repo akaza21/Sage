@@ -1,11 +1,16 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AcpChatPage, AcpItem, TurnState } from "../../../domain/acp";
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import { page, textItem } from "./acpProjection.fixture";
 import { settleLazyModules } from "../../../test/settleLazyModules";
-
 
 function openWorked(label: HTMLElement) {
   fireEvent.click(label.closest("button")!);

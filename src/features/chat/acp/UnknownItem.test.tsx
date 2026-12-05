@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import type { AcpItem } from "../../../domain/acp";
 import { UnknownItem } from "./UnknownItem";
 
-
 describe("UnknownItem", () => {
   it("shows a retained unsupported cancellation summary in primary copy", () => {
     const item = {

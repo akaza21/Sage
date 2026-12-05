@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { ChatMarkdown } from "./ChatMarkdown";
 import { FileMarkdownPreview } from "../../files/FileMarkdownPreview";
 
-
 describe("CP-28 Chat list gutter", () => {
   it.each([
     [1, 1, "1ch"],

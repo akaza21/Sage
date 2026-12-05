@@ -29,12 +29,7 @@ import { safeFailure } from "../services/acpDesktopCommand";
 import { errorMessage } from "../domain/errors";
 
 export type HarnessDiscoveryPhase =
-  | "idle"
-  | "checking"
-  | "signInRequired"
-  | "waiting"
-  | "ready"
-  | "error";
+  "idle" | "checking" | "signInRequired" | "waiting" | "ready" | "error";
 
 export function preferredModelId(
   models: ModelOption[] | null,

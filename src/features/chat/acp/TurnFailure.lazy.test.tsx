@@ -4,7 +4,6 @@ import { expect, it } from "vitest";
 import { page } from "./acpProjection.fixture";
 import { TurnFailure } from "./TurnFailure";
 
-
 it("loads a failed turn's details and preserves its retry action", async () => {
   function FailedChat() {
     const [retry, setRetry] = useState(false);

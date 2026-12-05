@@ -3,7 +3,6 @@ import { expect, it, vi } from "vitest";
 import { AnnotationChip, SentAnnotations } from "./AnnotationChip";
 import { requestAnnotation } from "./transcriptSelection";
 
-
 const quote = {
   kind: "transcriptQuote" as const,
   ordinal: 1,

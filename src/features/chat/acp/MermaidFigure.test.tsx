@@ -28,7 +28,6 @@ beforeEach(() => {
   });
 });
 
-
 describe("Lazy MermaidFigure rendering", () => {
   it("renders lazily through mermaid strict mode, sanitizes SVG, and avoids forcing a tabIndex", async () => {
     render(<MermaidFigure source={"flowchart LR\nA[Start] --> B[Done]"} />);

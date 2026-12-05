@@ -11,7 +11,6 @@ beforeAll(async () => {
   await AgentTaskResourcesPart.preload();
 });
 
-
 function item<T extends AcpItem["kind"]>(
   kind: T,
   payload: Extract<AcpItem, { kind: T }>["payload"],

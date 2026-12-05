@@ -2,7 +2,6 @@ import { render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { SettingsKeyboardPage } from "./SettingsKeyboardPage";
 
-
 it("names the Agent chat shortcut group with a valid heading reference", () => {
   render(
     <SettingsKeyboardPage

@@ -41,7 +41,6 @@ function setup() {
 
 const overCap = "x".repeat(MAX_CHAT_COMPOSER_BYTES + 1);
 
-
 describe("composer paste signal", () => {
   it("keeps only the size of a paste over the attachment limit", () => {
     const { result, paste } = setup();

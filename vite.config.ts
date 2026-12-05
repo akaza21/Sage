@@ -288,6 +288,11 @@ export default defineConfig(({ command, mode }) => ({
     setupFiles: ["./src/test/setup.ts"],
     restoreMocks: true,
     clearMocks: true,
+    // Run after-hooks in definition order so the setup file's RTL cleanup
+    // unmounts components before a test file's own afterEach resets stores
+    // or native globals. With the default "stack" order a store reset reaches
+    // still-mounted subscribers.
+    sequence: { hooks: "list" },
     exclude: [
       ...configDefaults.exclude,
       "**/.claude/worktrees/**",

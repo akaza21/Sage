@@ -63,7 +63,6 @@ beforeEach(() => {
   native.close.mockResolvedValue(undefined);
 });
 
-
 it("releases the terminal placeholder while its host is covered and restores it on reveal", () => {
   const original = useWorkbenchStore.getState();
   useWorkbenchStore.setState({ project: null, tabs: [] });

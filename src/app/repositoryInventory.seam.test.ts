@@ -62,7 +62,6 @@ describe("IDE-3 nested Diff identity seam", () => {
     });
   });
 
-
   it("does not fall through V1 getFileDiff for a nested Diff", async () => {
     expect(isNestedRepository(nested)).toBe(true);
     const repository = getWorkbenchPorts().repository;

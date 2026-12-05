@@ -6,7 +6,6 @@ import { decodeCommandList } from "../../services/acpCommandsDesktop";
 import { safeItem } from "../../services/acpDesktopResponseItems";
 import ExtensionMessage from "./acp/ExtensionMessage";
 
-
 it("shows get_commands provenance without attributing unrelated resources and searches within 100 rows", () => {
   // Pi 1.5.0 get_commands response, with the fixture root substituted for privacy.
   const list = decodeCommandList({

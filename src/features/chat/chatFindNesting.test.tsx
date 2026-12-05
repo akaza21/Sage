@@ -5,7 +5,6 @@ import { page, textItem } from "./acp/acpProjection.fixture";
 import { findChatMatches } from "./chatFindModel";
 import { chatMatchRanges } from "./chatFindHighlights";
 
-
 it.each([
   "> Note\n\nAfter",
   "1. Run\n\n   ```sh\n   npm install\n   ```\n\n2. After",

@@ -4,7 +4,6 @@ import { expect, it } from "vitest";
 import { page } from "./acp/acpProjection.fixture";
 import { ChatTranscriptTurnSummary } from "./ChatTranscriptFooter";
 
-
 it("says the turn waits on the user instead of counting it as working", () => {
   const turn = {
     ...page("waitingApproval").turns[0],

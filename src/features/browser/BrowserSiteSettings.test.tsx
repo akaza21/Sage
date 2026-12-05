@@ -61,7 +61,6 @@ beforeEach(() => {
   list.mockResolvedValue(view([camera, location]));
 });
 
-
 function renderSettings() {
   render(
     <>

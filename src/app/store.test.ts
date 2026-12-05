@@ -94,7 +94,6 @@ function document(
   };
 }
 
-
 function snapshotB(): BootstrapSnapshot {
   return {
     transitionEpoch: 1,

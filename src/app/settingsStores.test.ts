@@ -415,7 +415,6 @@ function getPorts() {
   return getWorkbenchPorts();
 }
 
-
 function failNthSessionAccessModeWrite(...failed: number[]) {
   const settings = getPorts().settings;
   const write = settings.setSessionAccessModes.bind(settings);

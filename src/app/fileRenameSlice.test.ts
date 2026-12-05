@@ -78,7 +78,6 @@ function result(): RenameProjectFileResult {
   };
 }
 
-
 beforeEach(() => {
   vi.spyOn(projectPort, "persistProjectLayout").mockResolvedValue();
   useWorkbenchStore.setState({

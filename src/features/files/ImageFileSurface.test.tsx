@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { FileSurfaceResourceState } from "./FileSurfaceContent";
 import { canPreviewBinaryImage } from "./filePreviewKind";
 
-
 describe("binary and image file handling", () => {
   it("identifies binary image extensions for the dedicated Image Viewer", () => {
     for (const path of [

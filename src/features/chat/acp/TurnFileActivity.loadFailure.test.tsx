@@ -8,7 +8,6 @@ vi.mock("../ChatNavigation", () => {
   throw new Error("Navigation could not load");
 });
 
-
 it("keeps the incomplete-workspace warning visible if navigation cannot load", async () => {
   const page = snapshotPage();
   page.turns[0].items = [];

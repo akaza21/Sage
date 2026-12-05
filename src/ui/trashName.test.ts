@@ -8,7 +8,6 @@ function onPlatform(platform: string, userAgent = "") {
 }
 
 describe("trashName", () => {
-
   it("says Recycle Bin on Windows", () => {
     onPlatform("Win32");
     expect(trashName()).toBe("Recycle Bin");

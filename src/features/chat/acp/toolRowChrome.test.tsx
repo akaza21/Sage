@@ -22,7 +22,6 @@ function ToolActivityRollup({
 }
 import { WorkedTurnTerminal } from "./WorkedTurnTerminal";
 
-
 type ToolProjectionItem = Extract<AcpItem, { kind: "toolCall" }>;
 
 function tool(

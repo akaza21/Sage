@@ -1,4 +1,10 @@
-import { act, createEvent, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { useRef, useState } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 

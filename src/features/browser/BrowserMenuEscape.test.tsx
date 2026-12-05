@@ -7,7 +7,6 @@ import { BrowserNavigationControls } from "./BrowserNavigationControls";
 
 vi.mock("../../ports/nativeInvoke", () => ({ isTauriRuntime: () => false }));
 
-
 function Pane({
   onExpandedChange,
   onMenuOpenChange,

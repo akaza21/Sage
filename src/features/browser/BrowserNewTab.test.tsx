@@ -3,7 +3,6 @@ import { expect, it, vi } from "vitest";
 import { BrowserNewTab } from "./BrowserNewTab";
 import { BrowserNewTabHistorySections } from "./BrowserNewTabHistory";
 
-
 it("offers Sage tools with real shortcuts and no invented history", () => {
   const onTool = vi.fn();
   const onOpenArtifacts = vi.fn();

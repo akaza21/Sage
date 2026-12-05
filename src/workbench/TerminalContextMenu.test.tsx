@@ -1,9 +1,11 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mountTerminalExtras } from "./TerminalContextMenu";
 
 describe("TerminalContextMenu", () => {
   afterEach(() => {
+    // Unmount before this nested teardown; the global cleanup runs after it.
+    cleanup();
     vi.unstubAllGlobals();
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown })
       .__TAURI_INTERNALS__;

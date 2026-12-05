@@ -6,7 +6,6 @@ import { acpDesktop } from "../../../services/acpDesktop";
 import { PermissionItem } from "./PermissionItem";
 import { getPermissionStatus } from "./statusSemantics";
 
-
 type PermissionProjectionItem = Extract<AcpItem, { kind: "permissionRequest" }>;
 
 function permission(

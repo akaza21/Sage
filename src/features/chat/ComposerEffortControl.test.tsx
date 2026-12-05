@@ -4,7 +4,6 @@ import { useRef, useState } from "react";
 import type { AcpConfigOption } from "../../domain/acpSessionConfig";
 import { ComposerModelControls } from "./ComposerModelControls";
 
-
 function controls(
   option: AcpConfigOption | undefined,
   onSetOption = vi.fn().mockResolvedValue(undefined),

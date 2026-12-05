@@ -7,7 +7,6 @@ import { TurnFileActivity } from "./TurnFileActivity";
 import { snapshotPage } from "../../../app/agentDiff.fixture";
 import { settleLazyModules } from "../../../test/settleLazyModules";
 
-
 it("waits for the dock to mount without creating a duplicate inline file card", async () => {
   const next = snapshotPage();
   const presentation = (container: HTMLElement | null) => (

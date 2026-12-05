@@ -22,7 +22,6 @@ import { loadWorkspaceSearchChecks } from "./workspaceSearchDesktop";
 // each Search settles within one act().
 beforeAll(() => loadWorkspaceSearchChecks());
 
-
 function response(query: string): WorkspaceSearchResponse {
   return {
     requestId: "request-a",

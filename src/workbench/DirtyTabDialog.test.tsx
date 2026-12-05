@@ -1,5 +1,12 @@
 import { deferred } from "../test/factories";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { useEffect, useRef, useState } from "react";
@@ -13,7 +20,6 @@ import {
 import { DirtyTabDialog } from "./DirtyTabDialog";
 
 const initialState = useWorkbenchStore.getState();
-
 
 const fileTabs = [
   {

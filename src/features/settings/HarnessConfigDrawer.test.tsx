@@ -30,7 +30,6 @@ beforeEach(() => {
   ipcMock.invokeNative.mockReset();
 });
 
-
 it("verifies binary override path and renders live version or error feedback", async () => {
   ipcMock.invokeNative
     .mockResolvedValueOnce({

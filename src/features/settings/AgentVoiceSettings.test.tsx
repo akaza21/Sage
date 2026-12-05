@@ -65,7 +65,6 @@ beforeEach(() => {
   });
 });
 
-
 describe("AgentVoiceSettings", () => {
   it("renders model status, lets user trigger download, and updates idle-unload preference", async () => {
     const status = sampleStatus();

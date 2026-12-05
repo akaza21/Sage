@@ -4,7 +4,6 @@ import { useRef, useState } from "react";
 import { ComposerQueuedPrompts } from "./ComposerQueuedPrompts";
 import type { QueuedChatPrompt } from "../../domain/chatOwnership";
 
-
 it("removes queued flow rows and returns focus to their own composer", () => {
   function Chat({ name }: { name: string }) {
     const input = useRef<HTMLTextAreaElement>(null);

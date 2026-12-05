@@ -3,7 +3,6 @@ import { fireEvent, render, screen, act } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { ComposerMenuLoading } from "./ComposerMenuLoading";
 
-
 it.each(["Escape", "Tab", "outside"])(
   "cancels a delayed menu on %s without reopening or stealing focus",
   async (gesture) => {

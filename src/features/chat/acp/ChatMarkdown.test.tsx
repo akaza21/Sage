@@ -25,7 +25,6 @@ vi.mock("../../../app/openAgentArtifact", () => ({
   agentArtifactOwnerIsCurrent: vi.fn().mockReturnValue(true),
 }));
 
-
 describe("ChatMarkdown stream fade", () => {
   it("finishes the fade of blocks present at mount and leaves later blocks to animate", () => {
     const finished: string[] = [];

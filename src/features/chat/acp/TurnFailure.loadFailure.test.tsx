@@ -10,7 +10,6 @@ vi.mock("../../harness/HarnessSignInStatus", () => {
   throw new Error("Harness view could not load");
 });
 
-
 it.each([true, false])(
   "keeps the explanation and remediation when sign-in controls cannot load (retry=%s)",
   async (retry) => {

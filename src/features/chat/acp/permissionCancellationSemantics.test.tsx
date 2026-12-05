@@ -14,7 +14,6 @@ import type {
 } from "../../../domain/acp";
 import { PermissionItem } from "./PermissionItem";
 
-
 type PermissionProjectionItem = Extract<AcpItem, { kind: "permissionRequest" }>;
 
 function cancelledPermission(): PermissionProjectionItem {

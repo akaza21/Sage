@@ -3,7 +3,6 @@ import { expect, it } from "vitest";
 import { Notice } from "./Notice";
 import { StrictMode } from "react";
 
-
 it("announces a warning politely as an inserted alert once per identity and keeps standing warnings quiet", () => {
   const props = { identity: "preview:chat-a", severity: "warning" as const };
   const { container, rerender } = render(

@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { FileEditorHeader } from "./FileEditorHeader";
 
-
 describe("FilePathChips", () => {
   it("renders a bounded chip trail for the open editor path", () => {
     render(

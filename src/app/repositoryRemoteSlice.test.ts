@@ -5,7 +5,6 @@ import type { ProjectRepositoryStatus } from "../domain/workbench";
 import { desktop } from "../services/desktop";
 import { useWorkbenchStore } from "./store";
 
-
 const beforeRepositories: ProjectRepositoryStatus = {
   roots: [
     {

@@ -3,7 +3,6 @@ import { expect, it, vi } from "vitest";
 
 import { SearchablePicker } from "./SearchablePicker";
 
-
 const options = [
   { id: "one", label: "Root A" },
   { id: "two", label: "Root B" },

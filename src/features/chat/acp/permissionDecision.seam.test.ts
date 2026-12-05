@@ -10,7 +10,6 @@ import { PermissionPrompt } from "./PermissionPrompt";
 
 const acpDirectory = path.resolve(import.meta.dirname);
 
-
 type PermissionProjectionItem = Extract<AcpItem, { kind: "permissionRequest" }>;
 
 function waitingPermission(): PermissionProjectionItem {

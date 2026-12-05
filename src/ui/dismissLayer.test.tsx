@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { DismissLayerContext, useDismissLayer } from "./dismissLayer";
 
-
 function Layer({
   name,
   modal,

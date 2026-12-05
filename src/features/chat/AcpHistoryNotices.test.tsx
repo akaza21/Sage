@@ -2,7 +2,6 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { AcpHistoryNotices } from "./AcpHistoryNotices";
 
-
 it("combines unloaded and retained-history limits into one boundary with one suffix", () => {
   const { container } = render(
     <AcpHistoryNotices

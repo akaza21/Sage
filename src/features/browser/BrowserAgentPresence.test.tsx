@@ -3,7 +3,6 @@ import { expect, it, vi } from "vitest";
 
 import { BrowserAgentPresence } from "./BrowserAgentPresence";
 
-
 function renderPresence(userControl: boolean) {
   const handlers = {
     onStop: vi.fn(),

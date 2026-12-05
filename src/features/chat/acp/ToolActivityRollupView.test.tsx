@@ -31,7 +31,6 @@ import {
   toolRollupState,
 } from "./toolActivityRollup";
 
-
 it.each([
   [
     '[path] -NoProfile -Command "Get-Content -LiteralPath README.md"',

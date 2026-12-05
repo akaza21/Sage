@@ -5,7 +5,6 @@ import type { AcpItem } from "../../../domain/acp";
 import { ToolItem } from "./ToolItem";
 import createdFileStandardAcp from "./createdFileStandardAcp.fixture.json";
 
-
 type ToolProjectionItem = Extract<AcpItem, { kind: "toolCall" }>;
 type ToolPresentation = ToolProjectionItem["payload"]["presentation"];
 

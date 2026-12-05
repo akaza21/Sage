@@ -8,7 +8,6 @@ import {
   renderMarkdownPreview,
 } from "./markdownPreview";
 
-
 it.each(
   ["preview", "chat"].flatMap((surface) =>
     [

@@ -9,7 +9,6 @@ import { page, textItem } from "./acpProjection.fixture";
 import { projectRecentAgents } from "../../../workbench/agentArtifactTabPresentation";
 import { ToolItem } from "./ToolItem";
 
-
 it("offers no dead expandDetails prop on Worked rows", () => {
   // Type-level: tsc fails if the public owner accepts the removed prop.
   const { container } = render(

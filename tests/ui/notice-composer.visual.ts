@@ -7,7 +7,7 @@ import {
 
 async function noticeScenario(
   page: Page,
-  state: "checking" | "consent" | "binding" | "build",
+  state: "checking" | "binding" | "build",
 ) {
   await page.setViewportSize({ width: 1280, height: 800 });
   await openScenario(page, "agent-single", "agent");
@@ -18,7 +18,7 @@ async function noticeScenario(
     const { useWorkbenchStore } = await import("/src/app/store.ts");
     installChatChromeFixture("codex", false, "completed");
     const harness = useWorkbenchStore.getState().harnesses[0];
-    if (state === "checking" || state === "consent")
+    if (state === "checking")
       useWorkbenchStore.setState({
         harnesses: [{ ...harness, accountModelDiscovery: true }],
         harnessDiscoveryPhase: state,
@@ -70,44 +70,6 @@ test("checking stays in the harness picker with no chat warning", async ({
     /Checking the Codex account/,
   );
   await expectSurfaceRendered(dialog);
-});
-
-test("consent is local, keyboard reachable, and unmounts on close", async ({
-  page,
-}) => {
-  await noticeScenario(page, "consent");
-  await expect(page.getByText(/stores credentials/)).toHaveCount(0);
-  const trigger = page.getByRole("button", { name: "Harness", exact: true });
-  await trigger.focus();
-  await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "Harness", exact: true });
-  await expect(dialog.getByText(/stores credentials/)).toBeVisible();
-  await expect(trigger).toHaveAttribute(
-    "aria-controls",
-    (await dialog.getAttribute("id"))!,
-  );
-  await expect(
-    page.getByRole("combobox", { name: "Message agent" }),
-  ).toBeEnabled();
-  // Cold loading may leave focus on the option; reverse Tab reaches actions.
-  const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
-  const proceed = dialog.getByRole("button", { name: "Continue", exact: true });
-  if (
-    await dialog
-      .getByRole("option")
-      .evaluate((node) => node === document.activeElement)
-  ) {
-    await page.keyboard.press("Shift+Tab");
-    await expect(cancel).toBeFocused();
-    await page.keyboard.press("Shift+Tab");
-  }
-  await expect(proceed).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(cancel).toBeFocused();
-  await expectSurfaceRendered(dialog);
-  await page.keyboard.press("Escape");
-  await expect(trigger).toBeFocused();
-  await expect(page.getByText(/stores credentials/)).toHaveCount(0);
 });
 
 test("a cold missing binding has one explanation and keyboard recovery", async ({

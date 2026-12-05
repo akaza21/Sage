@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 
 import { MenuPopover } from "./MenuPopover";
 
-
 function Menu({
   items,
   trapFocus,

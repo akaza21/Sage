@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { composerAvailability } from "./ComposerAvailabilityNotice";
 import { ComposerNoticeFrame } from "./ComposerStatusNotices";
 
-
 function renderAvailability(reason: string | null, compact = false) {
   const [described, notices] = composerAvailability({
     reason,

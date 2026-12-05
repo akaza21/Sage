@@ -1,5 +1,11 @@
 import { useState } from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { useStore } from "zustand";
 import { afterEach, expect, it, vi } from "vitest";
 import {

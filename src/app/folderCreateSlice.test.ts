@@ -30,7 +30,6 @@ function result(): CreateProjectFolderResult {
   };
 }
 
-
 beforeEach(() => {
   useWorkbenchStore.setState({
     phase: "ready",

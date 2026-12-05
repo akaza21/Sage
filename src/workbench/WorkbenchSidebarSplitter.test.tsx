@@ -6,7 +6,6 @@ import { resizeWorkbenchSidebar } from "./workbenchSidebarResize";
 
 const WIDTH = { defaultWidth: 360, minWidth: 280, maxWidth: 720 };
 
-
 describe("WorkbenchSidebarSplitter", () => {
   it("keeps the trailing artifact splitter semantic without synthetic hit-target metadata", () => {
     render(

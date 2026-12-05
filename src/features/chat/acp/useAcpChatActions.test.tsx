@@ -1,6 +1,13 @@
 import { deferred } from "../../../test/factories";
 import { composerProblem } from "../ComposerStatusNotices";
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 
@@ -44,7 +51,6 @@ const projectPort = getWorkbenchPorts().project;
 
 const bindingId = "binding-a" as CuratedBindingId;
 const initialWorkbench = useWorkbenchStore.getState();
-
 
 function page(): AcpChatPage {
   return {

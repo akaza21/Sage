@@ -32,7 +32,6 @@ const props: ComposerStatusNoticeProps = {
   imageStatus: null,
 };
 
-
 it("shows a shared failure once while retaining a different image failure", () => {
   render(
     <ComposerStatusNotices

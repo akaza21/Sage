@@ -4,7 +4,6 @@ import { expect, it } from "vitest";
 
 import { useRetainedElement } from "../ui/useRetainedElement";
 
-
 function Host({
   hidden,
   mounted = true,

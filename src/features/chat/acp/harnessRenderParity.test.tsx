@@ -24,7 +24,6 @@ const gaps: Gap[] = parity.gaps;
 
 const HARNESSES = ["claude", "codex", "pi", "acp", "antigravity"] as const;
 
-
 function chatPage({ turnState, items }: Projection): AcpChatPage {
   const base = page(turnState as TurnProjection["state"]);
   base.sessions = [{ id: "session-1", ordinal: 0 } as never];

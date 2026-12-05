@@ -19,7 +19,6 @@ const ref = {
   contentDigest: "a".repeat(64),
 } as AgentDiffRef;
 
-
 describe("ComposerAttachments", () => {
   it("shows a removable page chip with its source URL available for review", () => {
     const page = {

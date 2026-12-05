@@ -9,7 +9,6 @@ import type { AcpItem } from "../../../domain/acp";
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import { TurnFileActivity } from "./TurnFileActivity";
 
-
 it("qualifies same-path files across roots and preserves each saved diff identity", () => {
   const page = snapshotPage();
   const edit = page.turns[0].items[0];

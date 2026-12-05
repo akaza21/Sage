@@ -3,7 +3,6 @@ import { expect, it, vi } from "vitest";
 import type { FileDiff } from "../../domain/workbench";
 import { DiffHunksSplit } from "./DiffHunksSplit";
 
-
 const sampleDiff: FileDiff = {
   resource: { rootId: "root-a", relativePath: "src/app.ts" },
   binary: false,

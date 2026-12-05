@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ProjectGeneration,
@@ -85,6 +85,8 @@ describe("ComposerMcpServers", () => {
   });
 
   afterEach(() => {
+    // Unmount before this nested teardown; the global cleanup runs after it.
+    cleanup();
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
     ipc.inventories = [];
     ipc.reads = 0;

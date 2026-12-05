@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import type { HarnessDefinition } from "../../domain/harness";
 import { HarnessVersionDetails } from "./HarnessVersions";
 
-
 const claude: HarnessDefinition = {
   id: "claude-code",
   name: "Claude Code",

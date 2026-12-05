@@ -43,7 +43,6 @@ type AgentSendResult = Awaited<
   ReturnType<ReturnType<typeof getWorkbenchPorts>["agent"]["sendPrompt"]>
 >;
 
-
 function projection(
   tabs: WorkbenchTab[],
   activeTabId: string,

@@ -3,7 +3,6 @@ import { expect, it } from "vitest";
 import { ComposerNoticeFrame } from "./ComposerStatusNotices";
 import { composerProblem } from "./ComposerStatusNotices";
 
-
 it("renders three channels for the same attachment problem once at its owner", () => {
   render(
     <ComposerNoticeFrame

@@ -3,7 +3,6 @@ import { expect, it } from "vitest";
 import { PickerLogo } from "./PickerLogo";
 import { SageMark } from "./leanIconCore";
 
-
 it.each(["antigravity", "claude", "codex"])(
   "uses the published %s SVG mark as a decorative inline icon",
   (icon) => {

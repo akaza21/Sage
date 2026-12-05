@@ -5,7 +5,6 @@ import { StrictMode } from "react";
 import { ModalDialog } from "./ModalDialog";
 import { nativePageOverlapped } from "./nativePageLayers";
 
-
 describe("ModalDialog", () => {
   it("blocks a distant native Preview for the full modal lifetime", () => {
     const preview = new DOMRect(1400, 100, 500, 700);

@@ -2,7 +2,6 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { ChatGoalControl } from "./ChatGoalControl";
 
-
 it.each([
   ["active", "Pursuing goal"],
   ["paused", "Goal paused"],

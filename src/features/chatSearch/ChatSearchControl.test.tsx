@@ -1,5 +1,12 @@
 import { deferred } from "../../test/factories";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import {
   afterEach,
   beforeAll,
@@ -36,7 +43,6 @@ async function chatResults() {
   return group;
 }
 
-
 const response: ProjectChatSearchResponse = {
   projectId: "project-a",
   projectGeneration: 3,
@@ -63,7 +69,6 @@ const response: ProjectChatSearchResponse = {
 };
 
 describe("ChatSearchControl", () => {
-
   beforeEach(() => {
     closeProjectCreation();
     vi.stubGlobal("matchMedia", () => ({

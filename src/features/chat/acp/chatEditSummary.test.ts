@@ -5,7 +5,6 @@ import type { AcpItem } from "../../../domain/acp";
 import * as agentSummary from "./agentEditSummary";
 import { projectChatEditSummary } from "./chatEditSummary";
 
-
 it("deduplicates missing-resource harness deletions with ledger paths", () => {
   const page = snapshotPage();
   const item = page.turns[0].items[0];

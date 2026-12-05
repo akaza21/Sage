@@ -5,7 +5,6 @@ import type { ProjectRepositoryStatus } from "../domain/workbench";
 import { desktop } from "../services/desktop";
 import { useWorkbenchStore } from "./store";
 
-
 const beforeRepositories: ProjectRepositoryStatus = {
   roots: [
     {
@@ -86,7 +85,6 @@ beforeEach(() => {
     repositories: beforeRepositories,
   });
 });
-
 
 describe("repository commit store", () => {
   it("refuses an empty message without calling git", async () => {

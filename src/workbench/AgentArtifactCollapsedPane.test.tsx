@@ -5,7 +5,6 @@ import { expect, it } from "vitest";
 import type { AcpChatPage, AcpItem, TurnProjection } from "../domain/acp";
 import { AgentArtifactCollapsedPane } from "./AgentArtifactCollapsedPane";
 
-
 function collaboration(
   id: string,
   ordinal: number,

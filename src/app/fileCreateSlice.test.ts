@@ -53,7 +53,6 @@ function result(): CreateProjectFileResult {
   };
 }
 
-
 beforeEach(() => {
   useWorkbenchStore.setState({
     phase: "ready",

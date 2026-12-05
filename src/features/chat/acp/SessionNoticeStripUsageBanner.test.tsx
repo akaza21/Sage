@@ -19,7 +19,6 @@ import {
 import { composerProblem } from "../ComposerStatusNotices";
 import { settleLazyModules } from "../../../test/settleLazyModules";
 
-
 // The session notices as the native projection serializes them.
 const inAnHour = () => Math.floor(Date.now() / 1_000) + 3_600;
 const wire = (level: string, usedPercent: number, resetsAt = inAnHour()) => [

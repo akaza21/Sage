@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 
 import { ResourceStateNotice } from "./ResourceStateNotice";
 
-
 describe("ResourceStateNotice", () => {
   it("renders idle as a quiet status notice without a loader or alert icon", () => {
     render(

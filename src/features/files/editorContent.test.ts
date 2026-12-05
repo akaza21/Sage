@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { contentText, sameContent } from "./editorContent";
 
-
 const text = (value: string) => Text.of(value.split("\n"));
 
 describe("editor content", () => {

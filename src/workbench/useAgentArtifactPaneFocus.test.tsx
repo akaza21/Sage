@@ -6,7 +6,6 @@ import { useAgentArtifactPaneFocus } from "./useAgentArtifactPaneFocus";
 import { BrowserNavigationControls } from "../features/browser/BrowserNavigationControls";
 import { createCodeMirrorEditorRuntime } from "../features/files/CodeMirrorEditorRuntime";
 
-
 function BrowserResourceFixture({
   overlay,
   onExpandedChange,

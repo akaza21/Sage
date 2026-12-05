@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import type { AcpItem, HarnessActivityProjection } from "../../../domain/acp";
 import { HarnessActivity } from "./HarnessActivity";
 
-
 describe("HarnessActivity", () => {
   it("groups bounded child items in a roving keyboard tree", () => {
     const activityLabel =

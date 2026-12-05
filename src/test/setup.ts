@@ -16,6 +16,8 @@ beforeEach(() => {
   resetHarnessModelCache();
 });
 
+// Unmount first: vite.config.ts sets `sequence.hooks: "list"`, so this runs
+// before each test file's own top-level afterEach resets stores or globals.
 afterEach(() => {
   cleanup();
 });

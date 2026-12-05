@@ -24,7 +24,6 @@ import { ComposerTerminalCatch } from "./ComposerTerminalCatch";
 import "./ComposerSlashController";
 import "./ComposerCommandRuntime";
 
-
 const scope = {
   projectId: "project-a" as SageProjectId,
   projectGeneration: "3" as ProjectGeneration,

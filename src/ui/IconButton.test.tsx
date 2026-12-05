@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 
 import { IconButton } from "./IconButton";
 
-
 describe("IconButton", () => {
   it("leaves its name to the shared tooltip instead of a native title", () => {
     render(<IconButton aria-label="Attach files" />);

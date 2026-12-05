@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import type { AcpItem, UserInputQuestion } from "../../../domain/acp";
 import { PermissionItem } from "./PermissionItem";
 
-
 type PermissionProjectionItem = Extract<AcpItem, { kind: "permissionRequest" }>;
 
 const framework: UserInputQuestion = {

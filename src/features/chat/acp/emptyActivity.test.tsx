@@ -5,7 +5,6 @@ import type { AcpItem, TurnProjection } from "../../../domain/acp";
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import { page, textItem } from "./acpProjection.fixture";
 
-
 function renderTurn(state: TurnProjection["state"], items: AcpItem[]) {
   const projection = page(state);
   projection.turns = [

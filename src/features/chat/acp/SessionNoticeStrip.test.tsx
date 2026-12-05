@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { safeSessionNotices } from "../../../services/acpSessionNotices";
 import { SessionNoticeStrip } from "./SessionNoticeStrip";
 
-
 const notices = safeSessionNotices([
   {
     level: "warning",

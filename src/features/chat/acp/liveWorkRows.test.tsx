@@ -10,7 +10,6 @@ import type {
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import { page, textItem } from "./acpProjection.fixture";
 
-
 const answer = (id: string) => ({ ...textItem(), id }) as unknown as AcpItem;
 
 const PROGRESS = "Indexing synthetic docs (1 of 2)";

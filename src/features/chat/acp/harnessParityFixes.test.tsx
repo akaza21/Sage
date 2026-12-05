@@ -12,7 +12,6 @@ import { page, textItem } from "./acpProjection.fixture";
 import { ToolItem } from "./ToolItem";
 import { TurnActivityItem } from "./TurnActivityItem";
 
-
 function makeTool(
   id: string,
   ordinal: number,

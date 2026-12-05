@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { Splitter } from "./Splitter";
 
-
 function renderSplitter() {
   const onPointerResize = vi.fn();
   const onKeyResize = vi.fn();

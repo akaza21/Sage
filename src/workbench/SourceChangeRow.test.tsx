@@ -39,7 +39,6 @@ vi.mock("../features/git/conflictPresentation", async (importOriginal) => ({
   sourceChangeStatusChip,
 }));
 
-
 const resource = {
   rootId: "root-a",
   relativePath: "src/main.ts",

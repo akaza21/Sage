@@ -5,7 +5,6 @@ import type { AcpItem, ToolPresentation } from "../../../domain/acp";
 
 import { ToolItem } from "./ToolItem";
 
-
 type ToolProjectionItem = Extract<AcpItem, { kind: "toolCall" }>;
 
 function tool(

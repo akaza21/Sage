@@ -28,7 +28,6 @@ function ToolActivityRollup({
   );
 }
 
-
 it("removes dead partial chrome and turns the always-visible row chevron when open", async () => {
   const css = await readFile("src/features/chat/acp/acp-chat.css", "utf8");
   const detailCss = await readFile(

@@ -28,7 +28,6 @@ function header(): HTMLElement {
   return found;
 }
 
-
 describe("turn terminal reason", () => {
   it("keeps the failed status chip separate from the single failure cause", async () => {
     await renderTurn("failed", { kind: "harnessExited" });

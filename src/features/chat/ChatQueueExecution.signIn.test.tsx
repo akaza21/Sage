@@ -17,7 +17,6 @@ const pageEndingWith = (turn: object) =>
     ],
   }) as unknown as AcpChatPage;
 
-
 it("holds a queued prompt after a sign-in failure until a newer turn replaces it", () => {
   const submit = vi.fn(async () => "applied" as const);
   const updateQueuedPrompt = vi.fn();

@@ -1,4 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const port = vi.hoisted(() => ({
@@ -36,7 +42,6 @@ beforeEach(() => {
   port.get.mockResolvedValue({ path: null, available: false });
   port.reset.mockResolvedValue({ path: null, available: false });
 });
-
 
 const change = () => screen.getByRole("button", { name: "Change…" });
 const reset = () => screen.getByRole("button", { name: "Reset" });

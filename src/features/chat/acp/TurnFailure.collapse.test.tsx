@@ -4,7 +4,6 @@ import { expect, it } from "vitest";
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import { page } from "./acpProjection.fixture";
 
-
 it("collapses a failure a later turn completed after, and dismissing it keeps it hidden", () => {
   const failed = page("failed", {
     kind: "authRequired",

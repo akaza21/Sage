@@ -104,7 +104,6 @@ function page(
   };
 }
 
-
 async function nextMicrotask(): Promise<void> {
   await Promise.resolve();
   await Promise.resolve();

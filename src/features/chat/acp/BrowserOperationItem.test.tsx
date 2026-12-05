@@ -13,7 +13,6 @@ function BrowserOperationItem({
   return <BrowserOperations operations={[operation]} collapsed={0} />;
 }
 
-
 it("reads a call refused while the user holds the tab as paused, not blocked", () => {
   const { rerender } = render(
     <BrowserOperationItem

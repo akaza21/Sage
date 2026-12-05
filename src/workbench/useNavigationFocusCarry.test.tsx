@@ -2,7 +2,6 @@ import { act, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { useNavigationFocusCarry } from "./useNavigationFocusCarry";
 
-
 // The folded rail loads lazily: right after a fold only its empty fallback is
 // mounted, and the rail itself arrives in a later commit.
 function Rail({ collapsed, loaded }: { collapsed: boolean; loaded: boolean }) {

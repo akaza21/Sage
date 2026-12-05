@@ -4,7 +4,6 @@ import type { AcpItem } from "../../../domain/acp";
 import { AcpChatPresentation } from "./AcpChatPresentation";
 import { page } from "./acpProjection.fixture";
 
-
 it("shows Editing files only while a genuinely active owned edit is in flight", () => {
   const projection = page("running");
   const edit = {

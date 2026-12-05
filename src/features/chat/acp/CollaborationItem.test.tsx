@@ -10,7 +10,6 @@ import {
 } from "../../../app/subagentPaneStore";
 import { CollaborationItem } from "./CollaborationItem";
 
-
 describe("CollaborationItem", () => {
   it.each(["running", "completed"])(
     "names a non-BMP %s child beside its neutral icon, never its initial",
