@@ -182,7 +182,10 @@ export default tseslint.config(
   },
   {
     files: ["src/**/*.{ts,tsx}"],
-    ignores: ["src/**/*.{test,spec,fixture}.{ts,tsx}"],
+    ignores: [
+      "src/**/*.{test,spec,fixture}.{ts,tsx}",
+      "src/react-import-policy-fixture.ts",
+    ],
     languageOptions: {
       parserOptions: {
         projectService: true,
