@@ -65,7 +65,7 @@ async fn websocket_handshake_rejects_foreign_host_and_origin_and_consumed_or_bus
                     let (stream, _) = accepted.unwrap();
                     let access = access.clone();
                     tasks.spawn(async move {
-                        if let Ok((mut socket, _lease)) = accept(stream, &access).await {
+                        if let Ok((BridgeSocket(mut socket), _lease)) = accept(stream, &access).await {
                             while let Some(Ok(message)) = socket.next().await {
                                 if message.is_close() { break; }
                             }
@@ -144,8 +144,7 @@ async fn reconnect_preserves_in_flight_body_budget_until_operations_respond() {
 }
 
 async fn reconnect_admission(pending: usize, request_bytes: usize, rejection: &str) {
-    use super::super::protocol::{MAX_PENDING, Outbound, PendingInvoke, Request};
-    use tauri::ipc::{InvokeResponse, InvokeResponseBody};
+    use super::super::protocol::{BridgeResponse, MAX_PENDING, Outbound, PendingInvoke, Request};
     use tokio::sync::{mpsc, watch};
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -160,7 +159,7 @@ async fn reconnect_admission(pending: usize, request_bytes: usize, rejection: &s
     let server = tokio::spawn(async move {
         loop {
             let (stream, _) = listener.accept().await.unwrap();
-            let (mut socket, session) = accept(stream, &access).await.unwrap();
+            let (BridgeSocket(mut socket), session) = accept(stream, &access).await.unwrap();
             let (sender, mut receiver) = mpsc::channel(MAX_PENDING);
             let (stop, _cancelled) = watch::channel(false);
             let output = Outbound::new(sender, stop);
@@ -235,7 +234,7 @@ async fn reconnect_admission(pending: usize, request_bytes: usize, rejection: &s
     outstanding
         .pop()
         .unwrap()
-        .respond(InvokeResponse::Ok(InvokeResponseBody::Json("null".into())));
+        .respond(BridgeResponse::Json("null".into()));
     reload
         .send(Message::Text(
             r#"{"id":101,"cmd":"pick_project_source_folder"}"#.into(),
@@ -246,9 +245,7 @@ async fn reconnect_admission(pending: usize, request_bytes: usize, rejection: &s
         .await
         .unwrap()
         .unwrap()
-        .respond(InvokeResponse::Ok(InvokeResponseBody::Json(
-            "\"selected-folder\"".into(),
-        )));
+        .respond(BridgeResponse::Json("\"selected-folder\"".into()));
     assert_eq!(
         response(&mut reload).await,
         serde_json::json!({"id":101,"ok":"selected-folder"})
@@ -301,7 +298,7 @@ async fn authentication_promotion_preserves_a_pipelined_invoke() {
     );
     let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
-        let (mut socket, _session) = accept(stream, &access).await.unwrap();
+        let (BridgeSocket(mut socket), _session) = accept(stream, &access).await.unwrap();
         assert_eq!(
             socket.next().await.unwrap().unwrap().into_text().unwrap(),
             r#"{"id":1,"cmd":"get_bootstrap_snapshot"}"#
@@ -352,7 +349,7 @@ async fn websocket_accepts_maximum_image_and_exact_bound_but_rejects_one_byte_ov
     );
     let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
-        let (mut socket, _lease) = accept(stream, &access).await.unwrap();
+        let (BridgeSocket(mut socket), _lease) = accept(stream, &access).await.unwrap();
         let image = socket.next().await.unwrap().unwrap().into_text().unwrap();
         let upload: super::super::protocol::Request = serde_json::from_str(&image).unwrap();
         assert_eq!(upload.cmd, "upload_chat_image");

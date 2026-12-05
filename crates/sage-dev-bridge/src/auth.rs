@@ -11,7 +11,7 @@ pub(super) struct Credentials {
     pub session: Option<String>,
 }
 
-pub(super) struct Pairing {
+pub struct Pairing {
     code: Option<String>,
     session: Option<String>,
     active: bool,
@@ -40,7 +40,10 @@ impl Pairing {
         self.active
     }
 
-    pub fn authenticate(&mut self, credentials: Credentials) -> Result<String, &'static str> {
+    pub(crate) fn authenticate(
+        &mut self,
+        credentials: Credentials,
+    ) -> Result<String, &'static str> {
         if self.active {
             return Err("pairing refused");
         }
@@ -80,7 +83,7 @@ fn constant_eq(expected: &str, candidate: &str) -> bool {
     expected.as_bytes().ct_eq(candidate.as_bytes()).into()
 }
 
-pub(super) fn random_secret() -> std::io::Result<String> {
+pub fn random_secret() -> std::io::Result<String> {
     let mut bytes = [0_u8; 32];
     getrandom::fill(&mut bytes)
         .map_err(|_| std::io::Error::other("bridge randomness unavailable"))?;

@@ -5,9 +5,14 @@ use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
-use tauri::ipc::{InvokeResponse, InvokeResponseBody};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio_tungstenite::tungstenite::Message;
+
+pub enum BridgeResponse {
+    Json(String),
+    Raw(Vec<u8>),
+    Err(Value),
+}
 
 // Reserve 20 decimal digits for each of the two counters.
 const MAX_UPLOAD_METADATA_BYTES: usize =
@@ -22,13 +27,11 @@ pub(super) const OUTBOUND_FRAMES: usize = 1024;
 pub(super) const MAX_QUEUED_BYTES: usize = 16 * 1024 * 1024;
 pub(super) const MAX_PENDING: usize = 64;
 pub(super) const MAX_PENDING_BYTES: usize = 64 * 1024 * 1024;
-pub(super) const MAX_LISTENERS: usize = 128;
-
-include!(concat!(env!("OUT_DIR"), "/bridge_commands.rs"));
+pub const MAX_LISTENERS: usize = 128;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Request {
+pub struct Request {
     pub id: u32,
     pub cmd: String,
     #[serde(default)]
@@ -49,8 +52,8 @@ struct EventFrame<'a> {
     payload: &'a RawValue,
 }
 
-pub(super) fn admits_command(command: &str) -> bool {
-    COMMANDS.contains(&command)
+pub fn admits_command(registered_commands: &[&str], command: &str) -> bool {
+    registered_commands.contains(&command)
         || matches!(
             command,
             "plugin:event|listen" | "plugin:event|unlisten" | "plugin:event|emit"
@@ -58,13 +61,13 @@ pub(super) fn admits_command(command: &str) -> bool {
 }
 
 #[derive(Clone)]
-pub(super) struct Outbound {
+pub struct Outbound {
     sender: mpsc::Sender<Message>,
     stop: watch::Sender<bool>,
     queued_bytes: Arc<AtomicUsize>,
 }
 
-pub(super) struct PendingInvoke {
+pub struct PendingInvoke {
     id: u32,
     output: Outbound,
     _permit: OwnedSemaphorePermit,
@@ -72,7 +75,7 @@ pub(super) struct PendingInvoke {
 }
 
 impl PendingInvoke {
-    pub fn respond(self, response: InvokeResponse) {
+    pub fn respond(self, response: BridgeResponse) {
         self.output.respond(self.id, response);
     }
 }
@@ -149,9 +152,9 @@ impl Outbound {
         self.send(json!({ "id": id, "err": message }));
     }
 
-    pub fn respond(&self, id: u32, response: InvokeResponse) {
+    pub fn respond(&self, id: u32, response: BridgeResponse) {
         match response {
-            InvokeResponse::Ok(InvokeResponseBody::Json(text)) => {
+            BridgeResponse::Json(text) => {
                 if text.len() > MAX_MESSAGE_BYTES {
                     self.error(id, "response exceeds bridge message limit");
                 } else {
@@ -163,7 +166,7 @@ impl Outbound {
             }
             // Binary bodies (such as image bytes) travel as a binary frame led by
             // the request id, so the page receives an ArrayBuffer as in the app.
-            InvokeResponse::Ok(InvokeResponseBody::Raw(bytes)) => {
+            BridgeResponse::Raw(bytes) => {
                 if bytes.len() + 4 > MAX_MESSAGE_BYTES {
                     self.error(id, "response exceeds bridge message limit");
                 } else {
@@ -173,7 +176,7 @@ impl Outbound {
                     self.enqueue(Message::Binary(frame.into()));
                 }
             }
-            InvokeResponse::Err(error) => self.send(json!({"id":id,"err":error.0})),
+            BridgeResponse::Err(error) => self.send(json!({"id":id,"err":error})),
         }
     }
 
@@ -212,6 +215,7 @@ mod tests {
 
     #[test]
     fn gate_admits_registered_commands_and_only_the_three_event_commands() {
+        let registered = ["get_bootstrap_snapshot", "persist_project_layout_and_close"];
         for command in [
             "get_bootstrap_snapshot",
             "persist_project_layout_and_close",
@@ -219,7 +223,7 @@ mod tests {
             "plugin:event|unlisten",
             "plugin:event|emit",
         ] {
-            assert!(admits_command(command), "{command}");
+            assert!(admits_command(&registered, command), "{command}");
         }
         for command in [
             "missing_command",
@@ -229,7 +233,7 @@ mod tests {
             "plugin:event|emit_to",
             "plugin:event|listen_extra",
         ] {
-            assert!(!admits_command(command), "{command}");
+            assert!(!admits_command(&registered, command), "{command}");
         }
     }
 
@@ -287,26 +291,17 @@ mod tests {
         let (sender, mut receiver) = mpsc::channel(3);
         let (stop, _) = watch::channel(false);
         let output = Outbound::new(sender, stop);
-        output.respond(
-            7,
-            InvokeResponse::Ok(InvokeResponseBody::Json("[1,2,3]".into())),
-        );
+        output.respond(7, BridgeResponse::Json("[1,2,3]".into()));
         assert_eq!(
             text(receiver.recv().await.unwrap()),
             r#"{"id":7,"ok":[1,2,3]}"#
         );
-        output.respond(
-            8,
-            InvokeResponse::Ok(InvokeResponseBody::Json("a".repeat(MAX_MESSAGE_BYTES + 1))),
-        );
+        output.respond(8, BridgeResponse::Json("a".repeat(MAX_MESSAGE_BYTES + 1)));
         assert_eq!(
             text(receiver.recv().await.unwrap()),
             r#"{"id":8,"err":"response exceeds bridge message limit"}"#
         );
-        output.respond(
-            9,
-            InvokeResponse::Ok(InvokeResponseBody::Raw(vec![0x89, b'P', b'N', b'G'])),
-        );
+        output.respond(9, BridgeResponse::Raw(vec![0x89, b'P', b'N', b'G']));
         assert_eq!(
             receiver.recv().await.unwrap(),
             Message::Binary(vec![0, 0, 0, 9, 0x89, b'P', b'N', b'G'].into())

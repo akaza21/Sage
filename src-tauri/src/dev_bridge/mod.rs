@@ -1,10 +1,6 @@
-mod auth;
 mod client;
-mod connection;
-mod handshake_io;
-mod protocol;
-mod run_record;
-mod transport;
+
+use sage_dev_bridge::{auth, run_record, transport};
 
 use std::{
     io,

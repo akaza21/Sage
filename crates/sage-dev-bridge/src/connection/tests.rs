@@ -1,5 +1,5 @@
 use super::*;
-use crate::dev_bridge::{
+use crate::{
     auth::Pairing,
     transport::{self, Access},
 };
@@ -47,7 +47,7 @@ async fn fixture(
         let (stream, _) = server_listener.accept().await.unwrap();
         let (socket, session) = transport::accept(stream, &server_access).await.unwrap();
         run_with_timeout(
-            socket,
+            socket.0,
             session,
             |event, session, output| match event {
                 SessionEvent::Request(request, _) => {

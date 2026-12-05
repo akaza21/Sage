@@ -31,7 +31,9 @@ enum CloseRequest {
     Forwarded,
 }
 
-pub(super) struct Access {
+pub struct BridgeSocket(pub(crate) WebSocketStream<TcpStream>);
+
+pub struct Access {
     host: String,
     origin: String,
     pairing: Arc<Mutex<Pairing>>,
@@ -68,7 +70,7 @@ impl Access {
     }
 }
 
-pub(super) struct Session {
+pub struct Session {
     _lease: Lease,
     permits: Arc<Semaphore>,
     body_permits: Arc<Semaphore>,
@@ -149,10 +151,7 @@ impl Callback for UpgradeGuard<'_> {
     }
 }
 
-pub(super) async fn accept(
-    stream: TcpStream,
-    access: &Access,
-) -> Result<(WebSocketStream<TcpStream>, Session), ()> {
+pub async fn accept(stream: TcpStream, access: &Access) -> Result<(BridgeSocket, Session), ()> {
     let config = socket_config(256).read_buffer_size(256);
     let handshake = async {
         let mut socket = accept_hdr_async_with_config(
@@ -187,7 +186,7 @@ pub(super) async fn accept(
             .await
             .map_err(|_| ())?;
         let socket = HandshakeIo::promote(socket, socket_config(MAX_MESSAGE_BYTES)).await;
-        Ok((socket, client))
+        Ok((BridgeSocket(socket), client))
     };
     tokio::time::timeout(Duration::from_secs(2), handshake)
         .await

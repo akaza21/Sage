@@ -27,7 +27,7 @@ struct Record<'a> {
     code: Option<&'a str>,
 }
 
-pub(super) struct RunRecord {
+pub struct RunRecord {
     path: PathBuf,
     run: String,
     port: u16,
@@ -83,7 +83,7 @@ fn private_file() -> fs::OpenOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dev_bridge::auth::{Credentials, Pairing};
+    use crate::auth::{Credentials, Pairing};
 
     fn read(path: &Path) -> serde_json::Value {
         serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
