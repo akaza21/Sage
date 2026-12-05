@@ -36,35 +36,39 @@ export type WorkbenchSlots = {
   preloadChatRowMenu: () => Promise<unknown>;
 };
 
-let registeredSlots: WorkbenchSlots | null = null;
+let registeredSlots: Partial<WorkbenchSlots> = {};
 
-export function registerWorkbenchSlots(slots: WorkbenchSlots): void {
-  registeredSlots = slots;
+export function registerWorkbenchSlots(slots: Partial<WorkbenchSlots>): void {
+  registeredSlots = { ...registeredSlots, ...slots };
+}
+
+export function resetWorkbenchSlotsForTest(): void {
+  registeredSlots = {};
 }
 
 export function WorkbenchPlanSummaryChip({ item }: { item: PlanItem }) {
-  const Component = registeredSlots?.PlanSummaryChip;
+  const Component = registeredSlots.PlanSummaryChip;
   return Component ? <Component item={item} /> : null;
 }
 
 export function WorkbenchNewChatButton() {
-  const Component = registeredSlots?.NewChatButton;
+  const Component = registeredSlots.NewChatButton;
   return Component ? <Component /> : null;
 }
 
 export function WorkbenchSourceBranchList(props: SourceBranchListSlotProps) {
-  const Component = registeredSlots?.SourceBranchList;
+  const Component = registeredSlots.SourceBranchList;
   return Component ? <Component {...props} /> : (props.fallback ?? null);
 }
 
 export function preloadWorkbenchBranchList(): Promise<unknown> {
-  return registeredSlots
+  return registeredSlots.preloadBranchList
     ? registeredSlots.preloadBranchList()
     : Promise.resolve();
 }
 
 export function WorkbenchBrowserMenuPinControl(props: BrowserMenuPinSlotProps) {
-  const Component = registeredSlots?.BrowserMenuPinControl;
+  const Component = registeredSlots.BrowserMenuPinControl;
   return Component ? (
     <Component {...props} />
   ) : (
@@ -75,7 +79,7 @@ export function WorkbenchBrowserMenuPinControl(props: BrowserMenuPinSlotProps) {
 }
 
 export function preloadWorkbenchChatRowMenu(): Promise<unknown> {
-  return registeredSlots
+  return registeredSlots.preloadChatRowMenu
     ? registeredSlots.preloadChatRowMenu()
     : Promise.resolve();
 }
