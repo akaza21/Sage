@@ -169,7 +169,7 @@ export function AgentBrowserSettings() {
           title="Browsing data"
           description="Clear browser history, cookies and site storage. All browser tabs close and agent browser access is revoked; Sage and Preview data stay intact."
         >
-          <BrowserClearData />
+          <BrowserClearData buttonClassName="button button--compact" />
         </SettingsRow>
       </div>
       <p>
