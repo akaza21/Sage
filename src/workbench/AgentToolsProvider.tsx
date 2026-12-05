@@ -11,7 +11,7 @@ import {
   type AgentTool,
 } from "../shared/state/agentToolsContext";
 import { useWorkbenchStore } from "../app/store";
-import { lazyParts } from "../features/chat/lazyParts";
+import { lazyParts } from "../ui/lazyPartsFactory";
 import type * as NewTabChunk from "../features/browser/BrowserNewTab";
 import {
   pinnedAgentChatOwner,

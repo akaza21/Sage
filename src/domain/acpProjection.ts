@@ -33,7 +33,7 @@ import type {
   AcpCapabilitySet,
   AcpPageCursor,
   AcpItemIdentity,
-} from "./acp";
+} from "./acpPrimitives";
 import type { PermissionState } from "./acpPermission";
 import type { ResourceRef } from "./workbench";
 

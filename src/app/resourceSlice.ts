@@ -1,3 +1,4 @@
+import type { ResourceSlice } from "./storeSliceTypes";
 import type { StateCreator } from "zustand";
 
 import { errorMessage } from "../domain/errors";
@@ -10,12 +11,7 @@ import {
   resourceKey,
   sameResource,
 } from "../domain/resourceIdentity";
-import type {
-  DirectoryListing,
-  FileDiff,
-  RepositoryRef,
-  ResourceRef,
-} from "../domain/workbench";
+import type { RepositoryRef, ResourceRef } from "../domain/workbench";
 import { editorNavigationUpdate } from "./editorNavigation";
 import { matchesResourceIntent } from "./projectIntent";
 import {
@@ -26,7 +22,7 @@ import { boundedExpandedUpdate } from "./resourceStateHelpers";
 import { resourceTabUpdate } from "./resourceTabs";
 import { useAgentArtifactAdmissionStore } from "./agentArtifactAdmissionStore";
 import { useAgentArtifactFollowStore } from "./agentArtifactFollowStore";
-import type { ResourceState, WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 function forgetRemovedResourceAdmissions(
   before: readonly { id: string; kind: string }[],
@@ -42,29 +38,6 @@ function forgetRemovedResourceAdmissions(
       useAgentArtifactFollowStore.getState().forgetTab(tab.id);
     }
   }
-}
-
-export interface ResourceSlice {
-  directoryListings: Record<string, ResourceState<DirectoryListing>>;
-  expandedDirectories: Record<string, boolean>;
-  diffs: Record<string, ResourceState<FileDiff>>;
-  requestGenerations: Record<string, number>;
-  requestIntentSequence: number;
-  openDiff: (
-    resource: ResourceRef,
-    repository?: RepositoryRef,
-    diffRef?: AgentDiffRef,
-  ) => Promise<void>;
-  openFile: (resource: ResourceRef) => Promise<void>;
-  loadDirectory: (resource: ResourceRef, refresh?: boolean) => Promise<void>;
-  toggleDirectory: (resource: ResourceRef) => void;
-  selectDirectory: (resource: ResourceRef) => void;
-  revealFile: (resource: ResourceRef) => Promise<void>;
-  loadDiff: (
-    resource: ResourceRef,
-    repository?: RepositoryRef,
-    diffRef?: AgentDiffRef,
-  ) => Promise<void>;
 }
 
 export { MAX_CACHED_DIRECTORIES } from "./directoryLoad";

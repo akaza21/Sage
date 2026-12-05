@@ -18,7 +18,7 @@ import type {
 import type { AcpChatPage } from "../domain/acpProjection";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
 import type { WorkbenchTab } from "../domain/workbench";
-import { lazyParts } from "../features/chat/lazyParts";
+import { lazyParts } from "../ui/lazyPartsFactory";
 import { RetainedActivity } from "../ui/RetainedActivity";
 import {
   AgentArtifactPaneControls,

@@ -10,8 +10,8 @@ import {
   type TextFile,
   type WorkspaceEntry,
 } from "../../../src/domain/workbench";
+import { createInjectedEditorWatchDelivery } from "../../../src/domain/editorWatchDelivery";
 import {
-  createInjectedEditorWatchDelivery,
   type EditorExternalWatchNotice,
   type EditorWatchSubscription,
 } from "../../../src/domain/editorWatch";

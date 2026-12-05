@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { lazyParts } from "../lazyParts";
+import { lazyParts } from "../../../ui/lazyPartsFactory";
 import type * as ChromeChunk from "./ComposerChrome";
 
 const ChromePart = lazyParts<typeof ChromeChunk>(

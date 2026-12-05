@@ -1,3 +1,9 @@
+import type {
+  RepositoryInventoryPhase,
+  RepositoryInventorySlice,
+  RepositoryStatusPhase,
+} from "./storeRepositorySliceTypes";
+export type { RepositoryInventoryPhase, RepositoryStatusPhase };
 import type { StateCreator } from "zustand";
 
 import {
@@ -5,42 +11,10 @@ import {
   rootRepositoryStatus,
   sameRepository,
 } from "../domain/repositoryInventory";
-import type {
-  RepositoryRef,
-  RepositorySummary,
-  RootRepositoryStatus,
-} from "../domain/workbench";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { matchesProjectIntent, nextProjectGeneration } from "./projectIntent";
 import { hasFileMoveOrTransition } from "./projectProjection";
-import type { WorkbenchState } from "./store";
-
-export type RepositoryInventoryPhase = "idle" | "loading" | "ready" | "error";
-export type RepositoryStatusPhase = "idle" | "loading" | "ready" | "error";
-
-export interface RepositoryInventorySlice {
-  repositoryInventoryPhase: RepositoryInventoryPhase;
-  repositoryInventoryError: string | null;
-  repositoryRefs: RepositoryRef[];
-  /** Folder-of-repositories rows; empty when the root is itself a repository. */
-  repositorySummaries: RepositorySummary[];
-  repositoryDiscoveryTruncated: boolean;
-  repositoryInventoryProjectScope: string | null;
-  repositoryInventoryRequestGeneration: number;
-  selectedRepository: RepositoryRef | null;
-  selectedRepositoryStatus: RootRepositoryStatus | null;
-  repositoryStatusPhase: RepositoryStatusPhase;
-  repositoryStatusError: string | null;
-  repositoryStatusRequestGeneration: number;
-  /** `background` keeps the shown list and changes until fresh ones arrive. */
-  loadRepositoryInventory: (options?: {
-    background?: boolean;
-  }) => Promise<void>;
-  selectRepository: (
-    repository: RepositoryRef,
-    options?: { background?: boolean },
-  ) => Promise<void>;
-}
+import type { WorkbenchState } from "./storeTypes";
 
 const CLEARED_REPO_STATUS = {
   selectedRepositoryStatus: null,

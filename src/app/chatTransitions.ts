@@ -22,7 +22,7 @@ import {
   projectChatOwnership,
   projectOptimisticActiveChat,
 } from "./chatOwnershipProjection";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 export type ProjectionOutcome = "committed" | "unchanged" | "diverged";
 

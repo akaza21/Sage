@@ -16,7 +16,7 @@ import type {
 import { formatElapsedSeconds } from "../../domain/duration";
 import "../../styles/chat-goal.css";
 import type * as GoalContentChunk from "./GoalDetails";
-import { lazyParts } from "./lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 const GoalContent = lazyParts<typeof GoalContentChunk>(
   () => import("./GoalDetails"),
 );

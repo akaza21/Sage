@@ -1,20 +1,10 @@
-import type {
-  ProjectGeneration,
-  ProjectionRevision,
-  RuntimeEpoch,
-  SageAgentSessionId,
-  SageChatId,
-  SageItemId,
-  SageProjectId,
-  SageTurnId,
-} from "./acp";
+import type { ProjectGeneration, ProjectionRevision } from "./acpPrimitives";
+import type { AgentDiffRef } from "./agentDiffIdentity";
 import { boundedIdentifier, decimalU64Counter, isRecord } from "./guards";
 import { utf8ByteLength } from "./text";
 
-export {
-  AGENT_DIFF_SIDE_BYTES,
-  MAX_AGENT_DIFFS_PER_TURN,
-} from "./agentDiffIdentity";
+export type { AgentDiffRef } from "./agentDiffIdentity";
+export { AGENT_DIFF_SIDE_BYTES } from "./agentDiffIdentity";
 
 export type FilePairMetadata =
   | {
@@ -38,21 +28,6 @@ export type FilePairMetadata =
       newBytes: number;
       contentDigest: string;
     };
-
-/** Immutable placement identity; durable tabs retain these fields, never text. */
-export interface AgentDiffRef {
-  projectId: SageProjectId;
-  chatId: SageChatId;
-  sessionId: SageAgentSessionId;
-  runtimeEpoch: RuntimeEpoch;
-  turnId: SageTurnId;
-  itemId: SageItemId;
-  diffOrdinal: 0;
-  snapshotRevision: string;
-  rootId: string;
-  relativePath: string;
-  contentDigest: string;
-}
 
 export interface GetAgentDiffRequest extends AgentDiffRef {
   projectGeneration: ProjectGeneration;

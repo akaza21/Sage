@@ -1,28 +1,13 @@
+import type {
+  FileLocationNavigationRequest,
+  FileNavigationSlice,
+  FileNavigationTarget,
+} from "./storeSliceTypes";
+export type { FileLocationNavigationRequest, FileNavigationTarget };
 import type { StateCreator } from "zustand";
 
-import type { ResourceRef } from "../domain/workbench";
-import type { FileNavigationSelectionIntent } from "../features/files/fileNavigation";
 import { matchesActiveTabIntent, matchesResourceIntent } from "./projectIntent";
-import type { WorkbenchState } from "./store";
-
-export interface FileLocationNavigationRequest {
-  projectId: string;
-  transitionEpoch: number;
-  resource: ResourceRef;
-  lineNumber: number;
-  columnNumber: number;
-  selection: FileNavigationSelectionIntent;
-}
-
-export interface FileNavigationTarget extends FileLocationNavigationRequest {
-  projectGeneration: number;
-}
-
-export interface FileNavigationSlice {
-  fileNavigationTarget: FileNavigationTarget | null;
-  consumeFileNavigationTarget: (target: FileNavigationTarget) => void;
-  openFileLocation: (request: FileLocationNavigationRequest) => Promise<void>;
-}
+import type { WorkbenchState } from "./storeTypes";
 
 const MAX_NAVIGATION_IDENTIFIER_BYTES = 512;
 const MAX_NAVIGATION_PATH_BYTES = 16 * 1024;

@@ -1,8 +1,8 @@
+import type { ProjectSlice } from "./storeSliceTypes";
 import type { StateCreator } from "zustand";
 
 import type {
   BootstrapSnapshot,
-  CreateProjectRequest,
   ProjectTransitionResult,
 } from "../domain/workbench";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
@@ -18,24 +18,10 @@ import {
   hasFileMoveOrTransition,
 } from "./projectProjection";
 import { loadProjectProjection } from "./projectProjectionLoader";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 import { closeLiveWorkbench } from "./workbenchClose";
 import { hasActiveAcpTurn } from "./acpProjectionRegistry";
 import { selectProjectSwitchBlocked } from "./workbenchSelectors";
-
-export interface ProjectSlice {
-  projectGeneration: number;
-  chatLayoutEpoch: number;
-  nativeTransitionEpoch: number;
-  projectTransitioning: boolean;
-  initialize: () => Promise<void>;
-  persistLayout: () => Promise<void>;
-  closeWorkbench: () => Promise<void>;
-  createProject: (request: CreateProjectRequest) => Promise<boolean>;
-  ensureLocalProject: () => Promise<void>;
-  addProjectRoot: () => Promise<void>;
-  switchProject: (projectId: string) => Promise<void>;
-}
 
 const MAX_COMMITTED_BOOTSTRAP_ATTEMPTS = 2;
 

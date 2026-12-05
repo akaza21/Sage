@@ -7,7 +7,7 @@ import type {
 } from "../domain/acp";
 import { errorMessage } from "../domain/errors";
 import { resetHarnessModelCache } from "./harnessModelCache";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 type Set = (partial: Partial<WorkbenchState>) => void;
 type Get = () => WorkbenchState;

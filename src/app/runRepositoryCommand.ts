@@ -10,7 +10,7 @@ import {
   repositoryBusy,
 } from "./projectIntent";
 import { shareRepositoryStatus } from "./shareRepositoryStatus";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 type OperationSlot =
   | "repositoryCheckout"

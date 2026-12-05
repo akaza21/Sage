@@ -11,7 +11,7 @@ import {
 import { browserTabTitle } from "../domain/browserTabTitle";
 import { matchesProjectIntent } from "./projectIntent";
 import { positionTab } from "./tabState";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 import { reconcileNativeClosedBrowserTabs } from "./tabClosing";
 
 /** A Windows native child is already a live hidden page holding a tab slot;

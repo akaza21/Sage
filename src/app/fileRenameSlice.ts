@@ -1,24 +1,7 @@
+import type { FileRenameSlice } from "./storeSliceTypes";
 import type { StateCreator } from "zustand";
 
-import type { ResourceRef } from "../domain/workbench";
-import type { WorkbenchState } from "./store";
-
-export interface FileRenameSlice {
-  fileRenameInFlight: boolean;
-  fileRenameError: string | null;
-  fileRenameNotice: string | null;
-  fileRenameRequestGeneration: number;
-  clearFileRenameError: () => void;
-  renameProjectFile: (
-    source: ResourceRef,
-    basename: string,
-    releaseOpenFile?: boolean,
-  ) => Promise<boolean>;
-  renameProjectFolder: (
-    source: ResourceRef,
-    basename: string,
-  ) => Promise<boolean>;
-}
+import type { WorkbenchState } from "./storeTypes";
 
 const actions = () => import("./fileRenameActions");
 

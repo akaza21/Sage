@@ -1,3 +1,9 @@
+import type {
+  RepositoryCommit,
+  RepositoryCommitError,
+  RepositoryCommitSlice,
+} from "./storeRepositorySliceTypes";
+export type { RepositoryCommit, RepositoryCommitError };
 import type { StateCreator } from "zustand";
 
 import { errorMessage } from "../domain/errors";
@@ -10,34 +16,12 @@ import {
   normalizeGitCommitMessage,
 } from "../domain/gitCommit";
 import type {
-  GitProcessState,
   GitRepositoryCheckoutResult,
   RootRepositoryStatus,
 } from "../domain/workbench";
 import { desktop } from "../services/desktop";
 import { runRepositoryCommand } from "./runRepositoryCommand";
-import type { WorkbenchState } from "./store";
-
-export interface RepositoryCommit {
-  rootId: string;
-}
-
-export interface RepositoryCommitError extends RepositoryCommit {
-  kind: "failed" | "effectUnknown" | "containment";
-  message: string;
-  processState?: GitProcessState;
-}
-
-export interface RepositoryCommitSlice {
-  repositoryCommit: RepositoryCommit | null;
-  repositoryCommitError: RepositoryCommitError | null;
-  abortInProgress: (rootId: string) => Promise<boolean>;
-  commitRepository: (rootId: string, message: string) => Promise<boolean>;
-  continueCherryPick: (rootId: string) => Promise<boolean>;
-  continueRebase: (rootId: string) => Promise<boolean>;
-  continueRevert: (rootId: string) => Promise<boolean>;
-  clearRepositoryCommitError: (rootId: string) => void;
-}
+import type { WorkbenchState } from "./storeTypes";
 
 async function runLockedSequenceCommand(
   get: () => WorkbenchState,

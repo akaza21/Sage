@@ -1,50 +1,20 @@
 import type { StateCreator } from "zustand";
-import type { ImageAttachedContext } from "../domain/attachedContext";
-import type { SessionAccessMode } from "../domain/sessionAccessMode";
 import type { createNewChatDraftActions } from "./newChatDraftActions";
-import type { CreateChatResult } from "./runCreateChat";
-import type { WorkbenchState } from "./store";
+import type {
+  DraftCreation,
+  DraftImage,
+  NewChatDraft,
+  NewChatDraftOpenOptions,
+  NewChatDraftSlice,
+} from "./storeSliceTypes";
+import type { WorkbenchState } from "./storeTypes";
 
-export type DraftCreation =
-  | { status: "released" }
-  | { status: "created"; chatId: string }
-  | {
-      status: "unconfirmed";
-      chatId: string;
-      reconcile: () => Promise<CreateChatResult>;
-    };
-
-export interface NewChatDraft {
-  /** Stable across immutable edits and project ownership recovery. */
-  id: object;
-  projectId: string | null;
-  /** Undefined retains the owner project; null explicitly chooses no project. */
-  targetProjectId?: string | null;
-  text: string;
-  /** Images for the first turn, at most MAX_PROMPT_IMAGES. They stay in the
-   * WebView until the handoff uploads them into the created chat's composer. */
-  images?: readonly DraftImage[];
-  /** Names the draft's native file slot, released when the draft ends. */
-  fileToken?: string;
-  /** The slot's staged revision while it holds files, as the composer shows. */
-  fileRevision?: string | null;
-  harnessId: string | null;
-  modelId: string | null;
-  access: SessionAccessMode | null;
-  effort: string | null;
-  submission:
-    | DraftCreation
-    | { status: "submitting"; chatId: string; creation: DraftCreation };
-  error: string | null;
-}
-
-/** A draft image's chip, with the file the created chat uploads. */
-export type DraftImage = ImageAttachedContext & { file: File };
-
-export interface NewChatDraftOpenOptions {
-  /** Automatic continuity must not supersede a later explicit navigation. */
-  requestFocus?: boolean;
-}
+export type {
+  DraftCreation,
+  DraftImage,
+  NewChatDraft,
+  NewChatDraftOpenOptions,
+};
 
 interface DraftOpenIntent {
   projectId?: string | null;
@@ -53,47 +23,6 @@ interface DraftOpenIntent {
   sourceProjectId: string | null;
   activeTabId: string | null;
   ownershipEpoch: number;
-}
-
-export interface NewChatDraftSlice {
-  agentCenter: "chat" | "draft";
-  newChatDraft: NewChatDraft | null;
-  draftFocusRequest: number;
-  newChatDraftOpening: boolean;
-  /** Cancellation permits one continuity open; failure requires user retry. */
-  newChatDraftOpenOutcome: "cancelled" | "failed" | null;
-  /** A first send waiting for its chat, then for that chat's page. */
-  pendingFirstSend:
-    | { projectId: string | null; chatId: null; ownershipEpoch: number }
-    | {
-        projectId: string;
-        chatId: string;
-        ownershipEpoch: number;
-        /** The text handed to the chat; a different composer text cancels. */
-        text: string;
-        /** Sent, and waiting for the session's catalog to run a command. */
-        held?: true;
-        /** The staged batch the draft's files moved to, sent with it. */
-        staged?: { revision: string };
-      }
-    | null;
-  openNewChatDraft: (
-    projectId?: string | null,
-    options?: NewChatDraftOpenOptions,
-  ) => Promise<unknown>;
-  updateNewChatDraft: (
-    patch: Partial<
-      Pick<
-        NewChatDraft,
-        "text" | "images" | "access" | "effort" | "targetProjectId"
-      >
-    >,
-  ) => void;
-  selectDraftHarness: (harnessId: string) => Promise<void>;
-  selectDraftModel: (modelId: string) => void;
-  sendNewChatDraft: () => Promise<void>;
-  reloadNewChatDraft: () => Promise<void>;
-  discardNewChatDraft: () => void;
 }
 
 export const createNewChatDraftSlice: StateCreator<

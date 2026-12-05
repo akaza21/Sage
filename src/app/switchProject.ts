@@ -1,7 +1,7 @@
 import type { BootstrapSnapshot } from "../domain/workbench";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import { currentProjectLayout as layout } from "./projectProjection";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 export function switchProjectTransitionSpec(
   projectId: string,

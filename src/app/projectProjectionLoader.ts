@@ -10,7 +10,7 @@ import {
   reconcileLiveBrowserTabs,
   snapshotProjection,
 } from "./projectProjection";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 export async function loadProjectProjection(
   set: StoreApi<WorkbenchState>["setState"],

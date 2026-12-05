@@ -7,7 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useWorkbenchStore } from "../../app/store";
-import { createInjectedEditorWatchDelivery } from "../../domain/editorWatch";
+import { createInjectedEditorWatchDelivery } from "../../domain/editorWatchDelivery";
 import type { TextFile } from "../../domain/workbench";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { FileSurface } from "./FileSurface";

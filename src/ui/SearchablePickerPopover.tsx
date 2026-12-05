@@ -17,12 +17,14 @@ import { Search } from "./leanIcons";
 import { MenuPopover, type MenuDismissReason } from "./MenuPopover";
 import type { MenuPlacement } from "./menuPopoverPosition";
 import { ResourceStateNotice } from "./ResourceStateNotice";
-import type { SearchablePickerOption } from "./SearchablePicker";
-import {
-  SEARCHABLE_PICKER_DEBOUNCE_MS,
-  SEARCHABLE_PICKER_MAX_RENDERED,
-  searchablePickerOptionId as optionId,
-} from "./searchablePickerLoad";
+import type { SearchablePickerOption } from "./searchablePickerTypes";
+
+const SEARCHABLE_PICKER_MAX_RENDERED = 200;
+const SEARCHABLE_PICKER_DEBOUNCE_MS = 50;
+
+function optionId(prefix: string, id: string) {
+  return `${prefix}-option-${encodeURIComponent(id)}`;
+}
 
 export function SearchablePickerPopover({
   ariaLabel,

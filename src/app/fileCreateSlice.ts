@@ -1,3 +1,4 @@
+import type { FileCreateSlice } from "./storeSliceTypes";
 import type { StateCreator } from "zustand";
 
 import { resourceKey } from "../domain/resourceIdentity";
@@ -19,31 +20,10 @@ import {
   boundedExpandedUpdate,
   boundedResourceStateUpdate,
 } from "./resourceStateHelpers";
-import type { ResourceState, WorkbenchState } from "./store";
+import type { ResourceState, WorkbenchState } from "./storeTypes";
 
 const MAX_CACHED_DIRECTORIES = 64;
 const MAX_FILE_CREATE_ERROR_UNITS = 2_048;
-
-export interface FileCreateSlice {
-  fileCreateInFlight: boolean;
-  fileCreateError: string | null;
-  fileCreateNotice: string | null;
-  fileCreateRequestGeneration: number;
-  clearFileCreateError: () => void;
-  createProjectFile: (
-    parent: ResourceRef,
-    basename: string,
-  ) => Promise<boolean>;
-  folderCreateInFlight: boolean;
-  folderCreateError: string | null;
-  folderCreateNotice: string | null;
-  folderCreateRequestGeneration: number;
-  clearFolderCreateError: () => void;
-  createProjectFolder: (
-    parent: ResourceRef,
-    basename: string,
-  ) => Promise<boolean>;
-}
 
 function boundedListingUpdate(
   current: Record<string, ResourceState<DirectoryListing>>,

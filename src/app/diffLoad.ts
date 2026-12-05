@@ -10,7 +10,7 @@ import {
   matchesRequestIntent,
 } from "./projectIntent";
 import { boundedResourceStateUpdate } from "./resourceStateHelpers";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 import type { AgentDiffRef } from "../domain/agentDiff";
 import { isSnapshotDiffTab } from "../domain/agentDiffIdentity";
 

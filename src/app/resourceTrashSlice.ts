@@ -1,3 +1,4 @@
+import type { ResourceTrashSlice } from "./storeSliceTypes";
 import type { StateCreator, StoreApi } from "zustand";
 
 import {
@@ -19,22 +20,9 @@ import {
   hasBlockingResourceMutation,
 } from "./projectProjection";
 import { matchesProjectIntent, nextProjectGeneration } from "./projectIntent";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 const MAX_RESOURCE_TRASH_ERROR_UNITS = 2_048;
-
-export interface ResourceTrashSlice {
-  resourceTrashInFlight: boolean;
-  resourceTrashError: string | null;
-  resourceTrashNotice: string | null;
-  resourceTrashRequestGeneration: number;
-  clearResourceTrashError: () => void;
-  trashProjectResource: (
-    source: ResourceRef,
-    kind: TrashResourceKind,
-    releaseOpenFile?: boolean,
-  ) => Promise<boolean>;
-}
 
 function hasOpenResource(state: WorkbenchState, source: ResourceRef) {
   return (

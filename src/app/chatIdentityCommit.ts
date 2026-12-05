@@ -10,7 +10,7 @@ import {
   validateTransitionIntent,
 } from "./projectIntent";
 import type { ProjectionOutcome } from "./chatTransitions";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 export async function flushBeforeChatMutation(
   set: StoreApi<WorkbenchState>["setState"],

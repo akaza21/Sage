@@ -1,36 +1,15 @@
+import type {
+  RepositoryCheckout,
+  RepositoryCheckoutError,
+  RepositoryCheckoutSlice,
+} from "./storeRepositorySliceTypes";
+export type { RepositoryCheckout, RepositoryCheckoutError };
 import type { StateCreator } from "zustand";
 
-import type {
-  GitProcessState,
-  GitRepositoryCheckoutResult,
-} from "../domain/workbench";
+import type { GitRepositoryCheckoutResult } from "../domain/workbench";
 import { desktop } from "../services/desktop";
 import { runRepositoryCommand } from "./runRepositoryCommand";
-import type { WorkbenchState } from "./store";
-
-export interface RepositoryCheckout {
-  rootId: string;
-  branch: string;
-}
-
-export interface RepositoryCheckoutError extends RepositoryCheckout {
-  kind: "failed" | "effectUnknown" | "containment";
-  message: string;
-  processState?: GitProcessState;
-}
-
-export interface RepositoryCheckoutSlice {
-  repositoryCheckout: RepositoryCheckout | null;
-  repositoryCheckoutError: RepositoryCheckoutError | null;
-  checkoutLocalBranch: (rootId: string, branch: string) => Promise<boolean>;
-  createLocalBranch: (rootId: string, branch: string) => Promise<boolean>;
-  deleteLocalBranch: (rootId: string, branch: string) => Promise<boolean>;
-  renameLocalBranch: (
-    rootId: string,
-    from: string,
-    to: string,
-  ) => Promise<boolean>;
-}
+import type { WorkbenchState } from "./storeTypes";
 
 async function runLocalBranchCommand(
   get: () => WorkbenchState,

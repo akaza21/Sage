@@ -6,8 +6,6 @@ import type {
   ClientIntentId,
   CuratedBindingId,
   CuratedModelId,
-  ProjectGeneration,
-  SageTurnId,
   SendAcpTurnRequest,
   StagedSelection,
 } from "../../../domain/acp";
@@ -29,45 +27,23 @@ import { currentNonterminalTurn } from "./currentNonterminalTurn";
 import type { FirstCommandHold, SlashCommandPort } from "../slashCommandTurn";
 import { createSessionActionRunner } from "./sessionAction";
 
+import type {
+  AcpActionCommands,
+  AcpActionContext,
+  AcpActionOrigin,
+  AcpActionOutcome,
+  AcpActionState,
+} from "./acpActionTypes";
+export type {
+  AcpActionCommands,
+  AcpActionContext,
+  AcpActionOrigin,
+  AcpActionOutcome,
+  AcpActionState,
+};
 export { cancellableTurnId } from "./acpTurnState";
 
 const MAX_CONCURRENT_CHAT_ACTIONS = 8;
-
-export interface AcpActionContext {
-  scope: AcpProjectionScope;
-  ownershipEpoch: number;
-  commandProjectGeneration: ProjectGeneration;
-  page: AcpChatPage;
-}
-
-export type AcpActionOrigin = "chat" | "mode";
-
-export interface AcpActionState {
-  bindingId?: CuratedBindingId;
-  scope: AcpProjectionScope | null;
-  ownershipEpoch: number | null;
-  transitionEpoch: number | null;
-  origin: AcpActionOrigin;
-  configOwner: { sessionId: string; runtimeEpoch: string } | null;
-  busy: boolean;
-  pendingPrompt?: string | null;
-  cancellingTurnId: SageTurnId | null;
-  error: AcpDesktopError | null;
-}
-
-export interface AcpActionCommands {
-  startSession: typeof acpDesktop.startSession;
-  activateSession: typeof acpDesktop.activateSession;
-  sendTurn: typeof acpDesktop.sendTurn;
-  cancelTurn: typeof acpDesktop.cancelTurn;
-  steerTurn?: typeof acpDesktop.steerTurn;
-  closeSession: typeof acpDesktop.closeSession;
-  endSession: typeof acpDesktop.endSession;
-  setSessionMode?: typeof acpDesktop.setSessionMode;
-  setSessionConfigOption?: typeof acpDesktop.setSessionConfigOption;
-  queueSessionConfigChoice?: typeof acpDesktop.queueSessionConfigChoice;
-  runSessionAction?: typeof acpDesktop.runSessionAction;
-}
 
 interface AcpActionDependencies {
   commands?: AcpActionCommands;
@@ -93,8 +69,6 @@ interface AcpActionDependencies {
   createIntentId?: () => ClientIntentId;
 }
 
-export type AcpActionOutcome =
-  "applied" | "ignoredStale" | "rejected" | "outcomeUnknown";
 type AcpActionPresentation = Pick<
   AcpActionState,
   "busy" | "pendingPrompt" | "cancellingTurnId" | "error" | "bindingId"

@@ -1,8 +1,6 @@
 import { sameResource } from "./resourceIdentity";
 import type { ResourceRef } from "./resource";
 
-export { createInjectedEditorWatchDelivery } from "./editorWatchDelivery";
-
 export const EDITOR_EXTERNAL_WATCH_EVENT = "editor-external-watch-v1";
 
 export type EditorExternalWatchKind = "changed" | "deleted";

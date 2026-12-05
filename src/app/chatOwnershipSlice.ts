@@ -1,7 +1,5 @@
+import type { ChatOwnershipSlice } from "./storeSliceTypes";
 import type { StateCreator } from "zustand";
-
-import type { AttachedContext } from "../domain/attachedContext";
-import type { AcpCommandFailure } from "../domain/acp";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
 import {
   boundedChatError,
@@ -10,59 +8,10 @@ import {
   type ChatOwnershipIntent,
 } from "../domain/chatOwnership";
 import { createAttachedContextActions } from "./chatAttachedContextState";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 import { nextProjectGeneration } from "./projectIntent";
 import { emptyChatOwnershipEntry as emptyEntry } from "./chatOwnershipProjection";
 import { draftOwnedChatId } from "./newChatDraftSlice";
-
-export interface ChatOwnershipSlice {
-  chatOwnershipEpoch: number;
-  chatUiById: Record<string, ChatOwnershipEntry>;
-  chatError: string | null;
-  captureChatOwnership: (
-    chatId?: string,
-    draft?: object,
-  ) => ChatOwnershipIntent | null;
-  setChatHarnessSelection: (
-    intent: ChatOwnershipIntent,
-    selection: { harnessId: string | null; modelId: string | null },
-  ) => boolean;
-  setChatComposer: (intent: ChatOwnershipIntent, text: string) => boolean;
-  attachChatContext: (
-    intent: ChatOwnershipIntent,
-    context: AttachedContext,
-  ) => boolean;
-  detachChatContext: (
-    intent: ChatOwnershipIntent,
-    contextKey: string,
-  ) => boolean;
-  clearChatComposer: (
-    intent: ChatOwnershipIntent,
-    expectedPrompt: string,
-    expectedContext: readonly AttachedContext[],
-  ) => boolean;
-  restoreChatComposer: (
-    intent: ChatOwnershipIntent,
-    prompt: string,
-    context: readonly AttachedContext[],
-  ) => boolean;
-  setChatActionState: (
-    intent: ChatOwnershipIntent,
-    state: {
-      sending: boolean;
-      error: string | null;
-      errorKind?: AcpCommandFailure["kind"] | null;
-      errorUnavailableReason?: ChatOwnershipEntry["errorUnavailableReason"];
-      errorBindingId?: string | null;
-      errorReceivedAt?: number | null;
-      modeError?: string | null;
-      modeErrorOwner?: { sessionId: string; runtimeEpoch: string } | null;
-      modeChanging?: boolean;
-    },
-  ) => boolean;
-  setComposerText: (text: string) => void;
-  sendPrompt: () => Promise<void>;
-}
 
 function activeChatId(state: WorkbenchState) {
   return (

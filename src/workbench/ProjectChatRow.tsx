@@ -6,7 +6,7 @@ import type { AgentRailChat, SessionStatus } from "../domain/workbench";
 import { chatDisplayTitle } from "../domain/chatTitle";
 import { markChatRead } from "../features/chat/acp/chatReadMarks";
 import { sessionRailFinished } from "../features/chat/acp/sessionRail";
-import { lazyParts } from "../features/chat/lazyParts";
+import { lazyParts } from "../ui/lazyPartsFactory";
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import { clearAgentRailUnread } from "./agentRailInteractions";
 import {

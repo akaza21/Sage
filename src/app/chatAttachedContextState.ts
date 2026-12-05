@@ -12,7 +12,7 @@ import {
   type ChatOwnershipIntent,
 } from "../domain/chatOwnership";
 import { errorMessage } from "../domain/errors";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 import { emptyChatOwnershipEntry as emptyEntry } from "./chatOwnershipProjection";
 
 function normalizeEntry(

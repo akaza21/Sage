@@ -2,7 +2,7 @@ import { useId, useRef, useState, type CSSProperties } from "react";
 import type { AcpUsageRequest } from "../../domain/acpUsage";
 import type { ChatUsage } from "./acp/chatUsage";
 import type * as LimitsChunk from "./ComposerUsageLimits";
-import { lazyParts } from "./lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 
 const UsageLimits = lazyParts<typeof LimitsChunk>(
   () => import("./ComposerUsageLimits"),
@@ -10,13 +10,6 @@ const UsageLimits = lazyParts<typeof LimitsChunk>(
 
 type UsagePayload = ChatUsage;
 type UsageStyle = CSSProperties & { "--composer-context-usage": string };
-
-function compactTokenCount(tokens: number): string {
-  if (tokens >= 1_000 && tokens % 1_000 === 0) {
-    return `${tokens / 1_000}K`;
-  }
-  return tokens.toLocaleString();
-}
 
 export default function UsageContext({
   usage,
@@ -50,7 +43,10 @@ export default function UsageContext({
       <span className="composer__context-item composer__context-item--usage">
         {known && (
           <span className="composer__context-usage-label">
-            {compactTokenCount(total)} context
+            {total >= 1_000 && total % 1_000 === 0
+              ? `${total / 1_000}K`
+              : formattedTotal}{" "}
+            context
           </span>
         )}
         {usageRequest ? (

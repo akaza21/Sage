@@ -1,6 +1,6 @@
 import type { StoreApi } from "zustand";
 
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 import { useAgentArtifactAdmissionStore } from "./agentArtifactAdmissionStore";
 import { useAgentArtifactFollowStore } from "./agentArtifactFollowStore";
 import { closeTab as closeTabState } from "./tabState";

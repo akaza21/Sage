@@ -15,7 +15,7 @@ import {
 import { listenNative } from "../ports/desktopRuntime";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 import { bindWorkspaceNotifyClose } from "./workbenchClose";
 
 export function liveProjectNotifyStamp(

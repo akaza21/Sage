@@ -8,7 +8,7 @@ import {
 import { signInEvidenceBlocks } from "../services/acpHarnessDesktop";
 import { preferredModelId } from "./harnessSlice";
 import type { NewChatDraft } from "./newChatDraftSlice";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 type Set = StoreApi<WorkbenchState>["setState"];
 type Get = StoreApi<WorkbenchState>["getState"];
 export async function openNewChatDraft(

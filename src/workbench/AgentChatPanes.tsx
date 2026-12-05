@@ -30,7 +30,7 @@ import { ChatSurface } from "../features/chat/ChatSurface";
 import { pinUnreadAckIds } from "../features/chat/acp/chatUnread";
 import { AcpProjectionOwnerContext } from "../features/chat/acp/AcpProjectionOwnerContext";
 import { projectChatLiveSnapshot } from "../features/chat/acp/chatLiveSnapshot";
-import { lazyParts } from "../features/chat/lazyParts";
+import { lazyParts } from "../ui/lazyPartsFactory";
 import { TranscriptPart } from "../features/chat/transcriptLazy";
 import { AgentChatCenterHeader as ChatCenterHeader } from "./AgentChatCenterHeader";
 import {

@@ -1,5 +1,5 @@
 import { useWorkbenchStore } from "../app/store";
-import { lazyParts } from "../features/chat/lazyParts";
+import { lazyParts } from "../ui/lazyPartsFactory";
 import { MermaidFigureBoundary } from "../features/chat/acp/MermaidFigureBoundary";
 import type { AgentPaneView } from "./agentPaneViews";
 import { loadSubagentSurface } from "./loadSubagentSurface";

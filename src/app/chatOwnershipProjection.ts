@@ -7,7 +7,7 @@ import {
 } from "../domain/chatOwnership";
 import type { BootstrapSnapshot } from "../domain/workbench";
 import { nextProjectGeneration } from "./projectIntent";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 export function emptyChatOwnershipEntry(): ChatOwnershipEntry {
   return {

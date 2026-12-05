@@ -1,6 +1,6 @@
 import { agentDiffKey, type AgentDiffRef } from "../domain/agentDiff";
 import { sameResource } from "../domain/resourceIdentity";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 export function snapshotTabIsPresent(
   state: WorkbenchState,

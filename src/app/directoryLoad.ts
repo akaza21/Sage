@@ -8,7 +8,7 @@ import {
   matchesResourceIntent,
 } from "./projectIntent";
 import { boundedResourceStateUpdate } from "./resourceStateHelpers";
-import type { ResourceState, WorkbenchState } from "./store";
+import type { ResourceState, WorkbenchState } from "./storeTypes";
 
 export const MAX_CACHED_DIRECTORIES = 64;
 

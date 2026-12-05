@@ -1,3 +1,4 @@
+import type { BrowserSlice } from "./storeSliceTypes";
 import type { StateCreator } from "zustand";
 
 import { browserTabTitle } from "../domain/browserTabTitle";
@@ -15,32 +16,13 @@ import { isTauriRuntime } from "../ports/nativeInvoke";
 import { agentChatFocus } from "./agentChatOwner";
 import { clearBrowserAgentPresence } from "./browserAgentActivityStore";
 import { matchesProjectIntent } from "./projectIntent";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 import {
   BROWSER_CLOSE_ERROR,
   consumeBrowserAlreadyClosed,
   forgetTabStores,
   isBrowserCloseInFlight,
 } from "./tabClosing";
-
-export interface BrowserSlice {
-  userOpenedBrowserTabId: string | null;
-  openBrowser: (
-    url?: string,
-    ownerChatId?: string | null,
-  ) => Promise<void | string>;
-  updateBrowserTabTitle: (
-    tabId: string,
-    url: string,
-    documentTitle: string | null | undefined,
-    revision: string,
-  ) => void;
-  updateBrowserTabFavicon: (
-    tabId: string,
-    dataUrl: string | null | undefined,
-    revision: string,
-  ) => void;
-}
 
 function resolveOwnerChatId(
   state: WorkbenchState,
