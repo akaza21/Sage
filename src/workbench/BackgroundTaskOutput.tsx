@@ -151,9 +151,7 @@ export function BackgroundTaskOutput({
                 void controlAcpSession({
                   ...request,
                   control: { kind: "stopActivity", activityKey: taskId },
-                })
-                  .catch(() => undefined)
-                  .finally(() => setAction(null));
+                }).finally(() => setAction(null));
               }}
             >
               Stop

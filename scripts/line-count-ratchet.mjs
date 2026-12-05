@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
@@ -7,7 +9,7 @@ export const MAX_PRODUCTION_GROWTH = 200;
 
 const BASELINE_FILE = "scripts/line-count-baseline.json";
 
-const EXCLUDED_SEGMENTS = new Set([
+const TOP_LEVEL_EXCLUDED = new Set([
   ".git",
   "node_modules",
   "target",
@@ -15,9 +17,9 @@ const EXCLUDED_SEGMENTS = new Set([
   "coverage",
   "local-evidence",
   "output",
-  "testdata",
-  "fixtures",
 ]);
+
+const NESTED_EXCLUDED = new Set(["testdata", "fixtures"]);
 
 const CODE_EXTENSIONS = new Set([
   ".rs",
@@ -49,7 +51,8 @@ export function classifyFile(relativePath) {
   const rel = normalizePath(relativePath);
   if (GENERATED_FILES.has(rel)) return null;
   const parts = rel.split("/");
-  if (parts.some((part) => EXCLUDED_SEGMENTS.has(part))) return null;
+  if (TOP_LEVEL_EXCLUDED.has(parts[0])) return null;
+  if (parts.some((part) => NESTED_EXCLUDED.has(part))) return null;
   const ext = path.extname(rel);
   if (!CODE_EXTENSIONS.has(ext)) return null;
 
@@ -86,16 +89,65 @@ export function countNonEmptyLines(source) {
   return count;
 }
 
-export function splitRustInlineTests(source) {
-  const marker = /\r?\n#\[cfg\(test\)\]\r?\nmod\s+\w+\s*\{/u;
-  const match = marker.exec(source);
-  if (!match) {
-    return { production: source, test: "" };
+function maskRustTokens(source) {
+  let out = "";
+  let i = 0;
+  const flat =
+    /r(#+)?"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\])'|\/\/[^\n]*/uy;
+  while (i < source.length) {
+    if (source.startsWith("/*", i)) {
+      let depth = 1;
+      let j = i + 2;
+      while (j < source.length && depth > 0) {
+        if (source.startsWith("/*", j)) {
+          depth += 1;
+          j += 2;
+        } else if (source.startsWith("*/", j)) {
+          depth -= 1;
+          j += 2;
+        } else {
+          j += 1;
+        }
+      }
+      out += source.slice(i, j).replace(/[^\n]/gu, " ");
+      i = j;
+      continue;
+    }
+    flat.lastIndex = i;
+    const tok = flat.exec(source)?.[0];
+    if (tok) {
+      out += tok.replace(/[^\n]/gu, " ");
+      i += tok.length;
+    } else {
+      out += source[i];
+      i += 1;
+    }
   }
-  return {
-    production: source.slice(0, match.index),
-    test: source.slice(match.index),
-  };
+  return out;
+}
+
+export function splitRustInlineTests(source) {
+  const masked = maskRustTokens(source);
+  const testMod =
+    /#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/gu;
+  let production = "";
+  let test = "";
+  let prev = 0;
+  for (const match of masked.matchAll(testMod)) {
+    if (match.index < prev) continue;
+    let end = match.index + match[0].length;
+    let depth = 1;
+    while (end < masked.length && depth > 0) {
+      if (masked[end] === "{") depth += 1;
+      else if (masked[end] === "}") depth -= 1;
+      end += 1;
+    }
+    production += source.slice(prev, match.index);
+    test += `\n${source.slice(match.index, end)}`;
+    prev = end;
+  }
+  production += source.slice(prev);
+  return { production, test };
 }
 
 async function walkDirectory(rootDir, relativeDir, results) {
@@ -107,7 +159,8 @@ async function walkDirectory(rootDir, relativeDir, results) {
     return;
   }
   for (const entry of entries) {
-    if (EXCLUDED_SEGMENTS.has(entry.name)) continue;
+    if (NESTED_EXCLUDED.has(entry.name)) continue;
+    if (!relativeDir && TOP_LEVEL_EXCLUDED.has(entry.name)) continue;
     const rel = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
       await walkDirectory(rootDir, rel, results);
@@ -115,6 +168,28 @@ async function walkDirectory(rootDir, relativeDir, results) {
       results.push(rel);
     }
   }
+}
+
+const TRACKED_ROOTS = ["src-tauri/src", "crates", "src", "tests/ui", "scripts"];
+
+async function discoverCandidateFiles(rootDir) {
+  if (existsSync(path.join(rootDir, ".git"))) {
+    const raw = execFileSync(
+      "git",
+      ["ls-files", "-z", "--", ...TRACKED_ROOTS],
+      {
+        cwd: rootDir,
+        encoding: "utf8",
+        maxBuffer: 32 * 1024 * 1024,
+      },
+    );
+    return raw.split("\0").filter(Boolean);
+  }
+  const files = [];
+  for (const top of TRACKED_ROOTS) {
+    await walkDirectory(rootDir, top, files);
+  }
+  return files;
 }
 
 export async function measureAreas(rootDir) {
@@ -126,14 +201,16 @@ export async function measureAreas(rootDir) {
     playwright: { production: 0, test: 0 },
     scripts: { production: 0, test: 0 },
   };
-  const files = [];
-  for (const top of ["src-tauri/src", "crates", "src", "tests/ui", "scripts"]) {
-    await walkDirectory(rootDir, top, files);
-  }
+  const files = await discoverCandidateFiles(rootDir);
   for (const rel of files) {
     const info = classifyFile(rel);
     if (!info) continue;
-    const source = await readFile(path.join(rootDir, rel), "utf8");
+    let source;
+    try {
+      source = await readFile(path.join(rootDir, rel), "utf8");
+    } catch {
+      continue;
+    }
     if (rel.endsWith(".rs") && info.kind === "production") {
       const split = splitRustInlineTests(source);
       areas[info.area].production += countNonEmptyLines(split.production);
@@ -160,7 +237,11 @@ export function evaluateRatchet(
   const prodDelta = current.totalProduction - baseline.totalProduction;
   if (!allowIncrease && prodDelta > maxGrowth) {
     errors.push(
-      `Total production lines grew by +${prodDelta} (baseline ${baseline.totalProduction}, current ${current.totalProduction}, max +${maxGrowth}). Apply the loc-increase label (SAGE_ALLOW_LOC_INCREASE=1) or trim production lines.`,
+      `Total production lines grew by +${prodDelta} (baseline ${baseline.totalProduction}, current ${current.totalProduction}, max +${maxGrowth}). Set SAGE_ALLOW_LOC_INCREASE=1 (or apply the loc-increase label) or trim production lines.`,
+    );
+  } else if (prodDelta < -maxGrowth) {
+    errors.push(
+      `Total production lines shrank by ${prodDelta} below baseline (${baseline.totalProduction} -> ${current.totalProduction}). Tighten ${BASELINE_FILE} with: node scripts/line-count-ratchet.mjs --update`,
     );
   }
   return {

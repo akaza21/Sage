@@ -17,6 +17,13 @@ export function extractKnipKeys(report) {
   }
   for (const issue of report.issues ?? []) {
     const file = normalizeFile(issue.file);
+    for (const unusedFile of issue.files ?? []) {
+      const target =
+        typeof unusedFile === "string"
+          ? unusedFile
+          : (unusedFile?.name ?? file);
+      keys.add(`file:${normalizeFile(target)}`);
+    }
     for (const exp of issue.exports ?? []) {
       keys.add(`export:${file}:${exp.name}`);
     }

@@ -12,7 +12,7 @@ import {
   splitRustInlineTests,
 } from "./line-count-ratchet.mjs";
 
-test("classifyFile separates production, test, and excluded files", () => {
+test("classifyFile separates production, test, and excluded files without dropping nested output dirs", () => {
   assert.deepEqual(classifyFile("src-tauri/src/lib.rs"), {
     area: "rust-app",
     kind: "production",
@@ -25,7 +25,7 @@ test("classifyFile separates production, test, and excluded files", () => {
     area: "rust-crates",
     kind: "production",
   });
-  assert.deepEqual(classifyFile("src/features/chat/Chat.tsx"), {
+  assert.deepEqual(classifyFile("src/features/terminal/output/format.ts"), {
     area: "frontend-src",
     kind: "production",
   });
@@ -41,31 +41,32 @@ test("classifyFile separates production, test, and excluded files", () => {
     area: "playwright",
     kind: "test",
   });
+  assert.equal(classifyFile("output/generated.ts"), null);
   assert.equal(classifyFile("tests/ui/fixtures/mock.ts"), null);
   assert.equal(classifyFile("src-tauri/testdata/acp/sample.rs"), null);
   assert.equal(classifyFile("package-lock.json"), null);
   assert.equal(classifyFile("Cargo.lock"), null);
 });
 
-test("splitRustInlineTests splits inline cfg(test) modules from production code", () => {
+test("splitRustInlineTests preserves production code after cfg(test) modules and handles intermediate attributes", () => {
   const source = [
-    "pub fn add(a: i32, b: i32) -> i32 {",
-    "    a + b",
-    "}",
-    "",
+    "pub fn add(a: i32, b: i32) -> i32 { a + b }",
     "#[cfg(test)]",
-    "mod tests {",
-    "    #[test]",
-    "    fn works() {}",
+    '#[allow(dead_code, reason = "test helper")]',
+    "mod unit_tests {",
+    '    fn works() { let s = "}"; }',
     "}",
+    "pub fn after_tests() -> i32 { 42 }",
   ].join("\n");
   const { production, test: testPart } = splitRustInlineTests(source);
   assert.equal(production.includes("pub fn add"), true);
+  assert.equal(production.includes("pub fn after_tests"), true);
   assert.equal(production.includes("fn works"), false);
   assert.equal(testPart.includes("fn works"), true);
+  assert.equal(testPart.includes("after_tests"), false);
 });
 
-test("evaluateRatchet rejects production growth over budget unless allowed", () => {
+test("evaluateRatchet rejects growth over budget and requires tightening stale baselines after large deletions", () => {
   const baseline = {
     areas: { "rust-app": { production: 1000, test: 500 } },
     totalProduction: 1000,
@@ -81,12 +82,18 @@ test("evaluateRatchet rejects production growth over budget unless allowed", () 
     totalProduction: 1201,
     totalTest: 500,
   };
+  const stale = {
+    areas: { "rust-app": { production: 799, test: 500 } },
+    totalProduction: 799,
+    totalTest: 500,
+  };
   assert.deepEqual(evaluateRatchet(within, baseline).errors, []);
   assert.equal(evaluateRatchet(over, baseline).errors.length, 1);
   assert.deepEqual(
     evaluateRatchet(over, baseline, { allowIncrease: true }).errors,
     [],
   );
+  assert.equal(evaluateRatchet(stale, baseline).errors.length, 1);
 });
 
 test("measureAreas counts files in a workspace tree and formats delta report", async () => {

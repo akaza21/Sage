@@ -3,12 +3,19 @@ import test from "node:test";
 
 import { compareKnipBaseline, extractKnipKeys } from "./knip-ratchet.mjs";
 
-test("extractKnipKeys normalizes unused files, exports, and types", () => {
+test("extractKnipKeys normalizes unused files (top-level and knip v6 per-issue), exports, and types", () => {
   const keys = extractKnipKeys({
-    files: ["src\\dead\\orphan.ts"],
+    files: ["src\\dead\\legacy.ts"],
     issues: [
       {
+        file: "src\\workbench\\agentRailNavigation.ts",
+        files: [{ name: "src\\workbench\\agentRailNavigation.ts" }],
+        exports: [],
+        types: [],
+      },
+      {
         file: "src\\features\\a.ts",
+        files: [],
         exports: [{ name: "unusedFn" }],
         types: [{ name: "UnusedType" }],
       },
@@ -16,7 +23,8 @@ test("extractKnipKeys normalizes unused files, exports, and types", () => {
   });
   assert.deepEqual(keys, [
     "export:src/features/a.ts:unusedFn",
-    "file:src/dead/orphan.ts",
+    "file:src/dead/legacy.ts",
+    "file:src/workbench/agentRailNavigation.ts",
     "type:src/features/a.ts:UnusedType",
   ]);
 });
