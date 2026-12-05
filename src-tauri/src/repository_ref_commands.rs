@@ -155,22 +155,30 @@ async fn discover_inner(
     )
     .await?;
     let roots = state.database.root_records(&request.project_id)?;
-    let mut refs = Vec::new();
-    let mut child_refs = Vec::new();
-    let mut truncated = false;
-    for root in roots {
-        let remaining = MAX_REPOSITORIES_PER_PROJECT.saturating_sub(refs.len());
-        if remaining == 0 {
-            truncated = true;
-            break;
-        }
-        let discovery = discovery::discover_root(&root.id, &root.absolute_path, remaining);
-        truncated |= discovery.truncated;
-        if discovery.child_repositories {
-            child_refs.extend(discovery.refs.iter().cloned());
-        }
-        refs.extend(discovery.refs);
-    }
+    let (mut refs, mut child_refs, mut truncated) =
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut refs = Vec::new();
+            let mut child_refs = Vec::new();
+            let mut truncated = false;
+            for root in roots {
+                let remaining = MAX_REPOSITORIES_PER_PROJECT.saturating_sub(refs.len());
+                if remaining == 0 {
+                    truncated = true;
+                    break;
+                }
+                let discovery = discovery::discover_root(&root.id, &root.absolute_path, remaining);
+                truncated |= discovery.truncated;
+                if discovery.child_repositories {
+                    child_refs.extend(discovery.refs.iter().cloned());
+                }
+                refs.extend(discovery.refs);
+            }
+            (refs, child_refs, truncated)
+        })
+        .await
+        .map_err(|error| {
+            AppError::InvalidRequest(format!("repository discovery task failed: {error}"))
+        })?;
     if refs.len() > MAX_REPOSITORIES_PER_PROJECT {
         refs.truncate(MAX_REPOSITORIES_PER_PROJECT);
         truncated = true;

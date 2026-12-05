@@ -160,6 +160,7 @@ export const TurnEditSummary = memo(function TurnEditSummary({
       .show(owner, useWorkbenchStore.getState().projectGeneration, {
         scope: reviewScope,
         focusResourceKey,
+        turnId: turn?.id ?? null,
       });
   const reviewTurns = [
     ...new Set(

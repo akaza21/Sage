@@ -7,7 +7,10 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { clearAcpProjectionRegistry } from "../../app/acpProjectionRegistry";
+import {
+  acpProjectionStoreFor,
+  clearAcpProjectionRegistry,
+} from "../../app/acpProjectionRegistry";
 import {
   seedSnapshotOwner,
   snapshotPage,
@@ -448,4 +451,52 @@ it("shows complete totals in View options footer and hides them for unknown or p
   });
   const opts3 = openViewOptionsMenu();
   expect(within(opts3).queryByLabelText("Total line changes")).toBeNull();
+});
+
+it("subscribes live to the chat projection store so This turn and This chat match the turn card as edits land", async () => {
+  const page = snapshotPage();
+  const chatId = "chat-live-sync";
+  const emptyPage = { ...page, chatId: chatId as never, turns: [] };
+  const store = acpProjectionStoreFor(chatId);
+  const scope = {
+    projectId: page.projectId,
+    chatId: chatId as never,
+    projectGeneration: "1" as never,
+  };
+  store.getState().activateScope(scope);
+  store.getState().applyAuthoritativePage(scope, emptyPage);
+
+  // Mount ChangesSurface before the turn finishes (mirrors right-pane Changes).
+  render(<ChangesSurface chatId={chatId} />);
+  expect(
+    screen.getByRole("button", { name: "Changes scope: This turn (0)" }),
+  ).toBeVisible();
+
+  // When the turn lands in the projection store, ChangesSurface updates live.
+  act(() => {
+    store.getState().applyAuthoritativePage(scope, {
+      ...page,
+      chatId: chatId as never,
+      projectionRevision: "2" as never,
+      turns: [
+        {
+          ...page.turns[0],
+          items: page.turns[0].items.map((item) => ({
+            ...item,
+            chatId: chatId as never,
+          })),
+        },
+      ],
+    });
+  });
+
+  expect(
+    await screen.findByRole("button", {
+      name: "Changes scope: This turn (1)",
+    }),
+  ).toBeVisible();
+  const menu = openScopeMenu();
+  expect(
+    within(menu).getByRole("menuitemradio", { name: /This chat.*1/ }),
+  ).toBeVisible();
 });

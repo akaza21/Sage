@@ -163,23 +163,30 @@ pub async fn get_acp_turn_workspace_changes(
         .optional()
         .map_err(|error| store_error(crate::acp::store::StoreError::Database(error)))?;
     let changes = match turn {
-        Some((key, session))
-            if turn_may_have_untracked_workspace_edits(
-                &connection,
-                request.project_id.as_str(),
-                request.chat_id.as_str(),
-                &session,
-                request.turn_id.as_str(),
-            )
-            .map_err(store_error)? =>
+        Some((key, session)) => match turn_untracked_edit_scope(
+            &connection,
+            request.project_id.as_str(),
+            request.chat_id.as_str(),
+            &session,
+            request.turn_id.as_str(),
+        )
+        .map_err(store_error)?
         {
-            turn_workspace::load(&connection, &session, &key, root.scope().2.as_str())
-                .map_err(store_error)?
-        }
-        Some(_) => turn_workspace::TurnWorkspaceChanges {
-            tracked: true,
-            truncated: false,
-            changes: Vec::new(),
+            TurnUntrackedEditScope::None => turn_workspace::TurnWorkspaceChanges {
+                tracked: true,
+                truncated: false,
+                changes: Vec::new(),
+            },
+            TurnUntrackedEditScope::EditPaths(paths) => {
+                let loaded =
+                    turn_workspace::load(&connection, &session, &key, root.scope().2.as_str())
+                        .map_err(store_error)?;
+                turn_workspace::filter_touched_paths(loaded, &paths)
+            }
+            TurnUntrackedEditScope::WorkspaceDiff => {
+                turn_workspace::load(&connection, &session, &key, root.scope().2.as_str())
+                    .map_err(store_error)?
+            }
         },
         _ => turn_workspace::TurnWorkspaceChanges::untracked(),
     };
@@ -191,10 +198,18 @@ pub async fn get_acp_turn_workspace_changes(
     })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum TurnUntrackedEditScope {
+    None,
+    EditPaths(std::collections::HashSet<String>),
+    WorkspaceDiff,
+}
+
 /// Only turns that executed a mutating shell/MCP tool (or an `edit` tool that
 /// emitted no structured `fileChangeDiff`) can legitimately have untracked
 /// working-tree edits. Read-only, plan-only, read-only shell inspection, and
 /// pure structured-edit turns must never absorb unrelated external repo changes.
+#[cfg(test)]
 pub(super) fn turn_may_have_untracked_workspace_edits(
     connection: &rusqlite::Connection,
     project_id: &str,
@@ -202,6 +217,19 @@ pub(super) fn turn_may_have_untracked_workspace_edits(
     session_id: &str,
     turn_id: &str,
 ) -> Result<bool, crate::acp::store::StoreError> {
+    Ok(
+        turn_untracked_edit_scope(connection, project_id, chat_id, session_id, turn_id)?
+            != TurnUntrackedEditScope::None,
+    )
+}
+
+pub(crate) fn turn_untracked_edit_scope(
+    connection: &rusqlite::Connection,
+    project_id: &str,
+    chat_id: &str,
+    session_id: &str,
+    turn_id: &str,
+) -> Result<TurnUntrackedEditScope, crate::acp::store::StoreError> {
     let has_structured_diff: bool = connection.query_row(
         "SELECT EXISTS(
             SELECT 1 FROM items d
@@ -232,6 +260,13 @@ pub(super) fn turn_may_have_untracked_workspace_edits(
                 json_extract(i.payload_json, '$.payload.label'),
                 json_extract(i.payload_json, '$.label'),
                 ''
+            ),
+            COALESCE(
+                json_extract(i.payload_json, '$.payload.path'),
+                json_extract(i.payload_json, '$.payload.filePath'),
+                json_extract(i.payload_json, '$.payload.targetPath'),
+                json_extract(i.payload_json, '$.path'),
+                ''
             )
          FROM items i
          WHERE i.project_id=?1 AND i.chat_id=?2 AND i.session_id=?3 AND i.turn_id=?4
@@ -245,11 +280,14 @@ pub(super) fn turn_may_have_untracked_workspace_edits(
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
             ))
         },
     )?;
+    let mut edit_paths = std::collections::HashSet::new();
+    let mut has_untracked_edit_without_path = false;
     for row in rows {
-        let (category, summary, label) = row?;
+        let (category, summary, label, raw_path) = row?;
         let label_lower = label.to_ascii_lowercase();
         if label_lower.starts_with("sage-browser:")
             || label_lower.starts_with("mcp__sage-browser__")
@@ -263,15 +301,30 @@ pub(super) fn turn_may_have_untracked_workspace_edits(
         match category.as_str() {
             "read" | "search" | "think" | "fetch" | "switchMode" => {}
             "edit" if has_structured_diff => {}
-            "execute" => {
-                if shell_command_may_mutate(&summary) {
-                    return Ok(true);
+            "edit" => {
+                let normalized = raw_path.trim().replace('\\', "/");
+                let normalized = normalized.trim_start_matches("./");
+                if !normalized.is_empty() && !normalized.starts_with('/') {
+                    edit_paths.insert(normalized.to_owned());
+                } else {
+                    has_untracked_edit_without_path = true;
                 }
             }
-            _ => return Ok(true),
+            "execute" => {
+                if shell_command_may_mutate(&summary) {
+                    return Ok(TurnUntrackedEditScope::WorkspaceDiff);
+                }
+            }
+            _ => return Ok(TurnUntrackedEditScope::WorkspaceDiff),
         }
     }
-    Ok(false)
+    if has_untracked_edit_without_path {
+        Ok(TurnUntrackedEditScope::WorkspaceDiff)
+    } else if !edit_paths.is_empty() {
+        Ok(TurnUntrackedEditScope::EditPaths(edit_paths))
+    } else {
+        Ok(TurnUntrackedEditScope::None)
+    }
 }
 
 /// Strips harmless stderr/null redirections (`2>&1`, `2>/dev/null`, `2>NUL`,

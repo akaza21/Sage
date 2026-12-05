@@ -1,14 +1,16 @@
 import type { StateCreator } from "zustand";
 
-import { sameResource } from "../domain/resourceIdentity";
+import { resourceKey, sameResource } from "../domain/resourceIdentity";
 import {
   canResolveConflictedChange,
   isConflictedChange,
   isSafeDiscardChange,
 } from "../domain/gitMutation";
 import type {
+  FileChange,
   GitFileMutationAction,
   GitProcessState,
+  ProjectRepositoryStatus,
   ResourceRef,
 } from "../domain/workbench";
 import { desktop } from "../services/desktop";
@@ -72,6 +74,61 @@ function eligibleMutation(
   return change.indexStatus !== "unchanged" && change.indexStatus !== "unknown";
 }
 
+function optimisticChange(
+  change: FileChange,
+  action: "stage" | "unstage",
+): FileChange {
+  if (action === "stage") {
+    const nextIndex =
+      change.indexStatus === "added"
+        ? "added"
+        : change.worktreeStatus === "untracked"
+          ? "added"
+          : change.worktreeStatus === "unchanged"
+            ? change.indexStatus
+            : change.worktreeStatus;
+    return {
+      ...change,
+      indexStatus: nextIndex,
+      worktreeStatus: "unchanged",
+    };
+  }
+  const nextWorktree =
+    change.worktreeStatus !== "unchanged"
+      ? change.worktreeStatus
+      : change.indexStatus === "added"
+        ? "untracked"
+        : change.indexStatus;
+  return {
+    ...change,
+    indexStatus: "unchanged",
+    worktreeStatus: nextWorktree,
+  };
+}
+
+function optimisticRepositories(
+  repositories: ProjectRepositoryStatus,
+  resources: readonly ResourceRef[],
+  action: GitFileMutationAction,
+): ProjectRepositoryStatus | undefined {
+  if (action !== "stage" && action !== "unstage") return undefined;
+  const targets = new Set(resources.map(resourceKey));
+  let changed = false;
+  const roots = repositories.roots.map((root) => {
+    if (root.state !== "repository") return root;
+    let rootChanged = false;
+    const changes = root.changes.map((change) => {
+      if (!targets.has(resourceKey(change.resource))) return change;
+      rootChanged = true;
+      return optimisticChange(change, action);
+    });
+    if (!rootChanged) return root;
+    changed = true;
+    return { ...root, changes };
+  });
+  return changed ? { ...repositories, roots } : undefined;
+}
+
 export const createRepositoryMutationSlice: StateCreator<
   WorkbenchState,
   [],
@@ -118,13 +175,15 @@ export const createRepositoryMutationSlice: StateCreator<
           return desktop.unstageGitPaths(request, epoch);
         return desktop.discardGitPaths(request, epoch);
       },
+      optimisticRepositories(state.repositories, resources, action),
     );
   },
   mutateRepositoryFile: async (resource, action, discardConfirmed = false) => {
+    const state = get();
     if (
-      get().fileRenameInFlight ||
-      get().resourceTrashInFlight ||
-      !eligibleMutation(get(), resource, action, discardConfirmed)
+      state.fileRenameInFlight ||
+      state.resourceTrashInFlight ||
+      !eligibleMutation(state, resource, action, discardConfirmed)
     ) {
       return false;
     }
@@ -138,6 +197,7 @@ export const createRepositoryMutationSlice: StateCreator<
           { projectId, resource, action, discardConfirmed },
           transitionEpoch,
         ),
+      optimisticRepositories(state.repositories, [resource], action),
     );
   },
 });

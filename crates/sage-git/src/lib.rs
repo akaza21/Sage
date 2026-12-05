@@ -40,6 +40,7 @@ mod remotes;
 pub mod revert;
 pub mod sequence_abort;
 mod status;
+mod status_cache;
 pub mod summary;
 mod workspace;
 
@@ -53,6 +54,7 @@ pub use crate::cli::{RepositoryBoundary, repository_boundary, run_git};
 pub(crate) use crate::diff::repository_diff_base;
 pub(crate) use crate::status::tracking_status;
 pub use crate::status::{project_status, status};
+pub use crate::status_cache::{CachedStatusBaseline, cached_status_baseline};
 
 #[cfg(all(test, windows))]
 pub(crate) use crate::status::canonicalize_numstat_paths;

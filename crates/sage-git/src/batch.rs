@@ -36,7 +36,7 @@ pub async fn mutate_paths(
     for resource in resources {
         validate_resource_identity(workspace, resource)?;
     }
-    let projected = crate::status(workspace).await?;
+    let projected = crate::status::status_without_index_refresh(workspace).await?;
     if projected.state != "repository" || projected.truncated || projected.changes_overflowed {
         return Err(AppError::InvalidRequest(
             "Git batch requires complete repository status at its top level".into(),

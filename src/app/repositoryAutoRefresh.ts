@@ -68,7 +68,8 @@ export function startRepositoryAutoRefresh(
   let lastRefreshMs = 0;
   let askedAt: number | null = null;
 
-  const visible = () => document.visibilityState === "visible";
+  const visible = () =>
+    !document.hidden && document.visibilityState === "visible";
 
   const clear = (timer: ReturnType<typeof setTimeout> | null) => {
     if (timer !== null) clearTimeout(timer);
@@ -116,7 +117,9 @@ export function startRepositoryAutoRefresh(
     // A rename, commit or Project change kept it from running: retry soon.
     if (outcome === "skipped") {
       pollTimer = clear(pollTimer);
-      pollTimer = setTimeout(() => request(), STAMP_INTERVAL_MS);
+      if (visible()) {
+        pollTimer = setTimeout(() => request(), STAMP_INTERVAL_MS);
+      }
       return;
     }
     if (rerun) {
@@ -156,9 +159,10 @@ export function startRepositoryAutoRefresh(
       stampInFlight = false;
     }
     if (!stopped && visible() && stampTimer === null) {
-      // Git wrote while this read ran: read again within a tick.
+      // Git wrote while this read ran: read again within a tick. Back off to
+      // the watched interval once idle polls prove the repo is quiet.
       scheduleStamp(
-        gitStampSoon || deps.pollAlways
+        gitStampSoon || (deps.pollAlways && idlePolls === 0)
           ? STAMP_INTERVAL_MS
           : WATCHED_STAMP_INTERVAL_MS,
       );
@@ -180,7 +184,13 @@ export function startRepositoryAutoRefresh(
   };
 
   const onVisibility = () => (visible() ? resume() : pause());
-  const onFocus = () => request();
+  const onFocus = () => {
+    if (visible()) request();
+  };
+  const onPageHide = () => pause();
+  const onPageShow = () => {
+    if (visible()) resume();
+  };
 
   const stopNotices = deps.subscribeNotices((notice) => {
     // The watcher lost events: poll a while in case the burst is still going.
@@ -199,6 +209,8 @@ export function startRepositoryAutoRefresh(
   });
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("focus", onFocus);
+  window.addEventListener("pagehide", onPageHide);
+  window.addEventListener("pageshow", onPageShow);
   if (visible()) {
     void checkStamp();
     schedulePoll();
@@ -210,5 +222,7 @@ export function startRepositoryAutoRefresh(
     stopNotices();
     document.removeEventListener("visibilitychange", onVisibility);
     window.removeEventListener("focus", onFocus);
+    window.removeEventListener("pagehide", onPageHide);
+    window.removeEventListener("pageshow", onPageShow);
   };
 }

@@ -12,6 +12,7 @@ export type RequestedChangesScope =
 export type ShowChangesOptions = {
   scope?: RequestedChangesScope;
   focusResourceKey?: string | null;
+  turnId?: string | null;
 };
 
 export const useAgentChangesState = create<{

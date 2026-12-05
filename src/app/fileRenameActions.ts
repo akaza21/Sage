@@ -100,6 +100,10 @@ function renameProjection(
     result.target,
   );
   const snapshot = result.snapshot;
+  const snapshotHasRepositories =
+    snapshot !== null &&
+    (snapshot.repositories.roots.length > 0 ||
+      state.repositories.roots.length === 0);
   return {
     nativeTransitionEpoch: result.transitionEpoch,
     ...(snapshot
@@ -109,7 +113,9 @@ function renameProjection(
           activeTabId: snapshot.activeTabId,
           selectedRootId: snapshot.selectedRootId,
           selectedResource: snapshot.selectedResource,
-          repositories: snapshot.repositories,
+          ...(snapshotHasRepositories
+            ? { repositories: snapshot.repositories }
+            : {}),
           recoveryNotice: snapshot.recoveryNotice,
         }
       : result.resourceConfirmed
@@ -270,6 +276,9 @@ export async function renameProjectResource(
     }));
     if (!resourceConfirmed) {
       await get().loadDirectory(parent);
+    }
+    if (!result.snapshot || result.snapshot.repositories.roots.length === 0) {
+      void get().refreshRepository();
     }
     return true;
   } catch (error) {

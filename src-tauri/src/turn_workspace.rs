@@ -241,6 +241,19 @@ pub(crate) fn diff_marks(before: &WorkspaceMark, after: &WorkspaceMark) -> TurnW
     }
 }
 
+/// Restricts a workspace diff to paths explicitly touched by the turn's own
+/// edit tools (used when no mutating shell command ran during the turn).
+pub(crate) fn filter_touched_paths(
+    mut result: TurnWorkspaceChanges,
+    touched: &std::collections::HashSet<String>,
+) -> TurnWorkspaceChanges {
+    result.changes.retain(|change| {
+        let normalized = change.relative_path.replace('\\', "/");
+        touched.contains(&normalized)
+    });
+    result
+}
+
 #[cfg(test)]
 #[path = "turn_workspace_tests.rs"]
 mod tests;

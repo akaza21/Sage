@@ -5,8 +5,9 @@ use sage_core::error::{AppError, AppResult};
 pub use crate::diff_parse::MAX_DIFF_LINES;
 use crate::{
     RepositoryBoundary,
+    cli::run_git_user,
     diff_parse::{added_file_diff, parse_unified_diff},
-    ensure_success, repository_boundary, run_git,
+    ensure_success, repository_boundary, run_git, status_cache,
 };
 use sage_domain::{
     editor::{FileDiff, TextFile},
@@ -40,10 +41,13 @@ async fn load_raw_diff(
     resource: &ResourceRef,
     scope: Option<GitDiffScope>,
 ) -> AppResult<RawDiff> {
-    if !matches!(
-        repository_boundary(workspace.root()).await?,
-        RepositoryBoundary::Exact
-    ) {
+    let ref_stamp = status_cache::current_ref_stamp(workspace.root());
+    if !status_cache::is_cached_exact_boundary(workspace.root(), ref_stamp)
+        && !matches!(
+            repository_boundary(workspace.root()).await?,
+            RepositoryBoundary::Exact
+        )
+    {
         return Err(AppError::InvalidRequest(
             "diffs require a selected root that equals the Git top level".into(),
         ));
@@ -58,8 +62,10 @@ async fn load_raw_diff(
     let relative_path = &resource.relative_path;
     let base = if matches!(scope, Some(GitDiffScope::Unstaged)) {
         None
+    } else if let Some(cached) = status_cache::cached_diff_base(workspace.root(), ref_stamp) {
+        Some(cached)
     } else {
-        Some(repository_diff_base(workspace.root()).await?)
+        Some(repository_diff_base_with(workspace.root(), true).await?)
     };
     let mut args = vec![
         "diff",
@@ -75,7 +81,7 @@ async fn load_raw_diff(
         args.push(base);
     }
     args.extend(["--", relative_path.as_str()]);
-    let output = run_git(workspace.root(), &args, MAX_DIFF_BYTES).await?;
+    let output = run_git_user(workspace.root(), &args, MAX_DIFF_BYTES).await?;
     ensure_success(&output)?;
 
     if !matches!(scope, Some(GitDiffScope::Staged))
@@ -119,12 +125,27 @@ pub async fn scoped_file_diff(
 mod tests;
 
 pub(crate) async fn repository_diff_base(root: &Path) -> AppResult<String> {
-    let head = run_git(root, &["rev-parse", "--verify", "--quiet", "HEAD"], 256).await?;
+    repository_diff_base_with(root, false).await
+}
+
+pub(crate) async fn repository_diff_base_with(
+    root: &Path,
+    user_priority: bool,
+) -> AppResult<String> {
+    let head = if user_priority {
+        run_git_user(root, &["rev-parse", "--verify", "--quiet", "HEAD"], 256).await?
+    } else {
+        run_git(root, &["rev-parse", "--verify", "--quiet", "HEAD"], 256).await?
+    };
     if head.status.success() {
         return Ok("HEAD".into());
     }
 
-    let empty_tree = run_git(root, &["hash-object", "-t", "tree", "--stdin"], 256).await?;
+    let empty_tree = if user_priority {
+        run_git_user(root, &["hash-object", "-t", "tree", "--stdin"], 256).await?
+    } else {
+        run_git(root, &["hash-object", "-t", "tree", "--stdin"], 256).await?
+    };
     ensure_success(&empty_tree)?;
     let oid = std::str::from_utf8(&empty_tree.stdout)
         .map_err(|_| AppError::Git("Git returned a non-UTF-8 object id".into()))?
@@ -136,7 +157,7 @@ pub(crate) async fn repository_diff_base(root: &Path) -> AppResult<String> {
 }
 
 async fn is_untracked(root: &Path, relative_path: &str) -> AppResult<bool> {
-    let output = run_git(
+    let output = run_git_user(
         root,
         &[
             "status",

@@ -8,6 +8,10 @@ const MAX_CHANGES: usize = 300;
 
 pub(crate) struct ParsedStatus {
     pub(crate) branch: Option<String>,
+    pub(crate) branch_oid: Option<String>,
+    pub(crate) upstream: Option<String>,
+    pub(crate) ahead: u64,
+    pub(crate) behind: u64,
     pub(crate) changes: Vec<FileChange>,
     /// The change cap was hit or Git output was cut short.
     pub(crate) truncated: bool,
@@ -24,6 +28,9 @@ pub(crate) fn parse_status(
     let fields = bytes.split(|byte| *byte == 0).collect::<Vec<_>>();
     let mut branch_head = None;
     let mut branch_oid = None;
+    let mut upstream = None;
+    let mut ahead = 0_u64;
+    let mut behind = 0_u64;
     let mut changes = Vec::new();
     let mut truncated = output_truncated;
     let mut overflowed = false;
@@ -69,6 +76,25 @@ pub(crate) fn parse_status(
             branch_head = Some(value.to_owned());
             continue;
         }
+        if let Some(value) = record.strip_prefix("# branch.upstream ") {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() && trimmed.len() <= 512 && !trimmed.chars().any(char::is_control)
+            {
+                upstream = Some(trimmed.to_owned());
+            }
+            continue;
+        }
+        if let Some(value) = record.strip_prefix("# branch.ab ") {
+            let mut parts = value.split_whitespace();
+            if let (Some(a), Some(b)) = (parts.next(), parts.next())
+                && let (Some(a), Some(b)) = (a.strip_prefix('+'), b.strip_prefix('-'))
+                && let (Ok(a), Ok(b)) = (a.parse::<u64>(), b.parse::<u64>())
+            {
+                ahead = a;
+                behind = b;
+            }
+            continue;
+        }
         if record.starts_with("# ") || record.starts_with("! ") {
             continue;
         }
@@ -97,6 +123,7 @@ pub(crate) fn parse_status(
                 worktree_status: "untracked".into(),
                 additions: None,
                 deletions: None,
+                blob_hash: None,
             })
         } else if record.starts_with("1 ") {
             parse_ordinary_change(root_id, record)?
@@ -114,7 +141,7 @@ pub(crate) fn parse_status(
     }
 
     let branch = match branch_head.as_deref() {
-        Some("(detached)") => Some(match branch_oid {
+        Some("(detached)") => Some(match branch_oid.as_deref() {
             Some(oid) => format!("{} (detached)", &oid[..oid.len().min(8)]),
             None => "HEAD (detached)".into(),
         }),
@@ -123,6 +150,10 @@ pub(crate) fn parse_status(
     };
     Ok(ParsedStatus {
         branch,
+        branch_oid,
+        upstream,
+        ahead,
+        behind,
         changes,
         truncated,
         overflowed,
@@ -134,7 +165,10 @@ fn parse_ordinary_change(root_id: &str, record: &str) -> AppResult<Option<FileCh
     if parts.len() != 9 {
         return Err(AppError::Git("ordinary status record is malformed".into()));
     }
-    Ok(Some(change_from_xy(root_id, parts[8], None, parts[1])?))
+    let blob_hash = Some(format!("{}:{}", parts[6], parts[7]));
+    Ok(Some(change_from_xy(
+        root_id, parts[8], None, parts[1], blob_hash,
+    )?))
 }
 
 fn parse_renamed_change(
@@ -146,11 +180,13 @@ fn parse_renamed_change(
     if parts.len() != 10 {
         return Err(AppError::Git("rename status record is malformed".into()));
     }
+    let blob_hash = Some(format!("{}:{}", parts[6], parts[7]));
     Ok(Some(change_from_xy(
         root_id,
         parts[9],
         Some(original_path.into()),
         parts[1],
+        blob_hash,
     )?))
 }
 
@@ -166,6 +202,7 @@ fn parse_unmerged_change(root_id: &str, record: &str) -> AppResult<Option<FileCh
         worktree_status: "conflicted".into(),
         additions: None,
         deletions: None,
+        blob_hash: Some(format!("{}:{}:{}", parts[7], parts[8], parts[9])),
     }))
 }
 
@@ -174,6 +211,7 @@ fn change_from_xy(
     path: &str,
     original_path: Option<String>,
     xy: &str,
+    blob_hash: Option<String>,
 ) -> AppResult<FileChange> {
     let mut codes = xy.chars();
     let index = codes
@@ -189,6 +227,7 @@ fn change_from_xy(
         worktree_status: status_name(worktree).into(),
         additions: None,
         deletions: None,
+        blob_hash,
     })
 }
 
@@ -376,6 +415,7 @@ mod tests {
             changes,
             truncated,
             overflowed,
+            ..
         } = parse_status("root-test", input, false).unwrap();
 
         assert_eq!(branch.as_deref(), Some("main"));
@@ -396,6 +436,7 @@ mod tests {
             changes,
             truncated,
             overflowed,
+            ..
         } = parse_status("root-test", input, true).unwrap();
 
         assert_eq!(branch.as_deref(), Some("main"));
@@ -446,6 +487,7 @@ mod tests {
             changes,
             truncated,
             overflowed,
+            ..
         } = parse_status("root-test", input, false).unwrap();
 
         assert_eq!(branch.as_deref(), Some("01234567 (detached)"));

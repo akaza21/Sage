@@ -207,7 +207,10 @@ export const createEditorSlice: StateCreator<
           return { directoryListings, diffs };
         });
         const s = get();
-        await Promise.all([s.refreshRepository(), s.loadDirectory(parent)]);
+        // Return immediately after the disk write; Git status & directory
+        // listing refresh in the background so Ctrl+S stays < 30 ms.
+        void s.refreshRepository();
+        void s.loadDirectory(parent);
         return true;
       }),
 

@@ -194,8 +194,22 @@ pub(super) async fn send_acp_turn(
             }));
         }
     }
-    super::turn_workspace::mark_before_prompt(state, transition, &client_intent_id, &session_id)
+    let read_only_turn = matches!(
+        super::session_access::turn_access_mode(state, binding_id.as_str(), &session_id),
+        Ok(sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
+            | sage_acp_protocol::access_mode::SessionAccessMode::Plan)
+    );
+    if read_only_turn {
+        drop(transition);
+    } else {
+        super::turn_workspace::mark_before_prompt(
+            state,
+            transition,
+            &client_intent_id,
+            &session_id,
+        )
         .await;
+    }
     // Mentioned files are read after the transition guard is released, so a
     // slow disk cannot hold it; authority is reacquired below before dispatch.
     let budget = prompt.mention_budget(&files);

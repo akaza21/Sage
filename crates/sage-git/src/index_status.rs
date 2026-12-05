@@ -240,6 +240,7 @@ fn parse_changes(
             worktree_status: "unknown".into(),
             additions: None,
             deletions: None,
+            blob_hash: None,
         });
     }
     Ok(StagedChanges {

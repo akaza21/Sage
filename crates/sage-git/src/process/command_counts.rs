@@ -39,6 +39,14 @@ impl GitCommandCounts {
             .copied()
             .unwrap_or(0)
     }
+
+    pub fn total(&self) -> usize {
+        self.counts.lock().unwrap().values().sum()
+    }
+
+    pub fn reset(&self) {
+        self.counts.lock().unwrap().clear();
+    }
 }
 
 impl Drop for GitCommandCounts {

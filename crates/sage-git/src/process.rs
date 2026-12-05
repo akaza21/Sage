@@ -65,6 +65,7 @@ pub struct GitProcessPolicy {
     reap_timeout: Option<Duration>,
     mutation: bool,
     visible_effect: bool,
+    high_priority: bool,
     #[cfg(any(test, feature = "test-support"))]
     post_reap_failure: bool,
     #[cfg(any(test, feature = "test-support"))]
@@ -101,6 +102,7 @@ impl GitProcessPolicy {
             reap_timeout: Some(budget::REAP),
             mutation: true,
             visible_effect: true,
+            high_priority: true,
             #[cfg(any(test, feature = "test-support"))]
             post_reap_failure: false,
             #[cfg(any(test, feature = "test-support"))]
@@ -132,6 +134,7 @@ impl GitProcessPolicy {
             reap_timeout: Some(budget::REAP),
             mutation: false,
             visible_effect: false,
+            high_priority: false,
             #[cfg(any(test, feature = "test-support"))]
             post_reap_failure: false,
             #[cfg(any(test, feature = "test-support"))]
@@ -155,6 +158,12 @@ impl GitProcessPolicy {
         }
     }
 
+    pub(crate) fn user_read(command_timeout: Duration) -> Self {
+        let mut policy = Self::read(command_timeout);
+        policy.high_priority = true;
+        policy
+    }
+
     pub(crate) fn pre_ref_mutation(&self, command_timeout: Duration) -> Self {
         Self {
             stdin: None,
@@ -163,6 +172,7 @@ impl GitProcessPolicy {
             reap_timeout: Some(budget::REAP),
             mutation: true,
             visible_effect: false,
+            high_priority: true,
             #[cfg(any(test, feature = "test-support"))]
             post_reap_failure: false,
             #[cfg(any(test, feature = "test-support"))]
@@ -322,7 +332,7 @@ async fn run_admitted(
         containment::await_mutation_admission(&registry, policy.admission_timeout).await?;
     }
     let reaper_lease = tokio::select! {
-        result = containment::reserve_reaper_owner(Arc::clone(&registry), policy.admission_timeout) => result?,
+        result = containment::reserve_reaper_owner_with_priority(Arc::clone(&registry), policy.admission_timeout, policy.high_priority) => result?,
         () = cancellation::cancelled() => return Err(cancellation::error()),
     };
 
@@ -531,7 +541,9 @@ fn configured_command(
     repository: Option<&repository_config::AdmittedRepository>,
 ) -> Command {
     let mut command = Command::new("git");
-    command.arg("--no-optional-locks");
+    if args.first() != Some(&"update-index") {
+        command.arg("--no-optional-locks");
+    }
     if !args
         .first()
         .is_some_and(|name| PATHNAME_COMMANDS.contains(name))

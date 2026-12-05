@@ -41,7 +41,7 @@ pub async fn mutate_file_with_process_policy(
     process_policy: crate::GitProcessPolicy,
 ) -> AppResult<()> {
     validate_resource_identity(workspace, resource)?;
-    let projected = crate::status(workspace).await?;
+    let projected = crate::status::status_without_index_refresh(workspace).await?;
     if projected.state != "repository" {
         return Err(AppError::InvalidRequest(
             "Git mutations require a Project root that equals the repository top level".into(),

@@ -8,6 +8,7 @@ import {
 import { sharedGutterWorkerPool } from "./gutterWorkerClient";
 import type { EditorView } from "@codemirror/view";
 import { useWorkbenchStore, type WorkbenchState } from "../../../app/store";
+import { sameResource } from "../../../domain/resourceIdentity";
 import type { ResourceRef } from "../../../domain/workbench";
 
 let cache: ReturnType<typeof createGutterBaseCache> | null = null;
@@ -51,11 +52,25 @@ export function watchGitGutterBase(handle: GitGutter, resource: ResourceRef) {
   load();
   const rootOf = (state: WorkbenchState) =>
     state.repositories.roots.find((root) => root.rootId === resource.rootId);
-  // Store subscription, not a selector: refreshes re-render nothing here.
+  // Store subscription, not a selector: unchanged refreshes share root identity
+  // (including `blobHash` for every tracked change), so inactive editors and
+  // files whose `blobHash` did not move skip redundant `getFileGitBase` spawns.
   const unsubscribe = useWorkbenchStore.subscribe((state, previous) => {
-    const refreshed =
-      previous.repositoryRefreshing && !state.repositoryRefreshing;
-    if (refreshed || rootOf(state) !== rootOf(previous)) load();
+    const nextRoot = rootOf(state);
+    if (nextRoot !== rootOf(previous)) {
+      load();
+      return;
+    }
+    if (
+      previous.repositoryRefreshing &&
+      !state.repositoryRefreshing &&
+      sameResource(state.activeEditor?.resource, resource)
+    ) {
+      const entry = nextRoot?.changes.find(
+        (change) => change.resource.relativePath === resource.relativePath,
+      );
+      if (!entry || entry.blobHash == null) load();
+    }
   });
   return () => {
     current = false;
