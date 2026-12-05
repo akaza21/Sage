@@ -11,17 +11,17 @@ use tokio::{
 };
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 
-pub(super) enum SessionEvent {
+pub enum SessionEvent {
     Request(Request, usize),
     CloseRequested,
 }
 
-pub(super) async fn run(
-    socket: WebSocketStream<TcpStream>,
+pub async fn run(
+    socket: super::transport::BridgeSocket,
     session: Session,
     handle: impl FnMut(SessionEvent, &Session, &Outbound),
 ) {
-    run_with_timeout(socket, session, handle, Duration::from_secs(30)).await;
+    run_with_timeout(socket.0, session, handle, Duration::from_secs(30)).await;
 }
 
 async fn run_with_timeout(

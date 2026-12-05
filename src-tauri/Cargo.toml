@@ -27,9 +27,6 @@ base64.workspace = true
 csv-core.workspace = true
 flate2.workspace = true
 getrandom.workspace = true
-futures-util = { workspace = true, optional = true }
-subtle = { workspace = true, optional = true }
-tokio-tungstenite = { workspace = true, optional = true }
 jpeg-decoder.workspace = true
 png.workspace = true
 regex.workspace = true
@@ -37,12 +34,14 @@ rusqlite.workspace = true
 sage-acp-protocol.workspace = true
 sage-core.workspace = true
 sage-db.workspace = true
+sage-dev-bridge = { workspace = true, optional = true }
 sage-domain.workspace = true
 sage-git.workspace = true
 sage-images.workspace = true
 sage-process.workspace = true
 sage-voice.workspace = true
 sage-workspace.workspace = true
+sage-workspace-notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -67,6 +66,7 @@ sage-git = { workspace = true, features = ["test-support"] }
 sage-images = { workspace = true, features = ["test-support"] }
 sage-test-support.workspace = true
 sage-workspace = { workspace = true, features = ["test-support"] }
+sage-workspace-notify = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc.workspace = true
@@ -113,7 +113,7 @@ required-features = ["native-lane"]
 
 [features]
 default = []
-browser-bridge = ["dep:futures-util", "dep:subtle", "dep:tokio-tungstenite", "tokio/net", "serde_json/raw_value"]
+browser-bridge = ["dep:sage-dev-bridge", "tokio/net"]
 acp-fixture = ["sage-acp-protocol/fixture", "sage-db/fixture"]
 # Runs browser::devtools tests against a real headless Chromium (unix only).
 cdp-lane = []

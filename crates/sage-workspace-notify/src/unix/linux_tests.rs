@@ -1,5 +1,5 @@
 use super::{linux, run_prepared, unix_events};
-use crate::workspace_notify::{OVERFLOW_NOTIFY_ACTION, OVERFLOW_RELATIVE_PATH};
+use crate::{OVERFLOW_NOTIFY_ACTION, OVERFLOW_RELATIVE_PATH};
 use std::{
     fs,
     os::unix::ffi::OsStrExt,

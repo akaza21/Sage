@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace_notify::{
+use crate::{
     WorkspaceNotifyNotice,
     batch::NoticeBatch,
     relevance::{NoticeRelevance, Relevance},

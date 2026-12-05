@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace_notify::{WorkspaceNotifyNotice, batch::NoticeSink};
+use crate::{WorkspaceNotifyNotice, batch::NoticeSink};
 use std::{sync::mpsc, time::Duration};
 
 fn notice(root: &str, path: &str) -> WorkspaceNotifyNotice {
