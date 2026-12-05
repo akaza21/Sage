@@ -3215,7 +3215,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-user-notifications",
- "png 0.17.16",
+ "png 0.18.1",
  "rcgen",
  "regex",
  "rusqlite",
@@ -3320,7 +3320,7 @@ version = "0.0.0"
 dependencies = [
  "jpeg-decoder",
  "jpeg-encoder",
- "png 0.17.16",
+ "png 0.18.1",
  "rusqlite",
  "sage-acp-protocol",
  "sage-core",
