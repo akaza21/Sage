@@ -1,5 +1,5 @@
 import { useWorkbenchStore } from "../../app/store";
-import { CreateProjectDialog } from "../../workbench/CreateProjectDialog";
+import { CreateProjectDialog } from "./CreateProjectDialog";
 import type { ChatProjectCreation } from "./CreateChatProjectDialog";
 
 export function ChatProjectCreationSurface({

@@ -3,7 +3,7 @@ import { type ReactNode } from "react";
 import type { AcpChatPage, AcpItem, TurnProjection } from "../../../domain/acp";
 import type { AgentArtifactOwner } from "../../../domain/agentArtifact";
 import { RotateCcw } from "../../../ui/leanIcons";
-import { TurnArtifactsSlot } from "../../../workbench/TurnArtifactsSlot";
+import { TurnArtifactsSlot } from "./TurnArtifactsSlot";
 import { isSideChatId } from "../../../shared/state/sideChatState";
 import { AnswerActionButton, AnswerActions } from "../AnswerActions";
 import { ChatTranscriptTurnSummary } from "../ChatTranscriptFooter";

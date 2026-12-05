@@ -35,7 +35,7 @@ vi.mock("../../ports/nativeBrowserSiteSettingsPort", () => ({
   browserSiteSettings: () => siteSettings(),
 }));
 
-import { resetBrowserPreferencesForTests } from "../../features/browser/browserPreferencesStore";
+import { resetBrowserPreferencesForTests } from "../browser/browserPreferencesStore";
 import { matchingSettingsEntryIds } from "../../domain/settingsNavigation";
 import { SettingsBrowserPage } from "./SettingsBrowserPage";
 

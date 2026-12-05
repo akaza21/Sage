@@ -27,7 +27,6 @@ import type * as AttachmentsChunk from "./ComposerAttachments";
 import type * as CommandPanelChunk from "./ComposerCommandPanel";
 import type * as HarnessSignInChunk from "../harness/HarnessSignInStatus";
 import type * as ImportChunk from "./ImportedHistory";
-import type * as SpacesChunk from "../../workbench/pinnedAppsLazy";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- keyed re-export of components
 type AnyComponent = ComponentType<any>;
@@ -229,21 +228,3 @@ export const CommandPanelPart = lazyParts<
     "LocalHostPopover" | "McpStatusPopover" | "ProviderUsagePopover"
   >
 >(() => import("./ComposerCommandPanel"));
-export const SpacesPart = lazyParts<typeof SpacesChunk>(
-  () => import("../../workbench/pinnedAppsLazy"),
-);
-export function BrowserMenuPinControl(
-  props: ComponentProps<typeof SpacesChunk.BrowserMenuPinItem>,
-) {
-  return (
-    <SpacesPart
-      part="BrowserMenuPinItem"
-      {...props}
-      fallback={
-        <button role="menuitem" type="button" disabled>
-          Pin to Spaces
-        </button>
-      }
-    />
-  );
-}

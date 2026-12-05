@@ -254,7 +254,7 @@ it("opens site permissions directly when Site settings requests the originating 
 });
 
 it("keeps one Site permissions section holding both saved answers and the live tab's review", async () => {
-  await import("../../workbench/settings/SettingsBrowserPage");
+  await import("./SettingsBrowserPage");
   render(<AgentBrowserSettings />);
   const section = await screen.findByRole("group", {
     name: "Site permissions",

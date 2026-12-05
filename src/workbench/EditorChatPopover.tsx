@@ -23,6 +23,9 @@ import {
   useEditorReviewScopeStore,
 } from "../app/editorReviewScopeStore";
 import { useWorkbenchStore } from "../app/store";
+import { registerAgentWorkbenchSlots } from "./registerAgentWorkbenchSlots";
+
+registerAgentWorkbenchSlots();
 import { LazyModuleBoundary } from "../ui/LazyModuleBoundary";
 import {
   edgeStyle,

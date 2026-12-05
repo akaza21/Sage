@@ -39,7 +39,7 @@ export {
   SideChatDialogs,
   SideChatHeader,
   SideChatHome,
-} from "../../workbench/SideChatChrome";
+} from "./SideChatChrome";
 
 const EMPTY: readonly AttachedContext[] = [];
 const STATUS_MS = 4000;

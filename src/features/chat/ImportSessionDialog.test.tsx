@@ -1,19 +1,19 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type * as NativeSessionImport from "../services/nativeSessionImport";
+import type * as NativeSessionImport from "../../services/nativeSessionImport";
 
 const { listNativeSessions, importNativeSession } = vi.hoisted(() => ({
   listNativeSessions: vi.fn(),
   importNativeSession: vi.fn(),
 }));
-vi.mock("../services/nativeSessionImport", async (importOriginal) => ({
+vi.mock("../../services/nativeSessionImport", async (importOriginal) => ({
   ...(await importOriginal<typeof NativeSessionImport>()),
   listNativeSessions,
   importNativeSession,
 }));
 
-import { useWorkbenchStore } from "../app/store";
-import type { WorkbenchState } from "../app/store";
+import { useWorkbenchStore } from "../../app/store";
+import type { WorkbenchState } from "../../app/store";
 import { ImportSessionDialog } from "./ImportSessionDialog";
 
 const initialState = useWorkbenchStore.getState();

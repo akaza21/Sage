@@ -9,23 +9,26 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   clearAcpProjectionRegistry,
   occupiedAcpProjectionSlotCount,
-} from "../app/acpProjectionRegistry";
+} from "../../app/acpProjectionRegistry";
 import {
   changeQueuedChatPrompt,
   persistQueuedChatPrompt,
-} from "../app/chatQueueActions";
-import { clearAgentChatOwner, pinAgentChatOwner } from "../app/agentChatOwner";
-import { AgentSettingsSurface } from "../features/settings/AgentSettingsSurface";
-import { useAgentSettingsState } from "../features/settings/agentSettingsState";
-import { page as chatPage } from "../features/chat/acp/acpProjection.fixture";
-import { emptyChatOwnershipEntry } from "../app/chatOwnershipProjection";
-import { useSessionAccessModeStore } from "../app/sessionAccessModeStore";
-import { useWorkbenchStore } from "../app/store";
-import type { AcpChatPage, AcpProjectionChangedEvent } from "../domain/acp";
-import { agentSessionFixture } from "../domain/acpProjection.fixture";
-import type { QueuedChatPrompt } from "../domain/chatOwnership";
-import { getWorkbenchPorts } from "../ports/workbenchRuntime";
-import { acpDesktop } from "../services/acpDesktop";
+} from "../../app/chatQueueActions";
+import {
+  clearAgentChatOwner,
+  pinAgentChatOwner,
+} from "../../app/agentChatOwner";
+import { AgentSettingsSurface } from "../settings/AgentSettingsSurface";
+import { useAgentSettingsState } from "../settings/agentSettingsState";
+import { page as chatPage } from "./acp/acpProjection.fixture";
+import { emptyChatOwnershipEntry } from "../../app/chatOwnershipProjection";
+import { useSessionAccessModeStore } from "../../app/sessionAccessModeStore";
+import { useWorkbenchStore } from "../../app/store";
+import type { AcpChatPage, AcpProjectionChangedEvent } from "../../domain/acp";
+import { agentSessionFixture } from "../../domain/acpProjection.fixture";
+import type { QueuedChatPrompt } from "../../domain/chatOwnership";
+import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
+import { acpDesktop } from "../../services/acpDesktop";
 import AgentChatRuntime from "./AgentChatRuntime";
 
 const initial = useWorkbenchStore.getState();

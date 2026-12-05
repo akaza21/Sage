@@ -13,8 +13,7 @@ import { BrowserSitePermissionsGroup } from "../browser/BrowserSiteSettings";
 import { useAgentSettingsState } from "./agentSettingsState";
 import { SettingsRow } from "./SettingsRow";
 
-const loadSettingsBrowserPage = () =>
-  import("../../workbench/settings/SettingsBrowserPage");
+const loadSettingsBrowserPage = () => import("./SettingsBrowserPage");
 
 const generalPreferences = new Set(["browser.showFullUrl"]);
 

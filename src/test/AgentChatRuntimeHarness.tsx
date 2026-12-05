@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import AgentChatRuntime from "../workbench/AgentChatRuntime";
+import AgentChatRuntime from "../features/chat/AgentChatRuntime";
 import { AgentChatRuntimeContext } from "../workbench/AgentChatRuntimeContext";
 
 export function AgentChatRuntimeHarness({ children }: { children: ReactNode }) {

@@ -1,15 +1,15 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 
-import { useWorkbenchStore } from "../app/store";
-import { errorMessage } from "../domain/errors";
+import { useWorkbenchStore } from "../../app/store";
+import { errorMessage } from "../../domain/errors";
 import {
   MAX_PROJECT_NAME_CHARS,
   MAX_PROJECT_SOURCE_FOLDERS,
   type ProjectSourceFolder,
-} from "../domain/workbench";
-import { getWorkbenchPorts } from "../ports/workbenchRuntime";
-import { ModalDialog } from "../ui/ModalDialog";
-import { MenuPopover } from "../ui/MenuPopover";
+} from "../../domain/workbench";
+import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
+import { ModalDialog } from "../../ui/ModalDialog";
+import { MenuPopover } from "../../ui/MenuPopover";
 import {
   Check,
   ChevronDown,
@@ -17,7 +17,7 @@ import {
   FolderPlus,
   Laptop,
   X,
-} from "../ui/leanIcons";
+} from "../../ui/leanIcons";
 import "./create-project-dialog.css";
 
 const fullMessage = `A project holds at most ${MAX_PROJECT_SOURCE_FOLDERS} folders`;

@@ -3,8 +3,8 @@ import type { RailProviderQuotas } from "../features/chat/AgentRailFooter";
 import {
   CommandPanelPart,
   HarnessNoticePart,
-  SpacesPart,
 } from "../features/chat/lazyParts";
+import { SpacesPart } from "./spacesPart";
 import { useAgentSettingsState } from "../features/settings/agentSettingsState";
 import {
   Archive,

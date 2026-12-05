@@ -1,13 +1,13 @@
-import type { AcpChatPage } from "../domain/acp";
+import type { AcpChatPage } from "../../domain/acp";
 import type {
   AgentArtifactAdmission,
   AgentArtifactOpenIntent,
   AgentArtifactOwner,
-} from "../domain/agentArtifact";
-import { sameAgentArtifactOwner } from "../domain/agentArtifact";
-import type { ResourceRef, WorkbenchTab } from "../domain/workbench";
-import { resourceKey } from "../domain/resourceIdentity";
-import { projectAgentEditSummary } from "../features/chat/acp/agentEditSummary";
+} from "../../domain/agentArtifact";
+import { sameAgentArtifactOwner } from "../../domain/agentArtifact";
+import type { ResourceRef, WorkbenchTab } from "../../domain/workbench";
+import { resourceKey } from "../../domain/resourceIdentity";
+import { projectAgentEditSummary } from "../chat/acp/agentEditSummary";
 
 export type AgentToolResource = {
   resource: ResourceRef;

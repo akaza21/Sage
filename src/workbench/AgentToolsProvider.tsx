@@ -7,6 +7,7 @@ import {
 } from "react";
 import {
   AgentToolsContext,
+  type AgentLaunch,
   type AgentTool,
 } from "../shared/state/agentToolsContext";
 import { useWorkbenchStore } from "../app/store";
@@ -20,22 +21,7 @@ import { keymapBinding, matchesPlatformChord } from "../domain/keymapRegistry";
 import { isTauriRuntime } from "../ports/nativeInvoke";
 import { usesMetaModifier } from "../ui/shortcutLabel";
 
-export { AgentToolsContext, type AgentTool };
-
-export type AgentToolLaunch = {
-  tool: Exclude<AgentTool, "terminal">;
-  chatId: string;
-  focus: HTMLElement | null;
-  seq: number;
-};
-export type AgentLaunch =
-  AgentToolLaunch | (Omit<AgentToolLaunch, "tool"> & { tool: "sessionImport" });
-export type AgentToolRequest = {
-  tool: "changes" | "files";
-  projectId: string;
-  chatId: string;
-  generation: number;
-};
+export { AgentToolsContext, type AgentLaunch, type AgentTool };
 
 export const AgentToolsPart = lazyParts<typeof NewTabChunk>(
   () => import("../features/browser/BrowserNewTab"),

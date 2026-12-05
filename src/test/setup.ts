@@ -4,6 +4,9 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, vi } from "vitest";
 
 import { resetHarnessModelCache } from "../app/harnessModelCache";
+import { registerAgentWorkbenchSlots } from "../workbench/registerAgentWorkbenchSlots";
+
+registerAgentWorkbenchSlots();
 
 // Some modules start a lazy load when they are imported (Explorer starts
 // with the workbench). Let those land before the first test, as they do long
