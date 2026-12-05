@@ -48,7 +48,6 @@ use crate::{
         DisplayVersionCache, discover_installed_harness_presence_with_overrides,
         enrich_installed_harness_versions,
     },
-    project_registry::ProjectRootAuthority,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
@@ -66,6 +65,7 @@ use sage_acp_protocol::{
     session_config::{Choices, ConfigId, ConfigIntent, ConfigKind, ConfigMutation, ConfigValue},
 };
 use sage_domain::harness::OfferedAuthKind;
+use sage_project::ProjectRootAuthority;
 
 use super::{frame, wire, written};
 

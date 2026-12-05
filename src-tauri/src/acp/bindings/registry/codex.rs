@@ -50,10 +50,10 @@ mod browser_mcp_tests {
         bindings::codex::{CodexBindingRegistration, CodexProjectRootAuthority},
         mcp::McpAdmission,
     };
-    use crate::project_registry::ProjectRootAuthority;
     use sage_acp_protocol::contract::{
         ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
     };
+    use sage_project::ProjectRootAuthority;
 
     #[test]
     fn codex_launch_forwards_browser_token_in_environment() {

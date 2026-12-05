@@ -9,21 +9,18 @@ use std::{path::PathBuf, sync::Arc};
 
 use serde_json::{Value, json};
 
-use crate::{
-    acp::{
-        bindings::{
-            adapter::{AdapterCommand, AdapterEvent, AdapterRuntimeError, HarnessAdapter},
-            runtime::{NativeRuntime, RuntimeFactory},
-            standard_acp::{
-                AntigravityBindingRegistration, StandardAcpRuntimeFactory,
-                custom_executable::write_test_executable,
-            },
+use crate::acp::{
+    bindings::{
+        adapter::{AdapterCommand, AdapterEvent, AdapterRuntimeError, HarnessAdapter},
+        runtime::{NativeRuntime, RuntimeFactory},
+        standard_acp::{
+            AntigravityBindingRegistration, StandardAcpRuntimeFactory,
+            custom_executable::write_test_executable,
         },
-        goal::{NativeRead, NativeRpcReply},
-        session_config::ConfigChannel,
-        transcript_quote::Prompt,
     },
-    project_registry::ProjectRootAuthority,
+    goal::{NativeRead, NativeRpcReply},
+    session_config::ConfigChannel,
+    transcript_quote::Prompt,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
@@ -36,6 +33,7 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
     session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigValue},
 };
+use sage_project::ProjectRootAuthority;
 
 use super::{Mapper, SESSION, frame, wire, written};
 

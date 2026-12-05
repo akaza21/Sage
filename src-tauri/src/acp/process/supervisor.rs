@@ -5,9 +5,9 @@ use std::time::Instant;
 
 use uuid::Uuid;
 
-use crate::project_registry::ProjectRootAuthority;
 use sage_core::limits::LIMITS;
 use sage_process::error::LaunchError;
+use sage_project::ProjectRootAuthority;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EntryPointKind {

@@ -13,7 +13,7 @@ use super::{PiLaunch, PiRuntime, fixture_admission::PiFixtureBinding};
 
 pub(crate) struct PiFixtureRuntimeFactory {
     pub(crate) binding: Arc<PiFixtureBinding>,
-    pub(crate) root: crate::project_registry::ProjectRootAuthority,
+    pub(crate) root: sage_project::ProjectRootAuthority,
     pub(crate) mcp: crate::acp::mcp::McpAdmission,
 }
 
@@ -41,7 +41,7 @@ impl RuntimeFactory for PiFixtureRuntimeFactory {
 
 struct FixturePi {
     binding: Arc<PiFixtureBinding>,
-    root: Option<crate::project_registry::ProjectRootAuthority>,
+    root: Option<sage_project::ProjectRootAuthority>,
     mcp: crate::acp::mcp::McpAdmission,
 }
 

@@ -2,15 +2,15 @@ use super::*;
 #[cfg(windows)]
 use std::{ffi::OsStr, fs};
 
-#[cfg(windows)]
-use crate::{
-    acp::{bindings::standard_acp::OpenCodeBindingRegistration, process::RequiredContainment},
-    project_registry::ProjectRootAuthority,
+use crate::acp::{
+    bindings::standard_acp::OpenCodeBindingRegistration, process::RequiredContainment,
 };
 #[cfg(windows)]
 use sage_acp_protocol::contract::{
     ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
 };
+#[cfg(windows)]
+use sage_project::ProjectRootAuthority;
 
 #[test]
 fn registry_resolves_claude_sdk_and_aliases_legacy_claude_binding() {
@@ -262,11 +262,11 @@ fn antigravity_registry_resolution_builds_direct_launch_spec_and_maps_thought_le
         ANTIGRAVITY_BINDING_ID, AntigravityBindingRegistration,
         custom_executable::write_test_executable,
     };
-    use crate::project_registry::ProjectRootAuthority;
     use sage_acp_protocol::contract::{
         ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
     };
     use sage_domain::harness::ModelOption;
+    use sage_project::ProjectRootAuthority;
 
     let root = sage_test_support::test_paths::temp_dir().join(format!(
         "sage-antigravity-registry-{}",

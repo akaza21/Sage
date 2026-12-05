@@ -16,7 +16,7 @@ use crate::acp::bindings::{
 
 pub(crate) struct ClaudeSdkRuntimeFactory {
     pub(crate) binding: Arc<AdmittedClaudeSdkBinding>,
-    pub(crate) root: crate::project_registry::ProjectRootAuthority,
+    pub(crate) root: sage_project::ProjectRootAuthority,
     pub(crate) mcp: crate::acp::mcp::McpAdmission,
 }
 

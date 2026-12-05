@@ -28,12 +28,12 @@ use crate::acp::{
     mcp::McpAdmission,
     transport::OutboundFrame,
 };
-use crate::project_registry::ProjectRootAuthority;
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
     intent::{CapabilitySnapshotV1, ExternalId, ModelId},
     session_config::{ConfigId, ConfigValue, SessionConfig},
 };
+use sage_project::ProjectRootAuthority;
 
 use super::{
     StandardAcpHandshake, StandardAcpProfile,

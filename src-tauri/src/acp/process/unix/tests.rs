@@ -9,15 +9,13 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::*;
-use crate::{
-    acp::process::{
-        ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
-        RequiredContainment, TreeCapacityPool, TreeExit, TreeLimits,
-    },
-    project_registry::ProjectRootAuthority,
+use crate::acp::process::{
+    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
+    RequiredContainment, TreeCapacityPool, TreeExit, TreeLimits,
 };
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_process::error::LaunchError;
+use sage_project::ProjectRootAuthority;
 
 fn shell_spec(script: &str) -> LaunchSpec {
     let path = std::fs::canonicalize("/bin/sh").unwrap();

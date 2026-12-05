@@ -70,7 +70,7 @@ impl PiFixtureBinding {
     pub(crate) fn launch(
         &self,
         epoch: u64,
-        root: crate::project_registry::ProjectRootAuthority,
+        root: sage_project::ProjectRootAuthority,
         mcp: &crate::acp::mcp::McpAdmission,
     ) -> Result<LaunchSpec, AdapterRuntimeError> {
         if !mcp.is_empty() || root.as_path() != self.selection.project_root {

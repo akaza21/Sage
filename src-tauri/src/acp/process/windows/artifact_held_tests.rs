@@ -11,8 +11,8 @@ use crate::acp::process::{
     ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
     RequiredContainment, TreeLimits,
 };
-use crate::project_registry::ProjectRootAuthority;
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
+use sage_project::ProjectRootAuthority;
 
 fn spec(path: PathBuf, sha256: [u8; 32], bytes: u64) -> LaunchSpec {
     LaunchSpec {

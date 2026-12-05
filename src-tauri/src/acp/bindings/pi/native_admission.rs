@@ -141,7 +141,7 @@ impl AdmittedPiBinding {
     pub(crate) fn launch_spec_for_model(
         &self,
         epoch: u64,
-        root: crate::project_registry::ProjectRootAuthority,
+        root: sage_project::ProjectRootAuthority,
         artifact_tools: bool,
         launch_model: Option<&str>,
     ) -> Result<LaunchSpec, AdapterRuntimeError> {

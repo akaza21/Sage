@@ -44,7 +44,7 @@ impl PiRuntime {
     /// Callers enable it only when the bundled extension is present in Pi.
     pub(crate) fn enable_bridge_for_root(
         &mut self,
-        root: &crate::project_registry::ProjectRootAuthority,
+        root: &sage_project::ProjectRootAuthority,
     ) -> Result<(), AdapterRuntimeError> {
         let (project, _, root_id) = root.scope();
         let workspace = sage_workspace::Workspace::open_registered_root(

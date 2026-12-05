@@ -16,9 +16,9 @@ use crate::acp::bindings::{
         OpenCodeBindingRegistration, StandardAcpBindingSource,
     },
 };
-use crate::project_registry::ProjectRootAcquisitionError;
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
 use sage_domain::harness::{HarnessCharacterisation, ModelOption};
+use sage_project::ProjectRootAcquisitionError;
 
 use super::{AuthProvider, ModelProvider, RegistryAdmissionUnavailable, WireIdentity};
 

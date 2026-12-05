@@ -8,27 +8,25 @@ use std::{
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::{
-    acp::{
-        bindings::adapter::ResourceMapper,
-        ipc::{IntentSnapshot, ProjectionChangedV1},
-        process::{
-            ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
-            RequiredContainment, TreeLimits,
-        },
-        runtime::{
-            ProjectIntentAuthority, ProjectionPublishError, ProjectionPublishStatus,
-            ProjectionPublisher,
-        },
-        store::PrepareTurnCommand,
+use crate::acp::{
+    bindings::adapter::ResourceMapper,
+    ipc::{IntentSnapshot, ProjectionChangedV1},
+    process::{
+        ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
+        RequiredContainment, TreeLimits,
     },
-    project_registry::ProjectRootAuthority,
+    runtime::{
+        ProjectIntentAuthority, ProjectionPublishError, ProjectionPublishStatus,
+        ProjectionPublisher,
+    },
+    store::PrepareTurnCommand,
 };
 use sage_acp_protocol::{
     contract::{ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId},
     intent::{SafeResourceRef, UnavailableResourceReason},
 };
 use sage_db::database::Database;
+use sage_project::ProjectRootAuthority;
 
 #[derive(Clone, Copy)]
 pub(super) enum ExternalCase {

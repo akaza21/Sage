@@ -2,8 +2,9 @@ use super::RegistryAdmissionUnavailable;
 use crate::acp::{
     bindings::codex::CodexProjectRootAuthority, resource_mapper::ConfiguredResourceRoot,
 };
-use crate::project_registry::{ProjectRegistryStore, ProjectRootAcquisitionError};
+use crate::project_registry::ProjectRegistryStore;
 use sage_core::error::AppError;
+use sage_project::ProjectRootAcquisitionError;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum RootPolicy {
@@ -24,13 +25,13 @@ impl RootPolicy {
 pub(crate) const MAX_ADDITIONAL_DIRS: usize = 8;
 
 pub(crate) struct StandardAcpProjectRoots {
-    pub(crate) primary: crate::project_registry::ProjectRootAuthority,
-    pub(crate) additional: Vec<crate::project_registry::ProjectRootAuthority>,
+    pub(crate) primary: sage_project::ProjectRootAuthority,
+    pub(crate) additional: Vec<sage_project::ProjectRootAuthority>,
 }
 
 impl StandardAcpProjectRoots {
     #[cfg(test)]
-    pub(crate) fn single(primary: crate::project_registry::ProjectRootAuthority) -> Self {
+    pub(crate) fn single(primary: sage_project::ProjectRootAuthority) -> Self {
         Self {
             primary,
             additional: Vec::new(),
@@ -40,9 +41,9 @@ impl StandardAcpProjectRoots {
 
 pub(crate) enum BindingProjectRoot {
     Codex(CodexProjectRootAuthority),
-    Claude(crate::project_registry::ProjectRootAuthority),
+    Claude(sage_project::ProjectRootAuthority),
     StandardAcp(StandardAcpProjectRoots),
-    Pi(crate::project_registry::ProjectRootAuthority),
+    Pi(sage_project::ProjectRootAuthority),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -58,7 +59,7 @@ pub(crate) enum BindingProjectRootError {
 pub(super) fn single_root_authority(
     database: &sage_db::database::Database,
     context: &crate::state::ActiveProjectContext<'_>,
-) -> Result<crate::project_registry::ProjectRootAuthority, ProjectRootAcquisitionError> {
+) -> Result<sage_project::ProjectRootAuthority, ProjectRootAcquisitionError> {
     let roots = database.root_records(context.project_id().as_str())?;
     let [root] = roots.as_slice() else {
         return Err(

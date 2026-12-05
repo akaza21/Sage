@@ -291,18 +291,16 @@ fn response(scope: CodexAuthScope, state: AuthState) -> CodexAuthResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        acp::{
-            bindings::codex::{CodexDiscoveryDeadline, startup_codex_binding_registration},
-            ipc::GetCodexDiscoveryRequest,
-            service::codex_discovery::CodexDiscoveryManager,
-        },
-        project_registry::ProjectRootAuthority,
+    use crate::acp::{
+        bindings::codex::{CodexDiscoveryDeadline, startup_codex_binding_registration},
+        ipc::GetCodexDiscoveryRequest,
+        service::codex_discovery::CodexDiscoveryManager,
     };
     use sage_acp_protocol::{
         contract::{ProjectGeneration, SageProjectId, SageRootId},
         intent::BindingId,
     };
+    use sage_project::ProjectRootAuthority;
     use std::path::Path;
 
     #[test]

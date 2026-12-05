@@ -4,13 +4,11 @@ use std::ffi::OsString;
 
 use uuid::Uuid;
 
-use crate::{
-    acp::process::{
-        ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
-        RequiredContainment, TreeLimits,
-    },
-    project_registry::ProjectRootAuthority,
+use crate::acp::process::{
+    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
+    RequiredContainment, TreeLimits,
 };
+use sage_project::ProjectRootAuthority;
 
 pub(in crate::acp::bindings) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()

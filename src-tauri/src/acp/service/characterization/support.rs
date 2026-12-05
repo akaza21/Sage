@@ -18,9 +18,9 @@ use crate::acp::{
     runtime::{HostError, LiveRunnerExit, LiveRunnerHandle, ProjectIntentAuthority},
     store::PrepareTurnCommand,
 };
-use crate::project_registry::ProjectRootAuthority;
 use sage_acp_protocol::{contract::SageRootId, scheduler::RuntimeOwner};
 use sage_core::limits::LIMITS;
+use sage_project::ProjectRootAuthority;
 
 pub(super) struct DatabaseAuthority(pub(super) sage_db::database::Database);
 

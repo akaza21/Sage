@@ -255,7 +255,6 @@ mod tests {
         transcript_quote::Prompt,
         transport::{Frame, IncrementalFrameDecoder},
     };
-    use crate::project_registry::ProjectRootAuthority;
     use sage_acp_protocol::{
         contract::{
             ProjectGeneration, RequiredText, RuntimeEpoch, SageAgentSessionId, SageProjectId,
@@ -264,6 +263,7 @@ mod tests {
         intent::{CapabilitySnapshotV1, NormalizedPayload},
         lifecycle::{ItemLifecycle, TurnState},
     };
+    use sage_project::ProjectRootAuthority;
     use serde_json::Value;
     use std::path::PathBuf;
 

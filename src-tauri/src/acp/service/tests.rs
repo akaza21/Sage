@@ -4,32 +4,27 @@ use std::{
     time::Duration,
 };
 
+use crate::acp::{
+    bindings::{
+        codex::CodexBindingRegistration,
+        registry::{BindingProjectRoot, BindingRegistry},
+    },
+    ipc::{IntentSnapshot, ProjectionChangedV1},
+    runtime::{
+        ActivationMode, ActiveTurnIntent, AdapterBatchJournal, DurableAdapterEvent,
+        HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, HostState, JournalLane,
+        NotificationError, NotificationSink, NotificationSinkFuture, PrepareDispatch,
+        ProjectIntentAuthority, PromptWrite, PublishOutcome, RuntimeEngine, RuntimeHost,
+        SendCoordinator, SessionPumpIntent, SqliteAdapterBatchJournal, TurnScope, ZeroProcessProof,
+    },
+    store::{
+        AbortActivationCommand, ActivateSessionCommand, ActivationAbortCategory, AdapterTurnCursor,
+        CompleteActivationCommand, ParkSessionCommand, PrepareTurnCommand, StartSessionCommand,
+    },
+    transcript_quote::Prompt,
+};
 use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench_persistence::store::WorkbenchStore;
-use crate::{
-    acp::{
-        bindings::{
-            codex::CodexBindingRegistration,
-            registry::{BindingProjectRoot, BindingRegistry},
-        },
-        ipc::{IntentSnapshot, ProjectionChangedV1},
-        runtime::{
-            ActivationMode, ActiveTurnIntent, AdapterBatchJournal, DurableAdapterEvent,
-            HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, HostState, JournalLane,
-            NotificationError, NotificationSink, NotificationSinkFuture, PrepareDispatch,
-            ProjectIntentAuthority, PromptWrite, PublishOutcome, RuntimeEngine, RuntimeHost,
-            SendCoordinator, SessionPumpIntent, SqliteAdapterBatchJournal, TurnScope,
-            ZeroProcessProof,
-        },
-        store::{
-            AbortActivationCommand, ActivateSessionCommand, ActivationAbortCategory,
-            AdapterTurnCursor, CompleteActivationCommand, ParkSessionCommand, PrepareTurnCommand,
-            StartSessionCommand,
-        },
-        transcript_quote::Prompt,
-    },
-    project_registry::ProjectRootAuthority,
-};
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText, RuntimeEpoch,
@@ -42,6 +37,7 @@ use sage_acp_protocol::{
 #[cfg(windows)]
 use sage_db::database::Database;
 use sage_domain::{chat::ProjectLayoutRequest, project::ProjectSwitchRequest};
+use sage_project::ProjectRootAuthority;
 
 #[cfg(windows)]
 use crate::acp::bindings::codex::CodexProjectRootAuthority;

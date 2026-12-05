@@ -132,7 +132,7 @@ pub(crate) fn launch_shell_for_test(runtime_epoch: u64, script: &str) -> Running
         }
         digest.update(&chunk[..read]);
     }
-    let project_root = crate::project_registry::ProjectRootAuthority::for_test(
+    let project_root = sage_project::ProjectRootAuthority::for_test(
         sage_acp_protocol::contract::SageProjectId::parse("project-process-fixture").unwrap(),
         sage_acp_protocol::contract::ProjectGeneration::ZERO,
         sage_acp_protocol::contract::SageRootId::parse("root-process-fixture").unwrap(),

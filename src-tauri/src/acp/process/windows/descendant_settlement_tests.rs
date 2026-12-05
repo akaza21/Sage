@@ -24,15 +24,13 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::{
-    acp::process::{
-        ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, PlatformSupervisor,
-        ProcessDeadlines, RequiredContainment, TreeCapacityPool, TreeExit, TreeLimits,
-    },
-    project_registry::ProjectRootAuthority,
+use crate::acp::process::{
+    ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, PlatformSupervisor,
+    ProcessDeadlines, RequiredContainment, TreeCapacityPool, TreeExit, TreeLimits,
 };
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_process::handle::NativeHandle;
+use sage_project::ProjectRootAuthority;
 
 // The launch gives the root its own windowless console, so the Job also holds
 // that console's host process beside the root and its descendant.

@@ -131,10 +131,10 @@ mod tests {
         use crate::acp::bindings::codex::{
             AdmittedCodexBinding, CodexProjectRootAuthority, CodexRuntime,
         };
-        use crate::project_registry::ProjectRootAuthority;
         use sage_acp_protocol::contract::{
             ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
         };
+        use sage_project::ProjectRootAuthority;
 
         let directory = npm_tree();
         let launcher = directory.join("codex.cmd");
@@ -185,10 +185,10 @@ mod tests {
         use crate::acp::bindings::codex::{
             CodexBindingRegistration, CodexProjectRootAuthority, CodexRuntime,
         };
-        use crate::project_registry::ProjectRootAuthority;
         use sage_acp_protocol::contract::{
             ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
         };
+        use sage_project::ProjectRootAuthority;
 
         let directory = npm_tree();
         let launcher = directory.join("codex.cmd");

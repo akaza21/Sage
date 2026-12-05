@@ -4,26 +4,21 @@ use std::{
 };
 
 use super::*;
+use crate::acp::{
+    bindings::codex::{
+        CodexAdmissionUnavailable, CodexBindingRegistration, CodexProjectRootAuthority,
+    },
+    projection::{ItemContent, ToolPresentation},
+    runtime::{
+        HostCancelIntent, ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher,
+    },
+    store::{ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, StartSessionCommand},
+    transcript_quote::Prompt,
+};
 use crate::chat_lifecycle::create::ChatCreateStore;
 use crate::chat_queue::ChatQueueStore;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench_persistence::store::WorkbenchStore;
-use crate::{
-    acp::{
-        bindings::codex::{
-            CodexAdmissionUnavailable, CodexBindingRegistration, CodexProjectRootAuthority,
-        },
-        projection::{ItemContent, ToolPresentation},
-        runtime::{
-            HostCancelIntent, ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher,
-        },
-        store::{
-            ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, StartSessionCommand,
-        },
-        transcript_quote::Prompt,
-    },
-    project_registry::ProjectRootAuthority,
-};
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageChatId,
@@ -34,6 +29,7 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 use sage_domain::chat::ProjectLayoutRequest;
+use sage_project::ProjectRootAuthority;
 
 #[cfg(feature = "acp-fixture")]
 mod discovery_timeout_tests;

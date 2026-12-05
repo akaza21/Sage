@@ -14,7 +14,6 @@ use crate::{
         transcript_quote::Prompt,
         transport::{Frame, IncrementalFrameDecoder},
     },
-    project_registry::ProjectRootAuthority,
     settings_store::CustomAcpAgent,
 };
 use sage_acp_protocol::{
@@ -27,6 +26,7 @@ use sage_acp_protocol::{
     lifecycle::TurnState,
     permissions::PermissionDecision,
 };
+use sage_project::ProjectRootAuthority;
 
 use super::super::{CustomAcpRegistration, StandardAcpBindingSource, StandardAcpRuntimeFactory};
 

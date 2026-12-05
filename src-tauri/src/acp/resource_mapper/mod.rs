@@ -1,6 +1,6 @@
 use std::path::{Component, Path, PathBuf};
 
-use crate::project_registry::MAX_ROOTS_PER_PROJECT;
+use sage_project::MAX_ROOTS_PER_PROJECT;
 use sage_workspace::{RootIdentity, open_workspace_text_file};
 
 use super::bindings::adapter::ResourceMapper;

@@ -58,7 +58,7 @@ impl AdmittedClaudeSdkBinding {
         &self,
         selection: &crate::launch_profile::FixtureSelection,
         epoch: u64,
-        root: crate::project_registry::ProjectRootAuthority,
+        root: sage_project::ProjectRootAuthority,
         session: Vec<OsString>,
     ) -> Result<LaunchSpec, AdapterRuntimeError> {
         fn unavailable<E>(_: E) -> AdapterRuntimeError {

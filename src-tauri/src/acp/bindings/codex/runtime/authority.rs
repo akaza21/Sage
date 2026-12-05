@@ -5,11 +5,11 @@ use sage_core::error::{AppError, AppResult};
 use crate::project_registry::ProjectRegistryStore;
 use crate::{
     acp::bindings::{adapter::AdapterRuntimeError, codex::admission::AdmittedCodexBinding},
-    project_registry::{ProjectRootAcquisitionError, ProjectRootAuthority},
     state::ActiveProjectContext,
 };
 use sage_acp_protocol::contract::{SageProjectId, SageRootId};
 use sage_db::database::Database;
+use sage_project::{ProjectRootAcquisitionError, ProjectRootAuthority};
 
 /// Codex beta is frozen to exactly one registered Project root. This wrapper
 /// cannot be created by the generic characterization selected-root path.

@@ -233,7 +233,7 @@ fn fixture_live_process_spec(
     }
     let project_id =
         sage_acp_protocol::contract::SageProjectId::parse("project-process-fixture").unwrap();
-    let project_root = crate::project_registry::ProjectRootAuthority::for_test(
+    let project_root = sage_project::ProjectRootAuthority::for_test(
         project_id,
         sage_acp_protocol::contract::ProjectGeneration::ZERO,
         sage_acp_protocol::contract::SageRootId::parse("root-process-fixture").unwrap(),

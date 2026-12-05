@@ -18,30 +18,27 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::{
-    acp::{
-        attached_context::{AttachedContext, AttachedContexts, effective_prompt},
-        bindings::{
-            adapter::{
-                AdapterCommand, AdapterEvent, AdapterRuntimeError, EgressResolution, HarnessAdapter,
-            },
-            runtime::{NativeRuntime, RuntimeFactory},
-            standard_acp::{
-                AntigravityBindingRegistration, StandardAcpRuntimeFactory,
-                antigravity_usage::{parse_credits_output, parse_usage_output},
-                custom_executable::write_test_executable,
-                translator::{
-                    AdapterEvent as TranslatorEvent, STREAM_COALESCE_MAX_DELTA_BYTES,
-                    STREAM_COALESCE_MS, StreamCoalescer,
-                },
+use crate::acp::{
+    attached_context::{AttachedContext, AttachedContexts, effective_prompt},
+    bindings::{
+        adapter::{
+            AdapterCommand, AdapterEvent, AdapterRuntimeError, EgressResolution, HarnessAdapter,
+        },
+        runtime::{NativeRuntime, RuntimeFactory},
+        standard_acp::{
+            AntigravityBindingRegistration, StandardAcpRuntimeFactory,
+            antigravity_usage::{parse_credits_output, parse_usage_output},
+            custom_executable::write_test_executable,
+            translator::{
+                AdapterEvent as TranslatorEvent, STREAM_COALESCE_MAX_DELTA_BYTES,
+                STREAM_COALESCE_MS, StreamCoalescer,
             },
         },
-        goal::{GoalAction, NativeRpcReply},
-        mcp::{McpAdmission, McpDescriptorError, McpHeader, McpServerDescriptor},
-        service::prompt_files::{Resource, Resources},
-        transcript_quote::Prompt,
     },
-    project_registry::ProjectRootAuthority,
+    goal::{GoalAction, NativeRpcReply},
+    mcp::{McpAdmission, McpDescriptorError, McpHeader, McpServerDescriptor},
+    service::prompt_files::{Resource, Resources},
+    transcript_quote::Prompt,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
@@ -52,6 +49,7 @@ use sage_acp_protocol::{
     intent::{ExternalId, NormalizedPayload, session_event::SessionScopedEvent},
     lifecycle::{ItemLifecycle, TurnState, TurnTerminalReason},
 };
+use sage_project::ProjectRootAuthority;
 
 use super::{Mapper, SESSION, frame, wire, written};
 

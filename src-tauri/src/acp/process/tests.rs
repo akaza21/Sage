@@ -3,10 +3,10 @@ use std::path::PathBuf;
 
 use uuid::Uuid;
 
-use crate::project_registry::ProjectRootAuthority;
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_core::limits::LIMITS;
 use sage_process::error::LaunchError;
+use sage_project::ProjectRootAuthority;
 
 use super::supervisor::LaunchFailureTracker;
 use super::*;

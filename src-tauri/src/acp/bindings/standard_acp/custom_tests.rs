@@ -2,10 +2,11 @@ use std::{ffi::OsStr, path::PathBuf, sync::Arc};
 
 use super::super::StandardAcpRuntimeFactory;
 use super::*;
-use crate::{acp::bindings::runtime::RuntimeFactory, project_registry::ProjectRootAuthority};
+use crate::acp::bindings::runtime::RuntimeFactory;
 use sage_acp_protocol::contract::{
     ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
 };
+use sage_project::ProjectRootAuthority;
 
 struct TempRoot(PathBuf);
 
