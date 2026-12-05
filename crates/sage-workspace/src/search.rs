@@ -895,7 +895,7 @@ mod tests {
         assert_eq!(MAX_SEARCH_FILES, 200_000);
         assert_eq!(MAX_SEARCH_ENTRIES, 200_000);
         assert_eq!(MAX_SEARCH_RESULTS, 500);
-        assert_eq!(crate::MAX_DIRECTORY_ENTRIES, 500);
+        assert_eq!(crate::MAX_DIRECTORY_ENTRIES, 50_000);
         assert!(!walk_over_cap(200_000, MAX_SEARCH_FILES));
         assert!(walk_over_cap(200_001, MAX_SEARCH_FILES));
         assert!(!walk_over_cap(200_000, MAX_SEARCH_ENTRIES));

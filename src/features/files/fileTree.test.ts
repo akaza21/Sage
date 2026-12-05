@@ -126,8 +126,8 @@ describe("file tree projection", () => {
   });
 });
 
-it("uses the Explorer cap by default and distinguishes exact capacity from overflow", () => {
-  const entries = Array.from({ length: 501 }, (_, index) => ({
+it("admits large folders past 500 entries and distinguishes exact safety capacity from overflow", () => {
+  const entries = Array.from({ length: 1_200 }, (_, index) => ({
     name: `file-${index}.ts`,
     resource: { ...root, relativePath: `file-${index}.ts` },
     kind: "file" as const,
@@ -149,9 +149,12 @@ it("uses the Explorer cap by default and distinguishes exact capacity from overf
       {},
       limit,
     );
-  expect(project(501).entries).toHaveLength(500);
-  expect(project(501).truncated).toBe(true);
-  expect(project(500).truncated).toBe(false);
+  expect(EXPLORER_ROW_LIMIT).toBe(50_000);
+  expect(project(1_200).entries).toHaveLength(1_200);
+  expect(project(1_200).truncated).toBe(false);
+  expect(project(10, 9).entries).toHaveLength(9);
+  expect(project(10, 9).truncated).toBe(true);
+  expect(project(9, 9).truncated).toBe(false);
   expect(project(1, 0)).toEqual({ entries: [], truncated: true });
   expect(project(0, 0)).toEqual({ entries: [], truncated: false });
 });

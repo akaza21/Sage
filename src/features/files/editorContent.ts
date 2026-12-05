@@ -1,7 +1,9 @@
 import type { Text } from "@codemirror/state";
 
-// Mirrors sage_workspace::MAX_EDITABLE_BYTES.
-export const MAX_EDITABLE_CONTENT_BYTES = 1024 * 1024;
+// Mirrors sage_workspace::MAX_EDITABLE_BYTES (50 MiB, Zed/VS Code parity).
+export const MAX_EDITABLE_CONTENT_BYTES = 50 * 1024 * 1024;
+export const MAX_EDITABLE_CONTENT_MIB =
+  MAX_EDITABLE_CONTENT_BYTES / (1024 * 1024);
 export const MAX_FIND_QUERY_LENGTH = 256;
 
 /**

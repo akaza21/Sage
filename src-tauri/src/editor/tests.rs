@@ -1069,16 +1069,19 @@ fn dirty_buffer_count_is_bounded_without_losing_existing_rows() {
 
 #[test]
 fn total_dirty_buffer_bytes_are_bounded() {
+    use crate::editor_persistence::MAX_TOTAL_DIRTY_BYTES;
+
     let fixture = Fixture::new();
-    let one_mebibyte = "x".repeat(MAX_EDITABLE_BYTES as usize);
-    for index in 0..8 {
+    let chunk_len = (MAX_TOTAL_DIRTY_BYTES as usize) / 4;
+    let chunk = "x".repeat(chunk_len);
+    for index in 0..4 {
         let path = format!("bytes-{index}.txt");
         fixture.write(&path, b"a");
         let opened = open_document(fixture.database(), &fixture.workspace, &path).unwrap();
         snapshot_buffer(
             fixture.database(),
             &fixture.workspace,
-            snapshot_request(&opened, one_mebibyte.clone(), 1),
+            snapshot_request(&opened, chunk.clone(), 1),
         )
         .unwrap();
     }
@@ -1100,7 +1103,7 @@ fn total_dirty_buffer_bytes_are_bounded() {
             .iter()
             .map(|buffer| buffer.byte_len)
             .sum::<u64>(),
-        8 * MAX_EDITABLE_BYTES
+        MAX_TOTAL_DIRTY_BYTES as u64
     );
 }
 

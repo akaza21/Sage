@@ -67,9 +67,11 @@ pub fn open_held_parent(
     })
 }
 
-pub const MAX_DIRECTORY_ENTRIES: usize = 500;
-/// The largest File the editor opens, saves or compares with its Git base.
-pub const MAX_EDITABLE_BYTES: u64 = 1024 * 1024;
+/// Per-directory safety cap for Explorer listings (high enough for huge
+/// real-world folders; `.git` is skipped and the frontend tree is virtualized).
+pub const MAX_DIRECTORY_ENTRIES: usize = 50_000;
+/// The largest File the editor opens or saves (50 MiB, Zed/VS Code parity).
+pub const MAX_EDITABLE_BYTES: u64 = 50 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct Workspace {
@@ -816,6 +818,24 @@ mod tests {
                 })
                 .is_err()
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn lists_directories_past_five_hundred_entries_deterministically() {
+        let (root, workspace) = fixture_workspace();
+        let big = root.join("many");
+        fs::create_dir_all(&big).unwrap();
+        for index in 0..600 {
+            fs::write(big.join(format!("item-{index:04}.ts")), "").unwrap();
+        }
+        let listing = workspace
+            .list_directory(&workspace.resource_unchecked("many"))
+            .unwrap();
+        assert!(!listing.truncated);
+        assert_eq!(listing.entries.len(), 600);
+        assert_eq!(listing.entries[0].name, "item-0000.ts");
+        assert_eq!(listing.entries[599].name, "item-0599.ts");
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -207,10 +207,12 @@ pub struct EditorOpenError {
 impl From<sage_core::error::AppError> for EditorOpenError {
     fn from(error: sage_core::error::AppError) -> Self {
         Self {
-            kind: if matches!(error, sage_core::error::AppError::MixedLineEndings) {
-                "mixedLineEndings"
-            } else {
-                "unavailable"
+            kind: match &error {
+                sage_core::error::AppError::MixedLineEndings => "mixedLineEndings",
+                sage_core::error::AppError::Io(io) if io.kind() == std::io::ErrorKind::NotFound => {
+                    "notFound"
+                }
+                _ => "unavailable",
             },
             message: error.to_string(),
         }

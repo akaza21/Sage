@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{io::Read, path::Path};
 
 use sage_core::error::{AppError, AppResult};
 
@@ -8,13 +8,11 @@ use crate::{
     diff_parse::{added_file_diff, parse_unified_diff},
     ensure_success, repository_boundary, run_git,
 };
-use sage_domain::{
-    editor::{FileDiff, TextFile},
-    resource::ResourceRef,
-};
-use sage_workspace::Workspace;
+use sage_domain::{editor::FileDiff, resource::ResourceRef};
+use sage_workspace::{Workspace, open_workspace_text_file};
 
-const MAX_DIFF_BYTES: usize = 1024 * 1024;
+const MAX_DIFF_BYTES: usize = 10 * 1024 * 1024;
+const BINARY_SNIFF_BYTES: usize = 8_192;
 
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,13 +24,48 @@ pub enum GitDiffScope {
 enum RawDiff {
     Untracked {
         resource: ResourceRef,
-        document: TextFile,
+        content: String,
+        binary: bool,
+        truncated: bool,
     },
     Unified {
         resource: ResourceRef,
         stdout: Vec<u8>,
         truncated: bool,
     },
+}
+
+fn read_untracked_diff_prefix(
+    workspace: &Workspace,
+    resource: &ResourceRef,
+) -> AppResult<(String, bool, bool)> {
+    let file = open_workspace_text_file(
+        workspace.root(),
+        workspace.root_identity(),
+        &resource.relative_path,
+        None,
+    )?;
+    let mut bytes = Vec::new();
+    file.take(MAX_DIFF_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    let truncated = bytes.len() > MAX_DIFF_BYTES;
+    if truncated {
+        bytes.truncate(MAX_DIFF_BYTES);
+    }
+    if bytes.iter().take(BINARY_SNIFF_BYTES).any(|&b| b == 0) {
+        return Ok((String::new(), true, truncated));
+    }
+    let content = if truncated {
+        // Trim any incomplete trailing UTF-8 sequence split at the byte cap.
+        let mut end = bytes.len();
+        while end > 0 && std::str::from_utf8(&bytes[..end]).is_err() && bytes.len() - end < 4 {
+            end -= 1;
+        }
+        String::from_utf8_lossy(&bytes[..end]).into_owned()
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    Ok((content, false, truncated))
 }
 
 async fn load_raw_diff(
@@ -82,8 +115,13 @@ async fn load_raw_diff(
         && output.stdout.is_empty()
         && is_untracked(workspace.root(), relative_path).await?
     {
-        let document = workspace.read_text_file(&resource)?;
-        return Ok(RawDiff::Untracked { resource, document });
+        let (content, binary, truncated) = read_untracked_diff_prefix(workspace, &resource)?;
+        return Ok(RawDiff::Untracked {
+            resource,
+            content,
+            binary,
+            truncated,
+        });
     }
 
     Ok(RawDiff::Unified {
@@ -103,9 +141,22 @@ pub async fn scoped_file_diff(
     scope: Option<GitDiffScope>,
 ) -> AppResult<FileDiff> {
     match load_raw_diff(workspace, resource, scope).await? {
-        RawDiff::Untracked { resource, document } => {
-            let truncated = document.content.lines().nth(MAX_DIFF_LINES).is_some();
-            Ok(added_file_diff(resource, &document.content, truncated))
+        RawDiff::Untracked {
+            resource,
+            content,
+            binary,
+            truncated,
+        } => {
+            if binary {
+                return Ok(FileDiff {
+                    resource,
+                    hunks: Vec::new(),
+                    binary: true,
+                    truncated: false,
+                });
+            }
+            let truncated = truncated || content.lines().nth(MAX_DIFF_LINES).is_some();
+            Ok(added_file_diff(resource, &content, truncated))
         }
         RawDiff::Unified {
             resource,

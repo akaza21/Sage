@@ -14,6 +14,7 @@ interface FileEditorLifecycleOptions {
   editor: EditorLifecycleState | null;
   dirty?: boolean;
   readOnly?: boolean;
+  skipPeriodicSnapshot?: boolean;
   loadEditor(
     resource: NonNullable<Parameters<typeof sameResource>[0]>,
   ): Promise<void>;
@@ -28,6 +29,7 @@ export function useFileEditorLifecycle(
     editor,
     dirty = false,
     readOnly = false,
+    skipPeriodicSnapshot = false,
     loadEditor,
     flushActiveEditor,
     saveActiveEditor,
@@ -58,9 +60,16 @@ export function useFileEditorLifecycle(
   }, [loadEditor, resource]);
 
   useEffect(() => {
-    if (!ready || revision <= persisted) return;
+    if (!ready || skipPeriodicSnapshot || revision <= persisted) return;
     return controller.scheduleSnapshot(flushActiveEditor);
-  }, [controller, flushActiveEditor, persisted, ready, revision]);
+  }, [
+    controller,
+    flushActiveEditor,
+    persisted,
+    ready,
+    revision,
+    skipPeriodicSnapshot,
+  ]);
 
   useEffect(() => {
     if (!canAutoSave) return;

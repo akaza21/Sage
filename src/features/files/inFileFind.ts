@@ -79,7 +79,8 @@ export function findMatches(request: FindRequest): FindMatches {
   const limit = request.limit ?? MAX_FIND_MATCHES;
   if (
     content.length > MAX_EDITABLE_CONTENT_BYTES ||
-    utf8ByteLength(content) > MAX_EDITABLE_CONTENT_BYTES
+    (content.length > Math.floor(MAX_EDITABLE_CONTENT_BYTES / 3) &&
+      utf8ByteLength(content) > MAX_EDITABLE_CONTENT_BYTES)
   ) {
     return { ...NO_MATCHES, contentLimitExceeded: true };
   }

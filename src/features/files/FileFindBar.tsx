@@ -25,6 +25,7 @@ import type { EditorAdapterHandle } from "./EditorAdapter";
 import { clearMatches, showMatches } from "./findMarks";
 import {
   MAX_EDITABLE_CONTENT_BYTES,
+  MAX_EDITABLE_CONTENT_MIB,
   MAX_FIND_QUERY_LENGTH,
   contentText,
   type EditorContent,
@@ -321,7 +322,7 @@ export function FileFindBar({
       : shown.error
         ? ERRORS[shown.error]
         : shown.contentLimitExceeded
-          ? "File exceeds the 1 MiB Find limit"
+          ? `File exceeds the ${MAX_EDITABLE_CONTENT_MIB} MiB Find limit`
           : noMatches
             ? "No matches"
             : `${index + 1} of ${count}${truncated ? "+" : ""} ${count === 1 && !truncated ? "match" : "matches"}`;

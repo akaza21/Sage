@@ -23,6 +23,7 @@ import {
   type EditorEditing,
 } from "./editorAppearance";
 import { editorLanguageForPath, loadEditorLanguage } from "./editorLanguage";
+import { isLargeFileContent } from "./largeFileMode";
 import { styleNonce } from "../../ports/styleNonce";
 
 interface RuntimeProps {
@@ -105,7 +106,10 @@ const FONTS: Record<string, string> = {
   firaCode: '"Fira Code"',
 };
 
-function appearanceExtensions(appearance: EditorAppearance): Extension {
+function appearanceExtensions(
+  appearance: EditorAppearance,
+  largeFile = false,
+): Extension {
   const font = FONTS[appearance.fontFamily];
   return [
     EditorState.tabSize.of(appearance.tabSize),
@@ -120,10 +124,10 @@ function appearanceExtensions(appearance: EditorAppearance): Extension {
           appearance.highlightActiveLine ? highlightActiveLineGutter() : [],
         ]
       : [],
-    appearance.indentGuides && editingModule
+    !largeFile && appearance.indentGuides && editingModule
       ? editingModule.indentGuides(appearance.tabSize)
       : [],
-    appearance.showWhitespace ? highlightWhitespace() : [],
+    !largeFile && appearance.showWhitespace ? highlightWhitespace() : [],
     EditorView.theme({
       "&.cm-editor .cm-scroller": {
         fontSize: `${appearance.fontSize}px`,
@@ -154,9 +158,12 @@ type EditingModule = typeof EditingFeatures;
 let editingModule: EditingModule | null = null;
 let editingLoad: Promise<EditingModule> | null = null;
 
-function editingExtensionsFor(editing: EditorEditing | null | undefined) {
+function editingExtensionsFor(
+  editing: EditorEditing | null | undefined,
+  largeFile = false,
+) {
   return editing && editingModule
-    ? editingModule.editingExtensions(editing)
+    ? editingModule.editingExtensions(editing, largeFile)
     : [];
 }
 
@@ -203,6 +210,7 @@ export function createCodeMirrorEditorRuntime(
   // Edits share this document's unchanged structure, so `eq` against it costs
   // only the edit.
   let base: DocumentBase | null = null;
+  let largeFile = isLargeFileContent(options.content);
   let languageGeneration = 0;
   let destroyed = false;
   const view = new EditorView({
@@ -214,13 +222,15 @@ export function createCodeMirrorEditorRuntime(
         EditorView.cspNonce.of(styleNonce()),
         history(),
         // Ahead of the base keymap, so the editing chords take precedence.
-        editingCompartment.of(editingExtensionsFor(current.editing)),
+        editingCompartment.of(editingExtensionsFor(current.editing, largeFile)),
         keymap.of([...historyKeymap, ...defaultKeymap]),
         syntaxHighlighting(documentSyntaxHighlightStyle, { fallback: true }),
         documentSelectionTheme,
         editableCompartment.of(editableExtensions(current)),
         languageCompartment.of([]),
-        appearanceCompartment.of(appearanceExtensions(current.appearance)),
+        appearanceCompartment.of(
+          appearanceExtensions(current.appearance, largeFile),
+        ),
         themeModeCompartment.of(themeModeExtension(isDarkTheme())),
         utf8LengthField,
         EditorState.transactionFilter.of((transaction) => {
@@ -258,9 +268,10 @@ export function createCodeMirrorEditorRuntime(
     }),
   });
 
-  function selectLanguage(path: string) {
+  function selectLanguage(path: string, skipLanguage = largeFile) {
     const generation = ++languageGeneration;
     view.dispatch({ effects: languageCompartment.reconfigure([]) });
+    if (skipLanguage) return;
     void loadEditorLanguage(editorLanguageForPath(path))
       .then((extension) => {
         if (!destroyed && generation === languageGeneration) {
@@ -277,7 +288,7 @@ export function createCodeMirrorEditorRuntime(
   }
 
   const needsEditing = () =>
-    Boolean(current.editing || current.appearance.indentGuides);
+    Boolean(current.editing || (!largeFile && current.appearance.indentGuides));
 
   function applyEditing() {
     if (!editingModule && needsEditing()) {
@@ -287,10 +298,10 @@ export function createCodeMirrorEditorRuntime(
           view.dispatch({
             effects: [
               editingCompartment.reconfigure(
-                editingExtensionsFor(current.editing),
+                editingExtensionsFor(current.editing, largeFile),
               ),
               appearanceCompartment.reconfigure(
-                appearanceExtensions(current.appearance),
+                appearanceExtensions(current.appearance, largeFile),
               ),
             ],
           });
@@ -300,7 +311,7 @@ export function createCodeMirrorEditorRuntime(
     }
     view.dispatch({
       effects: editingCompartment.reconfigure(
-        editingExtensionsFor(current.editing),
+        editingExtensionsFor(current.editing, largeFile),
       ),
     });
   }
@@ -353,14 +364,20 @@ export function createCodeMirrorEditorRuntime(
         appearance: props.appearance ?? DEFAULT_EDITOR_APPEARANCE,
       };
       current = next;
+      const nextLargeFile = isLargeFileContent(props.content);
+      const largeFileChanged = nextLargeFile !== largeFile;
+      largeFile = nextLargeFile;
       const effects = [];
       if (!sameEditableConfiguration(previous, next)) {
         effects.push(editableCompartment.reconfigure(editableExtensions(next)));
       }
-      if (!sameValues(previous.appearance, next.appearance)) {
+      if (
+        !sameValues(previous.appearance, next.appearance) ||
+        largeFileChanged
+      ) {
         effects.push(
           appearanceCompartment.reconfigure(
-            appearanceExtensions(next.appearance),
+            appearanceExtensions(next.appearance, largeFile),
           ),
         );
       }
@@ -369,6 +386,7 @@ export function createCodeMirrorEditorRuntime(
       }
       if (
         !sameValues(previous.editing, next.editing) ||
+        largeFileChanged ||
         (!editingModule && needsEditing())
       ) {
         applyEditing();
@@ -407,8 +425,8 @@ export function createCodeMirrorEditorRuntime(
       if (controlledDocumentChanged && typeof props.content === "string") {
         base = baseFor(props.content, view.state.doc);
       }
-      if (props.path !== previous.path) {
-        selectLanguage(props.path);
+      if (props.path !== previous.path || largeFileChanged) {
+        selectLanguage(props.path, largeFile);
       }
     },
   };

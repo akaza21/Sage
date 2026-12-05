@@ -248,7 +248,7 @@ describe("FileSurface durability cadence", () => {
     });
     expect(view.state.doc.toString()).toBe("base\n");
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "That edit was not applied: it would make this file larger than 1 MiB",
+      "That edit was not applied: it would make this file larger than 50 MiB",
     );
     act(() => {
       view.dispatch({ changes: { from: 0, insert: "y" } });
@@ -762,7 +762,7 @@ describe("FileSurface in-file find", () => {
     );
 
     expect(screen.getByRole("status")).toHaveTextContent(
-      "File exceeds the 1 MiB Find limit",
+      "File exceeds the 50 MiB Find limit",
     );
     expect(
       screen.getByRole("button", { name: "Previous match" }),
@@ -1467,5 +1467,48 @@ describe("FileSurface Markdown Preview", () => {
     expect(
       await screen.findByRole("img", { name: "Mermaid diagram" }),
     ).toBeVisible();
+  });
+
+  it("shows a non-alarming missing-file notice with one-click Close tab and Retry", async () => {
+    const missingResource = {
+      rootId: "root-a",
+      relativePath: "qa-perf-scratch/big.ts",
+    };
+    const missingTab: WorkbenchTab = {
+      ...tab,
+      id: "file:qa-perf-scratch/big.ts",
+      title: "big.ts",
+      resource: missingResource,
+    };
+    const closeTab = vi.fn();
+    const loadEditor = vi.fn(async () => undefined);
+    useWorkbenchStore.setState({
+      tabs: [missingTab],
+      activeTabId: missingTab.id,
+      activeEditor: {
+        phase: "error",
+        resource: missingResource,
+        message:
+          "filesystem operation failed: The system cannot find the file specified. (os error 2)",
+        kind: "notFound",
+      },
+      closeTab,
+      loadEditor,
+    });
+
+    render(<FileSurface tab={missingTab} />);
+    expect(
+      screen.getByText("qa-perf-scratch/big.ts was not found on disk"),
+    ).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.queryByText(/Could not open qa-perf-scratch\/big\.ts/),
+    ).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(loadEditor).toHaveBeenCalledWith(missingResource);
+
+    fireEvent.click(screen.getByRole("button", { name: "Close tab" }));
+    expect(closeTab).toHaveBeenCalledWith(missingTab.id);
   });
 });

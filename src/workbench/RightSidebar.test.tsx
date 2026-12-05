@@ -1473,7 +1473,7 @@ describe("RightSidebar Explorer folder lifecycle", () => {
 
     render(<RightSidebar compact={false} />);
     expect(
-      screen.getByText("More entries are hidden by the view limit."),
+      screen.getByText("Some entries are hidden by the folder safety limit."),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Refresh folder" }));
     expect(loadDirectory).toHaveBeenCalledWith(expanded, true);
