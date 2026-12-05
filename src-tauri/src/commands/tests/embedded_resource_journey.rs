@@ -149,7 +149,7 @@ async fn open_journey() -> Journey {
         harnesses: crate::harnesses::HarnessCatalog::with_registry(registry),
         harness_version_cache: crate::harness_discovery::DisplayVersionCache::default(),
         editor_operations: crate::editor_coordination::EditorOperationCoordinator::default(),
-        project_transitions: tokio::sync::Mutex::new(0),
+        project_transitions: crate::state::ProjectTransitionLock::new(0),
         startup_recovery_notice: None,
         terminals: crate::user_terminal::TerminalSessionPort::desktop(),
         archive_releases: Default::default(),

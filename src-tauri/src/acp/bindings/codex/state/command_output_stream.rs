@@ -89,6 +89,16 @@ impl CommandOutputStream {
     /// validate-before-commit callers, clone, append, validate
     /// `retained_bytes`, then commit the clone.
     pub(crate) fn append(&mut self, delta: &str) -> Result<(), CommandOutputStreamError> {
+        self.append_tracking_visible(delta).map(|_| ())
+    }
+
+    /// Like `append`, returning `true` only when at least one completed token
+    /// or whitespace byte was committed to visible safe output.
+    pub(crate) fn append_tracking_visible(
+        &mut self,
+        delta: &str,
+    ) -> Result<bool, CommandOutputStreamError> {
+        let mut visible = false;
         let mut token_start = 0;
         for (index, character) in delta.char_indices() {
             if !character.is_whitespace() {
@@ -98,9 +108,11 @@ impl CommandOutputStream {
             self.finish_token()?;
             let whitespace_end = index + character.len_utf8();
             self.append_safe(&delta[index..whitespace_end])?;
+            visible = true;
             token_start = whitespace_end;
         }
-        self.append_pending(&delta[token_start..])
+        self.append_pending(&delta[token_start..])?;
+        Ok(visible)
     }
 
     pub(crate) fn finish(&mut self) -> Result<(), CommandOutputStreamError> {

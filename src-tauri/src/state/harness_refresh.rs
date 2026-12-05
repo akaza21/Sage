@@ -1,20 +1,25 @@
+use std::time::Duration;
+
 use super::AppState;
 use tauri::Manager;
+
+const FIRST_PAINT_WAIT_FALLBACK: Duration = Duration::from_millis(1_500);
+const MAX_CONCURRENT_PREWARM_PROBES: usize = 2;
 
 impl AppState {
     pub(crate) fn refresh_harnesses_after_window_shown(app: tauri::AppHandle) {
         tauri::async_runtime::spawn_blocking(move || {
+            crate::launch_trace::wait_for_first_paint(FIRST_PAINT_WAIT_FALLBACK);
             Self::rediscover_harnesses(&app);
             Self::prewarm_installed_harnesses(&app);
         });
     }
 
     /// Pre-warms model catalogs, draft commands, and promptless quota snapshots
-    /// for every installed harness in parallel off the main thread so switching
-    /// harnesses and inspecting provider usage work immediately without waiting
-    /// for a first prompt.
+    /// for installed harnesses with bounded staggered concurrency (at most 2
+    /// CLIs at a time) after first paint.
     pub(crate) fn prewarm_installed_harnesses(app: &tauri::AppHandle) {
-        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         use tauri::Emitter;
 
         let state = app.state::<AppState>();
@@ -23,17 +28,27 @@ impl AppState {
             return;
         }
         let usage_updated = AtomicBool::new(false);
+        let next = AtomicUsize::new(0);
+        let workers = harness_ids.len().min(MAX_CONCURRENT_PREWARM_PROBES);
         std::thread::scope(|scope| {
-            for harness_id in &harness_ids {
+            for _ in 0..workers {
                 let usage_updated = &usage_updated;
                 let state = &*state;
+                let harness_ids = &harness_ids;
+                let next = &next;
                 scope.spawn(move || {
-                    crate::commands::prewarm_harness_models(app, state, harness_id);
-                    if let Some((binding_id, snapshot)) =
-                        state.harnesses.known_probed_usage(harness_id)
-                        && state.acp.record_probed_quota(&binding_id, &snapshot)
-                    {
-                        usage_updated.store(true, Ordering::Relaxed);
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(harness_id) = harness_ids.get(index) else {
+                            break;
+                        };
+                        crate::commands::prewarm_harness_models(app, state, harness_id);
+                        if let Some((binding_id, snapshot)) =
+                            state.harnesses.known_probed_usage(harness_id)
+                            && state.acp.record_probed_quota(&binding_id, &snapshot)
+                        {
+                            usage_updated.store(true, Ordering::Relaxed);
+                        }
                     }
                 });
             }

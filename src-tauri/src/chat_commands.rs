@@ -159,10 +159,11 @@ async fn activate_chat_inner(
     current_layout: ProjectLayoutRequest,
     expected_transition_epoch: u64,
 ) -> ProjectTransitionResult {
-    execute_chat_transition(
+    execute_chat_transition_with_epoch_mode(
         state,
         expected_transition_epoch,
         "project changed before the requested Chat activation",
+        false,
         move |database| {
             let Some(active_chat_id) = current_layout.active_tab_id.as_deref() else {
                 return Err(AppError::InvalidRequest(
@@ -204,6 +205,23 @@ pub(crate) async fn execute_chat_transition(
     stale_message: &'static str,
     operation: impl FnOnce(Database) -> AppResult<()> + Send + 'static,
 ) -> ProjectTransitionResult {
+    execute_chat_transition_with_epoch_mode(
+        state,
+        expected_transition_epoch,
+        stale_message,
+        true,
+        operation,
+    )
+    .await
+}
+
+async fn execute_chat_transition_with_epoch_mode(
+    state: &AppState,
+    expected_transition_epoch: u64,
+    stale_message: &'static str,
+    bump_same_project_epoch: bool,
+    operation: impl FnOnce(Database) -> AppResult<()> + Send + 'static,
+) -> ProjectTransitionResult {
     let mut transition_epoch = state.project_transitions.lock().await;
     if *transition_epoch != expected_transition_epoch {
         return failed_transition(*transition_epoch, stale_message);
@@ -226,15 +244,20 @@ pub(crate) async fn execute_chat_transition(
         }
         return failed_transition(*transition_epoch, error.public_message());
     }
-    *transition_epoch += 1;
-    if !matches!(state.database.active_project_id(), Ok(active) if active == active_before) {
+    let project_changed =
+        !matches!(state.database.active_project_id(), Ok(active) if active == active_before);
+    if project_changed {
+        *transition_epoch += 1;
         return crate::project_commands::finish_committed_project_transition(
             state,
             *transition_epoch,
         )
         .await;
     }
-    on_committed_project_transition_epoch(*transition_epoch);
+    if bump_same_project_epoch {
+        *transition_epoch += 1;
+        on_committed_project_transition_epoch(*transition_epoch);
+    }
     match build_lightweight_bootstrap_snapshot(state, *transition_epoch).await {
         Ok(snapshot) => ProjectTransitionResult {
             committed: true,
@@ -342,7 +365,9 @@ mod tests {
             )
             .await;
             assert!(selected.committed);
-            assert_eq!(selected.transition_epoch, 2);
+            // Same-project chat activation preserves the project transition epoch
+            // so switching chats does not invalidate project-scoped caches or previews.
+            assert_eq!(selected.transition_epoch, 1);
             let selected = selected.snapshot.unwrap();
             assert_eq!(
                 selected.active_tab_id.as_deref(),
@@ -395,11 +420,11 @@ mod tests {
                     title: "  Inactive renamed  ".into(),
                     current_layout: current_layout.clone(),
                 },
-                2,
+                1,
             )
             .await;
             assert!(renamed.committed);
-            assert_eq!(renamed.transition_epoch, 3);
+            assert_eq!(renamed.transition_epoch, 2);
             let renamed_snapshot = renamed.snapshot.unwrap();
             assert_eq!(
                 renamed_snapshot.active_tab_id.as_deref(),
@@ -432,11 +457,11 @@ mod tests {
                     title: "Must not commit".into(),
                     current_layout,
                 },
-                2,
+                1,
             )
             .await;
             assert!(!stale_rename.committed);
-            assert_eq!(stale_rename.transition_epoch, 3);
+            assert_eq!(stale_rename.transition_epoch, 2);
             assert_eq!(
                 state
                     .database
@@ -459,7 +484,7 @@ mod tests {
             )
             .await;
             assert!(!stale.committed);
-            assert_eq!(stale.transition_epoch, 3);
+            assert_eq!(stale.transition_epoch, 2);
             assert!(stale.recovery_error.unwrap().contains("project changed"));
             assert_eq!(
                 state

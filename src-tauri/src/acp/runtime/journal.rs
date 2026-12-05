@@ -13,6 +13,7 @@ use super::journal_support::{
 };
 
 const CONTROL_MESSAGE_BYTES: usize = 32 * 1024;
+const MAX_GROUP_COMMIT_ENVELOPES: usize = 16;
 
 mod ack;
 mod execution;
@@ -283,10 +284,11 @@ impl<S: AcpStore + 'static> JournalRunner<S> {
 
     fn run_with_workspace_capture(mut self, prepare: Arc<workspace_capture::Prepare>) {
         loop {
-            let Some(envelope) = next_envelope(&self.queue) else {
+            let envelopes = next_envelopes(&self.queue);
+            if envelopes.is_empty() {
                 break;
-            };
-            execution::execute_envelope(&self.queue, &mut self.store, envelope, &prepare);
+            }
+            execution::execute_envelopes(&self.queue, &mut self.store, envelopes, &prepare);
         }
     }
 }
@@ -377,7 +379,16 @@ impl Drop for Reservation {
     }
 }
 
-fn next_envelope(queue: &Queue) -> Option<Envelope> {
+fn can_group_commit(envelope: &Envelope) -> bool {
+    envelope.workspace_result.is_none()
+        && matches!(
+            envelope.mutations.as_slice(),
+            [StoreMutation::AdapterInboundBatch(_)]
+        )
+        && !crate::turn_workspace::needs_terminal_capture(&envelope.mutations)
+}
+
+fn next_envelopes(queue: &Queue) -> Vec<Envelope> {
     let mut state = lock(queue);
     loop {
         if let Some(index) = state
@@ -390,19 +401,31 @@ fn next_envelope(queue: &Queue) -> Option<Envelope> {
         {
             let envelope = state.control.swap_remove(index);
             workspace_capture::resume(&mut state, &envelope);
-            return Some(envelope);
+            return vec![envelope];
         }
         if let Some(index) = state
             .data
             .iter()
             .position(|envelope| !workspace_capture::blocked(&state, envelope))
         {
-            let envelope = state.data.remove(index).expect("selected data envelope");
-            workspace_capture::resume(&mut state, &envelope);
-            return Some(envelope);
+            let first = state.data.remove(index).expect("selected data envelope");
+            workspace_capture::resume(&mut state, &first);
+            let mut batch = vec![first];
+            if can_group_commit(&batch[0]) {
+                while batch.len() < MAX_GROUP_COMMIT_ENVELOPES {
+                    let Some(next_idx) = state.data.iter().position(|envelope| {
+                        !workspace_capture::blocked(&state, envelope) && can_group_commit(envelope)
+                    }) else {
+                        break;
+                    };
+                    let envelope = state.data.remove(next_idx).expect("selected data envelope");
+                    batch.push(envelope);
+                }
+            }
+            return batch;
         }
         if state.aborted || (state.closed && state.workspace_inflight.is_empty()) {
-            return None;
+            return Vec::new();
         }
         state = queue
             .ready

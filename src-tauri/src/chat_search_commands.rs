@@ -25,7 +25,7 @@ pub(crate) async fn search_project_chats_inner(
     request: ProjectChatSearchRequest,
 ) -> AppResult<ProjectChatSearchResponse> {
     validate_chat_search_request(&request)?;
-    let transition_epoch = state.project_transitions.lock().await;
+    let transition_epoch = state.project_transitions.read().await;
     if *transition_epoch != request.expected_transition_epoch {
         return Err(AppError::InvalidRequest(
             "project changed before Chat search could run".into(),
@@ -39,7 +39,7 @@ pub(crate) async fn search_project_chats_inner(
     })
     .await
     .map_err(|_| AppError::InvalidRequest("Chat search worker stopped unexpectedly".into()))??;
-    if response.transition_epoch != *state.project_transitions.lock().await {
+    if response.transition_epoch != *state.project_transitions.read().await {
         return Err(AppError::InvalidRequest(
             "project changed before Chat search completed".into(),
         ));
@@ -52,7 +52,7 @@ fn require_existing_project(
     project_id: &str,
 ) -> AppResult<()> {
     let exists: bool = database
-        .connection()
+        .read_connection()
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
             [project_id],

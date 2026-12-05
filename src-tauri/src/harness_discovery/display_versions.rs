@@ -144,31 +144,53 @@ pub(crate) fn enrich_installed_harness_versions_each_with_sources(
     .collect()
 }
 
+const MAX_CONCURRENT_VERSION_PROBES: usize = 2;
+
 pub(super) fn each_probed(
     present: &[InstalledHarness],
     probe: impl Fn(&InstalledHarness) -> Option<String> + Sync,
     on_each: impl Fn(&InstalledHarness) + Sync,
 ) -> Vec<InstalledHarness> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    if present.is_empty() {
+        return Vec::new();
+    }
     let (probe, on_each) = (&probe, &on_each);
+    let next = AtomicUsize::new(0);
+    let results: Vec<Mutex<Option<InstalledHarness>>> =
+        (0..present.len()).map(|_| Mutex::new(None)).collect();
+    let workers = present.len().min(MAX_CONCURRENT_VERSION_PROBES);
     std::thread::scope(|scope| {
-        let probes = present
-            .iter()
-            .map(|harness| {
-                scope.spawn(move || {
+        for _ in 0..workers {
+            let next = &next;
+            let results = &results;
+            scope.spawn(move || {
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    if index >= present.len() {
+                        break;
+                    }
+                    let harness = &present[index];
                     let probed = InstalledHarness {
                         version: probe(harness),
                         ..harness.clone()
                     };
                     on_each(&probed);
-                    probed
-                })
-            })
-            .collect::<Vec<_>>();
-        probes
-            .into_iter()
-            .filter_map(|probe| probe.join().ok())
-            .collect()
-    })
+                    *results[index]
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(probed);
+                }
+            });
+        }
+    });
+    results
+        .into_iter()
+        .filter_map(|slot| {
+            slot.into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        })
+        .collect()
 }
 
 fn display_version(

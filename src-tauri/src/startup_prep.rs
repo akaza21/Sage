@@ -31,7 +31,9 @@ pub(crate) fn open_parallel_stores(profile: &LaunchProfile) -> ParallelStores {
             let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             (settings, passwords, elapsed)
         });
-        let database = crate::database::open_database(&profile.durable_dir().join("sage.db"));
+        let database = crate::database::open_database_deferred_image_gc(
+            &profile.durable_dir().join("sage.db"),
+        );
         match prep_handle.join() {
             Ok((settings, passwords, prep_ms)) => (settings, Some(passwords), prep_ms, database),
             Err(_) => (

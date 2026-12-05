@@ -26,11 +26,40 @@ pub(crate) enum ActiveProjectError {
     Storage,
 }
 
+/// Reader-writer project transition lock.
+/// Exclusive transitions (project switches, chat creation/rename/move) call
+/// `.lock().await` (write lock), while read-only operations, page loads,
+/// status queries, Stop, and Send acquire `.read().await` via
+/// `lock_active_project` so they never wait behind each other.
+#[derive(Debug)]
+pub struct ProjectTransitionLock(tokio::sync::RwLock<u64>);
+
+impl ProjectTransitionLock {
+    pub fn new(epoch: u64) -> Self {
+        Self(tokio::sync::RwLock::new(epoch))
+    }
+
+    pub async fn lock(&self) -> tokio::sync::RwLockWriteGuard<'_, u64> {
+        self.0.write().await
+    }
+
+    pub fn try_lock(
+        &self,
+    ) -> Result<tokio::sync::RwLockWriteGuard<'_, u64>, tokio::sync::TryLockError> {
+        self.0.try_write()
+    }
+
+    pub async fn read(&self) -> tokio::sync::RwLockReadGuard<'_, u64> {
+        self.0.read().await
+    }
+}
+
 /// Linear proof that a project ID and generation are still authoritative.
-/// Owning the transition guard prevents a project switch until the native
-/// operation has finished resolving all project-scoped capabilities.
+/// Owning the shared read guard prevents an exclusive project switch until the
+/// native operation has finished, without blocking concurrent page loads,
+/// status reads, Stop, or Send on the same project.
 pub(crate) struct ActiveProjectContext<'a> {
-    _transition: tokio::sync::MutexGuard<'a, u64>,
+    _transition: tokio::sync::RwLockReadGuard<'a, u64>,
     project_id: SageProjectId,
     generation: ProjectGeneration,
 }
@@ -53,7 +82,7 @@ pub struct AppState {
     pub harnesses: HarnessCatalog,
     pub harness_version_cache: crate::harness_discovery::DisplayVersionCache,
     pub editor_operations: EditorOperationCoordinator,
-    pub project_transitions: tokio::sync::Mutex<u64>,
+    pub project_transitions: ProjectTransitionLock,
     pub startup_recovery_notice: Option<String>,
     pub terminals: crate::user_terminal::TerminalSessionPort,
     pub archive_releases: crate::chat_archive_commands::ArchiveReleases,
@@ -93,7 +122,7 @@ impl AppState {
         project_id: &SageProjectId,
         generation: ProjectGeneration,
     ) -> Result<ActiveProjectContext<'_>, ActiveProjectError> {
-        let transition = self.project_transitions.lock().await;
+        let transition = self.project_transitions.read().await;
         let expected = ProjectGeneration::new(*transition)
             .map_err(|_| ActiveProjectError::GenerationUnavailable)?;
         if generation != expected {
@@ -134,7 +163,7 @@ impl AppState {
             harnesses: HarnessCatalog::with_registry(registry),
             harness_version_cache: crate::harness_discovery::DisplayVersionCache::default(),
             editor_operations: EditorOperationCoordinator::default(),
-            project_transitions: tokio::sync::Mutex::new(transition_epoch),
+            project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
             terminals: crate::user_terminal::TerminalSessionPort::desktop(),
             archive_releases: Default::default(),
@@ -168,7 +197,7 @@ impl AppState {
             .map_or(0, |recovery| recovery.transition_epoch);
         let acp = AcpService::new_with_notification_sink_and_registry(
             database.clone(),
-            std::sync::Arc::new(DesktopProjectionSink(app.clone(), Default::default())),
+            std::sync::Arc::new(DesktopProjectionSink::new(app.clone(), database.clone())),
             registry.clone(),
         )
         .map_err(|_| {
@@ -226,7 +255,7 @@ impl AppState {
             harnesses,
             harness_version_cache: crate::harness_discovery::DisplayVersionCache::default(),
             editor_operations: EditorOperationCoordinator::default(),
-            project_transitions: tokio::sync::Mutex::new(transition_epoch),
+            project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
             terminals: crate::user_terminal::TerminalSessionPort::desktop(),
             archive_releases: Default::default(),
@@ -247,7 +276,7 @@ impl AppState {
         let registry = std::sync::Arc::new(BindingRegistry::default());
         let acp = AcpService::new_with_characterization_sink(
             database.clone(),
-            std::sync::Arc::new(DesktopProjectionSink(app.clone(), Default::default())),
+            std::sync::Arc::new(DesktopProjectionSink::new(app.clone(), database.clone())),
             binding,
             registry.clone(),
         )
@@ -265,7 +294,7 @@ impl AppState {
             harnesses: HarnessCatalog::with_registry_and_characterization(registry),
             harness_version_cache: crate::harness_discovery::DisplayVersionCache::default(),
             editor_operations: EditorOperationCoordinator::default(),
-            project_transitions: tokio::sync::Mutex::new(transition_epoch),
+            project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
             terminals: crate::user_terminal::TerminalSessionPort::desktop(),
             archive_releases: Default::default(),
@@ -298,7 +327,7 @@ impl AppState {
             harnesses: HarnessCatalog::with_registry_and_characterization(registry),
             harness_version_cache: crate::harness_discovery::DisplayVersionCache::default(),
             editor_operations: EditorOperationCoordinator::default(),
-            project_transitions: tokio::sync::Mutex::new(transition_epoch),
+            project_transitions: ProjectTransitionLock::new(transition_epoch),
             startup_recovery_notice: trash_recovery.map(|recovery| recovery.notice),
             terminals: crate::user_terminal::TerminalSessionPort::desktop(),
             archive_releases: Default::default(),
@@ -311,23 +340,55 @@ impl AppState {
     }
 }
 
-struct DesktopProjectionSink(
-    tauri::AppHandle,
-    std::sync::Mutex<crate::acp::ipc::ProjectionNoticeRoutes>,
-);
+struct DesktopProjectionSink {
+    app: tauri::AppHandle,
+    database: Database,
+    routes: std::sync::Mutex<crate::acp::ipc::ProjectionNoticeRoutes>,
+    deltas: std::sync::Mutex<crate::acp::store::projection_delta::ProjectionDeltaTracker>,
+}
+
+impl DesktopProjectionSink {
+    fn new(app: tauri::AppHandle, database: Database) -> Self {
+        Self {
+            app,
+            database,
+            routes: Default::default(),
+            deltas: Default::default(),
+        }
+    }
+}
 
 impl NotificationSink for DesktopProjectionSink {
     fn observe_turn_notice(&self, event: &ProjectionChangedV1) {
-        crate::notifications::observe(&self.0, event);
+        crate::notifications::observe(&self.app, event);
     }
     fn publish<'a>(&'a self, event: ProjectionChangedV1) -> NotificationSinkFuture<'a> {
         Box::pin(async move {
             use tauri::Emitter;
-            let mut routes = self.1.lock().unwrap_or_else(|error| error.into_inner());
+            let mut routes = self
+                .routes
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
             match crate::acp::ipc::route_projection_notice(&mut routes, event) {
-                Ok(event) => self.0.emit(ACP_PROJECTION_CHANGED_EVENT, event),
+                Ok(event) => {
+                    drop(routes);
+                    let delta = {
+                        let reader = self.database.read_connection();
+                        let mut tracker = self
+                            .deltas
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner());
+                        tracker.compute(&reader, &event)
+                    };
+                    if let Some(delta) = delta {
+                        let _ = self
+                            .app
+                            .emit(crate::acp::ipc::ACP_PROJECTION_DELTA_EVENT, delta);
+                    }
+                    self.app.emit(ACP_PROJECTION_CHANGED_EVENT, event)
+                }
                 Err(child) => self
-                    .0
+                    .app
                     .emit(crate::acp::ipc::ACP_CHILD_PROJECTION_CHANGED_EVENT, child),
             }
             .map_err(|_| NotificationError::SinkUnavailable)

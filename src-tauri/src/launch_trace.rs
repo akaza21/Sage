@@ -1,6 +1,6 @@
 use std::{
-    sync::{Mutex, OnceLock},
-    time::Instant,
+    sync::{Condvar, Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 use serde::Serialize;
@@ -87,6 +87,35 @@ impl LaunchTraceState {
 }
 
 static TRACE: OnceLock<Mutex<LaunchTraceState>> = OnceLock::new();
+static FIRST_PAINT_GATE: OnceLock<(Mutex<bool>, Condvar)> = OnceLock::new();
+
+fn first_paint_gate() -> &'static (Mutex<bool>, Condvar) {
+    FIRST_PAINT_GATE.get_or_init(|| (Mutex::new(false), Condvar::new()))
+}
+
+/// Blocks the calling background thread until `LaunchMilestone::FirstPaint` (or
+/// `FirstInteractive`) is marked, or until `timeout` elapses.
+pub(crate) fn wait_for_first_paint(timeout: Duration) {
+    let (lock, condvar) = first_paint_gate();
+    let guard = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *guard {
+        return;
+    }
+    let _ = condvar.wait_timeout_while(guard, timeout, |painted| !*painted);
+}
+
+fn notify_first_paint() {
+    let (lock, condvar) = first_paint_gate();
+    let mut painted = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !*painted {
+        *painted = true;
+        condvar.notify_all();
+    }
+}
 
 fn state() -> &'static Mutex<LaunchTraceState> {
     TRACE.get_or_init(|| Mutex::new(LaunchTraceState::new(measure_process_age_ms())))
@@ -97,6 +126,12 @@ pub(crate) fn init() {
 }
 
 pub(crate) fn mark(milestone: LaunchMilestone) {
+    if matches!(
+        milestone,
+        LaunchMilestone::FirstPaint | LaunchMilestone::FirstInteractive
+    ) {
+        notify_first_paint();
+    }
     let summary = {
         let Ok(mut guard) = state().lock() else {
             return;

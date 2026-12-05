@@ -73,9 +73,13 @@ impl std::io::Write for PayloadWriter {
 pub(super) fn payload_measure(
     payload: &NormalizedPayload,
 ) -> Result<PayloadMeasurement, AdapterPumpError> {
-    let mut writer = PayloadWriter::new(LIMITS.wire.normalized_item_bytes as usize, false);
+    let mut writer = PayloadWriter::new(LIMITS.wire.normalized_item_bytes as usize, true);
     serde_json::to_writer(&mut writer, payload).map_err(|_| AdapterPumpError::BatchCapacity)?;
-    Ok(writer.finish()?.1)
+    let (json, measurement) = writer.finish()?;
+    if let Some(json) = json {
+        crate::acp::store::cache_encoded_payload(measurement.digest.clone(), payload.clone(), json);
+    }
+    Ok(measurement)
 }
 
 #[cfg(all(test, feature = "acp-fixture"))]

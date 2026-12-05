@@ -1,32 +1,24 @@
 // Search must not wait behind long writers before its progress deadline starts.
 pub(crate) const READER_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(250);
 
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use rusqlite::params;
 use sage_core::error::{AppError, AppResult};
-use sage_db::error::SqliteResultExt;
+use sage_db::{database::Database, error::SqliteResultExt};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::acp::store::decode_payload;
 use sage_acp_protocol::intent::NormalizedPayload;
-use sage_db::database::Database;
 
 pub const MAX_CHAT_SEARCH_QUERY_BYTES: usize = 256;
 pub const MAX_CHAT_SEARCH_RESULTS: usize = 64;
 pub const MAX_CHAT_SEARCH_SNIPPET_BYTES: usize = 2 * 1024;
 pub const MAX_CHAT_SEARCH_RESPONSE_BYTES: usize = 64 * 1024;
-const MAX_CHAT_SCAN_ROWS: usize = MAX_CHAT_SEARCH_RESULTS + 1;
-const MAX_ITEM_SCAN_ROWS: usize = 4_096;
-const MAX_ITEM_SCAN_BYTES: usize = 32 * 1024 * 1024;
 const MAX_CHAT_SEARCH_DURATION: Duration = Duration::from_millis(250);
 const MAX_SAFE_JAVASCRIPT_INTEGER: u64 = 9_007_199_254_740_991;
 
-mod legacy_welcome;
+mod fts;
 mod reader;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,9 +66,9 @@ struct SearchLimits {
 impl Default for SearchLimits {
     fn default() -> Self {
         Self {
-            max_chat_rows: MAX_CHAT_SCAN_ROWS,
-            max_item_rows: MAX_ITEM_SCAN_ROWS,
-            max_item_bytes: MAX_ITEM_SCAN_BYTES,
+            max_chat_rows: usize::MAX,
+            max_item_rows: usize::MAX,
+            max_item_bytes: usize::MAX,
             max_results: MAX_CHAT_SEARCH_RESULTS,
             max_response_bytes: MAX_CHAT_SEARCH_RESPONSE_BYTES,
             deadline: MAX_CHAT_SEARCH_DURATION,
@@ -92,6 +84,7 @@ struct ChatRow {
     matched_title: bool,
     snippet: Option<String>,
     updated_at: i64,
+    ordinal: i64,
 }
 
 pub fn validate_chat_search_request(request: &ProjectChatSearchRequest) -> AppResult<String> {
@@ -141,23 +134,36 @@ fn search_with_limits(
     reader::with_snapshot(database, started + limits.deadline, |connection| {
         ensure_deadline(started, limits.deadline)?;
 
-        let mut chats = load_chats(connection, &request.project_id, &query, limits)?;
-        if !query.is_empty() {
-            preflight_items(connection, &request.project_id, limits)?;
-            load_primary_text_matches(
+        let mut chats = if query.is_empty() {
+            load_browse_chats(connection, &request.project_id, limits)?
+        } else {
+            if limits.max_item_rows < usize::MAX || limits.max_item_bytes < usize::MAX {
+                preflight_items(connection, &request.project_id, limits)?;
+            }
+            let mut matched = load_title_matches(connection, &request.project_id, &query, limits)?;
+            fts::load_fts_matches(
+                database,
                 connection,
                 &request.project_id,
                 &query,
-                &mut chats,
+                &mut matched,
                 started,
                 limits.deadline,
             )?;
-        }
+            matched.sort_by(|left, right| {
+                right
+                    .updated_at
+                    .cmp(&left.updated_at)
+                    .then_with(|| right.ordinal.cmp(&left.ordinal))
+                    .then_with(|| left.id.cmp(&right.id))
+            });
+            matched
+        };
         ensure_deadline(started, limits.deadline)?;
 
         let mut results = Vec::with_capacity(limits.max_results);
         let mut has_more = false;
-        for chat in chats {
+        for chat in chats.drain(..) {
             if !chat.matched_title && chat.snippet.is_none() {
                 continue;
             }
@@ -201,45 +207,84 @@ fn search_with_limits(
     })
 }
 
-fn load_chats(
+fn load_browse_chats(
+    connection: &rusqlite::Connection,
+    project_id: &str,
+    limits: SearchLimits,
+) -> AppResult<Vec<ChatRow>> {
+    let limit = i64::try_from(limits.max_results.saturating_add(1)).unwrap_or(i64::MAX);
+    let mut statement = connection
+        .prepare(
+            "SELECT c.id,c.title,EXISTS(
+               SELECT 1 FROM chat_tabs a WHERE a.project_id=c.project_id AND a.chat_id=c.id
+             ),c.updated_at,c.ordinal
+             FROM chats c WHERE c.project_id=?1 AND c.id NOT IN (SELECT id FROM workbench_tabs WHERE json_extract(metadata_json,'$.ephemeral')=1)
+             ORDER BY c.updated_at DESC,c.ordinal DESC,c.id ASC LIMIT ?2",
+        )
+        .db()?;
+    let rows = statement
+        .query_map(params![project_id, limit], |row| {
+            Ok(ChatRow {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                attached: row.get(2)?,
+                matched_title: true,
+                snippet: None,
+                updated_at: row.get(3)?,
+                ordinal: row.get(4)?,
+            })
+        })
+        .db()?;
+    rows.collect::<Result<Vec<_>, _>>().db()
+}
+
+fn load_title_matches(
     connection: &rusqlite::Connection,
     project_id: &str,
     query: &str,
     limits: SearchLimits,
 ) -> AppResult<Vec<ChatRow>> {
-    let row_limit = if query.is_empty() {
-        limits.max_results
-    } else {
-        limits.max_chat_rows
-    };
-    let limit = i64::try_from(row_limit.saturating_add(1)).unwrap_or(i64::MAX);
-    let mut statement = connection.prepare(
-        "SELECT c.id,c.title,EXISTS(
-           SELECT 1 FROM chat_tabs a WHERE a.project_id=c.project_id AND a.chat_id=c.id
-         ),c.updated_at
-         FROM chats c WHERE c.project_id=?1 AND c.id NOT IN (SELECT id FROM workbench_tabs WHERE json_extract(metadata_json,'$.ephemeral')=1)
-         ORDER BY c.updated_at DESC,c.ordinal DESC,c.id ASC LIMIT ?2",
-    ).db()?;
+    if limits.max_chat_rows < usize::MAX {
+        let count_limit = i64::try_from(limits.max_chat_rows.saturating_add(1)).unwrap_or(i64::MAX);
+        let total: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM (SELECT 1 FROM chats WHERE project_id=?1 LIMIT ?2)",
+                params![project_id, count_limit],
+                |row| row.get(0),
+            )
+            .db()?;
+        if total < 0 || total as usize > limits.max_chat_rows {
+            return Err(AppError::ResourceLimit(
+                "Chat search Chat-row ceiling was exceeded".into(),
+            ));
+        }
+    }
+    let limit = i64::try_from(limits.max_results.saturating_add(1)).unwrap_or(i64::MAX);
+    let mut statement = connection
+        .prepare(
+            "SELECT c.id,c.title,EXISTS(
+               SELECT 1 FROM chat_tabs a WHERE a.project_id=c.project_id AND a.chat_id=c.id
+             ),c.updated_at,c.ordinal
+             FROM chats c
+             WHERE c.project_id=?1 AND instr(c.title, ?2) > 0
+               AND c.id NOT IN (SELECT id FROM workbench_tabs WHERE json_extract(metadata_json,'$.ephemeral')=1)
+             ORDER BY c.updated_at DESC,c.ordinal DESC,c.id ASC LIMIT ?3",
+        )
+        .db()?;
     let rows = statement
-        .query_map(params![project_id, limit], |row| {
-            let title: String = row.get(1)?;
+        .query_map(params![project_id, query, limit], |row| {
             Ok(ChatRow {
                 id: row.get(0)?,
-                matched_title: title.contains(query),
-                title,
+                title: row.get(1)?,
                 attached: row.get(2)?,
+                matched_title: true,
                 snippet: None,
                 updated_at: row.get(3)?,
+                ordinal: row.get(4)?,
             })
         })
         .db()?;
-    let chats = rows.collect::<Result<Vec<_>, _>>().db()?;
-    if !query.is_empty() && chats.len() > limits.max_chat_rows {
-        return Err(AppError::ResourceLimit(
-            "Chat search Chat-row ceiling was exceeded".into(),
-        ));
-    }
-    Ok(chats)
+    rows.collect::<Result<Vec<_>, _>>().db()
 }
 
 fn preflight_items(
@@ -267,61 +312,6 @@ fn preflight_items(
         return Err(AppError::ResourceLimit(
             "Chat search primary-history byte ceiling was exceeded".into(),
         ));
-    }
-    Ok(())
-}
-
-fn load_primary_text_matches(
-    connection: &rusqlite::Connection,
-    project_id: &str,
-    query: &str,
-    chats: &mut [ChatRow],
-    started: Instant,
-    deadline: Duration,
-) -> AppResult<()> {
-    let excluded_turns = legacy_welcome::excluded_turns(connection, chats, started, deadline)?;
-    let by_id = chats
-        .iter()
-        .enumerate()
-        .map(|(index, chat)| (chat.id.clone(), index))
-        .collect::<HashMap<_, _>>();
-    let mut statement = connection
-        .prepare(concat!(
-            "SELECT i.chat_id,i.payload_json,i.payload_bytes,i.payload_digest
-         FROM items i JOIN chats c ON c.project_id=i.project_id AND c.id=i.chat_id
-         WHERE i.project_id=?1 AND i.origin='primary' AND i.kind IN ('text', 'userPrompt')
-           AND i.turn_id NOT IN (SELECT value FROM json_each(?2)) AND ",
-            crate::acp::store::turn_undo::visible_turn!("i.session_id", "i.turn_id"),
-            " ORDER BY c.updated_at DESC,c.ordinal DESC,c.id ASC,
-                  i.created_at DESC,i.ordinal DESC,i.id ASC"
-        ))
-        .db()?;
-    let mut rows = statement.query(params![project_id, excluded_turns]).db()?;
-    while let Some(row) = map_deadline(rows.next(), started, deadline)? {
-        let chat_id: String = row.get(0).db()?;
-        let payload: String = row.get(1).db()?;
-        let payload_bytes: i64 = row.get(2).db()?;
-        let payload_digest: String = row.get(3).db()?;
-        if payload_bytes < 0
-            || payload_bytes as usize != payload.len()
-            || format!("{:x}", Sha256::digest(payload.as_bytes())) != payload_digest
-        {
-            return Err(AppError::InvalidRequest(
-                "Chat search found corrupt primary text history".into(),
-            ));
-        }
-        let Some(text) = decode_primary_text(&payload) else {
-            tracing::warn!(chat_id = %chat_id, "Chat search skipped undecodable primary text payload");
-            continue;
-        };
-        let Some(position) = text.find(query) else {
-            continue;
-        };
-        if let Some(index) = by_id.get(&chat_id).copied()
-            && chats[index].snippet.is_none()
-        {
-            chats[index].snippet = Some(snippet(&text, position));
-        }
     }
     Ok(())
 }

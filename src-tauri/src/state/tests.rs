@@ -118,6 +118,23 @@ fn active_project_context_rejects_stale_generation_and_foreign_project() {
                 .await,
             Err(ActiveProjectError::ForeignProject)
         ));
+        // Concurrent readers (e.g. page load + Stop/Send) must not block each other,
+        // while an exclusive project transition still waits for them.
+        let first = state
+            .lock_active_project(&project_id, ProjectGeneration::new(0).unwrap())
+            .await
+            .unwrap();
+        let second = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            state.lock_active_project(&project_id, ProjectGeneration::new(0).unwrap()),
+        )
+        .await
+        .expect("concurrent active-project readers must not block each other")
+        .unwrap();
+        assert!(state.project_transitions.try_lock().is_err());
+        drop(second);
+        drop(first);
+        assert!(state.project_transitions.try_lock().is_ok());
         let context = state
             .lock_active_project(&project_id, ProjectGeneration::new(0).unwrap())
             .await

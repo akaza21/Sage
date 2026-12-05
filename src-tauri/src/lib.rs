@@ -93,6 +93,7 @@ mod voice_input;
 #[cfg(windows)]
 mod window_frame;
 mod window_memory;
+mod window_placement;
 mod window_viewport;
 mod workbench_diff_ref;
 mod workbench_persistence;
@@ -360,6 +361,7 @@ pub fn run() {
                 None => main_window,
             };
             let _main_window = main_window.build()?;
+            window_placement::restore_main_window(&_main_window, &app.state::<AppState>().settings);
             if let Ok(appearance) = app.state::<AppState>().settings.ui_appearance()
                 && let Some(window) = app.get_window("main")
             {
@@ -400,6 +402,7 @@ pub fn run() {
             }
             #[cfg(not(all(windows, feature = "acp-fixture", debug_assertions)))]
             AppState::refresh_harnesses_after_window_shown(app.handle().clone());
+            database::schedule_deferred_image_gc(app.state::<AppState>().database.clone());
             AppState::release_idle_runtimes_periodically(app.handle().clone());
             info!("Sage application state initialized");
             Ok(())

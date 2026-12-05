@@ -89,6 +89,7 @@ pub(crate) struct MaterializedCommandItem {
     pub(crate) status: CommandStatus,
     pub(crate) command: Option<String>,
     pub(crate) output: Option<String>,
+    pub(crate) output_changed: bool,
     pub(crate) locations: CommandLocations,
     pub(crate) cwd: Option<SafeResourceLocation>,
     pub(crate) exit_code: Option<i32>,
@@ -169,6 +170,7 @@ impl CommandItemSnapshots {
             status,
             command,
             output,
+            output_changed: true,
             locations,
             cwd,
             exit_code,
@@ -187,10 +189,11 @@ impl CommandItemSnapshots {
             .get(item_id)
             .cloned()
             .ok_or(IngressError::Identity)?;
-        next.stream
-            .append(delta)
+        let output_changed = next
+            .stream
+            .append_tracking_visible(delta)
             .map_err(|_| IngressError::Content)?;
-        let output = next.output()?;
+        let output = if output_changed { next.output()? } else { None };
         let locations = next.locations()?;
         let command = next.command.clone();
         let cwd = next.cwd.clone();
@@ -202,6 +205,7 @@ impl CommandItemSnapshots {
             status: CommandStatus::InProgress,
             command,
             output,
+            output_changed,
             locations,
             cwd,
             exit_code,
