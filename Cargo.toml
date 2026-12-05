@@ -143,7 +143,7 @@ windows = { version = "=0.61.3", default-features = false, features = [
 windows-core = { version = "=0.61.2", default-features = false, features = ["std"] }
 # Awaits the Windows Hello prompt's IAsyncOperation; already in the build
 # through `windows`.
-windows-future = { version = "=0.2.1", default-features = false }
+windows-future = { version = "=0.3.2", default-features = false }
 # Native lane only (`native-lane`): the loopback HTTPS fixture's self-signed
 # certificate and TLS server. Never in default or release builds.
 rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "ring"] }
