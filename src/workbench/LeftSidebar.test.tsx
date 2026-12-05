@@ -1092,8 +1092,17 @@ it("switches the panel list from the rail, lists harnesses in the panel and open
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: "Harnesses" })).toBeNull();
   expect(
+    within(rail).getByRole("button", { name: "Claude Code usage & sign-in" }),
+  ).toBeEnabled();
+  expect(
+    within(rail).getByRole("button", { name: "Codex usage & sign-in" }),
+  ).toBeEnabled();
+  expect(
+    within(rail).getByRole("button", { name: "Antigravity usage & sign-in" }),
+  ).toBeEnabled();
+  expect(
     within(rail).getByRole("button", {
-      name: /Harnesses & Host · This machine/,
+      name: "This machine · Running locally",
     }),
   ).toBeEnabled();
 

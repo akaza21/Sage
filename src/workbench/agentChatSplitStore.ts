@@ -21,23 +21,25 @@ const clampPct = (v: unknown) =>
       )
     : 50;
 
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  Boolean(v) && typeof v === "object";
+
 function normalizeSplit(v: unknown): PersistentChatSplit | null {
-  if (!v || typeof v !== "object") return null;
-  const c = v as Record<string, unknown>;
+  if (!isObj(v)) return null;
   if (
-    typeof c.projectId !== "string" ||
-    !c.projectId ||
-    c.projectId.length > 512 ||
-    !isPersistentChatId(c.primaryChatId as string) ||
-    !isPersistentChatId(c.secondaryChatId as string) ||
-    c.primaryChatId === c.secondaryChatId
+    typeof v.projectId !== "string" ||
+    !v.projectId ||
+    v.projectId.length > 512 ||
+    !isPersistentChatId(v.primaryChatId as string) ||
+    !isPersistentChatId(v.secondaryChatId as string) ||
+    v.primaryChatId === v.secondaryChatId
   )
     return null;
   return {
-    projectId: c.projectId,
-    primaryChatId: c.primaryChatId as string,
-    secondaryChatId: c.secondaryChatId as string,
-    splitPercent: clampPct(c.splitPercent),
+    projectId: v.projectId,
+    primaryChatId: v.primaryChatId as string,
+    secondaryChatId: v.secondaryChatId as string,
+    splitPercent: clampPct(v.splitPercent),
   };
 }
 
@@ -52,8 +54,8 @@ function readLocal(): StoredMap {
   try {
     const raw = JSON.parse(
       localStorage.getItem(AGENT_CHAT_SPLIT_STORAGE_KEY) || "null",
-    ) as Record<string, Record<string, unknown>> | null;
-    if (!raw || typeof raw !== "object") return {};
+    );
+    if (!isObj(raw)) return {};
     return trimStored(
       Object.entries(raw).flatMap(([k, v]) => {
         const n = normalizeSplit(v);
@@ -63,7 +65,10 @@ function readLocal(): StoredMap {
                 k,
                 {
                   ...n,
-                  updatedAt: typeof v?.updatedAt === "number" ? v.updatedAt : 0,
+                  updatedAt:
+                    isObj(v) && typeof v.updatedAt === "number"
+                      ? v.updatedAt
+                      : 0,
                 },
               ],
             ]
@@ -138,133 +143,144 @@ export interface AgentChatSplitState {
 }
 
 export const useAgentChatSplitStore = create<AgentChatSplitState>(
-  (set, get) => ({
-    persistentPair: null,
-    hydratedProjectId: null,
-    pendingSplitOriginChatId: null,
-    async hydrateForProject(projectId) {
-      const seq = ++hydrateSeq;
-      if (!projectId)
-        return set({ persistentPair: null, hydratedProjectId: null });
-      let next: PersistentChatSplit | null = null;
-      if (!isTauriRuntime()) {
-        const s = readLocal()[projectId];
-        if (s) next = normalizeSplit(s);
-      } else {
-        try {
-          const n = normalizeSplit(
-            await invokeNative<PersistentChatSplit | null>(
-              "get_agent_chat_split",
-              { projectId },
-            ),
-          );
-          if (seq !== hydrateSeq) return;
-          writer.persisted(n);
-          if (n?.projectId === projectId) next = n;
-        } catch {
-          // Ignore unavailable localStorage.
+  (set, get) => {
+    const save = (
+      projectId: string,
+      next: PersistentChatSplit,
+      hydrate?: boolean,
+    ) => {
+      set(
+        hydrate
+          ? { persistentPair: next, hydratedProjectId: projectId }
+          : { persistentPair: next },
+      );
+      persist(projectId, next);
+    };
+    return {
+      persistentPair: null,
+      hydratedProjectId: null,
+      pendingSplitOriginChatId: null,
+      async hydrateForProject(projectId) {
+        const seq = ++hydrateSeq;
+        if (!projectId)
+          return set({ persistentPair: null, hydratedProjectId: null });
+        let next: PersistentChatSplit | null = null;
+        if (!isTauriRuntime()) {
+          const s = readLocal()[projectId];
+          if (s) next = normalizeSplit(s);
+        } else {
+          try {
+            const n = normalizeSplit(
+              await invokeNative<PersistentChatSplit | null>(
+                "get_agent_chat_split",
+                { projectId },
+              ),
+            );
+            if (seq !== hydrateSeq) return;
+            writer.persisted(n);
+            if (n?.projectId === projectId) next = n;
+          } catch {
+            // Ignore unavailable localStorage.
+          }
         }
-      }
-      if (seq === hydrateSeq)
-        set({ persistentPair: next, hydratedProjectId: projectId });
-    },
-    openChatToSide(projectId, focusedChatId, targetChatId) {
-      if (
-        !projectId ||
-        !isPersistentChatId(focusedChatId) ||
-        !isPersistentChatId(targetChatId) ||
-        focusedChatId === targetChatId
-      )
-        return null;
-      const cur = get().persistentPair;
-      if (isChatInSplitPair(cur, projectId, targetChatId)) return cur;
-      const next: PersistentChatSplit =
-        cur?.projectId === projectId
-          ? focusedChatId === cur.secondaryChatId
-            ? { ...cur, primaryChatId: targetChatId }
-            : { ...cur, secondaryChatId: targetChatId }
-          : {
-              projectId,
-              primaryChatId: focusedChatId,
-              secondaryChatId: targetChatId,
-              splitPercent: 50,
-            };
-      set({ persistentPair: next, hydratedProjectId: projectId });
-      persist(projectId, next);
-      return next;
-    },
-    replaceFocusedSlot(projectId, focusedChatId, nextChatId) {
-      const cur = get().persistentPair;
-      if (cur?.projectId !== projectId || !isPersistentChatId(nextChatId))
-        return false;
-      if (isChatInSplitPair(cur, projectId, nextChatId)) return true;
-      const next =
-        focusedChatId === cur.secondaryChatId
-          ? { ...cur, secondaryChatId: nextChatId }
-          : { ...cur, primaryChatId: nextChatId };
-      set({ persistentPair: next });
-      persist(projectId, next);
-      return true;
-    },
-    swapSplitPanes(projectId) {
-      const cur = get().persistentPair;
-      if (cur?.projectId !== projectId) return;
-      const next = {
-        projectId,
-        primaryChatId: cur.secondaryChatId,
-        secondaryChatId: cur.primaryChatId,
-        splitPercent: clampPct(100 - cur.splitPercent),
-      };
-      set({ persistentPair: next });
-      persist(projectId, next);
-    },
-    setSplitPercent(projectId, splitPercent) {
-      const cur = get().persistentPair;
-      const clamped = clampPct(splitPercent);
-      if (cur?.projectId !== projectId || clamped === cur.splitPercent) return;
-      set({ persistentPair: { ...cur, splitPercent: clamped } });
-      cancelRatio();
-      ratioTimer = setTimeout(() => {
-        ratioTimer = null;
-        const latest = get().persistentPair;
-        if (latest?.projectId === projectId) persist(projectId, latest);
-      }, 150);
-    },
-    closeSplitSlot(projectId, closingChatId) {
-      const cur = get().persistentPair;
-      if (cur?.projectId !== projectId) return null;
-      const survivor =
-        closingChatId === cur.primaryChatId
-          ? cur.secondaryChatId
-          : cur.primaryChatId;
-      get().clearChatSplit(projectId);
-      return survivor;
-    },
-    clearChatSplit(projectId) {
-      if (get().persistentPair?.projectId === projectId)
-        set({ persistentPair: null });
-      persist(projectId, null);
-    },
-    setPendingSplitOrigin: (pendingSplitOriginChatId) =>
-      set({ pendingSplitOriginChatId }),
-    consumePendingSplitOrigin(projectId, newChatId) {
-      const origin = get().pendingSplitOriginChatId;
-      if (!origin) return false;
-      set({ pendingSplitOriginChatId: null });
-      return Boolean(get().openChatToSide(projectId, origin, newChatId));
-    },
-    resetForTest() {
-      cancelRatio();
-      hydrateSeq += 1;
-      writer.persisted(null);
-      set({
-        persistentPair: null,
-        hydratedProjectId: null,
-        pendingSplitOriginChatId: null,
-      });
-      publishActiveSplitSnapshot(null, null);
-    },
-  }),
+        if (seq === hydrateSeq)
+          set({ persistentPair: next, hydratedProjectId: projectId });
+      },
+      openChatToSide(projectId, focusedChatId, targetChatId) {
+        if (
+          !projectId ||
+          !isPersistentChatId(focusedChatId) ||
+          !isPersistentChatId(targetChatId) ||
+          focusedChatId === targetChatId
+        )
+          return null;
+        const cur = get().persistentPair;
+        if (isChatInSplitPair(cur, projectId, targetChatId)) return cur;
+        const next: PersistentChatSplit =
+          cur?.projectId === projectId
+            ? focusedChatId === cur.secondaryChatId
+              ? { ...cur, primaryChatId: targetChatId }
+              : { ...cur, secondaryChatId: targetChatId }
+            : {
+                projectId,
+                primaryChatId: focusedChatId,
+                secondaryChatId: targetChatId,
+                splitPercent: 50,
+              };
+        save(projectId, next, true);
+        return next;
+      },
+      replaceFocusedSlot(projectId, focusedChatId, nextChatId) {
+        const cur = get().persistentPair;
+        if (cur?.projectId !== projectId || !isPersistentChatId(nextChatId))
+          return false;
+        if (isChatInSplitPair(cur, projectId, nextChatId)) return true;
+        save(
+          projectId,
+          focusedChatId === cur.secondaryChatId
+            ? { ...cur, secondaryChatId: nextChatId }
+            : { ...cur, primaryChatId: nextChatId },
+        );
+        return true;
+      },
+      swapSplitPanes(projectId) {
+        const cur = get().persistentPair;
+        if (cur?.projectId !== projectId) return;
+        save(projectId, {
+          projectId,
+          primaryChatId: cur.secondaryChatId,
+          secondaryChatId: cur.primaryChatId,
+          splitPercent: clampPct(100 - cur.splitPercent),
+        });
+      },
+      setSplitPercent(projectId, splitPercent) {
+        const cur = get().persistentPair;
+        const clamped = clampPct(splitPercent);
+        if (cur?.projectId !== projectId || clamped === cur.splitPercent)
+          return;
+        set({ persistentPair: { ...cur, splitPercent: clamped } });
+        cancelRatio();
+        ratioTimer = setTimeout(() => {
+          ratioTimer = null;
+          const latest = get().persistentPair;
+          if (latest?.projectId === projectId) persist(projectId, latest);
+        }, 150);
+      },
+      closeSplitSlot(projectId, closingChatId) {
+        const cur = get().persistentPair;
+        if (cur?.projectId !== projectId) return null;
+        const survivor =
+          closingChatId === cur.primaryChatId
+            ? cur.secondaryChatId
+            : cur.primaryChatId;
+        get().clearChatSplit(projectId);
+        return survivor;
+      },
+      clearChatSplit(projectId) {
+        if (get().persistentPair?.projectId === projectId)
+          set({ persistentPair: null });
+        persist(projectId, null);
+      },
+      setPendingSplitOrigin: (pendingSplitOriginChatId) =>
+        set({ pendingSplitOriginChatId }),
+      consumePendingSplitOrigin(projectId, newChatId) {
+        const origin = get().pendingSplitOriginChatId;
+        if (!origin) return false;
+        set({ pendingSplitOriginChatId: null });
+        return Boolean(get().openChatToSide(projectId, origin, newChatId));
+      },
+      resetForTest() {
+        cancelRatio();
+        hydrateSeq += 1;
+        writer.persisted(null);
+        set({
+          persistentPair: null,
+          hydratedProjectId: null,
+          pendingSplitOriginChatId: null,
+        });
+      },
+    };
+  },
 );
 
 useAgentChatSplitStore.subscribe((s) =>

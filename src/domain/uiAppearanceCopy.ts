@@ -15,11 +15,11 @@ const DENSITY_COPY: Record<UiDensity, { label: string; description: string }> =
 const THEME_COPY: Record<UiTheme, { label: string; description: string }> = {
   dark: {
     label: "Dark",
-    description: "Sage Dark mineral-slate palette.",
+    description: "Default dark appearance.",
   },
   light: {
     label: "Light",
-    description: "Sage Light studio-paper palette.",
+    description: "Clean light appearance.",
   },
   system: {
     label: "System",

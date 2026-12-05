@@ -57,7 +57,7 @@
         ) {
           paletteChanges.observe(ancestor, {
             attributes: true,
-            attributeFilter: ["class", "style"],
+            attributeFilter: ["class", "style", "data-theme"],
           });
         }
       }
@@ -119,7 +119,7 @@
           pressed: token("--window-control-pressed"),
           closeHover: token("--window-control-close-hover"),
           closePressed: token("--window-control-close-pressed"),
-          closeForeground: token("--color-text-emphasis"),
+          closeForeground: color("#ffffff", background),
           fontHeight: Math.round(
             parseFloat(value("--window-control-icon-size")) * devicePixelRatio,
           ),

@@ -11,8 +11,8 @@ import { createSettingWriter } from "./settingWriteQueue";
 
 export const RESOLVED_THEME_STORAGE_KEY = "sage:resolved-theme";
 
-const LOAD_FAILURE = "Appearance settings could not be loaded.";
-const SAVE_FAILURE = "Appearance settings could not be saved.";
+const appearanceError = (verb: string) =>
+  `Appearance settings could not be ${verb}.`;
 
 interface UiAppearanceStore {
   appearance: UiAppearance;
@@ -52,7 +52,7 @@ export const useUiAppearanceStore = create<UiAppearanceStore>((set, get) => ({
       set({ appearance, ready: true, error: null });
       projectUiAppearance(appearance);
     } catch {
-      set({ ready: false, error: LOAD_FAILURE });
+      set({ ready: false, error: appearanceError("loaded") });
     }
   },
   flush: () => writes.idle(),
@@ -63,7 +63,8 @@ export const useUiAppearanceStore = create<UiAppearanceStore>((set, get) => ({
     writes.write(
       admitted,
       (v) => getWorkbenchPorts().settings.setUiAppearance(v),
-      (persisted) => set({ appearance: persisted, error: SAVE_FAILURE }),
+      (persisted) =>
+        set({ appearance: persisted, error: appearanceError("saved") }),
     );
   },
 }));

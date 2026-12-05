@@ -19,7 +19,7 @@ import type * as McpChunk from "./ComposerMcpServers";
 import type * as LimitsChunk from "./ComposerUsageLimits";
 import { lazyParts } from "./lazyParts";
 
-export { RailStatusPopover } from "./ProviderUsageRings";
+export { LocalHostPopover, ProviderUsagePopover } from "./ProviderUsageRings";
 
 const Mcp = lazyParts<typeof McpChunk>(() => import("./ComposerMcpServers"));
 const Usage = lazyParts<typeof LimitsChunk>(

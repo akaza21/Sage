@@ -192,19 +192,19 @@ export function AgentRailSections({
   const currentBranch =
     rawBranch && !rawBranch.endsWith(" (detached)") ? rawBranch : null;
   const readMarks = useChatReadMarks();
-  const allFilter = prefs.chatFilter === "all";
-  const match = (chat: AgentRailChatItem["chat"]) =>
-    matchesAgentRailFilter(chat, prefs.chatFilter, readMarks);
+  const match =
+    prefs.chatFilter === "all"
+      ? null
+      : (chat: AgentRailChatItem["chat"]) =>
+          matchesAgentRailFilter(chat, prefs.chatFilter, readMarks);
   const sortedProjects = orderAgentRailProjects(
-    allFilter
-      ? projects
-      : projects.map((g) => ({ ...g, chats: g.chats.filter(match) })),
+    match
+      ? projects.map((g) => ({ ...g, chats: g.chats.filter(match) }))
+      : projects,
     prefs.projectSort,
   );
-  const filterItems = (items: ReadonlyArray<AgentRailChatItem>) =>
-    allFilter ? items : items.filter((i) => match(i.chat));
-  const visibleRecent = filterItems(recent);
-  const visibleAll = filterItems(all);
+  const visibleRecent = match ? recent.filter((i) => match(i.chat)) : recent;
+  const visibleAll = match ? all.filter((i) => match(i.chat)) : all;
   const archived = unscoped.filter(
     (g) => (g.id === currentProjectId ? activeArchived : g.archived).length > 0,
   );
@@ -226,33 +226,32 @@ export function AgentRailSections({
     currentBranch,
     showSubtitle: prefs.showSubtitle,
   };
-  const pinnedSection =
-    pinned.length > 0 ? (
-      <AgentRailSection id="pinned" label="Pinned">
-        <div className="agent-rail-flat-list">
-          {pinned.map((item) => (
-            <NavigationPart
-              part="ProjectChatNavigation"
-              key={`${item.projectId}:${item.chat.id}`}
-              projectId={item.projectId}
-              chats={[item.chat]}
-              selected={item.projectId === currentProjectId}
-              hideArchived
-              flat
-              projectChatCount={item.projectChatCount}
-              allowArchiveLast={item.isInternal}
-              subtitle={subNode(
-                prefs.showSubtitle && !item.isInternal
-                  ? item.projectId === currentProjectId && currentBranch
-                    ? `${item.projectName} · ${currentBranch}`
-                    : item.projectName
-                  : null,
-              )}
-            />
-          ))}
-        </div>
-      </AgentRailSection>
-    ) : null;
+  const pinnedSection = pinned.length > 0 && (
+    <AgentRailSection id="pinned" label="Pinned">
+      <div className="agent-rail-flat-list">
+        {pinned.map((item) => (
+          <NavigationPart
+            part="ProjectChatNavigation"
+            key={`${item.projectId}:${item.chat.id}`}
+            projectId={item.projectId}
+            chats={[item.chat]}
+            selected={item.projectId === currentProjectId}
+            hideArchived
+            flat
+            projectChatCount={item.projectChatCount}
+            allowArchiveLast={item.isInternal}
+            subtitle={subNode(
+              prefs.showSubtitle && !item.isInternal
+                ? item.projectId === currentProjectId && currentBranch
+                  ? `${item.projectName} · ${currentBranch}`
+                  : item.projectName
+                : null,
+            )}
+          />
+        ))}
+      </div>
+    </AgentRailSection>
+  );
   const onSearchMore =
     allOverflowProjectId === null
       ? undefined
@@ -270,11 +269,11 @@ export function AgentRailSections({
           onShowAll={onShowMore}
         />
       ))}
-      {sortedProjects.length === 0 ? (
+      {sortedProjects.length === 0 && (
         <p className="project-empty-copy">
           Create a project to group chats and work with your files.
         </p>
-      ) : null}
+      )}
     </AgentRailSection>
   );
   const specialMode =
@@ -291,7 +290,7 @@ export function AgentRailSections({
   } else if (specialMode) {
     body = (
       <>
-        {specialMode === "status" ? pinnedSection : null}
+        {specialMode === "status" && pinnedSection}
         <AdvancedPart
           part="AgentRailSpecialView"
           mode={specialMode}
@@ -312,8 +311,8 @@ export function AgentRailSections({
     body = (
       <>
         {pinnedSection}
-        {listMode ? null : projectsSection}
-        {listMode || visibleRecent.length > 0 || archived.length > 0 ? (
+        {!listMode && projectsSection}
+        {(listMode || visibleRecent.length > 0 || archived.length > 0) && (
           <AgentRailSection
             id="recent"
             label="Chats"
@@ -344,13 +343,13 @@ export function AgentRailSections({
               {...listProps}
             />
           </AgentRailSection>
-        ) : null}
+        )}
       </>
     );
   }
   return (
     <>
-      {prefs.autoPin ? <AdvancedPart part="AgentRailAutoPinWatcher" /> : null}
+      {prefs.autoPin && <AdvancedPart part="AgentRailAutoPinWatcher" />}
       {body}
     </>
   );

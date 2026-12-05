@@ -224,7 +224,10 @@ export const AttachmentsPart = lazyParts<
   Pick<typeof AttachmentsChunk, "ComposerAttachments">
 >(() => import("./ComposerAttachments"));
 export const CommandPanelPart = lazyParts<
-  Pick<typeof CommandPanelChunk, "McpStatusPopover" | "RailStatusPopover">
+  Pick<
+    typeof CommandPanelChunk,
+    "LocalHostPopover" | "McpStatusPopover" | "ProviderUsagePopover"
+  >
 >(() => import("./ComposerCommandPanel"));
 export const SpacesPart = lazyParts<typeof SpacesChunk>(
   () => import("../../workbench/pinnedAppsLazy"),

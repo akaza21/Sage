@@ -234,11 +234,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = Object.freeze([
     "Appearance",
     "Theme, interface font size, and workbench density.",
     [
-      [
-        "theme",
-        "Theme",
-        "Switch between Sage Dark, Sage Light, or System appearance.",
-      ],
+      ["theme", "Theme", "Switch between Dark, Light, or System appearance."],
       [
         "fontSize",
         "Interface font size",

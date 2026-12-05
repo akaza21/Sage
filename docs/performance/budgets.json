@@ -171,6 +171,7 @@
       {
         "entry": "src/workbench/AgentArchivedChatsView.tsx",
         "maxGzipBytes": 1880,
+        "maxCssGzipBytes": 670,
         "reason": "Inline paginated archived chats view; loads only when Archived chats is selected in the Agent icon rail."
       },
       {

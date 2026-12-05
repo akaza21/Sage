@@ -19,11 +19,8 @@ export const DEFAULT_UI_APPEARANCE: UiAppearance = {
   theme: "dark",
 };
 
-const isUiFontSize = (v: unknown): v is UiFontSize =>
-  UI_FONT_SIZES.some((s) => s === v);
-const isUiDensity = (v: unknown): v is UiDensity =>
-  UI_DENSITIES.some((d) => d === v);
-const isUiTheme = (v: unknown): v is UiTheme => UI_THEMES.some((t) => t === v);
+const pick = <T>(list: readonly T[], value: unknown, fallback: T): T =>
+  list.includes(value as T) ? (value as T) : fallback;
 
 export function resolveUiTheme(
   theme: UiTheme,
@@ -33,17 +30,13 @@ export function resolveUiTheme(
 }
 
 export function admitUiAppearance(input: unknown): UiAppearance {
-  const source: Record<string, unknown> =
+  const s =
     typeof input === "object" && input !== null
       ? (input as Record<string, unknown>)
       : {};
   return {
-    fontSize: isUiFontSize(source.fontSize)
-      ? source.fontSize
-      : DEFAULT_UI_APPEARANCE.fontSize,
-    density: isUiDensity(source.density)
-      ? source.density
-      : DEFAULT_UI_APPEARANCE.density,
-    theme: isUiTheme(source.theme) ? source.theme : DEFAULT_UI_APPEARANCE.theme,
+    fontSize: pick(UI_FONT_SIZES, s.fontSize, DEFAULT_UI_APPEARANCE.fontSize),
+    density: pick(UI_DENSITIES, s.density, DEFAULT_UI_APPEARANCE.density),
+    theme: pick(UI_THEMES, s.theme, DEFAULT_UI_APPEARANCE.theme),
   };
 }

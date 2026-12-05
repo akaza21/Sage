@@ -206,20 +206,20 @@ it("renders in the app theme's canvas, text, selection and mono font", async () 
   const { container } = renderDock();
   const terminal = mountedTerminal();
   expect(terminal.options.theme).toEqual({
-    background: "#111413",
-    foreground: "#f4f6f5",
-    cursor: "#f4f6f5",
-    selectionBackground: "#1f4743",
+    background: "#111114",
+    foreground: "#ffffff",
+    cursor: "#ffffff",
+    selectionBackground: "#264f78",
   });
-  expect(rendered(".xterm-rows", "color")).toBe("#f4f6f5");
-  expect(rendered(".xterm-selection div", "background-color")).toBe("#1f4743");
+  expect(rendered(".xterm-rows", "color")).toBe("#ffffff");
+  expect(rendered(".xterm-selection div", "background-color")).toBe("#264f78");
   await waitFor(() =>
     expect(
       (container.querySelector(".xterm-scrollable-element") as HTMLElement)
         .style.backgroundColor,
-    ).toBe("rgb(17, 20, 19)"),
+    ).toBe("rgb(17, 17, 20)"),
   );
-  expect(viewportBackground(container)).toBe("#111413");
+  expect(viewportBackground(container)).toBe("#111114");
   const faces = String(rendered(".xterm-rows", "font-family"))
     .split(",")
     .map((face) => face.trim());
@@ -259,20 +259,20 @@ it("follows the forced-colors palette while mounted and keeps its output", async
     expect(
       (container.querySelector(".xterm-scrollable-element") as HTMLElement)
         .style.backgroundColor,
-    ).not.toBe("rgb(17, 20, 19)"),
+    ).not.toBe("rgb(17, 17, 20)"),
   );
   expect(rendered(".xterm-selection div", "background-color")).not.toBe(
-    "#1f4743",
+    "#264f78",
   );
 
   setForcedColors(false, theme.sheet!);
-  expect(rendered(".xterm-rows", "color")).toBe("#f4f6f5");
-  expect(viewportBackground(container)).toBe("#111413");
+  expect(rendered(".xterm-rows", "color")).toBe("#ffffff");
+  expect(viewportBackground(container)).toBe("#111114");
   expect(
     (container.querySelector(".xterm-scrollable-element") as HTMLElement).style
       .backgroundColor,
-  ).toBe("rgb(17, 20, 19)");
-  expect(rendered(".xterm-selection div", "background-color")).toBe("#1f4743");
+  ).toBe("rgb(17, 17, 20)");
+  expect(rendered(".xterm-selection div", "background-color")).toBe("#264f78");
   expect(opened).toHaveBeenCalledTimes(1);
   expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe(
     OUTPUT,

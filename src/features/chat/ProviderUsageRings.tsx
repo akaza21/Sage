@@ -93,20 +93,24 @@ export function ProviderUsageRings({
           harnesses.some((harness) => harness.id === id),
       );
 
+  const apply = (next: ProviderUsageSummary) => {
+    setData(next);
+    setError(null);
+    setBusy(false);
+  };
+
   const runProbe = (refresh: boolean) => {
     ensureHarnessSignInChecked(PROVIDER_IDS);
-    const requestSeq = ++seqRef.current;
+    const seq = ++seqRef.current;
     if (!isTauriRuntime()) return;
     void acpProviderUsageDesktop.read(refresh).then(
       (next) => {
-        if (requestSeq !== seqRef.current) return;
-        setData(next);
-        setError(null);
-        setBusy(false);
+        if (seq !== seqRef.current) return;
+        apply(next);
         dispatchEvent(new CustomEvent(USAGE_EVENT_NAME, { detail: next }));
       },
       (cause: unknown) => {
-        if (requestSeq !== seqRef.current) return;
+        if (seq !== seqRef.current) return;
         setError((cause as Error)?.message ?? String(cause));
         setBusy(false);
       },
@@ -116,11 +120,7 @@ export function ProviderUsageRings({
   useEffect(() => {
     const onUsage = (event: Event) => {
       const next = (event as CustomEvent<ProviderUsageSummary | null>).detail;
-      if (next?.quotas) {
-        setData(next);
-        setError(null);
-        setBusy(false);
-      }
+      if (next?.quotas) apply(next);
     };
     addEventListener(USAGE_EVENT_NAME, onUsage);
     runProbe(false);
@@ -261,7 +261,11 @@ export function ProviderUsageRings({
 }
 
 function railPopover(
-  popoverProps: {
+  {
+    menuId,
+    triggerRef,
+    onClose,
+  }: {
     menuId?: string;
     triggerRef: RefObject<HTMLElement | null>;
     onClose: () => void;
@@ -270,35 +274,49 @@ function railPopover(
   kind: string,
   body: ReactNode,
 ) {
-  const popoverClass = `rail-${kind}-popover`;
+  const cls = `rail-${kind}-popover`;
   return (
     <MenuPopover
       open
       focusStrategy="none"
-      id={popoverProps.menuId || popoverClass}
-      triggerRef={popoverProps.triggerRef}
+      id={menuId || cls}
+      triggerRef={triggerRef}
       ariaLabel={ariaLabel}
-      className={`rail-popover ${popoverClass}`}
-      positionAt={(element) => {
-        const triggerRect =
-          popoverProps.triggerRef.current!.getBoundingClientRect();
+      className={`rail-popover ${cls}`}
+      positionAt={(el) => {
+        const r = triggerRef.current!.getBoundingClientRect();
         return {
-          left: triggerRect.right + 8,
-          top: Math.max(
-            8,
-            triggerRect.bottom - element.getBoundingClientRect().height,
-          ),
+          left: r.right + 8,
+          top: Math.max(8, r.bottom - el.getBoundingClientRect().height),
         };
       }}
-      onDismiss={popoverProps.onClose}
+      onDismiss={onClose}
     >
       {body}
     </MenuPopover>
   );
 }
 
-/** Consolidated Harnesses & Host popover opened from the bottom rail summary ring. */
-export function RailStatusPopover(props: {
+/** Rail footer popover displaying provider quotas & sign-in state. */
+export function ProviderUsagePopover(props: {
+  menuId?: string;
+  providerId?: UsageProviderId;
+  triggerRef: RefObject<HTMLElement | null>;
+  onClose: () => void;
+}) {
+  return railPopover(
+    props,
+    `${props.providerId ? PROVIDER_NAMES[props.providerId] : "Provider"} usage and sign-in`,
+    "usage",
+    <ProviderUsageRings
+      providerId={props.providerId}
+      onClose={props.onClose}
+    />,
+  );
+}
+
+/** Rail footer popover displaying the active local host name. */
+export function LocalHostPopover(props: {
   menuId?: string;
   hostName: string;
   triggerRef: RefObject<HTMLElement | null>;
@@ -306,18 +324,16 @@ export function RailStatusPopover(props: {
 }) {
   return railPopover(
     props,
-    "Harnesses and local host",
-    "status",
-    <>
-      <div className="rail-host-popover__card">
-        <Laptop size={15} aria-hidden />
-        <div className="rail-host-popover__meta">
-          <strong className="rail-host-popover__name">{props.hostName}</strong>
-          <span className="rail-host-popover__sub">Running locally</span>
-        </div>
+    `${props.hostName} local host`,
+    "host",
+    <div className="rail-host-popover__card">
+      <Laptop size={16} aria-hidden />
+      <div className="rail-host-popover__meta">
+        <strong className="rail-host-popover__name">{props.hostName}</strong>
+        <span className="rail-host-popover__sub">
+          Local · Sessions run on this machine
+        </span>
       </div>
-      <div className="menu-separator" role="separator" />
-      <ProviderUsageRings onClose={props.onClose} />
-    </>,
+    </div>,
   );
 }

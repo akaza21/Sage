@@ -213,7 +213,7 @@ export function AgentChatPanes({
     () =>
       resolveFocusedBrowseOwner({
         projectTransitioning,
-        projectId: project?.id ?? null,
+        projectId,
         focusedId,
         page: focusedPage,
         scope: focusedScope,
@@ -225,7 +225,7 @@ export function AgentChatPanes({
       focusedPage,
       focusedScope,
       nativeTransitionEpoch,
-      project?.id,
+      projectId,
       projectGeneration,
       projectTransitioning,
     ],
@@ -300,9 +300,8 @@ export function AgentChatPanes({
   }
 
   const split = displayedIds.length > 1;
-  const hasSideHeader = split || displayedIds.some(isSideChatId);
   const collapsedOtherId =
-    !split && activePersistentPair && focusedId
+    !split && activePersistentPair
       ? activePersistentPair.primaryChatId === focusedId
         ? activePersistentPair.secondaryChatId
         : activePersistentPair.primaryChatId
@@ -310,7 +309,7 @@ export function AgentChatPanes({
   const header = (
     <AgentChatCenterHeader
       tabs={tabs}
-      paneIds={hasSideHeader ? displayedIds : null}
+      paneIds={split || displayedIds.some(isSideChatId) ? displayedIds : null}
       focusedId={focusedId}
       focusedSnapshot={focusedSnapshot}
       chatCount={chatIds.length}
@@ -330,16 +329,11 @@ export function AgentChatPanes({
     />
   );
   const toolbarHeader = split ? null : toolbarNode;
-  const splitStyle = split
-    ? {
-        gridTemplateColumns: `minmax(0, ${splitPercent}fr) 8px minmax(0, ${100 - splitPercent}fr)`,
-      }
-    : undefined;
   return (
     <AgentSessionChromeContext.Provider value={publishSessionChrome}>
       <AcpProjectionOwnerContext value={projectionIds}>
         <ViewedChatReadMark chatIds={displayedIds} visible={visible} />
-        {activePersistentPair && projectId ? (
+        {activePersistentPair && projectId && (
           <AgentSplitChatPickerPart
             part="AgentSplitRuntime"
             visible={visible && !projectTransitioning}
@@ -353,7 +347,7 @@ export function AgentChatPanes({
             onSwap={swapSplit}
             onClose={closeSplitSlot}
           />
-        ) : null}
+        )}
         <Activity mode={visible ? "visible" : "hidden"}>
           <div
             className={`agent-chat-center surface surface--card${toolbarHeader ? " agent-chat-center--bare" : ""}`}
@@ -365,7 +359,13 @@ export function AgentChatPanes({
               aria-label="Agent chat panes"
               className={`agent-chat-panes${split ? " agent-chat-panes--split" : ""}`}
               role="tabpanel"
-              style={splitStyle}
+              style={
+                split
+                  ? {
+                      gridTemplateColumns: `minmax(0, ${splitPercent}fr) 8px minmax(0, ${100 - splitPercent}fr)`,
+                    }
+                  : undefined
+              }
             >
               {displayedIds.map((id, index) => {
                 const tab = tabs.find((c) => c.id === id);
@@ -378,23 +378,23 @@ export function AgentChatPanes({
                       snapshot={id === focusedId ? focusedSnapshot : undefined}
                       activateTab={activateTab}
                     />
-                    {split && index === 0 ? (
+                    {split && index === 0 && (
                       <SplitterPart
                         part="AgentChatSplitter"
                         panesRef={panesRef}
                         persistentProjectId={
-                          activePersistentPair ? (project?.id ?? null) : null
+                          activePersistentPair ? projectId : null
                         }
                       />
-                    ) : null}
+                    )}
                   </Fragment>
                 );
               })}
             </div>
           </div>
-          {chatIds.some(isSideChatId) ? (
+          {chatIds.some(isSideChatId) && (
             <TranscriptPart part="SideChatDialogs" />
-          ) : null}
+          )}
         </Activity>
       </AcpProjectionOwnerContext>
     </AgentSessionChromeContext.Provider>

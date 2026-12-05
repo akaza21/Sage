@@ -60,19 +60,19 @@ describe("Sage Dark & Sage Light theme tokens and appearance admission", () => {
     expect(css).toContain("--term-bright-cyan:");
     expect(css).toContain("--font-size-count: 11px;");
 
-    // Sage Dark contrast checks
-    expect(contrastRatio("#f4f6f5", "#111413")).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio("#bcc5c0", "#111413")).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio("#8c9892", "#202724")).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio("#52b3a8", "#111413")).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio("#071413", "#52b3a8")).toBeGreaterThanOrEqual(4.5);
+    // Dark contrast checks (neutral charcoal + blue accent)
+    expect(contrastRatio("#ffffff", "#111114")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#bcbdc6", "#111114")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#87888f", "#1f1f24")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#4c9df3", "#111114")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#07111c", "#4c9df3")).toBeGreaterThanOrEqual(4.5);
 
-    // Sage Light contrast checks
-    expect(contrastRatio("#141a17", "#fcfdfc")).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio("#3b4641", "#f2f4f2")).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio("#54615b", "#e1e9e5")).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio("#1b6e66", "#fcfdfc")).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio("#ffffff", "#1b6e66")).toBeGreaterThanOrEqual(4.5);
+    // Light contrast checks (neutral paper + blue accent)
+    expect(contrastRatio("#111114", "#ffffff")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#3f424a", "#f4f4f6")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#5c606a", "#e6e8ee")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#2563eb", "#ffffff")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#ffffff", "#2563eb")).toBeGreaterThanOrEqual(4.5);
   });
 
   it("contains zero tautological descriptions in EDITOR_SETTING_COPY", () => {

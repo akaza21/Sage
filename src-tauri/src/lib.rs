@@ -360,8 +360,10 @@ pub fn run() {
                 None => main_window,
             };
             let _main_window = main_window.build()?;
-            if let Ok(appearance) = app.state::<AppState>().settings.ui_appearance() {
-                settings_commands::apply_window_theme(&_main_window, appearance.theme);
+            if let Ok(appearance) = app.state::<AppState>().settings.ui_appearance()
+                && let Some(window) = app.get_window("main")
+            {
+                settings_commands::apply_window_theme(&window, appearance.theme);
             }
             #[cfg(windows)]
             {

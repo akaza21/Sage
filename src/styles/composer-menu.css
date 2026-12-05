@@ -1,7 +1,5 @@
 .composer-menu__container {
   --slash-cmd-fg: var(--color-accent-text);
-  --slash-cmd-bg: color-mix(in srgb, var(--color-accent) 12%, transparent);
-  --slash-cmd-border: color-mix(in srgb, var(--color-accent) 26%, transparent);
   display: flex;
   min-height: 0;
   flex: 1 1 auto;
@@ -10,26 +8,10 @@
 
 .composer-menu__container[data-harness-brand="claude"] {
   --slash-cmd-fg: var(--color-brand-claude);
-  --slash-cmd-bg: color-mix(
-    in srgb,
-    var(--color-brand-claude) 14%,
-    transparent
-  );
-  --slash-cmd-border: color-mix(
-    in srgb,
-    var(--color-brand-claude) 30%,
-    transparent
-  );
 }
 
 .composer-menu__container[data-harness-brand="codex"] {
   --slash-cmd-fg: var(--color-brand-codex);
-  --slash-cmd-bg: color-mix(in srgb, var(--color-brand-codex) 14%, transparent);
-  --slash-cmd-border: color-mix(
-    in srgb,
-    var(--color-brand-codex) 30%,
-    transparent
-  );
 }
 
 .composer-menu__header {
@@ -111,13 +93,6 @@
 .composer-menu__container
   .composer__add-action[data-slash-command="true"]
   > span:first-of-type {
-  justify-self: start;
-  width: fit-content;
-  max-width: 100%;
-  padding: 1px 6px;
-  border: 1px solid var(--slash-cmd-border);
-  border-radius: var(--radius-xs);
-  background: var(--slash-cmd-bg);
   color: var(--slash-cmd-fg);
   font-family: var(--font-family-mono);
   font-size: var(--font-size-xs);
@@ -127,8 +102,5 @@
 .composer-menu__container
   .composer__add-action[data-slash-command="true"]
   .menu-description {
-  padding: 2px 6px;
-  border-radius: var(--radius-xs);
-  background: var(--color-fill-hover);
   color: var(--color-text-secondary);
 }

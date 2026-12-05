@@ -336,10 +336,22 @@ it("renders footer quota ring and active local host button on the left rail", as
   render(<AgentIconRail />);
 
   expect(screen.queryByRole("button", { name: "Harnesses" })).toBeNull();
-  const statusButton = await screen.findByRole("button", {
-    name: "Harnesses & Host · SAGE-WORKSTATION · 64% peak quota",
+  const hostButton = await screen.findByRole("button", {
+    name: "SAGE-WORKSTATION · Running locally",
   });
-  expect(statusButton).toBeEnabled();
+  const claudeButton = await screen.findByRole("button", {
+    name: "Claude Code usage & sign-in",
+  });
+  const codexButton = await screen.findByRole("button", {
+    name: "Codex usage & sign-in · 64% used",
+  });
+  const antigravityButton = await screen.findByRole("button", {
+    name: "Antigravity usage & sign-in",
+  });
+  expect(hostButton).toBeEnabled();
+  expect(claudeButton).toBeEnabled();
+  expect(codexButton).toBeEnabled();
+  expect(antigravityButton).toBeEnabled();
 
   const rail = document.querySelector<HTMLElement>(
     ".project-sidebar__icon-rail",
@@ -349,7 +361,10 @@ it("renders footer quota ring and active local host button on the left rail", as
     if (this === rail) {
       return DOMRect.fromRect({ x: 0, y: 40, width: 48, height: 728 });
     }
-    if (this === statusButton) {
+    if (this === codexButton) {
+      return DOMRect.fromRect({ x: 7, y: 620, width: 34, height: 34 });
+    }
+    if (this === hostButton) {
       return DOMRect.fromRect({ x: 7, y: 660, width: 34, height: 34 });
     }
     if (this.classList.contains("menu-popover")) {
@@ -359,16 +374,26 @@ it("renders footer quota ring and active local host button on the left rail", as
   };
 
   try {
-    fireEvent.click(statusButton);
+    fireEvent.click(codexButton);
     await settleLazyModules();
-    const statusMenu = await screen.findByRole("menu", {
-      name: "Harnesses and local host",
+    const codexMenu = await screen.findByRole("menu", {
+      name: "Codex usage and sign-in",
     });
-    expect(statusMenu).toBeVisible();
-    expect(statusMenu.style.left).toBe("49px");
-    expect(screen.getByText("SAGE-WORKSTATION")).toBeVisible();
-    expect(screen.getByText("Running locally")).toBeVisible();
+    expect(codexMenu).toBeVisible();
+    expect(codexMenu.style.left).toBe("49px");
     expect(screen.getByText("Codex")).toBeVisible();
+    expect(screen.queryByText("Claude Code")).toBeNull();
+
+    fireEvent.click(hostButton);
+    await settleLazyModules();
+    const hostMenu = await screen.findByRole("menu", {
+      name: "SAGE-WORKSTATION local host",
+    });
+    expect(hostMenu.style.left).toBe("49px");
+    expect(
+      await screen.findByText("Local · Sessions run on this machine"),
+    ).toBeVisible();
+    expect(screen.getByText("SAGE-WORKSTATION")).toBeVisible();
   } finally {
     HTMLElement.prototype.getBoundingClientRect = origRect;
   }
@@ -433,15 +458,15 @@ it("shows Antigravity quota ring, multi-bucket windows, and remaining credits in
   });
   render(<AgentIconRail />);
 
-  const statusButton = await screen.findByRole("button", {
-    name: "Harnesses & Host · SAGE-WORKSTATION · 30% peak quota",
+  const agyButton = await screen.findByRole("button", {
+    name: "Antigravity usage & sign-in · 30% used",
   });
-  expect(statusButton).toBeEnabled();
+  expect(agyButton).toBeEnabled();
 
-  fireEvent.click(statusButton);
+  fireEvent.click(agyButton);
   await settleLazyModules();
   expect(
-    await screen.findByRole("menu", { name: "Harnesses and local host" }),
+    await screen.findByRole("menu", { name: "Antigravity usage and sign-in" }),
   ).toBeVisible();
   expect(await screen.findByText("42 credits")).toBeVisible();
   expect(screen.getByText("Gemini Weekly limit")).toBeVisible();

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import "./agent-archived-chats.css";
 import { RotateCcw, Trash2 } from "../ui/leanIcons";
 import { useWorkbenchStore } from "../app/store";
 import { errorMessage } from "../domain/errors";

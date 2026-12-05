@@ -19,6 +19,7 @@ import { chatDisplayTitle } from "../domain/chatTitle";
 import type { WorkbenchTab } from "../domain/workbench";
 import type { ChatLiveSnapshot } from "../features/chat/acp/chatLiveSnapshot";
 import type { AgentSessionChrome } from "../app/agentChatOwner";
+import { sessionRailLive } from "../features/chat/acp/sessionRail";
 import { Columns2 } from "../ui/leanIcons";
 import { useDismissLayer } from "../ui/dismissLayer";
 import { AgentTaskStatus } from "./AgentTaskStatus";
@@ -139,7 +140,7 @@ export function AgentTaskHeader({
       (t) =>
         t.kind === "chat" &&
         t.id !== overviewChatId &&
-        /^(?:working|recovering|waiting)$/.test(t.status ?? ""),
+        sessionRailLive(t.status),
     ).length;
     const seen = new Set<string>();
     let hasPlan = false;
@@ -256,7 +257,7 @@ export function AgentTaskHeader({
         status={tab.status}
         harnessStatus={sessionChrome?.harnessStatus}
       />
-      {!split && !collapsedOtherTab ? (
+      {!split && !collapsedOtherTab && (
         <div className="agent-task-header__split">
           <button
             ref={splitTriggerRef}
@@ -272,33 +273,33 @@ export function AgentTaskHeader({
           >
             <Columns2 size={15} aria-hidden="true" />
           </button>
-          {splitPickerOpen ? (
+          {splitPickerOpen && (
             <AgentSplitChatPickerPart
               part="AgentSplitChatPicker"
               menuId={splitPickerId}
-              open={splitPickerOpen}
+              open
               triggerRef={splitTriggerRef}
               projectId={project.id}
               currentChatId={tab.id}
               onDismiss={() => setSplitPickerOpen(false)}
             />
-          ) : null}
+          )}
         </div>
-      ) : null}
-      {split && onSwapSplit ? (
+      )}
+      {split && onSwapSplit && (
         <AgentSplitChatPickerPart
           part="AgentSplitSwapButton"
           onSwap={onSwapSplit}
         />
-      ) : null}
+      )}
       {resources}
-      {split && onCloseSplit ? (
+      {split && onCloseSplit && (
         <AgentSplitChatPickerPart
           part="AgentSplitCloseButton"
           title={title}
           onClose={onCloseSplit}
         />
-      ) : null}
+      )}
     </header>
   );
 }

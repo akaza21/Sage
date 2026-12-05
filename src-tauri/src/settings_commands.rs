@@ -133,10 +133,7 @@ pub async fn get_ui_appearance(state: State<'_, AppState>) -> Result<UiAppearanc
     run_settings(state.settings.clone(), |settings| settings.ui_appearance()).await
 }
 
-pub(crate) fn apply_window_theme(
-    window: &tauri::WebviewWindow,
-    theme: crate::settings_store::UiTheme,
-) {
+pub(crate) fn apply_window_theme(window: &tauri::Window, theme: crate::settings_store::UiTheme) {
     let native = match theme {
         crate::settings_store::UiTheme::Dark => Some(tauri::Theme::Dark),
         crate::settings_store::UiTheme::Light => Some(tauri::Theme::Light),
@@ -147,7 +144,7 @@ pub(crate) fn apply_window_theme(
 
 #[tauri::command]
 pub async fn set_ui_appearance(
-    window: tauri::WebviewWindow,
+    window: tauri::Window,
     state: State<'_, AppState>,
     appearance: UiAppearance,
 ) -> Result<UiAppearance, String> {
@@ -157,4 +154,23 @@ pub async fn set_ui_appearance(
     .await?;
     apply_window_theme(&window, saved.theme);
     Ok(saved)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn set_ui_appearance_accepts_multi_webview_hosts() {
+        let source = include_str!("settings_commands.rs");
+        let signature = source
+            .split_once("pub async fn set_ui_appearance(")
+            .unwrap()
+            .1
+            .split_once(')')
+            .unwrap()
+            .0;
+        assert!(
+            signature.contains("window: tauri::Window,"),
+            "set_ui_appearance must inject the owning Window, not a WebviewWindow"
+        );
+    }
 }
