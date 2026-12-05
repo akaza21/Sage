@@ -182,9 +182,9 @@
       },
       {
         "entry": "src/workbench/AgentArtifactTabStrip.tsx",
-        "maxGzipBytes": 4700,
+        "maxGzipBytes": 5000,
         "maxCssGzipBytes": 1500,
-        "reason": "Right-pane expanded shell, focus trap, resource tab strip, Changes tab, browser status and pane controls; loads only once the right pane expands."
+        "reason": "Right-pane expanded shell, focus trap, resource tab strip, Changes tab, chip stats (moved off agentOneChat startup) and pane controls; loads only once the right pane expands."
       },
       {
         "entry": "src/features/files/MixedEolFileView.tsx",
@@ -490,6 +490,12 @@
         "maxGzipBytes": 8785,
         "maxCssGzipBytes": 3147,
         "reason": "Browser toolbar, persistent History and page host; loads only for a Browser resource. Combined History and overflow receive 150 B transferred from the core allowance."
+      },
+      {
+        "entry": "src/features/chat/acp/BackgroundTerminals.tsx",
+        "maxGzipBytes": 800,
+        "maxCssGzipBytes": 620,
+        "reason": "Bounded background-terminals disclosure; loads only when a turn reports live background terminals. Measured 703 B JS, 540 B CSS."
       },
       {
         "entry": "src/features/chat/acp/MermaidFigure.tsx",

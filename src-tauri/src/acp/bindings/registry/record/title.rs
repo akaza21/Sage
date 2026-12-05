@@ -18,18 +18,18 @@ impl AdmittedBindingRecord<'_> {
         }
         match &self.record.admission {
             Admission::Codex(_) | Admission::PiNative(_) | Admission::ClaudeSdk(_)
-                if self.record.bound_build().is_some_and(|build| {
-                    build.characterisation
-                        == sage_domain::harness::HarnessCharacterisation::Characterised
-                }) =>
+                if self
+                    .record
+                    .bound_build()
+                    .is_some_and(|build| build.characterisation.runs_tested_features()) =>
             {
                 GenerateIsolated
             }
             Admission::OpenCode(_)
-                if self.record.bound_build().is_some_and(|build| {
-                    build.characterisation
-                        == sage_domain::harness::HarnessCharacterisation::Characterised
-                }) =>
+                if self
+                    .record
+                    .bound_build()
+                    .is_some_and(|build| build.characterisation.runs_tested_features()) =>
             {
                 ReadExisting
             }

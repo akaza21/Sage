@@ -1,4 +1,4 @@
-import { useContext, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { RailProviderQuotas } from "../features/chat/AgentRailFooter";
 import {
   CommandPanelPart,
@@ -16,7 +16,6 @@ import {
 } from "../ui/leanIcons";
 import { PickerLogo } from "../ui/PickerLogo";
 import { useAgentPanelView } from "./agentPanelView";
-import { AgentHomeNavigationContext } from "./agentRailNavigation";
 import { expandAgentRailSection } from "./agentRailViewPrefs";
 
 const RAIL_ITEMS = [
@@ -43,7 +42,6 @@ export function AgentIconRail({
   inert?: boolean;
   onShow?: () => void;
 }) {
-  const navigateHome = useContext(AgentHomeNavigationContext);
   const view = useAgentPanelView((s) => s.view);
   const openSettings = useAgentSettingsState((s) => s.open);
   const [popover, setPopover] = useState<
@@ -77,7 +75,6 @@ export function AgentIconRail({
             if (target === "projects") expandAgentRailSection(target);
             useAgentPanelView.setState({ view: target });
             onShow?.();
-            if (target === "home") navigateHome();
           }}
         >
           <Icon size={18} aria-hidden="true" />

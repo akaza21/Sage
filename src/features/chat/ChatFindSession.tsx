@@ -53,32 +53,24 @@ export function ChatFindSession({
   initialQuery = "",
   onQueryChange,
 }: ChatFindSessionProps) {
-  const [query, setQueryState] = useState(initialQuery);
+  const [query, setQuery] = useState(initialQuery);
   const [settledQuery, setSettledQuery] = useState(initialQuery);
-  const setQuery = useCallback(
-    (next: string) => {
-      onQueryChange?.(next);
-      setQueryState(next);
-    },
-    [onQueryChange],
-  );
-  // The selected match is held by key, so streaming updates that recompute
-  // the matches keep the reader's place instead of resetting to the first.
   const [selected, setSelected] = useState<{ query: string; key: string }>();
   const [revision, setRevision] = useState(0);
   useEffect(() => {
+    onQueryChange?.(query);
     const timer = setTimeout(
       () => setSettledQuery(query),
       CHAT_FIND_DEBOUNCE_MS,
     );
     return () => clearTimeout(timer);
-  }, [query]);
+  }, [onQueryChange, query]);
   const result = useMemo(
     () => findChatMatches(turns, settledQuery),
     [turns, settledQuery],
   );
   const pending = query !== settledQuery;
-  const matches = query && !pending ? result.matches : NO_MATCHES;
+  const matches = query ? result.matches : NO_MATCHES;
   const selectedIndex =
     selected?.query === query
       ? matches.findIndex((match) => match.key === selected.key)

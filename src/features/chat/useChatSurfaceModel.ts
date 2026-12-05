@@ -62,6 +62,7 @@ export function useChatSurfaceModel({
   focused: boolean;
   acpActions: {
     busy: boolean;
+    pendingPrompt?: string | null;
     error: string | null;
     errorKind?: AcpCommandFailure["kind"] | null;
     modeError?: string | null;
@@ -183,12 +184,12 @@ export function useChatSurfaceModel({
     imageUploading ||
     (attachedContext.some((context) => context.kind === "image") &&
       !model.imageInput.available);
+  const pendingFirstTurn = useNativeAcp && Boolean(acpActions.pendingPrompt);
   const queueAvailable = !!(
     useNativeAcp &&
-    activeAcpTurn &&
-    liveTurnStates.has(activeAcpTurn.state) &&
+    ((activeAcpTurn && liveTurnStates.has(activeAcpTurn.state)) ||
+      pendingFirstTurn) &&
     canPrompt &&
-    !actionBusy &&
     !projectTransitioning &&
     !queueSavePending &&
     queuedPromptCount < MAX_QUEUED_CHAT_PROMPTS
@@ -226,7 +227,7 @@ export function useChatSurfaceModel({
     (event: FormEvent, stagedRevision?: string | null) => {
       event.preventDefault();
       if (sendBlocked) return;
-      if (activeAcpTurn) {
+      if (activeAcpTurn || pendingFirstTurn) {
         if (queueAvailable && bindingId) void queuePrompt?.(bindingId, modelId);
         return;
       }
@@ -260,6 +261,7 @@ export function useChatSurfaceModel({
       composerText,
       legacyAttachments,
       modelId,
+      pendingFirstTurn,
       projectTransitioning,
       queueAvailable,
       queuePrompt,

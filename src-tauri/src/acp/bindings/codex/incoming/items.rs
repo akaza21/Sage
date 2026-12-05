@@ -80,13 +80,19 @@ pub(super) fn normalize_item<M: ResourceMapper>(
         // Codex subsequently echoes that same user-facing item, so retaining
         // it again would duplicate the user bubble.
         "userMessage" => Ok(None),
-        "agentMessage" => Ok(Some((
-            NormalizedPayload::Text {
-                text: safe_text(item.get("text"), 262_144, "text")?,
-            },
-            None,
-            None,
-        ))),
+        "agentMessage" => {
+            let cleaned = item.get("text").and_then(Value::as_str).map(|t| {
+                crate::acp::bindings::codex::runtime::snapshots::strip_browser_directives(t, false)
+            });
+            let val = cleaned.as_deref().map(Value::from);
+            Ok(Some((
+                NormalizedPayload::Text {
+                    text: safe_text(val.as_ref().or_else(|| item.get("text")), 262_144, "text")?,
+                },
+                None,
+                None,
+            )))
+        }
         "plan" => Ok(Some((
             NormalizedPayload::Plan {
                 summary: safe_text(item.get("text"), 262_144, "plan")?,
@@ -96,7 +102,7 @@ pub(super) fn normalize_item<M: ResourceMapper>(
         ))),
         "reasoning" => reasoning(item),
         "commandExecution" => command_execution(item, mapper).map(Some),
-        "mcpToolCall" => mcp_tool(item).map(Some),
+        "mcpToolCall" => mcp_tool(item, lifecycle).map(Some),
         "contextCompaction" => context_compaction(item, lifecycle).map(Some),
         "dynamicToolCall" => dynamic_tool(item).map(Some),
         "webSearch" => web_search(item, lifecycle).map(Some),

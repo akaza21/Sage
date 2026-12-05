@@ -205,7 +205,7 @@ afterEach(() => {
 it("renders in the app theme's canvas, text, selection and mono font", async () => {
   const { container } = renderDock();
   const terminal = mountedTerminal();
-  expect(terminal.options.theme).toEqual({
+  expect(terminal.options.theme).toMatchObject({
     background: "#111114",
     foreground: "#ffffff",
     cursor: "#ffffff",

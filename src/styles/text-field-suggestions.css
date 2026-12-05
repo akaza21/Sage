@@ -28,7 +28,8 @@
 .text-field-suggestions__option.menu-item {
   display: grid;
   min-height: var(--row-height-emphasis);
-  grid-template-columns: fit-content(45%) minmax(0, 1fr);
+  align-items: center;
+  grid-template-columns: minmax(0, fit-content(52%)) minmax(0, 1fr);
 }
 
 .text-field-suggestions__option[data-active="true"] {
@@ -38,12 +39,18 @@
 }
 
 .text-field-suggestions__label {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: var(--font-weight-medium);
 }
 
 .text-field-suggestions__label > svg {
+  flex: none;
   margin-inline-end: var(--space-2);
-  vertical-align: middle;
 }
 
 .text-field-suggestions__hint,

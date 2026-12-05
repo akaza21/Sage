@@ -1,6 +1,6 @@
 import type { AcpChatPage, TurnProjection } from "../../../domain/acp";
 import { currentSession } from "./acpTurnState";
-import { itemOwnershipMatches } from "./agentEditSummary";
+import { itemOwnershipMatches } from "./turnOwnerHelpers";
 import { terminalItemLifecycles, terminalTurnStates } from "./statusSemantics";
 
 export function isEditingFiles(page: AcpChatPage, turn: TurnProjection) {

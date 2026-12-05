@@ -136,7 +136,13 @@ fn stores_children(
         )
         .optional()
         .map_err(ChildTranscriptStoreError::Storage)?;
-    Ok(binding.as_deref() == Some(crate::acp::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID))
+    Ok(matches!(
+        binding.as_deref(),
+        Some(
+            crate::acp::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID
+                | crate::acp::bindings::standard_acp::ANTIGRAVITY_BINDING_ID
+        )
+    ))
 }
 
 fn observed_protocol(

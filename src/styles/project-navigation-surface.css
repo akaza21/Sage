@@ -234,7 +234,6 @@ button.agent-task-header__resource-row:hover {
   border-radius: var(--radius-md);
   color: var(--glass-text);
   background: var(--glass-fill);
-  backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-highlight);
   font-size: var(--font-size-md);
 }

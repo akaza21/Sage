@@ -188,9 +188,19 @@ export function ArtifactDiagramView({
         >
           -
         </button>
-        <span className="artifact-diagram__zoom-label" aria-live="polite">
+        <button
+          type="button"
+          className="artifact-surface__btn artifact-diagram__zoom-label"
+          aria-label="Reset zoom to 100%"
+          title="Reset zoom to 100%"
+          aria-live="polite"
+          onClick={() => {
+            setZoom(1);
+            setPan({ x: 0, y: 0 });
+          }}
+        >
           {Math.round(zoom * 100)}%
-        </span>
+        </button>
         <button
           type="button"
           className="artifact-surface__btn"
@@ -207,16 +217,6 @@ export function ArtifactDiagramView({
           onClick={fitToViewport}
         >
           Fit
-        </button>
-        <button
-          type="button"
-          className="artifact-surface__btn"
-          onClick={() => {
-            setZoom(1);
-            setPan({ x: 0, y: 0 });
-          }}
-        >
-          100%
         </button>
         <button
           type="button"

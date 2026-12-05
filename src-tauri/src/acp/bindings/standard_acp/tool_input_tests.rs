@@ -899,10 +899,9 @@ fn structural_subagent_tool_calls_emit_collaboration_lifecycle_events() {
     );
     assert!(started.iter().any(|e| matches!(
         e,
-        AdapterEvent::Item {
+        AdapterEvent::ChildThreadItem {
             external_key,
             lifecycle: ItemLifecycle::Streaming,
-            tool_state: None,
             payload: NormalizedPayload::Collaboration {
                 label,
                 message: Some(msg),
@@ -913,6 +912,7 @@ fn structural_subagent_tool_calls_emit_collaboration_lifecycle_events() {
                 agent_states,
                 ..
             },
+            ..
         } if external_key.as_str() == "sub-1"
             && label.as_str() == "Subagent"
             && msg.as_str() == "Audit src-tauri/src/acp/bindings/standard_acp"
@@ -936,10 +936,9 @@ fn structural_subagent_tool_calls_emit_collaboration_lifecycle_events() {
     );
     assert!(completed.iter().any(|e| matches!(
         e,
-        AdapterEvent::Item {
+        AdapterEvent::ChildThreadItem {
             external_key,
             lifecycle: ItemLifecycle::Completed,
-            tool_state: None,
             payload: NormalizedPayload::Collaboration {
                 label,
                 message: Some(msg),
@@ -950,6 +949,7 @@ fn structural_subagent_tool_calls_emit_collaboration_lifecycle_events() {
                 agent_states,
                 ..
             },
+            ..
         } if external_key.as_str() == "sub-1"
             && label.as_str() == "Subagent"
             && msg.as_str() == "Audit src-tauri/src/acp/bindings/standard_acp"
@@ -975,7 +975,7 @@ fn structural_subagent_tool_calls_emit_collaboration_lifecycle_events() {
     );
     assert!(failed_start.iter().any(|e| matches!(
         e,
-        AdapterEvent::Item {
+        AdapterEvent::ChildThreadItem {
             payload: NormalizedPayload::Collaboration {
                 label,
                 message: Some(msg),
@@ -1002,7 +1002,7 @@ fn structural_subagent_tool_calls_emit_collaboration_lifecycle_events() {
     );
     assert!(failed.iter().any(|e| matches!(
         e,
-        AdapterEvent::Item {
+        AdapterEvent::ChildThreadItem {
             lifecycle: ItemLifecycle::Failed,
             payload: NormalizedPayload::Collaboration {
                 operation: Some(op),

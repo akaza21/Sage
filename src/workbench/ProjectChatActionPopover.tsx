@@ -8,7 +8,7 @@ import {
   Pencil,
   X,
 } from "../ui/leanIcons";
-import { FolderInput, Pin, PinOff } from "../ui/leanIconNodesLazy";
+import { CircleDot, FolderInput, Pin, PinOff } from "../ui/leanIconNodesLazy";
 import { useContext, useState, type RefObject } from "react";
 import { MenuPopover } from "../ui/MenuPopover";
 import { AgentHeaderMenuContext } from "./AgentToolsProvider";
@@ -235,7 +235,8 @@ export function ProjectChatActionPopover({
               role="menuitem"
               onClick={() => completeAction(onMarkUnread)}
             >
-              Mark unread
+              <CircleDot size={14} aria-hidden="true" />
+              <span>Mark unread</span>
             </button>
           ) : null}
           <button

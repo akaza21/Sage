@@ -86,9 +86,12 @@ it("selects a File without opening it and offers its actions at its row (ED-18)"
   expect(openFile).not.toHaveBeenCalled();
   expect(menu()).toBeVisible();
   expect(screen.getByRole("menuitem", { name: "Rename File" })).toBeVisible();
+  expect(
+    screen.queryByRole("menuitem", { name: "Add folder root" }),
+  ).toBeNull();
   await waitFor(() =>
     expect(
-      screen.getByRole("menuitem", { name: "Add folder root" }),
+      screen.getByRole("menuitem", { name: "Copy relative path" }),
     ).toHaveFocus(),
   );
 
@@ -145,7 +148,7 @@ it("keeps the focus in the menu when another row is right-clicked", async () => 
   rightClick(fileRow());
   await waitFor(() =>
     expect(
-      screen.getByRole("menuitem", { name: "Add folder root" }),
+      screen.getByRole("menuitem", { name: "Copy relative path" }),
     ).toHaveFocus(),
   );
   rightClick(otherRow());

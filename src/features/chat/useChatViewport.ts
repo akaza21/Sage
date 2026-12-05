@@ -33,7 +33,9 @@ export function useChatViewport(
     if (!scrollport) return;
     const surface = scrollport.closest(".chat-surface") ?? scrollport;
     const intersecting = new Set<string>();
-    let geometry = { top: 0, height: 0 };
+    const observed = new Set<HTMLElement>();
+    let top = 0;
+    let height = 0;
     let frame: number | null = null;
     let rescan = true;
     const intersection =
@@ -43,68 +45,63 @@ export function useChatViewport(
             (entries) => {
               for (const entry of entries) {
                 const id = (entry.target as HTMLElement).dataset.turnId;
-                if (!id) continue;
-                if (entry.isIntersecting) intersecting.add(id);
-                else intersecting.delete(id);
+                if (id)
+                  intersecting[entry.isIntersecting ? "add" : "delete"](id);
               }
               request();
             },
             { root: scrollport },
           );
-    const observed = new Set<Element>();
-    const observeRows = (rows: HTMLElement[]) => {
-      const current = new Set<Element>(rows);
-      for (const row of observed)
-        if (!current.has(row)) {
-          intersection?.unobserve(row);
-          observed.delete(row);
-          intersecting.delete((row as HTMLElement).dataset.turnId ?? "");
-        }
-      for (const row of rows)
-        if (!observed.has(row)) {
-          observed.add(row);
-          intersection?.observe(row);
-        }
-    };
     const read = () => {
       frame = null;
-      const rows = rescan
-        ? [...scrollport.querySelectorAll<HTMLElement>(".acp-turn")]
-        : null;
-      if (rows) {
+      if (rescan) {
         rescan = false;
-        observeRows(rows);
+        const rows = new Set(
+          scrollport.querySelectorAll<HTMLElement>(".acp-turn"),
+        );
+        for (const row of observed)
+          if (!rows.has(row)) {
+            intersection?.unobserve(row);
+            observed.delete(row);
+            intersecting.delete(row.dataset.turnId ?? "");
+          }
+        for (const row of rows)
+          if (!observed.has(row)) {
+            observed.add(row);
+            intersection?.observe(row);
+          }
       }
-      let visibleIds = navigationRef.current?.visibleTurnIds();
-      // Without IntersectionObserver (jsdom), keep offscreen dash colors.
-      visibleIds ??= [...observed]
-        .map((row) => (row as HTMLElement).dataset.turnId!)
-        .filter((id) => intersecting.has(id));
+      const visibleIds =
+        navigationRef.current?.visibleTurnIds() ??
+        [...observed]
+          .map((row) => row.dataset.turnId!)
+          .filter((id) => intersecting.has(id));
       setViewport((value) =>
         sameIds(value.visibleIds, visibleIds) &&
-        value.top === geometry.top &&
-        value.height === geometry.height
+        value.top === top &&
+        value.height === height
           ? value
-          : { visibleIds, ...geometry },
+          : { visibleIds, top, height },
       );
     };
     const request = () => {
-      if (frame === null) frame = requestAnimationFrame(read);
+      frame ??= requestAnimationFrame(read);
     };
     const measure = () => {
       const port = scrollport.getBoundingClientRect();
-      const owner = surface.getBoundingClientRect();
-      geometry = {
-        top: port.top - owner.top,
-        height: scrollport.clientHeight || port.height,
-      };
+      top = port.top - surface.getBoundingClientRect().top;
+      height = scrollport.clientHeight || port.height;
     };
     schedule.current = () => {
       rescan = true;
       request();
     };
     const mutation = new MutationObserver(schedule.current);
-    mutation.observe(scrollport, { childList: true, subtree: true });
+    mutation.observe(
+      scrollport.querySelector(".acp-virtual-turns,.message-list__content") ??
+        scrollport,
+      { childList: true },
+    );
     const resize =
       typeof ResizeObserver === "undefined"
         ? null

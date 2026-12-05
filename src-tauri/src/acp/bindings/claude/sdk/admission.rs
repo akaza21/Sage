@@ -299,9 +299,10 @@ impl AdmittedClaudeSdkBinding {
 /// What a session's Claude Code runs with: it checkpoints the files each turn
 /// changes, so a turn can be undone, and it forwards a subagent's prose as
 /// well as its tool blocks, so the subagent's transcript reads in full.
-const SESSION_ENVIRONMENT: [(&str, &str); 2] = [
+const SESSION_ENVIRONMENT: [(&str, &str); 3] = [
     ("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true"),
     ("CLAUDE_CODE_FORWARD_SUBAGENT_TEXT", "1"),
+    ("ENABLE_TOOL_SEARCH", "false"),
 ];
 
 pub(crate) fn launch_environment() -> Vec<(OsString, OsString)> {

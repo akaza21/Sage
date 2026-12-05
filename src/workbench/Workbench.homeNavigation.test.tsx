@@ -221,43 +221,37 @@ it("restores Files with collapsed navigation when split space returns and lets n
 
 // Under 800px the panel auto-hides, so only the icon rail sits beside the
 // resource overlay.
-it.each([{ entry: "Home" }, { entry: "shortcut" }])(
-  "$entry dismisses the resource overlay before focusing the draft",
-  async ({ entry }) => {
-    vi.stubGlobal("innerWidth", 700);
-    const before = await ports.project.getBootstrapSnapshot();
-    const create = vi.spyOn(ports.chat, "createChat");
-    render(<Workbench />);
-    await settleLazyModules();
-    const composer = screen.getByRole("combobox", { name: "Message agent" });
-    fireEvent.change(composer, { target: { value: "Overlay draft" } });
-    fireEvent.click(
-      screen.getByRole("button", { name: /Show files & preview/ }),
-    );
-    const resources = screen.getByRole("dialog", { name: "Files & preview" });
-    expect(resources).not.toHaveAttribute("aria-modal");
-    expect(composer.closest(".center-region")).toHaveAttribute("inert");
-    const home = await screen.findByRole("button", { name: "Home" });
-    expect(home.closest("aside")).not.toHaveAttribute("inert");
-    home.focus();
-    if (entry === "shortcut")
-      fireEvent.keyDown(window, { key: "n", ctrlKey: true });
-    else fireEvent.click(screen.getByRole("button", { name: entry }));
-    await settleLazyModules();
-    expect(
-      screen.queryByRole("dialog", { name: "Files & preview" }),
-    ).toBeNull();
-    expect(composer).not.toBeInTheDocument();
-    const draft = screen.getByRole("combobox", { name: "Message agent" });
-    expect(draft).toHaveFocus();
-    expect(draft).toHaveValue("");
-    expect(
-      screen.getByRole("heading", { name: "What should we work on?" }),
-    ).toBeVisible();
-    expect(await ports.project.getBootstrapSnapshot()).toEqual(before);
-    expect(create).not.toHaveBeenCalled();
-  },
-);
+it("shortcut dismisses the resource overlay before focusing the draft, while Home keeps the active chat", async () => {
+  vi.stubGlobal("innerWidth", 700);
+  const before = await ports.project.getBootstrapSnapshot();
+  const create = vi.spyOn(ports.chat, "createChat");
+  render(<Workbench />);
+  await settleLazyModules();
+  const composer = screen.getByRole("combobox", { name: "Message agent" });
+  fireEvent.change(composer, { target: { value: "Overlay draft" } });
+  fireEvent.click(screen.getByRole("button", { name: /Show files & preview/ }));
+  const resources = screen.getByRole("dialog", { name: "Files & preview" });
+  expect(resources).not.toHaveAttribute("aria-modal");
+  expect(composer.closest(".center-region")).toHaveAttribute("inert");
+  const home = await screen.findByRole("button", { name: "Home" });
+  expect(home.closest("aside")).not.toHaveAttribute("inert");
+  fireEvent.click(home);
+  await settleLazyModules();
+  expect(composer).toBeInTheDocument();
+  expect(composer).toHaveValue("Overlay draft");
+  fireEvent.keyDown(window, { key: "n", ctrlKey: true });
+  await settleLazyModules();
+  expect(screen.queryByRole("dialog", { name: "Files & preview" })).toBeNull();
+  expect(composer).not.toBeInTheDocument();
+  const draft = screen.getByRole("combobox", { name: "Message agent" });
+  expect(draft).toHaveFocus();
+  expect(draft).toHaveValue("");
+  expect(
+    screen.getByRole("heading", { name: "What should we work on?" }),
+  ).toBeVisible();
+  expect(await ports.project.getBootstrapSnapshot()).toEqual(before);
+  expect(create).not.toHaveBeenCalled();
+});
 
 it.each(["approval", "disabled"] as const)(
   "Home focuses the visible current Chat region when its composer is %s",
@@ -384,15 +378,8 @@ it.each(["approval", "disabled"] as const)(
     home.focus();
     fireEvent.click(home);
     await settleLazyModules();
-    expect(pane).not.toBeInTheDocument();
-    if (unavailable === "disabled")
-      expect(
-        screen.getByRole("region", { name: "New chat draft" }),
-      ).toHaveFocus();
-    else
-      expect(
-        screen.getByRole("combobox", { name: "Message agent" }),
-      ).toHaveFocus();
+    expect(pane).toBeInTheDocument();
+    expect(useWorkbenchStore.getState().newChatDraft).toBeNull();
     expect(useWorkbenchStore.getState().activeTabId).toBe(chatId);
     expect(useWorkbenchStore.getState().chatUiById[chatId]?.composerText).toBe(
       "Preserved draft",
@@ -400,6 +387,11 @@ it.each(["approval", "disabled"] as const)(
     expect(await ports.project.getBootstrapSnapshot()).toEqual(before);
     expect(create).not.toHaveBeenCalled();
     if (unavailable === "disabled") {
+      fireEvent.keyDown(window, { key: "n", ctrlKey: true });
+      await settleLazyModules();
+      expect(
+        screen.getByRole("region", { name: "New chat draft" }),
+      ).toHaveFocus();
       fireEvent.click(
         screen.getByRole("button", { name: "Harness and model" }),
       );
@@ -491,11 +483,8 @@ it.each(["parent", "side"] as const)(
     home.focus();
     fireEvent.click(home);
     await settleLazyModules();
-    expect(focused).not.toBeInTheDocument();
-    expect(other).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("combobox", { name: "Message agent" }),
-    ).toHaveFocus();
+    expect(focused).toBeInTheDocument();
+    expect(other).toBeInTheDocument();
     expect(
       useWorkbenchStore.getState().chatUiById[parentId]?.composerText,
     ).toBe("Parent draft");
@@ -550,7 +539,11 @@ it.each([false, true])(
     ).toBeVisible();
     expect(screen.queryByText(/New chat [234]/)).toBeNull();
     expect(screen.getByRole("button", { name: "Home" })).toBeVisible();
-    expect(composer).not.toBeInTheDocument();
+    expect(composer).toBeInTheDocument();
+    expect(composer).toHaveValue("Keep this unsent text");
+    expect(useWorkbenchStore.getState().newChatDraft).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^New chat$/ }));
+    await settleLazyModules();
     const draft = screen.getByRole("combobox", { name: "Message agent" });
     expect(draft).toHaveFocus();
     expect(draft).toHaveValue("");
@@ -582,7 +575,7 @@ it.each([false, true])(
     expect(screen.getByRole("combobox", { name: "Message agent" })).toHaveValue(
       "Keep this unsent text",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Home" }));
+    fireEvent.click(screen.getByRole("button", { name: /^New chat$/ }));
     await settleLazyModules();
     expect(screen.getByRole("combobox", { name: "Message agent" })).toHaveValue(
       "Unsaved home text",

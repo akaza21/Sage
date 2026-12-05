@@ -11,16 +11,11 @@ import { WorkbenchSidebarSplitter } from "./WorkbenchSidebarSplitter";
 import { useNavigationFocusCarry } from "./useNavigationFocusCarry";
 import { useNavigationOverlayDismiss } from "./useNavigationOverlayDismiss";
 import { AgentNavigationPart } from "./agentNavigationLazy";
-import {
-  AgentHomeNavigationContext,
-  navigateAgentHome,
-} from "./agentRailNavigation";
 import type { agentWorkbenchLayout } from "./agentWorkbenchLayout";
 
 export default function AgentWorkbenchBodyView({
   layout,
   style,
-  drawerOpen,
   navigationCollapsed = false,
   onExpandNavigation,
   artifactExpanded,
@@ -70,18 +65,6 @@ export default function AgentWorkbenchBodyView({
     draftWasShown.current = draftShown;
     if (opened) onArtifactExpandedChange(false);
   }, [draftShown, onArtifactExpandedChange]);
-  const homeFocusPending = useRef(false);
-  useEffect(() => {
-    if (!homeFocusPending.current || drawerOpen) return;
-    homeFocusPending.current = false;
-    navigateAgentHome();
-  }, [drawerOpen]);
-  const navigateHome = () => {
-    if (layout.artifactOverlay) {
-      homeFocusPending.current = true;
-      onArtifactExpandedChange(false);
-    } else navigateAgentHome();
-  };
   return (
     <AgentChatOwnerScopeContext.Provider value>
       <AgentToolsProvider onOpenTerminal={onOpenTerminal}>
@@ -95,21 +78,17 @@ export default function AgentWorkbenchBodyView({
             } as CSSProperties
           }
         >
-          <AgentHomeNavigationContext.Provider value={navigateHome}>
-            {railDocked ? (
-              <AgentNavigationPart
-                part="AgentCollapsedNavigation"
-                fallback={
-                  <div className="project-sidebar" aria-hidden="true" />
-                }
-                inert={backgroundInert}
-                onExpand={onExpandNavigation}
-                railRef={railRef}
-              />
-            ) : (
-              <LeftSidebar inert={backgroundInert} railRef={railRef} />
-            )}
-          </AgentHomeNavigationContext.Provider>
+          {railDocked ? (
+            <AgentNavigationPart
+              part="AgentCollapsedNavigation"
+              fallback={<div className="project-sidebar" aria-hidden="true" />}
+              inert={backgroundInert}
+              onExpand={onExpandNavigation}
+              railRef={railRef}
+            />
+          ) : (
+            <LeftSidebar inert={backgroundInert} railRef={railRef} />
+          )}
           {layout.navigationResizable ? (
             <WorkbenchSidebarSplitter
               ariaLabel="Resize project and chat rail"

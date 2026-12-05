@@ -22,6 +22,7 @@ use super::{
     session_ops::negotiate_initialize_capabilities,
 };
 
+mod child;
 mod client_fs;
 mod client_fs_read;
 mod created_file;
@@ -211,6 +212,9 @@ impl StandardAcpRuntime {
         let mut batch = AdapterBatchBuilder::new();
         let mut terminal = false;
         for event in events {
+            let Some(event) = self.push_child_event(&mut batch, event)? else {
+                continue;
+            };
             match event {
                 StandardEvent::Item {
                     external_key,
@@ -260,35 +264,10 @@ impl StandardAcpRuntime {
                         .or_else(|| self.effective_model_id().map(|m| m.as_str().to_owned())),
                     provider_id: report.provider_id,
                 })?,
-                StandardEvent::UsageLimit(limit) => {
-                    if let Some(active) = self.active.as_ref()
-                        && let Some(notice) =
-                            super::super::translator::usage::build_usage_limit_notice(
-                                self.profile.agent_label,
-                                &limit,
-                            )
-                    {
-                        batch.push_event(SharedEvent::Session {
-                            id: self.session_identity(active.external_id.clone()),
-                            event: sage_acp_protocol::intent::session_event::SessionScopedEvent::Notice(
-                                notice,
-                            ),
-                        })?;
-                    }
-                    batch.push_event(SharedEvent::TerminalReason {
-                        id: self.turn_identity()?,
-                        reason: sage_acp_protocol::lifecycle::TurnTerminalReason::UsageLimit,
-                        message: sage_acp_protocol::contract::SafeText::new(
-                            "turnTerminalReasonMessage",
-                            limit.message.as_str(),
-                        )
-                        .ok(),
-                        remediation: Some(
-                            "Wait until your usage limit resets, or switch to another model or harness.",
-                        ),
-                        resets_at_ms: limit.resets_at_ms,
-                    })?;
-                }
+                StandardEvent::UsageLimit(_)
+                | StandardEvent::ChildThreadItem { .. }
+                | StandardEvent::ChildLiveItem { .. }
+                | StandardEvent::ChildTurnStatus { .. } => unreachable!(),
                 StandardEvent::Absorbed => batch.push_event(SharedEvent::Absorbed)?,
                 StandardEvent::IgnoredDuplicate => {
                     batch.push_event(SharedEvent::IgnoredDuplicate)?

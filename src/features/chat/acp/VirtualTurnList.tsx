@@ -147,7 +147,10 @@ export function VirtualTurnList({
     }
     st.lt = scrollport.scrollTop;
     const height = scrollport.clientHeight;
-    if (st.vp[0] !== nextTop || st.vp[1] !== height) {
+    if (
+      st.vp[1] !== height ||
+      Math.abs(nextTop - st.vp[0]) >= Math.max(120, height / 3)
+    ) {
       st.vp = [nextTop, height];
       setViewport(st.vp);
     }
@@ -201,7 +204,12 @@ export function VirtualTurnList({
             if (!changed) return;
             const list = listRef.current;
             if (list && scrollport) {
-              if (!navigationAnchor.current && atEnd(scrollport)) st.e = true;
+              if (
+                !navigationAnchor.current &&
+                !resizedPrior &&
+                atEnd(scrollport)
+              )
+                st.e = true;
               if (resizedPrior && !navigationAnchor.current && !st.e && !st.p) {
                 const saved =
                   st.a ??
@@ -339,7 +347,6 @@ export function VirtualTurnList({
     start,
     turnOffsets,
     turns,
-    viewport,
   ]);
 
   return (

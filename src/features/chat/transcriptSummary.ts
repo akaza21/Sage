@@ -10,7 +10,11 @@ export function turnHasActivities(
 ): boolean {
   return (
     workingItemCount > 0 ||
-    (turn.sessionActivities?.length ?? 0) > 0 ||
+    Boolean(
+      turn.sessionActivities?.some(
+        (a) => a.kind !== "backgroundTask" && a.kind !== "subagent",
+      ),
+    ) ||
     (turn.browserOperations?.length ?? 0) > 0 ||
     (turn.browserOperationsCollapsed ?? 0) > 0
   );

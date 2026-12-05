@@ -32,6 +32,10 @@ import {
   noteAgentChatVisit,
   useAgentChatHistory,
 } from "./agentChatHistory";
+import {
+  captureAgentChatReturnAnchor,
+  takeAgentChatReturnAnchor,
+} from "./agentReturnAnchor";
 import { useShownAgentChatId } from "./shownAgentChat";
 import {
   WORKBENCH_WINDOW_MODES,
@@ -121,16 +125,25 @@ export function TitleBar({
     syncWorkbenchWindowMode(mode);
   }, [mode]);
   useEffect(() => registerWorkbenchModeSetter(onModeChange), [onModeChange]);
+  useEffect(
+    () => () => {
+      takeAgentChatReturnAnchor(null);
+    },
+    [],
+  );
   const selectMode = useCallback(
     (value: WorkbenchWindowMode) => {
       if (value === "agent") {
         returnToAgentMode(projectId, () => onModeChange("agent"));
         return;
       }
+      if (mode === "agent" && projectId && focusedId) {
+        captureAgentChatReturnAnchor(projectId, focusedId);
+      }
       syncWorkbenchWindowMode("editor");
       onModeChange("editor");
     },
-    [onModeChange, projectId],
+    [focusedId, mode, onModeChange, projectId],
   );
   useEffect(() => {
     const onSwitchMode = (event: Event) => {

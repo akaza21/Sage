@@ -6,7 +6,7 @@ use super::super::{
 };
 use super::BrowserMcpError;
 
-pub(super) const SERVER_INSTRUCTIONS: &str = "Sage provides an authenticated in-app browser and sidebar Pinned Web Apps (such as Gmail, GitHub, Jira, Slack, LinkedIn, or Linear) that share the user's persisted login session. Before opening a new browser tab or asking the user to copy data from a web app, call listSurfaces (zero-RAM metadata query) to see which pinned apps and chat tabs are available. Pass scope: { appId } to snapshotPage, screenshot, waitFor, readConsole, readNetwork, or (when the app is marked interactive) act and same-origin navigate to work in the background without stealing UI focus. Never try to drive SSO or login pages—if a pinned app requires sign-in, ask the user to open it from the left sidebar and sign in manually.";
+pub(super) const SERVER_INSTRUCTIONS: &str = "Sage provides an authenticated in-app browser and sidebar Pinned Web Apps (such as Gmail, GitHub, Jira, Slack, LinkedIn, or Linear) that share the user's persisted login session. Before opening a new browser tab or asking the user to copy data from a web app, call listSurfaces (zero-RAM metadata query) to see which pinned apps and chat tabs are available. After openTab or navigate, call snapshotPage to read the page's text and interactive element handles. Pass scope: { appId } to snapshotPage, screenshot, waitFor, readConsole, readNetwork, or (when the app is marked interactive) act and same-origin navigate to work in the background without stealing UI focus. Never try to drive SSO or login pages—if a pinned app requires sign-in, ask the user to open it from the left sidebar and sign in manually.";
 
 pub(super) fn dispatch_list_surfaces<P: BrowserCapability>(
     port: &P,

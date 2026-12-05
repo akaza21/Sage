@@ -65,15 +65,13 @@ export function ChatHarnessControls({
   onSelectModel,
   onModeRemoved,
 }: ChatHarnessControlsProps) {
-  const harnesses = useWorkbenchStore((state) => state.harnesses);
+  const harnesses = useWorkbenchStore((s) => s.harnesses);
   const internalProject = useWorkbenchStore(
-    (state) => state.project?.isInternal === true,
+    (s) => s.project?.isInternal === true,
   );
-  const hasProjects = useWorkbenchStore((state) => state.projects.length > 0);
-  const projectId = useWorkbenchStore((state) => state.project?.id ?? null);
-  const projectTransitioning = useWorkbenchStore(
-    (state) => state.projectTransitioning,
-  );
+  const hasProjects = useWorkbenchStore((s) => s.projects.length > 0);
+  const projectId = useWorkbenchStore((s) => s.project?.id ?? null);
+  const projectTransitioning = useWorkbenchStore((s) => s.projectTransitioning);
   const {
     active,
     modelId,
@@ -87,14 +85,14 @@ export function ChatHarnessControls({
     turnBusy,
     modelChangeDuringTurn === true,
   );
-  const globalModels = useWorkbenchStore((state) =>
-    selectedHarnessId === state.selectedHarnessId ? state.models : null,
+  const globalModels = useWorkbenchStore((s) =>
+    selectedHarnessId === s.selectedHarnessId ? s.models : null,
   );
   const selectedHarness = harnesses.find(
-    (harness) => harness.id === selectedHarnessId,
+    (item) => item.id === selectedHarnessId,
   );
   const accessHarness = accessBindingId
-    ? harnesses.find((harness) => harness.bindingId === accessBindingId)
+    ? harnesses.find((item) => item.bindingId === accessBindingId)
     : selectedHarness;
   const sessionOwnsSelection =
     !!sessionConfig?.restored ||
@@ -115,7 +113,6 @@ export function ChatHarnessControls({
   const cachedModels = useStore(harnessModelCache, () =>
     cachedHarnessModels(modelIdentity),
   );
-  const globallySelected = globalModels !== null;
   const knownModels = globalModels ?? cachedModels;
   const models = knownModels ?? [];
   // Both unsaved drafts and existing chats without a head draft the choices
@@ -142,13 +139,7 @@ export function ChatHarnessControls({
   const modelLocked = turnBusy && !midTurn.unlocked;
   const setConfigOption = midTurn.track(onSetSessionConfigOption);
   const confirmedModelLabel = useConfirmedModelLabel(
-    JSON.stringify([
-      projectId,
-      modelLabelScope,
-      selectedHarnessId,
-      selectedModelId,
-      sessionModelId,
-    ]),
+    `${projectId}\0${modelLabelScope}\0${selectedHarnessId}\0${selectedModelId}\0${sessionModelId}`,
     modelOption,
     models,
     selectedSessionConfig?.confirmedModel,
@@ -160,9 +151,13 @@ export function ChatHarnessControls({
     (!inherited?.id || inherited.id === selectedModelId)
       ? inherited
       : undefined;
-  const confirmedEffort = selectedSessionConfig?.confirmedEffort;
   const effortName =
-    composerOptionLabel(effortOption) ?? confirmedEffort ?? inheriting?.effort;
+    composerOptionLabel(effortOption) ??
+    selectedSessionConfig?.confirmedEffort ??
+    inheriting?.effort ??
+    (draftPickers?.effort?.toLowerCase() !== "default"
+      ? draftPickers?.effort
+      : undefined);
   const effortLabel = effortName ? capitalizeLabel(effortName) : null;
   const {
     choices: modelChoices,
@@ -188,13 +183,15 @@ export function ChatHarnessControls({
   );
   // While the next send starts a session (`draftChatId` is set only then),
   // the levels the harness lists for the selected model can be chosen.
-  const draftBinding = selectedHarness?.bindingId;
   const draftLevels = effortOption ? undefined : currentModel?.effortLevels;
   const draftEffort =
-    drafting && draftBinding && currentModelId && draftLevels?.length
+    drafting &&
+    selectedHarness?.bindingId &&
+    currentModelId &&
+    draftLevels?.length
       ? ({
           chatId: draftChatId,
-          bindingId: draftBinding,
+          bindingId: selectedHarness.bindingId,
           modelId: currentModelId,
           levels: draftLevels,
           value: draftPickers?.effort,
@@ -202,7 +199,6 @@ export function ChatHarnessControls({
         } as DraftEffort)
       : undefined;
 
-  const contextWindow = formatContextWindow(currentModel?.contextWindow);
   const chooseModel = (modelId: string) => {
     if (modelId !== unchangedModelId) {
       if (modelOption?.type === "select")
@@ -212,9 +208,9 @@ export function ChatHarnessControls({
     dismiss();
     modelTrigger.current?.focus();
   };
-  const activeDiscoveryPhase = useWorkbenchStore((state) =>
-    selectedHarnessId === state.selectedHarnessId
-      ? state.harnessDiscoveryPhase
+  const activeDiscoveryPhase = useWorkbenchStore((s) =>
+    selectedHarnessId === s.selectedHarnessId
+      ? s.harnessDiscoveryPhase
       : (discoveryPhase ?? "ready"),
   );
   const h = selectedHarness;
@@ -227,16 +223,18 @@ export function ChatHarnessControls({
         !!h.update ||
         activeDiscoveryPhase === "error" ||
         (h.accountModelDiscovery &&
-          activeDiscoveryPhase !== "idle" &&
-          activeDiscoveryPhase !== "ready")));
+          !["idle", "ready"].includes(activeDiscoveryPhase))));
   const modeOptions = sessionModeActions(selectedSessionConfig);
   const otherOptions = sessionConfigControls(selectedSessionConfig, "other");
   const { controls, contextVisible } = useComposerToolbarFit(
     active !== null && active !== "options",
   );
-  // A draft picks its project in its location strip, so its "+" offers none.
+  // A draft picks its project in its location strip, and a chat with turns
+  // on a bound session cannot change projects, so omit the disabled row.
   const projectAction =
-    !draftPickers && ((projectName && hasProjects) || internalProject) ? (
+    !draftPickers &&
+    ((projectName && hasProjects && (!projectReadOnly || drafting)) ||
+      internalProject) ? (
       <ProjectScopeChip
         projectName={projectName ?? "Choose project"}
         variant="menuItem"
@@ -251,13 +249,9 @@ export function ChatHarnessControls({
     projectAction ||
     modeOptions.length > 0 ||
     otherOptions.some((option) => option.type !== "unsupported");
-  const closeActions = () => {
-    dismiss();
-    optionsTriggerRef.current?.focus();
-  };
   return (
     <>
-      {!globallySelected && !knownModels?.length && (
+      {globalModels === null && !knownModels?.length && (
         <ComposerOptionsPart
           part="ListedHarnessModels"
           harness={selectedHarness}
@@ -299,8 +293,12 @@ export function ChatHarnessControls({
             choices={modelChoices}
             selectedId={currentModelId}
             modelLabel={modelLabel}
-            effortLabel={confirmedModelLabel || inheriting ? effortLabel : null}
-            contextWindow={contextWindow}
+            effortLabel={
+              confirmedModelLabel || inheriting || draftEffort
+                ? effortLabel
+                : null
+            }
+            contextWindow={formatContextWindow(currentModel?.contextWindow)}
             effortOption={effortOption}
             draftEffort={draftEffort}
             restored={selectedSessionConfig?.restored}
@@ -360,7 +358,10 @@ export function ChatHarnessControls({
             {...addActions}
             draftPickers={draftPickers}
             harnessName={selectedHarness?.name}
-            onClose={closeActions}
+            onClose={() => {
+              dismiss();
+              optionsTriggerRef.current?.focus();
+            }}
             onSetSessionMode={onSetSessionMode}
             onSetSessionConfigOption={onSetSessionConfigOption}
           />

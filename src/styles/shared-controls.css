@@ -1,3 +1,9 @@
+.harness-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
 .keycap {
   display: inline-flex;
   min-width: var(--keycap-height);
@@ -95,7 +101,10 @@
   --select-chevron-stroke: calc(var(--border-width) * 1.5);
   --select-chevron-inset: var(--space-2);
 
+  max-width: 100%;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding-inline-end: calc(
     var(--select-chevron-inset) * 2 + var(--select-chevron-arm) * 2
   );

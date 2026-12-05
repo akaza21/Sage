@@ -7,22 +7,20 @@ pub(super) fn parse_legacy_text(
     value: &str,
 ) -> Result<(NormalizedPayload, Option<TextRole>), serde_json::Error> {
     #[derive(Debug, serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
     struct Wire {
         role: String,
         text: SafeText<262144>,
         #[serde(default, rename = "attachedContext")]
-        _attached_context: crate::acp::attached_context::AttachedContexts,
+        _attached_context: Option<serde::de::IgnoredAny>,
         /// How many staged resources the prompt carried; never their bytes.
         #[serde(default, rename = "attachments")]
-        _attachments: u8,
+        _attachments: Option<serde::de::IgnoredAny>,
         #[serde(default, rename = "sessionAction")]
         _session_action: Option<serde::de::IgnoredAny>,
         #[serde(default, rename = "command")]
         _command: Option<serde::de::IgnoredAny>,
     }
     #[derive(Debug, serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
     struct TaggedWire {
         kind: String,
         payload: Wire,

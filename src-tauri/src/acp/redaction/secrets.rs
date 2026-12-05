@@ -10,6 +10,7 @@ pub(crate) const REDACTED: &str = "[redacted]";
 #[derive(Default)]
 pub(crate) struct SecretContext {
     next_value: bool,
+    short_p_flag: bool,
     authorization_line: bool,
     key_waiting: bool,
     colon_key_waiting: bool,
@@ -63,11 +64,20 @@ impl SecretContext {
         let separator = self.next_value && !continued && matches!(body, "<" | ":" | "=");
         let was_authorization_line = self.authorization_line;
         let literal_value = continued || self.next_value;
-        let non_secret_prose_value = mode == super::Mode::Prose
-            && self.next_value
+        let non_secret_p_path = self.short_p_flag
             && !self.authorization_line
             && !continued
-            && is_non_secret_prose_literal(body.trim_end_matches([',', ';', '}', ']']));
+            && mode != super::Mode::Permission
+            && (body.contains('/')
+                || body.contains('\\')
+                || body.starts_with('.')
+                || body.starts_with('-'));
+        let non_secret_prose_value = non_secret_p_path
+            || (mode == super::Mode::Prose
+                && self.next_value
+                && !self.authorization_line
+                && !continued
+                && is_non_secret_prose_literal(body.trim_end_matches([',', ';', '}', ']'])));
         let structural_flag = self.next_value
             && !continued
             && !body.starts_with(['\'', '"', '`'])
@@ -93,6 +103,10 @@ impl SecretContext {
                     sensitive_assignment(key, if token.contains('=') { '=' } else { ':' }, value)
                         && value.trim_matches(['\'', '"', '`']).is_empty()
                 });
+            self.short_p_flag = !literal_value
+                && !structural_flag
+                && !separator
+                && body.trim_matches(['"', '\'', '\x60', ',', ';']) == "-p";
             self.next_value = structural_flag
                 || separator
                 || (!literal_value
@@ -113,6 +127,7 @@ impl SecretContext {
             self.authorization_line = false;
             if was_authorization_line || header {
                 self.next_value = false;
+                self.short_p_flag = false;
                 self.key_waiting = false;
             }
         }

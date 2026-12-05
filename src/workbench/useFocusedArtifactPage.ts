@@ -15,10 +15,37 @@ import {
 import { orderedTabs } from "../app/tabState";
 import type { AcpChatPage } from "../domain/acpProjection";
 import type { AgentArtifactOwner } from "../domain/agentArtifact";
+import { resourceKey } from "../domain/resourceIdentity";
 import type { WorkbenchTab } from "../domain/workbench";
+import { currentOrLatestTurn } from "../features/chat/acp/statusSemantics";
+import { itemOwnershipMatches } from "../features/chat/acp/turnOwnerHelpers";
 import { agentArtifactVisible } from "./agentArtifactAdmission";
-import { artifactChipStatsForTab } from "./artifactChipStats";
 import { useArtifactSync, useChatArtifacts } from "./chatArtifactsStore";
+
+function hasFocusedChatStatsForTab(
+  tab: WorkbenchTab,
+  page: AcpChatPage | null,
+): boolean {
+  const resource = tab.resource;
+  if ((tab.kind !== "file" && tab.kind !== "diff") || !resource || !page)
+    return false;
+  const turn = page.currentSessionId
+    ? currentOrLatestTurn(page, page.currentSessionId)
+    : null;
+  if (!turn) return false;
+  const target = resourceKey(resource);
+  return turn.items.some(
+    (item) =>
+      item.kind === "fileChangeDiff" &&
+      itemOwnershipMatches(page, turn, item) &&
+      item.payload.changes.some(
+        (c) =>
+          c.resource.kind === "resource" &&
+          resourceKey(c.resource.resource) === target &&
+          (c.additions !== null || c.deletions !== null),
+      ),
+  );
+}
 
 export function visibleAgentArtifacts(
   tabs: WorkbenchTab[],
@@ -35,8 +62,10 @@ export function visibleAgentArtifacts(
       focusedOwner,
       focusedChatId,
       ownerChatId: tab.ownerChatId,
-      hasFocusedChatStats:
-        artifactChipStatsForTab(tab, focusedOwner ? focusedPage : null) != null,
+      hasFocusedChatStats: hasFocusedChatStatsForTab(
+        tab,
+        focusedOwner ? focusedPage : null,
+      ),
     }),
   );
 }

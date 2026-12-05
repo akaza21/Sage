@@ -289,7 +289,7 @@ fn load_primary_text_matches(
         .prepare(concat!(
             "SELECT i.chat_id,i.payload_json,i.payload_bytes,i.payload_digest
          FROM items i JOIN chats c ON c.project_id=i.project_id AND c.id=i.chat_id
-         WHERE i.project_id=?1 AND i.origin='primary' AND i.kind='text'
+         WHERE i.project_id=?1 AND i.origin='primary' AND i.kind IN ('text', 'userPrompt')
            AND i.turn_id NOT IN (SELECT value FROM json_each(?2)) AND ",
             crate::acp::store::turn_undo::visible_turn!("i.session_id", "i.turn_id"),
             " ORDER BY c.updated_at DESC,c.ordinal DESC,c.id ASC,
@@ -310,7 +310,10 @@ fn load_primary_text_matches(
                 "Chat search found corrupt primary text history".into(),
             ));
         }
-        let text = decode_primary_text(&payload)?;
+        let Some(text) = decode_primary_text(&payload) else {
+            tracing::warn!(chat_id = %chat_id, "Chat search skipped undecodable primary text payload");
+            continue;
+        };
         let Some(position) = text.find(query) else {
             continue;
         };
@@ -323,15 +326,15 @@ fn load_primary_text_matches(
     Ok(())
 }
 
-/// Reads a primary text row through the store's own payload decoder, so
-/// search admits exactly the rows the transcript renders and rejects the
-/// rows the transcript would report as corrupt.
-fn decode_primary_text(payload: &str) -> AppResult<String> {
+/// Reads a primary text row through the store's own payload decoder, tolerating
+/// legacy/extension text shapes without aborting the rest of the search.
+fn decode_primary_text(payload: &str) -> Option<String> {
     match decode_payload(payload) {
-        Ok((NormalizedPayload::Text { text }, _)) => Ok(text.as_str().to_owned()),
-        _ => Err(AppError::InvalidRequest(
-            "Chat search found an invalid primary text payload".into(),
-        )),
+        Ok((NormalizedPayload::Text { text } | NormalizedPayload::UserPrompt { text }, _)) => {
+            Some(text.as_str().to_owned())
+        }
+        Ok((NormalizedPayload::ExtensionMessage { text, .. }, _)) => Some(text.as_str().to_owned()),
+        _ => None,
     }
 }
 

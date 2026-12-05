@@ -40,6 +40,7 @@ function themeVariablesFor(mode: "dark" | "light") {
       signalTextColor: "#14161a",
       labelTextColor: "#14161a",
       fontFamily: MERMAID_FONT,
+      fontSize: "14px",
     };
   }
   return {
@@ -68,6 +69,7 @@ function themeVariablesFor(mode: "dark" | "light") {
     signalTextColor: "#f3f4f6",
     labelTextColor: "#f3f4f6",
     fontFamily: MERMAID_FONT,
+    fontSize: "14px",
   };
 }
 
@@ -83,6 +85,9 @@ function ensureInitialized() {
       htmlLabels: false,
       useMaxWidth: false,
       curve: "basis",
+      padding: 16,
+      nodeSpacing: 40,
+      rankSpacing: 50,
     },
     sequence: {
       useMaxWidth: false,
@@ -109,6 +114,9 @@ export async function renderMermaidToSvg(
     throw new Error("Diagram source is empty.");
   }
   ensureInitialized();
+  if (typeof document !== "undefined" && document.fonts?.ready) {
+    await document.fonts.ready.catch(() => {});
+  }
   renderCounter += 1;
   const renderId = `sage-mermaid-${renderCounter}`;
   try {

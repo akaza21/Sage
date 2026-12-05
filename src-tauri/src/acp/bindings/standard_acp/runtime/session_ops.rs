@@ -104,7 +104,7 @@ pub(super) fn negotiate_initialize_capabilities(
         goal: Default::default(),
         active_turn_steer: ceiling.active_turn_steer,
         child_conversation_projection: false,
-        child_transcript_read: false,
+        child_transcript_read: ceiling.collaboration_event_projection,
         permission_reject_reason: false,
         model_change_during_turn: false,
         collaboration_event_projection: ceiling.collaboration_event_projection,

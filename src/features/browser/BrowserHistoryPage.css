@@ -1,7 +1,9 @@
 .browser-history {
   flex: 1;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
+  container-type: inline-size;
   background: var(--browser-start-fill);
   color: var(--browser-bright-text);
   /* The New tab page's 692 px column, so the two pages line up. */
@@ -33,7 +35,7 @@
   color: inherit;
   font: inherit;
 }
-.browser-history button:hover:not(:disabled) {
+.browser-history button:not(.browser-history__open):hover:not(:disabled) {
   background: var(--browser-control-hover);
 }
 .browser-history button:focus-visible,
@@ -102,6 +104,8 @@
 .browser-history__visit {
   display: flex;
   align-items: center;
+  min-width: 0;
+  overflow: hidden;
   gap: 4px;
   border-radius: var(--radius-md);
 }

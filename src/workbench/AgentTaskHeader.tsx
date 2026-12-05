@@ -20,7 +20,6 @@ import type { WorkbenchTab } from "../domain/workbench";
 import type { ChatLiveSnapshot } from "../features/chat/acp/chatLiveSnapshot";
 import type { AgentSessionChrome } from "../app/agentChatOwner";
 import { sessionRailLive } from "../features/chat/acp/sessionRail";
-import { Columns2 } from "../ui/leanIcons";
 import { useDismissLayer } from "../ui/dismissLayer";
 import { AgentTaskStatus } from "./AgentTaskStatus";
 import {
@@ -70,7 +69,6 @@ export function AgentTaskHeader({
   const [resourcesOpen, setResourcesOpen] = useState(false);
   const [splitPickerOpen, setSplitPickerOpen] = useState(false);
   const [showAllSources, setShowAllSources] = useState(false);
-  const splitTriggerRef = useRef<HTMLButtonElement | null>(null);
   const splitPickerId = useId();
   const [handledSplitSignal, setHandledSplitSignal] =
     useState(splitPickerSignal);
@@ -134,28 +132,29 @@ export function AgentTaskHeader({
     if (restoreFocus) resourcesTriggerRef.current?.focus();
   }, [prevScope, restoreFocus]);
   const status = useMemo(() => {
-    const activeAgents = validPage ? countLivePageAgents(validPage) : 0;
-    const bgTasks = countBackgroundActivities(validPage);
-    const bgChats = tabs.filter(
-      (t) =>
-        t.kind === "chat" &&
-        t.id !== overviewChatId &&
-        sessionRailLive(t.status),
-    ).length;
+    const live =
+      (validPage ? countLivePageAgents(validPage) : 0) +
+      countBackgroundActivities(validPage) +
+      tabs.filter(
+        (t) =>
+          t.kind === "chat" &&
+          t.id !== overviewChatId &&
+          sessionRailLive(t.status),
+      ).length;
     const seen = new Set<string>();
     let hasPlan = false;
     for (const t of validPage?.turns.slice(-24) ?? [])
-      for (const it of t.items) {
-        if (it.kind === "fileChangeDiff") {
+      for (const it of t.items)
+        if (it.kind === "fileChangeDiff")
           for (const c of it.payload.changes)
             if (c.resource.kind === "resource")
               seen.add(c.resource.resource.relativePath);
-        } else if (it.kind === "plan" && it.payload.entries.length)
+            else;
+        else if (it.kind === "plan" && it.payload.entries.length)
           hasPlan = true;
-      }
     return {
-      count: seen.size + activeAgents + bgTasks + bgChats,
-      active: !!(snapshot?.working || activeAgents || bgTasks || bgChats),
+      count: seen.size + live,
+      active: !!(snapshot?.working || live),
       hasPlan,
     };
   }, [overviewChatId, snapshot?.working, tabs, validPage]);
@@ -257,34 +256,16 @@ export function AgentTaskHeader({
         status={tab.status}
         harnessStatus={sessionChrome?.harnessStatus}
       />
-      {!split && !collapsedOtherTab && (
-        <div className="agent-task-header__split">
-          <button
-            ref={splitTriggerRef}
-            type="button"
-            className="agent-task-header__icon-btn"
-            aria-label="Open chat to the side"
-            title="Open chat to the side"
-            aria-haspopup="menu"
-            aria-expanded={splitPickerOpen}
-            aria-controls={splitPickerId}
-            disabled={projectTransitioning}
-            onClick={() => setSplitPickerOpen((o) => !o)}
-          >
-            <Columns2 size={15} aria-hidden="true" />
-          </button>
-          {splitPickerOpen && (
-            <AgentSplitChatPickerPart
-              part="AgentSplitChatPicker"
-              menuId={splitPickerId}
-              open
-              triggerRef={splitTriggerRef}
-              projectId={project.id}
-              currentChatId={tab.id}
-              onDismiss={() => setSplitPickerOpen(false)}
-            />
-          )}
-        </div>
+      {!split && !collapsedOtherTab && splitPickerOpen && (
+        <AgentSplitChatPickerPart
+          part="AgentSplitChatPicker"
+          menuId={splitPickerId}
+          open
+          triggerRef={resourcesTriggerRef}
+          projectId={project.id}
+          currentChatId={tab.id}
+          onDismiss={() => setSplitPickerOpen(false)}
+        />
       )}
       {split && onSwapSplit && (
         <AgentSplitChatPickerPart

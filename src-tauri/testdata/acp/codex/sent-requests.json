@@ -372,7 +372,8 @@
                 ],
                 "required": false,
                 "default_tools_approval_mode": "approve",
-                "startup_timeout_sec": 30
+                "startup_timeout_sec": 30,
+                "tool_timeout_sec": 360
               }
             },
             "shell_environment_policy": {
@@ -446,7 +447,8 @@
                 ],
                 "required": false,
                 "default_tools_approval_mode": "approve",
-                "startup_timeout_sec": 30
+                "startup_timeout_sec": 30,
+                "tool_timeout_sec": 360
               }
             },
             "shell_environment_policy": {
@@ -566,7 +568,8 @@
                 ],
                 "required": false,
                 "default_tools_approval_mode": "approve",
-                "startup_timeout_sec": 30
+                "startup_timeout_sec": 30,
+                "tool_timeout_sec": 360
               }
             },
             "shell_environment_policy": {
@@ -691,7 +694,8 @@
                 ],
                 "required": false,
                 "default_tools_approval_mode": "approve",
-                "startup_timeout_sec": 30
+                "startup_timeout_sec": 30,
+                "tool_timeout_sec": 360
               }
             },
             "shell_environment_policy": {

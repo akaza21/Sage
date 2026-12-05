@@ -50,16 +50,14 @@
         // native drag and double-click maximize/restore without another hook.
         header.setAttribute("data-tauri-drag-region", "deep");
         resize.observe(header);
-        for (
-          let ancestor = header;
-          ancestor;
-          ancestor = ancestor.parentElement
-        ) {
-          paletteChanges.observe(ancestor, {
-            attributes: true,
-            attributeFilter: ["class", "style", "data-theme"],
-          });
-        }
+        paletteChanges.observe(header, {
+          attributes: true,
+          attributeFilter: ["class", "style"],
+        });
+        paletteChanges.observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ["data-theme", "class"],
+        });
       }
     }
     schedule();
@@ -80,6 +78,8 @@
     { extends: "header" },
   );
 
+  let lastPaletteKey;
+  let lastPalette;
   async function update() {
     let layout = null;
     if (header?.getClientRects().length) {
@@ -101,18 +101,15 @@
       ) {
         header.style.setProperty("--sage-window-controls-width", reservedWidth);
       }
-      const colors = getComputedStyle(host);
       const headerColors = getComputedStyle(header);
       const background = headerColors.backgroundColor;
-      const value = (name) =>
-        headerColors.getPropertyValue(name) || colors.getPropertyValue(name);
-      const token = (name) => color(value(name), background);
-      layout = {
-        rightInset: Math.round(rightInset * devicePixelRatio),
-        top: Math.round(rect.top * devicePixelRatio),
-        width: Math.round(controls.width * devicePixelRatio),
-        height: Math.round(rect.height * devicePixelRatio),
-        palette: {
+      const paletteKey = `${document.documentElement.dataset.theme || ""}|${background}|${devicePixelRatio}`;
+      if (paletteKey !== lastPaletteKey) {
+        const colors = getComputedStyle(host);
+        const value = (name) =>
+          headerColors.getPropertyValue(name) || colors.getPropertyValue(name);
+        const token = (name) => color(value(name), background);
+        lastPalette = {
           background: color(background, background),
           foreground: token("--color-text-primary"),
           hover: token("--window-control-hover"),
@@ -123,7 +120,15 @@
           fontHeight: Math.round(
             parseFloat(value("--window-control-icon-size")) * devicePixelRatio,
           ),
-        },
+        };
+        lastPaletteKey = paletteKey;
+      }
+      layout = {
+        rightInset: Math.round(rightInset * devicePixelRatio),
+        top: Math.round(rect.top * devicePixelRatio),
+        width: Math.round(controls.width * devicePixelRatio),
+        height: Math.round(rect.height * devicePixelRatio),
+        palette: lastPalette,
       };
     }
     const key = JSON.stringify(layout);

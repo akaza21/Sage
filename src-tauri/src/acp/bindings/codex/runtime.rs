@@ -23,7 +23,7 @@ use authority::RuntimeLaunchAuthority;
 
 mod launch;
 
-mod snapshots;
+pub(in crate::acp::bindings::codex) mod snapshots;
 use snapshots::ItemSnapshots;
 
 mod harness;

@@ -422,6 +422,7 @@ export function useWorkspaceSearch({
         notice.projectGeneration !== indexGeneration ||
         notice.transitionEpoch !== transitionEpoch ||
         stateRef.current.phase !== "results" ||
+        stateRef.current.pages.length > 1 ||
         (notice.kind === "ignored" &&
           useEditorSettingsStore.getState().settings["search.useIgnoreFiles"])
       ) {

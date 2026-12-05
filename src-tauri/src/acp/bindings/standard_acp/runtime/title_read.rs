@@ -98,7 +98,8 @@ impl StandardAcpRuntime {
             .next_request_id
             .checked_add(1)
             .filter(|id| *id <= i64::MAX as u64)?;
-        let cwd = self.workspace_root.to_str()?;
+        let cwd_path = sage_core::win32_path::simplified(&self.workspace_root);
+        let cwd = cwd_path.to_str()?;
         let frame = super::outbound(
             json!({"jsonrpc":"2.0","id":id,"method":"session/list","params":{"cwd":cwd}}),
         )

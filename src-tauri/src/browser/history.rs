@@ -1,5 +1,12 @@
 pub(super) const MAX_BROWSER_HISTORY: usize = 64;
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum HistoryFinish {
+    NewVisit,
+    Traversed,
+    Retry(String),
+}
+
 #[derive(Default)]
 pub(super) struct BrowserHistory {
     entries: Vec<String>,
@@ -31,7 +38,7 @@ impl BrowserHistory {
             .map(|(index, target)| (navigation_id, index, target == url));
     }
 
-    pub(super) fn finish(&mut self, navigation_id: u64, url: Option<&str>) -> Option<String> {
+    pub(super) fn finish(&mut self, navigation_id: u64, url: Option<&str>) -> HistoryFinish {
         if let Some((id, index, matched_start)) = self.active.take()
             && id == navigation_id
         {
@@ -39,27 +46,33 @@ impl BrowserHistory {
             if matched_start && url == Some(target.as_str()) {
                 self.cursor = Some(index);
                 self.retry_available = false;
-                return None;
+                return HistoryFinish::Traversed;
             }
-            return self.retry_or_fail(index, target);
+            return match self.retry_or_fail(index, target) {
+                Some(retry) => HistoryFinish::Retry(retry),
+                None => HistoryFinish::Traversed,
+            };
         }
         if let Some(url) = url {
             self.append(url);
         }
-        None
+        HistoryFinish::NewVisit
     }
 
-    pub(super) fn same_document(&mut self, url: &str) -> Option<String> {
+    pub(super) fn same_document(&mut self, url: &str) -> HistoryFinish {
         if let Some((index, target)) = self.pending.take() {
             if target == url {
                 self.cursor = Some(index);
                 self.retry_available = false;
-                return None;
+                return HistoryFinish::Traversed;
             }
-            return self.retry_or_fail(index, target);
+            return match self.retry_or_fail(index, target) {
+                Some(retry) => HistoryFinish::Retry(retry),
+                None => HistoryFinish::Traversed,
+            };
         }
         self.append(url);
-        None
+        HistoryFinish::NewVisit
     }
 
     pub(super) fn pending_target_is(&self, url: &str) -> bool {
@@ -173,14 +186,17 @@ mod tests {
         history.start(7, "https://unexpected.example/");
         assert_eq!(
             history.finish(7, Some("https://unexpected.example/")),
-            Some("https://b.example/".into())
+            HistoryFinish::Retry("https://b.example/".into())
         );
         assert_eq!(
             history.entries.last().map(String::as_str),
             Some("https://c.example/")
         );
         history.start(8, "https://b.example/");
-        assert_eq!(history.finish(8, Some("https://redirect.example/")), None);
+        assert_eq!(
+            history.finish(8, Some("https://redirect.example/")),
+            HistoryFinish::Traversed
+        );
         assert_eq!(
             history.entries.last().map(String::as_str),
             Some("https://c.example/")

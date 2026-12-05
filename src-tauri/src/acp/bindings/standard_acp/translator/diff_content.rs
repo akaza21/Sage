@@ -47,7 +47,8 @@ impl StandardAcpTranslator {
                 }
                 Some(ToolCallContentKind::Terminal) => {
                     if let Some(output) = entry.get("output").and_then(Value::as_str) {
-                        sink.terminal_output = Some(sanitized_command_output(output)?);
+                        let (_, unwrapped) = super::tool_snapshots::unwrap_command_envelope(output);
+                        sink.terminal_output = Some(sanitized_command_output(unwrapped)?);
                     }
                 }
                 _ => {}

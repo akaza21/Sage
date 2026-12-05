@@ -908,7 +908,7 @@ it("drops the inherited model when switching a session-less chat to a harness wi
   expect(model).toHaveTextContent(/^Other harness$/);
   expect(model).not.toHaveAttribute("data-selected-id");
   expect(
-    within(dialog).getByText("No models available for this harness"),
+    within(dialog).getByText("Models load when the chat starts"),
   ).toBeVisible();
   fireEvent.keyDown(dialog, { key: "Escape" });
   fireEvent.change(composer(), {

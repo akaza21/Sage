@@ -59,15 +59,12 @@ export function useFollowEnd({
   contentRef: RefObject<HTMLElement | null>;
   endRef: RefObject<HTMLElement | null>;
 }) {
-  const [followState, setFollowState] = useState({ ownerKey, following: true });
-  const followingEnd =
-    followState.ownerKey === ownerKey ? followState.following : true;
+  const [followKey, setFollowKey] = useState(`${ownerKey}:1`);
+  const followingEnd = followKey !== `${ownerKey}:0`;
   // "activity": new rows landed below a paused reader.
-  const [jumpState, setJumpState] = useState<{
-    ownerKey: string;
-    visible: boolean | "activity";
-  }>({ ownerKey, visible: false });
-  const showJumpToLatest = jumpState.ownerKey === ownerKey && jumpState.visible;
+  const [jumpKey, setJumpKey] = useState("");
+  const showJumpToLatest: boolean | "activity" =
+    jumpKey === `${ownerKey}:a` ? "activity" : jumpKey === `${ownerKey}:1`;
   const frameRef = useRef<number | null>(null);
   const jumpingRef = useRef(false);
   // Own anchor steps keep following until arrival, reader input, backward
@@ -82,16 +79,6 @@ export function useFollowEnd({
   const navigationPausedRef = useRef(false);
   // Content height while the reader last followed the end.
   const followedHeightRef = useRef(Infinity);
-  const jumpFor = useCallback(
-    (transcript: HTMLElement) => ({
-      ownerKey,
-      visible:
-        running && transcript.scrollHeight > followedHeightRef.current
-          ? ("activity" as const)
-          : distanceFromEnd(transcript) > transcript.clientHeight,
-    }),
-    [ownerKey, running],
-  );
 
   useEffect(() => {
     followingEndRef.current = followingEnd;
@@ -114,13 +101,27 @@ export function useFollowEnd({
   const setFollow = useCallback(
     (following: boolean) => {
       followingEndRef.current = following;
-      setFollowState({ ownerKey, following });
+      setFollowKey(`${ownerKey}:${following ? 1 : 0}`);
     },
     [ownerKey],
   );
-  const hideJump = useCallback(
-    () => setJumpState({ ownerKey, visible: false }),
+  const setJump = useCallback(
+    (visible: boolean | "activity") =>
+      setJumpKey(
+        visible === "activity"
+          ? `${ownerKey}:a`
+          : visible
+            ? `${ownerKey}:1`
+            : "",
+      ),
     [ownerKey],
+  );
+  const jumpFor = useCallback(
+    (transcript: HTMLElement) =>
+      running && transcript.scrollHeight > followedHeightRef.current
+        ? ("activity" as const)
+        : distanceFromEnd(transcript) > transcript.clientHeight,
+    [running],
   );
 
   const anchorToEnd = useCallback(
@@ -148,9 +149,9 @@ export function useFollowEnd({
     const transcript = transcriptRef.current;
     if (transcript) {
       transcript.scrollTo({ behavior: "auto", top: transcript.scrollTop });
-      setJumpState(jumpFor(transcript));
+      setJump(jumpFor(transcript));
     }
-  }, [cancelFrame, setFollow, jumpFor, transcriptRef]);
+  }, [cancelFrame, setFollow, setJump, jumpFor, transcriptRef]);
 
   useEffect(() => {
     const transcript = transcriptRef.current;
@@ -181,21 +182,29 @@ export function useFollowEnd({
         if (node.scrollTop > 0) return false;
       return true;
     };
+    const onToggle = (e: Event) => {
+      if (!running && (e.target as HTMLDetailsElement).open) {
+        anchoringRef.current = followingEndRef.current = false;
+        anchoredTopRef.current = null;
+      }
+    };
     const wheel = (event: WheelEvent) =>
       movesTranscriptUp(event) ? navigate() : readerInput();
-    transcript.addEventListener("wheel", wheel);
+    transcript.addEventListener("wheel", wheel, { passive: true });
     transcript.addEventListener("pointerdown", readerInput);
-    transcript.addEventListener("touchstart", readerInput);
+    transcript.addEventListener("touchstart", readerInput, { passive: true });
     transcript.addEventListener("keydown", readerInput);
+    transcript.addEventListener("toggle", onToggle, true);
     transcript.addEventListener("sage-chat-navigation", navigate);
     return () => {
       transcript.removeEventListener("wheel", wheel);
       transcript.removeEventListener("pointerdown", readerInput);
       transcript.removeEventListener("touchstart", readerInput);
       transcript.removeEventListener("keydown", readerInput);
+      transcript.removeEventListener("toggle", onToggle, true);
       transcript.removeEventListener("sage-chat-navigation", navigate);
     };
-  }, [interruptJump, setFollow, transcriptRef]);
+  }, [interruptJump, running, setFollow, transcriptRef]);
 
   useEffect(() => {
     // A jump drives its own travel; a native smooth scroll would fight it.
@@ -213,7 +222,7 @@ export function useFollowEnd({
       if (!current) return;
       if (jumpingRef.current) return;
       if (!followingEndRef.current) {
-        setJumpState(jumpFor(current));
+        setJump(jumpFor(current));
         return;
       }
       followedHeightRef.current = current.scrollHeight;
@@ -229,7 +238,7 @@ export function useFollowEnd({
     if (content) observer.observe(content);
 
     return () => observer.disconnect();
-  }, [anchorToEnd, contentRef, jumpFor, transcriptRef]);
+  }, [anchorToEnd, contentRef, jumpFor, running, setJump, transcriptRef]);
 
   const updateFollowEnd = useCallback(() => {
     const current = transcriptRef.current;
@@ -268,14 +277,11 @@ export function useFollowEnd({
           if (distanceFromEnd(transcript) <= 1) anchoringRef.current = false;
           return;
         }
-        setFollowState({
-          ownerKey,
-          following: !navigationPausedRef.current && atEnd,
-        });
-        setJumpState(jumpFor(transcript));
+        setFollow(!navigationPausedRef.current && atEnd);
+        setJump(jumpFor(transcript));
       }
     });
-  }, [anchorToEnd, ownerKey, jumpFor, transcriptRef]);
+  }, [anchorToEnd, jumpFor, setFollow, setJump, transcriptRef]);
 
   const jumpToLatest = useCallback(() => {
     navigationPausedRef.current = false;
@@ -284,7 +290,7 @@ export function useFollowEnd({
     setFollow(true);
     const transcript = transcriptRef.current;
     if (!transcript || followEndScrollBehavior() === "auto") {
-      hideJump();
+      setJump(false);
       anchorToEnd("auto");
       jumpingRef.current = false;
       return;
@@ -311,10 +317,10 @@ export function useFollowEnd({
       }
       jumpingRef.current = false;
       anchoringRef.current = distanceFromEnd(current) > 1;
-      hideJump();
+      setJump(false);
     };
     frameRef.current = requestAnimationFrame(step);
-  }, [anchorToEnd, cancelFrame, hideJump, setFollow, transcriptRef]);
+  }, [anchorToEnd, cancelFrame, setFollow, setJump, transcriptRef]);
 
   return { followingEnd, showJumpToLatest, updateFollowEnd, jumpToLatest };
 }

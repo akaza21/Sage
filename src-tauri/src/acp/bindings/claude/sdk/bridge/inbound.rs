@@ -369,9 +369,10 @@ impl SdkBridge {
             let failed = block.get("is_error").and_then(Value::as_bool) == Some(true);
             let status = if failed { "failed" } else { "completed" };
             if self.subagents.contains_key(id) {
-                if !self.keeps_open_after_launch(id, sdk.get("tool_use_result")) {
+                let text = result_text(block.get("content"));
+                if !self.keeps_open_after_launch(id, sdk.get("tool_use_result"), text.as_deref()) {
                     let outcome = super::ChildOutcome::settled(Some(status));
-                    self.end_child(id, outcome, result_text(block.get("content")), inbound);
+                    self.end_child(id, outcome, text, inbound);
                 }
                 continue;
             }

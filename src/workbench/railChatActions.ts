@@ -28,8 +28,13 @@ export function useRailHoverCard() {
   };
   useEffect(() => {
     if (!card) return;
-    window.addEventListener("scroll", hide, { capture: true, once: true });
-    return () => window.removeEventListener("scroll", hide, { capture: true });
+    const events = ["scroll", "pointerdown", "contextmenu"] as const;
+    events.forEach((ev) => window.addEventListener(ev, hide, true));
+    window.addEventListener("blur", hide);
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, hide, true));
+      window.removeEventListener("blur", hide);
+    };
   }, [card]);
   useEffect(
     () => () => {

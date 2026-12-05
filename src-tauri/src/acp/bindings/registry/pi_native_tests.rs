@@ -28,7 +28,7 @@ fn isolated_titles_require_the_characterised_pi_build() {
     let entry = root.join("cli.js");
     std::fs::write(&node, b"fixture node").unwrap();
     std::fs::write(&entry, b"fixture pi").unwrap();
-    for (version, isolated) in [("1.5.0", true), ("1.6.0", false)] {
+    for (version, isolated) in [("1.5.0", true), ("1.6.0", true)] {
         let registry = BindingRegistry::default();
         registry
             .pi_admission()

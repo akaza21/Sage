@@ -66,11 +66,13 @@ it("provides a separate icon rail and sidebar header with reachable chat actions
       screen.getByRole("navigation", { name: "Sidebar sections" }),
     ).getByRole("button", { name: "Home" }),
   );
+  expect(useAgentPanelView.getState().view).toBe("home");
+  expect(useWorkbenchStore.getState().newChatDraft).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
   render(<NewChatDraftSurface />);
   expect(
     await screen.findByRole("heading", { name: "What should we work on?" }),
   ).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
   expect(screen.getByRole("combobox", { name: "Message agent" })).toHaveValue(
     "",
   );

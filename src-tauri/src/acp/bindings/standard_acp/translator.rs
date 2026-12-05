@@ -47,7 +47,9 @@ use decode::{
     object, optional_external_key, plan_event, stated_context_window, string, unsupported_event,
     usage_object,
 };
+mod events;
 pub(crate) use error::TranslationError;
+pub(crate) use events::AdapterEvent;
 pub(crate) use terminal::PromptTerminal;
 
 pub(super) const MAX_EVENTS_PER_FRAME: usize = 16;
@@ -66,31 +68,6 @@ pub(crate) trait ResourceMapper {
     fn map_missing_display(&self, _absolute_path: &str) -> Option<SafeResourceRef> {
         None
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum AdapterEvent {
-    Item {
-        external_key: ExternalId,
-        lifecycle: ItemLifecycle,
-        tool_state: Option<ToolState>,
-        payload: NormalizedPayload,
-    },
-    /// Bounded old/new bytes for the preceding `FileChangeDiff` item with the
-    /// same external key. Stored as BLOBs; never serialized into the payload.
-    FilePair {
-        external_key: ExternalId,
-        old_text: String,
-        new_text: String,
-    },
-    Usage(NormalizedPayload),
-    TurnSpend(sage_acp_protocol::usage::TurnSpendReport),
-    UsageLimit(usage::UsageLimitClassification),
-    TurnRunning,
-    TurnTerminal(PromptTerminal),
-    Absorbed,
-    IgnoredDuplicate,
-    IgnoredLate,
 }
 
 pub(crate) struct StandardAcpTranslator {

@@ -93,6 +93,7 @@ pub(super) struct SearchBudget {
     pub(super) bytes_scanned: u64,
     pub(super) entries_visited: u64,
     pub(super) reasons: Vec<SearchLimitReason>,
+    pub(super) last_scanned: Option<(String, String)>,
 }
 
 pub(super) struct RootCounters {
@@ -160,6 +161,7 @@ impl SearchEngine {
             bytes_scanned: 0,
             entries_visited: 0,
             reasons: Vec::new(),
+            last_scanned: None,
         };
 
         let excluded = PathGlobs::new(&request.files_exclude());
@@ -202,18 +204,35 @@ impl SearchEngine {
                 .iter()
                 .any(|report| report.state == SearchRootState::Partial);
         let continuation_token = if truncated {
-            matches.last().and_then(|last| {
-                encode_continuation_token(
-                    &request,
-                    query,
-                    &ContinuationCursor {
+            let cursor = match (matches.last(), budget.last_scanned.as_ref()) {
+                (Some(last), Some((root_id, rel)))
+                    if last.resource.root_id == *root_id && last.resource.relative_path == *rel =>
+                {
+                    Some(ContinuationCursor {
                         root_id: last.resource.root_id.clone(),
                         relative_path: last.resource.relative_path.clone(),
                         line_number: last.line_number,
                         column_number: last.column_number,
-                    },
-                )
-            })
+                        after_file: false,
+                    })
+                }
+                (_, Some((root_id, rel))) => Some(ContinuationCursor {
+                    root_id: root_id.clone(),
+                    relative_path: rel.clone(),
+                    line_number: 1,
+                    column_number: 1,
+                    after_file: true,
+                }),
+                (Some(last), None) => Some(ContinuationCursor {
+                    root_id: last.resource.root_id.clone(),
+                    relative_path: last.resource.relative_path.clone(),
+                    line_number: last.line_number,
+                    column_number: last.column_number,
+                    after_file: false,
+                }),
+                (None, None) => None,
+            };
+            cursor.and_then(|c| encode_continuation_token(&request, query, &c))
         } else {
             None
         };

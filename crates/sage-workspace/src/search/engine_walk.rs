@@ -312,6 +312,12 @@ impl SearchEngine {
                         {
                             continue;
                         }
+                        if active_seek.cursor.after_file {
+                            *seek = None;
+                            charge_remaining_to_page = true;
+                            budget.started_at = self.now();
+                            continue;
+                        }
                         if !self.file_has_cursor(
                             workspace,
                             &child_relative,
@@ -326,13 +332,14 @@ impl SearchEngine {
                         budget.started_at = self.now();
                         self.search_file_after_cursor(
                             workspace,
-                            child_relative,
+                            child_relative.clone(),
                             query,
                             &cursor,
                             matches,
                             budget,
                             &mut counters,
                         );
+                        budget.last_scanned = Some((root_id.to_owned(), child_relative));
                     } else {
                         budget.files_seen += 1;
                         let scan = scans.take(&name).unwrap_or_else(|| {
@@ -343,6 +350,7 @@ impl SearchEngine {
                             self.scan_file(workspace, &child_relative, query, bytes_left)
                         });
                         self.apply_scan(scan, matches, budget, &mut counters);
+                        budget.last_scanned = Some((root_id.to_owned(), child_relative));
                     }
                 }
             }

@@ -12,6 +12,12 @@ export function childRows(read: ChildRead | undefined) {
   for (const childTurn of read?.turns ?? [])
     for (const child of childTurn.items) {
       if (seen.has(child.id)) continue;
+      if (
+        child.kind === "toolCall" &&
+        child.payload.presentation.label.trim() === "SubagentHandback"
+      ) {
+        continue;
+      }
       seen.add(child.id);
       rows.push(child);
     }

@@ -20,11 +20,12 @@ export function ProjectChatHoverCard({
     8,
     Math.min(row.right, window.innerWidth - HOVER_CARD_WIDTH - 8),
   );
+  const top = Math.max(8, Math.min(row.top, window.innerHeight - 96));
   return createPortal(
     <div
       className="agent-rail-hover-card"
       aria-hidden="true"
-      style={{ left, top: row.top, width: HOVER_CARD_WIDTH }}
+      style={{ left, top, width: HOVER_CARD_WIDTH }}
     >
       <div className="agent-rail-hover-card__head">
         <strong>{title}</strong>

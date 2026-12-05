@@ -7,7 +7,7 @@ import {
 } from "../../../app/acpProjectionStore";
 import type { AcpChatPage } from "../../../domain/acp";
 import { isEditingFiles } from "./editingFiles";
-import { itemOwnershipMatches } from "./agentEditSummary";
+import { itemOwnershipMatches } from "./turnOwnerHelpers";
 import {
   getPermissionStatus,
   getTurnStatusLabel,

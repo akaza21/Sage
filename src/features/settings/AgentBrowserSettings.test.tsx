@@ -203,9 +203,7 @@ it("reports closed-tab history and download management as unavailable rather tha
   render(<AgentBrowserSettings />);
   await screen.findByText("No live browser tabs");
   expect(
-    screen.getByText(
-      /Closed-tab history and download management are not available yet/,
-    ),
+    screen.getByText(/closed-tab history is not stored separately/i),
   ).toBeVisible();
   expect(
     screen.queryByRole("button", { name: "Manage browsing history" }),

@@ -44,6 +44,10 @@ export function TranscriptAnnotations({
   const [name] = useState(() => `sage-annotation-${crypto.randomUUID()}`);
   const cache = useRef(new Map<string, Resolved>());
   useEffect(() => {
+    if (!quotes.length) {
+      cache.current.clear();
+      return;
+    }
     let frame = 0;
     let relookup = true;
     const resolved = cache.current;
@@ -142,7 +146,7 @@ export function TranscriptAnnotations({
       });
       relookup = false;
       observe();
-      setBadges(next);
+      setBadges((p) => (p.length === next.length && !next.length ? p : next));
       const Highlight = (window as HighlightWindow).Highlight;
       if (Highlight && typeof CSS !== "undefined") {
         const registry = (CSS as HighlightCss).highlights;
@@ -154,7 +158,7 @@ export function TranscriptAnnotations({
         ? null
         : new ResizeObserver(mounted);
     resize?.observe(content);
-    scrollport.addEventListener("scroll", schedule);
+    scrollport.addEventListener("scroll", schedule, { passive: true });
     window.addEventListener("resize", schedule);
     update();
     return () => {
@@ -169,6 +173,7 @@ export function TranscriptAnnotations({
         (CSS as HighlightCss).highlights?.delete(name);
     };
   }, [content, scrollport, quotes, editingKey, name, isForeign]);
+  if (!quotes.length) return null;
   return (
     <>
       <style>{`::highlight(${name}) { background: var(--chat-annotation-highlight); color: var(--color-status-foreground); }`}</style>

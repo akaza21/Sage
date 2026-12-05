@@ -20,6 +20,7 @@ use crate::acp::bindings::{
     command_summary::sanitize_command_summary,
     standard_acp::sanitize::{
         normalized_label_text, sanitized_command_output, sanitized_content_output,
+        sanitized_read_output,
     },
 };
 use crate::acp::redaction::text::redact_reply;
@@ -149,10 +150,10 @@ impl SdkTranslator {
             tool.execution.exit_code = Some(code);
         }
         if let Some(raw) = text {
-            let formatted = if tool.category == ToolCategory::Execute {
-                sanitized_command_output(&raw).ok()
-            } else {
-                sanitized_content_output(&raw).ok()
+            let formatted = match tool.category {
+                ToolCategory::Execute => sanitized_command_output(&raw).ok(),
+                ToolCategory::Read => sanitized_read_output(&raw).ok(),
+                _ => sanitized_content_output(&raw).ok(),
             };
             if let Some(safe) = formatted.and_then(|s| SafeText::new("toolOutput", s).ok()) {
                 tool.output_summary = Some(safe);

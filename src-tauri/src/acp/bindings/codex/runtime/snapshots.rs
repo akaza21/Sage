@@ -100,9 +100,9 @@ impl ItemSnapshots {
         };
         let raw_bytes = snapshot.stream.len();
         let shown = if streamed {
-            snapshot.stream.streaming()
+            strip_browser_directives(&snapshot.stream.streaming(), true)
         } else {
-            snapshot.stream.finished()
+            strip_browser_directives(&snapshot.stream.finished(), false)
         };
         if raw_bytes > limit || shown.len() > limit {
             return Err(AdapterRuntimeError::BatchBytes);
@@ -136,7 +136,10 @@ impl ItemSnapshots {
                     id: identity(snapshot.id),
                     lifecycle: ItemLifecycle::Streaming,
                     tool_state: None,
-                    payload: build(snapshot.kind, &snapshot.stream.finished())?,
+                    payload: build(
+                        snapshot.kind,
+                        &strip_browser_directives(&snapshot.stream.finished(), false),
+                    )?,
                 })
             })
             .collect()
@@ -179,4 +182,40 @@ fn build(kind: TextKind, value: &str) -> Result<NormalizedPayload, AdapterRuntim
         TextKind::Thought => NormalizedPayload::ThoughtSummary { summary: value },
         TextKind::Plan => NormalizedPayload::Plan { summary: value },
     })
+}
+
+/// Strips Codex's internal `::browser-complete{...}` directives from reply text,
+/// and holds back an incomplete trailing `::browser-` prefix while streaming.
+pub(in crate::acp::bindings::codex) fn strip_browser_directives(
+    text: &str,
+    streaming: bool,
+) -> String {
+    const MARKER: &str = "::browser-complete{";
+    if !text.contains("::browser") {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find(MARKER) {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + MARKER.len()..];
+        if let Some(close) = after.find('}') {
+            rest = &after[close + 1..];
+        } else if streaming {
+            return out;
+        } else {
+            out.push_str(&rest[pos..]);
+            return out;
+        }
+    }
+    if streaming
+        && let Some(pos) = rest.rfind("::browser")
+        && !rest[pos..].contains('\n')
+        && !rest[pos..].contains('}')
+    {
+        out.push_str(&rest[..pos]);
+        return out;
+    }
+    out.push_str(rest);
+    out
 }

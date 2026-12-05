@@ -11,7 +11,7 @@ use super::super::{
     permission_identity,
 };
 use super::created_file::created_file_content;
-use super::path::{workspace_edit_path, workspace_edit_target};
+use super::path::{is_read_only_inspection_permission, workspace_edit_path, workspace_edit_target};
 
 impl StandardAcpRuntime {
     pub(super) fn ingest_permission_request(
@@ -112,8 +112,19 @@ impl StandardAcpRuntime {
             }
         } else {
             match access_mode {
-                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly
-                | sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits
+                sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly => {
+                    if allow_once_option_id.is_some() && is_read_only_inspection_permission(&value)
+                    {
+                        PermissionReply::AllowOnce
+                    } else {
+                        active
+                            .translator
+                            .translate_permission_request_value(value.clone())
+                            .map_err(|_| AdapterRuntimeError::MandatoryDenyTeardown)?;
+                        PermissionReply::Deny
+                    }
+                }
+                sage_acp_protocol::access_mode::SessionAccessMode::AcceptEdits
                 | sage_acp_protocol::access_mode::SessionAccessMode::Plan
                 | sage_acp_protocol::access_mode::SessionAccessMode::Auto
                 | sage_acp_protocol::access_mode::SessionAccessMode::FullAccess => {

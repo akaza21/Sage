@@ -129,8 +129,8 @@ fn opencode_registry_resolution_constructs_an_exact_direct_native_launch() {
     let policy_text = policy_content.to_str().expect("UTF-8 OpenCode policy");
     let policy: serde_json::Value = serde_json::from_str(policy_text).expect("policy JSON");
     let expected_policy = serde_json::json!({"permission":{
-        "*":"ask", "bash":"ask", "edit":"ask", "read":"allow",
-        "task":"ask", "webfetch":"ask", "write":"ask"
+        "*":"ask", "bash":"ask", "edit":"ask", "glob":"allow", "grep":"allow",
+        "list":"allow", "read":"allow", "task":"ask", "webfetch":"ask", "write":"ask"
     }});
     assert_eq!(policy, expected_policy);
     assert_eq!(

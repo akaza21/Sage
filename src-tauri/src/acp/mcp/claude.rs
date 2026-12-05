@@ -101,6 +101,20 @@ impl McpAdmission {
             allowed.extend(
                 ARTIFACT_TOOL_NAMES
                     .iter()
+                    .chain(
+                        [
+                            "listSurfaces",
+                            "openTab",
+                            "navigate",
+                            "snapshotPage",
+                            "act",
+                            "waitFor",
+                            "screenshot",
+                            "readConsole",
+                            "readNetwork",
+                        ]
+                        .iter(),
+                    )
                     .map(|tool| format!("mcp__sage-browser__{tool}")),
             );
         }

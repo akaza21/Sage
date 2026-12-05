@@ -13,7 +13,7 @@ use sage_acp_protocol::{
 use super::super::IngressError;
 use super::presentation::{
     ToolLocations, ToolPresentationInput, bounded_label, bounded_output_summary, bounded_summary,
-    declared_tool_state, lenient_tool_state, tool_with_summary_status,
+    lenient_tool_state, tool_with_summary_status,
 };
 use super::{ItemNormalization, content};
 
@@ -22,7 +22,10 @@ use super::{ItemNormalization, content};
 const RESULT_CLIPS: [usize; 2] = [32_768, 8_192];
 const TRUNCATED: &str = "\n\u{2026} truncated";
 
-pub(super) fn mcp_tool(item: &Map<String, Value>) -> Result<ItemNormalization, IngressError> {
+pub(super) fn mcp_tool(
+    item: &Map<String, Value>,
+    lifecycle: ItemLifecycle,
+) -> Result<ItemNormalization, IngressError> {
     let server = safe_name(item.get("server"));
     let tool = safe_name(item.get("tool"));
     let error = item
@@ -42,7 +45,7 @@ pub(super) fn mcp_tool(item: &Map<String, Value>) -> Result<ItemNormalization, I
     tool_with_summary_status(ToolPresentationInput {
         category: ToolCategory::Mcp,
         label: tool.unwrap_or("MCP tool"),
-        tool_state: declared_tool_state(item)?,
+        tool_state: lenient_tool_state(item, lifecycle),
         input_summary: None,
         output_summary: output,
         locations: BoundedVec::default(),

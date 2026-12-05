@@ -137,6 +137,12 @@ impl StandardAcpRuntime {
                     lifecycle: sage_acp_protocol::lifecycle::ItemLifecycle::Completed,
                     payload: NormalizedPayload::Collaboration { agent_states, .. },
                     ..
+                }
+                | StandardEvent::ChildThreadItem {
+                    external_key,
+                    lifecycle: sage_acp_protocol::lifecycle::ItemLifecycle::Completed,
+                    payload: NormalizedPayload::Collaboration { agent_states, .. },
+                    ..
                 } if agent_states
                     .as_slice()
                     .iter()

@@ -150,9 +150,12 @@ function LiveBrowserSurface({ tab }: { tab: WorkbenchTab }) {
     liveSnapshotRef,
   );
   const zoomPercent = navigation?.zoomPercent ?? 100;
-  const [baseZoom, setBaseZoom] = useState(0);
-  if (Boolean(coverSnapshot) !== Boolean(baseZoom))
-    setBaseZoom(coverSnapshot ? zoomPercent : 0);
+  const [[coverSrc, baseZoom], setCover] = useState<[string | null, number]>([
+    null,
+    0,
+  ]);
+  if (coverSrc !== coverSnapshot)
+    setCover([coverSnapshot, coverSnapshot ? zoomPercent : 0]);
   const status = navigation?.tabId === tabId ? navigation : null;
   const device = useBrowserDeviceTrigger(tabId, status);
   const patchNav = (patch: Partial<BrowserNavigation>) =>

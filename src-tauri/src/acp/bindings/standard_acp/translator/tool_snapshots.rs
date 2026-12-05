@@ -163,13 +163,55 @@ pub(super) fn path_locations(
     }
 }
 
+/// Strips Antigravity's command execution metadata wrapper (`Created At:`,
+/// `Completed At:`, `Command exited with code N.`, `Command output:`) and
+/// returns `(exit_code, inner_output)` when present.
+pub(super) fn unwrap_command_envelope(raw: &str) -> (Option<i32>, &str) {
+    let trimmed = raw.trim_start();
+    if !trimmed.starts_with("Created At:") && !trimmed.starts_with("Command exited with code ") {
+        return (None, raw);
+    }
+    let mut exit_code = None;
+    let mut rest = trimmed;
+    while let Some(newline) = rest.find('\n') {
+        let line = rest[..newline].trim();
+        let next = &rest[newline + 1..];
+        if line.starts_with("Created At:") || line.starts_with("Completed At:") {
+            rest = next;
+            continue;
+        }
+        if let Some(code_part) = line.strip_prefix("Command exited with code ") {
+            let digits = code_part.trim_end_matches('.');
+            if let Ok(code) = digits.parse::<i32>() {
+                exit_code = Some(code);
+            }
+            rest = next;
+            continue;
+        }
+        if line == "Command output:" {
+            return (exit_code, next);
+        }
+        if line.is_empty() {
+            rest = next;
+            continue;
+        }
+        break;
+    }
+    if exit_code.is_some() {
+        (exit_code, rest)
+    } else {
+        (None, raw)
+    }
+}
+
 pub(super) fn command_update_payload(
     update: &Map<String, Value>,
     locations: Option<BoundedVec<SafeResourceLocation, COMMAND_RESOURCE_LIMIT>>,
 ) -> Result<CommandPatch, TranslationError> {
     if let Some(output) = update.get("rawOutput").and_then(Value::as_str) {
+        let (_, unwrapped) = unwrap_command_envelope(output);
         return Ok(CommandPatch {
-            output: Some(Some(retained_output(output)?)),
+            output: Some(Some(retained_output(unwrapped)?)),
             locations,
         });
     }
@@ -239,7 +281,8 @@ fn output_patch(
 }
 
 fn retained_output(output: &str) -> Result<SafeText<65536>, TranslationError> {
-    retained_sanitized_output(&sanitized_command_output(output)?)
+    let (_, unwrapped) = unwrap_command_envelope(output);
+    retained_sanitized_output(&sanitized_command_output(unwrapped)?)
 }
 
 fn retained_content(output: &str) -> Result<SafeText<65536>, TranslationError> {

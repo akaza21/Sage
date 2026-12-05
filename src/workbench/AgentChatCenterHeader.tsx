@@ -11,7 +11,7 @@ export interface AgentChatCenterHeaderProps {
   paneIds: readonly string[] | null;
   focusedId: string | null;
   focusedSnapshot: ChatLiveSnapshot;
-  chatCount: number;
+  chatCount?: number;
   sessionChromeById: Readonly<Record<string, AgentSessionChrome>>;
   splitPercent: number;
   navigationCollapsed?: boolean;
@@ -29,7 +29,6 @@ export function AgentChatCenterHeader(props: AgentChatCenterHeaderProps) {
     paneIds,
     focusedId,
     focusedSnapshot,
-    chatCount,
     sessionChromeById,
     splitPercent,
     navigationCollapsed,
@@ -59,7 +58,6 @@ export function AgentChatCenterHeader(props: AgentChatCenterHeaderProps) {
     <AgentTaskHeader
       key={id}
       tab={tabs.find((tab) => tab.id === id) ?? null}
-      chatCount={chatCount}
       snapshot={id === focusedId ? focusedSnapshot : backgroundSnapshot}
       sessionChrome={sessionChromeById[id]}
       {...extra}

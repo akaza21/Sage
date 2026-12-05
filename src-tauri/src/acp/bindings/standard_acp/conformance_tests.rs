@@ -273,7 +273,10 @@ fn observed_event(event: &AdapterEvent) -> Option<Value> {
         | AdapterEvent::IgnoredDuplicate
         | AdapterEvent::IgnoredLate
         | AdapterEvent::TurnSpend(_)
-        | AdapterEvent::UsageLimit(_) => None,
+        | AdapterEvent::UsageLimit(_)
+        | AdapterEvent::ChildThreadItem { .. }
+        | AdapterEvent::ChildLiveItem { .. }
+        | AdapterEvent::ChildTurnStatus { .. } => None,
     }
 }
 

@@ -42,10 +42,28 @@ impl CodexRuntime {
             crate::acp::bindings::codex::state::AdapterError,
         >,
     ) -> Result<AdapterEgress, AdapterRuntimeError> {
-        let config = self
+        let mut config = self
             .mcp
             .codex_config()
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
+        if let Some(serde_json::Value::Object(map)) = config.as_mut()
+            && map
+                .get("mcp_servers")
+                .and_then(serde_json::Value::as_object)
+                .is_some_and(|servers| servers.contains_key("sage-browser"))
+        {
+            map.insert(
+                "features".into(),
+                serde_json::json!({
+                    "browser_use": false,
+                    "browser_use_external": false,
+                    "browser_use_full_cdp_access": false,
+                    "browser_annotation_api": false,
+                    "in_app_browser": false,
+                    "computer_use": false
+                }),
+            );
+        }
         self.request(|adapter, id| {
             let root = adapter.project_root(native_root)?;
             let request = build(adapter, id, root)?;

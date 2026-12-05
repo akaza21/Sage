@@ -353,6 +353,7 @@ impl McpAdmission {
             if browser {
                 config["default_tools_approval_mode"] = json!("approve");
                 config["startup_timeout_sec"] = json!(30);
+                config["tool_timeout_sec"] = json!(360);
             }
             servers.insert(name.to_owned(), config);
             shell_exclusions.extend(env.iter().map(|item| item.name.as_str()));

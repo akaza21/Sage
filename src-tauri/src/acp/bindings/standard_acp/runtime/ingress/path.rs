@@ -3,6 +3,41 @@ use std::path::{Component, Path};
 use sage_core::win32_path::windows_reserved_device_name;
 use serde_json::Value;
 
+/// Non-shell read/search/think inspection tools (e.g. OpenCode `grep`, `glob`,
+/// `list`, `read`) are safe to auto-allow once in ReadOnly mode, whereas shell
+/// execution, edits, fetches, and MCP tools stay denied.
+pub(super) fn is_read_only_inspection_permission(value: &Value) -> bool {
+    let Some(tool_call) = value.pointer("/params/toolCall") else {
+        return false;
+    };
+    let kind = tool_call
+        .get("kind")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    if !matches!(kind, "read" | "search" | "think") {
+        return false;
+    }
+    let meta = tool_call.get("_meta").and_then(Value::as_object);
+    if meta.and_then(|m| m.get("mcpServer")).is_some() {
+        return false;
+    }
+    let name = tool_call
+        .get("name")
+        .or_else(|| meta.and_then(|m| m.get("toolName")))
+        .or_else(|| {
+            meta.and_then(|m| m.get("opencode"))
+                .and_then(|v| v.get("toolName"))
+        })
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    !matches!(
+        name.as_str(),
+        "bash" | "shell" | "exec" | "execute" | "terminal" | "cmd" | "powershell" | "webfetch"
+    )
+}
+
 pub(super) fn workspace_edit_target(request: &Value, root: &Path) -> bool {
     let Some(tool) = request.pointer("/params/toolCall") else {
         return false;

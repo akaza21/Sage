@@ -38,13 +38,18 @@ impl TitleLaunch {
                 Some((path, digest))
             })
             .collect::<Option<Vec<_>>>()?;
-        let mut command = Command::new(&spec.artifact.canonical_absolute_path);
+        let (program, entry_args) = sage_core::win32_path::ordinary_invocation(
+            &spec.artifact.canonical_absolute_path,
+            std::slice::from_ref(spec.fixed_args.as_slice().first()?),
+        );
+        let cwd = sage_core::win32_path::simplified(spec.project_root.as_path());
+        let mut command = Command::new(&program);
         command
-            .arg(spec.fixed_args.as_slice().first()?)
+            .args(&entry_args)
             .args(super::title_request::TITLE_ARGS)
             .env_clear()
             .envs(environment.iter().cloned())
-            .current_dir(spec.project_root.as_path());
+            .current_dir(&cwd);
         Some(Self {
             command,
             configuration,

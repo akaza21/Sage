@@ -6,7 +6,7 @@ import type { TurnListHost } from "../chatScroll";
 import { EditSummaryPart, NavigationPart } from "../lazyParts";
 import { TurnDaySeparator } from "./AcpTurnDates";
 import { turnPropsUnchanged } from "./acpTurnState";
-import { projectRootLabelKey, projectRootLabels } from "./agentEditSummary";
+import { projectRootLabelKey, projectRootLabels } from "./turnOwnerHelpers";
 import { VirtualTurnList } from "./VirtualTurnList";
 import {
   estimateTurnBlockCount,
@@ -76,7 +76,7 @@ export const Turn = memo(function Turn(props: {
   );
 }, turnPropsUnchanged);
 
-export function AcpChatPresentation({
+export const AcpChatPresentation = memo(function AcpChatPresentation({
   page,
   onOpenResource,
   onOpenInEditor,
@@ -99,16 +99,18 @@ export function AcpChatPresentation({
   const labelsKey = projectRootLabelKey(projectRoots);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const labels = useMemo(() => projectRootLabels(projectRoots), [labelsKey]);
+  const fileSummaryInDock = editSummaryContainer !== undefined;
+  const rootLabels = projectRoots.length > 0 ? labels : undefined;
   const turnContext = {
     page,
-    rootLabels: projectRoots.length > 0 ? labels : undefined,
+    rootLabels,
     workspaceChanges,
     onOpenResource,
     onOpenInEditor,
     onRetry,
     onReviewChanges,
     countIncomplete,
-    fileSummaryInDock: editSummaryContainer !== undefined,
+    fileSummaryInDock,
   };
   const renderTurn = (turn: TurnProjection, index: number) => (
     <Fragment key={turn.id}>
@@ -125,6 +127,13 @@ export function AcpChatPresentation({
     page.turns.length > 40 ||
     page.turns.reduce((sum, turn) => sum + estimateTurnBlockCount(turn), 0) >
       48;
+  const virtualBlocks = virtualize
+    ? projectTurnBlocks(
+        page.turns,
+        { ...turnContext, dayTimestamps, incompleteTurnIds },
+        renderTurn,
+      )
+    : [];
   const chatKey = `${page.projectId}:${page.chatId}`;
   return (
     <>
@@ -153,15 +162,7 @@ export function AcpChatPresentation({
           <VirtualTurnList
             key={`turns:${chatKey}`}
             turns={page.turns}
-            blocks={projectTurnBlocks(
-              page.turns,
-              {
-                ...turnContext,
-                dayTimestamps,
-                incompleteTurnIds,
-              },
-              renderTurn,
-            )}
+            blocks={virtualBlocks}
             navigationRef={navigationRef}
           />
         ) : (
@@ -173,11 +174,11 @@ export function AcpChatPresentation({
           part="DockTerminals"
           dock={editSummaryContainer}
           page={page}
-          rootLabels={turnContext.rootLabels}
+          rootLabels={rootLabels}
         />
       )}
     </>
   );
-}
+});
 
 export default AcpChatPresentation;

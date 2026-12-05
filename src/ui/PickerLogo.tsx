@@ -4,6 +4,8 @@ export function PickerLogo({ logo, icon }: { logo?: string; icon?: string }) {
   return src === builtin ? (
     <svg
       className="harness-icon"
+      width={14}
+      height={14}
       viewBox="0 0 24 24"
       aria-hidden="true"
       focusable="false"

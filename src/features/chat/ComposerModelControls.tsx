@@ -140,7 +140,8 @@ export function ComposerModelControls({
         />
       </Suspense>
     ) : null;
-  const levelText = selectEffort || draftLevels ? shownLevel : effortLabel;
+  const levelText =
+    selectEffort || draftLevels ? (shownLevel ?? effortLabel) : effortLabel;
   const harnessName = unified?.selectedHarness?.name;
   const label = /^default \(recommended\)$/i.test(modelLabel.trim())
     ? (harnessName ?? "Model")

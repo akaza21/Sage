@@ -92,6 +92,7 @@ pub(super) fn parse_tool_state(status: &str) -> Option<ToolState> {
         "completed" => Some(ToolState::Completed),
         "failed" => Some(ToolState::Failed),
         "declined" => Some(ToolState::Declined),
+        "cancelled" | "canceled" => Some(ToolState::Cancelled),
         _ => None,
     }
 }

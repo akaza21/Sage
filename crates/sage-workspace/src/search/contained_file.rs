@@ -1,7 +1,6 @@
-use std::{
-    fs::{File, Metadata},
-    path::PathBuf,
-};
+#[cfg(not(windows))]
+use std::fs::Metadata;
+use std::{fs::File, path::PathBuf};
 
 use sage_core::error::{AppError, AppResult};
 
@@ -29,6 +28,44 @@ pub(super) fn open_contained_file(
     Ok(ContainedFile { file, byte_len })
 }
 
+#[cfg(windows)]
+fn validate_opened_file(
+    workspace: &Workspace,
+    resource: &ResourceRef,
+    file: &File,
+) -> AppResult<u64> {
+    use std::{mem::zeroed, os::windows::io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        GetFileInformationByHandle,
+    };
+
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { zeroed() };
+    let succeeded =
+        unsafe { GetFileInformationByHandle(file.as_raw_handle(), std::ptr::addr_of_mut!(info)) };
+    if succeeded == 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    if info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+        return Err(AppError::InvalidRequest(
+            "search resource is not a regular file".into(),
+        ));
+    }
+    if info.nNumberOfLinks == 0 {
+        return Err(AppError::InvalidRequest(
+            "search resource handle is unlinked".into(),
+        ));
+    }
+    let handle_relative = handle_contract_relative(workspace, file)?;
+    if handle_relative != resource.relative_path {
+        return Err(AppError::InvalidRequest(
+            "search resource handle does not match its root-relative identity".into(),
+        ));
+    }
+    Ok((u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow))
+}
+
+#[cfg(not(windows))]
 fn validate_opened_file(
     workspace: &Workspace,
     resource: &ResourceRef,
@@ -59,23 +96,6 @@ fn handle_has_links(_file: &File, metadata: &Metadata) -> AppResult<bool> {
     use std::os::unix::fs::MetadataExt;
 
     Ok(metadata.nlink() > 0)
-}
-
-#[cfg(windows)]
-fn handle_has_links(file: &File, _metadata: &Metadata) -> AppResult<bool> {
-    use std::{mem::zeroed, os::windows::io::AsRawHandle};
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-    };
-
-    let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { zeroed() };
-    let succeeded = unsafe {
-        GetFileInformationByHandle(file.as_raw_handle(), std::ptr::addr_of_mut!(information))
-    };
-    if succeeded == 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    Ok(information.nNumberOfLinks > 0)
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -110,29 +130,36 @@ pub fn handle_contract_relative(workspace: &Workspace, file: &File) -> AppResult
 
 #[cfg(windows)]
 fn handle_path(file: &File) -> AppResult<PathBuf> {
-    use std::{ffi::OsString, os::windows::ffi::OsStringExt, os::windows::io::AsRawHandle};
+    use std::{
+        cell::RefCell, ffi::OsString, os::windows::ffi::OsStringExt, os::windows::io::AsRawHandle,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
     };
 
-    let mut buffer = vec![0_u16; 32 * 1024];
-    let length = unsafe {
-        GetFinalPathNameByHandleW(
-            file.as_raw_handle(),
-            buffer.as_mut_ptr(),
-            u32::try_from(buffer.len()).map_err(|_| {
-                AppError::InvalidRequest("search file handle path is too long".into())
-            })?,
-            FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
-        )
-    };
-    let length = usize::try_from(length).map_err(|_| {
-        AppError::InvalidRequest("search file handle path length is invalid".into())
-    })?;
-    if length == 0 || length >= buffer.len() {
-        return Err(std::io::Error::last_os_error().into());
+    thread_local! {
+        static PATH_BUFFER: RefCell<Vec<u16>> = RefCell::new(vec![0_u16; 32 * 1024]);
     }
-    Ok(PathBuf::from(OsString::from_wide(&buffer[..length])))
+    PATH_BUFFER.with(|slot| {
+        let mut buffer = slot.borrow_mut();
+        let length = unsafe {
+            GetFinalPathNameByHandleW(
+                file.as_raw_handle(),
+                buffer.as_mut_ptr(),
+                u32::try_from(buffer.len()).map_err(|_| {
+                    AppError::InvalidRequest("search file handle path is too long".into())
+                })?,
+                FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+            )
+        };
+        let length = usize::try_from(length).map_err(|_| {
+            AppError::InvalidRequest("search file handle path length is invalid".into())
+        })?;
+        if length == 0 || length >= buffer.len() {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(PathBuf::from(OsString::from_wide(&buffer[..length])))
+    })
 }
 
 #[cfg(target_os = "linux")]

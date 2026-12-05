@@ -1,6 +1,6 @@
 #[path = "sanitize/prose.rs"]
 mod prose;
-pub(crate) use prose::sanitized_content_output;
+pub(crate) use prose::{sanitized_content_output, sanitized_read_output};
 
 #[cfg(test)]
 #[path = "sanitize/hardening_tests.rs"]

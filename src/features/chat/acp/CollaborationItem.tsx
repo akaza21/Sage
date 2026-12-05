@@ -280,7 +280,11 @@ export const CollaborationItem = memo(CollaborationItemContent, (l, r) => {
         x.payload.label === y.payload.label &&
         x.payload.summary === y.payload.summary &&
         x.payload.receiverLabels.join("\0") ===
-          y.payload.receiverLabels.join("\0")
+          y.payload.receiverLabels.join("\0") &&
+        (x.payload.agentStates ?? [])
+          .map(([k, v]) => `${k}:${v}`)
+          .join("\0") ===
+          (y.payload.agentStates ?? []).map(([k, v]) => `${k}:${v}`).join("\0")
       );
     })
   );

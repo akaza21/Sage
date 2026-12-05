@@ -219,7 +219,7 @@ export function ProviderUsageRings({
                               r={18}
                               strokeDasharray={RING_CIRCUMFERENCE}
                               strokeDashoffset={
-                                RING_CIRCUMFERENCE * (1 - usedPercent / 100)
+                                RING_CIRCUMFERENCE * (usedPercent / 100)
                               }
                             />
                           </svg>

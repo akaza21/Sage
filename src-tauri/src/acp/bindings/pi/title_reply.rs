@@ -47,6 +47,9 @@ pub(super) async fn read_title(stdout: impl AsyncRead + Unpin) -> Option<String>
                 tracing::info!(accepted = title.is_some(), "Isolated Pi title reply parsed");
             }
             "agent_settled" => return title,
+            "agent_end" if value.get("willRetry") != Some(&serde_json::Value::Bool(true)) => {
+                return title;
+            }
             "auto_retry_start" | "auto_compaction_start" => return None,
             _ => {}
         }

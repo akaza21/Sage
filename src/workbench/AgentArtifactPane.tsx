@@ -136,15 +136,19 @@ export function AgentArtifactPane({
   const fallbackTab =
     artifacts.find(({ id }) => id === activeTabId) ??
     (previewOpen ? null : artifacts.at(-1));
-  const selectedTarget: AgentArtifactTarget | null = record
-    ? (availableTargets.find((t) =>
-        sameAgentArtifactTarget(t, record.selected),
-      ) ?? null)
-    : fallbackTab
-      ? { kind: "tab", tabId: fallbackTab.id }
-      : previewOpen
-        ? { kind: "preview" }
-        : null;
+  const fallbackTarget: AgentArtifactTarget | null = fallbackTab
+    ? { kind: "tab", tabId: fallbackTab.id }
+    : previewOpen
+      ? { kind: "preview" }
+      : null;
+  const selectedTarget =
+    record?.selected === null
+      ? null
+      : ((record &&
+          availableTargets.find((t) =>
+            sameAgentArtifactTarget(t, record.selected),
+          )) ??
+        fallbackTarget);
   const previewSelected = !otherSelected && selectedTarget?.kind === "preview";
   const previewOwner = agentPreviewControllerOwner({
     browseOwner,

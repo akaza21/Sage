@@ -223,6 +223,7 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
     ...acpHistory,
     retentionIncomplete: acpRetentionIncomplete,
   });
+  const pendingPrompt = acpActions.pendingPrompt?.trim();
   const boundSession =
     acpPage?.sessions.find(
       (session) => session.id === acpPage.currentSessionId,
@@ -307,7 +308,11 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         sessionId={acpPage?.currentSessionId ?? null}
         descriptionId={`${composerFieldId}-description`}
         disabledReasonId={`${composerFieldId}-disabled-reason`}
-        text={acpActions.pendingPrompt ? "" : composerText}
+        text={
+          pendingPrompt && (composerText ?? "").trim() === pendingPrompt
+            ? ""
+            : composerText
+        }
         attachedContext={attachedContext}
         pasteSession={selectedSession}
         imagePreviews={imagePreviews}
@@ -318,7 +323,9 @@ export function ChatSurface({ chatId }: { chatId?: string } = {}) {
         enabled={composerEnabled && !firstSendPending}
         sendBlocked={sendBlocked}
         actionBusy={actionBusy || firstSendPending}
-        activeTurn={Boolean(activeAcpTurn) || firstSendPending}
+        activeTurn={
+          Boolean(activeAcpTurn || acpActions.pendingPrompt) || firstSendPending
+        }
         onStop={
           firstSendPending
             ? () => useWorkbenchStore.setState({ pendingFirstSend: null })

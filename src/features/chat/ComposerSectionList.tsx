@@ -2,6 +2,7 @@ import { Fragment } from "react";
 import type { AvailableAcpCommand } from "../../services/acpCommandsDesktop";
 import type { ComposerMenuSection } from "./composerMenuSections";
 import { composerMenuRow } from "./composerMenuRow";
+import { SlashCommandIcon } from "./SlashCommandIcon";
 
 export function ComposerMenuSections({
   sections,
@@ -40,6 +41,7 @@ export function ComposerMenuSections({
                       onClick: () => onPick(row.command, ""),
                     },
                     {
+                      icon: <SlashCommandIcon name={row.command.name} />,
                       text: `/${row.command.name}`,
                       hint: row.command.inputHint,
                       description: row.command.description ?? undefined,

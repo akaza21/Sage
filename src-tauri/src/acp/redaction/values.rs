@@ -221,22 +221,27 @@ fn quoted_flag(input: &str, start: usize) -> Option<(usize, usize)> {
     let attached = (end == start + 2
         && matches!(&bytes[start..end], b"-p" | b"-P" | b"-u" | b"-U"))
         || attached_short_value(&input[start..end]);
-    if !attached && !is_sensitive_prose_flag(&input[start..end]) {
-        return None;
-    }
     let mut value = end;
     while value < bytes.len() && bytes[value].is_ascii_whitespace() {
         value += 1;
     }
-    quote_at(bytes, value)?;
-    Some((
-        if attached && end == value {
-            start
-        } else {
-            value
-        },
-        value,
-    ))
+    let attached_here = attached && end == value;
+    if !attached_here && !is_sensitive_prose_flag(&input[start..end]) {
+        return None;
+    }
+    let (quote, _) = quote_at(bytes, value)?;
+    if !attached_here && &input[start..end] == "-p" {
+        let rest = &input[value + 1..];
+        let inner = rest.split_once(quote as char).map_or(rest, |(v, _)| v);
+        if inner.contains('/')
+            || inner.contains('\\')
+            || inner.starts_with('.')
+            || inner.starts_with('-')
+        {
+            return None;
+        }
+    }
+    Some((if attached_here { start } else { value }, value))
 }
 
 fn value_end(input: &str, start: usize, mode: PathMode) -> (usize, bool, bool) {

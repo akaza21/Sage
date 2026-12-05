@@ -1,4 +1,6 @@
-use super::{BrowserTab, BrowserTabs, admit_url, browsing_history::BrowsingHistory};
+use super::{
+    BrowserTab, BrowserTabs, admit_url, browsing_history::BrowsingHistory, history::HistoryFinish,
+};
 
 impl<T> BrowserTabs<T> {
     pub(super) fn finish_navigation(
@@ -28,18 +30,23 @@ impl<T> BrowserTabs<T> {
         if url.is_some_and(|url| admit_url(url).is_err()) {
             return false;
         }
-        tab.fallback_url = tab.history.finish(navigation_id, url);
+        let outcome = tab.history.finish(navigation_id, url);
+        let traversed = matches!(outcome, HistoryFinish::Traversed);
+        tab.fallback_url = match outcome {
+            HistoryFinish::Retry(retry) => Some(retry),
+            HistoryFinish::NewVisit | HistoryFinish::Traversed => None,
+        };
         if tab.history.take_failure() {
             tab.last_error = Some("Back or Forward could not reach the saved page");
             tab.loading = false;
         } else if tab.fallback_url.is_none() {
             let previous = std::mem::replace(&mut tab.committed_url, url.map(str::to_owned));
-            // A reload, a redirect back to the page already shown, or
-            // entering the address already shown is not a new visit,
-            // unless that page's own visit was never recorded (it failed
-            // to load, say, or a full queue dropped it).
+            // A reload, a Back/Forward traversal, a redirect back to the page
+            // already shown, or entering the address already shown is not a new
+            // visit, unless that page's own visit was never recorded.
             if let Some(url) = url
                 && visit
+                && !traversed
                 && (previous.as_deref() != Some(url) || tab.visited_url.as_deref() != Some(url))
             {
                 let queued = self.browsing_history.record_visit(label, url, None);
@@ -67,12 +74,24 @@ impl<T> BrowserTabs<T> {
         {
             return false;
         }
-        tab.fallback_url = tab.history.same_document(url);
+        let outcome = tab.history.same_document(url);
+        let traversed = matches!(outcome, HistoryFinish::Traversed);
+        tab.fallback_url = match outcome {
+            HistoryFinish::Retry(retry) => Some(retry),
+            HistoryFinish::NewVisit | HistoryFinish::Traversed => None,
+        };
         if tab.history.take_failure() {
             tab.last_error = Some("Back or Forward could not reach the saved page");
             tab.loading = false;
         } else if tab.fallback_url.is_none() {
-            record_same_document(&self.browsing_history, label, tab, url);
+            if !traversed {
+                record_same_document(&self.browsing_history, label, tab, url);
+            } else if tab.visited_url.is_some() && tab.visited_url == tab.committed_url {
+                let queued =
+                    self.browsing_history
+                        .record_same_document(label, url, tab.title.as_deref());
+                tab.visited_url = queued.then(|| url.to_owned());
+            }
             tab.committed_url = Some(url.to_owned());
             tab.loading = false;
         } else {

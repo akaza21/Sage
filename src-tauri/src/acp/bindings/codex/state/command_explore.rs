@@ -4,6 +4,7 @@
 use serde_json::{Map, Value};
 
 use crate::acp::bindings::codex::incoming::sanitize_hiding_paths;
+use crate::acp::redaction::text::reply_text;
 
 const MAX_ACTIONS: usize = 8;
 const PHRASE_CHARS: usize = 120;
@@ -42,7 +43,7 @@ pub(crate) fn classify(actions: &Value) -> Option<CommandExplore> {
                 match action
                     .get("query")
                     .and_then(Value::as_str)
-                    .and_then(display)
+                    .and_then(display_query)
                 {
                     Some(query) => format!("Search {query}"),
                     None => "Search files".to_owned(),
@@ -71,6 +72,26 @@ fn phrase(action: &Map<String, Value>, verb: String) -> String {
         Some(path) => format!("{verb} in {path}"),
         None => verb,
     }
+}
+
+fn display_query(value: &str) -> Option<String> {
+    if value.contains('\0') {
+        return None;
+    }
+    let flat: String = value
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .take(PHRASE_CHARS)
+        .collect();
+    let shown = reply_text(flat.trim());
+    let shown = shown.trim();
+    (!shown.is_empty()).then(|| shown.to_owned())
 }
 
 fn display(value: &str) -> Option<String> {

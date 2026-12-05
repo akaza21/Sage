@@ -254,12 +254,7 @@ export function AgentChatPanes({
         {toolbarNode
           ? createPortal(
               <div className="agent-chat-center__header">
-                <AgentTaskHeader
-                  tab={null}
-                  draft
-                  chatCount={chatIds.length}
-                  snapshot={null}
-                />
+                <AgentTaskHeader tab={null} draft snapshot={null} />
               </div>,
               toolbarNode,
             )
@@ -312,7 +307,6 @@ export function AgentChatPanes({
       paneIds={split || displayedIds.some(isSideChatId) ? displayedIds : null}
       focusedId={focusedId}
       focusedSnapshot={focusedSnapshot}
-      chatCount={chatIds.length}
       sessionChromeById={sessionChromeById}
       splitPercent={splitPercent}
       navigationCollapsed={navigationCollapsed}

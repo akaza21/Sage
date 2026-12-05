@@ -88,8 +88,8 @@ describe("TerminalContextMenu", () => {
       focus: vi.fn(),
       hasSelection: () => false,
     };
-    (el as unknown as { __t: unknown }).__t = [term, () => true];
     document.body.append(el);
+    const cleanupMount = mountTerminalExtras(el, term, "s3", () => true);
     const event = new MouseEvent("contextmenu", {
       bubbles: true,
       cancelable: true,
@@ -103,6 +103,7 @@ describe("TerminalContextMenu", () => {
     expect(
       await screen.findByRole("menu", { name: "Terminal actions" }),
     ).toBeInTheDocument();
+    cleanupMount();
     el.remove();
   });
 });

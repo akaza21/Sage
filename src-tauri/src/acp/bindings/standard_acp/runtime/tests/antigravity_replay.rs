@@ -1643,7 +1643,7 @@ fn real_native_resource_mapper_resolves_slash_prefixed_windows_paths_for_reads_a
     assert!(matches!(
         &init_batch.events()[0],
         AdapterEvent::Initialized { capabilities }
-            if capabilities.collaboration_event_projection && !capabilities.child_transcript_read
+            if capabilities.collaboration_event_projection && capabilities.child_transcript_read
     ));
 
     let open = h
@@ -2102,7 +2102,7 @@ fn subagent_permission_request_supports_approve_and_decline_and_blocks_unapprove
         .expect("approved subagent completion");
     assert!(completed.events().iter().any(|ev| matches!(
         ev,
-        AdapterEvent::Item {
+        AdapterEvent::ChildThreadItem {
             lifecycle: ItemLifecycle::Completed,
             payload: NormalizedPayload::Collaboration {
                 operation: Some(op),
@@ -2202,7 +2202,7 @@ fn subagent_permission_request_supports_approve_and_decline_and_blocks_unapprove
         .expect("late completed after decline");
     assert!(late.events().iter().any(|ev| matches!(
         ev,
-        AdapterEvent::Item {
+        AdapterEvent::ChildThreadItem {
             lifecycle: ItemLifecycle::Completed,
             payload: NormalizedPayload::Collaboration {
                 operation: Some(op),
@@ -2216,7 +2216,7 @@ fn subagent_permission_request_supports_approve_and_decline_and_blocks_unapprove
     assert!(late.events().contains(&AdapterEvent::IgnoredLate));
     assert!(!late.events().iter().any(|ev| matches!(
         ev,
-        AdapterEvent::Item {
+        AdapterEvent::ChildThreadItem {
             payload: NormalizedPayload::Collaboration { agent_states, .. },
             ..
         } if agent_states.as_slice().iter().any(|(_, state)| state.as_str() == "completed")

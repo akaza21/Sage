@@ -39,7 +39,7 @@ pub(super) fn tools(developer: bool) -> Vec<Value> {
             }
             let description = match name {
                 "listSurfaces" => "List available chat browser tabs and authenticated sidebar Pinned Apps without waking dormant WebViews.",
-                "openTab" => "Open a visible HTTP(S) browser tab when no tab is attached and no matching pinned app exists in listSurfaces.",
+                "openTab" => "Open a visible HTTP(S) browser tab when no tab is attached and no matching pinned app exists in listSurfaces. Returns tab metadata only; call snapshotPage afterward to read page text and handles.",
                 "navigate" => "Navigate the target tab or interactive pinned app (same-origin only) to an HTTP(S) URL.",
                 "snapshotPage" => "Capture bounded page text and interactive element handles from the target tab or pinned app.",
                 "act" => "Act on a snapshotPage handle with flat action fields (action.kind, handle, ...). Needs interactive access on pinned apps.",

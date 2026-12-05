@@ -3,14 +3,16 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
+    codex_protocol::ChildTextRole,
     contract::{BoundedVec, SafeText},
     intent::{ExternalId, NormalizedPayload},
-    lifecycle::ToolState,
+    lifecycle::{ItemLifecycle, ToolState, TurnState},
 };
 use sage_core::limits::LIMITS;
 
-use super::super::sanitize::normalized_label_text;
+use super::super::sanitize::{normalized_label_text, normalized_text};
 use super::decode::{lifecycle_for_tool, parse_tool_state, transition_tool};
+use super::events::{extract_collaboration_output, is_async_launch_ack};
 use super::{AdapterEvent, MAX_TRACKED_TOOLS, StandardAcpTranslator, TranslationError};
 use sage_acp_protocol::contract::RequiredText;
 
@@ -68,6 +70,7 @@ struct CollaborationTrack {
     label: SafeText<512>,
     message: Option<SafeText<16384>>,
     model: Option<SafeText<256>>,
+    async_launched: bool,
 }
 
 struct CollaborationInput {
@@ -140,13 +143,33 @@ impl StandardAcpTranslator {
             label,
             message: parsed.message,
             model: parsed.model,
+            async_launched: false,
         };
-        let event = collaboration_event(id, &track)?;
+        let mut events = vec![collaboration_event(id, &track)?];
+        let turn_id = child_key(id, "turn")?;
+        events.push(AdapterEvent::ChildTurnStatus {
+            child_thread_id: id.clone(),
+            child_turn_id: turn_id.clone(),
+            status: TurnState::Running,
+        });
+        if let Some(prompt) = &track.message {
+            events.push(AdapterEvent::ChildLiveItem {
+                child_thread_id: id.clone(),
+                child_turn_id: turn_id,
+                item_id: child_key(id, "prompt")?,
+                role: Some(ChildTextRole::User),
+                lifecycle: ItemLifecycle::Completed,
+                tool_state: None,
+                payload: NormalizedPayload::Text {
+                    text: SafeText::new("text", prompt.as_str())?,
+                },
+            });
+        }
         self.structural
             .collaborations
             .tracks
             .insert(id.as_str().to_owned(), track);
-        Ok(Some(vec![event]))
+        Ok(Some(events))
     }
 
     pub(super) fn try_collaboration_update(
@@ -202,19 +225,50 @@ impl StandardAcpTranslator {
                 changed = true;
             }
         }
-        if !changed {
+        let output = extract_collaboration_output(update);
+        if next == ToolState::Completed && output.as_deref().is_some_and(is_async_launch_ack) {
+            track.async_launched = true;
+            changed = true;
+        }
+        if !changed && output.is_none() {
             return Ok(Some(vec![AdapterEvent::IgnoredDuplicate]));
         }
         if next != current {
             transition_tool(current, next)?;
             track.state = next;
         }
-        let event = collaboration_event(id, &track)?;
+        let mut events = vec![collaboration_event(id, &track)?];
+        let turn_id = child_key(id, "turn")?;
+        if let Some(raw_output) = output
+            && !is_async_launch_ack(&raw_output)
+            && let Ok(text) = normalized_text::<262_144>("text", &raw_output)
+        {
+            events.push(AdapterEvent::ChildLiveItem {
+                child_thread_id: id.clone(),
+                child_turn_id: turn_id.clone(),
+                item_id: child_key(id, "result")?,
+                role: Some(ChildTextRole::Assistant),
+                lifecycle: lifecycle_for_tool(track.state),
+                tool_state: None,
+                payload: NormalizedPayload::Text { text },
+            });
+        }
+        if track.state.is_terminal() && !track.async_launched {
+            events.push(AdapterEvent::ChildTurnStatus {
+                child_thread_id: id.clone(),
+                child_turn_id: turn_id,
+                status: match track.state {
+                    ToolState::Completed => TurnState::Completed,
+                    ToolState::Failed => TurnState::Failed,
+                    _ => TurnState::Cancelled,
+                },
+            });
+        }
         self.structural
             .collaborations
             .tracks
             .insert(id.as_str().to_owned(), track);
-        Ok(Some(vec![event]))
+        Ok(Some(events))
     }
 }
 
@@ -276,21 +330,39 @@ fn parse_collaboration_input(
     }))
 }
 
+fn child_key(id: &ExternalId, suffix: &str) -> Result<ExternalId, TranslationError> {
+    let base = id.as_str();
+    let max_base = 512 - suffix.len() - 1;
+    let prefix = &base[..base.len().min(max_base)];
+    Ok(RequiredText::new(
+        "externalItemId",
+        format!("{prefix}:{suffix}"),
+    )?)
+}
+
 fn collaboration_event(
     id: &ExternalId,
     track: &CollaborationTrack,
 ) -> Result<AdapterEvent, TranslationError> {
-    let agent_state = match track.state {
-        ToolState::Pending | ToolState::InProgress | ToolState::WaitingForApproval => "running",
-        ToolState::Completed => "completed",
-        ToolState::Failed => "errored",
-        ToolState::Cancelled | ToolState::Declined => "interrupted",
+    let agent_state = if track.async_launched {
+        "running"
+    } else {
+        match track.state {
+            ToolState::Pending | ToolState::InProgress | ToolState::WaitingForApproval => "running",
+            ToolState::Completed => "completed",
+            ToolState::Failed => "errored",
+            ToolState::Cancelled | ToolState::Declined => "interrupted",
+        }
     };
     let agent = SafeText::new("agentKey", id.as_str())?;
-    Ok(AdapterEvent::Item {
+    Ok(AdapterEvent::ChildThreadItem {
         external_key: id.clone(),
-        lifecycle: lifecycle_for_tool(track.state),
-        tool_state: None,
+        lifecycle: if track.async_launched {
+            ItemLifecycle::Streaming
+        } else {
+            lifecycle_for_tool(track.state)
+        },
+        child_thread_id: id.clone(),
         payload: NormalizedPayload::Collaboration {
             label: SafeText::new("label", "Subagent")?,
             message: track.message.clone(),

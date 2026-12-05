@@ -1,0 +1,87 @@
+import {
+  boundedIdentifier,
+  decimalU64Counter,
+  safeOrdinal,
+} from "../../../domain/guards";
+import type { AcpChatPage, AcpItem, TurnProjection } from "../../../domain/acp";
+import type { ProjectRootSummary } from "../../../domain/workbench";
+
+type SummaryRoot = Pick<ProjectRootSummary, "id" | "name" | "ordinal">;
+
+export function projectRootLabels(
+  roots: readonly SummaryRoot[],
+): Readonly<Record<string, string>> {
+  const counts = new Map<string, number>();
+  for (const root of roots)
+    counts.set(root.name, (counts.get(root.name) ?? 0) + 1);
+  return Object.fromEntries(
+    roots.map((root) => [
+      root.id,
+      (counts.get(root.name) ?? 0) > 1
+        ? `${root.name} (root ${root.ordinal + 1})`
+        : root.name,
+    ]),
+  );
+}
+
+export function projectRootLabelKey(roots: readonly SummaryRoot[]): string {
+  return roots
+    .map((root) => `${root.id}\0${root.name}\0${root.ordinal}`)
+    .join("\n");
+}
+
+const boundedId = (value: unknown): value is string =>
+  boundedIdentifier(value) !== null;
+
+const canonicalCounter = (value: unknown): value is string =>
+  decimalU64Counter(value, { allowZero: true }) !== null;
+
+export function validTurnOwner(
+  page: AcpChatPage,
+  turn: TurnProjection,
+): boolean {
+  return (
+    [page.projectId, page.chatId, turn.id, turn.sessionId].every(boundedId) &&
+    canonicalCounter(turn.runtimeEpoch) &&
+    safeOrdinal(turn.ordinal) !== null
+  );
+}
+
+export function itemOwnershipMatches(
+  page: AcpChatPage,
+  turn: TurnProjection,
+  item: AcpItem,
+): boolean {
+  if (
+    !validTurnOwner(page, turn) ||
+    ![item.id, item.projectId, item.chatId, item.sessionId, item.turnId].every(
+      boundedId,
+    ) ||
+    !canonicalCounter(item.runtimeEpoch) ||
+    safeOrdinal(item.ordinal) === null ||
+    !Number.isSafeInteger(item.updatedAt)
+  ) {
+    return false;
+  }
+  const originMatches =
+    (item.origin === "primary" && item.activityId === null) ||
+    (item.origin === "harnessActivity" &&
+      item.activityId !== null &&
+      boundedId(item.activityId) &&
+      turn.activities.some(
+        (activity) =>
+          boundedId(activity.id) &&
+          boundedId(activity.turnId) &&
+          activity.id === item.activityId &&
+          activity.turnId === turn.id,
+      ));
+  return (
+    page.sessions.some((session) => session.id === turn.sessionId) &&
+    item.projectId === page.projectId &&
+    item.chatId === page.chatId &&
+    item.sessionId === turn.sessionId &&
+    item.turnId === turn.id &&
+    item.runtimeEpoch === turn.runtimeEpoch &&
+    originMatches
+  );
+}

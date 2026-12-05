@@ -51,9 +51,9 @@ pub(super) struct ClaudeTitleLaunch {
 impl ClaudeTitleLaunch {
     pub(super) fn capture(spec: &LaunchSpec) -> Self {
         Self {
-            executable: spec.artifact.canonical_absolute_path.clone(),
+            executable: sage_core::win32_path::simplified(&spec.artifact.canonical_absolute_path),
             environment: spec.environment.as_slice().to_vec(),
-            cwd: spec.project_root.as_path().to_owned(),
+            cwd: sage_core::win32_path::simplified(spec.project_root.as_path()),
         }
     }
 

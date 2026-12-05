@@ -825,6 +825,7 @@ mod tests {
                 relative_path: "a".repeat(2000),
                 line_number: 1,
                 column_number: 1,
+                after_file: false,
             },
         );
         assert!(token.is_none());

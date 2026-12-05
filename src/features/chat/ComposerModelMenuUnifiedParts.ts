@@ -57,13 +57,14 @@ export function collectStarredEntries(
       harness.id === selectedHarnessId
         ? currentChoices
         : (cachedHarnessModels(harnessModelIdentity(harness)) ?? []);
-    const nameById = new Map(known.map((m) => [m.id, m.name]));
     for (const modelId of ids) {
       entries.push({
         harness,
         bindingKey: key,
         modelId,
-        label: composerModelName(nameById.get(modelId) ?? modelId),
+        label: composerModelName(
+          known.find((m) => m.id === modelId)?.name ?? modelId,
+        ),
       });
     }
   }
@@ -87,15 +88,12 @@ export function visibleTabHarnesses(
 export function unavailableSummary(
   harnesses: readonly HarnessDefinition[],
 ): string {
-  let u = 0,
-    n = 0,
-    i = 0;
-  for (const h of harnesses) {
-    if (!isVisibleHarness(h)) continue;
-    if (h.installState === "unavailable") u += 1;
-    else if (h.installState === "notInstalled") n += 1;
-    else if (h.installState === "installing") i += 1;
-  }
+  const c = (st: string) =>
+    harnesses.filter((h) => isVisibleHarness(h) && h.installState === st)
+      .length;
+  const u = c("unavailable"),
+    n = c("notInstalled"),
+    i = c("installing");
   return [
     u && `${u} harness${u === 1 ? "" : "es"} unavailable`,
     n && `${n} not installed`,
@@ -105,18 +103,20 @@ export function unavailableSummary(
     .join(" · ");
 }
 
-export function emptyModelsMessage(harness: HarnessDefinition | null): string {
-  if (!harness) return "No models available for this harness";
-  if (harness.installState === "notInstalled")
-    return `${harness.name} isn't installed`;
-  if (harness.installState === "installing")
-    return `Installing ${harness.name}…`;
-  if (harness.installState === "detecting") return `Checking ${harness.name}…`;
-  if (harness.installState === "unavailable")
-    return harnessUnavailableReason(harness.unavailableReason, harness.name);
-  return harness.accountModelDiscovery
-    ? `No configured provider models available for ${harness.name}`
-    : "No models available for this harness";
+export function emptyModelsMessage(h: HarnessDefinition | null): string {
+  if (!h) return "No models available for this harness";
+  const st = h.installState;
+  return st === "unavailable"
+    ? harnessUnavailableReason(h.unavailableReason, h.name)
+    : st === "notInstalled"
+      ? `${h.name} isn't installed`
+      : st === "installing"
+        ? `Installing ${h.name}…`
+        : st === "detecting"
+          ? `Checking ${h.name}…`
+          : h.accountModelDiscovery
+            ? `No configured provider models available for ${h.name}`
+            : "Models load when the chat starts";
 }
 
 export function moveHorizontalFocus(
@@ -133,9 +133,7 @@ export function moveHorizontalFocus(
   ];
   const n = items.length;
   if (!n) return null;
-  const i = items.indexOf(
-    event.currentTarget.ownerDocument.activeElement as HTMLElement,
-  );
+  const i = items.indexOf(document.activeElement as HTMLElement);
   const next =
     items[
       key === "Home"

@@ -164,6 +164,9 @@ struct ContinuationToken {
     line_number: u32,
     #[serde(rename = "o")]
     column_number: u32,
+    /// Set when resuming after a scanned file frontier rather than mid-file.
+    #[serde(rename = "a", default, skip_serializing_if = "is_zero")]
+    after_file: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,6 +175,7 @@ pub(crate) struct ContinuationCursor {
     pub(crate) relative_path: String,
     pub(crate) line_number: u32,
     pub(crate) column_number: u32,
+    pub(crate) after_file: bool,
 }
 
 fn read_continuation_token(value: &str) -> AppResult<ContinuationToken> {
@@ -184,6 +188,7 @@ fn read_continuation_token(value: &str) -> AppResult<ContinuationToken> {
         || !matches!(token.case_sensitive, 0 | 1)
         || !matches!(token.whole_word, 0 | 1)
         || !matches!(token.use_regex, 0 | 1)
+        || !matches!(token.after_file, 0 | 1)
         || !valid_sha256(&token.filter_hash)
         || !valid_sha256(&token.query_hash)
         || !valid_token_identifier(&token.root_id)
@@ -233,6 +238,7 @@ pub(crate) fn encode_continuation_token(
         relative_path: cursor.relative_path.clone(),
         line_number: cursor.line_number,
         column_number: cursor.column_number,
+        after_file: u8::from(cursor.after_file),
     })
     .expect("continuation token serialization is infallible");
     (encoded.len() <= MAX_CONTINUATION_TOKEN_BYTES).then_some(encoded)
@@ -248,6 +254,7 @@ fn continuation_cursor(token: ContinuationToken) -> ContinuationCursor {
         relative_path: token.relative_path,
         line_number: token.line_number,
         column_number: token.column_number,
+        after_file: token.after_file != 0,
     }
 }
 

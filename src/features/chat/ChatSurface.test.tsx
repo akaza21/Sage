@@ -2407,7 +2407,7 @@ describe("ChatSurface ACP resource integration", () => {
       name: "Harness and model",
     });
     expect(
-      within(dialog).getByText("No models available for this harness"),
+      within(dialog).getByText("Models load when the chat starts"),
     ).toBeVisible();
   });
 

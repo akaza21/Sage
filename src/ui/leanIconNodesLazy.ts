@@ -5,10 +5,9 @@ import { lucideIcon as leanIcon } from "./leanIconCore";
 export const ChevronLeft = /* @__PURE__ */ leanIcon("chevron-left", [
   "m15 18-6-6 6-6",
 ]);
-export const CirclePlus = /* @__PURE__ */ leanIcon("circle-plus", [
+export const CircleDot = /* @__PURE__ */ leanIcon("circle-dot", [
   ["circle", { cx: "12", cy: "12", r: "10" }],
-  "M8 12h8",
-  "M12 8v8",
+  ["circle", { cx: "12", cy: "12", r: "1" }],
 ]);
 export const Download = /* @__PURE__ */ leanIcon("download", [
   "M12 15V3",

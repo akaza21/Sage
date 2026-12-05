@@ -353,6 +353,15 @@ export function buildTurnParts(
       {stopped && !finalAnswer && retryHandler && (
         <RetryTurnButton onRetry={retryHandler} />
       )}
+      {terminal &&
+        !stopped &&
+        !finalAnswer &&
+        !failureItem &&
+        turn.items.some((i) => i.toolState === "declined") && (
+          <p className="acp-turn__notice" role="status">
+            Turn ended after a tool permission was declined.
+          </p>
+        )}
       <TurnFailure
         turn={turn}
         onRetry={retryHandler}

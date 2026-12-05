@@ -78,12 +78,32 @@ fn is_generic_execute_title(title: &str) -> bool {
 /// `TerminalExitStatus` spelling (`exitCode`) or the snake-case one agents
 /// that run commands themselves use.
 pub(super) fn command_exit_code(update: &Map<String, Value>) -> Option<i32> {
-    let output = update.get("rawOutput")?.as_object()?;
-    output
-        .get("exitCode")
-        .or_else(|| output.get("exit_code"))?
-        .as_i64()
-        .and_then(|code| i32::try_from(code).ok())
+    if let Some(output) = update.get("rawOutput").and_then(Value::as_object) {
+        return output
+            .get("exitCode")
+            .or_else(|| output.get("exit_code"))?
+            .as_i64()
+            .and_then(|code| i32::try_from(code).ok());
+    }
+    if let Some(raw) = update.get("rawOutput").and_then(Value::as_str)
+        && let (Some(code), _) = super::tool_snapshots::unwrap_command_envelope(raw)
+    {
+        return Some(code);
+    }
+    if let Some(content) = update.get("content").and_then(Value::as_array) {
+        for entry in content {
+            if let Some(text) = entry
+                .get("output")
+                .or_else(|| entry.get("text"))
+                .or_else(|| entry.pointer("/content/text"))
+                .and_then(Value::as_str)
+                && let (Some(code), _) = super::tool_snapshots::unwrap_command_envelope(text)
+            {
+                return Some(code);
+            }
+        }
+    }
+    None
 }
 
 /// A standard ACP `fetch` tool whose raw input carries a query and no URL is

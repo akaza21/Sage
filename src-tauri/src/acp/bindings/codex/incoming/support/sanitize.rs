@@ -145,13 +145,55 @@ fn append_command_output(output: &mut String, value: &str, maximum: usize) -> Op
     Some(())
 }
 
+fn is_quoted_arg(token: &str) -> bool {
+    (token.starts_with('"') && token.ends_with('"') && token.len() >= 2)
+        || (token.starts_with('\'') && token.ends_with('\'') && token.len() >= 2)
+}
+
+fn looks_like_rooted_host_path(rest: &[u8]) -> bool {
+    const PREFIXES: &[&[u8]] = &[
+        b"/Users/",
+        b"/users/",
+        b"/home/",
+        b"/root/",
+        b"/etc/",
+        b"/var/",
+        b"/tmp/",
+        b"/opt/",
+        b"/usr/",
+        b"/bin/",
+        b"/sbin/",
+        b"/lib/",
+        b"/dev/",
+        b"/proc/",
+        b"/mnt/",
+        b"/srv/",
+        b"/private/",
+        b"/Volumes/",
+        b"/System/",
+        b"/Library/",
+        b"/Applications/",
+    ];
+    PREFIXES.iter().any(|prefix| rest.starts_with(prefix))
+        || (rest.len() >= 3 && rest[0] == b'/' && rest[1].is_ascii_alphabetic() && rest[2] == b'/')
+}
+
+fn looks_like_unc_path(rest: &[u8]) -> bool {
+    rest.starts_with(b"\\\\")
+        && rest.len() >= 4
+        && rest[2].is_ascii_alphanumeric()
+        && rest[3..].contains(&b'\\')
+}
+
 /// In prose a session-action command such as `/review` reads as itself;
-/// command output keeps every rooted token private.
+/// command output keeps every rooted host path private while leaving quoted
+/// search/regex patterns readable.
 fn contains_absolute_path(token: &str, prose: bool) -> bool {
     let lower = token.to_ascii_lowercase();
     if lower.contains("file:///") || lower.contains("file://\\\\") {
         return true;
     }
+    let quoted = is_quoted_arg(token);
     let bytes = token.as_bytes();
     for index in 0..bytes.len() {
         let boundary = index == 0
@@ -163,14 +205,16 @@ fn contains_absolute_path(token: &str, prose: bool) -> bool {
             continue;
         }
         let rest = &bytes[index..];
-        if rest.starts_with(b"\\\\")
-            || (rest.starts_with(b"/")
-                && !rest.starts_with(b"//")
-                && !(prose
-                    && crate::acp::redaction::text::paths::is_session_action_command(
-                        rest,
-                        index.checked_sub(1).map(|previous| bytes[previous]),
-                    )))
+        let rooted_slash = rest.starts_with(b"/")
+            && !rest.starts_with(b"//")
+            && !(prose
+                && crate::acp::redaction::text::paths::is_session_action_command(
+                    rest,
+                    index.checked_sub(1).map(|previous| bytes[previous]),
+                ))
+            && (!quoted || looks_like_rooted_host_path(rest));
+        if looks_like_unc_path(rest)
+            || rooted_slash
             || (rest.len() >= 3
                 && rest[0].is_ascii_alphabetic()
                 && rest[1] == b':'

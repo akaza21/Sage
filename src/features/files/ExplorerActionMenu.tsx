@@ -8,7 +8,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { Ellipsis, FolderPlus } from "../../ui/leanIcons";
+import { Copy, Ellipsis, FolderPlus } from "../../ui/leanIcons";
 
 import { useWorkbenchStore } from "../../app/store";
 import { selectOpenProject } from "../../app/workbenchSelectors";
@@ -144,14 +144,14 @@ export function ExplorerActionMenu() {
         onClick={() => {
           keepFocus();
           setOpeningFocus("first");
-          setOpen((current) => !current || row !== null);
+          setOpen((c) => !c || row !== null);
           setRow(null);
         }}
-        onKeyDown={(event) => {
-          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-          event.preventDefault();
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+          e.preventDefault();
           keepFocus();
-          setOpeningFocus(event.key === "ArrowUp" ? "last" : "first");
+          setOpeningFocus(e.key === "ArrowUp" ? "last" : "first");
           setRow(null);
           setOpen(true);
         }}
@@ -182,29 +182,45 @@ export function ExplorerActionMenu() {
           role="menuitem"
           tabIndex={0}
           onClick={() => {
-            closeMenu();
-            void addProjectRoot();
+            if (row && action.kind === "file") {
+              void navigator.clipboard
+                ?.writeText(action.source.relativePath)
+                .catch(() => {});
+              closeMenu();
+            } else {
+              closeMenu();
+              void addProjectRoot();
+            }
           }}
         >
-          <FolderPlus size={14} aria-hidden="true" />
-          <span>Add folder root</span>
+          {row && action.kind === "file" ? (
+            <Copy size={14} aria-hidden="true" />
+          ) : (
+            <FolderPlus size={14} aria-hidden="true" />
+          )}
+          <span>
+            {row && action.kind === "file"
+              ? "Copy relative path"
+              : "Add folder root"}
+          </span>
         </button>
         {action.kind === "file" || action.kind === "emptyFolder" ? (
           <>
-            {(() => {
-              const RenameControl =
-                action.kind === "file"
-                  ? RenameFileControl
-                  : RenameFolderControl;
-              return (
-                <RenameControl
-                  source={action.source}
-                  rootName={rootName}
-                  returnFocusRef={anchorRef}
-                  onDialogOpen={() => setOpen(false)}
-                />
-              );
-            })()}
+            {action.kind === "file" ? (
+              <RenameFileControl
+                source={action.source}
+                rootName={rootName}
+                returnFocusRef={anchorRef}
+                onDialogOpen={() => setOpen(false)}
+              />
+            ) : (
+              <RenameFolderControl
+                source={action.source}
+                rootName={rootName}
+                returnFocusRef={anchorRef}
+                onDialogOpen={() => setOpen(false)}
+              />
+            )}
             <TrashResourceControl
               source={action.source}
               kind={action.kind}

@@ -5,7 +5,7 @@ import { MenuPopover } from "../ui/MenuPopover";
 import { pointerPopoverPosition } from "../ui/pointerPopoverPosition";
 
 export interface TerminalClipboardTarget {
-  options?: { theme?: Record<string, string | undefined> };
+  options?: { theme?: Record<string, string | undefined> | object };
   hasSelection?: () => boolean;
   getSelection?: () => string;
   clearSelection?: () => void;
@@ -53,15 +53,16 @@ function pasteClip(term: TerminalClipboardTarget, active: () => boolean): void {
   if (!active()) return;
   void (async () => {
     const text =
-      (await navigator.clipboard?.readText?.().catch(() => "")) ||
       (isTauriRuntime()
         ? await invokeNative<string>("read_terminal_clipboard_text").catch(
             () => "",
           )
-        : "");
+        : "") || (await navigator.clipboard?.readText?.().catch(() => ""));
     if (text && active()) term.paste(text);
   })();
 }
+
+let hostRoot: Root | null = null;
 
 export const mountTerminalExtras: TerminalExtrasMounter = (
   el,
@@ -70,6 +71,12 @@ export const mountTerminalExtras: TerminalExtrasMounter = (
   ok,
   kill,
 ) => {
+  if (!hostRoot && typeof document !== "undefined") {
+    hostRoot = createRoot(
+      document.body.appendChild(document.createElement("div")),
+    );
+    hostRoot.render(<TerminalMenuHost />);
+  }
   const nonMac = !/Mac/.test(navigator.platform ?? "");
   term.attachCustomKeyEventHandler?.((e) => {
     if (e.type !== "keydown" || !nonMac || !e.ctrlKey || e.altKey || e.metaKey)
@@ -96,10 +103,6 @@ export const mountTerminalExtras: TerminalExtrasMounter = (
     if (activeMenu?.id === id) setMenu(null);
   };
 };
-
-let hostRoot: Root | null = null;
-const seen = new WeakSet<HTMLElement>();
-let seq = 0;
 
 function TerminalMenuHost() {
   const [m, setState] = useState(activeMenu);
@@ -148,9 +151,8 @@ function TerminalMenuHost() {
 }
 
 const ANSI = "Black,Red,Green,Yellow,Blue,Magenta,Cyan,White".split(",");
-type TermPair = [TerminalClipboardTarget, () => boolean];
 
-function syncTheme(term: TerminalClipboardTarget) {
+export function syncTerminalTheme(term: TerminalClipboardTarget): void {
   if (!term.options) return;
   const s = getComputedStyle(document.documentElement);
   const g = (k: string) => s.getPropertyValue(`--${k}`).trim() || undefined;
@@ -172,32 +174,15 @@ function syncTheme(term: TerminalClipboardTarget) {
 }
 
 if (typeof document !== "undefined") {
-  const syncAll = () => {
-    for (const el of document.querySelectorAll<HTMLElement>(
-      ".terminal-dock__screen",
-    )) {
-      const pair = (el as unknown as { __t?: TermPair }).__t;
-      if (pair) syncTheme(pair[0]);
-    }
-  };
-  const onTerm = (ev: Event) => {
-    const el =
-      ev.target instanceof Element
-        ? ev.target.closest<HTMLElement>(".terminal-dock__screen")
-        : null;
-    const pair =
-      el && !seen.has(el)
-        ? (el as unknown as { __t?: TermPair }).__t
-        : undefined;
-    if (!el || !pair) return;
+  type TermTuple = [TerminalClipboardTarget, () => boolean];
+  const seen = new WeakSet<HTMLElement>();
+  let seq = 0;
+  const attach = (el: HTMLElement | null) => {
+    const pair = el && (el as unknown as { __t?: TermTuple }).__t;
+    if (!pair) return;
+    syncTerminalTheme(pair[0]);
+    if (seen.has(el)) return;
     seen.add(el);
-    if (!hostRoot) {
-      hostRoot = createRoot(
-        document.body.appendChild(document.createElement("div")),
-      );
-      hostRoot.render(<TerminalMenuHost />);
-    }
-    syncTheme(pair[0]);
     mountTerminalExtras(el, pair[0], String(++seq), pair[1], () =>
       el
         .closest(".terminal-dock")
@@ -207,8 +192,15 @@ if (typeof document !== "undefined") {
         ?.click(),
     );
   };
-  document.addEventListener("focusin", onTerm, true);
-  document.addEventListener("contextmenu", onTerm, true);
-  window.addEventListener("sage:theme-change", syncAll);
-  syncAll();
+  const scan = () =>
+    document
+      .querySelectorAll<HTMLElement>(".terminal-dock__screen")
+      .forEach(attach);
+  const onEvent = (ev: Event) =>
+    ev.target instanceof Element &&
+    attach(ev.target.closest<HTMLElement>(".terminal-dock__screen"));
+  document.addEventListener("focusin", onEvent, true);
+  document.addEventListener("contextmenu", onEvent, true);
+  window.addEventListener("sage:theme-change", scan);
+  scan();
 }

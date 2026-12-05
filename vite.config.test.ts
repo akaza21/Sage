@@ -452,7 +452,6 @@ const CONSOLIDATED_AGENT_MODULES = [
   "src/workbench/AgentWorkbenchBody.tsx",
   "src/workbench/agentChatRail.ts",
   "src/workbench/agentRailStatusView.ts",
-  "src/workbench/artifactChipStats.ts",
   "src/workbench/LeftSidebar.tsx",
   "src/workbench/useAgentArtifactFollowLifecycle.ts",
 ].sort();
@@ -918,9 +917,10 @@ describe("desktop-native chunk topology", () => {
     expect(graph.initialModules.some((id) => id.endsWith(eligibility))).toBe(
       false,
     );
-    // chatEditSummary and the lazy queued-message rows are not static.
+    // agentEditSummary, chatEditSummary and the lazy queued-message rows are not static.
     for (const module of chatOnly.filter(
       (id) =>
+        !id.endsWith("agentEditSummary.ts") &&
         !id.endsWith("chatEditSummary.ts") &&
         !id.endsWith("ComposerQueuedPrompts.tsx"),
     ))
@@ -928,6 +928,11 @@ describe("desktop-native chunk topology", () => {
         chat.some((id) => id.endsWith(module)),
         module,
       ).toBe(true);
+    expect(
+      chat.some((id) =>
+        id.endsWith("src/features/chat/acp/agentEditSummary.ts"),
+      ),
+    ).toBe(false);
   }, 90_000);
 
   it("keeps the Agent-body reserve separate from the Editor shell", () => {
@@ -1035,6 +1040,12 @@ describe("desktop-native chunk topology", () => {
     expect(artifactStrip).toBeDefined();
     expect(artifactStrip).not.toBe(agentFile);
     expect(artifactStrip).not.toBe(sharedFile);
+    const artifactChipStatsFile = groupedGraph.moduleFiles.get(
+      "src/workbench/artifactChipStats.ts",
+    );
+    expect(artifactChipStatsFile).toBeDefined();
+    expect(artifactChipStatsFile).not.toBe(agentFile);
+    expect(artifactChipStatsFile).not.toBe(sharedFile);
     const resources = "src/workbench/AgentTaskResources.tsx";
     const resourcesFile = groupedGraph.moduleFiles.get(resources);
     expect(groupedGraph.chunkNames.get(resourcesFile!)).toBe(

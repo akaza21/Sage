@@ -219,25 +219,49 @@ pub(super) fn turn_may_have_untracked_workspace_edits(
                 'other'
             ),
             COALESCE(
-                json_extract(i.payload_json, '$.payload.presentation.summary'),
                 json_extract(i.payload_json, '$.payload.inputSummary'),
+                json_extract(i.payload_json, '$.payload.label'),
+                json_extract(i.payload_json, '$.payload.presentation.summary'),
                 json_extract(i.payload_json, '$.payload.title'),
                 json_extract(i.payload_json, '$.inputSummary'),
+                json_extract(i.payload_json, '$.label'),
                 json_extract(i.payload_json, '$.title'),
+                ''
+            ),
+            COALESCE(
+                json_extract(i.payload_json, '$.payload.label'),
+                json_extract(i.payload_json, '$.label'),
                 ''
             )
          FROM items i
          WHERE i.project_id=?1 AND i.chat_id=?2 AND i.session_id=?3 AND i.turn_id=?4
-           AND i.kind IN ('toolCall', 'toolUpdateResult')",
+           AND i.kind IN ('toolCall', 'toolUpdateResult')
+           AND COALESCE(i.tool_state, '') NOT IN ('declined', 'cancelled')",
     )?;
     let rows = statement.query_map(
         rusqlite::params![project_id, chat_id, session_id, turn_id],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        },
     )?;
     for row in rows {
-        let (category, summary) = row?;
+        let (category, summary, label) = row?;
+        let label_lower = label.to_ascii_lowercase();
+        if label_lower.starts_with("sage-browser:")
+            || label_lower.starts_with("mcp__sage-browser__")
+            || matches!(
+                label_lower.as_str(),
+                "websearch" | "web search" | "imageview" | "view image" | "switchmode"
+            )
+        {
+            continue;
+        }
         match category.as_str() {
-            "read" | "search" | "think" | "fetch" => {}
+            "read" | "search" | "think" | "fetch" | "switchMode" => {}
             "edit" if has_structured_diff => {}
             "execute" => {
                 if shell_command_may_mutate(&summary) {
@@ -250,14 +274,52 @@ pub(super) fn turn_may_have_untracked_workspace_edits(
     Ok(false)
 }
 
+/// Strips harmless stderr/null redirections (`2>&1`, `2>/dev/null`, `2>NUL`,
+/// `>/dev/null`) and unwraps outer shell wrappers (`bash -lc "..."`, `cmd /c ...`,
+/// `powershell -Command "..."`) before checking each pipeline segment.
+fn unwrap_shell_command(command: &str) -> String {
+    let mut current = command.trim();
+    for _ in 0..3 {
+        let stripped = current
+            .strip_prefix("bash -lc ")
+            .or_else(|| current.strip_prefix("bash -c "))
+            .or_else(|| current.strip_prefix("sh -lc "))
+            .or_else(|| current.strip_prefix("sh -c "))
+            .or_else(|| current.strip_prefix("cmd /c "))
+            .or_else(|| current.strip_prefix("cmd /C "))
+            .or_else(|| current.strip_prefix("powershell -Command "))
+            .or_else(|| current.strip_prefix("powershell -NoProfile -Command "))
+            .or_else(|| current.strip_prefix("pwsh -Command "))
+            .or_else(|| current.strip_prefix("pwsh -NoProfile -Command "));
+        let Some(inner) = stripped else { break };
+        let inner = inner.trim();
+        current = if (inner.starts_with('"') && inner.ends_with('"') && inner.len() >= 2)
+            || (inner.starts_with('\'') && inner.ends_with('\'') && inner.len() >= 2)
+        {
+            &inner[1..inner.len() - 1]
+        } else {
+            inner
+        };
+    }
+    current
+        .replace("2>&1", " ")
+        .replace("2>/dev/null", " ")
+        .replace("2> /dev/null", " ")
+        .replace(">/dev/null", " ")
+        .replace("2>NUL", " ")
+        .replace("2>nul", " ")
+        .replace("2>$null", " ")
+}
+
 /// Conservative classifier for shell commands: defaults to `true` (may mutate)
 /// and returns `false` only when every pipeline/chain segment is a known
 /// read-only inspection command without redirection or mutating operators.
 fn shell_command_may_mutate(command: &str) -> bool {
-    let trimmed = command.trim();
+    let cleaned = unwrap_shell_command(command);
+    let trimmed = cleaned.trim();
     if trimmed.is_empty()
         || trimmed.contains('>')
-        || trimmed.contains("`")
+        || trimmed.contains('`')
         || trimmed.contains("$(")
         || trimmed.contains('\n')
     {
@@ -269,9 +331,15 @@ fn shell_command_may_mutate(command: &str) -> bool {
             continue;
         }
         let mut words = seg.split_whitespace();
-        let Some(first) = words.next() else {
+        let Some(mut first) = words.next() else {
             continue;
         };
+        if matches!(first, "command" | "env") {
+            let Some(next) = words.next() else {
+                continue;
+            };
+            first = next;
+        }
         let bin = first
             .rsplit(['/', '\\'])
             .next()
