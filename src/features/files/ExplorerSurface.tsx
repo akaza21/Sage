@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type RefObject,
 } from "react";
 
 import { useEditorSettingsStore } from "../../app/editorSettingsStore";
@@ -30,7 +31,10 @@ import {
 import { ExplorerRow } from "./ExplorerRow";
 import { FileKindIcon } from "./FileKindIcon";
 import {
+  DEFAULT_EXPLORER_VIEWPORT_HEIGHT,
+  EXPLORER_ROW_HEIGHT,
   EXPLORER_ROW_LIMIT,
+  computeExplorerVirtualWindow,
   flattenFileTree,
   type FlattenedFileTree,
 } from "./fileTree";
@@ -47,9 +51,17 @@ const matcherLoaded = import("../../domain/pathGlobMatcher").then(
 const RootTree = memo(function RootTree({
   root,
   tree,
+  scrollTop,
+  viewportHeight,
+  offsetTop,
+  scrollContainerRef,
 }: {
   root: ProjectRootSummary;
   tree: FlattenedFileTree;
+  scrollTop: number;
+  viewportHeight: number;
+  offsetTop: number;
+  scrollContainerRef: RefObject<HTMLDivElement | null>;
 }) {
   const selected = useWorkbenchStore((state) => state.selectedResource);
   const listings = useWorkbenchStore((state) => state.directoryListings);
@@ -103,9 +115,38 @@ const RootTree = memo(function RootTree({
       ? rootResource
       : (nestedTruncatedResource ?? rootResource);
 
+  const { start, end, paddingTop, paddingBottom } =
+    computeExplorerVirtualWindow(
+      tree.entries.length,
+      scrollTop,
+      viewportHeight,
+      offsetTop,
+    );
+  const visibleEntries = tree.entries.slice(start, end);
+
   useEffect(() => {
-    selectedRow.current?.scrollIntoView({ block: "nearest" });
-  }, [selected, tree.entries.length]);
+    if (!selected || selected.rootId !== root.id || !selected.relativePath) {
+      return;
+    }
+    const index = tree.entries.findIndex((entry) =>
+      sameResource(entry.resource, selected),
+    );
+    if (index < 0) return;
+    if (selectedRow.current) {
+      selectedRow.current.scrollIntoView?.({ block: "nearest" });
+      return;
+    }
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const height =
+      container.clientHeight > 0
+        ? container.clientHeight
+        : DEFAULT_EXPLORER_VIEWPORT_HEIGHT;
+    container.scrollTop = Math.max(
+      0,
+      offsetTop + index * EXPLORER_ROW_HEIGHT - Math.floor(height / 2),
+    );
+  }, [selected, tree.entries, root.id, offsetTop, scrollContainerRef]);
 
   return (
     <section className="root-tree">
@@ -152,32 +193,41 @@ const RootTree = memo(function RootTree({
       {listing?.phase === "error" ? (
         <p className="sidebar__empty">{listing.message}</p>
       ) : null}
-      {tree.entries.map((entry) => {
-        const isSelected = sameResource(entry.resource, selected);
-        const key = resourceKey(entry.resource);
-        return (
-          <ExplorerRow
-            key={key}
-            ref={isSelected ? selectedRow : undefined}
-            entry={entry}
-            selected={isSelected}
-            expanded={Boolean(expanded[key])}
-            gitDecoration={git?.ui.gitDecorationAt(
-              git.decorations,
-              entry.resource.relativePath,
-              entry.kind === "directory",
-            )}
-            GitBadge={git?.ui.GitDecorationBadge}
-            onSelectDirectory={selectDirectory}
-            onToggleDirectory={toggleDirectory}
-            onOpenFile={openFile}
-            onContextMenu={openContextMenu}
-          />
-        );
-      })}
+      <div
+        className="root-tree__rows"
+        style={
+          paddingTop || paddingBottom
+            ? { paddingTop, paddingBottom }
+            : undefined
+        }
+      >
+        {visibleEntries.map((entry) => {
+          const isSelected = sameResource(entry.resource, selected);
+          const key = resourceKey(entry.resource);
+          return (
+            <ExplorerRow
+              key={key}
+              ref={isSelected ? selectedRow : undefined}
+              entry={entry}
+              selected={isSelected}
+              expanded={Boolean(expanded[key])}
+              gitDecoration={git?.ui.gitDecorationAt(
+                git.decorations,
+                entry.resource.relativePath,
+                entry.kind === "directory",
+              )}
+              GitBadge={git?.ui.GitDecorationBadge}
+              onSelectDirectory={selectDirectory}
+              onToggleDirectory={toggleDirectory}
+              onOpenFile={openFile}
+              onContextMenu={openContextMenu}
+            />
+          );
+        })}
+      </div>
       {tree.truncated ? (
         <p className="tree__limit">
-          More entries are hidden by the view limit.{" "}
+          Some entries are hidden by the folder safety limit.{" "}
           <button
             type="button"
             onClick={() => void loadDirectory(truncatedResource, true)}
@@ -209,6 +259,7 @@ export function ExplorerSurface() {
   }, [matcher]);
   const trees = useMemo(() => {
     let remaining = EXPLORER_ROW_LIMIT;
+    let estimatedOffsetTop = 0;
     const excluded = matcher?.pathGlobMatcher(filesExclude);
     return project?.roots.map((root) => {
       const tree = flattenFileTree(
@@ -220,9 +271,46 @@ export function ExplorerSurface() {
         excluded,
       );
       remaining -= tree.entries.length;
-      return { root, tree };
+      const offsetTop = estimatedOffsetTop + EXPLORER_ROW_HEIGHT;
+      estimatedOffsetTop =
+        offsetTop + tree.entries.length * EXPLORER_ROW_HEIGHT;
+      return { root, tree, offsetTop };
     });
   }, [project, listings, expanded, hideIgnored, matcher, filesExclude]);
+  const treeRef = useRef<HTMLDivElement>(null);
+  const [scrollState, setScrollState] = useState({
+    scrollTop: 0,
+    viewportHeight: 0,
+  });
+  useEffect(() => {
+    const element = treeRef.current;
+    if (!element) return;
+    const syncHeight = () => {
+      const next = element.clientHeight;
+      setScrollState((current) =>
+        current.viewportHeight === next
+          ? current
+          : { ...current, viewportHeight: next },
+      );
+    };
+    syncHeight();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const handleScroll = useCallback(() => {
+    const element = treeRef.current;
+    if (!element) return;
+    const snapped =
+      Math.floor(element.scrollTop / EXPLORER_ROW_HEIGHT) * EXPLORER_ROW_HEIGHT;
+    const height = element.clientHeight;
+    setScrollState((current) =>
+      current.scrollTop === snapped && current.viewportHeight === height
+        ? current
+        : { scrollTop: snapped, viewportHeight: height },
+    );
+  }, []);
   const fileCreateNotice = useWorkbenchStore((state) => state.fileCreateNotice);
   const folderCreateNotice = useWorkbenchStore(
     (state) => state.folderCreateNotice,
@@ -259,10 +347,24 @@ export function ExplorerSurface() {
             {resourceTrashNotice}
           </p>
         ) : null}
-        <div className="tree" role="tree" aria-label="Project files">
+        <div
+          ref={treeRef}
+          className="tree"
+          role="tree"
+          aria-label="Project files"
+          onScroll={handleScroll}
+        >
           {trees?.length ? (
-            trees.map(({ root, tree }) => (
-              <RootTree key={root.id} root={root} tree={tree} />
+            trees.map(({ root, tree, offsetTop }) => (
+              <RootTree
+                key={root.id}
+                root={root}
+                tree={tree}
+                scrollTop={scrollState.scrollTop}
+                viewportHeight={scrollState.viewportHeight}
+                offsetTop={offsetTop}
+                scrollContainerRef={treeRef}
+              />
             ))
           ) : (
             <div className="explorer-empty">

@@ -18,7 +18,10 @@ import {
 } from "../../domain/keymapRegistry";
 import type { WorkbenchTab } from "../../domain/workbench";
 import { usesMetaModifier } from "../../ui/shortcutLabel";
+import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
 import type { EditorAdapterHandle } from "./EditorAdapter";
+import { MAX_EDITABLE_CONTENT_MIB } from "./editorContent";
+import { isLargeFileContent } from "./largeFileMode";
 import {
   subscribeEditorFocusRequest,
   takeEditorFocusRequest,
@@ -49,8 +52,7 @@ const ImageFileSurface = lazy(() =>
   })),
 );
 
-const LIMIT_EXCEEDED_STATUS =
-  "That edit was not applied: it would make this file larger than 1 MiB, the editor's limit.";
+const LIMIT_EXCEEDED_STATUS = `That edit was not applied: it would make this file larger than ${MAX_EDITABLE_CONTENT_MIB} MiB, the editor's limit.`;
 
 function selectBreadcrumbFolder(rootId: string, dir: string) {
   const s = useWorkbenchStore.getState();
@@ -163,6 +165,8 @@ function TextFileSurface({
   // once this File's editor is on screen, after the render that shows it.
   const editorShown =
     !readOnly && !previewing && editor?.phase === "ready" && !!resource;
+  const largeFile =
+    editor?.phase === "ready" && isLargeFileContent(editor.content);
   // The editor, with the File it was made for, so markers never cross Files.
   const [gutterEditor, setGutterEditor] = useState<
     (GitGutterEditor & { key: string }) | null
@@ -177,7 +181,7 @@ function TextFileSurface({
   useGitGutter(
     gutterEditor?.key === activeResourceKey ? gutterEditor : null,
     resource ?? null,
-    editorShown,
+    editorShown && !largeFile,
   );
   const replaceView =
     !readOnly && gutterEditor?.key === activeResourceKey ? gutterEditor : null;
@@ -308,6 +312,38 @@ function TextFileSurface({
         >
           <MixedEolFileView key={activeResourceKey} resource={resource} />
         </Suspense>
+      );
+    if (editor.kind === "notFound")
+      return (
+        <section
+          className="file-surface resource-document"
+          aria-label={`File editor ${path}`}
+        >
+          <ResourceStateNotice
+            state="idle"
+            title={`${path} was not found on disk`}
+            detail="This file was removed, renamed, or moved outside Sage."
+          >
+            {!readOnly && (
+              <button
+                type="button"
+                className="button button--primary button--compact"
+                onClick={() => useWorkbenchStore.getState().closeTab(tab.id)}
+              >
+                Close tab
+              </button>
+            )}
+            <button
+              type="button"
+              className="button button--compact"
+              onClick={() =>
+                void useWorkbenchStore.getState().loadEditor(resource)
+              }
+            >
+              Retry
+            </button>
+          </ResourceStateNotice>
+        </section>
       );
     return (
       <FileSurfaceResourceState

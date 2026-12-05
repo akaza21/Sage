@@ -12,6 +12,7 @@ import { useWorkbenchStore } from "../../app/store";
 import { resourceKey, sameResource } from "../../domain/resourceIdentity";
 import type { WorkbenchTab } from "../../domain/workbench";
 import { MAX_FIND_QUERY_LENGTH, contentText } from "./editorContent";
+import { isLargeFileContent } from "./largeFileMode";
 import { useEditorExternalWatch } from "./editorExternalWatch";
 import type { EditorAdapterHandle } from "./EditorAdapter";
 import type { FindControl, FindOpenRequest } from "./FileFindBar";
@@ -77,11 +78,13 @@ export function useFileSurfaceModel(
       : null;
   const watchedResource = currentEditor ? resource : undefined;
   const content = currentEditor?.content ?? "";
+  const largeFile = currentEditor ? isLargeFileContent(content) : false;
   useFileEditorLifecycle(controller, {
     resource,
     editor,
     dirty: tab.dirty,
     readOnly,
+    skipPeriodicSnapshot: largeFile,
     loadEditor,
     flushActiveEditor,
     saveActiveEditor,

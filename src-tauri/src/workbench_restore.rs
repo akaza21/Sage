@@ -327,7 +327,58 @@ fn load_tabs(
         )
         .collect::<AppResult<Vec<_>>>()?;
     validate_tab_projection(&tabs)?;
+    let tabs = prune_missing_clean_file_tabs(connection, project_id, roots, tabs)?;
     Ok(tabs)
+}
+
+/// Drops clean persisted File tabs whose backing file no longer exists inside
+/// an available root (Zed/VS Code parity). Dirty tabs and tabs with a durable
+/// recovery buffer are always preserved so unsaved edits are never lost, and
+/// tabs belonging to an unavailable root are kept until the root returns.
+fn prune_missing_clean_file_tabs(
+    connection: &rusqlite::Connection,
+    project_id: &str,
+    roots: &HashMap<&str, &RootRecord>,
+    tabs: Vec<WorkbenchTab>,
+) -> AppResult<Vec<WorkbenchTab>> {
+    if !tabs.iter().any(|tab| tab.kind == "file" && !tab.dirty) {
+        return Ok(tabs);
+    }
+    let mut statement = connection
+        .prepare("SELECT root_id, relative_path FROM editor_buffers WHERE project_id = ?1")
+        .db()?;
+    let buffered: HashSet<(String, String)> = statement
+        .query_map([project_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .db()?
+        .collect::<Result<HashSet<_>, _>>()
+        .db()?;
+    let mut workspaces: HashMap<&str, Option<Workspace>> = HashMap::new();
+    let mut retained = Vec::with_capacity(tabs.len());
+    for tab in tabs {
+        if tab.kind == "file"
+            && !tab.dirty
+            && let Some(resource) = tab.resource.as_ref()
+            && !buffered.contains(&(resource.root_id.clone(), resource.relative_path.clone()))
+            && let Some(root) = roots.get(resource.root_id.as_str())
+        {
+            let workspace = workspaces.entry(root.id.as_str()).or_insert_with(|| {
+                Workspace::open_registered_root(&root.project_id, &root.id, &root.absolute_path)
+                    .ok()
+            });
+            if let Some(workspace) = workspace.as_ref()
+                && matches!(
+                    workspace.root().join(&resource.relative_path).try_exists(),
+                    Ok(false)
+                )
+            {
+                continue;
+            }
+        }
+        retained.push(tab);
+    }
+    Ok(retained)
 }
 
 fn admit_tab_updated_at(value: Option<i64>) -> Option<i64> {
@@ -903,5 +954,80 @@ mod tests {
                 .filter(|tab| tab.kind != "chat")
                 .all(|tab| tab.updated_at != Some(durable))
         );
+    }
+
+    #[test]
+    fn restore_prunes_clean_missing_file_tabs_and_preserves_dirty_ones() {
+        let fixture = Fixture::new();
+        let gone_clean = fixture.folder.join("qa-perf-scratch/big.ts");
+        let gone_dirty = fixture.folder.join("qa-perf-scratch/unsaved.ts");
+        fs::create_dir_all(gone_clean.parent().unwrap()).unwrap();
+        fs::write(&gone_clean, "const x = 1;\n").unwrap();
+        fs::write(&gone_dirty, "const y = 2;\n").unwrap();
+
+        let mut snapshot = fixture.database.bootstrap_snapshot().unwrap();
+        let chat_id = snapshot.tabs[0].id.clone();
+        snapshot.tabs.push(WorkbenchTab {
+            id: "file:gone-clean".into(),
+            kind: "file".into(),
+            title: "big.ts".into(),
+            position: 1,
+            pinned: false,
+            dirty: false,
+            status: None,
+            updated_at: None,
+            finished_at: None,
+            resource: Some(ResourceRef {
+                root_id: fixture.root_id.clone(),
+                relative_path: "qa-perf-scratch/big.ts".into(),
+            }),
+            repository: None,
+            diff_ref: None,
+            browser_url: None,
+            owner_chat_id: None,
+        });
+        snapshot.tabs.push(WorkbenchTab {
+            id: "file:gone-dirty".into(),
+            kind: "file".into(),
+            title: "unsaved.ts".into(),
+            position: 2,
+            pinned: false,
+            dirty: true,
+            status: None,
+            updated_at: None,
+            finished_at: None,
+            resource: Some(ResourceRef {
+                root_id: fixture.root_id.clone(),
+                relative_path: "qa-perf-scratch/unsaved.ts".into(),
+            }),
+            repository: None,
+            diff_ref: None,
+            browser_url: None,
+            owner_chat_id: None,
+        });
+        fixture
+            .database
+            .persist_project_layout(&sage_domain::chat::ProjectLayoutRequest {
+                project_id: fixture.project_id.clone(),
+                tabs: snapshot.tabs,
+                active_tab_id: Some("file:gone-clean".into()),
+                selected_root_id: Some(fixture.root_id.clone()),
+                selected_resource: None,
+            })
+            .unwrap();
+
+        // Both files are deleted externally before next launch.
+        fs::remove_dir_all(fixture.folder.join("qa-perf-scratch")).unwrap();
+
+        let restored = fixture.database.bootstrap_snapshot().unwrap();
+        assert!(
+            !restored.tabs.iter().any(|tab| tab.id == "file:gone-clean"),
+            "clean tab for deleted file should be pruned on restore"
+        );
+        assert!(
+            restored.tabs.iter().any(|tab| tab.id == "file:gone-dirty"),
+            "dirty tab for deleted file must be preserved so unsaved edits are never lost"
+        );
+        assert_eq!(restored.active_tab_id.as_deref(), Some(chat_id.as_str()));
     }
 }

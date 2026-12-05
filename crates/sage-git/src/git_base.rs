@@ -7,10 +7,13 @@ use serde::Serialize;
 
 use crate::{RepositoryBoundary, ensure_success, repository_boundary, workspace::run_git};
 use sage_domain::resource::ResourceRef;
-use sage_workspace::{MAX_EDITABLE_BYTES, Workspace};
+use sage_workspace::Workspace;
 
 /// One `ls-files --stage` record: mode, id, stage and a capped path.
 const MAX_INDEX_RECORD_BYTES: usize = 8 * 1024;
+/// Matches the frontend large-file degradation threshold (2 MiB): larger files
+/// skip Git gutter markers rather than shipping multi-megabyte blobs over IPC.
+pub const MAX_GIT_GUTTER_BASE_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
@@ -61,7 +64,7 @@ pub async fn file_git_base(
     let blob = run_git(
         workspace,
         &["cat-file", "blob", &oid],
-        MAX_EDITABLE_BYTES as usize,
+        MAX_GIT_GUTTER_BASE_BYTES,
     )
     .await?;
     ensure_success(&blob)?;

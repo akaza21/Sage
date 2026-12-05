@@ -227,20 +227,22 @@ fn unavailable_root_and_native_collision_preserve_existing_content() {
 }
 
 #[test]
-fn full_explorer_directory_is_rejected_before_creation() {
+fn directory_with_over_five_hundred_entries_still_allows_file_creation() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let (root, state, project) = fixture();
-        for index in 0..sage_workspace::MAX_DIRECTORY_ENTRIES {
+        for index in 0..505 {
             fs::write(root.join("src").join(format!("{index:03}.txt")), "").unwrap();
         }
-        let error = execute(
+        let created = execute(
             &state,
-            request(&project.id, &project.roots[0].id, "overflow.rs"),
+            request(&project.id, &project.roots[0].id, "beyond500.rs"),
         )
         .await
-        .unwrap_err();
-        assert!(error.to_string().contains("500-entry"));
-        assert!(!root.join("src/overflow.rs").exists());
+        .unwrap();
+        assert!(created.resource_confirmed);
+        assert!(root.join("src/beyond500.rs").exists());
+        assert_eq!(created.parent_listing.entries.len(), 506); // 505 existing + beyond500.rs
+        assert!(!created.parent_listing.truncated);
         fs::remove_dir_all(root).unwrap();
     });
 }

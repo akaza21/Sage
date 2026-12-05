@@ -363,13 +363,17 @@ const drawCursorsWhenSeveral = EditorState.transactionExtender.of(
   },
 );
 
-export function editingExtensions(editing: EditorEditing): Extension {
+export function editingExtensions(
+  editing: EditorEditing,
+  largeFile = false,
+): Extension {
   const modifier = editing.multiCursorModifier;
+  const foldingEnabled = !largeFile && editing.folding;
   return [
     EditorState.allowMultipleSelections.of(true),
     cursorDrawing.of([]),
     drawCursorsWhenSeveral,
-    indentOnInput(),
+    largeFile ? [] : indentOnInput(),
     rectangularSelection(),
     crosshairCursor(),
     dropCursor(),
@@ -382,18 +386,18 @@ export function editingExtensions(editing: EditorEditing): Extension {
           ? event.metaKey
           : event.ctrlKey,
     ),
-    editing.matchBrackets ? bracketMatching() : [],
+    !largeFile && editing.matchBrackets ? bracketMatching() : [],
     editing.autoClosingBrackets
       ? [closeBrackets(), keymap.of(closeBracketsKeymap)]
       : [],
-    editing.folding ? foldGutter() : [],
-    editing.occurrencesHighlight ? occurrences : [],
+    foldingEnabled ? foldGutter() : [],
+    !largeFile && editing.occurrencesHighlight ? occurrences : [],
     keymap.of([
       macBlockComment,
       toggleWordWrapKey,
       ...EDITING_KEYS.filter(
         (binding) =>
-          editing.folding ||
+          foldingEnabled ||
           (binding.id !== "editor.fold" && binding.id !== "editor.unfold"),
       ).map(({ id: _id, ...binding }) => binding),
     ]),

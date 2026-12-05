@@ -29,7 +29,7 @@ export type ActiveEditorState =
       phase: "error";
       resource: ResourceRef;
       message: string;
-      kind?: "mixedLineEndings";
+      kind?: "mixedLineEndings" | "notFound";
     }
   | {
       phase: "ready";
@@ -195,12 +195,22 @@ function createFileEditorController(editor: EditorPort): FileEditorController {
   return {
     loading: (resource) => ({ phase: "loading", resource }),
     failLoad: (resource, error, bridge) => {
-      const kind = (error as { kind?: unknown } | null)?.kind;
+      const message = boundedError(error, 1024, "utf16");
+      const rawKind = (error as { kind?: unknown } | null)?.kind;
+      const kind =
+        rawKind === "mixedLineEndings"
+          ? "mixedLineEndings"
+          : rawKind === "notFound" ||
+              /\b(enoent|os error 2|no such file|cannot find the file|cannot find the path|file not found)\b/i.test(
+                message,
+              )
+            ? "notFound"
+            : undefined;
       bridge.setActiveEditor({
         phase: "error",
         resource,
-        message: boundedError(error, 1024, "utf16"),
-        kind: kind === "mixedLineEndings" ? "mixedLineEndings" : undefined,
+        message,
+        kind,
       });
     },
     load: async (resource, bridge, canCommit = () => true) => {

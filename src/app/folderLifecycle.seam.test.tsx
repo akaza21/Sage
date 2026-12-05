@@ -176,7 +176,7 @@ describe("folder lifecycle public seam", () => {
 
     render(<ExplorerSurface />);
     expect(
-      screen.getByText("More entries are hidden by the view limit."),
+      screen.getByText("Some entries are hidden by the folder safety limit."),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("treeitem", { name: "Open file src/third.ts" }),
@@ -191,7 +191,7 @@ describe("folder lifecycle public seam", () => {
       screen.getByRole("treeitem", { name: "Open file src/second.ts" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText("More entries are hidden by the view limit."),
+      screen.queryByText("Some entries are hidden by the folder safety limit."),
     ).toBeNull();
     expect(listDirectory).toHaveBeenCalledWith(parent);
   });

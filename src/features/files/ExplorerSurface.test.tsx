@@ -547,74 +547,86 @@ function expandedRoots(rootIds: string[]) {
   });
 }
 
-it("shares the view cap across expanded roots and reallocates it after collapse", () => {
+it("virtualizes large expanded trees without truncating entries past 500", () => {
   expandedRoots(["root-a", "root-b"]);
   render(<ExplorerSurface />);
-  const rows = screen.getAllByRole("treeitem");
-  expect(rows).toHaveLength(500);
-  expect(rows[399]).toHaveAttribute(
+  const tree = screen.getByRole("tree", { name: "Project files" });
+  const initialRows = screen.getAllByRole("treeitem");
+  // 800 total flattened rows across two roots, but only the visible window is in the DOM.
+  expect(initialRows.length).toBeGreaterThan(20);
+  expect(initialRows.length).toBeLessThan(80);
+  expect(initialRows[0]).toHaveAttribute(
     "data-resource-key",
-    resourceKey(childResource("root-a", "src/file-398.ts")),
-  );
-  expect(rows[499]).toHaveAttribute(
-    "data-resource-key",
-    resourceKey(childResource("root-b", "src/file-98.ts")),
+    resourceKey(childResource("root-a", "src")),
   );
   expect(
-    screen.getByText(/More entries are hidden by the view limit/),
-  ).toBeInTheDocument();
+    screen.queryByText(/Some entries are hidden by the folder safety limit/),
+  ).not.toBeInTheDocument();
 
-  act(() =>
-    useWorkbenchStore.setState({
-      expandedDirectories: {
-        [resourceKey(childResource("root-b", "src"))]: true,
-      },
-    }),
-  );
-  expect(screen.getAllByRole("treeitem")).toHaveLength(401);
+  // Scrolling deep into the second root mounts entries past the old 500-row wall.
+  tree.scrollTop = 790 * 22;
+  fireEvent.scroll(tree);
   expect(
     screen.getByRole("treeitem", { name: "Open file src/file-398.ts" }),
   ).toHaveAttribute(
     "data-resource-key",
     resourceKey(childResource("root-b", "src/file-398.ts")),
   );
-  expect(
-    screen.queryByText(/More entries are hidden by the view limit/),
-  ).not.toBeInTheDocument();
+  expect(screen.getAllByRole("treeitem").length).toBeLessThan(80);
 });
 
-it("renders no entries from later roots once the shared budget is exhausted", () => {
-  expandedRoots(["root-a", "root-b", "root-c"]);
-  render(<ExplorerSurface />);
-  expect(screen.getAllByRole("treeitem")).toHaveLength(500);
-  expect(
-    screen
-      .getAllByRole("treeitem")
-      .some(
-        (row) =>
-          row.dataset.resourceKey ===
-          resourceKey(childResource("root-c", "src")),
-      ),
-  ).toBe(false);
-  expect(
-    screen.getAllByText(/More entries are hidden by the view limit/),
-  ).toHaveLength(2);
-});
-
-it("preserves all rows and their order for a single root below the cap", () => {
-  expandedRoots(["root-a"]);
-  render(<ExplorerSurface />);
-  expect(
-    screen.getAllByRole("treeitem").map((row) => row.dataset.resourceKey),
-  ).toEqual([
-    resourceKey(childResource("root-a", "src")),
-    ...Array.from({ length: 399 }, (_, index) =>
-      resourceKey(childResource("root-a", `src/file-${index}.ts`)),
+it("keeps DOM bounded when a single folder has 2,000+ entries", () => {
+  const rootId = "root-big";
+  const entries = Array.from({ length: 2_500 }, (_, index) => ({
+    name: `file-${String(index).padStart(4, "0")}.ts`,
+    resource: childResource(
+      rootId,
+      `file-${String(index).padStart(4, "0")}.ts`,
     ),
-  ]);
+    kind: "file" as const,
+    byteLen: 1,
+  }));
+  useWorkbenchStore.setState({
+    project: {
+      id: "project-big",
+      name: "Big",
+      roots: [
+        {
+          id: rootId,
+          name: "Big",
+          ordinal: 0,
+          availability: "available",
+          message: null,
+        },
+      ],
+    },
+    directoryListings: {
+      [resourceKey(childResource(rootId))]: {
+        phase: "ready",
+        value: {
+          resource: childResource(rootId),
+          entries,
+          truncated: false,
+        },
+      },
+    },
+    expandedDirectories: {},
+    selectedResource: null,
+  });
+
+  render(<ExplorerSurface />);
+  const tree = screen.getByRole("tree", { name: "Project files" });
+  expect(screen.getAllByRole("treeitem").length).toBeLessThan(80);
   expect(
-    screen.queryByText(/More entries are hidden by the view limit/),
+    screen.queryByText(/Some entries are hidden by the folder safety limit/),
   ).not.toBeInTheDocument();
+
+  tree.scrollTop = 2_495 * 22;
+  fireEvent.scroll(tree);
+  expect(
+    screen.getByRole("treeitem", { name: "Open file file-2499.ts" }),
+  ).toBeInTheDocument();
+  expect(screen.getAllByRole("treeitem").length).toBeLessThan(80);
 });
 
 it("refreshes open roots and expanded folders and collapses all expanded folders", () => {

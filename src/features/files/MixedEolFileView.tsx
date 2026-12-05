@@ -9,7 +9,8 @@ import type { ResourceRef } from "../../domain/workbench";
 import { getWorkbenchPorts } from "../../ports/workbenchRuntime";
 import { Notice } from "../../ui/Notice";
 import { ResourceStateNotice } from "../../ui/ResourceStateNotice";
-import { MAX_EDITABLE_CONTENT_BYTES } from "./editorContent";
+/** Plain `<textarea>` cap for the read-only mixed-EOL fallback viewer. */
+const MAX_MIXED_EOL_VIEW_BYTES = 1024 * 1024;
 import "./mixed-eol-file-view.css";
 
 export function MixedEolFileView({ resource }: { resource: ResourceRef }) {
@@ -46,9 +47,8 @@ export function MixedEolFileView({ resource }: { resource: ResourceRef }) {
             const file = await editor.readTextFile(resource);
             if (cancelled || requestedVersion !== version) continue;
             setResult({
-              content: truncateUtf8(file.content, MAX_EDITABLE_CONTENT_BYTES),
-              clipped:
-                utf8ByteLength(file.content) > MAX_EDITABLE_CONTENT_BYTES,
+              content: truncateUtf8(file.content, MAX_MIXED_EOL_VIEW_BYTES),
+              clipped: utf8ByteLength(file.content) > MAX_MIXED_EOL_VIEW_BYTES,
             });
           } catch (cause: unknown) {
             if (!cancelled && requestedVersion === version)
