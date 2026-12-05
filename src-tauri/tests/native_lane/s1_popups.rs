@@ -80,7 +80,10 @@ pub fn open(lane: &Lane, opener: &str, script: &str) -> Result<Value, String> {
     lane.evaluate(opener, script, true)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "distinct required inputs; a parameter struct would only rename them"
+)]
 fn popup(
     lane: &Lane,
     site: &Site,

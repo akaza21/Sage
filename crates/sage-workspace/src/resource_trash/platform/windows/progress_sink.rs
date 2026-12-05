@@ -87,7 +87,10 @@ fn same_shell_item_identity(queued_item: &IShellItem, item: &Ref<'_, IShellItem>
         .is_some_and(|comparison| comparison == 0)
 }
 
-#[allow(non_snake_case)]
+#[allow(
+    non_snake_case,
+    reason = "COM interface method names are fixed by the Windows API"
+)]
 impl IFileOperationProgressSink_Impl for TrashProgressSink_Impl {
     fn StartOperations(&self) -> windows::core::Result<()> {
         Ok(())

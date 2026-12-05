@@ -77,7 +77,10 @@ impl SearchEngine {
         found
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "distinct required inputs; a parameter struct would only rename them"
+    )]
     pub(super) fn search_file_after_cursor(
         &self,
         workspace: &Workspace,

@@ -1,6 +1,10 @@
 //! Manual timing of Search on a tree from `scripts/synthetic-tree.mjs`:
 //! `SAGE_SEARCH_BENCH_ROOT=<tree> cargo test --release --lib speed_bench -- --ignored --nocapture`
 
+#![allow(
+    clippy::print_stdout,
+    reason = "benchmark test prints its timing evidence"
+)]
 use std::{
     path::{Path, PathBuf},
     time::Instant,

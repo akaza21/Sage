@@ -48,6 +48,10 @@ fn dev_page(app: &tauri::AppHandle, page: &str) -> io::Result<url::Url> {
 /// Starts the bridge. With `run_directory` (a disposable profile) the run is
 /// published there for the dev server, and a pairing link is printed only
 /// with `SAGE_BRIDGE_PRINT_LINK=1`; without one, the link opens a browser.
+#[allow(
+    clippy::print_stdout,
+    reason = "the developer bridge prints its pairing link to the launching terminal"
+)]
 pub(crate) fn start(app: &tauri::AppHandle, run_directory: Option<&Path>) -> io::Result<()> {
     let mut browser_url = dev_page(app, BRIDGE_PAGE)?;
     let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;

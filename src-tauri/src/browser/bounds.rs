@@ -163,7 +163,7 @@ impl BoundsTarget for NativeTarget<'_> {
                 if state.annotate.placed(&tab_id)
                     && let Err(error) = shown.show()
                 {
-                    eprintln!("browser show failed for {tab_id}: {error}");
+                    tracing::warn!("browser show failed for {tab_id}: {error}");
                 }
             })
             .map_err(|error| error.to_string())

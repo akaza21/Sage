@@ -219,7 +219,7 @@ pub(super) async fn close_webview_on_main_thread(
     let result = wait_for_native_close(receiver, std::time::Duration::from_secs(10)).await;
     if let Err(error) = &result {
         quarantine.mark_failed(&label);
-        eprintln!("browser native close failed: {error}");
+        tracing::warn!("browser native close failed: {error}");
     }
     result
 }

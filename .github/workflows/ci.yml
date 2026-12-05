@@ -1,10 +1,16 @@
 name: CI
 
-# The Linux lanes every pull request and every push to main runs, all of
-# them every time: Vitest and Rust tests read files across the language
-# boundary, so no path rule can safely skip a lane. Windows, macOS, the native
-# budget lane and the desktop packages run after merge (main.yml); a failure
-# there opens an issue.
+# The lanes every pull request and every push to main runs. Pushes to main and
+# schedules run every lane. Pull requests skip lanes their changes cannot
+# affect (the `changes` job): Vitest reads Rust sources across the language
+# boundary, so a Rust change still runs the frontend lanes, while a
+# frontend-only change skips the Rust lanes. Shared manifests, tooling,
+# scripts and workflows run everything, and any path the filter does not know
+# runs everything too. macOS, the native lanes and the desktop packages run
+# after merge (main.yml); a failure there opens an issue.
+#
+# Labels are read from the event that started the run, so add `loc-increase`
+# or `perf` before the push that needs it (or push again after adding it).
 
 on:
   schedule:
@@ -33,10 +39,69 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Changed areas
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      ui: ${{ steps.filter.outputs.ui }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+      - name: Classify the changed paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          rust=false frontend=false ui=false
+          all() { rust=true frontend=true ui=true; }
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            all
+          else
+            # Tree diffs need only the two commits, not their history.
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            git diff --name-only "$BASE_SHA" HEAD > "$RUNNER_TEMP/changed.txt"
+            echo "Changed files: $(wc -l < "$RUNNER_TEMP/changed.txt")"
+            while IFS= read -r file; do
+              case "$file" in
+                package.json | package-lock.json | Cargo.toml | Cargo.lock | \
+                  rust-toolchain.toml | deny.toml | .github/* | scripts/*)
+                  all ;;
+                src-tauri/* | crates/*)
+                  # Vitest and the policy checks read Rust sources.
+                  rust=true frontend=true ;;
+                src/* | tests/ui/* | public/* | index.html | vite.config*.ts | \
+                  playwright.config.ts | tsconfig*.json)
+                  frontend=true ui=true ;;
+                eslint.config.js | knip.json | .dependency-cruiser* | \
+                  .prettierignore | .editorconfig | .gitattributes)
+                  frontend=true ;;
+                *.md | LICENSE | NOTICE | .vscode/* | .gitignore)
+                  ;;
+                *)
+                  echo "Unclassified path $file: running every lane."
+                  all ;;
+              esac
+            done < "$RUNNER_TEMP/changed.txt"
+          fi
+          {
+            echo "rust=$rust"
+            echo "frontend=$frontend"
+            echo "ui=$ui"
+          } | tee -a "$GITHUB_OUTPUT"
+
   security:
     name: Security
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      SAGE_ALLOW_LOC_INCREASE: ${{ contains(github.event.pull_request.labels.*.name, 'loc-increase') && '1' || '0' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -62,12 +127,18 @@ jobs:
 
   frontend:
     name: Frontend and policy
+    needs: changes
     # Only the security job runs on schedules and draft pull requests.
-    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: >-
+      github.event_name != 'schedule' &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     # Vitest runs in its own sharded job below; this job runs the rest of
     # `npm run check` in the same order.
     timeout-minutes: 30
+    env:
+      SAGE_ALLOW_LOC_INCREASE: ${{ contains(github.event.pull_request.labels.*.name, 'loc-increase') && '1' || '0' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -86,10 +157,18 @@ jobs:
       - run: npm run build
       - run: npm run test:web-bundle
       - run: npm run check:policy
+        env:
+          # rust.yml's lint lane installs cargo-modules and enforces the
+          # module-cycle ratchet; this Node lane does not build the crate.
+          SAGE_RUST_CYCLES_ENFORCED_ELSEWHERE: "1"
 
   vitest:
     name: Vitest (${{ matrix.shard }}/3)
-    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    needs: changes
+    if: >-
+      github.event_name != 'schedule' &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     # One unsharded run takes about 5.5 minutes on ubuntu-latest; Vitest
     # splits the files across the three shards, so every file still runs.
@@ -111,7 +190,11 @@ jobs:
 
   playwright-smoke:
     name: Playwright smoke
-    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    needs: changes
+    if: >-
+      github.event_name != 'schedule' &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -128,14 +211,65 @@ jobs:
       - name: Run Playwright browser journey smoke and perf budget tests
         run: npx playwright test tests/ui/agent-turn-journeys.spec.ts tests/ui/chat-performance-budgets.spec.ts
 
-  # Lint, tests, and the browser-bridge and release builds, as three jobs.
-  # After merge calls the same workflow for Windows and macOS.
+  # Lint, tests, and the browser-bridge build (plus the release build on
+  # main), as three jobs. After merge calls the same workflow for Windows and
+  # macOS.
   rust:
     name: Rust
-    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    needs: changes
+    if: >-
+      github.event_name != 'schedule' &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      needs.changes.outputs.rust == 'true'
     uses: ./.github/workflows/rust.yml
     with:
       runners: '["ubuntu-latest"]'
+      # Pull requests skip `cargo check --release`; main keeps it.
+      check_release: ${{ github.event_name == 'push' }}
+
+  # Catches Windows-only compile breaks (cfg(windows) code, windows-sys
+  # features) before merge. It also runs on main so the Windows cache it
+  # restores on pull requests is saved there.
+  windows-check:
+    name: Windows check
+    needs: changes
+    if: >-
+      github.event_name != 'schedule' &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      needs.changes.outputs.rust == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-setup
+      - run: cargo check -p sage --all-targets
+
+  # The browser-backed Windows budget lane, on request: label the pull
+  # request `perf`. After merge runs it on every push to main.
+  perf-budgets:
+    name: Windows perf budgets
+    if: >-
+      github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+      contains(github.event.pull_request.labels.*.name, 'perf')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22.13.0"
+          cache: npm
+      - run: npm ci
+      - name: Provision the bundled Chromium the app smoke CLI tests drive
+        run: npx playwright install chromium
+      - name: Run the Windows budget lane
+        run: npm run test:budgets:windows
 
   merge-gate:
     name: Merge gate
@@ -143,37 +277,65 @@ jobs:
       always() && github.event_name != 'schedule' &&
       (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     needs:
+      - changes
       - security
       - frontend
       - vitest
       - playwright-smoke
       - rust
+      - windows-check
+      - perf-budgets
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every lane
+      - name: Require every lane the changes need
         env:
+          CHANGES: ${{ needs.changes.result }}
           SECURITY: ${{ needs.security.result }}
           FRONTEND: ${{ needs.frontend.result }}
           VITEST: ${{ needs.vitest.result }}
           PLAYWRIGHT_SMOKE: ${{ needs.playwright-smoke.result }}
           RUST: ${{ needs.rust.result }}
+          WINDOWS_CHECK: ${{ needs.windows-check.result }}
+          PERF_BUDGETS: ${{ needs.perf-budgets.result }}
+          NEED_RUST: ${{ needs.changes.outputs.rust }}
+          NEED_FRONTEND: ${{ needs.changes.outputs.frontend }}
+          NEED_UI: ${{ needs.changes.outputs.ui }}
+          NEED_PERF: ${{ contains(github.event.pull_request.labels.*.name, 'perf') }}
         run: |
-          set -euo pipefail
-          require() {
-            test "$2" = "success" || { echo "::error::$1: $2"; exit 1; }
-          }
-          require "Security" "$SECURITY"
-          require "Frontend and policy" "$FRONTEND"
-          require "Vitest" "$VITEST"
-          require "Playwright smoke" "$PLAYWRIGHT_SMOKE"
-          require "Rust" "$RUST"
+          set -uo pipefail
+          failed=0
           {
-            echo "### Verified in this run"
-            echo "- Security: $SECURITY"
-            echo "- Frontend and policy: $FRONTEND"
-            echo "- Vitest: $VITEST"
-            echo "- Playwright smoke: $PLAYWRIGHT_SMOKE"
-            echo "- Rust on Linux (lint, tests, bridge and release): $RUST"
-            echo "- Windows, macOS, the Windows budget lane and the packages run after merge (main.yml)."
+            echo "### Merge gate"
+            echo ""
+            echo "| Lane | Required | Result | Verdict |"
+            echo "| --- | --- | --- | --- |"
           } >> "$GITHUB_STEP_SUMMARY"
+          # A required lane must succeed. A lane the path filter skipped may
+          # pass or be skipped, but never fail or be cancelled.
+          check() {
+            local lane=$1 required=$2 result=$3 verdict=ok
+            if [ "$required" = "true" ]; then
+              [ "$result" = "success" ] || verdict=FAIL
+            else
+              case "$result" in success | skipped) ;; *) verdict=FAIL ;; esac
+            fi
+            echo "| $lane | $required | $result | $verdict |" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$verdict" = "FAIL" ]; then
+              echo "::error::$lane: $result (required: $required)"
+              failed=1
+            fi
+          }
+          check "Changed areas" true "$CHANGES"
+          check "Security" true "$SECURITY"
+          check "Frontend and policy" "$NEED_FRONTEND" "$FRONTEND"
+          check "Vitest" "$NEED_FRONTEND" "$VITEST"
+          check "Playwright smoke" "$NEED_UI" "$PLAYWRIGHT_SMOKE"
+          check "Rust on Linux (lint, tests, bridge)" "$NEED_RUST" "$RUST"
+          check "Windows check" "$NEED_RUST" "$WINDOWS_CHECK"
+          check "Windows perf budgets (perf label)" "$NEED_PERF" "$PERF_BUDGETS"
+          {
+            echo ""
+            echo "macOS, the full Windows Rust lanes, the native lanes and the packages run after merge (main.yml)."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"

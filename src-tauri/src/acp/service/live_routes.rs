@@ -209,6 +209,10 @@ impl AcpService {
     }
 
     #[cfg(test)]
+    #[allow(
+        clippy::print_stderr,
+        reason = "test-only diagnostics surface in captured test output"
+    )]
     pub(crate) fn cancel_codex_turn(
         &self,
         intent: HostCancelIntent,

@@ -1,4 +1,9 @@
 //! Opt-in installed-Pi test: real discovery, RPC, blocking hook and Sage adapter.
+
+#![allow(
+    clippy::print_stderr,
+    reason = "installed-harness tests print evidence into captured test output"
+)]
 use super::*;
 use std::{
     io::{BufRead, BufReader, Read, Write},

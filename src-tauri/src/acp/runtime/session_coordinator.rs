@@ -124,7 +124,7 @@ impl ActivationRecovery {
     // Recovery owns the sole tree lease and activation command; returning it
     // intact prevents a false release while commit status is unresolved.
     #[cfg(test)]
-    #[allow(clippy::result_large_err)]
+    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub(crate) fn into_committed_lease(self) -> Result<SessionTreeLease, Self> {
         if self.committed.is_none() {
             return Err(self);
@@ -229,7 +229,7 @@ impl ActivationRecovery {
     /// launch was never attempted.
     // The error is the sole retained activation authority and must be returned
     // intact when zero-process convergence cannot be proven.
-    #[allow(clippy::result_large_err)]
+    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub(crate) fn shutdown_before_process_launch(self) -> Result<(), Self> {
         let Self {
             coordinator,

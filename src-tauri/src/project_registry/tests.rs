@@ -1,3 +1,9 @@
+#![allow(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "tests print evidence into captured test output"
+)]
+
 use std::{
     fs,
     path::{Path, PathBuf},

@@ -105,6 +105,10 @@ impl BrowserMcpPipeHost {
     }
 }
 
+#[allow(
+    clippy::print_stderr,
+    reason = "the stdio helper process reports its failure on its own stderr before exiting"
+)]
 pub fn run_stdio_helper_if_requested() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() != 1 || args[0] != super::HELPER_ARGUMENT {

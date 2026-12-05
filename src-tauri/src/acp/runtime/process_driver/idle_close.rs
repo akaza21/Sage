@@ -247,7 +247,10 @@ where
     }
 }
 
-#[allow(clippy::type_complexity)]
+#[allow(
+    clippy::type_complexity,
+    reason = "spells out the generic driver types used only at this site"
+)]
 fn candidate_from_source<A, R, T, C>(
     source: IdleCloseBeginState<A, R, T, C>,
     command: CloseSessionCommand,

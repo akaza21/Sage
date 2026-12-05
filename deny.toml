@@ -42,6 +42,9 @@ ignore = true
 
 [bans]
 multiple-versions = "warn"
+deny = [
+    { crate = "tauri", wrappers = ["sage", "tauri-plugin-dialog", "tauri-plugin-fs"], reason = "Only the app shell may depend on Tauri" },
+]
 
 [sources]
 unknown-registry = "deny"

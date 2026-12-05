@@ -274,6 +274,10 @@ mod tests {
         }
     }
 
+    #[allow(
+        clippy::print_stderr,
+        reason = "test helper prints why the optional symlink case is unavailable"
+    )]
     fn create_file_symlink(target: &Path, link: &Path) -> bool {
         #[cfg(unix)]
         {

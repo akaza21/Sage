@@ -194,7 +194,7 @@ impl SessionTreeLease {
 
     // The proof is intentionally returned by value so callers cannot reuse it
     // after a successful durable abort.
-    #[allow(clippy::result_large_err)]
+    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub(crate) fn abort_activation_after_zero_process_blocking_retained(
         &mut self,
         command: crate::acp::store::AbortActivationCommand,

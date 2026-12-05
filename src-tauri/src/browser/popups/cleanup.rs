@@ -172,7 +172,7 @@ pub(super) fn expire_unacknowledged(app: &AppHandle) {
                 .unwrap_or_default();
             for (id, label) in expired {
                 if let Err(error) = close_popup(&app, &state, id, &label).await {
-                    eprintln!("browser popup deadline close failed: {error}");
+                    tracing::warn!("browser popup deadline close failed: {error}");
                 }
             }
         }

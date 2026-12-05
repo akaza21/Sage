@@ -32,7 +32,7 @@ impl SessionCoordinator {
     /// only after that commit is authoritative.
     // The one-shot proof is retained in the error until durable recovery,
     // publication, and scheduler release all complete.
-    #[allow(clippy::result_large_err)]
+    #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub(crate) fn recover_runtime_after_zero_process_retained(
         &self,
         owner: RuntimeOwner,

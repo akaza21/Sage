@@ -1,3 +1,8 @@
+#![allow(
+    clippy::print_stdout,
+    reason = "tests print evidence into captured test output"
+)]
+
 use super::*;
 use serde_json::json;
 use std::path::PathBuf;

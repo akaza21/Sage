@@ -87,7 +87,7 @@ impl DiscoveryState {
     }
 
     /// A rediscovery keeps the last full result until it finishes.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "used only by tests"))]
     pub(super) fn apply_presence(&self, discovered: Vec<InstalledHarness>) {
         self.apply_presence_with_sources(
             discovered
@@ -116,7 +116,7 @@ impl DiscoveryState {
 
     /// Admits one present harness as soon as its probe answered, while the
     /// others are still being probed.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "used only by tests"))]
     pub(super) fn apply_probed(&self, registry: &BindingRegistry, probed: &InstalledHarness) {
         self.apply_probed_with_source(registry, probed, DiscoverySource::Path);
     }
@@ -141,7 +141,7 @@ impl DiscoveryState {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), allow(dead_code, reason = "used only by tests"))]
     pub(super) fn apply(&self, registry: &BindingRegistry, discovered: Vec<InstalledHarness>) {
         self.apply_with_sources(
             registry,

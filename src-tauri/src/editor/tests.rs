@@ -1,3 +1,8 @@
+#![allow(
+    clippy::print_stdout,
+    reason = "tests print timing evidence into captured test output"
+)]
+
 use std::{
     fs,
     path::{Path, PathBuf},

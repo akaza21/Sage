@@ -1,5 +1,11 @@
 //! Run it with `npm run test:native-lane` on Windows.
 
+#![allow(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "the native-lane integration harness reports its results on the console"
+)]
+
 #[cfg(windows)]
 mod annotate;
 #[cfg(windows)]

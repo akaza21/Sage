@@ -169,7 +169,10 @@ where
         self.candidate.parts.park_after_zero(token).await;
     }
 
-    #[allow(clippy::type_complexity)]
+    #[allow(
+        clippy::type_complexity,
+        reason = "spells out the generic driver types used only at this site"
+    )]
     pub(crate) fn converge_zero(
         self,
         token: u64,

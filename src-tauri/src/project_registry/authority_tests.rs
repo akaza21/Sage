@@ -1,3 +1,8 @@
+#![allow(
+    clippy::print_stderr,
+    reason = "tests print skip notices into captured test output"
+)]
+
 use super::*;
 
 #[cfg(windows)]

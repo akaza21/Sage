@@ -162,11 +162,22 @@ windows-sys = { version = "=0.61.2", default-features = false, features = [
   "Win32_System_Threading",
 ] }
 
+# cargo-machete reads source `use` paths, so it cannot see dependencies that
+# exist only to enable features. Each entry must be such a crate, never a
+# genuinely unused one.
+[workspace.metadata.cargo-machete]
+# `aes` is declared only to turn on its `zeroize` feature for the AES key
+# schedule used through `aes-gcm` (see the `aes` workspace dependency above).
+ignored = ["aes"]
+
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
+allow_attributes_without_reason = "deny"
 dbg_macro = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
 todo = "deny"
 
 [profile.dev]

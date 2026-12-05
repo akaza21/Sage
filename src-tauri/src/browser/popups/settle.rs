@@ -45,7 +45,7 @@ pub(crate) fn settle(
     // With NewWindow set, WebView2 uses the child even if this report fails
     // (wry's own handler has already marked the request handled).
     if let Err(error) = request.set_handled() {
-        eprintln!("browser popup SetHandled failed after SetNewWindow: {error}");
+        tracing::warn!("browser popup SetHandled failed after SetNewWindow: {error}");
     }
     match request.complete() {
         Ok(()) => Settlement::Attached,

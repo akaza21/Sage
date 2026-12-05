@@ -13,7 +13,10 @@ use super::super::{ActivationAbortIntent, CodexActivationDriver, live_recovery::
 
 // Each variant is a unique, non-cloneable recovery authority. Keeping its
 // payload inline makes replacement under the single mutex atomic.
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "short-lived value moved once; boxing would only add an allocation"
+)]
 pub(in crate::acp::service) enum PendingCodexRecovery {
     Activation {
         recovery: crate::acp::runtime::ActivationRecovery,

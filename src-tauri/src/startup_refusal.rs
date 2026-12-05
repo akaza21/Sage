@@ -73,6 +73,10 @@ pub(crate) fn ending(
     }
 }
 
+#[allow(
+    clippy::print_stderr,
+    reason = "a refused launch tells the terminal why before the process exits"
+)]
 pub(crate) fn exit(refusal: Refusal, profile: &LaunchProfile) -> ! {
     let ending = ending(&refusal, profile, crate::profile_handoff::ring);
     eprintln!("{}", ending.stderr);
