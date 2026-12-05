@@ -1,6 +1,6 @@
 import { SlidersHorizontal } from "../ui/leanIcons";
 import { useId, useRef, useState } from "react";
-import { lazyParts } from "../features/chat/lazyParts";
+import { lazyParts } from "../ui/lazyPartsFactory";
 import type * as OptionsPopoverChunk from "./AgentRailOptionsPopover";
 
 const OptionsPopoverPart = lazyParts<typeof OptionsPopoverChunk>(

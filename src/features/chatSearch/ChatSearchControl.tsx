@@ -34,7 +34,7 @@ import {
   type ChatSearchScope,
 } from "./chatSearchScope";
 
-import { lazyParts } from "../chat/lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as PaletteChunk from "./ChatSearchPalette";
 const PalettePart = lazyParts<typeof PaletteChunk>(
   () => import("./ChatSearchPalette"),

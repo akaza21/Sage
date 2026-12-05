@@ -12,7 +12,7 @@ import { selectProjectSwitchBlocked } from "../../app/workbenchSelectors";
 import { Folder, X } from "../../ui/leanIcons";
 import { SearchablePicker } from "../../ui/SearchablePicker";
 import type { MenuPlacement } from "../../ui/menuPopoverPosition";
-import { lazyParts } from "./lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as CreateProjectChunk from "./CreateChatProjectDialog";
 import type { ChatProjectCreation } from "./CreateChatProjectDialog";
 import "./project-scope.css";

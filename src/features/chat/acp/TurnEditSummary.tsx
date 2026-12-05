@@ -9,7 +9,7 @@ import type {
   AgentEditDispositionState,
   TurnProjection,
 } from "../../../domain/acp";
-import { agentDiffKey } from "../../../domain/agentDiff";
+import { agentDiffKey } from "../../../domain/agentDiffIdentity";
 import type { AgentArtifactOpenHandler } from "../../../domain/agentArtifact";
 import { resourceKey } from "../../../domain/resourceIdentity";
 import { isTauriRuntime } from "../../../ports/desktopRuntime";
@@ -143,6 +143,7 @@ export const TurnEditSummary = memo(function TurnEditSummary({
   const fileLabel = summaryIncomplete
     ? `Showing ${count} changed ${noun}`
     : `${count} ${noun} changed`;
+  const openDiff = onOpenInEditor ?? onOpenResource;
   const reviewable = onOpenResource
     ? summary.changes.find(
         (c) => inCurrentSession(c.turn) && editDiffAction(c).resource,
@@ -259,27 +260,25 @@ export const TurnEditSummary = memo(function TurnEditSummary({
                   {!(admitted && counted) && (
                     <FileChangeTotals changes={[change]} />
                   )}
-                  {canAct &&
-                    action.resource &&
-                    (onOpenInEditor || onOpenResource) && (
-                      <button
-                        type="button"
-                        className="acp-file-changes__preview-toggle"
-                        aria-label={`Open diff ${qualifiedLabel}`}
-                        title={action.title}
-                        data-tooltip="Open in Editor"
-                        onClick={() =>
-                          (onOpenInEditor ?? onOpenResource)!(
-                            action.resource!,
-                            change.diffRef ? "diff" : "workingTreeDiff",
-                            { ...owner, sessionId: change.turn.sessionId },
-                            change.diffRef,
-                          )
-                        }
-                      >
-                        <FileText size={12} aria-hidden="true" />
-                      </button>
-                    )}
+                  {canAct && action.resource && openDiff && (
+                    <button
+                      type="button"
+                      className="acp-file-changes__preview-toggle"
+                      aria-label={`Open diff ${qualifiedLabel}`}
+                      title={action.title}
+                      data-tooltip="Open in Editor"
+                      onClick={() =>
+                        openDiff(
+                          action.resource!,
+                          change.diffRef ? "diff" : "workingTreeDiff",
+                          { ...owner, sessionId: change.turn.sessionId },
+                          change.diffRef,
+                        )
+                      }
+                    >
+                      <FileText size={12} aria-hidden="true" />
+                    </button>
+                  )}
                   {canAct && diffKey && (
                     <button
                       type="button"

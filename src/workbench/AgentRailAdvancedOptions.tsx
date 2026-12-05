@@ -10,7 +10,7 @@ import type { MenuSubmenu as MenuSubmenuType } from "../ui/MenuSubmenu";
 import type { SubmenuGrace } from "../ui/submenuGrace";
 import type { AgentRailChatItem, AgentRailProjectGroup } from "./agentChatRail";
 import { sessionRailLive } from "../features/chat/acp/sessionRail";
-import { lazyParts } from "../features/chat/lazyParts";
+import { lazyParts } from "../ui/lazyPartsFactory";
 import type * as RecentChatsChunk from "./AgentRecentChats";
 import type { AgentRailSection as AgentRailSectionType } from "./AgentRailSection";
 import {

@@ -1,5 +1,5 @@
 import { useUiAppearanceStore } from "../../app/uiAppearanceStore";
-import { lazyParts } from "./lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as UsageChunk from "./ComposerUsageContext";
 import type { AcpUsageRequest } from "../../domain/acpUsage";
 import type { ChatUsage } from "./acp/chatUsage";

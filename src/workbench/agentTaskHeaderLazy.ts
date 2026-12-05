@@ -1,4 +1,4 @@
-import { lazyParts } from "../features/chat/lazyParts";
+import { lazyParts } from "../ui/lazyPartsFactory";
 import type * as ResourcesChunk from "./AgentTaskResources";
 import type * as SplitPickerChunk from "./AgentSplitChatPicker";
 

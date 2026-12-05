@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { lazyParts } from "../features/chat/lazyParts";
+import { lazyParts } from "../ui/lazyPartsFactory";
 
 const ChangesSurfacePart = lazyParts(
   () => import("../features/diff/ChangesSurface"),

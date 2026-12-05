@@ -1,6 +1,6 @@
 import { ComposerCommandRefresh } from "./ComposerCommandRefresh";
 import type * as CommandRuntime from "./ComposerCommandRuntime";
-import { lazyParts } from "./lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 import {
   useEffect,
   useLayoutEffect,

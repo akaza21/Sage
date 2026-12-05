@@ -1,161 +1,41 @@
 import { create } from "zustand";
-import {
-  createNewChatDraftSlice,
-  type NewChatDraftSlice,
-} from "./newChatDraftSlice";
+import { createNewChatDraftSlice } from "./newChatDraftSlice";
 
 import { diffCacheKey } from "../domain/diffIdentity";
 import { childResource } from "../domain/resourceIdentity";
-import type {
-  ChatMessage,
-  ArchivedChatSummary,
-  FileChange,
-  ProjectListItem,
-  ProjectRepositoryStatus,
-  ProjectSummary,
-  ResourceRef,
-  WorkbenchTab,
-} from "../domain/workbench";
+import type { ProjectRepositoryStatus } from "../domain/workbench";
 import { desktop } from "../services/desktop";
-import { createEditorSlice, type EditorSlice } from "./editorSlice";
-import {
-  createEditorConflictSlice,
-  type EditorConflictSlice,
-} from "./editorConflictSlice";
-import { createFileCreateSlice, type FileCreateSlice } from "./fileCreateSlice";
-import { createFileRenameSlice, type FileRenameSlice } from "./fileRenameSlice";
-import { createHarnessSlice, type HarnessSlice } from "./harnessSlice";
-import {
-  createResourceTrashSlice,
-  type ResourceTrashSlice,
-} from "./resourceTrashSlice";
-import { createChatSlice, type ChatSlice } from "./chatSlice";
-import {
-  createChatArchiveSlice,
-  type ChatArchiveSlice,
-} from "./chatArchiveSlice";
-import {
-  createChatHandoffSlice,
-  type ChatHandoffSlice,
-} from "./chatHandoffSlice";
-import {
-  createChatOwnershipSlice,
-  type ChatOwnershipSlice,
-} from "./chatOwnershipSlice";
+import { createEditorSlice } from "./editorSlice";
+import { createEditorConflictSlice } from "./editorConflictSlice";
+import { createFileCreateSlice } from "./fileCreateSlice";
+import { createFileRenameSlice } from "./fileRenameSlice";
+import { createHarnessSlice } from "./harnessSlice";
+import { createResourceTrashSlice } from "./resourceTrashSlice";
+import { createChatSlice } from "./chatSlice";
+import { createChatArchiveSlice } from "./chatArchiveSlice";
+import { createChatHandoffSlice } from "./chatHandoffSlice";
+import { createChatOwnershipSlice } from "./chatOwnershipSlice";
 import { matchesProjectIntent, nextProjectGeneration } from "./projectIntent";
 import { hasFileMoveOrTransition } from "./projectProjection";
-import { createProjectSlice, type ProjectSlice } from "./projectSlice";
-import { createResourceSlice, type ResourceSlice } from "./resourceSlice";
-import {
-  createRepositoryCommitSlice,
-  type RepositoryCommitSlice,
-} from "./repositoryCommitSlice";
-import {
-  createRepositoryCheckoutSlice,
-  type RepositoryCheckoutSlice,
-} from "./repositoryCheckoutSlice";
-import {
-  createRepositoryRemoteSlice,
-  type RepositoryRemoteSlice,
-} from "./repositoryRemoteSlice";
-import {
-  createRepositoryMutationSlice,
-  type RepositoryMutationSlice,
-} from "./repositoryMutationSlice";
-import {
-  createRepositoryInventorySlice,
-  type RepositoryInventorySlice,
-} from "./repositoryInventorySlice";
-import {
-  createFileNavigationSlice,
-  type FileNavigationSlice,
-} from "./fileNavigationSlice";
+import { createProjectSlice } from "./projectSlice";
+import { createResourceSlice } from "./resourceSlice";
+import { createRepositoryCommitSlice } from "./repositoryCommitSlice";
+import { createRepositoryCheckoutSlice } from "./repositoryCheckoutSlice";
+import { createRepositoryRemoteSlice } from "./repositoryRemoteSlice";
+import { createRepositoryMutationSlice } from "./repositoryMutationSlice";
+import { createRepositoryInventorySlice } from "./repositoryInventorySlice";
+import { createFileNavigationSlice } from "./fileNavigationSlice";
 import { closeWorkbenchTab } from "./tabClosing";
 import { shareRepositoryStatus } from "./shareRepositoryStatus";
-import { createBrowserSlice, type BrowserSlice } from "./browserSlice";
-import type { SettingsPageId } from "../domain/settingsNavigation";
+import { createBrowserSlice } from "./browserSlice";
+import type {
+  ResourceState,
+  SidebarView,
+  TerminalHandoff,
+  WorkbenchState,
+} from "./storeTypes";
 
-export type SidebarView =
-  "explorer" | "search" | "sourceControl" | "preview" | "outline";
-export type ResourceState<T> =
-  | { phase: "loading" }
-  | { phase: "ready"; value: T }
-  | { phase: "error"; message: string };
-
-/**
- * One pending request to open a chat's project terminal holding unrun input.
- * The composer stores it; only the dock showing that chat and project takes
- * it, opens a new tab and runs it with that tab's keystroke writer, or with
- * null when no tab can open. Left unset at startup: no startup code.
- */
-export type TerminalHandoff = {
-  projectId: string;
-  projectGeneration: string;
-  chatId: string;
-  run: (type: ((text: string) => Promise<void>) | null) => void;
-};
-
-export interface WorkbenchState
-  extends
-    ChatSlice,
-    NewChatDraftSlice,
-    ChatArchiveSlice,
-    ChatHandoffSlice,
-    ChatOwnershipSlice,
-    EditorSlice,
-    EditorConflictSlice,
-    FileCreateSlice,
-    FileRenameSlice,
-    HarnessSlice,
-    ProjectSlice,
-    BrowserSlice,
-    RepositoryCommitSlice,
-    RepositoryCheckoutSlice,
-    RepositoryRemoteSlice,
-    RepositoryInventorySlice,
-    RepositoryMutationSlice,
-    ResourceSlice,
-    ResourceTrashSlice,
-    FileNavigationSlice {
-  phase: "booting" | "ready" | "error";
-  error: string | null;
-  browserClearNotice: string | null;
-  terminalHandoff?: TerminalHandoff | null;
-  projects: ProjectListItem[];
-  unscopedChats: ProjectListItem[];
-  project: ProjectSummary | null;
-  tabs: WorkbenchTab[];
-  archivedChats: ArchivedChatSummary[];
-  activeTabId: string | null;
-  selectedRootId: string | null;
-  selectedResource: ResourceRef | null;
-  sidebarOpen: boolean;
-  sidebarView: SidebarView;
-  sessionId: string | null;
-  messages: ChatMessage[];
-  repositories: ProjectRepositoryStatus;
-  turnChanges: FileChange[];
-  recoveryNotice: string | null;
-  /** The stored workbench layout the native bootstrap carried; read once, at
-   *  the workbench's first paint (workbenchLayoutStorage). */
-  bootstrapWorkbenchLayout?: unknown;
-  composerText: string;
-  sending: boolean;
-  sendRequestGeneration: number;
-  repositoryRefreshing: boolean;
-  repositoryRefreshSuperseded: boolean;
-  repositoryRequestGeneration: number;
-  selectRoot: (rootId: string) => void;
-  activateTab: (
-    tabId: string,
-    submission?: NonNullable<WorkbenchState["pendingFirstSend"]>,
-  ) => Promise<void>;
-  closeTab: (tabId: string) => void;
-  refreshRepository: () => Promise<void>;
-  setSidebarView: (view: SidebarView) => void;
-  toggleSidebar: () => void;
-  openSettings: (page?: SettingsPageId) => Promise<void>;
-}
+export type { ResourceState, SidebarView, TerminalHandoff, WorkbenchState };
 
 const emptyRepositories: ProjectRepositoryStatus = {
   roots: [],

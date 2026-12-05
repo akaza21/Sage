@@ -15,7 +15,7 @@ import { queryQuickOpen } from "../quickOpen/quickOpenGateway";
 import { recentFiles } from "../quickOpen/quickOpenState";
 import { isImeComposing } from "../../ui/imeComposition";
 import type * as SuggestionsChunk from "../../ui/TextFieldSuggestions";
-import { lazyParts } from "./lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 
 const SuggestionsPart = lazyParts<typeof SuggestionsChunk>(
   () => import("../../ui/TextFieldSuggestions"),

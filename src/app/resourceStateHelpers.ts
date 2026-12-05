@@ -5,7 +5,7 @@ import {
 } from "../domain/resourceIdentity";
 import type { ResourceRef } from "../domain/workbench";
 
-import type { ResourceState } from "./store";
+import type { ResourceState } from "./storeTypes";
 
 export function boundedRecordUpdate<V>(
   current: Record<string, V>,

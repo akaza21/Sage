@@ -17,7 +17,7 @@ import { chatAccessCandidates, chatAccessEffective } from "./chatAccessMode";
 import { confirmedComposerModel } from "./inheritedComposerModel";
 import type * as McpChunk from "./ComposerMcpServers";
 import type * as LimitsChunk from "./ComposerUsageLimits";
-import { lazyParts } from "./lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 
 export { LocalHostPopover, ProviderUsagePopover } from "./ProviderUsageRings";
 
@@ -44,29 +44,26 @@ export function ComposerCommandPanel({
     acpProjectionStoreFor(boundChatId),
     (state) => state.page,
   );
+  const isMcp = kind === "mcp";
   // Keep the runtime captured at open; reopening picks a new one.
   const [request] = useState<AcpUsageRequest | null>(() => {
-    const session = page ? currentSession(page) : null;
+    const session = page && currentSession(page);
     const context = currentContext(boundChatId);
-    return !session?.runtimeEpoch || session.residency !== "hot" || !context
-      ? null
-      : {
+    return session?.runtimeEpoch && session.residency === "hot" && context
+      ? {
           ...context.scope,
           projectGeneration: context.commandProjectGeneration,
           sessionId: session.id,
           runtimeEpoch: session.runtimeEpoch,
-        };
+        }
+      : null;
   });
   return (
     <MenuPopover
       id={id}
       role="dialog"
       ariaLabel={
-        notices
-          ? "MCP server status"
-          : kind === "mcp"
-            ? "MCP servers"
-            : "Session status"
+        notices ? "MCP server status" : isMcp ? "MCP servers" : "Session status"
       }
       className="composer__popover composer-command-panel"
       placement="above-start"
@@ -82,7 +79,7 @@ export function ComposerCommandPanel({
           ))}
         </ul>
       ) : null}
-      {kind !== "mcp" ? (
+      {!isMcp ? (
         <SessionStatus page={page} request={request} />
       ) : request || !notices ? (
         <Mcp part="ComposerMcpServers" request={request} />
@@ -102,7 +99,7 @@ function SessionStatus({
   page: AcpChatPage | null;
   request: AcpUsageRequest | null;
 }) {
-  const bid = page ? currentSession(page)?.bindingId : undefined;
+  const bid = page && currentSession(page)?.bindingId;
   const config = page?.sessionConfig;
   const capabilities = useWorkbenchStore(
     (s) => s.harnesses.find((h) => h.bindingId === bid)?.accessModes,
@@ -118,44 +115,40 @@ function SessionStatus({
     config?.modes?.availableModes.map((m) => m.id) ?? null,
   );
   const effective = chatAccessEffective(stored, candidates, chat);
-  const access = candidates.find(({ id }) => id === effective)?.label ?? null;
+  const access = candidates.find(({ id }) => id === effective)?.label;
   const model = confirmedComposerModel(config);
   const context = currentChatUsage(page);
-  const fmt = (n: number) => n.toLocaleString();
-  const rows = (
+  const rows = [
+    ["Model", model?.model],
+    ["Effort", model?.effort],
+    ["Access", access],
     [
-      ["Model", model?.model],
-      ["Effort", model?.effort],
-      ["Access", access],
-      [
-        "Context",
-        context?.contextWindow
-          ? `${fmt(context.totalTokens)} / ${fmt(context.contextWindow)} tokens`
-          : null,
-      ],
-    ] satisfies [string, string | null | undefined][]
-  ).filter((r): r is [string, string] => !!r[1]);
-  return [
-    rows.length ? (
-      <dl key="s" className="composer-command-panel__status">
-        {rows.map(([term, value]) => (
-          <div key={term}>
-            <dt>{term}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
-    ) : (
-      <p key="e" role="status">
-        Status appears once the session is running.
-      </p>
-    ),
-    request && page?.usage ? (
-      <div key="u" className="composer-usage">
-        <Usage part="UsageReport" request={request} />
-      </div>
-    ) : null,
-  ];
+      "Context",
+      context?.contextWindow &&
+        `${context.totalTokens.toLocaleString()} / ${context.contextWindow.toLocaleString()} tokens`,
+    ],
+  ].filter((r): r is [string, string] => !!r[1]);
+  return (
+    <>
+      {rows.length ? (
+        <dl className="composer-command-panel__status">
+          {rows.map(([term, value]) => (
+            <div key={term}>
+              <dt>{term}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p role="status">Status appears once the session is running.</p>
+      )}
+      {request && page?.usage ? (
+        <div className="composer-usage">
+          <Usage part="UsageReport" request={request} />
+        </div>
+      ) : null}
+    </>
+  );
 }
 
 export function McpStatusPopover({

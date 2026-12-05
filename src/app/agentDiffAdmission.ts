@@ -5,7 +5,7 @@ import {
 } from "../domain/agentDiff";
 import { projectAgentEditSummary } from "../features/chat/acp/agentEditSummary";
 import { acpProjectionStoreFor } from "./acpProjectionRegistry";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 import { snapshotProjectionRevision } from "./snapshotProjection";
 
 export { snapshotProjectionRevision } from "./snapshotProjection";

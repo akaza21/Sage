@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useHarnessSignIn } from "../chat/ComposerHarnessMenuExtras";
 import { HarnessLoginAction } from "./HarnessSignInAction";
 import type { ComposerStatusNoticeProps } from "../chat/ComposerStatusNotices";
-import { lazyParts } from "../chat/lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as AuthPickerChunk from "./AcpAuthMethodPicker";
 import { HarnessSignInMenu } from "./HarnessSignInMenu";
 import { harnessesNeedingSignIn, harnessSignInStatus } from "./harnessSignIn";

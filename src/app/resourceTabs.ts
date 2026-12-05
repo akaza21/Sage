@@ -5,7 +5,7 @@ import {
   sameResource,
 } from "../domain/resourceIdentity";
 import type { RepositoryRef, ResourceRef } from "../domain/workbench";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 import type { AgentDiffRef } from "../domain/agentDiff";
 import { agentDiffKey, isSnapshotDiffTab } from "../domain/agentDiffIdentity";
 

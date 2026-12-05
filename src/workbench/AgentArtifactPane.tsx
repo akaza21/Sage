@@ -12,7 +12,7 @@ import { useRetainedElement } from "../ui/useRetainedElement";
 import { agentArtifactAdmitted } from "./agentArtifactAdmission";
 import { AgentArtifactCollapsedPane } from "./AgentArtifactCollapsedPane";
 import { useAgentPaneViewsFor } from "./agentPaneViews";
-import { lazyParts } from "../features/chat/lazyParts";
+import { lazyParts } from "../ui/lazyPartsFactory";
 import { agentPreviewControllerOwner } from "./agentPreviewControllerOwner";
 import {
   useAgentArtifactFollowLifecycle,

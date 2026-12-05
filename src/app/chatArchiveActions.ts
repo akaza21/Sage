@@ -8,7 +8,7 @@ import type {
 import type { ProjectTransitionResult } from "../domain/project";
 import { invokeNative } from "../ports/nativeInvoke";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
-import type { ChatActionReport, ChatRowAction } from "./chatArchiveSlice";
+import type { ChatActionReport, ChatRowAction } from "./storeSliceTypes";
 import {
   commitIdentityChatResult,
   createChatTransitionContext,

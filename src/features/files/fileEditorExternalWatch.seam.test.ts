@@ -13,9 +13,9 @@ import { afterEach, describe, expect, it, vi, onTestFinished } from "vitest";
 
 import { useWorkbenchStore } from "../../app/store";
 
+import { createInjectedEditorWatchDelivery } from "../../domain/editorWatchDelivery";
 import {
   EDITOR_EXTERNAL_WATCH_EVENT,
-  createInjectedEditorWatchDelivery,
   type EditorExternalWatchNotice,
 } from "../../domain/editorWatch";
 import {

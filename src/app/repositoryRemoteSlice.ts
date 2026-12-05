@@ -1,31 +1,15 @@
+import type {
+  RepositoryRemote,
+  RepositoryRemoteAction,
+  RepositoryRemoteError,
+  RepositoryRemoteSlice,
+} from "./storeRepositorySliceTypes";
+export type { RepositoryRemote, RepositoryRemoteAction, RepositoryRemoteError };
 import type { StateCreator } from "zustand";
 
-import type { GitProcessState } from "../domain/workbench";
 import { desktop } from "../services/desktop";
 import { runRepositoryCommand } from "./runRepositoryCommand";
-import type { WorkbenchState } from "./store";
-
-export type RepositoryRemoteAction = "fetch" | "push" | "pull";
-
-export interface RepositoryRemote {
-  rootId: string;
-  remote: string | null;
-  action: RepositoryRemoteAction;
-}
-
-export interface RepositoryRemoteError extends RepositoryRemote {
-  kind: "failed" | "effectUnknown" | "containment";
-  message: string;
-  processState?: GitProcessState;
-}
-
-export interface RepositoryRemoteSlice {
-  repositoryRemote: RepositoryRemote | null;
-  repositoryRemoteError: RepositoryRemoteError | null;
-  fetchRemote: (rootId: string, remote: string) => Promise<boolean>;
-  pullRepository: (rootId: string) => Promise<boolean>;
-  pushRemote: (rootId: string, remote: string) => Promise<boolean>;
-}
+import type { WorkbenchState } from "./storeTypes";
 
 export const createRepositoryRemoteSlice: StateCreator<
   WorkbenchState,

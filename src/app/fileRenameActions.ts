@@ -22,7 +22,7 @@ import {
   remapExpandedResourceHierarchy,
   withoutResourceHierarchy,
 } from "./resourceStateHelpers";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 type Get = () => WorkbenchState;
 type Set = (

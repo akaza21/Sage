@@ -6,7 +6,7 @@ import {
   type QueuedChatPrompt,
 } from "../domain/chatOwnership";
 import { getWorkbenchPorts } from "../ports/workbenchRuntime";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 const queueMutations = new Set<string>();
 

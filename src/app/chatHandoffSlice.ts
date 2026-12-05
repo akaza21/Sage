@@ -1,3 +1,4 @@
+import type { ChatHandoffSlice } from "./storeSliceTypes";
 import type { StateCreator } from "zustand";
 
 import {
@@ -5,11 +6,7 @@ import {
   type ChatHandoffIntent,
 } from "../domain/chatHandoff";
 import { matchesProjectIntent } from "./projectIntent";
-import type { WorkbenchState } from "./store";
-
-export interface ChatHandoffSlice {
-  handoffChat: (intent: ChatHandoffIntent) => Promise<boolean>;
-}
+import type { WorkbenchState } from "./storeTypes";
 
 function matchesHandoffSource(
   state: WorkbenchState,

@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { Check } from "./leanIcons";
 import { PickerLogo } from "./PickerLogo";
-import type { SearchablePickerOption } from "./SearchablePicker";
+import type { SearchablePickerOption } from "./searchablePickerTypes";
 
 export const PickerOption = memo(function PickerOption({
   active,

@@ -16,7 +16,7 @@ import { snapshotProjectionRevision } from "./snapshotProjection";
 import { snapshotTabIsPresent } from "./snapshotTabPresence";
 import { issueRequestIntent, matchesRequestIntent } from "./projectIntent";
 import { boundedResourceStateUpdate } from "./resourceStateHelpers";
-import type { WorkbenchState } from "./store";
+import type { WorkbenchState } from "./storeTypes";
 
 /** One immutable read; never retries automatically on streaming projection updates. */
 export async function runLoadAgentDiff(

@@ -1,5 +1,5 @@
 import { useEffect, type ComponentProps } from "react";
-import { lazyParts } from "./lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as Runtime from "./ComposerCommandRuntime";
 import type { FirstCommandHold } from "./slashCommandTurn";
 import { draftShownFor } from "../../app/newChatDraftSlice";

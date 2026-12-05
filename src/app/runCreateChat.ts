@@ -15,13 +15,10 @@ import {
   validateTransitionIntent,
 } from "./projectIntent";
 import { currentProjectLayout } from "./projectProjection";
-import type { WorkbenchState } from "./store";
+import type { CreateChatResult } from "./storeSliceTypes";
+import type { WorkbenchState } from "./storeTypes";
 
-export type CreateChatResult =
-  | { status: "confirmed"; chatId: string }
-  | { status: "confirmed-in-other-project" }
-  | { status: "not-created" }
-  | { status: "unconfirmed"; reconcile?: () => Promise<CreateChatResult> };
+export type { CreateChatResult };
 
 const CREATE_CHAT_FAILED = "Could not create the chat. Try again.";
 const NO_PROJECT_ERROR = "Open a project before starting a new chat.";

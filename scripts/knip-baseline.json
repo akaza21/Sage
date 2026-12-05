@@ -1,5 +1,5 @@
 {
-  "count": 165,
+  "count": 161,
   "entries": [
     "export:src/app/PerfDiagnosticsOverlay.tsx:PerfDiagnosticsPanel",
     "export:src/app/acpProjectionCache.ts:MAX_CACHED_ACP_BYTES",
@@ -17,7 +17,6 @@
     "export:src/app/uiAppearanceStore.ts:RESOLVED_BG_STORAGE_KEY",
     "export:src/app/uiAppearanceStore.ts:RESOLVED_THEME_STORAGE_KEY",
     "export:src/app/uiAppearanceStore.ts:projectUiAppearance",
-    "export:src/domain/agentDiff.ts:MAX_AGENT_DIFFS_PER_TURN",
     "export:src/domain/attachedContext.ts:MAX_BROWSER_PAGE_TEXT_BYTES",
     "export:src/domain/attachedContext.ts:MAX_OUTGOING_IMAGE_BYTES",
     "export:src/domain/attachedContext.ts:parseArtifactAnnotationContext",
@@ -92,11 +91,8 @@
     "type:src/domain/acp.ts:AcpConfigOption",
     "type:src/domain/acp.ts:AcpMutationIntent",
     "type:src/domain/acp.ts:AcpReviewTarget",
-    "type:src/domain/acp.ts:AcpRewindCapability",
-    "type:src/domain/acp.ts:AcpRewindEffects",
     "type:src/domain/acp.ts:AcpSessionConfig",
     "type:src/domain/acp.ts:AnswerUserInputResponse",
-    "type:src/domain/acp.ts:ConfigRevision",
     "type:src/domain/acp.ts:PermissionState",
     "type:src/domain/acpMcp.ts:McpAuth",
     "type:src/domain/acpSessionAction.ts:AcpReviewTarget",

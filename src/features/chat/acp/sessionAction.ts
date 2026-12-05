@@ -10,7 +10,7 @@ import type {
   AcpActionOrigin,
   AcpActionOutcome,
   AcpActionState,
-} from "./acpActionController";
+} from "./acpActionTypes";
 import { typedError } from "./acpSessionActions";
 import { currentSession } from "./acpTurnState";
 import { currentNonterminalTurn } from "./currentNonterminalTurn";

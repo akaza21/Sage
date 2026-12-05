@@ -27,7 +27,7 @@ import type {
   AgentToolLaunch,
   AgentToolRequest,
 } from "../../shared/state/agentToolsContext";
-import { lazyParts } from "../chat/lazyParts";
+import { lazyParts } from "../../ui/lazyPartsFactory";
 import type * as ImportChunk from "../chat/ImportedHistory";
 import "./agent-tool-panel.css";
 import { useAgentChangesState } from "../../shared/state/agentChangesState";
