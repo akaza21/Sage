@@ -41,6 +41,41 @@ type DesktopCodeSplitting = Exclude<
   boolean | undefined
 >;
 
+function exactSrcModuleRegex(modules: readonly string[]): RegExp {
+  const body = modules
+    .map((entry) =>
+      entry
+        .replace(/^src\//u, "")
+        .replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+        .replace(/\//gu, "[\\\\/]"),
+    )
+    .join("|");
+  return new RegExp(`src[\\\\/](?:${body})$`);
+}
+
+export const CHAT_SETUP_MODULES = [
+  "src/ports/chatAccessChanges.ts",
+  "src/app/chatAccessDrafts.ts",
+  "src/app/chatEffortDraft.ts",
+  "src/app/newChatDraftActions.ts",
+  "src/app/newChatDraftNavigation.ts",
+  "src/app/runCreateChat.ts",
+  "src/app/sessionAccessActions.ts",
+  "src/features/chat/ChatAccessDraftSelection.tsx",
+  "src/features/chat/ChatAccessSelection.tsx",
+  "src/features/chat/ChatAccessView.tsx",
+  "src/features/chat/ChatSessionHeader.tsx",
+  "src/features/chat/DraftEffortControl.tsx",
+  "src/features/chat/HarnessBlockNotice.tsx",
+  "src/features/chat/NewChatDraftSurface.tsx",
+  "src/features/chat/SessionWorkingPill.tsx",
+  "src/features/chat/chatAccessChoice.ts",
+  "src/features/chat/chatAccessIcons.ts",
+  "src/features/chat/chatAccessMode.ts",
+  "src/features/chat/endedSession.ts",
+  "src/features/chat/harnessBlockReason.ts",
+] as const;
+
 export const DESKTOP_NATIVE_CODE_SPLITTING_GROUPS: NonNullable<
   DesktopCodeSplitting["groups"]
 > = [
@@ -106,7 +141,7 @@ export const DESKTOP_NATIVE_CODE_SPLITTING_GROUPS: NonNullable<
     // Sharing its tiny controllers avoids request/import overhead while
     // keeping all of them outside Agent and Editor startup. First-send
     // project ownership and handoff retain their own bounded dynamic entry.
-    test: /src[\\/](?:ports[\\/]chatAccessChanges\.ts|app[\\/](?:newChatDraft(?:Actions|Navigation)|runCreateChat|sessionAccessActions|chat(?:AccessDrafts|EffortDraft))\.ts|features[\\/]chat[\\/](?:(?:chatAccess(?:Mode|Icons|Choice)|endedSession|harnessBlockReason)\.ts|(?:ChatAccess(?:Draft)?(?:Selection|View)|HarnessBlockNotice|NewChatDraftSurface|DraftEffortControl|ChatSessionHeader|SessionWorkingPill)\.tsx))$/,
+    test: exactSrcModuleRegex(CHAT_SETUP_MODULES),
   },
   {
     name: "codemirror-deps",
