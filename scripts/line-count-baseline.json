@@ -1,0 +1,30 @@
+{
+  "areas": {
+    "rust-app": {
+      "production": 254831,
+      "test": 217269
+    },
+    "rust-crates": {
+      "production": 33145,
+      "test": 18402
+    },
+    "frontend-src": {
+      "production": 129107,
+      "test": 162911
+    },
+    "frontend-css": {
+      "production": 23836,
+      "test": 0
+    },
+    "playwright": {
+      "production": 0,
+      "test": 36835
+    },
+    "scripts": {
+      "production": 13015,
+      "test": 7893
+    }
+  },
+  "totalProduction": 453934,
+  "totalTest": 443310
+}
