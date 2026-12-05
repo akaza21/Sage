@@ -11,8 +11,7 @@
   text-align: center;
 }
 
-.resource-state__icon,
-.placeholder-surface__icon {
+.resource-state__icon {
   display: grid;
   width: 32px;
   height: 32px;
@@ -118,8 +117,7 @@
 }
 
 @media (forced-colors: active) {
-  .resource-state__icon,
-  .placeholder-surface__icon {
+  .resource-state__icon {
     border-color: CanvasText;
     color: CanvasText;
     background: Canvas;
