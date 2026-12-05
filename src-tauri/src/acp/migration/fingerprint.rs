@@ -108,29 +108,7 @@ impl SchemaClass {
     /// Every schema from v18 on, which opens and verifies in place: the
     /// later migrations only add to it.
     pub(super) fn is_v18_or_later(self) -> bool {
-        matches!(
-            self,
-            Self::CurrentV18
-                | Self::CurrentV19
-                | Self::CurrentV20
-                | Self::CurrentV21
-                | Self::CurrentV22
-                | Self::CurrentV23
-                | Self::CurrentResumeLink
-                | Self::CurrentTitleSource
-                | Self::CurrentSessionFactsTurnIndex
-                | Self::CurrentOperationTerminalIndex
-                | Self::CurrentTurnUndoIntentIndexes
-                | Self::CurrentImportedHistory
-                | Self::CurrentSessionCapabilities
-                | Self::CurrentSignInEvidenceIndexes
-                | Self::CurrentAgentFileWrites
-                | Self::CurrentCatalogCapabilities
-                | Self::CurrentTurnUsageLimitReset
-                | Self::CurrentDelegationAndLimits
-                | Self::CurrentPrivateProjects
-                | Self::CurrentChildThreadStates
-        )
+        self.has_reached(Self::CurrentV18)
     }
 
     pub(super) fn is_legacy(self) -> bool {

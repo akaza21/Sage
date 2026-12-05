@@ -1,5 +1,6 @@
 use super::*;
 use std::thread;
+use std::time::Duration;
 pub(crate) static PROCESS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn fixture(scenario: &str) -> Command {
@@ -36,7 +37,7 @@ fn finish(request: &mut TitleRequest) -> Option<String> {
 #[test]
 fn isolated_rpc_accepts_only_a_title_with_all_resources_disabled() {
     let _process = PROCESS_LOCK.lock().unwrap();
-    let mut request = TitleRequest::start(
+    let mut request = start(
         fixture("success"),
         "User:\nCheck Sage\nAssistant:\nChecked Sage",
     )
@@ -51,7 +52,7 @@ fn isolated_rpc_accepts_only_a_title_with_all_resources_disabled() {
 #[test]
 fn a_valid_rpc_title_is_collected_before_tree_cleanup_without_sending_eof() {
     let _process = PROCESS_LOCK.lock().unwrap();
-    let mut request = TitleRequest::start(fixture("eof-error"), "first exchange").unwrap();
+    let mut request = start(fixture("eof-error"), "first exchange").unwrap();
     assert_eq!(
         finish(&mut request).as_deref(),
         Some("Check Sage chat titles")
@@ -63,7 +64,7 @@ fn a_valid_rpc_title_is_collected_before_tree_cleanup_without_sending_eof() {
 fn failures_and_oversize_output_preserve_the_local_fallback() {
     let _process = PROCESS_LOCK.lock().unwrap();
     for scenario in ["nonzero", "malformed", "oversize", "stream-oversize"] {
-        let mut request = TitleRequest::start(fixture(scenario), "first exchange").unwrap();
+        let mut request = start(fixture(scenario), "first exchange").unwrap();
         assert_eq!(
             finish_outcome(&mut request),
             TitleOutcome::Failed,
@@ -96,14 +97,14 @@ fn bounded_exchange_is_sent_once() {
     command.env("TITLE_FIXTURE_DIR", &directory.0);
     let input = "\u{754c}".repeat(1365) + "x";
     assert_eq!(input.len(), 4096);
-    let mut request = TitleRequest::start(command, &input).unwrap();
+    let mut request = start(command, &input).unwrap();
     assert!(finish(&mut request).is_some());
     drop(request);
     let lines = std::fs::read_to_string(directory.0.join("isolated-input.jsonl")).unwrap();
     assert_eq!(lines.lines().count(), 1);
     let prompt: serde_json::Value = serde_json::from_str(lines.trim()).unwrap();
     assert_eq!(prompt["message"], input);
-    assert!(TitleRequest::start(fixture("success"), &"x".repeat(4097)).is_err());
+    assert!(start(fixture("success"), &"x".repeat(4097)).is_err());
 }
 
 #[cfg(windows)]
@@ -118,7 +119,7 @@ fn timeout_and_cancellation_kill_the_whole_process_tree() {
         let directory = Directory::new();
         let mut command = fixture("hang");
         command.env("TITLE_FIXTURE_DIR", &directory.0);
-        let mut request = TitleRequest::start(command, "first exchange").unwrap();
+        let mut request = start(command, "first exchange").unwrap();
         let marker = directory.0.join("child.pid");
         let end = Instant::now() + Duration::from_secs(5);
         while !marker.exists() {

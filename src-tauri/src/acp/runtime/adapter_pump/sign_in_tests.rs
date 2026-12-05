@@ -31,11 +31,7 @@ fn goal_active_response_mismatch_reaches_sqlite_only_after_client_verification()
             "id":codex_request_id(&start),"result":{"thread":{"id":"external-session"}}
         })), &Mapper).unwrap();
         codex.enable_observed_goal_for_test();
-        let prompt = codex.command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Inspect only").unwrap(),
-            client_message_id: message(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        }).unwrap();
+        let prompt = codex.command(prompt_cmd("Inspect only", message(), sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly)).unwrap();
         let intent = session_intent().bind_turn(ActiveTurnIntent {
             turn_id: turn("one"), external_turn_id: None, client_message_id: message(),
         });

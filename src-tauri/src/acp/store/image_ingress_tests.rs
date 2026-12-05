@@ -18,38 +18,26 @@ const PNG: &str =
 
 struct NoResources;
 
-impl standard_acp::translator::ResourceMapper for NoResources {
-    fn map_absolute(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        Err(UnavailableResourceReason::Foreign)
-    }
-}
-
-impl codex::ResourceMapper for NoResources {
+impl crate::acp::bindings::adapter::ResourceMapper for NoResources {
     fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
         Err(UnavailableResourceReason::Foreign)
     }
 }
 
-struct TestDir(std::path::PathBuf);
+struct TestDir(sage_test_support::temp_dir::TestTempDir);
 
 impl TestDir {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("sage-image-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        Self(sage_test_support::temp_dir::TestTempDir::new(
+            "sage-image-test",
+        ))
     }
 }
 
 #[test]
 fn claude_acp_image_chunk_survives_sqlite_chat_reload() {
     let mut translator = standard_acp::translator::StandardAcpTranslator::new(
-        standard_acp::profile_for("claude-code").unwrap(),
+        standard_acp::profile_for("antigravity").unwrap(),
         "image-session",
     )
     .unwrap();

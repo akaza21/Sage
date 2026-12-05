@@ -3,11 +3,9 @@
 
 use std::{
     ffi::OsString,
-    io::{BufRead, BufReader, Read, Write},
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
+    path::Path,
+    process::Command,
     sync::{Mutex, mpsc},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -19,13 +17,15 @@ use sage_core::limits::LIMITS;
 use sage_domain::harness::ModelOption;
 
 use crate::acp::{
-    bindings::standard_acp::surface::command_list::MAX_COMMANDS, command_placement::place_commands,
-    process::graceful_exit, slash_commands::AvailableCommand,
+    bindings::{
+        native_probe::{LineProbe, exchange_lines, lock},
+        standard_acp::surface::command_list::MAX_COMMANDS,
+    },
+    command_placement::place_commands,
+    slash_commands::AvailableCommand,
 };
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
-/// Startup output before the reply is small; this bounds a misbehaving CLI.
-const PROBE_BYTES: u64 = 4 * 1024 * 1024;
 const REQUEST_ID: &str = "sage-model-probe";
 const SETTINGS_ID: &str = "sage-settings-probe";
 const USAGE_ID: &str = "sage-usage-probe";
@@ -217,88 +217,26 @@ fn configured_mode(settings: Option<&Value>) -> Option<&'static str> {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn profile_directory(environment: &[(OsString, OsString)]) -> Option<PathBuf> {
-    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    environment
-        .iter()
-        .find(|(name, _)| name == key)
-        .map(|(_, value)| PathBuf::from(value))
-        .filter(|path| path.is_absolute() && path.is_dir())
-}
-
 type ProbeReplies = (Value, Option<Value>, Option<Value>);
 
 /// `None` when the CLI could not be started; otherwise the `initialize` reply,
 /// the `get_settings` reply, and the `get_usage` reply when Claude Code gave them.
 fn run(executable: &Path, environment: &[(OsString, OsString)]) -> Option<Option<ProbeReplies>> {
     let mut command = Command::new(executable);
-    command
-        .args(SDK_ARGS)
-        .args(PROBE_ARGS)
-        .env_clear()
-        .envs(environment.iter().cloned())
-        .current_dir(profile_directory(environment)?)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(sage_process::console::CREATION_FLAGS);
-    }
-    let mut child = command.spawn().ok()?;
-    let stdout = child.stdout.take();
-    let mut stdin = child.stdin.take();
-    let (sender, receiver) = mpsc::sync_channel(4);
-    if let Some(stdout) = stdout {
-        thread::spawn(move || {
-            let lines = BufReader::new(stdout.take(PROBE_BYTES)).lines();
-            // Reads on past the answers (within the bound) so a CLI still finishing after
-            // them never blocks on a full or closed pipe.
-            for answer in lines.map_while(Result::ok).filter_map(|line| answer(&line)) {
-                let _ = sender.try_send(answer);
-            }
-        });
-    }
+    command.args(SDK_ARGS).args(PROBE_ARGS);
     let request = |id: &str, body: Value| json!({"type": "control_request", "request_id": id, "request": body});
-    let written = stdin.as_mut().is_some_and(|stdin| {
-        writeln!(
-            stdin,
-            "{}",
-            request(REQUEST_ID, json!({"subtype": "initialize"}))
-        )
-        .and_then(|()| {
-            writeln!(
-                stdin,
-                "{}",
-                request(SETTINGS_ID, json!({"subtype": "get_settings"}))
-            )
-        })
-        .and_then(|()| {
-            writeln!(
-                stdin,
-                "{}",
-                request(USAGE_ID, super::bridge::usage_read_request())
-            )
-        })
-        .and_then(|()| stdin.flush())
-        .is_ok()
-    });
-    let reply = written.then(|| collect(&receiver)).flatten();
-    // Never a bare kill: closing stdin ends Claude Code's stream-json input,
-    // and `graceful_exit` leaves it the grace to save a refreshed sign-in.
-    thread::spawn(move || {
-        let mut child = child;
-        drop(stdin);
-        graceful_exit::exit_or_kill(&mut child, Instant::now() + graceful_exit::EXIT_GRACE)
-    });
-    Some(reply)
+    let requests = [
+        request(REQUEST_ID, json!({"subtype": "initialize"})),
+        request(SETTINGS_ID, json!({"subtype": "get_settings"})),
+        request(USAGE_ID, super::bridge::usage_read_request()),
+    ];
+    let probe = LineProbe {
+        environment,
+        requests: &requests,
+        capacity: 4,
+        answer,
+    };
+    exchange_lines(command, probe, collect)
 }
 
 type Answer = (&'static str, Option<Value>);

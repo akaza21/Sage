@@ -13,14 +13,14 @@ use sage_core::limits::LIMITS;
 struct NoResources;
 
 impl ResourceMapper for NoResources {
-    fn map_absolute(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
+    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
         Err(UnavailableResourceReason::Foreign)
     }
 }
 
 fn opened() -> StandardAcpTranslator {
     let mut translator =
-        StandardAcpTranslator::new(profile_for("gemini-cli").unwrap(), "session-1").unwrap();
+        StandardAcpTranslator::new(profile_for("opencode").unwrap(), "session-1").unwrap();
     translator.begin_prompt("7").unwrap();
     translator
 }

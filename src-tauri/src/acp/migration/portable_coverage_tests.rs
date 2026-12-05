@@ -1,7 +1,6 @@
 use std::{fs, path::PathBuf, time::Duration};
 
 use rusqlite::{Connection, backup::Backup, params};
-use uuid::Uuid;
 
 use crate::project_migration;
 use crate::session_events::SessionEventStore;
@@ -22,7 +21,7 @@ use sage_db::files::remove_synced;
 
 const PENDING_CAPABILITIES: &str = "{\"schemaVersion\":1,\"protocolVersion\":\"pending\",\"newSession\":false,\"resumeSession\":false,\"loadSession\":false,\"closeSession\":false,\"prompt\":false,\"cancel\":false,\"nativeSessionFork\":false,\"activeTurnSteer\":false,\"childConversationProjection\":false,\"childTranscriptRead\":false,\"collaborationEventProjection\":false,\"multiRootExtensionSchemaId\":null,\"modelCount\":0,\"configCount\":0}";
 
-struct TestDir(PathBuf);
+struct TestDir(sage_test_support::temp_dir::TestTempDir);
 
 struct OfflineWalFixture {
     source: SourceSet,
@@ -32,19 +31,13 @@ struct OfflineWalFixture {
 
 impl TestDir {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("sage-portable-migration-{}", Uuid::new_v4()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self(sage_test_support::temp_dir::TestTempDir::new(
+            "sage-portable-migration",
+        ))
     }
 
     fn database(&self) -> PathBuf {
         self.0.join("sage.db")
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

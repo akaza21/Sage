@@ -1,7 +1,7 @@
 //! Only the bridge bytes compiled into Sage can enable the bridge: the bundled
 //! resource, or a profile copy written from those bytes when the resource is absent.
 use std::{
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
 };
@@ -189,11 +189,9 @@ pub(crate) fn matches_install(root: &Path, path: &Path) -> Result<(), Unavailabl
         return Err(Unavailable::Modified);
     }
     let file = std::fs::File::open(path).map_err(|_| Unavailable::Modified)?;
-    let mut bytes = Vec::new();
-    file.take(SOURCE.len() as u64 + 1)
-        .read_to_end(&mut bytes)
+    let bytes = crate::acp::bindings::bounded_read::read_capped(file, SOURCE.len() as u64)
         .map_err(|_| Unavailable::Modified)?;
-    if bytes == SOURCE {
+    if bytes.as_deref() == Some(SOURCE) {
         Ok(())
     } else {
         Err(Unavailable::Modified)

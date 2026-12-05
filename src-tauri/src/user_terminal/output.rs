@@ -16,6 +16,7 @@ pub(super) struct TerminalOutputSink {
     stopped: Arc<AtomicBool>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalOutputSnapshot {
     pub bytes: Vec<u8>,
@@ -89,6 +90,7 @@ impl TerminalOutputSink {
         self.stopped.load(Ordering::Acquire)
     }
 
+    #[cfg(test)]
     pub(super) fn snapshot(&self) -> Result<TerminalOutputSnapshot, TerminalError> {
         let ring = self.ring.lock().map_err(|_| TerminalError::Backend)?;
         Ok(TerminalOutputSnapshot {

@@ -4,10 +4,7 @@ use serde_json::{Map, Value};
 
 use sage_acp_protocol::{
     contract::{BoundedVec, RequiredText, SafeText},
-    intent::{
-        ExternalId, NormalizedPayload, SafeResourceLocation, SafeResourceRef, ToolCategory,
-        UnavailableResourceReason,
-    },
+    intent::{ExternalId, NormalizedPayload, SafeResourceLocation, ToolCategory},
     lifecycle::{ItemLifecycle, ToolState},
 };
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
@@ -57,18 +54,7 @@ const MAX_TRACKED_TOOLS: usize = 512;
 /// Most bytes a text or thought item shows.
 pub(super) const TEXT_BYTES: usize = 262_144;
 
-pub(crate) trait ResourceMapper {
-    /// The absolute native path is transient and must not be retained in errors,
-    /// events, SQLite, or WebView projections.
-    fn map_absolute(
-        &self,
-        absolute_path: &str,
-    ) -> Result<SafeResourceRef, UnavailableResourceReason>;
-
-    fn map_missing_display(&self, _absolute_path: &str) -> Option<SafeResourceRef> {
-        None
-    }
-}
+pub(crate) use crate::acp::bindings::adapter::ResourceMapper;
 
 pub(crate) struct StandardAcpTranslator {
     profile: &'static StandardAcpProfile,

@@ -7,24 +7,17 @@ use std::{
 use crate::acp::process::{TreeControl, TreeExit};
 
 /// A scratch folder for the markers a harness writes once its work lands.
-struct Scratch(PathBuf);
+struct Scratch(sage_test_support::temp_dir::TestTempDir);
 
 impl Scratch {
     fn new() -> Self {
-        let path =
-            std::env::temp_dir().join(format!("sage-graceful-exit-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self(sage_test_support::temp_dir::TestTempDir::new(
+            "sage-graceful-exit",
+        ))
     }
 
     fn marker(&self, name: &str) -> PathBuf {
         self.0.join(name)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

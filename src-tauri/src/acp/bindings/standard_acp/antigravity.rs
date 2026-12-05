@@ -197,7 +197,6 @@ impl AntigravityBindingRegistration {
                 byte_len: metadata.len(),
                 provenance: StandardAcpArtifactProvenance::Direct,
             },
-            entrypoint: None,
             package_manifest: None,
             reported_version: normalized_version,
         };

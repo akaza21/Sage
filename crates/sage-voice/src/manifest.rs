@@ -208,19 +208,6 @@ impl VoicePaths {
         }
         total
     }
-
-    /// Full cryptographic verification of every model and runtime artifact on disk.
-    pub fn verify_all_digests(&self, ort: OrtRuntimeSpec) -> Result<(), String> {
-        let ort_path = self.ort_library_path(ort);
-        verify_file_digest(&ort_path, ort.expected_bytes, ort.sha256)
-            .map_err(|err| format!("ONNX Runtime verification failed: {err}"))?;
-        for spec in PARAKEET_V3_FILES {
-            let path = self.model_file(spec.filename);
-            verify_file_digest(&path, spec.expected_bytes, spec.sha256)
-                .map_err(|err| format!("{} verification failed: {err}", spec.filename))?;
-        }
-        Ok(())
-    }
 }
 
 pub fn file_matches_size(path: &Path, expected_bytes: u64) -> bool {

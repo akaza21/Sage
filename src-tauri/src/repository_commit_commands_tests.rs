@@ -6,6 +6,7 @@ use super::*;
 use crate::project_registry::ProjectRegistryStore;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::state::AppState;
+use sage_core::error::GitContainmentState;
 
 struct TwoRootProject {
     base: std::path::PathBuf,

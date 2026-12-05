@@ -31,7 +31,7 @@ use sage_acp_protocol::{
 const SESSION: &str = "acp-session-1";
 
 pub(super) fn claude(scenario: Scenario) -> Option<Vec<Fact>> {
-    steerable(scenario).then(|| run("claude-code", scenario))
+    steerable(scenario).then(|| run("antigravity", scenario))
 }
 
 /// ACP has no way to add a message to a running prompt; the binding refuses
@@ -41,7 +41,7 @@ fn steerable(scenario: Scenario) -> bool {
 }
 
 pub(super) fn generic(scenario: Scenario) -> Option<Vec<Fact>> {
-    steerable(scenario).then(|| run("gemini-cli", scenario))
+    steerable(scenario).then(|| run("opencode", scenario))
 }
 
 pub(super) fn antigravity(scenario: Scenario) -> Option<Vec<Fact>> {

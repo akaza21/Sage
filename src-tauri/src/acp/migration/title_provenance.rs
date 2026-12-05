@@ -1,45 +1,16 @@
 use super::*;
-use sage_db::error::SqliteResultExt;
 
 pub(super) const V20: &str = include_str!("../../../migrations/020_chat_title_provenance.sql");
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
     match fingerprint::classify_connection(connection)? {
-        SchemaClass::CurrentV20
-        | SchemaClass::CurrentV21
-        | SchemaClass::CurrentV22
-        | SchemaClass::CurrentV23
-        | SchemaClass::CurrentResumeLink
-        | SchemaClass::CurrentTitleSource
-        | SchemaClass::CurrentSessionFactsTurnIndex
-        | SchemaClass::CurrentOperationTerminalIndex
-        | SchemaClass::CurrentTurnUndoIntentIndexes
-        | SchemaClass::CurrentImportedHistory
-        | SchemaClass::CurrentSessionCapabilities
-        | SchemaClass::CurrentChildThreadStates
-        | SchemaClass::CurrentPrivateProjects
-        | SchemaClass::CurrentSignInEvidenceIndexes
-        | SchemaClass::CurrentAgentFileWrites
-        | SchemaClass::CurrentCatalogCapabilities
-        | SchemaClass::CurrentTurnUsageLimitReset
-        | SchemaClass::CurrentDelegationAndLimits => {
+        schema if schema.has_reached(SchemaClass::CurrentV20) => {
             return Ok(());
         }
         SchemaClass::CurrentV19 => {}
         _ => return invalid("Chat title provenance requires exact schema v19"),
     }
-    let transaction = connection
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .db()?;
-    transaction.execute_batch(V20).db()?;
-    transaction
-        .execute(
-            "INSERT INTO schema_migrations(version,applied_at) VALUES (20,?1)",
-            [now_millis()],
-        )
-        .db()?;
-    transaction.pragma_update(None, "user_version", 20).db()?;
-    transaction.commit().db()?;
+    apply_step(connection, 20, V20)?;
     if fingerprint::classify_connection(connection)? != SchemaClass::CurrentV20 {
         return invalid("database did not reach exact schema v20");
     }

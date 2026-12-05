@@ -16,7 +16,7 @@ use super::super::{bridge::TurnOutcome, tools::ToolSpec};
 use super::{MAX_TRACKED_TOOLS, SdkTranslator, TrackedTool, TurnIds};
 use crate::acp::bindings::{
     adapter::{AdapterEvent, AdapterRuntimeError, RefusalDetail, ResourceMapper},
-    claude::{CLAUDE_PROFILE_ID, profile_for},
+    claude::SIGN_IN_REMEDIATION,
     command_summary::sanitize_command_summary,
     standard_acp::sanitize::{
         normalized_label_text, sanitized_command_output, sanitized_content_output,
@@ -360,8 +360,7 @@ pub(in crate::acp::bindings::claude::sdk) fn auth_refusal_detail(
 ) -> Option<RefusalDetail> {
     let trimmed = message.trim();
     let msg = (!trimmed.is_empty()).then(|| super::super::bridge::notices_clip(trimmed, 512));
-    let remediation = profile_for(CLAUDE_PROFILE_ID).map(|profile| profile.remediation);
-    RefusalDetail::new(msg.as_deref(), remediation)
+    RefusalDetail::new(msg.as_deref(), Some(SIGN_IN_REMEDIATION))
 }
 
 fn clean_terminal_message(detail: &str) -> Option<SafeText<8192>> {

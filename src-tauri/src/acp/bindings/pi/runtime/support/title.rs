@@ -34,8 +34,9 @@ impl PiRuntime {
             .as_ref()
             .ok_or(AdapterRuntimeError::LaunchUnavailable)?
             .command(model)?;
-        self.title_request =
-            Some(crate::acp::bindings::pi::title_request::TitleRequest::start(command, input)?);
+        self.title_request = Some(crate::acp::bindings::pi::title_request::start(
+            command, input,
+        )?);
         Ok(())
     }
     pub(in crate::acp::bindings::pi::runtime) fn poll_title_request(

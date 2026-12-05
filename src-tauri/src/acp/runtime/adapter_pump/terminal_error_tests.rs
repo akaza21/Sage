@@ -7,20 +7,13 @@ use crate::acp::{
 };
 use sage_db::database::Database;
 
-struct TempRoot(std::path::PathBuf);
+struct TempRoot(sage_test_support::temp_dir::TestTempDir);
 
 impl TempRoot {
     fn new() -> Self {
-        let path =
-            std::env::temp_dir().join(format!("sage-cp28-terminal-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        Self(sage_test_support::temp_dir::TestTempDir::new(
+            "sage-cp28-terminal",
+        ))
     }
 }
 
@@ -230,11 +223,11 @@ pub(super) fn started_codex_turn() -> CodexRuntime {
         .unwrap();
     codex.ingest(&codex_frame(serde_json::json!({"id":codex_request_id(&start),"result":{"thread":{"id":"external-session"}}})), &Mapper).unwrap();
     codex
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Inspect only").unwrap(),
-            client_message_id: message(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(prompt_cmd(
+            "Inspect only",
+            message(),
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     codex
         .ingest(

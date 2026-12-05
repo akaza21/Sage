@@ -12,6 +12,7 @@ use super::incoming::{ItemUpdateMode, UNPROJECTED_DIAGNOSTIC};
 use super::test_identity::{MANAGED_CODEX_HOME, user_agent, version_line};
 use super::*;
 use super::{incoming::IngressError, request::RequestKind, state::AdapterError};
+use crate::acp::bindings::adapter::ResourceMapper;
 use sage_acp_protocol::codex_protocol::{PINNED_CODEX_VERSION, PINNED_PROTOCOL_IDENTITY};
 
 mod command_summary_tests;

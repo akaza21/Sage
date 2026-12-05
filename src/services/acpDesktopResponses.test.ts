@@ -524,8 +524,8 @@ describe("safeAcpMutationResponse", () => {
     ).toBeNull();
   });
 
-  it("fails closed when a plan payload exceeds its entry limit", () => {
-    expect(
+  it("admits the native 128-entry plan bound and fails closed one entry over it", () => {
+    const plan = (length: number) =>
       safeAcpMutationResponse(
         mutation({
           turns: [
@@ -534,7 +534,7 @@ describe("safeAcpMutationResponse", () => {
                 item(0, {
                   kind: "plan",
                   payload: {
-                    entries: Array.from({ length: 513 }, () => ({
+                    entries: Array.from({ length }, () => ({
                       label: "Plan step",
                       state: "pending",
                     })),
@@ -544,8 +544,13 @@ describe("safeAcpMutationResponse", () => {
             }),
           ],
         }),
-      ),
-    ).toBeNull();
+      );
+    const admitted = plan(128)?.projection.turns[0].items[0];
+    expect(admitted?.kind).toBe("plan");
+    expect(
+      admitted?.kind === "plan" ? admitted.payload.entries : [],
+    ).toHaveLength(128);
+    expect(plan(129)).toBeNull();
   });
 
   it("admits a skipped plan step and refuses an unknown step state", () => {

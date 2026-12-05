@@ -1,17 +1,20 @@
 use crate::acp::recovery::RecoveryReport;
+#[cfg(test)]
+use sage_acp_protocol::lifecycle::{DeliveryState, TurnState};
 use sage_acp_protocol::{
-    contract::ProjectionRevision,
-    lifecycle::{DeliveryState, TurnState, TurnTerminalOutcome},
-    permissions::PermissionIntent,
+    contract::ProjectionRevision, lifecycle::TurnTerminalOutcome, permissions::PermissionIntent,
 };
 
 use super::{
-    AbortActivationCommand, ActivateSessionCommand, ActivityIngressCommand,
-    ActivityIngressMutation, AdapterBatchMutation, AdapterInboundBatchCommand, BeginCancelCommand,
-    CompleteActivationCommand, EntityMutation, FailActivationCommand, FinalizeCloseCommand,
-    ItemIngressCommand, ItemIngressMutation, ParkSessionCommand, PrepareTurnCommand, PreparedTurn,
-    RecoverRuntimeCommand, RequestStateCommand, SendObservation, SessionMutation,
+    AbortActivationCommand, ActivateSessionCommand, AdapterBatchMutation,
+    AdapterInboundBatchCommand, BeginCancelCommand, CompleteActivationCommand, EntityMutation,
+    FailActivationCommand, FinalizeCloseCommand, ParkSessionCommand, PrepareTurnCommand,
+    PreparedTurn, RecoverRuntimeCommand, RequestStateCommand, SendObservation, SessionMutation,
     StartSessionCommand, StoreError, TurnMutation, TurnMutationCommand,
+};
+#[cfg(test)]
+use super::{
+    ActivityIngressCommand, ActivityIngressMutation, ItemIngressCommand, ItemIngressMutation,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,7 +25,9 @@ pub(crate) enum StoreMutationResult {
     Turn(TurnMutation),
     Session(SessionMutation),
     Entity(EntityMutation),
+    #[cfg(test)]
     Item(ItemIngressMutation),
+    #[cfg(test)]
     Activity(ActivityIngressMutation),
     AdapterBatch(AdapterBatchMutation),
     Recovery(RecoveryReport),
@@ -52,10 +57,7 @@ pub(crate) enum StoreMutation {
         expect(dead_code, reason = "only the fixture lane fails an activation so far")
     )]
     FailActivation(FailActivationCommand),
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "only tests settle a Turn through this mutation")
-    )]
+    #[cfg(test)]
     TurnTerminal {
         command: TurnMutationCommand,
         terminal: TurnState,
@@ -69,15 +71,9 @@ pub(crate) enum StoreMutation {
         now_millis: i64,
     },
     RequestState(RequestStateCommand),
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "only tests ingest items through this mutation")
-    )]
+    #[cfg(test)]
     ItemIngress(ItemIngressCommand),
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "only tests ingest activity through this mutation")
-    )]
+    #[cfg(test)]
     ActivityIngress(ActivityIngressCommand),
     AdapterInboundBatch(AdapterInboundBatchCommand),
     RecoverAfterRestart {
@@ -126,6 +122,7 @@ pub(super) fn standalone_commit(
         StoreMutation::FailActivation(command) => {
             StoreMutationResult::Session(super::fail_activation(connection, command.clone())?)
         }
+        #[cfg(test)]
         StoreMutation::TurnTerminal {
             command,
             terminal,
@@ -151,9 +148,11 @@ pub(super) fn standalone_commit(
         StoreMutation::RequestState(command) => {
             StoreMutationResult::Entity(super::apply_request_state(connection, command.clone())?)
         }
+        #[cfg(test)]
         StoreMutation::ItemIngress(command) => {
             StoreMutationResult::Item(super::apply_item_ingress(connection, command.clone())?)
         }
+        #[cfg(test)]
         StoreMutation::ActivityIngress(command) => StoreMutationResult::Activity(
             super::apply_activity_ingress(connection, command.clone())?,
         ),
@@ -193,7 +192,9 @@ fn result_projection(result: &StoreMutationResult) -> ProjectionRevision {
         StoreMutationResult::Turn(value) => value.projection_revision,
         StoreMutationResult::Session(value) => value.projection_revision,
         StoreMutationResult::Entity(value) => value.projection_revision,
+        #[cfg(test)]
         StoreMutationResult::Item(value) => value.entity.projection_revision,
+        #[cfg(test)]
         StoreMutationResult::Activity(value) => value.entity.projection_revision,
         StoreMutationResult::AdapterBatch(value) => value.projection_revision,
         StoreMutationResult::Recovery(value) => value

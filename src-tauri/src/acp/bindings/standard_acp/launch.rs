@@ -1,19 +1,19 @@
 use std::{ffi::OsString, path::PathBuf};
 
-use uuid::Uuid;
-
 use crate::{
     acp::{
-        bindings::adapter::AdapterRuntimeError,
+        bindings::{
+            adapter::AdapterRuntimeError,
+            native_launch::{contained_launch_spec, digest_identity},
+        },
         process::{
-            ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec,
-            ManifestExpectation, ProcessDeadlines, RequiredContainment, TreeLimits,
+            ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ManifestExpectation,
         },
     },
     project_registry::ProjectRootAuthority,
 };
 
-use super::{AdmittedStandardAcpBinding, StandardAcpLaunch, StandardAcpProfile};
+use super::{AdmittedStandardAcpBinding, StandardAcpProfile};
 
 struct LaunchParts {
     binding_digest: [u8; 32],
@@ -21,7 +21,6 @@ struct LaunchParts {
     runtime_path: PathBuf,
     runtime_sha256: [u8; 32],
     runtime_byte_len: u64,
-    entrypoint: Option<PathBuf>,
     manifest: Option<ManifestExpectation>,
     environment: BoundedEnvironment,
     artifact_identity: [u8; 32],
@@ -36,7 +35,6 @@ pub(crate) struct AcpLaunchAuthority {
     runtime_sha256: [u8; 32],
     artifact_identity: [u8; 32],
     runtime_byte_len: u64,
-    entrypoint: Option<PathBuf>,
     manifest: Option<ManifestExpectation>,
     environment: BoundedEnvironment,
     extra_args: Vec<String>,
@@ -53,19 +51,11 @@ impl AcpLaunchAuthority {
             runtime_path,
             runtime_sha256,
             runtime_byte_len,
-            entrypoint,
             manifest,
             environment,
             artifact_identity,
             extra_args,
         } = parts;
-        if !matches!(
-            (profile.launch, entrypoint.is_some()),
-            (StandardAcpLaunch::NodeEntrypoint, true)
-                | (StandardAcpLaunch::DirectExecutable, false)
-        ) {
-            return Err(AdapterRuntimeError::LaunchUnavailable);
-        }
         if profile.package_manifest.is_some() != manifest.is_some() {
             return Err(AdapterRuntimeError::LaunchUnavailable);
         }
@@ -77,7 +67,6 @@ impl AcpLaunchAuthority {
             runtime_sha256,
             artifact_identity,
             runtime_byte_len,
-            entrypoint,
             manifest,
             environment,
             extra_args,
@@ -124,10 +113,6 @@ impl AcpLaunchAuthority {
                 runtime_path: candidate.runtime.path.clone(),
                 runtime_sha256: parse_digest(&candidate.runtime.sha256)?,
                 runtime_byte_len: candidate.runtime.byte_len,
-                entrypoint: candidate
-                    .entrypoint
-                    .as_ref()
-                    .map(|artifact| artifact.path.clone()),
                 manifest,
                 environment,
                 artifact_identity: parse_digest(&candidate.runtime.sha256)?,
@@ -153,24 +138,14 @@ impl AcpLaunchAuthority {
         project_root
             .revalidate()
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
-        Ok(LaunchSpec {
-            binding_id: digest_identity(self.binding_digest),
-            runtime_epoch: self.runtime_epoch,
+        Ok(contained_launch_spec(
+            digest_identity(self.binding_digest),
+            self.runtime_epoch,
             artifact,
             fixed_args,
-            environment: self.environment,
+            self.environment,
             project_root,
-            required_guarantee: if cfg!(windows) {
-                RequiredContainment::EnforcedTree
-            } else {
-                RequiredContainment::TrustedCooperativeTree
-            },
-            limits: TreeLimits::ade_0006a(),
-            deadlines: ProcessDeadlines::ade_0006a(),
-            absolute_cleanup_deadline: None,
-            #[cfg(all(test, windows))]
-            test_after_artifact_verified: None,
-        })
+        ))
     }
 
     fn fixed_args(&self) -> Vec<OsString> {
@@ -178,12 +153,8 @@ impl AcpLaunchAuthority {
             self.profile
                 .fixed_args
                 .len()
-                .saturating_add(self.extra_args.len())
-                .saturating_add(1),
+                .saturating_add(self.extra_args.len()),
         );
-        if let Some(entrypoint) = &self.entrypoint {
-            fixed_args.push(OsString::from(entrypoint));
-        }
         fixed_args.extend(self.profile.fixed_args.iter().map(OsString::from));
         fixed_args.extend(self.extra_args.iter().map(OsString::from));
         fixed_args
@@ -209,10 +180,4 @@ fn hex_nibble(value: u8) -> Result<u8, AdapterRuntimeError> {
         b'A'..=b'F' => Ok(value - b'A' + 10),
         _ => Err(AdapterRuntimeError::LaunchUnavailable),
     }
-}
-
-fn digest_identity(digest: [u8; 32]) -> Uuid {
-    let mut identity = [0_u8; 16];
-    identity.copy_from_slice(&digest[..16]);
-    Uuid::from_bytes(identity)
 }

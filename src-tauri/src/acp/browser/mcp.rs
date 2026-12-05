@@ -8,6 +8,7 @@ use sage_core::limits::BROWSER_LIMITS;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+#[cfg(test)]
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
@@ -385,6 +386,7 @@ impl<P: BrowserCapability> BrowserMcpServer<P> {
         Ok(json!({"content":[{"type":"text","text":text}],"isError":false}))
     }
 
+    #[cfg(test)]
     pub fn serve_ndjson<R: BufRead, W: Write>(
         &mut self,
         reader: &mut R,

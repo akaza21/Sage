@@ -336,7 +336,7 @@ impl StandardAcpRuntime {
 struct MapperBridge<'a>(&'a dyn SharedResourceMapper);
 
 impl StandardResourceMapper for MapperBridge<'_> {
-    fn map_absolute(
+    fn map_existing(
         &self,
         absolute_path: &str,
     ) -> Result<SafeResourceRef, UnavailableResourceReason> {

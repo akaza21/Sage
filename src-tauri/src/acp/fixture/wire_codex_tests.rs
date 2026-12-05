@@ -151,7 +151,7 @@ fn codex_menu_negotiates_confirmed_model_and_effort_with_complete_catalog() {
 
 struct NoCodexResources;
 
-impl crate::acp::bindings::codex::ResourceMapper for NoCodexResources {
+impl crate::acp::bindings::adapter::ResourceMapper for NoCodexResources {
     fn map_existing(
         &self,
         _: &str,

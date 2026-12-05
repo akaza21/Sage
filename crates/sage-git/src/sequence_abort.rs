@@ -115,17 +115,7 @@ mod tests {
         assert!(admit_exclusive_sequence(true, true, false, false).is_err());
     }
 
-    fn git(root: &Path, args: &[&str]) {
-        assert!(
-            crate::process::fixture_git()
-                .arg("-C")
-                .arg(root)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
+    use crate::test_fixture::git;
 
     fn merge_conflict_fixture() -> (std::path::PathBuf, Workspace) {
         let root = std::env::temp_dir().join(format!("sage-git-abort-merge-{}", Uuid::new_v4()));

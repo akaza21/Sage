@@ -5,7 +5,6 @@
 use std::{
     ffi::OsString,
     io::{self, Write},
-    path::PathBuf,
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Arc,
@@ -32,7 +31,7 @@ use super::{
     usage_probe::{run_discovery_protocol_with_usage, run_usage_only},
 };
 use crate::acp::{
-    bindings::codex::AdmittedCodexBinding,
+    bindings::{codex::AdmittedCodexBinding, native_probe::profile_directory},
     ipc::CodexDiscoveryModel,
     transport::{Frame, FrameError, FrameWriteOutcome, OutboundFrame},
 };
@@ -130,15 +129,6 @@ fn spawn_probe_transport<'a>(
         deadline.cleanup_end(),
         Arc::clone(unresolved),
     )
-}
-
-fn profile_directory(environment: &[(OsString, OsString)]) -> Option<PathBuf> {
-    let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    environment
-        .iter()
-        .find(|(name, _)| name == key)
-        .map(|(_, value)| PathBuf::from(value))
-        .filter(|path| path.is_absolute() && path.is_dir())
 }
 
 fn isolate(command: &mut Command) {

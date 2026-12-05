@@ -1,16 +1,17 @@
 use super::*;
 use sage_core::limits::prompt_files::{DISPATCH_BYTES, FILE_BYTES};
-use std::{fs, path::PathBuf};
-struct Fixture(PathBuf);
+use std::fs;
+struct Fixture(sage_test_support::temp_dir::TestTempDir);
 impl Fixture {
     fn new() -> Self {
-        let p = std::env::temp_dir().join(format!("sage-files-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&p).unwrap();
         // Attachments refuse linked ancestors, and macOS reaches its temporary
         // directory through the /var link. Windows canonical paths are verbatim
         // (`\\?\`) and keep `..` literal, so Windows keeps the plain path.
+        let parent = std::env::temp_dir();
         #[cfg(unix)]
-        let p = p.canonicalize().unwrap();
+        let parent = parent.canonicalize().unwrap();
+        let p = sage_test_support::temp_dir::TestTempDir::unique_in(&parent, "sage-files");
+        fs::create_dir_all(&p).unwrap();
         Self(p)
     }
     fn file(&self, name: &str, bytes: &[u8]) -> String {
@@ -21,11 +22,6 @@ impl Fixture {
     }
     fn read(&self, name: &str) -> Resources {
         read::read_paths(&[self.0.join(name).to_str().unwrap().into()]).unwrap()
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 #[test]

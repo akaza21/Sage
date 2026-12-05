@@ -1,43 +1,16 @@
 use super::*;
-use sage_db::error::SqliteResultExt;
 
 pub(super) const V22: &str = include_str!("../../../migrations/022_turn_notifications.sql");
 
 pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
     match fingerprint::classify_connection(connection)? {
-        SchemaClass::CurrentV22
-        | SchemaClass::CurrentV23
-        | SchemaClass::CurrentResumeLink
-        | SchemaClass::CurrentTitleSource
-        | SchemaClass::CurrentSessionFactsTurnIndex
-        | SchemaClass::CurrentOperationTerminalIndex
-        | SchemaClass::CurrentTurnUndoIntentIndexes
-        | SchemaClass::CurrentImportedHistory
-        | SchemaClass::CurrentSessionCapabilities
-        | SchemaClass::CurrentChildThreadStates
-        | SchemaClass::CurrentPrivateProjects
-        | SchemaClass::CurrentSignInEvidenceIndexes
-        | SchemaClass::CurrentAgentFileWrites
-        | SchemaClass::CurrentCatalogCapabilities
-        | SchemaClass::CurrentTurnUsageLimitReset
-        | SchemaClass::CurrentDelegationAndLimits => {
+        schema if schema.has_reached(SchemaClass::CurrentV22) => {
             return Ok(());
         }
         SchemaClass::CurrentV21 => {}
         _ => return invalid("turn notifications require exact schema v22"),
     }
-    let transaction = connection
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .db()?;
-    transaction.execute_batch(V22).db()?;
-    transaction
-        .execute(
-            "INSERT INTO schema_migrations(version,applied_at) VALUES (22,?1)",
-            [now_millis()],
-        )
-        .db()?;
-    transaction.pragma_update(None, "user_version", 22).db()?;
-    transaction.commit().db()?;
+    apply_step(connection, 22, V22)?;
     if fingerprint::classify_connection(connection)? != SchemaClass::CurrentV22 {
         return invalid("database did not reach exact schema v22");
     }

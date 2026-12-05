@@ -25,6 +25,7 @@ pub(crate) fn needs_terminal_capture(mutations: &[StoreMutation]) -> bool {
 
 fn terminal_scope(mutation: &StoreMutation) -> Option<TerminalScope<'_>> {
     match mutation {
+        #[cfg(test)]
         StoreMutation::TurnTerminal {
             command, terminal, ..
         } if terminal.is_terminal() => Some((

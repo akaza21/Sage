@@ -35,6 +35,8 @@ mod real_binary_tests;
 #[cfg(test)]
 mod render_contract_tests;
 #[cfg(test)]
+mod retired_replay_profiles;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tool_input_tests;
@@ -61,7 +63,5 @@ pub(crate) use opencode::{
 };
 #[cfg(test)]
 pub(crate) use profile::PROFILES;
-pub(crate) use profile::{
-    NpmPackageManifestRequirement, StandardAcpLaunch, StandardAcpProfile, profile_for,
-};
+pub(crate) use profile::{NpmPackageManifestRequirement, StandardAcpProfile, profile_for};
 pub(crate) use runtime::{StandardAcpBindingSource, StandardAcpRuntimeFactory};

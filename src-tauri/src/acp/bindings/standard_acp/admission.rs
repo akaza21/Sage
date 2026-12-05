@@ -5,7 +5,7 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use super::profile::{StandardAcpLaunch, StandardAcpProfile};
+use super::profile::StandardAcpProfile;
 
 const BINDING_DIGEST_DOMAIN: &[u8] = b"sage:standard-acp:v1:";
 
@@ -30,7 +30,6 @@ pub(crate) enum StandardAcpArtifactProvenance {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StandardAcpCandidate {
     pub(crate) runtime: StandardAcpArtifact,
-    pub(crate) entrypoint: Option<StandardAcpArtifact>,
     pub(crate) package_manifest: Option<StandardAcpArtifact>,
     pub(crate) reported_version: String,
 }
@@ -89,11 +88,8 @@ impl AdmittedStandardAcpBinding {
     }
 
     pub(crate) fn revalidate(&self) -> Result<(), StandardAcpAdmissionError> {
-        validate_direct_launch(self.profile, &self.candidate.runtime)?;
+        validate_direct_launch(&self.candidate.runtime)?;
         validate_artifact(&self.candidate.runtime)?;
-        if let Some(entrypoint) = &self.candidate.entrypoint {
-            validate_artifact(entrypoint)?;
-        }
         validate_package_manifest(
             self.profile,
             self.candidate.package_manifest.as_ref(),
@@ -131,13 +127,6 @@ pub(crate) fn admit_extended(
         .chain_update(candidate.runtime.sha256.as_bytes())
         .chain_update(
             candidate
-                .entrypoint
-                .as_ref()
-                .map(|artifact| artifact.sha256.as_bytes())
-                .unwrap_or_default(),
-        )
-        .chain_update(
-            candidate
                 .package_manifest
                 .as_ref()
                 .map(|artifact| artifact.sha256.as_bytes())
@@ -173,16 +162,8 @@ fn validate_candidate(
     if !profile.version_shape.accepts(&candidate.reported_version) {
         return Err(StandardAcpAdmissionError::Version);
     }
-    validate_direct_launch(profile, &candidate.runtime)?;
+    validate_direct_launch(&candidate.runtime)?;
     validate_artifact(&candidate.runtime)?;
-    match (profile.launch, candidate.entrypoint.as_ref()) {
-        (StandardAcpLaunch::NodeEntrypoint, Some(entrypoint)) => validate_artifact(entrypoint),
-        (StandardAcpLaunch::NodeEntrypoint, None) => Err(StandardAcpAdmissionError::Entrypoint),
-        (StandardAcpLaunch::DirectExecutable, None) => Ok(()),
-        (StandardAcpLaunch::DirectExecutable, Some(_)) => {
-            Err(StandardAcpAdmissionError::Entrypoint)
-        }
-    }?;
     validate_package_manifest(
         profile,
         candidate.package_manifest.as_ref(),
@@ -192,14 +173,9 @@ fn validate_candidate(
 }
 
 /// On Windows a `.cmd` or `.bat` would run through `cmd.exe`, which interprets the arguments.
-/// Node runtimes, their script entrypoints and curated executables found under their package
-/// are outside this rule.
-fn validate_direct_launch(
-    profile: &StandardAcpProfile,
-    runtime: &StandardAcpArtifact,
-) -> Result<(), StandardAcpAdmissionError> {
-    let user_named = profile.launch == StandardAcpLaunch::DirectExecutable
-        && runtime.provenance == StandardAcpArtifactProvenance::Direct;
+/// Curated executables found under their package are outside this rule.
+fn validate_direct_launch(runtime: &StandardAcpArtifact) -> Result<(), StandardAcpAdmissionError> {
+    let user_named = runtime.provenance == StandardAcpArtifactProvenance::Direct;
     if user_named && !super::custom_executable::native_executable_name(&runtime.path, cfg!(windows))
     {
         return Err(StandardAcpAdmissionError::Path);
@@ -315,8 +291,6 @@ pub(crate) enum StandardAcpAdmissionError {
     Version,
     #[error("standard ACP candidate has an invalid path")]
     Path,
-    #[error("standard ACP candidate does not match its launch shape")]
-    Entrypoint,
     #[error("standard ACP candidate does not match its package manifest contract")]
     Manifest,
     #[error("standard ACP candidate changed after admission")]

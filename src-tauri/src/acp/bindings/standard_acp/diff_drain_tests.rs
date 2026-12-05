@@ -18,7 +18,7 @@ struct NewFileResources;
 struct DeletedFileResources;
 
 impl ResourceMapper for DeletedFileResources {
-    fn map_absolute(
+    fn map_existing(
         &self,
         _absolute_path: &str,
     ) -> Result<SafeResourceRef, UnavailableResourceReason> {
@@ -35,7 +35,7 @@ impl ResourceMapper for DeletedFileResources {
 }
 
 impl ResourceMapper for NewFileResources {
-    fn map_absolute(
+    fn map_existing(
         &self,
         _absolute_path: &str,
     ) -> Result<SafeResourceRef, UnavailableResourceReason> {
@@ -48,7 +48,7 @@ impl ResourceMapper for NewFileResources {
 }
 
 impl ResourceMapper for ForeignResources {
-    fn map_absolute(
+    fn map_existing(
         &self,
         _absolute_path: &str,
     ) -> Result<SafeResourceRef, UnavailableResourceReason> {
@@ -61,7 +61,7 @@ struct RedirectingResources {
 }
 
 impl ResourceMapper for RedirectingResources {
-    fn map_absolute(
+    fn map_existing(
         &self,
         _absolute_path: &str,
     ) -> Result<SafeResourceRef, UnavailableResourceReason> {
@@ -76,7 +76,7 @@ impl ResourceMapper for RedirectingResources {
 }
 
 fn claude() -> &'static StandardAcpProfile {
-    profile_for("claude-code").expect("claude profile")
+    profile_for("antigravity").expect("profile")
 }
 
 fn opened() -> StandardAcpTranslator {

@@ -3,14 +3,14 @@ use crate::acp::{
     attached_context::files::{Resource, Resources, prompt_blocks},
     transcript_quote::Prompt,
 };
-use std::{fs, path::PathBuf};
+use std::fs;
 
-struct Root(PathBuf);
+struct Root(sage_test_support::temp_dir::TestTempDir);
 impl Root {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("sage-mentions-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self(sage_test_support::temp_dir::TestTempDir::new(
+            "sage-mentions",
+        ))
     }
     fn file(&self, name: &str, bytes: &[u8]) -> &Self {
         let path = self.0.join(name);
@@ -23,11 +23,6 @@ impl Root {
             workspace: Workspace::open("project", id, &self.0).unwrap(),
             name: name.into(),
         }
-    }
-}
-impl Drop for Root {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

@@ -12,7 +12,7 @@ use sage_acp_protocol::{
 };
 use serde_json::{Map, Value};
 
-pub(super) fn item_event<M: ResourceMapper>(
+pub(super) fn item_event<M: ResourceMapper + ?Sized>(
     adapter: &mut CodexAdapter,
     params: &Map<String, Value>,
     requested: ItemLifecycle,

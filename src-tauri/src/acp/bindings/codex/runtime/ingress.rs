@@ -30,7 +30,7 @@ impl CodexRuntime {
             &mut self.inner,
             value,
             frame.len(),
-            &MapperBridge(resources),
+            resources,
             &self.declared_test_commands,
         )
         .map_err(|err| {
@@ -291,7 +291,7 @@ fn ingest_disposition(
     resources: &dyn ResourceMapper,
     declarations: &DeclaredTestCommands,
 ) -> Result<IngressDisposition, AdapterError> {
-    inner.ingest_with_declarations(frame.as_bytes(), &MapperBridge(resources), declarations)
+    inner.ingest_with_declarations(frame.as_bytes(), resources, declarations)
 }
 
 impl CodexRuntime {

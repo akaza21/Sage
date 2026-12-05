@@ -1,7 +1,6 @@
 use std::{
     collections::VecDeque,
     fs,
-    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicI64, AtomicUsize, Ordering},
@@ -749,21 +748,15 @@ struct FirstTurnFixture {
     root: TempRoot,
 }
 
-struct TempRoot(PathBuf);
+struct TempRoot(sage_test_support::temp_dir::TestTempDir);
 
 impl TempRoot {
     fn new(prefix: &str) -> Self {
-        Self(std::env::temp_dir().join(format!("{prefix}-{}", Uuid::new_v4())))
+        Self(sage_test_support::temp_dir::TestTempDir::unique(prefix))
     }
 
     fn path(&self) -> &std::path::Path {
         &self.0
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

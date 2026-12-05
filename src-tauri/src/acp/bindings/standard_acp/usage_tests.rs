@@ -9,13 +9,13 @@ use sage_acp_protocol::intent::{NormalizedPayload, SafeResourceRef, UnavailableR
 struct NoResources;
 
 impl ResourceMapper for NoResources {
-    fn map_absolute(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
+    fn map_existing(&self, _: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
         Err(UnavailableResourceReason::Foreign)
     }
 }
 
 fn translator() -> StandardAcpTranslator {
-    StandardAcpTranslator::new(profile_for("gemini-cli").unwrap(), "session-1").unwrap()
+    StandardAcpTranslator::new(profile_for("opencode").unwrap(), "session-1").unwrap()
 }
 
 fn update(translator: &mut StandardAcpTranslator, update: Value) -> Vec<AdapterEvent> {

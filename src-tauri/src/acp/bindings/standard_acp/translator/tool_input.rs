@@ -58,7 +58,7 @@ pub(super) fn command_cwd(
                 && path.len() <= LIMITS.wire.absolute_path_bytes_native_only as usize
                 && !path.contains('\0')
         })?;
-    match resources.map_absolute(path) {
+    match resources.map_existing(path) {
         Ok(resource) => Some(SafeResourceLocation::Resource { resource }),
         Err(UnavailableResourceReason::Missing) => resources
             .map_missing_display(path)

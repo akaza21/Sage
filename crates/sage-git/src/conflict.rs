@@ -328,17 +328,7 @@ mod tests {
     use super::*;
     use sage_workspace::Workspace;
 
-    fn git(root: &Path, args: &[&str]) {
-        assert!(
-            crate::process::fixture_git()
-                .arg("-C")
-                .arg(root)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
+    use crate::test_fixture::git;
 
     fn conflicted(path: &str) -> FileChange {
         FileChange {

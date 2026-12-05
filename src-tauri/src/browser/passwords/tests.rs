@@ -38,25 +38,19 @@ impl KeyProtector for TestProtector {
     }
 }
 
-struct Scratch(PathBuf);
+struct Scratch(sage_test_support::temp_dir::TestTempDir);
 
 impl Scratch {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("sage-passwords-{}", Uuid::new_v4()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self(sage_test_support::temp_dir::TestTempDir::new(
+            "sage-passwords",
+        ))
     }
 
     fn csv(&self, name: &str, contents: &str) -> PathBuf {
         let path = self.0.join(name);
         fs::write(&path, contents).unwrap();
         path
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

@@ -1,14 +1,14 @@
 #[cfg(test)]
 use std::time::Duration;
 
-use sage_core::error::{AppError, AppResult, GitContainmentState};
+use sage_core::error::{AppError, AppResult};
 use tauri::State;
 
 use crate::project_registry::ProjectRegistryStore;
 use crate::state::AppState;
 use sage_domain::file_operations::{
     GitFileMutationCommandError, GitFileMutationError, GitFileMutationErrorKind,
-    GitFileMutationRequest, GitFileMutationResult, GitProcessState,
+    GitFileMutationRequest, GitFileMutationResult,
 };
 use sage_git::mutation::{mutate_file, mutate_file_with_process_policy};
 use sage_workspace::Workspace;
@@ -29,10 +29,7 @@ pub async fn mutate_git_file(
 pub(crate) fn git_mutation_command_error(error: AppError) -> GitFileMutationCommandError {
     match error {
         AppError::GitContainment { state, message } => GitFileMutationCommandError::Containment {
-            process_state: match state {
-                GitContainmentState::TerminatedUnreaped => GitProcessState::TerminatedUnreaped,
-                GitContainmentState::PotentiallyRunning => GitProcessState::PotentiallyRunning,
-            },
+            process_state: crate::repository_mutation_common::process_state(state),
             message,
         },
         error => GitFileMutationCommandError::Failed {

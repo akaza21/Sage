@@ -91,7 +91,7 @@ impl StandardAcpTranslator {
         let mapped = if poisoned {
             Err(record.map_or(UnavailableResourceReason::Unsupported, DiffRecord::reason))
         } else {
-            resources.map_absolute(path)
+            resources.map_existing(path)
         };
         // Unknown when the pair is too different to count within the bound.
         let counts = line_change_counts(old_text, new_text);

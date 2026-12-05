@@ -14,6 +14,8 @@ use std::{
 
 use sage_acp_protocol::usage::UsageSnapshot;
 use sage_domain::harness::ModelOption;
+
+use crate::acp::bindings::native_probe::lock;
 #[cfg(unix)]
 use sage_process::process_group::ProcessGroup;
 #[cfg(windows)]
@@ -48,12 +50,6 @@ static PROBED: Mutex<Vec<([u8; 32], Probed)>> = Mutex::new(Vec::new());
 static PROBING: Mutex<()> = Mutex::new(());
 static PROBED_USAGE: Mutex<Vec<([u8; 32], ProbedUsage)>> = Mutex::new(Vec::new());
 static PROBING_USAGE: Mutex<()> = Mutex::new(());
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 fn cache_entry(digest: [u8; 32], entry: Probed) {
     let mut cache = lock(&PROBED);

@@ -1,16 +1,14 @@
 use std::{fs, path::PathBuf};
 
-use uuid::Uuid;
-
 use super::{ImportedFile, delete_if_same};
 
-struct Folder(PathBuf);
+struct Folder(sage_test_support::temp_dir::TestTempDir);
 
 impl Folder {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("sage-imported-file-{}", Uuid::new_v4()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self(sage_test_support::temp_dir::TestTempDir::new(
+            "sage-imported-file",
+        ))
     }
 
     fn file(&self, name: &str, contents: &str) -> PathBuf {
@@ -26,12 +24,6 @@ impl Folder {
             .collect();
         names.sort();
         names
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

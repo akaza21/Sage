@@ -278,30 +278,30 @@ mod tests {
 
     #[test]
     fn an_auth_refusal_carries_the_harness_message_and_the_profile_remediation() {
-        let claude = super::super::profile::profile_for("claude-code").expect("claude profile");
+        let profile = super::super::profile::profile_for("antigravity").expect("profile");
         let detail = auth_refusal_detail(
-            claude,
+            profile,
             &json!({"error": {"code": -32000, "message": "authentication required"}}),
         )
         .expect("detail");
         assert_eq!(detail.message(), Some("authentication required"));
-        assert_eq!(detail.remediation(), Some(claude.remediation));
+        assert_eq!(detail.remediation(), Some(profile.remediation));
     }
 
     #[test]
     fn an_auth_refusal_without_a_message_still_carries_the_profile_remediation() {
-        let claude = super::super::profile::profile_for("claude-code").expect("claude profile");
+        let profile = super::super::profile::profile_for("antigravity").expect("profile");
         let detail =
-            auth_refusal_detail(claude, &json!({"error": {"code": -32000}})).expect("detail");
+            auth_refusal_detail(profile, &json!({"error": {"code": -32000}})).expect("detail");
         assert_eq!(detail.message(), None);
-        assert_eq!(detail.remediation(), Some(claude.remediation));
+        assert_eq!(detail.remediation(), Some(profile.remediation));
     }
 
     #[test]
     fn the_auth_required_message_defers_to_the_harness_words_in_data() {
-        let claude = super::super::profile::profile_for("claude-code").expect("claude profile");
+        let profile = super::super::profile::profile_for("antigravity").expect("profile");
         let detail = auth_refusal_detail(
-            claude,
+            profile,
             &json!({"error": {"code": -32000, "message": AUTH_REQUIRED_MESSAGE, "data": "OAuth token expired"}}),
         )
         .expect("detail");
@@ -310,9 +310,9 @@ mod tests {
 
     #[test]
     fn any_other_message_outranks_data() {
-        let claude = super::super::profile::profile_for("claude-code").expect("claude profile");
+        let profile = super::super::profile::profile_for("antigravity").expect("profile");
         let detail = auth_refusal_detail(
-            claude,
+            profile,
             &json!({"error": {"code": -32000, "message": "login needed", "data": "at stack.js:1"}}),
         )
         .expect("detail");
@@ -321,10 +321,10 @@ mod tests {
 
     #[test]
     fn long_harness_words_are_cut_on_a_char_boundary_not_dropped() {
-        let claude = super::super::profile::profile_for("claude-code").expect("claude profile");
+        let profile = super::super::profile::profile_for("antigravity").expect("profile");
         let words = "€".repeat(200);
         let detail = auth_refusal_detail(
-            claude,
+            profile,
             &json!({"error": {"code": -32000, "message": AUTH_REQUIRED_MESSAGE, "data": words}}),
         )
         .expect("detail");
@@ -333,8 +333,8 @@ mod tests {
 
     #[test]
     fn a_response_without_an_error_yields_no_refusal_detail() {
-        let claude = super::super::profile::profile_for("claude-code").expect("claude profile");
-        assert!(auth_refusal_detail(claude, &json!({"result": {"sessionId": "one"}})).is_none());
+        let profile = super::super::profile::profile_for("antigravity").expect("profile");
+        assert!(auth_refusal_detail(profile, &json!({"result": {"sessionId": "one"}})).is_none());
     }
 
     #[test]
@@ -370,20 +370,31 @@ mod tests {
 
     #[test]
     fn a_profile_vendor_row_explains_its_update_and_an_unknown_kind_falls_back() {
-        let claude = super::super::profile::profile_for("claude-code").expect("claude profile");
+        let curated = super::super::profile::profile_for("antigravity").expect("profile");
+        let profile = super::super::profile::StandardAcpProfile {
+            vendor_updates: &[(
+                "subagent_spawned",
+                UnmappedUpdate::Surfaced("The agent spawned a subagent Sage did not adopt"),
+            )],
+            ..*curated
+        };
         assert!(matches!(
-            unmapped_update(claude, "subagent_spawned"),
+            unmapped_update(&profile, "subagent_spawned"),
             UnmappedUpdate::Surfaced(reason) if reason != UNKNOWN_UPDATE_REASON
         ));
         assert_eq!(
-            unmapped_update(claude, "totally_invented"),
+            unmapped_update(curated, "subagent_spawned"),
+            UnmappedUpdate::Surfaced(UNKNOWN_UPDATE_REASON)
+        );
+        assert_eq!(
+            unmapped_update(&profile, "totally_invented"),
             UnmappedUpdate::Surfaced(UNKNOWN_UPDATE_REASON)
         );
     }
 
     #[test]
     fn session_metadata_updates_are_absorbed_instead_of_shown_as_activity() {
-        let claude = super::super::profile::profile_for("claude-code").expect("claude profile");
+        let profile = super::super::profile::profile_for("antigravity").expect("profile");
         for kind in [
             "available_commands_update",
             "session_info_update",
@@ -391,7 +402,7 @@ mod tests {
             "current_mode_update",
             "config_option_update",
         ] {
-            assert_eq!(unmapped_update(claude, kind), UnmappedUpdate::Absorbed);
+            assert_eq!(unmapped_update(profile, kind), UnmappedUpdate::Absorbed);
         }
     }
 }

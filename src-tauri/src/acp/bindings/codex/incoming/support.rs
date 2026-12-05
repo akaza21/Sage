@@ -16,7 +16,7 @@ pub(in crate::acp::bindings::codex) use sanitize::{
     sanitized_command_line, sanitized_command_output,
 };
 
-pub(in crate::acp::bindings::codex) fn command_cwd<M: ResourceMapper>(
+pub(in crate::acp::bindings::codex) fn command_cwd<M: ResourceMapper + ?Sized>(
     item: &Map<String, Value>,
     mapper: &M,
 ) -> Option<SafeResourceLocation> {

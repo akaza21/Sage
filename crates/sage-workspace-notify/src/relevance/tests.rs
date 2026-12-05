@@ -1,26 +1,19 @@
 use super::*;
 use std::fs;
 
-struct Root(PathBuf);
+struct Root(sage_test_support::temp_dir::TestTempDir);
 
 impl Root {
     fn new() -> Self {
-        let path =
-            std::env::temp_dir().join(format!("sage-notify-relevance-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self(sage_test_support::temp_dir::TestTempDir::new(
+            "sage-notify-relevance",
+        ))
     }
 
     fn write(&self, relative: &str, contents: &str) {
         let path = self.0.join(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, contents).unwrap();
-    }
-}
-
-impl Drop for Root {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

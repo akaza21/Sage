@@ -5,7 +5,7 @@ use super::super::{
 use crate::acp::{
     bindings::adapter::{
         AdapterBatch, AdapterEgress, AdapterEvent, AdapterIdentity, AdapterModel,
-        AdapterRuntimeError, EgressToken, ResourceMapper,
+        AdapterRuntimeError, EgressToken,
     },
     transport::OutboundFrame,
 };
@@ -92,34 +92,6 @@ use super::super::{
     incoming::{IngressError, ModelDescriptor},
     state::{AdapterError, ScopedExternalId},
 };
-
-pub(super) struct MapperBridge<'a>(pub(super) &'a dyn ResourceMapper);
-
-impl super::super::ResourceMapper for MapperBridge<'_> {
-    fn map_existing(
-        &self,
-        absolute_path: &str,
-    ) -> Result<
-        sage_acp_protocol::intent::SafeResourceRef,
-        sage_acp_protocol::intent::UnavailableResourceReason,
-    > {
-        self.0.map_existing(absolute_path)
-    }
-
-    fn map_missing_display(
-        &self,
-        absolute_path: &str,
-    ) -> Option<sage_acp_protocol::intent::SafeResourceRef> {
-        self.0.map_missing_display(absolute_path)
-    }
-
-    fn read_diff_context(
-        &self,
-        resource: &sage_acp_protocol::intent::SafeResourceRef,
-    ) -> Option<String> {
-        self.0.read_diff_context(resource)
-    }
-}
 
 pub(super) fn browser_unavailable_notice(
     message: &'static str,

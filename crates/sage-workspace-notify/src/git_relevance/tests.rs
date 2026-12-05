@@ -6,12 +6,14 @@ use crate::{
 };
 use std::fs;
 
-struct Repository(PathBuf);
+struct Repository(sage_test_support::temp_dir::TestTempDir);
 
 impl Repository {
     fn new() -> Self {
-        let root = sage_test_support::test_paths::temp_dir()
-            .join(format!("sage-notify-git-{}", uuid::Uuid::new_v4()));
+        let root = sage_test_support::temp_dir::TestTempDir::unique_in(
+            &sage_test_support::test_paths::temp_dir(),
+            "sage-notify-git",
+        );
         fs::create_dir_all(root.join("dist")).unwrap();
         let repo = Self(root);
         repo.git(&["init"]);
@@ -37,12 +39,6 @@ impl Repository {
 
     fn refresh(&self) -> GitRefresh {
         GitRefresh::new(vec![("root-a".into(), self.0.canonicalize().unwrap())])
-    }
-}
-
-impl Drop for Repository {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

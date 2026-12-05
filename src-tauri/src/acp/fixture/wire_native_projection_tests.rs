@@ -39,7 +39,7 @@ impl Drop for ExistingFile {
 }
 
 impl ResourceMapper for ExistingFile {
-    fn map_absolute(&self, path: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
+    fn map_existing(&self, path: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
         if path != self.path() || !std::path::Path::new(path).is_file() {
             return Err(UnavailableResourceReason::Foreign);
         }
@@ -50,15 +50,9 @@ impl ResourceMapper for ExistingFile {
     }
 }
 
-impl crate::acp::bindings::codex::ResourceMapper for ExistingFile {
-    fn map_existing(&self, path: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
-        self.map_absolute(path)
-    }
-}
-
 fn translator() -> StandardAcpTranslator {
     let mut translator = StandardAcpTranslator::new(
-        profile_for("claude-code").unwrap(),
+        profile_for("antigravity").unwrap(),
         "fixture-persisted-session-1",
     )
     .unwrap();

@@ -182,6 +182,7 @@ pub(super) fn record_send_observation_in(
     Ok(mutation)
 }
 
+#[cfg(test)]
 pub(crate) fn transition_turn(
     connection: &mut rusqlite::Connection,
     command: TurnMutationCommand,

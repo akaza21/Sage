@@ -203,17 +203,7 @@ mod tests {
     use sage_domain::file_operations::GitFileMutationAction;
     use sage_workspace::Workspace;
 
-    fn git(root: &Path, args: &[&str]) {
-        assert!(
-            crate::process::fixture_git()
-                .arg("-C")
-                .arg(root)
-                .args(args)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
+    use crate::test_fixture::git;
 
     /// Observes one spawned Git child through the OS, outside the code under
     /// test, so a test can tell whether the child was settled before return.

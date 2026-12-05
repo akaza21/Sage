@@ -58,7 +58,7 @@ pub(super) fn verified_write_file(
         .filter(|locations| locations.len() == 1)
         .and_then(|locations| locations[0].get("path"))
         .and_then(Value::as_str)
-        .is_some_and(|path| resources.map_absolute(path).is_ok());
+        .is_some_and(|path| resources.map_existing(path).is_ok());
     let mapped_diff = update
         .get("content")
         .and_then(Value::as_array)
@@ -67,7 +67,7 @@ pub(super) fn verified_write_file(
         .filter(|content| content.get("type").and_then(Value::as_str) == Some("diff"))
         .and_then(|content| content.get("path"))
         .and_then(Value::as_str)
-        .is_some_and(|path| resources.map_absolute(path).is_ok());
+        .is_some_and(|path| resources.map_existing(path).is_ok());
     mapped_location || mapped_diff
 }
 
@@ -83,7 +83,7 @@ pub(super) fn file_action_label(
     }
     let (operation, location) = if observed.len() == 1 {
         let facts = &observed[0].1.facts;
-        let location = match resources.map_absolute(&facts.native_path) {
+        let location = match resources.map_existing(&facts.native_path) {
             Ok(resource) => SafeResourceLocation::Resource { resource },
             Err(reason) => SafeResourceLocation::unavailable(reason),
         };

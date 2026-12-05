@@ -100,20 +100,6 @@ impl StreamResampler {
     }
 }
 
-pub fn rms_f32(samples: &[f32]) -> f32 {
-    if samples.is_empty() {
-        return 0.0;
-    }
-    let energy: f64 = samples
-        .iter()
-        .map(|&s| {
-            let v = f64::from(s);
-            v * v
-        })
-        .sum();
-    (energy / (samples.len() as f64)).sqrt().clamp(0.0, 1.0) as f32
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

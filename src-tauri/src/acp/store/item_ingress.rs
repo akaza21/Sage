@@ -38,6 +38,7 @@ pub(crate) struct ItemIngressMutation {
     pub entity: EntityMutation,
 }
 
+#[cfg(test)]
 pub(crate) fn apply_item_ingress(
     connection: &mut rusqlite::Connection,
     command: ItemIngressCommand,

@@ -10,12 +10,10 @@ use crate::{
     acp::{
         bindings::{
             adapter::AdapterRuntimeError,
+            native_launch::{contained_launch_spec, digest_identity, hex, present_environment},
             release_version::{ReleaseVersion, characterise_against},
         },
-        process::{
-            ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ProcessDeadlines,
-            RequiredContainment, TreeLimits,
-        },
+        process::{ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec},
     },
     harness_discovery::{DiscoveredPiLaunch, PiLaunchDiscovery},
 };
@@ -64,10 +62,6 @@ pub(crate) struct AdmittedPiBinding {
     node_byte_len: u64,
     binding_digest: [u8; 32],
     binding_digest_hex: String,
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn engine_satisfied(engine: &str, node_version: &str) -> Option<bool> {
@@ -166,9 +160,7 @@ impl AdmittedPiBinding {
             )
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?;
         }
-        let mut identity = [0_u8; 16];
-        identity.copy_from_slice(&self.binding_digest[..16]);
-        let identity = uuid::Uuid::from_bytes(identity);
+        let identity = digest_identity(self.binding_digest);
         let mut fixed_args = vec![self.launch.entrypoint_path.clone().into_os_string()];
         fixed_args.extend(pi_launch_args(
             super::bridge::install::installed(self.harness_version())
@@ -177,19 +169,18 @@ impl AdmittedPiBinding {
         if let Some(model) = launch_model {
             append_model_args(&mut fixed_args, model);
         }
-        Ok(LaunchSpec {
-            binding_id: identity,
-            runtime_epoch: epoch,
-            artifact: ArtifactExpectation::new(
+        Ok(contained_launch_spec(
+            identity,
+            epoch,
+            ArtifactExpectation::new(
                 identity,
                 self.launch.node_path.clone(),
                 node_sha256,
                 self.node_byte_len,
             )
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
-            fixed_args: BoundedOsArgs::new(fixed_args)
-                .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
-            environment: BoundedEnvironment::new({
+            BoundedOsArgs::new(fixed_args).map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
+            BoundedEnvironment::new({
                 let mut env = launch_environment();
                 if artifact_tools {
                     env.push((OsString::from("SAGE_ARTIFACT_TOOLS"), OsString::from("1")));
@@ -197,18 +188,8 @@ impl AdmittedPiBinding {
                 env
             })
             .map_err(|_| AdapterRuntimeError::LaunchUnavailable)?,
-            project_root: root,
-            required_guarantee: if cfg!(windows) {
-                RequiredContainment::EnforcedTree
-            } else {
-                RequiredContainment::TrustedCooperativeTree
-            },
-            limits: TreeLimits::ade_0006a(),
-            deadlines: ProcessDeadlines::ade_0006a(),
-            absolute_cleanup_deadline: None,
-            #[cfg(all(test, windows))]
-            test_after_artifact_verified: None,
-        })
+            root,
+        ))
     }
 }
 
@@ -250,13 +231,7 @@ pub(super) fn launch_environment() -> Vec<(OsString, OsString)> {
     } else {
         &["HOME", "PATH", "TMPDIR"]
     };
-    keys.iter()
-        .filter_map(|key| {
-            std::env::var_os(key)
-                .filter(|value| !value.is_empty())
-                .map(|value| (OsString::from(key), value))
-        })
-        .collect()
+    present_environment(keys, |key| std::env::var_os(key))
 }
 
 #[derive(Debug)]

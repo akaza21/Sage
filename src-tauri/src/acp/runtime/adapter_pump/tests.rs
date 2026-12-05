@@ -110,11 +110,11 @@ fn goal_active_codex_pump() -> (AdapterPump<CodexRuntime, FakeJournal, Mapper>, 
     let mut codex = ready_codex();
     codex.enable_observed_goal_for_test();
     let prompt = codex
-        .command(AdapterCommand::Prompt {
-            prompt: Prompt::new("prompt", "Inspect only").unwrap(),
-            client_message_id: RequiredText::new("client", "client-1").unwrap(),
-            access_mode: sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
-        })
+        .command(prompt_cmd(
+            "Inspect only",
+            RequiredText::new("client", "client-1").unwrap(),
+            sage_acp_protocol::access_mode::SessionAccessMode::ReadOnly,
+        ))
         .unwrap();
     let prompt_id = codex_request_id(&prompt);
     let (pump, shared) = codex_pump(codex);
@@ -2479,6 +2479,19 @@ fn session(value: &str) -> SageAgentSessionId {
 
 fn turn(value: &str) -> SageTurnId {
     SageTurnId::parse(format!("turn-{value}")).unwrap()
+}
+
+/// The `Prompt` command most pump tests send.
+fn prompt_cmd(
+    text: &str,
+    client_message_id: RequiredText<512>,
+    access_mode: sage_acp_protocol::access_mode::SessionAccessMode,
+) -> AdapterCommand {
+    AdapterCommand::Prompt {
+        prompt: Prompt::new("prompt", text).unwrap(),
+        client_message_id,
+        access_mode,
+    }
 }
 
 fn message() -> RequiredText<512> {

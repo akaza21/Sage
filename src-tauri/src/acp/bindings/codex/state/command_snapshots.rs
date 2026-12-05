@@ -108,7 +108,7 @@ impl CommandItemSnapshots {
         self.bytes = 0;
     }
 
-    pub(super) fn materialize<M: ResourceMapper>(
+    pub(super) fn materialize<M: ResourceMapper + ?Sized>(
         &self,
         item_id: &str,
         item: &Map<String, Value>,
@@ -252,7 +252,7 @@ impl CommandItemSnapshots {
 }
 
 impl CodexAdapter {
-    pub(crate) fn materialize_command_item<M: ResourceMapper>(
+    pub(crate) fn materialize_command_item<M: ResourceMapper + ?Sized>(
         &self,
         turn: &str,
         item_id: &str,
@@ -337,7 +337,10 @@ fn parse_status(item: &Map<String, Value>) -> Result<CommandStatus, IngressError
     }
 }
 
-fn parse_location<M: ResourceMapper>(value: &Value, mapper: &M) -> Option<SafeResourceLocation> {
+fn parse_location<M: ResourceMapper + ?Sized>(
+    value: &Value,
+    mapper: &M,
+) -> Option<SafeResourceLocation> {
     let actions = value.as_array()?;
     let [action] = actions.as_slice() else {
         return None;

@@ -83,11 +83,10 @@ fn parse_positive_usize(value: Option<&Value>) -> Result<Option<usize>, i32> {
 }
 
 fn read_whole_bounded(file: File) -> Result<String, i32> {
-    let mut bytes = Vec::new();
-    file.take((MAX_CLIENT_READ_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|_| -32000)?;
-    if bytes.len() > MAX_CLIENT_READ_BYTES || bytes.contains(&0) {
+    let bytes = crate::acp::bindings::bounded_read::read_capped(file, MAX_CLIENT_READ_BYTES as u64)
+        .map_err(|_| -32000)?
+        .ok_or(-32000)?;
+    if bytes.contains(&0) {
         return Err(-32000);
     }
     String::from_utf8(bytes).map_err(|_| -32000)
