@@ -15,7 +15,7 @@ mod opencode_policy;
 mod profile;
 mod registration;
 mod runtime;
-pub(crate) mod sanitize;
+pub(crate) use crate::acp::core::sanitize;
 pub(crate) mod surface;
 pub(crate) mod translator;
 pub(crate) mod wire;
@@ -50,8 +50,7 @@ pub(crate) use admission::{
     StandardAcpArtifactProvenance, StandardAcpCandidate, admit,
 };
 pub(crate) use antigravity::{
-    ANTIGRAVITY_BINDING_ID, ANTIGRAVITY_TESTED_VERSION, AntigravityAdmissionUnavailable,
-    AntigravityBindingRegistration,
+    ANTIGRAVITY_BINDING_ID, AntigravityAdmissionUnavailable, AntigravityBindingRegistration,
 };
 pub(crate) use custom::{CUSTOM_ACP_POLICY_ID, CustomAcpRegistration, CustomAcpUnavailable};
 pub(crate) use handshake::{StandardAcpHandshake, StandardAcpHandshakeError};

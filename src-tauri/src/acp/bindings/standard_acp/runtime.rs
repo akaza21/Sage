@@ -28,12 +28,12 @@ use crate::acp::{
     mcp::McpAdmission,
     transport::OutboundFrame,
 };
-use crate::project_registry::ProjectRootAuthority;
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch, SageAgentSessionId},
     intent::{CapabilitySnapshotV1, ExternalId, ModelId},
     session_config::{ConfigId, ConfigValue, SessionConfig},
 };
+use sage_project::ProjectRootAuthority;
 
 use super::{
     StandardAcpHandshake, StandardAcpProfile,
@@ -182,7 +182,7 @@ impl StandardAcpRuntime {
         let (project_root, additional_project_roots) = roots;
         let additional_roots = additional_project_roots
             .iter()
-            .take(crate::acp::bindings::registry::MAX_ADDITIONAL_DIRS)
+            .take(crate::acp::core::native_launch::MAX_ADDITIONAL_DIRS)
             .map(|root| root.as_path().to_path_buf())
             .collect();
         let usage_cell = source.usage_cell();

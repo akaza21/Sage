@@ -3,7 +3,8 @@ use sage_db::error::SqliteResultExt;
 mod auto_title;
 pub(crate) mod create;
 mod title_source;
-pub(crate) use auto_title::{auto_title_first_prompt_in, generated_title, title_line};
+use crate::acp::core::session_title::is_chat_title_trim_character;
+pub(crate) use auto_title::{auto_title_first_prompt_in, generated_title};
 pub(crate) use create::insert_new_chat;
 use sage_core::{
     error::{AppError, AppResult},
@@ -20,24 +21,6 @@ use sage_domain::chat::RenameChatRequest;
 
 pub const MAX_CHAT_TITLE_BYTES: usize = 128;
 const MAX_CHAT_ID_BYTES: usize = 512;
-
-fn is_chat_title_trim_character(value: char) -> bool {
-    matches!(
-        value,
-        '\u{0009}'..='\u{000d}'
-            | '\u{0020}'
-            | '\u{0085}'
-            | '\u{00a0}'
-            | '\u{1680}'
-            | '\u{2000}'..='\u{200a}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202f}'
-            | '\u{205f}'
-            | '\u{3000}'
-            | '\u{feff}'
-    )
-}
 
 /// Every stored Chat title starts with this; the UI shows what follows.
 pub(crate) const CHAT_TITLE_PREFIX: &str = "Chat: ";

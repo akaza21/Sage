@@ -18,30 +18,27 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::{
-    acp::{
-        attached_context::{AttachedContext, AttachedContexts, effective_prompt},
-        bindings::{
-            adapter::{
-                AdapterCommand, AdapterEvent, AdapterRuntimeError, EgressResolution, HarnessAdapter,
-            },
-            runtime::{NativeRuntime, RuntimeFactory},
-            standard_acp::{
-                AntigravityBindingRegistration, StandardAcpRuntimeFactory,
-                antigravity_usage::{parse_credits_output, parse_usage_output},
-                custom_executable::write_test_executable,
-                translator::{
-                    AdapterEvent as TranslatorEvent, STREAM_COALESCE_MAX_DELTA_BYTES,
-                    STREAM_COALESCE_MS, StreamCoalescer,
-                },
+use crate::acp::{
+    attached_context::{AttachedContext, AttachedContexts, effective_prompt},
+    bindings::{
+        adapter::{
+            AdapterCommand, AdapterEvent, AdapterRuntimeError, EgressResolution, HarnessAdapter,
+        },
+        runtime::{NativeRuntime, RuntimeFactory},
+        standard_acp::{
+            AntigravityBindingRegistration, StandardAcpRuntimeFactory,
+            antigravity_usage::{parse_credits_output, parse_usage_output},
+            custom_executable::write_test_executable,
+            translator::{
+                AdapterEvent as TranslatorEvent, STREAM_COALESCE_MAX_DELTA_BYTES,
+                STREAM_COALESCE_MS, StreamCoalescer,
             },
         },
-        goal::{GoalAction, NativeRpcReply},
-        mcp::{McpAdmission, McpDescriptorError, McpHeader, McpServerDescriptor},
-        service::prompt_files::{Resource, Resources},
-        transcript_quote::Prompt,
     },
-    project_registry::ProjectRootAuthority,
+    goal::{GoalAction, NativeRpcReply},
+    mcp::{McpAdmission, McpDescriptorError, McpHeader, McpServerDescriptor},
+    service::prompt_files::{Resource, Resources},
+    transcript_quote::Prompt,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
@@ -52,6 +49,7 @@ use sage_acp_protocol::{
     intent::{ExternalId, NormalizedPayload, session_event::SessionScopedEvent},
     lifecycle::{ItemLifecycle, TurnState, TurnTerminalReason},
 };
+use sage_project::ProjectRootAuthority;
 
 use super::{Mapper, SESSION, frame, wire, written};
 
@@ -354,12 +352,15 @@ fn leading_slash_suppresses_attached_context_headers_while_preserving_files() {
     send_commands(&mut fix, &["swarm"]);
 
     let raw_slash = Prompt::new("prompt", "/swarm ship tests").unwrap();
-    let mut prompt = Prompt::new(
-        "prompt",
-        "/swarm ship tests\n\nBrowser elements the user marked:\nshould be suppressed",
-    )
-    .unwrap()
-    .with_context(&raw_slash, &contexts);
+    let mut prompt = crate::acp::transcript_quote::with_context(
+        Prompt::new(
+            "prompt",
+            "/swarm ship tests\n\nBrowser elements the user marked:\nshould be suppressed",
+        )
+        .unwrap(),
+        &raw_slash,
+        &contexts,
+    );
     assert_eq!(prompt.display_text(), "/swarm ship tests");
     prompt.resources = Resources(Arc::new(vec![Resource {
         id: "res-1".into(),

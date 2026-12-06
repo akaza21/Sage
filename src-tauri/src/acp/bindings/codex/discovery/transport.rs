@@ -44,7 +44,7 @@ pub(crate) struct ProcessLaunchPolicy {
 pub(crate) struct AdmittedDiscovery {
     pub(crate) content: CodexDiscoveryContent,
     binding: Arc<AdmittedCodexBinding>,
-    project_root: crate::project_registry::ProjectRootAuthority,
+    project_root: sage_project::ProjectRootAuthority,
     runtime_epoch: RuntimeEpoch,
 }
 
@@ -56,7 +56,7 @@ impl AdmittedDiscovery {
         runtime_epoch: RuntimeEpoch,
         content: CodexDiscoveryContent,
     ) -> Self {
-        let project_root = crate::project_registry::ProjectRootAuthority::for_test(
+        let project_root = sage_project::ProjectRootAuthority::for_test(
             project_root.project_id().clone(),
             project_root.project_generation(),
             project_root.root_id().clone(),
@@ -129,7 +129,7 @@ pub(crate) struct CodexProcessTransport {
     stdin: StdinEndpoint,
     control: TreeControl,
     binding: Arc<AdmittedCodexBinding>,
-    project_root: crate::project_registry::ProjectRootAuthority,
+    project_root: sage_project::ProjectRootAuthority,
     reader: ReaderThread,
 }
 
@@ -220,7 +220,7 @@ impl CodexProcessTransport {
         self,
     ) -> (
         Arc<AdmittedCodexBinding>,
-        crate::project_registry::ProjectRootAuthority,
+        sage_project::ProjectRootAuthority,
     ) {
         (self.binding, self.project_root)
     }

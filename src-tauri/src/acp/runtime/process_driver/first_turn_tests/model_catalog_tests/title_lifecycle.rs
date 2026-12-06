@@ -1,8 +1,8 @@
 use super::*;
+use crate::acp::service::registry::TitleCapability;
 use crate::acp::transport::IncrementalFrameDecoder;
 use crate::acp::{
-    bindings::{registry::TitleCapability, runtime::NativeRuntime},
-    service::chat_title::TitleScheduler,
+    bindings::runtime::NativeRuntime, core::runtime::TitleLane, service::chat_title::TitleScheduler,
 };
 
 #[test]

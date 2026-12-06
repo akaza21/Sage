@@ -159,7 +159,7 @@ fn durable_activation_admits_at_most_the_live_tree_limit() {
         let project_id = SageProjectId::parse(project.id.clone()).unwrap();
         let service = AcpService::new_with_registry_publisher_for_test(
             database.clone(),
-            Arc::new(crate::acp::bindings::registry::BindingRegistry::default()),
+            Arc::new(crate::acp::service::registry::BindingRegistry::default()),
             Arc::new(AlwaysPublished),
         )
         .unwrap();

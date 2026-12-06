@@ -1,5 +1,6 @@
 use super::*;
-use crate::acp::bindings::{adapter::HarnessAdapter, registry::BindingRegistry};
+use crate::acp::bindings::adapter::HarnessAdapter;
+use crate::acp::service::registry::BindingRegistry;
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 use std::fs;
 
@@ -66,7 +67,7 @@ fn fixture_registry_isolated_and_native_activation_revalidates_without_consuming
             .exists()
     );
     let root = |path: &std::path::Path| {
-        crate::project_registry::ProjectRootAuthority::for_test(
+        sage_project::ProjectRootAuthority::for_test(
             sage_acp_protocol::contract::SageProjectId::parse("fixture-project").unwrap(),
             sage_acp_protocol::contract::ProjectGeneration::ZERO,
             sage_acp_protocol::contract::SageRootId::parse("fixture-root").unwrap(),
@@ -100,7 +101,7 @@ fn fixture_registry_isolated_and_native_activation_revalidates_without_consuming
     );
     let mut native = admitted
         .into_factory(
-            crate::acp::bindings::registry::BindingProjectRoot::Pi(root(&project)),
+            crate::acp::service::registry::BindingProjectRoot::Pi(root(&project)),
             crate::acp::mcp::McpAdmission::default(),
         )
         .construct(

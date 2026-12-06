@@ -20,10 +20,10 @@ use crate::acp::{
     runtime::RunnerProcessControl,
     transport::OutboundFrame,
 };
-use crate::project_registry::ProjectRootAuthority;
 use sage_acp_protocol::contract::{
     ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
 };
+use sage_project::ProjectRootAuthority;
 
 struct TempAppServer {
     dir: PathBuf,

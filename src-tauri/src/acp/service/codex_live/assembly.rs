@@ -3,9 +3,9 @@ use super::*;
 impl Lane<'_> {
     pub(crate) async fn activate_session(
         &self,
-        admitted: crate::acp::bindings::registry::AdmittedBindingRecord<'_>,
+        admitted: crate::acp::service::registry::AdmittedBindingRecord<'_>,
         command: ActivateSessionCommand,
-        project_root: crate::acp::bindings::registry::BindingProjectRoot,
+        project_root: crate::acp::service::registry::BindingProjectRoot,
         deadlines: (Instant, Instant),
     ) -> Result<(), CodexSessionError> {
         let title_capability = admitted.title_capability();

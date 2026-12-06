@@ -1,16 +1,14 @@
 use std::sync::Arc;
 
-use crate::{
-    acp::{
-        bindings::{
-            adapter::AdapterRuntimeError,
-            runtime::{NativeRuntime, RuntimeFactory},
-        },
-        mcp::McpAdmission,
+use crate::acp::{
+    bindings::{
+        adapter::AdapterRuntimeError,
+        runtime::{NativeRuntime, RuntimeFactory},
     },
-    project_registry::ProjectRootAuthority,
+    mcp::McpAdmission,
 };
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
+use sage_project::ProjectRootAuthority;
 
 use super::{super::AdmittedStandardAcpBinding, StandardAcpRuntime};
 

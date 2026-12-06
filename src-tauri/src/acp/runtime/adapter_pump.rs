@@ -7,7 +7,7 @@ use crate::acp::{
     },
     runtime::{ProjectionPublishStatus, ProjectionPublisher, TurnNotice},
     store::AdapterTurnCursor,
-    transport::{Frame, FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame, ReservedQueue},
+    transport::{Frame, FrameWriteOutcome, IncrementalFrameDecoder, ReservedQueue},
 };
 use sage_acp_protocol::{
     contract::{
@@ -41,6 +41,9 @@ mod receipt;
 pub(crate) mod session_config;
 pub(crate) mod steer;
 
+pub(crate) use crate::acp::core::host::{ActiveTurnIntent, EgressTransport, PumpIntent};
+#[cfg(test)]
+use crate::acp::core::transport::OutboundFrame;
 pub(crate) use activity::DurableActivityItem;
 pub(crate) use batch_journal::{AdapterBatchJournal, JournalReceipt, PumpJournalError};
 use coalescer::PendingIngress;
@@ -53,29 +56,6 @@ pub(crate) use payload::permission_payload_fits;
 
 #[cfg(all(test, feature = "acp-fixture"))]
 pub(crate) use payload::normalized_payload_bytes;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ActiveTurnIntent {
-    pub turn_id: SageTurnId,
-    pub external_turn_id: Option<ExternalId>,
-    pub client_message_id: RequiredText<512>,
-}
-
-impl ActiveTurnIntent {
-    /// Constructs the first adapter correlation from the sole authoritative
-    /// Sage Turn ID. The adapter may latch its opaque external Turn ID only
-    /// after a correlated ingress event.
-    pub(crate) fn store_minted(
-        turn_id: SageTurnId,
-    ) -> Result<Self, sage_acp_protocol::contract::ContractError> {
-        let client_message_id = RequiredText::new("clientMessageId", turn_id.as_str().to_owned())?;
-        Ok(Self {
-            turn_id,
-            external_turn_id: None,
-            client_message_id,
-        })
-    }
-}
 
 /// Output of the separately owned activation/negotiation coordinator. The
 /// turn-stream pump is created only after this durable session tuple exists.
@@ -122,21 +102,6 @@ impl SessionPumpIntent {
             active_turn,
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PumpIntent {
-    pub binding_digest: [u8; 32],
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub external_session_id: ExternalId,
-    pub runtime_epoch: RuntimeEpoch,
-    pub active_turn: ActiveTurnIntent,
-}
-
-pub(crate) trait EgressTransport {
-    fn write(&mut self, frame: &OutboundFrame) -> FrameWriteOutcome;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

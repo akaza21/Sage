@@ -1,17 +1,15 @@
 use std::{ffi::OsString, path::PathBuf};
 
-use crate::{
-    acp::{
-        bindings::{
-            adapter::AdapterRuntimeError,
-            native_launch::{contained_launch_spec, digest_identity},
-        },
-        process::{
-            ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ManifestExpectation,
-        },
+use crate::acp::{
+    bindings::{
+        adapter::AdapterRuntimeError,
+        native_launch::{contained_launch_spec, digest_identity},
     },
-    project_registry::ProjectRootAuthority,
+    process::{
+        ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, ManifestExpectation,
+    },
 };
+use sage_project::ProjectRootAuthority;
 
 use super::{AdmittedStandardAcpBinding, StandardAcpProfile};
 

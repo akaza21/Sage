@@ -1,6 +1,6 @@
+pub(crate) use crate::acp::core::command_list;
 #[cfg(test)]
 use serde_json::Value;
-pub(crate) mod command_list;
 mod commands;
 pub(crate) use commands::{panel, update_commands};
 

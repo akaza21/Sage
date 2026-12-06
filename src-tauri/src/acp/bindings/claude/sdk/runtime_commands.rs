@@ -16,7 +16,7 @@ use crate::acp::{
         access_policy::session_mode,
         adapter::{AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressToken},
     },
-    runtime::later_permission::resolve_later_permission,
+    core::later_permission::resolve_later_permission,
 };
 
 impl ClaudeSdkRuntime {

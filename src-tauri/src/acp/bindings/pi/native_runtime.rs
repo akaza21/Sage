@@ -13,7 +13,7 @@ use super::{PiLaunch, PiRuntime, native_admission::AdmittedPiBinding};
 
 pub(crate) struct PiNativeRuntimeFactory {
     pub(crate) binding: Arc<AdmittedPiBinding>,
-    pub(crate) root: crate::project_registry::ProjectRootAuthority,
+    pub(crate) root: sage_project::ProjectRootAuthority,
     pub(crate) mcp: crate::acp::mcp::McpAdmission,
 }
 
@@ -51,7 +51,7 @@ impl RuntimeFactory for PiNativeRuntimeFactory {
 
 struct InstalledPi {
     binding: Arc<AdmittedPiBinding>,
-    root: Option<crate::project_registry::ProjectRootAuthority>,
+    root: Option<sage_project::ProjectRootAuthority>,
     artifact_tools: bool,
     launch_model: Option<String>,
 }

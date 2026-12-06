@@ -226,7 +226,7 @@ impl AdmittedClaudeSdkBinding {
     pub(crate) fn launch_spec(
         &self,
         epoch: u64,
-        root: crate::project_registry::ProjectRootAuthority,
+        root: sage_project::ProjectRootAuthority,
         session: &SessionLaunch,
         mcp: &crate::acp::mcp::McpAdmission,
     ) -> Result<LaunchSpec, AdapterRuntimeError> {

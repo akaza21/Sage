@@ -3,8 +3,9 @@ use std::{
     sync::{Arc, RwLock},
 };
 
+use crate::acp::service::registry::BindingRegistry;
 use crate::{
-    acp::bindings::{codex::admit_discovered_codex_with_config_dir, registry::BindingRegistry},
+    acp::bindings::codex::admit_discovered_codex_with_config_dir,
     harness_discovery::{DiscoverySource, InstalledHarness},
 };
 

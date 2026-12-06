@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn advertised_codex_policies_emit_the_enforced_sandbox() {
-        for capability in crate::acp::bindings::access_policy::access_modes(
+        for capability in crate::acp::service::registry::access::access_modes(
             "codex-app-server",
             PINNED_CODEX_VERSION,
             true,

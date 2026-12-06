@@ -6,7 +6,7 @@ use super::{
     catalog_definition::{self, CuratedProtocol, definition, safe_display_version},
     simulator_admission, simulator_in_catalog, version_details,
 };
-use crate::{acp::bindings::registry::ModelProvider, harness_discovery::known_harness_spec};
+use crate::{acp::service::registry::ModelProvider, harness_discovery::known_harness_spec};
 use sage_domain::harness::HarnessDefinition;
 
 impl HarnessCatalog {
@@ -154,7 +154,7 @@ impl HarnessCatalog {
             if definition.id == "codex"
                 && matches!(
                     record.auth_provider,
-                    crate::acp::bindings::registry::AuthProvider::None
+                    crate::acp::service::registry::AuthProvider::None
                 )
             {
                 definition.sign_in = None;
@@ -168,7 +168,7 @@ impl HarnessCatalog {
     fn annotate_standard_acp_sign_in(
         &self,
         definition: &mut HarnessDefinition,
-        record: &crate::acp::bindings::registry::BindingRecord,
+        record: &crate::acp::service::registry::BindingRecord,
     ) {
         let (notice, methods) = record.recorded_sign_in();
         if notice.is_none() && methods.is_empty() {

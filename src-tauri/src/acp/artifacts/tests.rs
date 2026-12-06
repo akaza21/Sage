@@ -9,10 +9,8 @@ use super::partial_json::{
     extract_partial_json_string,
 };
 use super::service::harness_label_for_binding;
-use super::{
-    ARTIFACT_TOOL_NAMES, ArtifactCapability, ArtifactStreamEventV1, ArtifactStreamTracker,
-    ArtifactToolError,
-};
+use super::{ArtifactCapability, ArtifactStreamEventV1, ArtifactStreamTracker, ArtifactToolError};
+use crate::acp::core::host_tools::ARTIFACT_TOOL_NAMES;
 
 #[test]
 fn exposes_all_five_tools_with_anti_ascii_and_patch_instructions() {

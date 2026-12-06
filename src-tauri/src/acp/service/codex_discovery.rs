@@ -435,11 +435,11 @@ mod tests {
         ipc::{CodexDiscoveryAccount, CodexDiscoveryModel},
         transport::{Frame, FrameWriteOutcome, OutboundFrame},
     };
-    use crate::project_registry::ProjectRootAuthority;
     use sage_acp_protocol::{
         contract::{ProjectGeneration, RequiredText, RuntimeEpoch, SageProjectId, SageRootId},
         intent::{BindingId, ModelId},
     };
+    use sage_project::ProjectRootAuthority;
     use std::fs;
     use std::{
         sync::{

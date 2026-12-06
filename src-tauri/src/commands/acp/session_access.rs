@@ -11,9 +11,11 @@
 use super::session_config::map_config_error;
 use super::*;
 use crate::acp::{
-    bindings::access_policy::{offers_mode, session_mode_for_binding, turn_mode_for_binding},
     runtime::HostError,
-    service::AcpService,
+    service::{
+        AcpService,
+        registry::access::{offers_mode, session_mode_for_binding, turn_mode_for_binding},
+    },
 };
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::{

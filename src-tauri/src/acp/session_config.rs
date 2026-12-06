@@ -3,7 +3,8 @@
 //! choices and notices stored in SQLite. The configuration values themselves
 //! are `sage_acp_protocol::session_config`.
 
-mod channel;
 pub(crate) mod choices;
 pub(crate) mod notices;
-pub(crate) use channel::{ChoiceRecorder, ConfigChannel, NoticeSink, SnapshotRecorder};
+pub(crate) use crate::acp::core::config_channel::{
+    ChoiceRecorder, ConfigChannel, NoticeSink, SnapshotRecorder,
+};

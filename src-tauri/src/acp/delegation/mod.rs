@@ -11,7 +11,7 @@ mod mcp_transport;
 pub(crate) mod store;
 mod store_queries;
 
-pub(crate) const AGENTS_MCP_SERVER_NAME: &str = "sage-agents";
+pub(crate) use crate::acp::core::host_tools::{AGENTS_MCP_SERVER_NAME, AGENTS_TOOL_NAMES};
 pub(crate) const AGENTS_MCP_BRIDGE_ARG: &str = "--agents-mcp-bridge";
 pub(crate) const AGENTS_MCP_ADDR_ENV: &str = "SAGE_AGENTS_MCP_ADDR";
 pub(crate) const AGENTS_MCP_TOKEN_ENV: &str = "SAGE_AGENTS_MCP_TOKEN";
@@ -22,16 +22,6 @@ pub(crate) const MAX_ACTIVE_CHILDREN_PER_PARENT: i64 = 3;
 pub(crate) const MAX_ACTIVE_DELEGATED_GLOBAL: i64 = 4;
 pub(crate) const MAX_SUBTHREADS_PER_PARENT: i64 = 32;
 pub(crate) const MAX_READ_OUTPUT_BYTES: usize = 32_768;
-
-pub(crate) const AGENTS_TOOL_NAMES: &[&str] = &[
-    "sage_list_harnesses",
-    "sage_spawn_subthread",
-    "sage_message_subthread",
-    "sage_list_subthreads",
-    "sage_read_subthread",
-    "sage_wait_subthread",
-    "sage_cancel_subthread",
-];
 
 pub(crate) fn is_agents_tool(name: &str) -> bool {
     AGENTS_TOOL_NAMES.iter().any(|candidate| {

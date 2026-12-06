@@ -9,7 +9,7 @@ use super::{super::AcpService, CodexSessionError, DurableSession, load_durable_s
 impl AcpService {
     pub(in crate::acp::service) fn continue_head_session(
         &self,
-        admitted: &crate::acp::bindings::registry::AdmittedBindingRecord<'_>,
+        admitted: &crate::acp::service::registry::AdmittedBindingRecord<'_>,
         command: ActivateSessionCommand,
     ) -> Result<ActivateSessionCommand, CodexSessionError> {
         let identity = admitted.identity();
@@ -116,7 +116,7 @@ pub(in crate::acp::service) fn next_runtime_epoch(
 /// Linking a session the admitted build cannot resume would only defer the
 /// refusal to activation.
 fn resumes_sessions(
-    admitted: &crate::acp::bindings::registry::AdmittedBindingRecord<'_>,
+    admitted: &crate::acp::service::registry::AdmittedBindingRecord<'_>,
 ) -> Result<bool, CodexSessionError> {
     admitted
         .supported_capabilities()

@@ -7,9 +7,7 @@ use std::{
 };
 
 use crate::acp::bindings::release_version::characterise_against;
-/// The Pi release whose extension API the bridge was tested against. Later
-/// releases load it too. Native launch requires this pinned resource.
-pub(crate) const BRIDGE_PI_VERSION: &str = "1.5.0";
+pub(crate) use crate::acp::core::access_policy::{BRIDGE_PI_VERSION, Unavailable};
 pub(crate) const SOURCE: &[u8] = include_bytes!("extension.mjs");
 pub(crate) fn digest() -> String {
     use sha2::{Digest, Sha256};
@@ -64,17 +62,6 @@ fn sweep_staged(dir: &Path) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
-}
-
-/// Why the bridge cannot be enabled; native launch is refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum Unavailable {
-    #[error("the Sage bridge needs Pi {BRIDGE_PI_VERSION} or later")]
-    UnsupportedVersion,
-    #[error("this Sage build is missing its Pi bridge resource")]
-    Missing,
-    #[error("this Sage build's Pi bridge resource does not match the pinned bytes")]
-    Modified,
 }
 
 pub(crate) fn installed(version: &str) -> Result<PathBuf, Unavailable> {

@@ -4,26 +4,21 @@ use std::{
 };
 
 use super::*;
+use crate::acp::{
+    bindings::codex::{
+        CodexAdmissionUnavailable, CodexBindingRegistration, CodexProjectRootAuthority,
+    },
+    projection::{ItemContent, ToolPresentation},
+    runtime::{
+        HostCancelIntent, ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher,
+    },
+    store::{ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, StartSessionCommand},
+    transcript_quote::Prompt,
+};
 use crate::chat_lifecycle::create::ChatCreateStore;
 use crate::chat_queue::ChatQueueStore;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench_persistence::store::WorkbenchStore;
-use crate::{
-    acp::{
-        bindings::codex::{
-            CodexAdmissionUnavailable, CodexBindingRegistration, CodexProjectRootAuthority,
-        },
-        projection::{ItemContent, ToolPresentation},
-        runtime::{
-            HostCancelIntent, ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher,
-        },
-        store::{
-            ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, StartSessionCommand,
-        },
-        transcript_quote::Prompt,
-    },
-    project_registry::ProjectRootAuthority,
-};
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageChatId,
@@ -34,6 +29,7 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
 };
 use sage_domain::chat::ProjectLayoutRequest;
+use sage_project::ProjectRootAuthority;
 
 #[cfg(feature = "acp-fixture")]
 mod discovery_timeout_tests;
@@ -480,7 +476,7 @@ fn desktop_codex_fixture_lost_steer_result_survives_file_backed_reopen() {
         .unwrap();
         let receipt = selection.durable_dir.join("codex-fixture-launch-once-v1");
         let registry = std::sync::Arc::new(
-            crate::acp::bindings::registry::BindingRegistry::desktop_codex_fixture(
+            crate::acp::service::registry::BindingRegistry::desktop_codex_fixture(
                 selection.clone(),
             )
             .unwrap(),
@@ -500,7 +496,7 @@ fn desktop_codex_fixture_lost_steer_result_survives_file_backed_reopen() {
         );
         let reopen_registry = Box::new(move || {
             std::sync::Arc::new(
-                crate::acp::bindings::registry::BindingRegistry::desktop_codex_fixture(selection)
+                crate::acp::service::registry::BindingRegistry::desktop_codex_fixture(selection)
                     .unwrap(),
             )
         });
@@ -518,7 +514,7 @@ async fn assert_lost_steer_result_after_reopen(
         expect(unused_variables, reason = "only fixture builds rebuild the registry")
     )]
     reopen_registry: Option<
-        Box<dyn FnOnce() -> std::sync::Arc<crate::acp::bindings::registry::BindingRegistry>>,
+        Box<dyn FnOnce() -> std::sync::Arc<crate::acp::service::registry::BindingRegistry>>,
     >,
     fixture_receipt: Option<PathBuf>,
 ) {
@@ -727,7 +723,7 @@ impl FixtureSetup {
         Self::open_with_registry(
             path,
             database_path,
-            std::sync::Arc::new(crate::acp::bindings::registry::BindingRegistry::with_codex(
+            std::sync::Arc::new(crate::acp::service::registry::BindingRegistry::with_codex(
                 registration,
             )),
         )
@@ -737,7 +733,7 @@ impl FixtureSetup {
     async fn open_with_registry(
         path: &Path,
         database_path: Option<PathBuf>,
-        registry: std::sync::Arc<crate::acp::bindings::registry::BindingRegistry>,
+        registry: std::sync::Arc<crate::acp::service::registry::BindingRegistry>,
     ) -> Self {
         let project_root = std::env::current_dir().unwrap();
         Self::open_with_registry_at_root(path, database_path, registry, &project_root).await
@@ -746,7 +742,7 @@ impl FixtureSetup {
     async fn open_with_registry_at_root(
         path: &Path,
         database_path: Option<PathBuf>,
-        registry: std::sync::Arc<crate::acp::bindings::registry::BindingRegistry>,
+        registry: std::sync::Arc<crate::acp::service::registry::BindingRegistry>,
         selected_project_root: &Path,
     ) -> Self {
         let database = crate::database::open_database(path).unwrap();

@@ -13,7 +13,7 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 use super::AcpService;
-use crate::acp::bindings::access_policy::governs_session_modes;
+use crate::acp::service::registry::access::governs_session_modes;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Step {

@@ -249,7 +249,7 @@ fn shipped_runtime(install: &std::path::Path) -> crate::acp::bindings::runtime::
         )
         .refresh()
         .expect("an installed Pi is admitted");
-    let root = crate::project_registry::ProjectRootAuthority::for_test(
+    let root = sage_project::ProjectRootAuthority::for_test(
         sage_acp_protocol::contract::SageProjectId::parse("project-pi-fork").unwrap(),
         sage_acp_protocol::contract::ProjectGeneration::ZERO,
         SageRootId::parse("root-pi-fork").unwrap(),

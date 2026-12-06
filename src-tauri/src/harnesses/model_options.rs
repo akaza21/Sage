@@ -156,11 +156,9 @@ mod tests {
     use std::sync::Arc;
 
     use super::super::test_support::by_id;
+    use crate::acp::service::registry::BindingRegistry;
     use crate::{
-        acp::bindings::{
-            codex::{CodexBindingRegistration, CodexHostPresence},
-            registry::BindingRegistry,
-        },
+        acp::bindings::codex::{CodexBindingRegistration, CodexHostPresence},
         harnesses::{HarnessCatalog, SIMULATOR_ID, simulator_in_catalog},
     };
     use sage_core::error::AppError;

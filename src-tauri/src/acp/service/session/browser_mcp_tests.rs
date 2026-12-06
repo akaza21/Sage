@@ -1,9 +1,9 @@
 use super::*;
+use crate::acp::service::registry::BindingProjectRoot;
 use crate::acp::{
     bindings::{
         adapter::{AdapterCommand, AdapterEvent, EgressResolution, HarnessAdapter, ResourceMapper},
         codex::CodexBindingRegistration,
-        registry::BindingProjectRoot,
     },
     mcp::McpAdmission,
 };

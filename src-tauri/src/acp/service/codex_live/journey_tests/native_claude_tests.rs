@@ -1,6 +1,6 @@
 use super::*;
-use crate::acp::bindings::registry::{BindingProjectRoot, BindingRegistry};
 use crate::acp::runtime::{HostCancelIntent, HostOutcome, HostPromptIntent};
+use crate::acp::service::registry::{BindingProjectRoot, BindingRegistry};
 use sage_acp_protocol::lifecycle::Residency;
 use std::fs;
 

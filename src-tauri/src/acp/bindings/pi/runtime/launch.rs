@@ -5,8 +5,8 @@
 
 use crate::acp::{
     bindings::{adapter::AdapterRuntimeError, runtime::LaunchableRuntime},
+    core::host::ActivationMode,
     process::LaunchSpec,
-    runtime::ActivationMode,
 };
 use sage_acp_protocol::contract::RuntimeEpoch;
 

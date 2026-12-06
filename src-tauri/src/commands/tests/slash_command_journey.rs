@@ -2,7 +2,7 @@
 //! opening prompt, and runs `/compact` when invoked with the live revision.
 
 use super::*;
-use crate::acp::bindings::registry::BindingRegistry;
+use crate::acp::service::registry::BindingRegistry;
 use crate::commands::acp::slash_commands::{RunCommandRequest, run};
 use crate::launch_profile::FixtureSelection;
 use sage_acp_protocol::contract::RequiredText;

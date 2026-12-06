@@ -43,7 +43,7 @@ impl SessionTreeLease {
     #[cfg(all(windows, feature = "acp-fixture"))]
     pub(crate) fn set_characterization_observation(
         &mut self,
-        observation: crate::acp::characterization_observation::CharacterizationObservation,
+        observation: crate::acp::core::characterization_observation::CharacterizationObservation,
     ) -> Result<(), SessionCoordinatorError> {
         if self.tree.is_none() || self.characterization_observation.is_some() {
             return Err(SessionCoordinatorError::Intent);
@@ -55,7 +55,7 @@ impl SessionTreeLease {
     #[cfg(feature = "acp-fixture")]
     pub(crate) fn characterization_observation(
         &self,
-    ) -> Option<crate::acp::characterization_observation::CharacterizationObservation> {
+    ) -> Option<crate::acp::core::characterization_observation::CharacterizationObservation> {
         self.characterization_observation.clone()
     }
 
@@ -132,7 +132,7 @@ impl SessionTreeLease {
             && let Some(observation) = &self.characterization_observation
         {
             observation.record(
-                crate::acp::characterization_observation::CharacterizationObservationEvent::ReadyCommitted,
+                crate::acp::core::characterization_observation::CharacterizationObservationEvent::ReadyCommitted,
             );
         }
         self.coordinator

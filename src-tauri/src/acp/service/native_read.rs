@@ -148,7 +148,7 @@ fn page_reply(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acp::bindings::codex::NativeTurnsPage;
+    use crate::acp::core::goal::NativeTurnsPage;
     use sage_acp_protocol::{codex_protocol::ChildItem, lifecycle::ItemLifecycle};
 
     fn turn(id: usize, items: usize) -> ChildTurn {

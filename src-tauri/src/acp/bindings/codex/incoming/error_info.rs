@@ -53,7 +53,7 @@ pub(super) fn failure_reason(
         _ => (None, None),
     };
     let (mut reason, mut remediation) = classify(variant.unwrap_or_default(), http_status);
-    let formatted = crate::acp::runtime::error_format::format_provider_error(message);
+    let formatted = crate::acp::core::error_format::format_provider_error(message);
     if remediation.is_none() {
         reason = formatted.reason;
         remediation = formatted.remediation;
@@ -75,8 +75,8 @@ pub(super) fn fallback_failure_reason(
     id: ScopedExternalId,
     message: &str,
 ) -> Option<FailureReason> {
-    let formatted = crate::acp::runtime::error_format::format_provider_error(message);
-    if formatted.category == crate::acp::runtime::error_format::ErrorCategory::Other
+    let formatted = crate::acp::core::error_format::format_provider_error(message);
+    if formatted.category == crate::acp::core::error_format::ErrorCategory::Other
         && !formatted.had_raw_json
     {
         return None;

@@ -44,7 +44,7 @@ impl LaunchableRuntime for StandardAcpRuntime {
             for extra in self
                 .additional_project_roots
                 .iter()
-                .take(crate::acp::bindings::registry::MAX_ADDITIONAL_DIRS)
+                .take(crate::acp::core::native_launch::MAX_ADDITIONAL_DIRS)
             {
                 extra
                     .revalidate()

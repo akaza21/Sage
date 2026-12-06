@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn a_check_begun_before_checking_turned_off_writes_nothing_back() {
         let releases = PublishedReleases::default();
-        let registry = crate::acp::bindings::registry::BindingRegistry::default();
+        let registry = crate::acp::service::registry::BindingRegistry::default();
         let mut definition = super::super::catalog_definition::definition(
             "codex",
             "Codex",

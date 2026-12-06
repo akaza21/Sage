@@ -15,8 +15,8 @@ impl AcpService {
     /// for `admitted` (parking and releasing any live runtime lane first).
     pub(crate) async fn switch_session(
         &self,
-        admitted: crate::acp::bindings::registry::AdmittedBindingRecord<'_>,
-        project_root: &crate::acp::bindings::registry::BindingProjectRoot,
+        admitted: crate::acp::service::registry::AdmittedBindingRecord<'_>,
+        project_root: &crate::acp::service::registry::BindingProjectRoot,
         mut command: StartSessionCommand,
         carry_context: bool,
     ) -> Result<SessionMutation, CodexSessionError> {

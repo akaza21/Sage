@@ -154,7 +154,7 @@ pub(crate) fn state_with_internal_opencode_registry()
         .active_tab_id
         .unwrap();
     let registry = Arc::new(
-        crate::acp::bindings::registry::BindingRegistry::new_with_opencode_for_test(
+        crate::acp::service::registry::BindingRegistry::new_with_opencode_for_test(
             crate::acp::bindings::codex::CodexBindingRegistration::unavailable_for_test(),
             crate::acp::bindings::standard_acp::OpenCodeBindingRegistration::admitted_for_test(
                 &shim, "1.18.21",
@@ -268,7 +268,7 @@ fn state_with_registry_test_binding_project() -> (AppState, String, String, std:
     let codex = crate::acp::bindings::codex::CodexBindingRegistration::admitted_for_test();
     let test_binding = crate::acp::bindings::codex::CodexBindingRegistration::admitted_for_test();
     let registry = Arc::new(
-        crate::acp::bindings::registry::BindingRegistry::with_test_binding(codex, test_binding),
+        crate::acp::service::registry::BindingRegistry::with_test_binding(codex, test_binding),
     );
     let acp = crate::acp::service::AcpService::new_with_registry_for_test(
         database.clone(),
@@ -687,7 +687,7 @@ async fn start_registry_test_command_session(
         .seed_session_validation_for_binding_for_test(
             &authority,
             binding.binding_digest(),
-            crate::acp::bindings::registry::TEST_BINDING_ID,
+            crate::acp::service::registry::TEST_BINDING_ID,
             None,
         );
     let page = state
@@ -702,11 +702,8 @@ async fn start_registry_test_command_session(
             chat_id: chat_id.clone(),
             expected_projection_revision: page.projection_revision,
             client_intent_id: ClientIntentId::new(),
-            binding_id: BindingId::new(
-                "bindingId",
-                crate::acp::bindings::registry::TEST_BINDING_ID,
-            )
-            .unwrap(),
+            binding_id: BindingId::new("bindingId", crate::acp::service::registry::TEST_BINDING_ID)
+                .unwrap(),
             model_id: None,
             effort: None,
             replace_head: false,
@@ -1656,7 +1653,7 @@ fn test_binding_routes_through_registry_resolution_before_durable_start() {
             .seed_session_validation_for_binding_for_test(
                 &authority,
                 binding.binding_digest(),
-                crate::acp::bindings::registry::TEST_BINDING_ID,
+                crate::acp::service::registry::TEST_BINDING_ID,
                 None,
             );
         let page = state
@@ -1674,7 +1671,7 @@ fn test_binding_routes_through_registry_resolution_before_durable_start() {
                 client_intent_id: ClientIntentId::new(),
                 binding_id: BindingId::new(
                     "bindingId",
-                    crate::acp::bindings::registry::TEST_BINDING_ID,
+                    crate::acp::service::registry::TEST_BINDING_ID,
                 )
                 .unwrap(),
                 model_id: None,
@@ -1695,7 +1692,7 @@ fn test_binding_routes_through_registry_resolution_before_durable_start() {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
-        assert_eq!(durable.0, crate::acp::bindings::registry::TEST_BINDING_ID);
+        assert_eq!(durable.0, crate::acp::service::registry::TEST_BINDING_ID);
         assert_eq!(durable.1, binding.binding_digest_hex());
         drop(state);
         fs::remove_dir_all(root).unwrap();
@@ -1793,7 +1790,7 @@ fn test_binding_activation_uses_the_registry_factory_path() {
             .seed_session_validation_for_binding_for_test(
                 &authority,
                 binding.binding_digest(),
-                crate::acp::bindings::registry::TEST_BINDING_ID,
+                crate::acp::service::registry::TEST_BINDING_ID,
                 None,
             );
         let page = state
@@ -1810,7 +1807,7 @@ fn test_binding_activation_uses_the_registry_factory_path() {
                 client_intent_id: ClientIntentId::new(),
                 binding_id: BindingId::new(
                     "bindingId",
-                    crate::acp::bindings::registry::TEST_BINDING_ID,
+                    crate::acp::service::registry::TEST_BINDING_ID,
                 )
                 .unwrap(),
                 model_id: None,
@@ -1822,7 +1819,7 @@ fn test_binding_activation_uses_the_registry_factory_path() {
         .await
         .unwrap();
         assert!(
-            !crate::acp::bindings::registry::take_test_factory_construction_for_test(),
+            !crate::acp::service::registry::take_test_factory_construction_for_test(),
             "start must not construct a runtime"
         );
         let session_id = started.projection.current_session_id.clone().unwrap();
@@ -1841,11 +1838,11 @@ fn test_binding_activation_uses_the_registry_factory_path() {
         .await;
         assert!(activation.is_err(), "test fixture launch must fail closed");
         assert!(
-            crate::acp::bindings::registry::take_test_factory_construction_for_test(),
+            crate::acp::service::registry::take_test_factory_construction_for_test(),
             "activation must construct through the test record's registry factory"
         );
         let dispatch = state.acp.dispatch_session_turn(
-            &BindingId::new("bindingId", crate::acp::bindings::registry::TEST_BINDING_ID).unwrap(),
+            &BindingId::new("bindingId", crate::acp::service::registry::TEST_BINDING_ID).unwrap(),
             HostPromptIntent {
                 command: PrepareTurnCommand {
                     project_id,
@@ -1863,11 +1860,11 @@ fn test_binding_activation_uses_the_registry_factory_path() {
         );
         assert!(dispatch.is_err(), "test dispatch must fail closed");
         assert!(
-            crate::acp::bindings::registry::take_test_turn_dispatch_for_test(),
+            crate::acp::service::registry::take_test_turn_dispatch_for_test(),
             "send must dispatch through the test record rather than the shared live operation"
         );
         let cancel = state.acp.dispatch_session_cancel(
-            &BindingId::new("bindingId", crate::acp::bindings::registry::TEST_BINDING_ID).unwrap(),
+            &BindingId::new("bindingId", crate::acp::service::registry::TEST_BINDING_ID).unwrap(),
             HostCancelIntent {
                 owner: RuntimeOwner {
                     project_id: SageProjectId::parse("project-dispatch").unwrap(),
@@ -1882,7 +1879,7 @@ fn test_binding_activation_uses_the_registry_factory_path() {
         );
         assert!(cancel.is_err(), "test cancel dispatch must fail closed");
         assert!(
-            crate::acp::bindings::registry::take_test_cancel_dispatch_for_test(),
+            crate::acp::service::registry::take_test_cancel_dispatch_for_test(),
             "cancel must route through the test record without re-admission"
         );
         drop(state);
@@ -1962,7 +1959,7 @@ fn test_binding_session_operations_dispatch_by_durable_binding_id() {
         .await;
         assert!(send.is_err(), "test turn dispatch must fail closed");
         assert!(
-            crate::acp::bindings::registry::take_test_turn_dispatch_for_test(),
+            crate::acp::service::registry::take_test_turn_dispatch_for_test(),
             "send must select the test record from the durable binding ID"
         );
 
@@ -1991,7 +1988,7 @@ fn test_binding_session_operations_dispatch_by_durable_binding_id() {
         .await;
         assert!(close.is_err(), "test close dispatch must fail closed");
         assert!(
-            crate::acp::bindings::registry::take_test_close_dispatch_for_test(),
+            crate::acp::service::registry::take_test_close_dispatch_for_test(),
             "close must select the test record from the durable binding ID"
         );
         state.acp.shutdown_blocking().unwrap();
@@ -2232,7 +2229,7 @@ fn admitted_claude_default_access_sends_without_requiring_a_preference_change() 
             .unwrap();
         let launcher = root.join("claude.exe");
         fs::write(&launcher, b"claude").unwrap();
-        let registry = Arc::new(crate::acp::bindings::registry::BindingRegistry::new(
+        let registry = Arc::new(crate::acp::service::registry::BindingRegistry::new(
             crate::acp::bindings::codex::CodexBindingRegistration::admitted_for_test(),
         ));
         registry.claude_sdk_admission().apply_discovery(Some(

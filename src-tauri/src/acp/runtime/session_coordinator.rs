@@ -79,7 +79,7 @@ pub(crate) struct SessionTreeLease {
     tree: Option<TreeLease>,
     #[cfg(feature = "acp-fixture")]
     characterization_observation:
-        Option<crate::acp::characterization_observation::CharacterizationObservation>,
+        Option<crate::acp::core::characterization_observation::CharacterizationObservation>,
 }
 
 pub(crate) struct ActivationFailure {

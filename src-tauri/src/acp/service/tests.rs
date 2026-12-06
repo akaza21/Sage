@@ -4,32 +4,25 @@ use std::{
     time::Duration,
 };
 
+use crate::acp::service::registry::{BindingProjectRoot, BindingRegistry};
+use crate::acp::{
+    bindings::codex::CodexBindingRegistration,
+    ipc::{IntentSnapshot, ProjectionChangedV1},
+    runtime::{
+        ActivationMode, ActiveTurnIntent, AdapterBatchJournal, DurableAdapterEvent,
+        HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, HostState, JournalLane,
+        NotificationError, NotificationSink, NotificationSinkFuture, PrepareDispatch,
+        ProjectIntentAuthority, PromptWrite, PublishOutcome, RuntimeEngine, RuntimeHost,
+        SendCoordinator, SessionPumpIntent, SqliteAdapterBatchJournal, TurnScope, ZeroProcessProof,
+    },
+    store::{
+        AbortActivationCommand, ActivateSessionCommand, ActivationAbortCategory, AdapterTurnCursor,
+        CompleteActivationCommand, ParkSessionCommand, PrepareTurnCommand, StartSessionCommand,
+    },
+    transcript_quote::Prompt,
+};
 use crate::project_registry::create::ProjectCreateStore;
 use crate::workbench_persistence::store::WorkbenchStore;
-use crate::{
-    acp::{
-        bindings::{
-            codex::CodexBindingRegistration,
-            registry::{BindingProjectRoot, BindingRegistry},
-        },
-        ipc::{IntentSnapshot, ProjectionChangedV1},
-        runtime::{
-            ActivationMode, ActiveTurnIntent, AdapterBatchJournal, DurableAdapterEvent,
-            HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, HostState, JournalLane,
-            NotificationError, NotificationSink, NotificationSinkFuture, PrepareDispatch,
-            ProjectIntentAuthority, PromptWrite, PublishOutcome, RuntimeEngine, RuntimeHost,
-            SendCoordinator, SessionPumpIntent, SqliteAdapterBatchJournal, TurnScope,
-            ZeroProcessProof,
-        },
-        store::{
-            AbortActivationCommand, ActivateSessionCommand, ActivationAbortCategory,
-            AdapterTurnCursor, CompleteActivationCommand, ParkSessionCommand, PrepareTurnCommand,
-            StartSessionCommand,
-        },
-        transcript_quote::Prompt,
-    },
-    project_registry::ProjectRootAuthority,
-};
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText, RuntimeEpoch,
@@ -42,6 +35,7 @@ use sage_acp_protocol::{
 #[cfg(windows)]
 use sage_db::database::Database;
 use sage_domain::{chat::ProjectLayoutRequest, project::ProjectSwitchRequest};
+use sage_project::ProjectRootAuthority;
 
 #[cfg(windows)]
 use crate::acp::bindings::codex::CodexProjectRootAuthority;
@@ -609,7 +603,7 @@ fn codex_activation_intent_uses_new_only_for_an_exact_created_cold_session() {
                     artifact_digest: "forged".into(),
                     now_millis: sage_core::time::now_millis(),
                 },
-                crate::acp::bindings::registry::BindingProjectRoot::Codex(authority),
+                crate::acp::service::registry::BindingProjectRoot::Codex(authority),
             )
             .unwrap();
 
@@ -713,7 +707,7 @@ fn codex_activation_intent_resumes_only_the_exact_durable_external_session() {
                     artifact_digest: "forged".into(),
                     now_millis: sage_core::time::now_millis(),
                 },
-                crate::acp::bindings::registry::BindingProjectRoot::Codex(authority),
+                crate::acp::service::registry::BindingProjectRoot::Codex(authority),
             )
             .unwrap();
 
@@ -878,7 +872,7 @@ fn earlier_codex_session_resumes_its_thread_in_a_linked_session() {
             .prepare_session_activation(
                 resolve(),
                 command.clone(),
-                crate::acp::bindings::registry::BindingProjectRoot::Codex(authority),
+                crate::acp::service::registry::BindingProjectRoot::Codex(authority),
             )
             .unwrap();
         assert_eq!(prepared_command.session_id, command.session_id);

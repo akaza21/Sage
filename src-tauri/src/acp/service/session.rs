@@ -48,7 +48,7 @@ impl AcpService {
             .map_err(CodexSessionError::Binding)?;
         self.start_session(
             admitted,
-            &crate::acp::bindings::registry::BindingProjectRoot::Codex(
+            &crate::acp::service::registry::BindingProjectRoot::Codex(
                 project_root.clone_for_test(),
             ),
             command,
@@ -58,8 +58,8 @@ impl AcpService {
 
     pub(crate) async fn start_session(
         &self,
-        admitted: crate::acp::bindings::registry::AdmittedBindingRecord<'_>,
-        project_root: &crate::acp::bindings::registry::BindingProjectRoot,
+        admitted: crate::acp::service::registry::AdmittedBindingRecord<'_>,
+        project_root: &crate::acp::service::registry::BindingProjectRoot,
         mut command: StartSessionCommand,
     ) -> Result<SessionMutation, CodexSessionError> {
         let identity = admitted.identity();
@@ -109,8 +109,8 @@ impl AcpService {
     /// discovery of this root, any other through its own list.
     pub(crate) fn launch_model(
         &self,
-        admitted: &crate::acp::bindings::registry::AdmittedBindingRecord<'_>,
-        project_root: &crate::acp::bindings::registry::BindingProjectRoot,
+        admitted: &crate::acp::service::registry::AdmittedBindingRecord<'_>,
+        project_root: &crate::acp::service::registry::BindingProjectRoot,
         model: Option<&sage_acp_protocol::intent::ModelId>,
     ) -> Option<sage_domain::harness::ModelOption> {
         if admitted.has_model_discovery().ok()? {
@@ -131,9 +131,9 @@ impl AcpService {
 
     pub(super) fn prepare_session_activation(
         &self,
-        admitted: crate::acp::bindings::registry::AdmittedBindingRecord<'_>,
+        admitted: crate::acp::service::registry::AdmittedBindingRecord<'_>,
         mut command: ActivateSessionCommand,
-        project_root: crate::acp::bindings::registry::BindingProjectRoot,
+        project_root: crate::acp::service::registry::BindingProjectRoot,
     ) -> Result<(ActivateSessionCommand, PreparedActivation), CodexSessionError> {
         self.prepare_session_activation_inner(
             admitted,
@@ -147,9 +147,9 @@ impl AcpService {
 
     fn prepare_session_activation_inner(
         &self,
-        admitted: crate::acp::bindings::registry::AdmittedBindingRecord<'_>,
+        admitted: crate::acp::service::registry::AdmittedBindingRecord<'_>,
         command: &mut ActivateSessionCommand,
-        project_root: crate::acp::bindings::registry::BindingProjectRoot,
+        project_root: crate::acp::service::registry::BindingProjectRoot,
         #[cfg(windows)] prepare_browser: impl FnOnce(
             &RuntimeOwner,
         ) -> (

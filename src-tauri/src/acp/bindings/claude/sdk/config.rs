@@ -341,7 +341,7 @@ mod tests {
     #[test]
     fn every_access_mode_selects_a_mode_this_binding_offers() {
         let offered = |mode: &str| settings().has_mode(mode);
-        for mode in crate::acp::bindings::claude::CLAUDE_SDK_ACCESS_MODES {
+        for mode in crate::acp::core::access_policy::CLAUDE_SDK_ACCESS_MODES {
             assert!(offered(mode.session_mode), "{}", mode.session_mode);
         }
         assert!(offered("bypassPermissions"));

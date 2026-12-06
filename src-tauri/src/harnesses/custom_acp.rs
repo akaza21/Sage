@@ -52,9 +52,9 @@ impl HarnessCatalog {
 mod tests {
     use std::sync::Arc;
 
+    use crate::acp::service::registry::BindingRegistry;
     use crate::{
-        acp::bindings::{registry::BindingRegistry, standard_acp::StandardAcpBindingSource},
-        harnesses::HarnessCatalog,
+        acp::bindings::standard_acp::StandardAcpBindingSource, harnesses::HarnessCatalog,
         settings_store::CustomAcpAgent,
     };
     use sage_domain::harness::HarnessTransport;

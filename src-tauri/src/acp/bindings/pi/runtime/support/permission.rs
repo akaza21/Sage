@@ -36,7 +36,7 @@ impl PiRuntime {
             self.questions.reply_pending = true;
             self.questions.visible = None;
             self.questions.settling = Some(request_id.as_str().to_owned());
-            return crate::acp::runtime::later_permission::resolve_later_permission(
+            return crate::acp::core::later_permission::resolve_later_permission(
                 request_id,
                 &decision,
                 Some(reply),
@@ -46,7 +46,7 @@ impl PiRuntime {
         }
         let reply = match decision {
             PermissionDecision::Ask => {
-                let _ = crate::acp::runtime::later_permission::resolve_later_permission(
+                let _ = crate::acp::core::later_permission::resolve_later_permission(
                     request_id, &decision, None,
                 )
                 .map_err(|_| AdapterRuntimeError::LaterPermissionMiss)?;
@@ -102,7 +102,7 @@ impl PiRuntime {
         self.questions.reply_pending = true;
         self.questions.visible = None;
         self.questions.settling = Some(request_id.as_str().to_owned());
-        crate::acp::runtime::later_permission::resolve_later_permission(
+        crate::acp::core::later_permission::resolve_later_permission(
             request_id,
             &decision,
             Some(reply),

@@ -13,11 +13,11 @@ pub(crate) mod service;
 pub(crate) mod stream;
 #[cfg(test)]
 mod tests;
-pub(crate) mod types;
+pub(crate) use crate::acp::core::artifact_types as types;
 
 pub(crate) use mcp_tools::{
-    ARTIFACT_MCP_FRAME_BYTES, ARTIFACT_STREAM_EVENT, ARTIFACT_TOOL_NAMES, ARTIFACT_UPDATED_EVENT,
-    ArtifactCapability, ArtifactToolError, artifact_mcp_tools, is_artifact_tool,
+    ARTIFACT_MCP_FRAME_BYTES, ARTIFACT_STREAM_EVENT, ARTIFACT_UPDATED_EVENT, ArtifactCapability,
+    ArtifactToolError, artifact_mcp_tools, is_artifact_tool,
 };
 #[cfg(windows)]
 pub(crate) use service::SessionArtifactCapability;

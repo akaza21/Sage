@@ -59,7 +59,7 @@ fn real_opencode_global_npm_shim_resolves_to_the_admitted_native_executable() {
     )
     .expect("launch authority")
     .into_launch_spec(
-        crate::project_registry::ProjectRootAuthority::for_test(
+        sage_project::ProjectRootAuthority::for_test(
             sage_acp_protocol::contract::SageProjectId::parse("project-opencode-real")
                 .expect("project"),
             sage_acp_protocol::contract::ProjectGeneration::ZERO,
@@ -102,7 +102,7 @@ fn real_opencode_survives_its_production_launch_spec_environment() {
 
     let (shim, reported_version) = installed_opencode_shim();
     let root = scratch_root("opencode-production-launch");
-    let project_root = crate::project_registry::ProjectRootAuthority::for_test(
+    let project_root = sage_project::ProjectRootAuthority::for_test(
         sage_acp_protocol::contract::SageProjectId::parse("project-opencode-launch")
             .expect("project"),
         sage_acp_protocol::contract::ProjectGeneration::ZERO,

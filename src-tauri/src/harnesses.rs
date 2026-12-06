@@ -25,7 +25,7 @@ use published_releases::PublishedReleases;
 
 #[cfg(test)]
 use crate::acp::bindings::codex::CodexHostPresence;
-use crate::acp::bindings::registry::BindingRegistry;
+use crate::acp::service::registry::BindingRegistry;
 use sage_domain::harness::HarnessInstallState;
 
 pub const SIMULATOR_ID: &str = "sage-simulator";

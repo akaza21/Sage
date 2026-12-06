@@ -4,10 +4,8 @@ use rusqlite::{Connection, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 
-use crate::{
-    editor_persistence::{MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES},
-    project_registry::{RootRecord, authority_path_key, conservative_overlap_key},
-};
+use crate::editor_persistence::{MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES};
+use sage_project::{RootRecord, authority_path_key, conservative_overlap_key};
 use sage_workspace::validate_contract_path;
 
 const PROJECT_BYTES: i64 = 2 * 1024 * 1024;

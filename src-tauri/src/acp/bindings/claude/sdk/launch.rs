@@ -5,7 +5,7 @@ use super::{
     fork::{Fork, ForkCopy},
     transcript,
 };
-use crate::acp::{bindings::adapter::AdapterRuntimeError, runtime::ActivationMode};
+use crate::acp::{bindings::adapter::AdapterRuntimeError, core::host::ActivationMode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SessionLaunch {

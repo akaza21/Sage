@@ -8,8 +8,9 @@ use super::{
     opencode::candidate_from_global_npm_shim,
     profile::profile_for,
 };
-use crate::{acp::process::BoundedEnvironment, project_registry::ProjectRootAuthority};
+use crate::acp::process::BoundedEnvironment;
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
+use sage_project::ProjectRootAuthority;
 
 fn artifact(path: PathBuf) -> StandardAcpArtifact {
     let sha256 = crate::harness_discovery::sha256_file(&path).expect("hash artifact");

@@ -255,7 +255,6 @@ mod tests {
         transcript_quote::Prompt,
         transport::{Frame, IncrementalFrameDecoder},
     };
-    use crate::project_registry::ProjectRootAuthority;
     use sage_acp_protocol::{
         contract::{
             ProjectGeneration, RequiredText, RuntimeEpoch, SageAgentSessionId, SageProjectId,
@@ -264,6 +263,7 @@ mod tests {
         intent::{CapabilitySnapshotV1, NormalizedPayload},
         lifecycle::{ItemLifecycle, TurnState},
     };
+    use sage_project::ProjectRootAuthority;
     use serde_json::Value;
     use std::path::PathBuf;
 
@@ -325,7 +325,7 @@ mod tests {
 
     fn curated_registry_snapshot(root: &TempRoot, version: &str) -> CapabilitySnapshotV1 {
         let shim = root.0.join("npm").join(OPENCODE_SHIM);
-        let registry = crate::acp::bindings::registry::BindingRegistry::new_with_opencode_for_test(
+        let registry = crate::acp::service::registry::BindingRegistry::new_with_opencode_for_test(
             crate::acp::bindings::codex::CodexBindingRegistration::unavailable_for_test(),
             OpenCodeBindingRegistration::admitted_for_test(&shim, version),
         );
@@ -1286,7 +1286,7 @@ mod tests {
         std::fs::create_dir_all(&root.0).unwrap();
         let target = root.0.join("file.txt");
         std::fs::write(&target, "before").unwrap();
-        for capability in crate::acp::bindings::access_policy::access_modes(
+        for capability in crate::acp::service::registry::access::access_modes(
             "opencode-acp",
             OPENCODE_OBSERVED_VERSION,
             true,

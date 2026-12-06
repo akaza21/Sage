@@ -64,7 +64,7 @@ fn captured_launch_preserves_account_and_model_and_refuses_changed_authority() {
         ])
         .unwrap(),
         environment: BoundedEnvironment::new(environment).unwrap(),
-        project_root: crate::project_registry::ProjectRootAuthority::for_test(
+        project_root: sage_project::ProjectRootAuthority::for_test(
             SageProjectId::parse("project-title").unwrap(),
             ProjectGeneration::ZERO,
             SageRootId::parse("root-title").unwrap(),

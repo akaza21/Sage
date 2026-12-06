@@ -19,8 +19,8 @@ use crate::acp::{
         claude::wire::decode_frame_with_catalog,
         runtime::LaunchableRuntime,
     },
+    core::host::ActivationMode,
     process::LaunchSpec,
-    runtime::ActivationMode,
     slash_commands::CommandState,
     transport::{Frame, OutboundFrame},
 };
@@ -58,7 +58,7 @@ struct ClaudeSdkRuntime {
     started: Option<Inbound>,
     launch: Option<SessionLaunch>,
     binding: Arc<AdmittedClaudeSdkBinding>,
-    root: Option<crate::project_registry::ProjectRootAuthority>,
+    root: Option<sage_project::ProjectRootAuthority>,
     mcp: crate::acp::mcp::McpAdmission,
     artifact_stream: crate::acp::artifacts::ArtifactStreamTracker,
     /// Where Claude Code runs: it may name the files it rewinds relative to it.

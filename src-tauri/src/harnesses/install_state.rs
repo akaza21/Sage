@@ -66,11 +66,9 @@ mod tests {
     use std::sync::Arc;
 
     use super::super::test_support::by_id;
+    use crate::acp::service::registry::BindingRegistry;
     use crate::{
-        acp::bindings::{
-            codex::{CodexBindingRegistration, CodexHostPresence},
-            registry::BindingRegistry,
-        },
+        acp::bindings::codex::{CodexBindingRegistration, CodexHostPresence},
         harnesses::{HarnessCatalog, SIMULATOR_ID},
     };
     use sage_domain::harness::{HarnessInstallState, HarnessUnavailableReason};
@@ -170,7 +168,7 @@ mod tests {
         )
         .unwrap();
         let registry = Arc::new(
-            crate::acp::bindings::registry::BindingRegistry::new_with_opencode_for_test(
+            crate::acp::service::registry::BindingRegistry::new_with_opencode_for_test(
                 CodexBindingRegistration::unavailable_for_test(),
                 crate::acp::bindings::standard_acp::OpenCodeBindingRegistration::admitted_for_test(
                     &shim, version,

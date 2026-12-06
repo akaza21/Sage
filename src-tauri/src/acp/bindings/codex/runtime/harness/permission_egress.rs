@@ -1,6 +1,6 @@
 use crate::acp::{
     bindings::adapter::{AdapterEgress, AdapterRuntimeError, EgressResolution, EgressToken},
-    runtime::later_permission::resolve_later_permission,
+    core::later_permission::resolve_later_permission,
     transport::OutboundFrame,
 };
 use sage_acp_protocol::{

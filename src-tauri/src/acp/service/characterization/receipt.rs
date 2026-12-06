@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::acp::{
-    characterization_observation::{
+    core::characterization_observation::{
         CharacterizationObservation, CharacterizationObservationEvent,
         CharacterizationObservationSink,
     },

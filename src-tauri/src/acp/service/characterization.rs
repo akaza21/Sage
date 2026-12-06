@@ -7,7 +7,7 @@ mod types;
 use std::sync::{Arc, atomic::AtomicU64};
 
 use crate::acp::{
-    characterization_observation::CharacterizationObservationEvent,
+    core::characterization_observation::CharacterizationObservationEvent,
     fixture::FixtureAdapter,
     process::{PlatformSupervisor, TreeCapacityPool, monotonic_tick},
     resource_mapper::NativeResourceMapper,
@@ -25,8 +25,8 @@ use crate::acp::{
 use sage_acp_protocol::{intent::ExternalId, scheduler::RuntimeOwner};
 
 use super::AcpService;
-use crate::project_registry::ProjectRootAuthority;
 use observation::ObservedStdin;
+use sage_project::ProjectRootAuthority;
 use support::{
     DatabaseAuthority, command_owner, converge_failed_runtime, deadlines, launch_spec, load_roots,
     map_host_error, map_slot, native_text, observe_runner, validate_session_binding,

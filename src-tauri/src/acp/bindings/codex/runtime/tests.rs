@@ -24,8 +24,6 @@ use crate::acp::{
     transcript_quote::Prompt,
     transport::{Frame, IncrementalFrameDecoder},
 };
-#[cfg(windows)]
-use crate::project_registry::ProjectRootAuthority;
 use crate::state::AppState;
 use sage_acp_protocol::{
     contract::{
@@ -36,6 +34,8 @@ use sage_acp_protocol::{
     lifecycle::ItemLifecycle,
     permissions::PermissionDecision,
 };
+#[cfg(windows)]
+use sage_project::ProjectRootAuthority;
 
 mod artifact_stream_tests;
 mod background_terminal_tests;

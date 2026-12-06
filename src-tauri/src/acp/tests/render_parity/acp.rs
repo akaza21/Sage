@@ -3,22 +3,18 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::{FILE, Fact, Mapper, NEW_TEXT, OLD_TEXT, STEER, STEER_CLIENT_ID, Scenario, frame};
-use crate::{
-    acp::{
-        bindings::{
-            adapter::{AdapterCommand, AdapterEgress, EgressResolution, HarnessAdapter},
-            runtime::RuntimeFactory,
-            standard_acp::{
-                AntigravityBindingRegistration, StandardAcpBindingSource,
-                StandardAcpRuntimeFactory,
-                custom_executable::write_test_executable,
-                profile_for,
-                translator::{AdapterEvent, StandardAcpTranslator},
-            },
+use crate::acp::{
+    bindings::{
+        adapter::{AdapterCommand, AdapterEgress, EgressResolution, HarnessAdapter},
+        runtime::RuntimeFactory,
+        standard_acp::{
+            AntigravityBindingRegistration, StandardAcpBindingSource, StandardAcpRuntimeFactory,
+            custom_executable::write_test_executable,
+            profile_for,
+            translator::{AdapterEvent, StandardAcpTranslator},
         },
-        transcript_quote::Prompt,
     },
-    project_registry::ProjectRootAuthority,
+    transcript_quote::Prompt,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
@@ -27,6 +23,7 @@ use sage_acp_protocol::{
         SageRootId,
     },
 };
+use sage_project::ProjectRootAuthority;
 
 const SESSION: &str = "acp-session-1";
 
