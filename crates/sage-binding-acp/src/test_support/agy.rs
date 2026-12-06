@@ -1,0 +1,191 @@
+use std::{path::PathBuf, sync::Arc};
+
+use sage_acp_core::{
+    adapter::{AdapterCommand, AdapterEvent, HarnessAdapter},
+    mcp::McpAdmission,
+    runtime::{NativeRuntime, RuntimeFactory},
+};
+use sage_acp_protocol::contract::{
+    ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId,
+};
+use sage_project::ProjectRootAuthority;
+use serde_json::{Value, json};
+
+use super::{Mapper, SESSION, frame, temp_dir, written};
+use crate::{
+    AntigravityBindingRegistration, StandardAcpRuntimeFactory,
+    custom_executable::write_test_executable,
+};
+
+pub struct AgyM3Fixture {
+    pub root: PathBuf,
+    pub extra_roots: Vec<PathBuf>,
+    pub runtime: NativeRuntime,
+}
+
+impl Drop for AgyM3Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+        for extra in &self.extra_roots {
+            let _ = std::fs::remove_dir_all(extra);
+        }
+    }
+}
+
+pub fn make_agy_fixture(label: &str, extra_count: usize, mcp: McpAdmission) -> AgyM3Fixture {
+    let base = temp_dir().join(format!("sage-agy-m3-{label}-{}", uuid::Uuid::new_v4()));
+    let root = base.join("primary");
+    std::fs::create_dir_all(&root).expect("primary root");
+    let root = root.canonicalize().expect("canonical primary");
+    let exe_name = if cfg!(windows) { "agy.exe" } else { "agy" };
+    let executable = root.join(exe_name);
+    write_test_executable(&executable, b"synthetic-agy-m3");
+
+    let registration = Arc::new(AntigravityBindingRegistration::admitted_for_test(
+        &executable,
+        "1.5.19",
+    ));
+    let binding = registration.admitted().expect("admitted");
+    let project_id = SageProjectId::parse(format!("project-m3-{label}")).unwrap();
+    let project_root = ProjectRootAuthority::for_test(
+        project_id.clone(),
+        ProjectGeneration::ZERO,
+        SageRootId::parse(format!("root-m3-{label}-0")).unwrap(),
+        &root,
+    )
+    .expect("primary authority");
+
+    let mut extra_roots = Vec::new();
+    let mut extra_authorities = Vec::new();
+    for idx in 0..extra_count {
+        let extra = base.join(format!("extra-{idx}"));
+        std::fs::create_dir_all(&extra).expect("extra root");
+        let extra = extra.canonicalize().expect("canonical extra");
+        let authority = ProjectRootAuthority::for_test(
+            project_id.clone(),
+            ProjectGeneration::ZERO,
+            SageRootId::parse(format!("root-m3-{label}-{}", idx + 1)).unwrap(),
+            &extra,
+        )
+        .expect("extra authority");
+        extra_roots.push(extra);
+        extra_authorities.push(authority);
+    }
+
+    let runtime = Box::new(StandardAcpRuntimeFactory::with_mcp_and_additional_roots(
+        registration,
+        binding,
+        project_root,
+        extra_authorities,
+        mcp,
+    ))
+    .construct(
+        RuntimeEpoch::new(1).unwrap(),
+        SageAgentSessionId::parse(format!("session-m3-{label}")).unwrap(),
+    )
+    .expect("construct");
+
+    AgyM3Fixture {
+        root,
+        extra_roots,
+        runtime,
+    }
+}
+
+pub fn init_and_open(fix: &mut AgyM3Fixture, advertise_additional_dirs: bool) -> Value {
+    let init = fix
+        .runtime
+        .command(AdapterCommand::Initialize)
+        .expect("init");
+    written(&mut fix.runtime, init);
+    let mut session_caps = json!({
+        "load": {},
+        "resume": {},
+        "list": {},
+        "close": {}
+    });
+    if advertise_additional_dirs {
+        session_caps["additionalDirectories"] = json!({});
+    }
+    let batch = fix
+        .runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {
+                    "protocolVersion": 1,
+                    "agentCapabilities": {
+                        "loadSession": true,
+                        "promptCapabilities": { "embeddedContext": true, "image": true },
+                        "sessionCapabilities": session_caps
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .expect("init reply");
+    assert!(matches!(
+        batch.events()[0],
+        AdapterEvent::Initialized { .. }
+    ));
+
+    let open = fix
+        .runtime
+        .command(AdapterCommand::NewSession {
+            native_root: fix.root.to_string_lossy().into_owned(),
+            model: None,
+        })
+        .expect("new session");
+    let sent = written(&mut fix.runtime, open);
+    let ready = fix
+        .runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "result": {
+                    "sessionId": SESSION,
+                    "modes": {
+                        "currentModeId": "default",
+                        "availableModes": [
+                            { "id": "default", "name": "Ask" },
+                            { "id": "accept-edits", "name": "Accept Edits" }
+                        ]
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .expect("session ready");
+    assert!(
+        ready
+            .events()
+            .iter()
+            .any(|ev| matches!(ev, AdapterEvent::SessionReady { loaded: false, .. }))
+    );
+    sent
+}
+
+pub fn send_commands(fix: &mut AgyM3Fixture, names: &[&str]) {
+    let commands: Vec<Value> = names
+        .iter()
+        .map(|name| json!({"name": name, "description": format!("Run /{name}")}))
+        .collect();
+    fix.runtime
+        .ingest(
+            &frame(json!({
+                "jsonrpc": "2.0",
+                "method": "session/update",
+                "params": {
+                    "sessionId": SESSION,
+                    "update": {
+                        "sessionUpdate": "available_commands_update",
+                        "availableCommands": commands
+                    }
+                }
+            })),
+            &Mapper,
+        )
+        .expect("commands update");
+}

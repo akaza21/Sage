@@ -1,0 +1,43 @@
+[package]
+name = "sage-binding-acp"
+description = "Standard ACP binding: admits and launches curated and custom ACP agents (Antigravity, OpenCode) and translates their wire to Sage's adapter contract."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+sage-acp-core.workspace = true
+sage-acp-protocol.workspace = true
+sage-acp-store.workspace = true
+sage-core.workspace = true
+sage-domain.workspace = true
+sage-images.workspace = true
+sage-process.workspace = true
+sage-project.workspace = true
+sage-workspace.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+sage-acp-core = { workspace = true, features = ["test-support"] }
+sage-acp-store = { workspace = true, features = ["test-support"] }
+sage-project = { workspace = true, features = ["test-support"] }
+sage-test-support.workspace = true
+
+[features]
+test-support = ["sage-acp-core/test-support", "sage-acp-store/test-support", "sage-project/test-support"]
+e2e = []

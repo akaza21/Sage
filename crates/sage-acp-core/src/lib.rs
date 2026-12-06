@@ -13,6 +13,7 @@ pub mod characterization_observation;
 pub mod command_list;
 pub mod command_summary;
 pub mod config_channel;
+pub mod custom_agent;
 pub mod elicitation;
 pub mod elicitation_form;
 pub mod error_format;
