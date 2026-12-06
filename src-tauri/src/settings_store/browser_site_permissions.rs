@@ -1,16 +1,10 @@
-//! A missing row means "Ask". The browser module admits every origin before it
-//! reaches this store.
-
 use rusqlite::{Connection, OptionalExtension, params};
 use sage_core::error::{AppError, AppResult};
 use sage_db::error::SqliteResultExt;
 
 use super::SettingsStore;
-use crate::browser::site_permissions::{Decision, PermissionKind};
-
-/// Saved answers across every site.
-pub const MAX_SITE_PERMISSIONS: usize = 256;
-pub const MAX_SITE_ORIGIN_BYTES: usize = 512;
+use sage_browser::site_permissions::{Decision, PermissionKind, SitePermissionStore};
+pub use sage_browser::site_permissions::{MAX_SITE_ORIGIN_BYTES, MAX_SITE_PERMISSIONS};
 
 pub(super) fn migrate(connection: &Connection) -> AppResult<()> {
     connection
@@ -87,8 +81,6 @@ impl SettingsStore {
         let mut saved = Vec::new();
         for row in rows {
             let (origin, kind, decision) = row.db()?;
-            // The CHECK constraints admit only known values; anything else is
-            // skipped rather than trusted.
             if let (Some(kind), Some(decision)) =
                 (kind_from_text(&kind), decision_from_text(&decision))
             {
@@ -98,8 +90,6 @@ impl SettingsStore {
         Ok(saved)
     }
 
-    /// A new row past [`MAX_SITE_PERMISSIONS`] is refused; replacing a row always
-    /// works.
     pub fn put_browser_site_permission(
         &self,
         origin: &str,
@@ -146,7 +136,6 @@ impl SettingsStore {
         Ok(())
     }
 
-    /// Reports whether a row was deleted.
     pub fn delete_browser_site_permission(
         &self,
         origin: &str,
@@ -183,6 +172,29 @@ impl SettingsStore {
             .unwrap()
             .execute_batch("DROP TABLE browser_site_permissions;")
             .unwrap();
+    }
+}
+
+impl SitePermissionStore for SettingsStore {
+    fn saved(&self) -> Result<Vec<(String, PermissionKind, Decision)>, String> {
+        self.browser_site_permissions()
+            .map_err(|error| error.to_string())
+    }
+
+    fn put(&self, origin: &str, kind: PermissionKind, decision: Decision) -> Result<(), String> {
+        self.put_browser_site_permission(origin, kind, decision)
+            .map_err(|error| error.to_string())
+    }
+
+    fn delete(&self, origin: &str, kind: PermissionKind) -> Result<(), String> {
+        self.delete_browser_site_permission(origin, kind)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    }
+
+    fn clear(&self) -> Result<(), String> {
+        self.clear_browser_site_permissions()
+            .map_err(|error| error.to_string())
     }
 }
 

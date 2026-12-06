@@ -1,5 +1,5 @@
 {
-  "count": 188,
+  "count": 187,
   "pairs": [
     "sage_lib::acp::delegation::mcp <-> sage_lib::acp::delegation::mcp_transport",
     "sage_lib::app_preview_commands::app_preview::lifecycle <-> sage_lib::app_preview_commands::app_preview::lifecycle_active",
@@ -15,7 +15,6 @@
     "sage_lib::browser::lifecycle <-> sage_lib::browser::virtual_pool",
     "sage_lib::browser::lifecycle::builder <-> sage_lib::browser::lifecycle::close_tab",
     "sage_lib::browser::navigation::emit <-> sage_lib::browser::navigation::status",
-    "sage_lib::browser::site_permissions <-> sage_lib::settings_store",
     "sage_lib::chat_archive <-> sage_lib::workbench_persistence",
     "sage_lib::chat_archive_commands <-> sage_lib::state",
     "sage_lib::chat_lifecycle <-> sage_lib::workbench_persistence",

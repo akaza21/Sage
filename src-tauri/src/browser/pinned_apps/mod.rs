@@ -10,8 +10,7 @@ use tauri::Webview;
 use super::{BrowserTabs, residency::ResidencyTier};
 
 pub(crate) mod commands;
-pub(crate) mod store;
-pub(crate) mod types;
+pub(crate) use sage_browser::pinned_apps::{store, types};
 
 pub(crate) use store::PinnedAppStore;
 pub(crate) use types::{
@@ -236,7 +235,6 @@ mod tests {
             Some("app_a")
         );
 
-        // Rebinding app_a to browser-2 clears the stale browser-1 reverse mapping.
         bindings.bind("app_a", "browser-2");
         assert!(!bindings.tab_to_app.contains_key("browser-1"));
         assert_eq!(
@@ -244,7 +242,6 @@ mod tests {
             Some("app_a")
         );
 
-        // Rebinding browser-2 to app_b clears app_a's forward mapping.
         bindings.bind("app_b", "browser-2");
         assert!(!bindings.app_to_tab.contains_key("app_a"));
         assert_eq!(bindings.unbind_tab("browser-2").as_deref(), Some("app_b"));

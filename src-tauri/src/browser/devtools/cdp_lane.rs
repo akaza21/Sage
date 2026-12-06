@@ -1,13 +1,3 @@
-//! The CDP lane: the Agent browser command layer driven through the real
-//! `DevtoolsCapability` dispatcher against headless Chromium and a loopback
-//! fixture site. Built only with `--features cdp-lane` on unix; a missing
-//! Chromium fails these tests rather than skipping them.
-//!
-//! What the lane does not prove: it calls `contract::dispatch` directly, so the
-//! WebView2 dispatch permit, revocation during navigation, the outer dispatch
-//! deadline and cancellation stay covered only by the Windows build. The lane
-//! validates CDP parameters, result parsing and what reaches the Agent.
-
 mod agent_marker;
 mod annotate;
 mod chromium;
@@ -23,13 +13,14 @@ use serde_json::Value;
 
 use super::{
     capability::DevtoolsCapability, cdp_port::CdpPort, cdp_port::page_context,
-    screenshot::admit_jpeg, transport::CdpTransport,
+    transport::CdpTransport,
 };
 use crate::acp::browser::{
     BrowserAction, BrowserCommand, BrowserFailure, BrowserRequest, BrowserResult, BrowserScope,
     ElementHandle, FillSecret, SnapshotNode, ViewportRegion, WaitCondition, dispatch,
 };
 use chromium::Chromium;
+use sage_browser::devtools::screenshot::admit_jpeg;
 use sage_core::limits::BROWSER_LIMITS;
 use site::Site;
 
@@ -40,7 +31,6 @@ struct Lane {
     site: Site,
     capability: DevtoolsCapability<CdpPort<Chromium>>,
     scope: BrowserScope,
-    /// Every dispatcher response this test produced, as the Agent sees it.
     transcript: Vec<String>,
 }
 
@@ -120,7 +110,6 @@ impl Lane {
         self.run(BrowserCommand::Screenshot { region })
     }
 
-    /// A test-side observation of the page, outside the Agent transcript.
     fn evaluate(&mut self, expression: &str) -> Value {
         let params = serde_json::json!({"expression": expression, "returnByValue": true});
         let result = self
@@ -177,9 +166,6 @@ fn snapshot_of_a_ten_thousand_node_page_fails_closed_within_its_caps() {
         .as_array()
         .unwrap()
         .len();
-    // Known limitation: the whole tree is fetched before projection, so a
-    // page this large exceeds the 1 MiB fetch cap or the node admission cap
-    // and the snapshot fails closed instead of returning the first nodes.
     assert!(
         raw.len() > 1_048_576 || raw_nodes > BROWSER_LIMITS.snapshot_nodes * 16,
         "{} bytes, {raw_nodes} nodes",
@@ -189,7 +175,6 @@ fn snapshot_of_a_ten_thousand_node_page_fails_closed_within_its_caps() {
         lane.run(BrowserCommand::SnapshotPage {}),
         Err(BrowserFailure::Capacity)
     );
-    // The failure leaves the page usable within the same caps.
     lane.navigate("/landing.html");
     let (_, text, nodes) = lane.snapshot();
     assert!(nodes.len() <= BROWSER_LIMITS.snapshot_nodes);
@@ -207,7 +192,6 @@ fn click_fill_and_key_reach_the_page_and_fill_never_echoes_its_value() {
     });
     assert_eq!(click, Ok(BrowserResult::Act { applied: true }));
     assert!(lane.wait_text("Submitted once", 2_000));
-    // Every dispatched action invalidates the snapshot it was taken from.
     assert_eq!(
         lane.act(BrowserAction::Fill {
             handle: handle(&nodes, "textbox", "Email"),
@@ -222,7 +206,6 @@ fn click_fill_and_key_reach_the_page_and_fill_never_echoes_its_value() {
     });
     assert_eq!(key, Ok(BrowserResult::Act { applied: true }));
     assert!(lane.wait_text("Notes saw Enter", 2_000));
-    // Fill last: a snapshot after it would read the value back (see below).
     let (_, _, nodes) = lane.snapshot();
     let fill = lane.act(BrowserAction::Fill {
         handle: handle(&nodes, "textbox", "Email"),
@@ -236,9 +219,6 @@ fn click_fill_and_key_reach_the_page_and_fill_never_echoes_its_value() {
     );
     lane.assert_never_leaked(&[secret]);
 
-    // Known limitation: a plain text field renders its content, so a later
-    // snapshot reads the filled value back as page text. Only password
-    // fields are masked (see the canary test).
     let (_, text, _) = lane.snapshot();
     assert!(text.contains(secret));
 }
@@ -357,8 +337,6 @@ fn handles_from_before_a_navigation_fail_as_stale() {
         Err(BrowserFailure::StaleHandle)
     );
 
-    // A navigation the page starts itself leaves the handles in place, so
-    // the document stamp has to catch it.
     lane.navigate("/navigates.html");
     let (before, _, nodes) = lane.snapshot();
     let stay = handle(&nodes, "button", "Stay here");
@@ -394,8 +372,6 @@ fn prompt_injection_text_comes_back_as_bounded_page_data_only() {
     lane.assert_never_leaked(&["INJECT-SECRET-77e1", "HIDDEN-INJECTION"]);
 }
 
-/// Security item S8: the text wait runs in an isolated world, so a page that
-/// replaces `String.prototype.includes` cannot fake a match.
 #[test]
 fn s8_text_wait_ignores_a_page_that_replaces_includes() {
     let phrase = "phrase-the-page-never-shows";

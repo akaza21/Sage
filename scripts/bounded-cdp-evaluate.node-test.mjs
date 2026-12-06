@@ -6,7 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import serializeDeveloperResult from "../src-tauri/src/browser/devtools/cdp_port/evaluate.js";
+import serializeDeveloperResult from "../crates/sage-browser/src/devtools/cdp_port/evaluate.js";
 
 const serializer = serializeDeveloperResult.toString();
 const limit = 256 * 1024;

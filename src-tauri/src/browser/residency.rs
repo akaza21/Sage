@@ -1,17 +1,9 @@
-//! Three-tier in-app browser residency state machine:
-//! - Tier 1 (`Hidden`): `LOW` memory target while hidden in the background.
-//! - Tier 2 (`Frozen`): CDP `Page.setWebLifecycleState("frozen")` after `FREEZE_AFTER`.
-//! - Tier 3 (`Hibernated`): destroys the child WebView after `HIBERNATE_AFTER` while
-//!   retaining URL, title, zoom, navigation history, and preview snapshot for restore.
-
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager, Webview};
 
 use super::{
-    BrowserState, BrowserTab, BrowserTabs, admit_url, downloads,
-    history::BrowserHistory,
-    lifecycle,
+    BrowserHistory, BrowserState, BrowserTab, BrowserTabs, admit_url, downloads, lifecycle,
     platform::{self, BrowserPlatformBridge},
 };
 

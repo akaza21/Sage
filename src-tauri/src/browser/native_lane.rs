@@ -31,7 +31,6 @@ use crate::{
     state::AppState,
 };
 
-/// Never call it from Tauri's main thread.
 pub struct Lane {
     app: AppHandle,
 }
@@ -68,9 +67,6 @@ impl AgentTab {
 
 struct MainWebviewDir(PathBuf);
 
-/// `root` is an empty, disposable directory the caller owns and removes.
-/// Returns the lane's exit code, or 2 when the preflight fails and no case
-/// runs.
 pub fn run(root: &Path, lane: impl FnOnce(&Lane) -> i32 + Send + 'static) -> Result<i32, String> {
     std::fs::write(root.join(PROFILE_MARKER_NAME), PROFILE_MARKER_BYTES)
         .map_err(|error| format!("profile marker: {error}"))?;
@@ -114,9 +110,6 @@ pub fn run(root: &Path, lane: impl FnOnce(&Lane) -> i32 + Send + 'static) -> Res
                     result = result.max(1);
                 }
                 finished.store(result, Ordering::SeqCst);
-                // Tauri keeps its runtime alive after `run_return`, so the
-                // window is destroyed explicitly to release WebView2 and its
-                // processes before the caller removes the profile.
                 if let Some(main) = handle.get_window("main")
                     && let Err(error) = main.destroy()
                 {
@@ -130,8 +123,6 @@ pub fn run(root: &Path, lane: impl FnOnce(&Lane) -> i32 + Send + 'static) -> Res
     Ok(code.load(Ordering::SeqCst))
 }
 
-/// The stores stay in memory, because Tauri keeps managed state alive until
-/// the process exits and Windows cannot delete an open database.
 fn boot(app: &mut tauri::App, root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let profile = resolve_launch_profile(
         Some(root.as_os_str()),
@@ -216,7 +207,6 @@ impl Lane {
         ))
     }
 
-    /// Openers first, so their popups go with them.
     pub fn close_all(&self) -> Result<(), String> {
         for _ in 0..2 * super::MAX_BROWSER_TABS {
             let Some(tab) = self.tabs().into_iter().next() else {
@@ -307,7 +297,7 @@ impl Lane {
             session_id: "native-lane".into(),
             tab_id,
         };
-        let capability = devtools::NativeDevtools::for_tab(&self.state(), scope.clone())
+        let capability = devtools::for_tab(&self.state(), scope.clone())
             .map_err(|failure| format!("attach: {failure:?}"))?;
         Ok(AgentTab { capability, scope })
     }

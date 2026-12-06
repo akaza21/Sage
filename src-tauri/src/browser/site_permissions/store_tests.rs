@@ -1,4 +1,6 @@
 use super::*;
+use crate::settings_store::SettingsStore;
+use std::collections::BTreeSet;
 
 fn attached(store: &SettingsStore) -> SitePermissions {
     let mut permissions = SitePermissions::default();

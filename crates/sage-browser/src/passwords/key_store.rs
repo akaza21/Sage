@@ -1,0 +1,110 @@
+use std::{
+    fs,
+    io::{self, Read, Write},
+    path::PathBuf,
+    sync::Arc,
+};
+
+use zeroize::Zeroizing;
+
+use super::{VaultError, VaultResult, cipher::VaultKey, file_identity::FileIdentity};
+
+#[cfg(windows)]
+pub mod dpapi;
+
+const MAX_WRAPPED_KEY_BYTES: u64 = 4 * 1024;
+
+pub trait KeyProtector: Send + Sync {
+    fn protect(&self, key: &[u8]) -> io::Result<Vec<u8>>;
+    fn unprotect(&self, wrapped: &[u8]) -> VaultResult<Zeroizing<Vec<u8>>>;
+}
+
+pub fn platform_protector() -> Option<Arc<dyn KeyProtector>> {
+    #[cfg(windows)]
+    {
+        Some(Arc::new(dpapi::Dpapi))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+pub struct LoadedKey {
+    key: VaultKey,
+    file: FileIdentity,
+}
+
+impl LoadedKey {
+    pub fn key(&self) -> &VaultKey {
+        &self.key
+    }
+}
+
+pub struct KeyFile {
+    path: PathBuf,
+    protector: Arc<dyn KeyProtector>,
+}
+
+impl KeyFile {
+    pub fn new(path: PathBuf, protector: Arc<dyn KeyProtector>) -> Self {
+        Self { path, protector }
+    }
+
+    pub fn load(&self) -> VaultResult<Option<LoadedKey>> {
+        let Some(file) = self.open()? else {
+            return Ok(None);
+        };
+        let identity = FileIdentity::of(&file)?;
+        let mut wrapped = Vec::new();
+        file.take(MAX_WRAPPED_KEY_BYTES + 1)
+            .read_to_end(&mut wrapped)?;
+        if wrapped.len() as u64 > MAX_WRAPPED_KEY_BYTES {
+            return Err(VaultError::KeyLost);
+        }
+        let key = self.protector.unprotect(&wrapped)?;
+        let key = VaultKey::from_bytes(&key).ok_or(VaultError::KeyLost)?;
+        Ok(Some(LoadedKey {
+            key,
+            file: identity,
+        }))
+    }
+
+    pub fn still_holds(&self, loaded: &LoadedKey) -> VaultResult<bool> {
+        Ok(match self.open()? {
+            Some(file) => FileIdentity::of(&file)? == loaded.file,
+            None => false,
+        })
+    }
+
+    fn open(&self) -> VaultResult<Option<fs::File>> {
+        match fs::File::open(&self.path) {
+            Ok(file) => Ok(Some(file)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn create(&self) -> VaultResult<LoadedKey> {
+        let key = VaultKey::generate()?;
+        let wrapped = self.protector.protect(key.as_bytes())?;
+        let staging = self.path.with_extension("key-new");
+        let mut file = fs::File::create(&staging)?;
+        file.write_all(&wrapped)?;
+        file.sync_all()?;
+        let identity = FileIdentity::of(&file)?;
+        drop(file);
+        fs::rename(&staging, &self.path)?;
+        Ok(LoadedKey {
+            key,
+            file: identity,
+        })
+    }
+
+    pub fn remove(&self) -> VaultResult<()> {
+        match fs::remove_file(&self.path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        }
+    }
+}

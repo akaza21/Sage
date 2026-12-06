@@ -1,7 +1,3 @@
-//! The invoke guard in `ipc_commands.rs` rejects every browser tab first.
-//! Only Reveal returns a password, and Reveal and Copy first ask the OS to
-//! confirm the user.
-
 use serde::Serialize;
 use tauri::{AppHandle, State, Window};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -45,15 +41,12 @@ pub(crate) async fn browser_passwords(
     blocking(move || passwords.overview(&query)).await
 }
 
-/// The path never crosses IPC; `None` means the dialog or the import was
-/// cancelled.
 #[tauri::command]
 pub(crate) async fn browser_passwords_import_csv(
     app: AppHandle,
     window: Window,
     state: State<'_, PasswordsState>,
 ) -> Result<Option<ImportReport>, String> {
-    // Admitted before the dialog opens, so Cancel reaches it from the start.
     let run = state.begin_import().map_err(|error| error.to_string())?;
     let dialog = app
         .dialog()
@@ -88,8 +81,6 @@ pub(crate) async fn browser_passwords_import_csv(
     .await
 }
 
-/// True means cancellation was accepted and the import will roll back.
-/// False means commit was already admitted or the import had already ended.
 #[tauri::command]
 pub(crate) async fn browser_passwords_cancel_import(
     state: State<'_, PasswordsState>,
@@ -161,12 +152,10 @@ pub(crate) async fn browser_passwords_copy(
     let id = credential_id(&id)?;
     let passwords = state.inner().clone();
     let owner = window.clone();
-    // The write registers its clear with the app, so quitting before the
-    // timer below fires still clears the password.
     let generation = blocking(move || {
         passwords.check_readable(&id)?;
         confirm_user(&window, "Sage wants to copy a saved password.")?;
-        clipboard::copy_concealed(&window, passwords.password(&id)?, passwords.pending_clear())
+        copy_concealed(&window, passwords.password(&id)?, passwords.pending_clear())
     })
     .await?;
     let pending = state.pending_clear();
@@ -186,8 +175,38 @@ pub(crate) async fn browser_passwords_copy(
             });
         }
     });
-    state.replace_copy_expiry(generation, expiry);
+    state.replace_copy_expiry(generation, expiry.inner().abort_handle());
     Ok(())
+}
+
+#[cfg(windows)]
+fn copy_concealed(
+    owner: &Window,
+    password: Secret,
+    pending: std::sync::Arc<clipboard::PendingClear>,
+) -> VaultResult<u64> {
+    let unavailable = || VaultError::Invalid("Sage's window is not available.");
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let window = owner.clone();
+    owner
+        .run_on_main_thread(move || {
+            let result = window
+                .hwnd()
+                .map_err(|_| unavailable())
+                .and_then(|hwnd| clipboard::copy_concealed(hwnd, password, &pending));
+            let _ = sender.send(result);
+        })
+        .map_err(|_| unavailable())?;
+    receiver.recv().map_err(|_| unavailable())?
+}
+
+#[cfg(not(windows))]
+fn copy_concealed(
+    _owner: &Window,
+    _password: Secret,
+    _pending: std::sync::Arc<clipboard::PendingClear>,
+) -> VaultResult<u64> {
+    Err(VaultError::Unsupported)
 }
 
 fn clipboard_warning(owner: &Window, message: &str) {

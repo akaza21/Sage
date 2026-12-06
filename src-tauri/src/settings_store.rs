@@ -39,7 +39,6 @@ pub use agent_rail_view::AgentRailView;
 pub use artifact_preferences::ArtifactPreferences;
 pub use browser_download_folder::DownloadFolderRecord;
 pub use browser_preferences::BrowserPreferences;
-pub use browser_site_permissions::{MAX_SITE_ORIGIN_BYTES, MAX_SITE_PERMISSIONS};
 pub use chat_access::{ACCESS_CONFIRMATION_MILLIS, forget_removed_chat_access};
 #[cfg(test)]
 pub(crate) use chat_read_marks::MAX_CHAT_READ_MARKS;
@@ -110,8 +109,6 @@ impl SettingsStore {
                     .db()?;
             }
             ui_appearance::migrate(&migration, table_has_column)?;
-            // The fixed columns above are the legacy record; values now live
-            // in the catalogue's rows, copied from it once.
             editor_settings::migrate(&migration)?;
             browser_preferences::migrate(&migration)?;
             browser_developer::migrate(&migration)?;
