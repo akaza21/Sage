@@ -1,0 +1,105 @@
+const PERMISSIVENESS: [&str; 5] = [
+    "plan",
+    "default",
+    "acceptEdits",
+    "auto",
+    "bypassPermissions",
+];
+
+fn rank(mode: &str) -> Option<usize> {
+    PERMISSIVENESS.iter().position(|known| *known == mode)
+}
+
+pub(crate) fn known_mode(mode: &str) -> Option<&'static str> {
+    PERMISSIVENESS.into_iter().find(|known| *known == mode)
+}
+
+pub(crate) fn mode_change_admitted(selected: &str, next: &str) -> bool {
+    matches!((rank(selected), rank(next)), (Some(selected), Some(next)) if next <= selected)
+}
+
+pub(crate) fn option_target_mode(option_id: &str) -> Option<&'static str> {
+    match option_id {
+        "exit-plan-default" => Some("default"),
+        "exit-plan-accept-edits" | "exit-plan-clear-accept-edits" => Some("acceptEdits"),
+        "allow-always-accept-edits" => Some("acceptEdits"),
+        "exit-plan-auto" | "exit-plan-clear-auto" => Some("auto"),
+        "exit-plan-bypass" | "exit-plan-clear-bypass" => Some("bypassPermissions"),
+        _ => None,
+    }
+}
+
+const PLAN_EXIT_OPTIONS: [(&str, &str, &str); 3] = [
+    ("exit-plan-default", "allow_once", "default"),
+    ("exit-plan-accept-edits", "allow_always", "acceptEdits"),
+    ("allow-always-accept-edits", "allow_always", "acceptEdits"),
+];
+
+pub(crate) fn option_admitted(option_id: &str, kind: &str, switches_mode: bool) -> bool {
+    let plan_exit = switches_mode
+        || option_id.starts_with("exit-plan-")
+        || option_target_mode(option_id).is_some();
+    !plan_exit
+        || PLAN_EXIT_OPTIONS.iter().any(|(id, known_kind, target)| {
+            *id == option_id
+                && *known_kind == kind
+                && option_target_mode(option_id) == Some(*target)
+        })
+}
+
+pub(crate) fn wider_mode<'a>(selected: &'a str, sanctioned: Option<&'a str>) -> &'a str {
+    match sanctioned {
+        Some(sanctioned)
+            if !mode_change_admitted(selected, sanctioned) && rank(sanctioned).is_some() =>
+        {
+            sanctioned
+        }
+        _ => selected,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_narrower_mode_changes_and_plain_plan_exits_are_admitted() {
+        assert!(mode_change_admitted("default", "plan"));
+        assert!(mode_change_admitted("bypassPermissions", "acceptEdits"));
+        assert!(mode_change_admitted("plan", "plan"));
+        assert!(!mode_change_admitted("plan", "bypassPermissions"));
+        assert!(!mode_change_admitted("acceptEdits", "auto"));
+        assert!(!mode_change_admitted("default", "futureMode"));
+        let plan_exit = |id: &str, kind: &str| option_admitted(id, kind, true);
+        assert!(plan_exit("exit-plan-default", "allow_once"));
+        assert!(plan_exit("exit-plan-accept-edits", "allow_always"));
+        assert!(option_admitted("allow", "allow_once", false));
+        assert!(option_admitted("allow-with-updates", "allow_always", false));
+        for (refused, kind) in [
+            ("exit-plan-auto", "allow_always"),
+            ("exit-plan-bypass", "allow_always"),
+            ("exit-plan-clear-auto", "allow_always"),
+            ("exit-plan-clear-bypass", "allow_always"),
+            ("exit-plan-clear-accept-edits", "allow_always"),
+            ("exit-plan-future-mode", "allow_once"),
+            ("exit-plan-", "allow_once"),
+            ("exit-plan-default", "allow_always"),
+            ("exit-plan-accept-edits", ""),
+            ("allow", "allow_once"),
+            ("allow-with-updates", "allow_always"),
+            ("plan-exit-bypass", "allow_always"),
+        ] {
+            assert!(!plan_exit(refused, kind), "{refused} {kind}");
+        }
+        assert!(!option_admitted("exit-plan-bypass", "allow_always", false));
+        assert!(option_admitted("exit-plan-default", "allow_once", false));
+    }
+
+    #[test]
+    fn a_turn_may_narrow_from_the_wider_of_its_selected_and_sanctioned_modes() {
+        assert_eq!(wider_mode("plan", Some("acceptEdits")), "acceptEdits");
+        assert_eq!(wider_mode("acceptEdits", Some("default")), "acceptEdits");
+        assert_eq!(wider_mode("default", None), "default");
+        assert_eq!(wider_mode("default", Some("futureMode")), "default");
+    }
+}

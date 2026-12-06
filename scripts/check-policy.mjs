@@ -52,7 +52,7 @@ const reviewedSpawnModules = new Map([
     "Validated HTTPS system browser opener on macOS and Linux",
   ],
   [
-    "src-tauri/src/acp/bindings/claude/sdk/probe.rs",
+    "crates/sage-binding-claude/src/sdk/probe.rs",
     "Bounded Claude Code model probe",
   ],
   [
@@ -77,7 +77,7 @@ const reviewedSpawnModules = new Map([
     "Bounded no-session Pi and Claude Code title process with tree cleanup",
   ],
   [
-    "src-tauri/src/acp/bindings/claude/sdk/title_request.rs",
+    "crates/sage-binding-claude/src/sdk/title_request.rs",
     "Bounded no-session Claude Code title process with tree cleanup",
   ],
   [
