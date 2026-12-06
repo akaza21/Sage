@@ -1,5 +1,6 @@
-use crate::{runtime::HostError, store::CloseSessionCommand};
+use crate::runtime::HostError;
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_store::store::CloseSessionCommand;
 
 use super::MailboxError;
 

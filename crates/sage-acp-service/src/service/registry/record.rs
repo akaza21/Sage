@@ -8,15 +8,13 @@ mod title;
 mod undo;
 pub use title::TitleCapability;
 
-use crate::bindings::{
-    codex::{AdmittedCodexBinding, CodexBindingRegistration},
-    runtime::RuntimeFactory,
-    standard_acp::{
-        AdmittedStandardAcpBinding, AntigravityBindingRegistration, CustomAcpRegistration,
-        OpenCodeBindingRegistration, StandardAcpBindingSource,
-    },
-};
+use sage_acp_core::runtime::RuntimeFactory;
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
+use sage_binding_acp::{
+    AdmittedStandardAcpBinding, AntigravityBindingRegistration, CustomAcpRegistration,
+    OpenCodeBindingRegistration, StandardAcpBindingSource,
+};
+use sage_binding_codex::{AdmittedCodexBinding, CodexBindingRegistration};
 use sage_domain::harness::{HarnessCharacterisation, ModelOption};
 use sage_project::ProjectRootAcquisitionError;
 
@@ -25,8 +23,11 @@ use super::{AuthProvider, ModelProvider, RegistryAdmissionUnavailable, WireIdent
 pub use super::record_root::BindingProjectRoot;
 pub(super) use super::record_root::RootPolicy;
 
-type LaunchFactory =
-    fn(AdmittedBinding, BindingProjectRoot, crate::mcp::McpAdmission) -> Box<dyn RuntimeFactory>;
+type LaunchFactory = fn(
+    AdmittedBinding,
+    BindingProjectRoot,
+    sage_acp_core::mcp::McpAdmission,
+) -> Box<dyn RuntimeFactory>;
 type SupportedCapabilities =
     fn(&AdmittedBinding) -> Result<CapabilitySnapshotV1, RegistryAdmissionUnavailable>;
 type TurnDispatch = fn(
@@ -44,18 +45,18 @@ type LaunchEffort =
     fn(&ModelOption, &str) -> Option<sage_acp_protocol::session_config::ConfigOption>;
 type CloseDispatch = fn(
     &crate::service::AcpService,
-    crate::store::CloseSessionCommand,
+    sage_acp_store::store::CloseSessionCommand,
 ) -> Result<crate::runtime::HostOutcome, crate::service::CodexSessionError>;
 
 pub(super) enum Admission {
     Codex(CodexBindingRegistration),
-    ClaudeSdk(Arc<crate::bindings::claude::sdk::ClaudeSdkBindingRegistration>),
+    ClaudeSdk(Arc<sage_binding_claude::sdk::ClaudeSdkBindingRegistration>),
     OpenCode(Arc<OpenCodeBindingRegistration>),
     Antigravity(Arc<AntigravityBindingRegistration>),
     CustomAcp(Arc<CustomAcpRegistration>),
-    PiNative(Arc<crate::bindings::pi::native_admission::PiBindingRegistration>),
+    PiNative(Arc<sage_binding_pi::native_admission::PiBindingRegistration>),
     #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    Pi(Arc<crate::bindings::pi::fixture_admission::PiFixtureBinding>),
+    Pi(Arc<sage_binding_pi::fixture_admission::PiFixtureBinding>),
 }
 
 pub struct BoundBuild {
@@ -67,10 +68,10 @@ pub struct BoundBuild {
 
 pub(super) enum AdmittedBinding {
     Codex(Arc<AdmittedCodexBinding>),
-    ClaudeSdk(Arc<crate::bindings::claude::sdk::AdmittedClaudeSdkBinding>),
+    ClaudeSdk(Arc<sage_binding_claude::sdk::AdmittedClaudeSdkBinding>),
     #[cfg(all(windows, feature = "fixture", debug_assertions))]
-    Pi(Arc<crate::bindings::pi::fixture_admission::PiFixtureBinding>),
-    PiNative(Arc<crate::bindings::pi::native_admission::AdmittedPiBinding>),
+    Pi(Arc<sage_binding_pi::fixture_admission::PiFixtureBinding>),
+    PiNative(Arc<sage_binding_pi::native_admission::AdmittedPiBinding>),
     StandardAcp {
         source: Arc<dyn StandardAcpBindingSource>,
         binding: Arc<AdmittedStandardAcpBinding>,
@@ -122,7 +123,7 @@ impl BindingRecord {
         match &self.admission {
             Admission::CustomAcp(registration) => registration.serves(id),
             Admission::ClaudeSdk(_) => {
-                self.binding_id == id || id == crate::bindings::claude::LEGACY_CLAUDE_BINDING_ID
+                self.binding_id == id || id == sage_binding_claude::LEGACY_CLAUDE_BINDING_ID
             }
             _ => self.binding_id == id,
         }
@@ -147,7 +148,7 @@ impl BindingRecord {
     pub fn dispatch_close(
         &self,
         service: &crate::service::AcpService,
-        command: crate::store::CloseSessionCommand,
+        command: sage_acp_store::store::CloseSessionCommand,
     ) -> Result<crate::runtime::HostOutcome, crate::service::CodexSessionError> {
         (self.close_dispatch)(service, command)
     }
@@ -180,7 +181,7 @@ impl AdmittedBindingRecord<'_> {
                 binding_digest: binding.binding_digest(),
                 binding_digest_hex: binding.binding_digest_hex(),
                 artifact_digest: binding.artifact_digest(),
-                harness_version: crate::bindings::pi::PI_VERSION,
+                harness_version: sage_binding_pi::PI_VERSION,
             },
             AdmittedBinding::Codex(binding) => BindingIdentity {
                 binding_digest: binding.binding_digest(),
@@ -245,7 +246,7 @@ impl AdmittedBindingRecord<'_> {
     pub fn into_factory(
         self,
         root: BindingProjectRoot,
-        mcp: crate::mcp::McpAdmission,
+        mcp: sage_acp_core::mcp::McpAdmission,
     ) -> Box<dyn RuntimeFactory> {
         (self.record.launch_factory)(self.binding, root, mcp)
     }

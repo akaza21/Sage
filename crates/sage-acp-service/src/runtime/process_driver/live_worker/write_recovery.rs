@@ -1,7 +1,5 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{HostError, SqliteAdapterBatchJournal},
-};
+use crate::runtime::{HostError, SqliteAdapterBatchJournal};
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 
 use super::super::{
     CoordinatorZeroToken, PreparedProcessWrite, PreparedWriteError, ProcessTreeControl,
@@ -106,7 +104,7 @@ pub(super) fn classify_observe_failure<A, R, T, C>(
     >,
     owner: sage_acp_protocol::scheduler::RuntimeOwner,
     turn_id: sage_acp_protocol::contract::SageTurnId,
-    observation: crate::store::SendObservation,
+    observation: sage_acp_store::store::SendObservation,
     envelope: WorkerEnvelope,
 ) -> FirstTurnWorkerState<A, R, T, C>
 where
@@ -154,7 +152,7 @@ pub(super) fn durable_commit_unknown(error: &PreparedWriteError) -> bool {
     matches!(
         error,
         PreparedWriteError::Coordinator(crate::runtime::CoordinatorError::Journal(
-            crate::runtime::JournalError::Store(crate::store::StoreError::CommitUnknown)
+            crate::runtime::JournalError::Store(sage_acp_store::store::StoreError::CommitUnknown)
         ))
     )
 }

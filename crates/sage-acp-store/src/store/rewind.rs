@@ -6,7 +6,7 @@ use super::{AdapterStoreOwner, StoreError, facts};
 
 pub mod prompt;
 
-pub use sage_acp_core::rewind::OLDER_MESSAGES;
+use sage_acp_core::rewind::OLDER_MESSAGES;
 
 pub fn record_native_turn(
     tx: &Transaction<'_>,

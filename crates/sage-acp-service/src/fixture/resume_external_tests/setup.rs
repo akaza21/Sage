@@ -5,18 +5,14 @@ use std::{
 
 use crate::{
     fixture::adapter::FixtureAdapter,
-    process::{TreeCapacityPool, TreeExit},
     runtime::{
         ActivationFlush, ActivationIntent, ActivationMode, ActivationPump,
         CoordinatorActivationHandoff, CoordinatorActivationJournal, SessionCoordinator,
         SessionTreeLease, ZeroProcessProof,
     },
-    store::{
-        ActivateSessionCommand, PrepareTurnCommand, SendObservation, TurnMutationCommand,
-        begin_send, load_chat_page, prepare_turn, record_send_observation,
-    },
     transcript_quote::Prompt,
 };
+use sage_acp_core::process::{TreeCapacityPool, TreeExit};
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
@@ -25,6 +21,10 @@ use sage_acp_protocol::{
     intent::ExternalId,
     lifecycle::{DeliveryState, TurnState},
     scheduler::RuntimeOwner,
+};
+use sage_acp_store::store::{
+    ActivateSessionCommand, PrepareTurnCommand, SendObservation, TurnMutationCommand, begin_send,
+    load_chat_page, prepare_turn, record_send_observation,
 };
 use sage_db::database::Database;
 

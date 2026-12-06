@@ -66,7 +66,7 @@ fn site_settings(state: &BrowserState) -> Result<SiteSettingsView, String> {
         .entries
         .iter()
         .filter(|(label, _)| stale.contains(*label))
-        .filter_map(|(_, tab)| tab.committed_url.as_deref().and_then(site_origin))
+        .filter_map(|(_, tab)| tab.nav.committed_url.as_deref().and_then(site_origin))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -106,7 +106,8 @@ fn tabs_on(
         .entries
         .iter()
         .filter(|(_, tab)| {
-            tab.committed_url
+            tab.nav
+                .committed_url
                 .as_deref()
                 .and_then(site_origin)
                 .is_some_and(|origin| origins.contains(&origin))

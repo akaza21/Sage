@@ -3,14 +3,12 @@ use std::{
     time::Instant,
 };
 
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{
-        ActivationProcessDriver, ActivationProjectionRecoveryHandoff, ActivationTransport,
-        ActivationZeroProcessHandoff, BlockingStdout, CoordinatorActivationJournal,
-        ProjectIntentAuthority, RunnerControl, RunnerProcessControl, RuntimeHost,
-    },
+use crate::runtime::{
+    ActivationProcessDriver, ActivationProjectionRecoveryHandoff, ActivationTransport,
+    ActivationZeroProcessHandoff, BlockingStdout, CoordinatorActivationJournal,
+    ProjectIntentAuthority, RunnerControl, RunnerProcessControl, RuntimeHost,
 };
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 
 use crate::runtime::{
     ActivationStartupStep,
@@ -63,7 +61,7 @@ where
             A,
             CoordinatorActivationJournal,
             R,
-            crate::process::ZeroProcessToken,
+            sage_acp_core::process::ZeroProcessToken,
         >,
         substep: RunnerStartSubstep,
     },
@@ -72,7 +70,7 @@ where
             A,
             CoordinatorActivationJournal,
             R,
-            crate::process::ZeroProcessToken,
+            sage_acp_core::process::ZeroProcessToken,
         >,
         substep: RunnerStartSubstep,
     },
@@ -85,8 +83,14 @@ where
     },
 }
 
-pub(crate) struct RunInput<A, R, T, Auth, Out = crate::process::StdoutEndpoint, C = RunnerControl>
-where
+pub(crate) struct RunInput<
+    A,
+    R,
+    T,
+    Auth,
+    Out = sage_acp_core::process::StdoutEndpoint,
+    C = RunnerControl,
+> where
     A: HarnessAdapter,
     R: ResourceMapper,
     T: StdinTransport + ActivationTransport,

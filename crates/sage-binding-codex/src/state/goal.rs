@@ -1,8 +1,29 @@
 use serde_json::Value;
+use thiserror::Error;
 
 use super::{AdapterError, CodexAdapter};
 use crate::request::OutgoingRequest;
 use sage_acp_core::goal::{GoalSnapshot, GoalState, GoalStatus, valid_objective};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum GoalResultError {
+    #[error("goal get was not pending")]
+    NotPending,
+    #[error("foreign goal get response")]
+    ForeignResponse,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+enum GoalSnapshotError {
+    #[error("goal object missing")]
+    ObjectMissing,
+    #[error("goal objective invalid")]
+    ObjectiveInvalid,
+    #[error("goal status invalid")]
+    StatusInvalid,
+    #[error("goal {0} invalid")]
+    FieldInvalid(&'static str),
+}
 
 impl CodexAdapter {
     pub fn goal_unavailable(&mut self) {
@@ -169,12 +190,16 @@ impl CodexAdapter {
         }
     }
 
-    pub fn goal_get_result(&mut self, id: u64, value: Option<&Value>) -> Result<(), String> {
+    pub fn goal_get_result(
+        &mut self,
+        id: u64,
+        value: Option<&Value>,
+    ) -> Result<(), GoalResultError> {
         let Some((pending_id, generation)) = self.goal_get_fence.take() else {
-            return Err("goal get was not pending".into());
+            return Err(GoalResultError::NotPending);
         };
         if pending_id != id {
-            return Err("foreign goal get response".into());
+            return Err(GoalResultError::ForeignResponse);
         }
         if generation != self.goal_notification_generation {
             return Ok(());
@@ -213,13 +238,13 @@ impl CodexAdapter {
     }
 }
 
-fn goal_snapshot(value: &Value) -> Result<GoalSnapshot, String> {
-    let object = value.as_object().ok_or("goal object missing")?;
+fn goal_snapshot(value: &Value) -> Result<GoalSnapshot, GoalSnapshotError> {
+    let object = value.as_object().ok_or(GoalSnapshotError::ObjectMissing)?;
     let objective = object
         .get("objective")
         .and_then(Value::as_str)
         .filter(|s| valid_objective(s))
-        .ok_or("goal objective invalid")?;
+        .ok_or(GoalSnapshotError::ObjectiveInvalid)?;
     let status = match object.get("status").and_then(Value::as_str) {
         Some("active") => GoalStatus::Active,
         Some("paused") => GoalStatus::Paused,
@@ -227,21 +252,21 @@ fn goal_snapshot(value: &Value) -> Result<GoalSnapshot, String> {
         Some("usageLimited") => GoalStatus::UsageLimited,
         Some("budgetLimited") => GoalStatus::BudgetLimited,
         Some("complete") => GoalStatus::Complete,
-        _ => return Err("goal status invalid".into()),
+        _ => return Err(GoalSnapshotError::StatusInvalid),
     };
-    let number = |key: &str| -> Result<u64, String> {
+    let number = |key: &'static str| -> Result<u64, GoalSnapshotError> {
         object
             .get(key)
             .and_then(Value::as_u64)
             .filter(|value| *value <= 9_007_199_254_740_991)
-            .ok_or_else(|| format!("goal {key} invalid"))
+            .ok_or(GoalSnapshotError::FieldInvalid(key))
     };
-    let timestamp = |key: &str| -> Result<Option<String>, String> {
+    let timestamp = |key: &'static str| -> Result<Option<String>, GoalSnapshotError> {
         object
             .get(key)
             .and_then(Value::as_i64)
             .map(|value| Some(value.to_string()))
-            .ok_or_else(|| format!("goal {key} invalid"))
+            .ok_or(GoalSnapshotError::FieldInvalid(key))
     };
     let token_budget = match object.get("tokenBudget") {
         None | Some(Value::Null) => None,
@@ -249,7 +274,7 @@ fn goal_snapshot(value: &Value) -> Result<GoalSnapshot, String> {
             value
                 .as_u64()
                 .filter(|value| *value <= 9_007_199_254_740_991)
-                .ok_or("goal tokenBudget invalid")?,
+                .ok_or(GoalSnapshotError::FieldInvalid("tokenBudget"))?,
         ),
     };
     Ok(GoalSnapshot {

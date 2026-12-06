@@ -3,7 +3,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{TurnWorkspaceChanges, WorkspaceMark};
-use crate::store::{
+use sage_acp_store::store::{
     StoreError,
     workspace_settle::{MAX_ACTIVE_BASELINES, MAX_PAYLOAD_BYTES, charge},
 };

@@ -9,7 +9,7 @@ use crate::commands::acp::{
     activate_acp_session_inner, close_acp_session_inner, send_acp_turn_inner,
 };
 use crate::project_registry::create::ProjectCreateStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_core::custom_agent::CustomAcpAgent;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageTurnId},
@@ -147,7 +147,8 @@ async fn open_journey() -> Journey {
         .unwrap(),
         harnesses: crate::harnesses::HarnessCatalog::with_registry(registry),
         harness_version_cache: sage_acp_core::harness_discovery::DisplayVersionCache::default(),
-        editor_operations: crate::editor_coordination::EditorOperationCoordinator::default(),
+        editor_operations: crate::editor_runtime::coordination::EditorOperationCoordinator::default(
+        ),
         project_transitions: crate::state::ProjectTransitionLock::new(0),
         startup_recovery_notice: None,
         terminals: crate::user_terminal::TerminalSessionPort::desktop(),

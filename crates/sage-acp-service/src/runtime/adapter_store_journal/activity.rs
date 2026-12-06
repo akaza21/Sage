@@ -1,7 +1,5 @@
-use crate::{
-    runtime::adapter_pump::{DurableActivityItem, PumpIntent, PumpJournalError},
-    store::{AdapterActivityItemCommand, AdapterInboundEvent, ItemIngressCommand},
-};
+use crate::runtime::adapter_pump::{DurableActivityItem, PumpIntent, PumpJournalError};
+use sage_acp_store::store::{AdapterActivityItemCommand, AdapterInboundEvent, ItemIngressCommand};
 use sage_core::limits::LIMITS;
 
 pub(super) fn event_bytes(

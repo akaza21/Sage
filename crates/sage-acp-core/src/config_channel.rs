@@ -1,15 +1,29 @@
 use sage_acp_protocol::{
+    contract::ContractError,
     scheduler::RuntimeOwner,
     session_config::{
         ConfigIntent, ConfigMutation, ConfigRevision, SessionConfig, SessionConfigChangedV1,
-        SessionConfigOverlay,
+        SessionConfigError, SessionConfigOverlay,
     },
 };
 use std::sync::{Arc, Mutex};
+use thiserror::Error;
 
 mod restore_gate;
 #[cfg(test)]
 mod tests;
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ConfigChannelError {
+    #[error("no live session config")]
+    NoLiveSessionConfig,
+    #[error("stale session config revision")]
+    StaleRevision,
+    #[error(transparent)]
+    SessionConfig(#[from] SessionConfigError),
+    #[error(transparent)]
+    Contract(#[from] ContractError),
+}
 
 struct Entry {
     owner: RuntimeOwner,
@@ -18,12 +32,8 @@ struct Entry {
     tombstone: Option<SessionConfigOverlay>,
     restore_pending: bool,
     new_session: bool,
-    /// The restore has started, so what the harness reports is a choice.
     restoring: bool,
     hydration: restore_gate::Hydration,
-    /// Stored choices the restore has not reached yet. What the harness
-    /// reports for them is not recorded, so a value it resets on its own
-    /// (an effort a model change resets) does not replace the stored one.
     held: Vec<ConfigMutation>,
 }
 #[derive(Default)]
@@ -41,7 +51,6 @@ pub struct ConfigChannel {
     recorder: Mutex<Option<ChoiceRecorder>>,
     snapshot: Mutex<Option<SnapshotRecorder>>,
     notice_scheduled: Arc<std::sync::atomic::AtomicBool>,
-    /// Woken whenever what a waiting restore reads may have changed.
     changed: std::sync::Condvar,
 }
 impl ConfigChannel {
@@ -103,7 +112,11 @@ impl ConfigChannel {
         self.flush_notice();
         self.keep_snapshot(owner, snapshot);
     }
-    pub fn update(&self, owner: &RuntimeOwner, config: SessionConfig) -> Result<(), String> {
+    pub fn update(
+        &self,
+        owner: &RuntimeOwner,
+        config: SessionConfig,
+    ) -> Result<(), ConfigChannelError> {
         config.validate()?;
         let mut state = self.lock();
         let Some(entry) = &mut state.entry else {
@@ -125,9 +138,6 @@ impl ConfigChannel {
             .map_or(Ok(ConfigRevision::first()), |old| {
                 old.config_revision.next()
             })?;
-        // Once restored, what the harness reports itself (a mode it switched
-        // to, an effort a model change reset) is the session's choice too,
-        // except for a stored choice the restore has yet to reapply.
         let mut reported = entry
             .overlay
             .as_ref()
@@ -174,8 +184,6 @@ impl ConfigChannel {
             entry.new_session = true;
         }
     }
-    /// The restore has reached `choice`: what the harness reports for it is
-    /// recorded again.
     pub fn release(&self, owner: &RuntimeOwner, choice: &ConfigMutation) {
         if let Some(entry) = self.lock().entry.as_mut().filter(|e| &e.owner == owner) {
             entry.held.retain(|held| {
@@ -183,9 +191,6 @@ impl ConfigChannel {
             });
         }
     }
-    /// Makes a partly restored runtime finish its restore before its next
-    /// prompt. The choices it has not reached stay held, and so do `hold`
-    /// (choices stored since it began), so a report does not replace them.
     pub fn rearm_restore(&self, owner: &RuntimeOwner, hold: &[ConfigMutation]) {
         if let Some(entry) = self.lock().entry.as_mut().filter(|e| &e.owner == owner) {
             entry.restore_pending = true;
@@ -212,7 +217,7 @@ impl ConfigChannel {
             .filter(|e| e.live && &e.owner == owner)
             .and_then(|e| e.overlay.clone())
     }
-    pub fn remove(&self, owner: &RuntimeOwner) -> Result<(), String> {
+    pub fn remove(&self, owner: &RuntimeOwner) -> Result<(), ConfigChannelError> {
         let mut state = self.lock();
         let Some(entry) = &mut state.entry else {
             return Ok(());
@@ -239,19 +244,20 @@ impl ConfigChannel {
         self.flush_notice();
         Ok(())
     }
-    pub fn validate(&self, intent: &ConfigIntent) -> Result<(), String> {
+    pub fn validate(&self, intent: &ConfigIntent) -> Result<(), ConfigChannelError> {
         let overlay = self
             .live_snapshot(&intent.owner)
-            .ok_or("no live session config")?;
+            .ok_or(ConfigChannelError::NoLiveSessionConfig)?;
         if overlay.config_revision != intent.expected_config_revision {
-            return Err("stale session config revision".into());
+            return Err(ConfigChannelError::StaleRevision);
         }
         match &intent.mutation {
-            ConfigMutation::Mode(mode) => overlay.config.validate_mode(mode.as_str()),
+            ConfigMutation::Mode(mode) => overlay.config.validate_mode(mode.as_str())?,
             ConfigMutation::Option { config_id, value } => {
-                overlay.config.validate_value(config_id.as_str(), value)
+                overlay.config.validate_value(config_id.as_str(), value)?
             }
         }
+        Ok(())
     }
     pub fn clear(&self, owner: &RuntimeOwner) {
         let mut state = self.lock();

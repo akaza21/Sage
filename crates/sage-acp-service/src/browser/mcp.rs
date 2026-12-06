@@ -1,7 +1,7 @@
 use super::{
     BrowserCapability, BrowserFailure, BrowserRequest, BrowserResponse, BrowserScope, dispatch,
 };
-use crate::artifacts::{
+use sage_acp_core::artifacts::{
     ARTIFACT_MCP_FRAME_BYTES, ArtifactCapability, artifact_mcp_tools, is_artifact_tool,
 };
 use sage_acp_core::mcp::JsonRpcEnvelope;

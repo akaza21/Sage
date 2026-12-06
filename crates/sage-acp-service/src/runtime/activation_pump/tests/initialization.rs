@@ -10,7 +10,7 @@ fn initialization_followups_are_bounded_and_control_egress_is_rejected() {
                 AdapterBatch::new(
                     vec![],
                     vec![AdapterEgress::new(
-                        crate::transport::OutboundFrame::new(b"{}".to_vec()).unwrap(),
+                        sage_acp_core::transport::OutboundFrame::new(b"{}".to_vec()).unwrap(),
                         EgressToken::request(request_id as u64 + 1),
                     )],
                 )
@@ -55,7 +55,7 @@ fn initialization_followups_are_bounded_and_control_egress_is_rejected() {
             let batch = AdapterBatch::new(
                 vec![],
                 vec![AdapterEgress::new(
-                    crate::transport::OutboundFrame::new(b"{}".to_vec()).unwrap(),
+                    sage_acp_core::transport::OutboundFrame::new(b"{}".to_vec()).unwrap(),
                     token,
                 )],
             )

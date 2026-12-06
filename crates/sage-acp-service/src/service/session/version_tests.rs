@@ -1,6 +1,6 @@
 use super::{head_continuation::continues_on_later_release, *};
-use crate::bindings::codex::CODEX_BINDING_ID;
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
+use sage_binding_codex::CODEX_BINDING_ID;
 
 fn session_at(version: &str) -> DurableSession {
     DurableSession {
@@ -128,12 +128,12 @@ fn a_downgrade_another_binding_or_the_claude_sdk_never_links_a_session() {
 #[test]
 fn a_later_codex_session_is_refused() {
     let mut later = session_at(&next_minor());
-    later.binding_digest = crate::bindings::codex::CODEX_BINDING_DIGEST_HEX.into();
+    later.binding_digest = sage_binding_codex::CODEX_BINDING_DIGEST_HEX.into();
     assert!(matches!(
         validate_session_identity(
             &later,
             CODEX_BINDING_ID,
-            crate::bindings::codex::CODEX_BINDING_DIGEST_HEX,
+            sage_binding_codex::CODEX_BINDING_DIGEST_HEX,
             PINNED_CODEX_VERSION,
         ),
         Err(CodexSessionError::Intent)

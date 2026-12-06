@@ -1,10 +1,8 @@
-use crate::{
-    runtime::adapter_pump::{DurableAdapterEvent, PumpIntent, PumpJournalError, TurnScope},
-    store::{
-        AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, ItemIngressCommand,
-    },
-};
+use crate::runtime::adapter_pump::{DurableAdapterEvent, PumpIntent, PumpJournalError, TurnScope};
 use sage_acp_protocol::intent::NormalizedPayload;
+use sage_acp_store::store::{
+    AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, ItemIngressCommand,
+};
 use sage_core::limits::LIMITS;
 
 mod agent_write;
@@ -275,7 +273,7 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             output_tokens,
             context_window,
             now_millis,
-        } => AdapterInboundEvent::UsageSnapshot(crate::store::TurnUsageSnapshotCommand {
+        } => AdapterInboundEvent::UsageSnapshot(sage_acp_store::store::TurnUsageSnapshotCommand {
             input_tokens,
             output_tokens,
             context_window,
@@ -291,7 +289,7 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             model_id,
             provider_id,
             now_millis,
-        } => AdapterInboundEvent::TurnSpend(crate::store::TurnSpendCommand {
+        } => AdapterInboundEvent::TurnSpend(sage_acp_store::store::TurnSpendCommand {
             input_tokens,
             output_tokens,
             cache_read_tokens,
@@ -317,7 +315,7 @@ fn convert(event: DurableAdapterEvent) -> Result<AdapterInboundEvent, PumpJourna
             old_text,
             new_text,
             now_millis,
-        } => AdapterInboundEvent::FilePair(crate::store::FilePairCommand {
+        } => AdapterInboundEvent::FilePair(sage_acp_store::store::FilePairCommand {
             project_id: scope.project_id,
             chat_id: scope.chat_id,
             session_id: scope.session_id,
@@ -372,7 +370,8 @@ pub(super) fn verify_payload(
     payload: &NormalizedPayload,
     expected_digest: &str,
 ) -> Result<usize, PumpJournalError> {
-    if let Some(bytes) = crate::store::facts::lookup_encoded_payload_len(payload, expected_digest)
+    if let Some(bytes) =
+        sage_acp_store::store::facts::lookup_encoded_payload_len(payload, expected_digest)
         && bytes <= LIMITS.wire.normalized_item_bytes as usize
     {
         return Ok(bytes);

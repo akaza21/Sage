@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 
-use crate::process::{LaunchSpec, RequiredContainment};
+use sage_acp_core::process::{LaunchSpec, RequiredContainment};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(in crate::service) struct SharedHostKey {

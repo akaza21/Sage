@@ -3,9 +3,9 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use crate::{
+use crate::runtime::{ActivationTransport, EgressTransport, StdinTransport};
+use sage_acp_core::{
     process::StdinEndpoint,
-    runtime::{ActivationTransport, EgressTransport, StdinTransport},
     transport::{FrameWriteOutcome, OutboundFrame},
 };
 

@@ -79,32 +79,30 @@ fn configuration_begin_timeout_does_not_close_mailbox_or_terminate_tree() {
 fn worker_commands_use_the_frozen_operation_deadlines() {
     assert_eq!(
         WorkerCommand::WaitZero { owner: owner() }.deadline_millis(),
-        crate::process::graceful_exit::close_budget_ms()
+        sage_acp_core::process::graceful_exit::close_budget_ms()
     );
     assert_eq!(
         WorkerCommand::AcceptLatestCompleted.deadline_millis(),
-        crate::process::graceful_exit::close_budget_ms()
+        sage_acp_core::process::graceful_exit::close_budget_ms()
     );
     assert_eq!(
         WorkerCommand::BeginPark.deadline_millis(),
-        crate::process::graceful_exit::close_budget_ms()
+        sage_acp_core::process::graceful_exit::close_budget_ms()
     );
     assert_eq!(
         WorkerCommand::ParkAfterZero { owner: owner() }.deadline_millis(),
-        crate::process::graceful_exit::close_budget_ms()
+        sage_acp_core::process::graceful_exit::close_budget_ms()
     );
     assert_eq!(
         WorkerCommand::Shutdown.deadline_millis(),
-        crate::process::graceful_exit::close_budget_ms()
+        sage_acp_core::process::graceful_exit::close_budget_ms()
     );
 }
 
 #[test]
 fn a_prompt_with_the_largest_admitted_images_queues_while_harness_output_fills_the_lane() {
-    use crate::{
-        attached_context::files::images::{ImagePreview, PromptImage, PromptImages},
-        transcript_quote::Prompt,
-    };
+    use crate::transcript_quote::Prompt;
+    use sage_acp_core::prompt_images::{ImagePreview, PromptImage, PromptImages};
     use sage_acp_protocol::{
         contract::{ClientIntentId, ProjectGeneration, ProjectionRevision},
         intent::ImageMediaType,
@@ -128,7 +126,7 @@ fn a_prompt_with_the_largest_admitted_images_queues_while_harness_output_fills_t
         image(PROMPT_IMAGE_TOTAL_BYTES / 2),
     ]));
     let intent = HostPromptIntent {
-        command: crate::store::PrepareTurnCommand {
+        command: sage_acp_store::store::PrepareTurnCommand {
             project_id: owner.project_id.clone(),
             project_generation: ProjectGeneration::new(1).unwrap(),
             chat_id: owner.chat_id.clone(),

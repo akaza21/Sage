@@ -3,14 +3,12 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{
-        CoordinatorActivationJournal, HostCancelIntent, HostError, JournalHandle,
-        ProjectIntentAuthority, ProjectionPublisher, SendCoordinator, SessionCoordinator,
-        SqliteAdapterBatchJournal,
-    },
+use crate::runtime::{
+    CoordinatorActivationJournal, HostCancelIntent, HostError, JournalHandle,
+    ProjectIntentAuthority, ProjectionPublisher, SendCoordinator, SessionCoordinator,
+    SqliteAdapterBatchJournal,
 };
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{lifecycle::TurnState, scheduler::RuntimeOwner};
 
 use super::{
@@ -130,20 +128,20 @@ where
             Box<PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>,
         owner: RuntimeOwner,
         turn_id: sage_acp_protocol::contract::SageTurnId,
-        observation: crate::store::SendObservation,
+        observation: sage_acp_store::store::SendObservation,
     },
     ObserveRetry {
         failure:
             Box<PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>,
         owner: RuntimeOwner,
         turn_id: sage_acp_protocol::contract::SageTurnId,
-        observation: crate::store::SendObservation,
+        observation: sage_acp_store::store::SendObservation,
     },
     Terminal {
         failure:
             Box<PreparedWriteFailure<PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>,
         owner: RuntimeOwner,
-        cursor: crate::store::AdapterTurnCursor,
+        cursor: sage_acp_store::store::AdapterTurnCursor,
     },
     BeginClose(Box<CloseFailure<ActiveCloseBeginState<A, SqliteAdapterBatchJournal, R, T, C>>>),
     Converge(Box<CloseFailure<ClosingProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>>>),
@@ -315,7 +313,10 @@ where
         }
     }
 
-    pub(crate) async fn park_after_zero(&mut self, token: crate::process::ZeroProcessToken) {
+    pub(crate) async fn park_after_zero(
+        &mut self,
+        token: sage_acp_core::process::ZeroProcessToken,
+    ) {
         match self {
             Self::Reusable(parts) => parts.park_after_zero(token).await,
             Self::ReusableDraining(closing) => closing.park_after_zero(token).await,

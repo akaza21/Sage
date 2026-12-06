@@ -1,5 +1,5 @@
-use crate::bindings::codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
-use crate::bindings::codex::{CodexRuntime, Platform};
+use sage_binding_codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
+use sage_binding_codex::{CodexRuntime, Platform};
 use serde_json::{Value, json};
 
 use super::*;
@@ -11,7 +11,7 @@ fn initialize_result() -> Value {
 }
 
 fn frame(value: Value) -> Frame {
-    crate::transport::IncrementalFrameDecoder::new()
+    sage_acp_core::transport::IncrementalFrameDecoder::new()
         .push_chunk(&line(value))
         .unwrap()
         .unwrap()
@@ -32,7 +32,7 @@ fn request_id(egress: &AdapterEgress) -> u64 {
 struct IdleCatalogTransport(usize);
 
 impl crate::runtime::EgressTransport for IdleCatalogTransport {
-    fn write(&mut self, _frame: &crate::transport::OutboundFrame) -> FrameWriteOutcome {
+    fn write(&mut self, _frame: &sage_acp_core::transport::OutboundFrame) -> FrameWriteOutcome {
         self.0 += 1;
         FrameWriteOutcome::Complete
     }
@@ -92,7 +92,7 @@ fn idle_catalog_accepts_exact_shared_model_limit_and_rejects_one_more_before_mut
             next_cursor: Some(PageCursor::new("cursor", "over").unwrap()),
         }],
         vec![AdapterEgress::new(
-            crate::transport::OutboundFrame::new(b"{\"id\":1}".to_vec()).unwrap(),
+            sage_acp_core::transport::OutboundFrame::new(b"{\"id\":1}".to_vec()).unwrap(),
             EgressToken::request(1),
         )],
     )
@@ -287,7 +287,7 @@ fn settings_in_the_session_response_chunk_defer_catalog_hydration_until_handoff(
     struct Writes(Vec<Value>);
 
     impl crate::runtime::EgressTransport for Writes {
-        fn write(&mut self, frame: &crate::transport::OutboundFrame) -> FrameWriteOutcome {
+        fn write(&mut self, frame: &sage_acp_core::transport::OutboundFrame) -> FrameWriteOutcome {
             self.0
                 .push(serde_json::from_slice(frame.payload()).unwrap());
             FrameWriteOutcome::Complete

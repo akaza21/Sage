@@ -1,18 +1,18 @@
 use std::sync::Arc;
 
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{
-        ActiveDispatch, ActiveTurnIntent, AdapterPump, AdapterPumpError,
-        CoordinatorActivationHandoff, CoordinatorActivationJournal, IdleActivationParts,
-        JournalHandle, PrepareDispatch, PrepareRecovery, ProjectIntentAuthority,
-        ProjectionPublisher, RecoveryActivationParts, SendCoordinator, SessionPumpIntent,
-        SessionTreeLease, SqliteAdapterBatchJournal, TeardownActivationParts,
-    },
-    store::PrepareTurnCommand,
+use crate::runtime::{
+    ActiveDispatch, ActiveTurnIntent, AdapterPump, AdapterPumpError, CoordinatorActivationHandoff,
+    CoordinatorActivationJournal, IdleActivationParts, JournalHandle, PrepareDispatch,
+    PrepareRecovery, ProjectIntentAuthority, ProjectionPublisher, RecoveryActivationParts,
+    SendCoordinator, SessionPumpIntent, SessionTreeLease, SqliteAdapterBatchJournal,
+    TeardownActivationParts,
+};
+use sage_acp_core::{
+    adapter::{HarnessAdapter, ResourceMapper},
     transport::IncrementalFrameDecoder,
 };
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_store::store::PrepareTurnCommand;
 
 #[cfg(test)]
 use super::FirstDeliveryUnknown;
@@ -151,7 +151,7 @@ where
             || (self.parts.parts.config_pending()
                 && !(started_by_harness
                     && self.parts.parts.harness_turn_authority()
-                        == Some(crate::bindings::adapter::HarnessTurnAuthority::Questions)))
+                        == Some(sage_acp_core::adapter::HarnessTurnAuthority::Questions)))
         {
             return Err(FirstTurnBindFailure::retained(
                 "bind-precondition",

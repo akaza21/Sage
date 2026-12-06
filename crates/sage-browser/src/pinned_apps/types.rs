@@ -1,5 +1,3 @@
-pub use sage_core::time::now_millis;
-
 use serde::{Deserialize, Serialize};
 use url::Url;
 

@@ -1,8 +1,10 @@
 [package]
 name = "sage-test-fixtures"
 description = "Adversarial ACP fixture engine: frozen cases, wire replay and the fixture adapter, compiled only with the fixture feature."
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

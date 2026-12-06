@@ -1,7 +1,5 @@
-use crate::{
-    runtime::adapter_pump::{DurableAdapterEvent, PumpIntent, PumpJournalError},
-    store::{AdapterInboundEvent, RequestStateCommand},
-};
+use crate::runtime::adapter_pump::{DurableAdapterEvent, PumpIntent, PumpJournalError};
+use sage_acp_store::store::{AdapterInboundEvent, RequestStateCommand};
 use sage_core::limits::LIMITS;
 
 use super::{digest, hex, scope_heap_bytes, verify_scope};

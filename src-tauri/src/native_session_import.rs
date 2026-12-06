@@ -2,16 +2,16 @@ use sage_db::error::SqliteResultExt;
 use tauri::{Manager, State};
 
 use crate::{
-    chat_fork::{committed_transition, insert_layout_chat, stale},
+    chat::fork::{committed_transition, insert_layout_chat, stale},
     state::AppState,
 };
+use sage_acp_core::chat_title::{CHAT_TITLE_PREFIX, MAX_CHAT_TITLE_BYTES, canonical_chat_title};
 use sage_acp_protocol::{
     contract::{SageChatId, SageProjectId},
     intent::ExternalId,
     scheduler::RuntimeOwner,
 };
 use sage_acp_service::service::{ImportLister, ImportedHistory, ListedSessions};
-use sage_acp_store::chat_title::{CHAT_TITLE_PREFIX, MAX_CHAT_TITLE_BYTES, canonical_chat_title};
 use sage_acp_store::store::{
     StoreError,
     native_import::{imported_session, install_import},
@@ -88,7 +88,7 @@ impl ImportChatStore for Database {
                     current_layout.project_id,
                     chat_id,
                     title,
-                    sage_acp_store::chat_title::ChatTitleSource::Harness.as_str()
+                    sage_acp_core::chat_title::ChatTitleSource::Harness.as_str()
                 ],
             )
             .db()?;
@@ -232,7 +232,7 @@ pub async fn read_imported_history(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sage_acp_store::chat_title::chat_display_title;
+    use sage_acp_core::chat_title::chat_display_title;
 
     #[test]
     fn import_titles_collapse_whitespace_and_stay_within_the_title_limit() {

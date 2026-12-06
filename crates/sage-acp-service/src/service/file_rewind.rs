@@ -1,10 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use super::*;
-use crate::{
+use sage_acp_core::{
     goal::NativeRpcReply,
     resource_mapper::{ConfiguredResourceRoot, ContentState, NativeResourceMapper},
-    store::agent_writes::{self, LastWrites},
 };
 use sage_acp_protocol::{
     contract::{SafeText, SageRootId, SageTurnId},
@@ -12,6 +11,7 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
     session_control::{ConversationTarget, SessionControl},
 };
+use sage_acp_store::store::agent_writes::{self, LastWrites};
 
 mod view;
 
@@ -200,7 +200,7 @@ pub struct Probed {
 }
 
 pub fn probe(mapper: &NativeResourceMapper, files: &[PathBuf]) -> Vec<Probed> {
-    use crate::bindings::adapter::ResourceMapper;
+    use sage_acp_core::adapter::ResourceMapper;
     let mut budget = CHECK_HASH_BYTES;
     files
         .iter()
@@ -302,11 +302,17 @@ impl AcpService {
         target: &ConversationTarget,
         control: Control<'_>,
         stage: impl FnOnce() -> Result<
-            (crate::store::TurnUndoneCommand, SessionControl),
+            (sage_acp_store::store::TurnUndoneCommand, SessionControl),
             SessionControlError,
         >,
-    ) -> Result<(crate::store::TurnUndoneCommand, Option<SafeText<512>>, bool), SessionControlError>
-    {
+    ) -> Result<
+        (
+            sage_acp_store::store::TurnUndoneCommand,
+            Option<SafeText<512>>,
+            bool,
+        ),
+        SessionControlError,
+    > {
         let planned = plan(target, control)?;
         let preview = self.check_files(owner, planned.clone()).await?;
         match restore_then_cut(target, &planned, preview, control, stage) {
@@ -364,7 +370,7 @@ impl AcpService {
         owner: &RuntimeOwner,
         turn: &SageTurnId,
     ) -> Result<ConversationTarget, SessionControlError> {
-        crate::store::rewind::target(
+        sage_acp_store::store::rewind::target(
             &self.database.connection(),
             owner.project_id.as_str(),
             owner.chat_id.as_str(),

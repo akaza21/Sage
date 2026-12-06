@@ -1,5 +1,5 @@
 use super::*;
-use crate::chat_archive::{ChatArchiveStore, delete::ArchivedChatDeleteStore};
+use crate::chat::archive::{ChatArchiveStore, delete::ArchivedChatDeleteStore};
 use crate::project_registry::{ProjectRegistryStore, create::ProjectCreateStore};
 use sage_domain::chat::{ChatDeleteRequest, ChatLifecycleRequest};
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::process::TreeExit;
+use sage_acp_core::process::TreeExit;
 
 #[test]
 fn a_shutdown_of_an_unprompted_runtime_ends_the_harness_input() {
@@ -20,7 +20,7 @@ fn a_shutdown_of_an_unprompted_runtime_ends_the_harness_input() {
         std::fs::create_dir_all(&scratch).unwrap();
         let marker = scratch.join("saved");
         #[cfg(windows)]
-        let tree = crate::process::launch_script_for_test(
+        let tree = sage_acp_core::process::launch_script_for_test(
             91,
             &format!(
                 "%SystemRoot%\\System32\\findstr.exe x >nul & type nul > {}",
@@ -28,7 +28,7 @@ fn a_shutdown_of_an_unprompted_runtime_ends_the_harness_input() {
             ),
         );
         #[cfg(not(windows))]
-        let tree = crate::process::launch_shell_for_test(
+        let tree = sage_acp_core::process::launch_shell_for_test(
             91,
             &format!("cat >/dev/null; : > '{}'", marker.display()),
         );
@@ -61,7 +61,7 @@ fn a_shutdown_of_an_unprompted_runtime_ends_the_harness_input() {
                     next_model_cursor: None,
                 },
             ),
-            idle_decoder: crate::transport::IncrementalFrameDecoder::new(),
+            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
             transport: stdin,
             control: NoChildProcessControl {
                 zero_checks: Arc::new(AtomicUsize::new(0)),
@@ -76,7 +76,7 @@ fn a_shutdown_of_an_unprompted_runtime_ends_the_harness_input() {
         harness
             .request_graceful_termination(
                 TreeExit::ParentShutdown,
-                crate::process::graceful_exit::EXIT_GRACE,
+                sage_acp_core::process::graceful_exit::EXIT_GRACE,
             )
             .unwrap();
         harness.wait_zero().unwrap();

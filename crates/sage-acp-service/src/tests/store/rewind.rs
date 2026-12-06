@@ -1,9 +1,9 @@
-use crate::store::rewind;
-use crate::store::{self, turn_undo};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageTurnId},
     scheduler::RuntimeOwner,
 };
+use sage_acp_store::store::rewind;
+use sage_acp_store::store::{self, turn_undo};
 
 pub(crate) use crate::test_support::rewind_history as history;
 
@@ -126,7 +126,7 @@ fn file_snapshots_use_the_saved_native_digest_and_legacy_prompts_need_native_ide
     let Err(store::StoreError::RewindUnavailable { reason }) = history.target(0) else {
         panic!("admission refuses a digest-only Codex turn");
     };
-    assert_eq!(reason, rewind::OLDER_MESSAGES);
+    assert_eq!(reason, sage_acp_core::rewind::OLDER_MESSAGES);
     assert!(identity(&correlated));
     assert!(correlated.target(0).unwrap().native_turn_id.is_some());
 }
@@ -174,7 +174,7 @@ fn an_earlier_rewind_atomically_hides_the_exact_suffix_and_survives_restart() {
         "preparation publishes no partial suffix"
     );
     assert!(
-        crate::store::turn_undo::intent::ensure_settled(
+        sage_acp_store::store::turn_undo::intent::ensure_settled(
             &fixture.database.connection(),
             fixture.project.as_str(),
             fixture.chat.as_str()

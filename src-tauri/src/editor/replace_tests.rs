@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::editor::recover_pending_saves;
-use crate::editor_persistence::store::EditorBufferStore;
+use crate::editor_runtime::persistence::store::EditorBufferStore;
 use crate::project_registry::create::ProjectCreateStore;
 
 struct Fixture {

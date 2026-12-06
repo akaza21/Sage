@@ -1,8 +1,3 @@
-#![allow(
-    clippy::print_stderr,
-    reason = "tests print evidence into captured test output"
-)]
-
 use super::*;
 use sage_acp_protocol::contract::{
     ProjectionRevision, SageAgentSessionId, SageChatId, SageProjectId,
@@ -68,7 +63,6 @@ fn exact_committed_events_survive_later_turns_and_conflicts_never_replay() {
             chat_id: "chat".into()
         })
     );
-    // The OS may have delivered before returning an error. Never retry it.
     assert!(claim(&connection, &notice()).unwrap().is_empty());
 }
 

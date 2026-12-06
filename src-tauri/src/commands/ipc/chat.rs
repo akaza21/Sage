@@ -7,7 +7,7 @@ macro_rules! chat_commands {
             crate::side_chat::close_side_chat,
             crate::side_chat::get_confirm_close_side_chat,
             crate::side_chat::list_side_chats,
-            crate::chat_fork::fork_chat,
+            crate::chat::fork::fork_chat,
             crate::native_session_import::list_native_sessions,
             crate::native_session_import::import_native_session,
             crate::native_session_import::read_imported_history,

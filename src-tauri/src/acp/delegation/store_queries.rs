@@ -8,8 +8,8 @@ use sage_core::{
 };
 use sage_db::error::SqliteResultExt;
 
+use sage_acp_core::chat_title::chat_display_title;
 use sage_acp_core::redaction::text::redact_prose_hiding_paths;
-use sage_acp_store::chat_title::chat_display_title;
 use sage_acp_store::{projection::TextRole, store::decode_payload};
 
 use super::{DelegatedSubthreadRead, DelegatedSubthreadSummary, MAX_READ_OUTPUT_BYTES};

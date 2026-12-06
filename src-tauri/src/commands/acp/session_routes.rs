@@ -7,6 +7,8 @@ use sage_acp_service::ipc::{
 };
 use sage_acp_store::store::{ActivateSessionCommand, StartSessionCommand};
 
+#[cfg(all(windows, feature = "acp-fixture"))]
+use super::characterization;
 use super::errors::{
     self, binding_unavailable, intent_error, safe_message, session_error, store_error,
 };
@@ -216,7 +218,7 @@ mod tests {
     use super::super::helpers::session_capabilities;
     use super::*;
     use crate::project_registry::create::ProjectCreateStore;
-    use crate::workbench_persistence::store::WorkbenchStore;
+    use crate::workbench::persistence::store::WorkbenchStore;
     use sage_acp_protocol::{
         contract::{ClientIntentId, RequiredText, RuntimeEpoch, SageChatId, SageProjectId},
         intent::{BindingId, CapabilitySnapshotV1, ExternalId},

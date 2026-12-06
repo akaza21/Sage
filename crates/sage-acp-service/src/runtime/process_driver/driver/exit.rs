@@ -1,9 +1,9 @@
 use std::time::{Duration, Instant};
 
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
+use crate::runtime::AdapterBatchJournal;
+use sage_acp_core::{
+    adapter::{HarnessAdapter, ResourceMapper},
     process::TreeExit,
-    runtime::AdapterBatchJournal,
 };
 use sage_core::limits::LIMITS;
 

@@ -1,4 +1,6 @@
 pub mod capability;
+#[cfg(any(test, feature = "test-support"))]
+pub mod cdp_lane;
 pub mod cdp_port;
 pub mod diagnostics;
 pub mod events;

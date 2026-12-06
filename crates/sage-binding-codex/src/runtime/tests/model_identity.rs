@@ -57,7 +57,7 @@ fn oversized_combined_config_preserves_identity_through_native_config_channel() 
             session_id: SageAgentSessionId::parse("session-codex-runtime").unwrap(),
             runtime_epoch: RuntimeEpoch::new(1).unwrap(),
         };
-        let channel = std::sync::Arc::new(sage_acp_store::session_config::ConfigChannel::default());
+        let channel = std::sync::Arc::new(sage_acp_core::config_channel::ConfigChannel::default());
         channel.reserve(owner.clone());
         channel.publish(&owner);
         let mut runtime: sage_acp_core::runtime::NativeRuntime =

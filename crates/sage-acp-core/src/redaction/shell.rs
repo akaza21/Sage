@@ -1,3 +1,5 @@
+use thiserror::Error;
+
 #[derive(Debug)]
 pub struct ShellToken {
     pub start: usize,
@@ -5,9 +7,15 @@ pub struct ShellToken {
     pub cooked: String,
 }
 
-/// Boundaries are shell arguments, not whitespace fragments. Spans let us
-/// replace a complete argument without reassembling or exposing quoted tails.
-pub(crate) fn shell_tokens(input: &str) -> Result<Vec<ShellToken>, ()> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub(crate) enum ShellTokenError {
+    #[error("unsupported shell heredoc or here-string")]
+    UnsupportedHeredoc,
+    #[error("unterminated shell quote or escape")]
+    UnterminatedToken,
+}
+
+pub(crate) fn shell_tokens(input: &str) -> Result<Vec<ShellToken>, ShellTokenError> {
     let mut tokens = Vec::new();
     let mut start = None;
     let mut cooked = String::new();
@@ -24,7 +32,7 @@ pub(crate) fn shell_tokens(input: &str) -> Result<Vec<ShellToken>, ()> {
                 || input[index..].starts_with("@'")
                 || input[index..].starts_with("@\""))
         {
-            return Err(());
+            return Err(ShellTokenError::UnsupportedHeredoc);
         }
         let escapes = if ch == '\\' {
             quote != Some('\'')
@@ -63,7 +71,7 @@ pub(crate) fn shell_tokens(input: &str) -> Result<Vec<ShellToken>, ()> {
         }
     }
     if quote.is_some() || escaped {
-        return Err(());
+        return Err(ShellTokenError::UnterminatedToken);
     }
     if let Some(begin) = start {
         tokens.push(ShellToken {

@@ -1,5 +1,5 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
+use sage_acp_core::{
+    adapter::{HarnessAdapter, ResourceMapper},
     redaction::sanitize_diagnostic_text,
     transport::Frame,
 };

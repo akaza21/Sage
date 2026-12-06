@@ -48,11 +48,9 @@ impl Resources {
         &self,
         text: &str,
         supported: bool,
-    ) -> Result<Vec<serde_json::Value>, &'static str> {
+    ) -> Result<Vec<serde_json::Value>, super::PromptBlocksError> {
         if !self.0.is_empty() && !supported {
-            return Err(
-                "This harness does not advertise embedded-resource prompt support. Remove the file attachments or choose another harness.",
-            );
+            return Err(super::PromptBlocksError::ResourcesUnsupported);
         }
         let mut blocks = Vec::with_capacity(1 + self.0.len());
         blocks.push(serde_json::json!({"type":"text","text":text}));

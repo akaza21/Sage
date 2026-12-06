@@ -1,6 +1,6 @@
 use super::*;
-use crate::bindings::pi::PiRuntime;
 use sage_acp_protocol::access_mode::SessionAccessMode;
+use sage_binding_pi::PiRuntime;
 use serde_json::{Value, json};
 
 struct Wire(Arc<Mutex<Vec<Value>>>);
@@ -33,7 +33,7 @@ fn respond(adapter: &mut PiRuntime, egress: AdapterEgress, data: Value) -> Adapt
     adapter
         .resolve_egress(egress.into_token(), EgressResolution::Written)
         .unwrap();
-    let frame = crate::transport::IncrementalFrameDecoder::new().push_chunk(&line(json!({
+    let frame = sage_acp_core::transport::IncrementalFrameDecoder::new().push_chunk(&line(json!({
         "type":"response", "id":request["id"], "command":request["type"], "success":true, "data":data
     }))).unwrap().unwrap();
     adapter.ingest(&frame, &Mapper).unwrap()
@@ -92,7 +92,7 @@ fn pi_questions_between_prepare_and_dispatch_are_declined_before_the_prompt() {
                     next_model_cursor: None,
                 },
             ),
-            idle_decoder: crate::transport::IncrementalFrameDecoder::new(),
+            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
             transport: Wire(Arc::clone(&writes)),
             control: NoChildProcessControl {
                 zero_checks: Default::default(),
@@ -191,7 +191,7 @@ fn pi_questions_between_prepare_and_dispatch_are_declined_before_the_prompt() {
             step!(WorkerCommand::ObserveSend {
                 owner: fixture.owner.clone(),
                 turn_id,
-                observation: crate::store::SendObservation::CompleteBytes,
+                observation: sage_acp_store::store::SendObservation::CompleteBytes,
             }),
             Ok(WorkerReply::Unit)
         ));
@@ -200,7 +200,7 @@ fn pi_questions_between_prepare_and_dispatch_are_declined_before_the_prompt() {
         };
         mailbox.try_push_chunk(line(json!({"type":"extension_ui_request","id":"after-dispatch","method":"input","title":"Answer?"}))).unwrap();
         active.turn.driver.run_next(&mailbox).await.unwrap();
-        let page = crate::store::load_chat_page(
+        let page = sage_acp_store::store::load_chat_page(
             &fixture.database.connection(),
             fixture.project_id,
             fixture.chat_id,
@@ -214,7 +214,7 @@ fn pi_questions_between_prepare_and_dispatch_are_declined_before_the_prompt() {
                 .flat_map(|turn| turn.items.as_slice())
                 .any(|item| matches!(
                     &item.content,
-                    crate::projection::ItemContent::PermissionRequest {
+                    sage_acp_store::projection::ItemContent::PermissionRequest {
                         user_input: Some(_),
                         ..
                     }

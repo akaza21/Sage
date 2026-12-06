@@ -1,8 +1,8 @@
 use super::*;
-use crate::chat_archive::{ChatArchiveStore, delete::ArchivedChatDeleteStore};
-use crate::chat_move::ChatMoveStore;
+use crate::chat::archive::{ChatArchiveStore, delete::ArchivedChatDeleteStore};
+use crate::chat::move_chat::ChatMoveStore;
 use crate::project_registry::{ProjectRegistryStore, create::ProjectCreateStore};
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use sage_domain::chat::{ChatDeleteRequest, ChatLifecycleRequest};
 
 pub(super) fn layout(database: &Database) -> ProjectLayoutRequest {
@@ -289,7 +289,7 @@ fn cleanup_refuses_deep_trees_and_retains_a_retry_receipt() {
 
 #[test]
 fn hidden_project_ids_cannot_be_selected_as_user_projects() {
-    use crate::chat_move::ChatMoveStore;
+    use crate::chat::move_chat::ChatMoveStore;
     let root = std::env::current_dir()
         .unwrap()
         .join("work")

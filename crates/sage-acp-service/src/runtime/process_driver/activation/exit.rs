@@ -1,7 +1,7 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
+use crate::runtime::ActivationJournal;
+use sage_acp_core::{
+    adapter::{HarnessAdapter, ResourceMapper},
     process::TreeExit,
-    runtime::ActivationJournal,
 };
 use sage_core::limits::LIMITS;
 

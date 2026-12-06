@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 
 use rusqlite::params_from_iter;
 
-use crate::projection::{ActivityProjection, ActivityRole};
+use sage_acp_core::host::ActivityRole;
+
+use crate::projection::ActivityProjection;
 use sage_acp_protocol::{
     contract::{EntityRevision, SageActivityId, SageItemId, SageTurnId},
     intent::ActivityProvenanceV1,

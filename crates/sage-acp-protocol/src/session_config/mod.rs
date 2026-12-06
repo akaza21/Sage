@@ -6,10 +6,12 @@ use serde_json::Value;
 use super::contract::{BoundedVec, RequiredText, SafeText};
 use sage_core::limits::LIMITS;
 
+mod error;
 mod kind;
 mod mode_select;
 mod overlay;
 pub mod reported;
+pub use error::SessionConfigError;
 pub use kind::ConfigKind;
 pub use mode_select::ModeSelection;
 pub use overlay::{
@@ -82,9 +84,6 @@ pub struct SessionConfig {
     pub confirmed_model: Option<ConfirmedModel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmed_effort: Option<RequiredText<512>>,
-    /// Options the session takes but whose current value it has not
-    /// reported, so it shows none of them; a stored choice for one is kept
-    /// until it does. Local to Sage, never on the wire.
     #[serde(skip)]
     pub unreported: BoundedVec<ConfigId, 128>,
 }
@@ -136,8 +135,7 @@ impl ConfigValue {
 }
 
 impl SessionConfig {
-    pub fn from_wire(value: &Value, boolean_supported: bool) -> Result<Self, String> {
-        // Parse away tolerated extensions before charging the canonical admitted payload.
+    pub fn from_wire(value: &Value, boolean_supported: bool) -> Result<Self, SessionConfigError> {
         let value = strip_meta(value);
         let mut config = serde_json::json!({
             "modes":value.get("modes"),
@@ -151,7 +149,7 @@ impl SessionConfig {
             }
         }
         validate_shapes(&config)?;
-        let mut result: Self = serde_json::from_value(config).map_err(|e| e.to_string())?;
+        let mut result: Self = serde_json::from_value(config)?;
         if !boolean_supported {
             result.demote_unnegotiated_booleans()?;
         }
@@ -159,7 +157,7 @@ impl SessionConfig {
         Ok(result)
     }
 
-    fn demote_unnegotiated_booleans(&mut self) -> Result<(), String> {
+    fn demote_unnegotiated_booleans(&mut self) -> Result<(), SessionConfigError> {
         let options = self
             .config_options
             .as_slice()
@@ -170,17 +168,14 @@ impl SessionConfig {
                     ..option.clone()
                 })
             })
-            .collect::<Result<Vec<_>, String>>()?;
-        self.config_options =
-            ConfigOptions::new("configOptions", options).map_err(|error| error.to_string())?;
+            .collect::<Result<Vec<_>, SessionConfigError>>()?;
+        self.config_options = ConfigOptions::new("configOptions", options)?;
         Ok(())
     }
 
-    pub fn validate(&self) -> Result<(), String> {
-        if serde_json::to_vec(self).map_err(|e| e.to_string())?.len()
-            > LIMITS.wire.models_or_config_bytes as usize
-        {
-            return Err("session config byte limit exceeded".into());
+    pub fn validate(&self) -> Result<(), SessionConfigError> {
+        if serde_json::to_vec(self)?.len() > LIMITS.wire.models_or_config_bytes as usize {
+            return Err(SessionConfigError::ByteLimitExceeded);
         }
         if let Some(modes) = &self.modes {
             unique(
@@ -214,25 +209,25 @@ impl SessionConfig {
                     }
                     unique(values.iter().copied())?;
                     if !values.contains(&current_value.as_str()) {
-                        return Err("select currentValue not advertised".into());
+                        return Err(SessionConfigError::SelectCurrentValueNotAdvertised);
                     }
                     if option
                         .default_value
                         .as_ref()
                         .is_some_and(|default| !values.contains(&default.as_str()))
                     {
-                        return Err("select defaultValue not advertised".into());
+                        return Err(SessionConfigError::SelectDefaultValueNotAdvertised);
                     }
                 }
             }
         }
         if entries > LIMITS.wire.models_or_config_entries as usize {
-            return Err("session config entry limit exceeded".into());
+            return Err(SessionConfigError::EntryLimitExceeded);
         }
         Ok(())
     }
 
-    pub fn validate_mode(&self, mode: &str) -> Result<(), String> {
+    pub fn validate_mode(&self, mode: &str) -> Result<(), SessionConfigError> {
         self.modes
             .as_ref()
             .filter(|m| {
@@ -242,14 +237,12 @@ impl SessionConfig {
                     .any(|v| v.id.as_str() == mode)
             })
             .map(|_| ())
-            .ok_or_else(|| "session mode not advertised".into())
+            .ok_or(SessionConfigError::ModeNotAdvertised)
     }
 
-    pub fn set_current_mode(&mut self, mode: ConfigId) -> Result<(), String> {
+    pub fn set_current_mode(&mut self, mode: ConfigId) -> Result<(), SessionConfigError> {
         self.validate_mode(mode.as_str())?;
         let mut candidate = self.clone();
-        // The option restating the modes moves with them, so the two
-        // sources a mode is read from never disagree.
         candidate.set_mode_option(&mode);
         if let Some(modes) = &mut candidate.modes {
             modes.current_mode_id = mode;
@@ -259,13 +252,13 @@ impl SessionConfig {
         Ok(())
     }
 
-    pub fn validate_value(&self, id: &str, value: &ConfigValue) -> Result<(), String> {
+    pub fn validate_value(&self, id: &str, value: &ConfigValue) -> Result<(), SessionConfigError> {
         let option = self
             .config_options
             .as_slice()
             .iter()
             .find(|o| o.id.as_str() == id)
-            .ok_or_else(|| "session config ID not advertised".to_owned())?;
+            .ok_or(SessionConfigError::ConfigIdNotAdvertised)?;
         match (&option.kind, value) {
             (ConfigKind::Boolean { .. }, ConfigValue::Boolean { .. }) => Ok(()),
             (ConfigKind::Select { options, .. }, ConfigValue::Select { value })
@@ -273,12 +266,12 @@ impl SessionConfig {
             {
                 Ok(())
             }
-            _ => Err("session config value not advertised".into()),
+            _ => Err(SessionConfigError::ValueNotAdvertised),
         }
     }
 }
 impl Choices {
-    fn values(&self) -> Result<Vec<&str>, String> {
+    fn values(&self) -> Result<Vec<&str>, SessionConfigError> {
         match self {
             Self::Flat(values) => Ok(values.as_slice().iter().map(|v| v.value.as_str()).collect()),
             Self::Grouped(groups) => {
@@ -293,11 +286,11 @@ impl Choices {
         }
     }
 }
-fn unique<'a>(values: impl Iterator<Item = &'a str>) -> Result<(), String> {
+fn unique<'a>(values: impl Iterator<Item = &'a str>) -> Result<(), SessionConfigError> {
     let mut seen = HashSet::new();
     for value in values {
         if !seen.insert(value) {
-            return Err("duplicate session config ID".into());
+            return Err(SessionConfigError::DuplicateConfigId);
         }
     }
     Ok(())
@@ -314,7 +307,7 @@ fn strip_meta(value: &Value) -> Value {
         _ => value.clone(),
     }
 }
-fn validate_shapes(value: &Value) -> Result<(), String> {
+fn validate_shapes(value: &Value) -> Result<(), SessionConfigError> {
     if let Some(options) = value["configOptions"].as_array() {
         for option in options {
             if option["type"] != "select" {
@@ -322,24 +315,24 @@ fn validate_shapes(value: &Value) -> Result<(), String> {
             }
             let values = option["options"]
                 .as_array()
-                .ok_or("select options must be an array")?;
+                .ok_or(SessionConfigError::SelectOptionsNotArray)?;
             let grouped = values.first().is_some_and(|v| v.get("group").is_some());
             for choice in values {
                 if grouped != choice.get("group").is_some()
                     || (grouped && choice.get("value").is_some())
                     || (!grouped && choice.get("options").is_some())
                 {
-                    return Err("mixed or malformed config choice groups".into());
+                    return Err(SessionConfigError::MalformedChoiceGroups);
                 }
                 if grouped {
                     let children = choice["options"]
                         .as_array()
-                        .ok_or("group options must be an array")?;
+                        .ok_or(SessionConfigError::GroupOptionsNotArray)?;
                     if children
                         .iter()
                         .any(|v| v.get("group").is_some() || v.get("options").is_some())
                     {
-                        return Err("nested config groups are unsupported".into());
+                        return Err(SessionConfigError::NestedChoiceGroupsUnsupported);
                     }
                 }
             }

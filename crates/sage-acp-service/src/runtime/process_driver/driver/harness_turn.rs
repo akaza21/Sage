@@ -1,7 +1,5 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::AdapterBatchJournal,
-};
+use crate::runtime::AdapterBatchJournal;
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 
 use super::ProcessAdapterDriver;
 use crate::runtime::process_driver::{

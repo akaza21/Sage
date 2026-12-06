@@ -1,11 +1,10 @@
-//! Cross-platform microphone enumeration and non-blocking `cpal` audio capture.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
 
+use crate::error::VoiceError;
 use crate::protocol::VoiceInputDevice;
 use crate::resample::StreamResampler;
 use crate::ring_buffer::{
@@ -14,14 +13,14 @@ use crate::ring_buffer::{
 
 pub const MAX_INPUT_DEVICES: usize = 32;
 
-pub fn list_input_devices() -> Result<Vec<VoiceInputDevice>, String> {
+pub fn list_input_devices() -> Result<Vec<VoiceInputDevice>, VoiceError> {
     let host = cpal::default_host();
     let default_id = host
         .default_input_device()
         .and_then(|dev| device_identity(&dev));
     let devices = host
         .input_devices()
-        .map_err(|err| format!("Could not enumerate microphones: {err}"))?;
+        .map_err(|err| VoiceError::EnumerateMicrophones(err.to_string()))?;
     let mut out = Vec::new();
     for device in devices {
         if out.len() >= MAX_INPUT_DEVICES {
@@ -53,12 +52,12 @@ fn device_identity(device: &cpal::Device) -> Option<(String, String)> {
     Some((id, name))
 }
 
-fn select_input_device(requested_id: Option<&str>) -> Result<cpal::Device, String> {
+fn select_input_device(requested_id: Option<&str>) -> Result<cpal::Device, VoiceError> {
     let host = cpal::default_host();
     if let Some(target) = requested_id.filter(|id| !id.is_empty() && *id != "default") {
         let devices = host
             .input_devices()
-            .map_err(|err| format!("Could not enumerate microphones: {err}"))?;
+            .map_err(|err| VoiceError::EnumerateMicrophones(err.to_string()))?;
         for device in devices {
             if let Some((id, name)) = device_identity(&device)
                 && (id == target || name == target)
@@ -67,8 +66,7 @@ fn select_input_device(requested_id: Option<&str>) -> Result<cpal::Device, Strin
             }
         }
     }
-    host.default_input_device()
-        .ok_or_else(|| "No microphone found. Connect a microphone and try again.".to_owned())
+    host.default_input_device().ok_or(VoiceError::NoMicrophone)
 }
 
 pub struct AudioCapture {
@@ -79,11 +77,11 @@ pub struct AudioCapture {
 }
 
 impl AudioCapture {
-    pub fn start(device_id: Option<&str>) -> Result<Self, String> {
+    pub fn start(device_id: Option<&str>) -> Result<Self, VoiceError> {
         let device = select_input_device(device_id)?;
         let supported = device
             .default_input_config()
-            .map_err(|err| format!("Could not query microphone format: {err}"))?;
+            .map_err(|err| VoiceError::QueryMicrophoneFormat(err.to_string()))?;
         let sample_format = supported.sample_format();
         let config: StreamConfig = supported.into();
         let sample_rate = config.sample_rate;
@@ -103,7 +101,7 @@ impl AudioCapture {
         )?;
         stream
             .play()
-            .map_err(|err| format!("Could not start microphone capture: {err}"))?;
+            .map_err(|err| VoiceError::StartCapture(err.to_string()))?;
         Ok(Self {
             _stream: stream,
             consumer,
@@ -142,7 +140,7 @@ fn build_stream(
     producer: AudioRingProducer,
     rms_bits: Arc<AtomicU32>,
     stream_failed: Arc<AtomicBool>,
-) -> Result<Stream, String> {
+) -> Result<Stream, VoiceError> {
     let err_flag = Arc::clone(&stream_failed);
     let err_fn = move |err: cpal::Error| {
         tracing::warn!(?err, "microphone input stream error");
@@ -200,10 +198,8 @@ fn build_stream(
             None,
         ),
         other => {
-            return Err(format!(
-                "Unsupported microphone sample format ({other:?}). Choose another input device."
-            ));
+            return Err(VoiceError::UnsupportedSampleFormat(format!("{other:?}")));
         }
     };
-    stream.map_err(|err| format!("Could not open microphone stream: {err}"))
+    stream.map_err(|err| VoiceError::OpenStream(err.to_string()))
 }

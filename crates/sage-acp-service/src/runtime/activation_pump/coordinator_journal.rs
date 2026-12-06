@@ -1,9 +1,7 @@
 use std::{future::Future, pin::Pin};
 
-use crate::{
-    runtime::{JournalError, SessionCoordinatorError, SessionTreeLease},
-    store::{CompleteActivationCommand, StoreError},
-};
+use crate::runtime::{JournalError, SessionCoordinatorError, SessionTreeLease};
+use sage_acp_store::store::{CompleteActivationCommand, StoreError};
 
 use super::{ActivationJournal, ActivationJournalError, ActivationReceipt};
 

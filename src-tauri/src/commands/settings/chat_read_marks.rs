@@ -21,7 +21,7 @@ pub(crate) async fn chat_mark_read(
     let database = state.database.clone();
     let settings = state.settings.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        crate::chat_read_state::mark_read(&database, &settings, &mark)
+        crate::chat::read_state::mark_read(&database, &settings, &mark)
     })
     .await
     .map_err(|error| error.to_string())?

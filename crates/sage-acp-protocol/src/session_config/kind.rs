@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Choices, ConfigId, SafeText};
+use super::{Choices, ConfigId, SafeText, SessionConfigError};
 
 const UNSUPPORTED: &str = "unsupported";
 
@@ -20,7 +20,7 @@ pub enum ConfigKind {
 }
 
 impl ConfigKind {
-    fn from_raw(raw: serde_json::Map<String, Value>) -> Result<Self, String> {
+    fn from_raw(raw: serde_json::Map<String, Value>) -> Result<Self, SessionConfigError> {
         match raw.get("type").and_then(Value::as_str) {
             Some("select") => {
                 let current_value = ConfigId::new(
@@ -28,11 +28,9 @@ impl ConfigKind {
                     raw.get("currentValue")
                         .and_then(Value::as_str)
                         .unwrap_or_default(),
-                )
-                .map_err(|error| error.to_string())?;
+                )?;
                 let options =
-                    Choices::deserialize(raw.get("options").cloned().unwrap_or(Value::Null))
-                        .map_err(|error| error.to_string())?;
+                    Choices::deserialize(raw.get("options").cloned().unwrap_or(Value::Null))?;
                 Ok(Self::Select {
                     current_value,
                     options,
@@ -42,26 +40,24 @@ impl ConfigKind {
                 Some(Value::Bool(current_value)) => Ok(Self::Boolean {
                     current_value: *current_value,
                 }),
-                _ => Err("expected boolean currentValue for boolean config".into()),
+                _ => Err(SessionConfigError::ExpectedBooleanCurrentValue),
             },
             Some(UNSUPPORTED) => Ok(Self::Unsupported {
                 kind: SafeText::new(
                     "kind",
                     raw.get("kind").and_then(Value::as_str).unwrap_or_default(),
-                )
-                .map_err(|error| error.to_string())?,
+                )?,
             }),
             other => Ok(Self::Unsupported {
-                kind: SafeText::new("type", other.unwrap_or_default())
-                    .map_err(|error| error.to_string())?,
+                kind: SafeText::new("type", other.unwrap_or_default())?,
             }),
         }
     }
 
-    pub(super) fn demoted(&self) -> Result<Self, String> {
+    pub(super) fn demoted(&self) -> Result<Self, SessionConfigError> {
         match self {
             Self::Boolean { .. } => Ok(Self::Unsupported {
-                kind: SafeText::new("kind", "boolean").map_err(|error| error.to_string())?,
+                kind: SafeText::new("kind", "boolean")?,
             }),
             other => Ok(other.clone()),
         }

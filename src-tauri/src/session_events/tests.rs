@@ -1,6 +1,6 @@
 use crate::project_registry::ProjectRegistryStore;
 use crate::project_registry::create::ProjectCreateStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use std::{fs, path::Path, sync::mpsc, thread, time::Duration};
 
 use uuid::Uuid;

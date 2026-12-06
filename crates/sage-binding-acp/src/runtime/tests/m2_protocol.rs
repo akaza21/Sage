@@ -6,6 +6,7 @@ use crate::{
     AntigravityBindingRegistration, StandardAcpRuntimeFactory,
     custom_executable::write_test_executable,
 };
+use sage_acp_core::config_channel::ConfigChannel;
 use sage_acp_core::{
     adapter::{AdapterCommand, AdapterEvent, AdapterRuntimeError, HarnessAdapter},
     goal::{NativeRead, NativeRpcReply},
@@ -23,7 +24,6 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
     session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigValue},
 };
-use sage_acp_store::session_config::ConfigChannel;
 use sage_project::ProjectRootAuthority;
 
 use crate::test_support::*;

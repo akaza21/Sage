@@ -1,6 +1,7 @@
 use super::{file_rewind, *};
-use crate::{ipc::ProjectionChangedV1, store::UndoneThread, turn_undo::stage_turn_undo};
+use crate::{ipc::ProjectionChangedV1, turn_undo::stage_turn_undo};
 use sage_acp_protocol::{contract::SageTurnId, scheduler::RuntimeOwner};
+use sage_acp_store::store::UndoneThread;
 
 mod cold;
 mod route;
@@ -16,7 +17,7 @@ impl AcpService {
         let Some(undo) = TurnUndo::from_capability(capabilities.rewind) else {
             return Ok(None);
         };
-        let withheld = crate::store::turn_undo::undo_withheld(
+        let withheld = sage_acp_store::store::turn_undo::undo_withheld(
             &self.database.connection(),
             owner.session_id.as_str(),
             turn,
@@ -39,8 +40,8 @@ impl AcpService {
             owner.session_id.as_str(),
         );
         let connection = self.database.connection();
-        crate::store::turn_undo::intent::ensure_settled(&connection, project, chat)?;
-        if !crate::store::session_surface::is_undoable_turn(
+        sage_acp_store::store::turn_undo::intent::ensure_settled(&connection, project, chat)?;
+        if !sage_acp_store::store::session_surface::is_undoable_turn(
             &connection,
             project,
             chat,
@@ -88,7 +89,7 @@ impl AcpService {
         mut mode: Rewind,
     ) -> Result<Option<sage_acp_protocol::contract::SafeText<512>>, SessionControlError> {
         let claim = self.claim_undo_lane(owner)?;
-        crate::store::turn_undo::intent::ensure_settled(
+        sage_acp_store::store::turn_undo::intent::ensure_settled(
             &self.database.connection(),
             owner.project_id.as_str(),
             owner.chat_id.as_str(),
@@ -155,7 +156,7 @@ impl AcpService {
             .write_connection()
             .ok()
             .and_then(|mut connection| {
-                crate::store::record_turn_undone(&mut connection, &command).ok()
+                sage_acp_store::store::record_turn_undone(&mut connection, &command).ok()
             });
         let Some(recorded) = recorded else {
             self.recover_undo_runtime(owner);
@@ -192,13 +193,13 @@ impl AcpService {
         resolve_cut: impl FnOnce() -> Result<Option<String>, E>,
     ) -> Result<
         (
-            crate::store::TurnUndoneCommand,
+            sage_acp_store::store::TurnUndoneCommand,
             sage_acp_protocol::session_control::SessionControl,
         ),
         SessionControlError,
     > {
         let control = if conversation_only {
-            let target = crate::store::rewind::target(
+            let target = sage_acp_store::store::rewind::target(
                 &self.database.connection(),
                 owner.project_id.as_str(),
                 owner.chat_id.as_str(),
@@ -233,7 +234,7 @@ impl AcpService {
     pub(super) fn abandon_staged(
         &self,
         owner: &RuntimeOwner,
-        command: &crate::store::TurnUndoneCommand,
+        command: &sage_acp_store::store::TurnUndoneCommand,
         error: SessionControlError,
     ) -> SessionControlError {
         if matches!(
@@ -244,7 +245,7 @@ impl AcpService {
             .write_connection()
             .ok()
             .and_then(|mut connection| {
-                crate::store::turn_undo::intent::rollback(&mut connection, command).ok()
+                sage_acp_store::store::turn_undo::intent::rollback(&mut connection, command).ok()
             })
             .is_some()
         {
@@ -263,12 +264,12 @@ impl AcpService {
     }
 
     pub fn holds_undone_turn(&self, owner: &RuntimeOwner) -> Result<bool, StoreError> {
-        crate::store::turn_undo::intent::ensure_settled(
+        sage_acp_store::store::turn_undo::intent::ensure_settled(
             &self.database.connection(),
             owner.project_id.as_str(),
             owner.chat_id.as_str(),
         )?;
-        let rewind = crate::store::pending_thread_rewind(
+        let rewind = sage_acp_store::store::pending_thread_rewind(
             &self.database.connection(),
             owner.session_id.as_str(),
         )?;
@@ -276,7 +277,7 @@ impl AcpService {
     }
 
     fn runs_background_tasks(&self, owner: &RuntimeOwner) -> bool {
-        crate::store::session_surface::view(
+        sage_acp_store::store::session_surface::view(
             &self.database.connection(),
             owner.project_id.as_str(),
             owner.chat_id.as_str(),
@@ -315,7 +316,7 @@ impl AcpService {
         let snapshot = self
             .intent_snapshot(owner.project_id.clone(), generation, owner.chat_id.clone())
             .map_err(|error| UndoneRelaunchError::Activation(session::store_error(error)))?;
-        let command = crate::store::ActivateSessionCommand {
+        let command = sage_acp_store::store::ActivateSessionCommand {
             project_id: owner.project_id.clone(),
             chat_id: owner.chat_id.clone(),
             expected_projection_revision: snapshot.projection_revision,

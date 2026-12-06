@@ -64,6 +64,5 @@ pub use profile::PROFILES;
 pub use profile::{NpmPackageManifestRequirement, StandardAcpProfile, profile_for};
 pub use runtime::{StandardAcpBindingSource, StandardAcpRuntimeFactory};
 
-pub use sage_acp_core::{elicitation, sanitize, wire};
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

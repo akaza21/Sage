@@ -1,11 +1,10 @@
 use std::{future::Future, pin::Pin};
 
-use crate::{
-    bindings::adapter::{
+use sage_acp_core::{
+    adapter::{
         AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity, AdapterModel,
         AdapterRuntimeError, EgressResolution, HarnessAdapter, ResourceMapper,
     },
-    store::CompleteActivationCommand,
     transport::{FrameWriteOutcome, IncrementalFrameDecoder, ReservedQueue},
 };
 use sage_acp_protocol::scheduler::RuntimeOwner;
@@ -19,6 +18,7 @@ use sage_acp_protocol::{
         session_event::{PendingSessionEvents, SessionScopedEvent},
     },
 };
+use sage_acp_store::store::CompleteActivationCommand;
 use sage_core::limits::LIMITS;
 
 mod available_commands;
@@ -35,12 +35,12 @@ mod startup_step;
 use intent::{digest, validate_intent};
 use phase::Phase;
 
-pub use crate::core::host::ActivationMode;
 pub(super) use available_commands::is_available_commands_update;
 pub use coordinator_journal::{
     CoordinatorActivationHandoff, CoordinatorActivationJournal, CoordinatorShutdownHandoff,
 };
 pub use parts::{IdleActivationParts, RecoveryActivationParts, TeardownActivationParts};
+pub use sage_acp_core::host::ActivationMode;
 pub use startup_step::ActivationStartupStep;
 
 #[cfg(test)]
@@ -97,11 +97,11 @@ pub trait ActivationJournal: Send {
 }
 
 pub trait ActivationTransport {
-    fn write(&mut self, frame: &crate::transport::OutboundFrame) -> FrameWriteOutcome;
+    fn write(&mut self, frame: &sage_acp_core::transport::OutboundFrame) -> FrameWriteOutcome;
 }
 
-impl ActivationTransport for crate::process::StdinEndpoint {
-    fn write(&mut self, frame: &crate::transport::OutboundFrame) -> FrameWriteOutcome {
+impl ActivationTransport for sage_acp_core::process::StdinEndpoint {
+    fn write(&mut self, frame: &sage_acp_core::transport::OutboundFrame) -> FrameWriteOutcome {
         self.write_frame(frame)
     }
 }
@@ -125,7 +125,7 @@ pub enum ActivationPumpError {
     #[error("activation command is backpressured at its bounded capacity")]
     Backpressure,
     #[error("{0}")]
-    Frame(#[from] crate::transport::FrameFailure),
+    Frame(#[from] sage_acp_core::transport::FrameFailure),
     #[error("activation zero-byte retry is exhausted")]
     RetryExhausted,
     #[error("activation is blocked pending authoritative projection bootstrap")]

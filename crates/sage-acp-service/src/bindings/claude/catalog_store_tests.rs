@@ -140,7 +140,7 @@ fn a_removed_goal_command_withdraws_goal_support_and_a_repeated_catalog_changes_
     assert!(session.notices.take().is_none());
     assert!(!matches!(
         session.runtime.goal_state(),
-        Some(crate::goal::GoalState::Unsupported)
+        Some(sage_acp_core::goal::GoalState::Unsupported)
     ));
     let unchanged = json!([{"name":"goal","source":"skill"}]);
     session.catalog(unchanged.clone());

@@ -6,7 +6,7 @@ use sage_domain::{
 
 use crate::{
     settings_store::{SettingsStore, WorkbenchLayout},
-    workbench_restore::{MAX_RESOURCE_TABS, MAX_RESTORED_TAB_BYTES, tab_projection_bytes},
+    workbench::restore::{MAX_RESOURCE_TABS, MAX_RESTORED_TAB_BYTES, tab_projection_bytes},
 };
 use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
 

@@ -7,14 +7,14 @@ impl crate::runtime::RuntimeEngine for TestRuntime {
 
     fn begin_native_rpc(
         &mut self,
-        intent: &crate::goal::NativeRpcIntent,
+        intent: &sage_acp_core::goal::NativeRpcIntent,
         _: Instant,
         completion: crate::runtime::NativeRpcCompletionSink,
     ) -> Result<(), crate::runtime::HostError> {
         if let (
             Some(terminals),
-            crate::goal::NativeRpcRequest::BackgroundTerminals(
-                crate::background_terminals::TerminalAction::List,
+            sage_acp_core::goal::NativeRpcRequest::BackgroundTerminals(
+                sage_acp_core::background_terminals::TerminalAction::List,
             ),
         ) = (&self.terminals, &intent.request)
         {
@@ -137,7 +137,7 @@ impl crate::runtime::RuntimeEngine for TestRuntime {
 
     fn accept_terminal(
         &mut self,
-        _: &crate::store::AdapterTurnCursor,
+        _: &sage_acp_store::store::AdapterTurnCursor,
     ) -> Result<(), crate::runtime::HostError> {
         Ok(())
     }

@@ -47,10 +47,11 @@ use tauri::State;
 
 use crate::state::AppState;
 use sage_acp_service::ipc::{
-    AcpChatPage, AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, CancelAcpTurnRequest,
+    AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, CancelAcpTurnRequest,
     CloseAcpSessionRequest, GetAcpChatPageRequest, SendAcpTurnFailure, SendAcpTurnRequest,
     StartAcpSessionRequest, SteerAcpTurnRequest,
 };
+use sage_acp_store::projection::AcpChatPage;
 
 #[tauri::command]
 pub async fn get_acp_chat_page(

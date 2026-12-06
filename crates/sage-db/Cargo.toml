@@ -1,8 +1,10 @@
 [package]
 name = "sage-db"
 description = "Sage's SQLite database: the shared connections and physical storage limits."
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

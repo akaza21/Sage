@@ -1,12 +1,12 @@
 use super::sign_in_tests::migrated_database;
 use super::terminal_error_tests::{JournalShutdown, started_codex_turn};
 use super::*;
-use crate::{
+use crate::runtime::{JournalHandle, ProjectionMailbox, SqliteAdapterBatchJournal};
+use sage_acp_protocol::lifecycle::TurnTerminalReason;
+use sage_acp_store::{
     projection::TurnTerminalReasonProjection,
-    runtime::{JournalHandle, ProjectionMailbox, SqliteAdapterBatchJournal},
     store::{DatabaseAcpStore, load_chat_page},
 };
-use sage_acp_protocol::lifecycle::TurnTerminalReason;
 
 fn fail_turn(
     info: serde_json::Value,

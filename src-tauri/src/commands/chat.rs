@@ -6,12 +6,12 @@ pub(crate) mod search;
 use sage_core::error::{AppError, AppResult};
 use tauri::State;
 
-use crate::chat_lifecycle::ChatRenameStore;
-use crate::chat_lifecycle::create::ChatCreateStore;
-use crate::chat_move::ChatMoveStore;
-use crate::chat_pin::ChatPinStore;
+use crate::chat::lifecycle::ChatRenameStore;
+use crate::chat::lifecycle::create::ChatCreateStore;
+use crate::chat::move_chat::ChatMoveStore;
+use crate::chat::pin::ChatPinStore;
 use crate::project_registry::ProjectRegistryStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use crate::{
     commands::editor::resource::build_lightweight_bootstrap_snapshot,
     preview_lifecycle::on_committed_project_transition_epoch, state::AppState,
@@ -302,7 +302,7 @@ mod tests {
     use crate::project_registry::create::ProjectCreateStore;
     use crate::session_events::SessionEventStore;
     use crate::state::AppState;
-    use crate::workbench_persistence::store::WorkbenchStore;
+    use crate::workbench::persistence::store::WorkbenchStore;
     use sage_domain::{
         chat::{ProjectLayoutRequest, RenameChatRequest, WorkbenchTab},
         resource::ResourceRef,

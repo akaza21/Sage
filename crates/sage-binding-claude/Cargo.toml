@@ -1,8 +1,10 @@
 [package]
 name = "sage-binding-claude"
 description = "Claude Code SDK binding: launches the installed claude CLI in stream-json mode and translates it to Sage's ACP adapter contract."
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

@@ -1,9 +1,9 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
+use crate::runtime::{AdapterBatchJournal, SessionTreeLease, ZeroProcessProof};
+use sage_acp_core::{
+    adapter::{HarnessAdapter, ResourceMapper},
     process::TreeExit,
-    runtime::{AdapterBatchJournal, SessionTreeLease, ZeroProcessProof},
-    store::{CloseSessionCommand, FinalizeCloseCommand},
 };
+use sage_acp_store::store::{CloseSessionCommand, FinalizeCloseCommand};
 
 use super::{
     CloseError, CloseFailure, CompletedDriverParts, CoordinatorZeroToken, DriverError,
@@ -78,11 +78,11 @@ where
         &self.command
     }
 
-    pub(crate) fn terminal_cursor(&self) -> &crate::store::AdapterTurnCursor {
+    pub(crate) fn terminal_cursor(&self) -> &sage_acp_store::store::AdapterTurnCursor {
         self.parts.terminal_cursor()
     }
 
-    pub(crate) async fn park_after_zero(&mut self, token: crate::process::ZeroProcessToken)
+    pub(crate) async fn park_after_zero(&mut self, token: sage_acp_core::process::ZeroProcessToken)
     where
         C::ZeroProof: CoordinatorZeroToken,
     {
@@ -161,11 +161,14 @@ where
         &self.candidate.parts.owner
     }
 
-    pub(crate) fn terminal_cursor(&self) -> &crate::store::AdapterTurnCursor {
+    pub(crate) fn terminal_cursor(&self) -> &sage_acp_store::store::AdapterTurnCursor {
         self.candidate.parts.terminal_cursor()
     }
 
-    pub(crate) async fn park_after_zero(&mut self, token: crate::process::ZeroProcessToken) {
+    pub(crate) async fn park_after_zero(
+        &mut self,
+        token: sage_acp_core::process::ZeroProcessToken,
+    ) {
         self.candidate.parts.park_after_zero(token).await;
     }
 
@@ -210,11 +213,14 @@ where
         &self.candidate.parts.owner
     }
 
-    pub(crate) fn terminal_cursor(&self) -> &crate::store::AdapterTurnCursor {
+    pub(crate) fn terminal_cursor(&self) -> &sage_acp_store::store::AdapterTurnCursor {
         self.candidate.parts.terminal_cursor()
     }
 
-    pub(crate) async fn park_after_zero(&mut self, token: crate::process::ZeroProcessToken) {
+    pub(crate) async fn park_after_zero(
+        &mut self,
+        token: sage_acp_core::process::ZeroProcessToken,
+    ) {
         self.candidate.parts.park_after_zero(token).await;
     }
 
@@ -254,7 +260,7 @@ where
         };
         match lease
             .park_after_zero_process_retained(
-                crate::store::ParkSessionCommand {
+                sage_acp_store::store::ParkSessionCommand {
                     project_id: owner.project_id,
                     chat_id: owner.chat_id,
                     session_id: owner.session_id,

@@ -1,8 +1,10 @@
 [package]
 name = "sage-acp-protocol"
 description = "Types and pure functions for Sage's ACP conversation."
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

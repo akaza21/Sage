@@ -9,21 +9,23 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
-    bindings::adapter::ResourceMapper,
     ipc::{IntentSnapshot, ProjectionChangedV1},
-    process::{
-        ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, RequiredContainment,
-    },
     runtime::{
         ProjectIntentAuthority, ProjectionPublishError, ProjectionPublishStatus,
         ProjectionPublisher,
     },
-    store::PrepareTurnCommand,
+};
+use sage_acp_core::{
+    adapter::ResourceMapper,
+    process::{
+        ArtifactExpectation, BoundedEnvironment, BoundedOsArgs, LaunchSpec, RequiredContainment,
+    },
 };
 use sage_acp_protocol::{
     contract::{ProjectGeneration, RuntimeEpoch, SageAgentSessionId, SageProjectId, SageRootId},
     intent::{SafeResourceRef, UnavailableResourceReason},
 };
+use sage_acp_store::store::PrepareTurnCommand;
 use sage_db::database::Database;
 use sage_project::ProjectRootAuthority;
 

@@ -1,5 +1,5 @@
-use crate::store::SendObservation;
 use sage_acp_protocol::contract::SageTurnId;
+use sage_acp_store::store::SendObservation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum WriteFenceError {

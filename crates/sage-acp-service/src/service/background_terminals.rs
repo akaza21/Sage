@@ -1,8 +1,8 @@
 use super::*;
-use crate::{
+use crate::runtime::HostError;
+use sage_acp_core::{
     background_terminals::{BackgroundTerminal, TerminalAction},
     goal::{NativeRpcIntent, NativeRpcReply, NativeRpcRequest},
-    runtime::HostError,
 };
 use sage_acp_protocol::scheduler::RuntimeOwner;
 

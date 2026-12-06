@@ -8,12 +8,6 @@ use crate::{
         ActiveDispatch, CoordinatorError, JournalHandle, PrepareDispatch, ProjectionMailbox,
         SendCoordinator,
     },
-    store::{
-        ActivateSessionCommand, AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner,
-        CompleteActivationCommand, DatabaseAcpStore, PrepareTurnCommand, SessionEventCommand,
-        StartSessionCommand, TurnMutationCommand, activate_session, apply_adapter_inbound_batch,
-        begin_send, complete_activation, prepare_turn, start_session,
-    },
     transcript_quote::Prompt,
 };
 use sage_acp_protocol::{
@@ -30,6 +24,12 @@ use sage_acp_protocol::{
     },
     lifecycle::TurnState,
     scheduler::{RuntimeOwner, Scheduler},
+};
+use sage_acp_store::store::{
+    ActivateSessionCommand, AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner,
+    CompleteActivationCommand, DatabaseAcpStore, PrepareTurnCommand, SessionEventCommand,
+    StartSessionCommand, TurnMutationCommand, activate_session, apply_adapter_inbound_batch,
+    begin_send, complete_activation, prepare_turn, start_session,
 };
 use sage_db::database::Database;
 

@@ -8,17 +8,16 @@ use std::{
     },
 };
 
-use crate::{
-    bindings::adapter::{
+use crate::runtime::{
+    ActivationIntent, ActivationJournal, ActivationJournalError, ActivationMode, ActivationPump,
+    ActivationReceipt, ActivationTransport, EgressTransport,
+};
+use sage_acp_core::{
+    adapter::{
         AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
         AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter, ResourceMapper,
     },
     process::TreeExit,
-    runtime::{
-        ActivationIntent, ActivationJournal, ActivationJournalError, ActivationMode,
-        ActivationPump, ActivationReceipt, ActivationTransport, EgressTransport,
-    },
-    store::CompleteActivationCommand,
     transport::{Frame, FrameWriteOutcome, OutboundFrame},
 };
 use sage_acp_protocol::{
@@ -29,6 +28,7 @@ use sage_acp_protocol::{
     intent::{CapabilitySnapshotV1, ExternalId, SafeResourceRef},
     scheduler::RuntimeOwner,
 };
+use sage_acp_store::store::CompleteActivationCommand;
 use sage_core::limits::LIMITS;
 use sage_process::error::LaunchError;
 
@@ -82,7 +82,7 @@ impl HarnessAdapter for Adapter {
     }
     fn unfinished_replies(
         &mut self,
-    ) -> Result<Vec<crate::bindings::adapter::AdapterEvent>, AdapterRuntimeError> {
+    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
         Ok(Vec::new())
     }
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {

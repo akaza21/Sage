@@ -1,7 +1,4 @@
-use crate::{
-    runtime::{HostError, JournalLane},
-    store::{RequestStateCommand, StoreMutation},
-};
+use crate::runtime::{HostError, JournalLane};
 use sage_acp_protocol::{
     contract::{
         RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageServerRequestId,
@@ -12,6 +9,7 @@ use sage_acp_protocol::{
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
 };
+use sage_acp_store::store::{RequestStateCommand, StoreMutation};
 
 use super::AcpService;
 use rusqlite::OptionalExtension;

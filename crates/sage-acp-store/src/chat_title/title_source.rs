@@ -1,7 +1,6 @@
 use rusqlite::{OptionalExtension, Transaction, params};
-use sage_acp_core::chat_title::prompt_title;
-pub use sage_acp_core::chat_title::{
-    ChatTitleSource, SIDE_CHAT_ID_PREFIX, harness_title, placeholder_chat_title,
+use sage_acp_core::chat_title::{
+    ChatTitleSource, harness_title, placeholder_chat_title, prompt_title,
 };
 
 pub fn apply_harness_title_in(

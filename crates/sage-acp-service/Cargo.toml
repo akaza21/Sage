@@ -1,9 +1,10 @@
 [package]
 name = "sage-acp-service"
-version = "0.1.0"
 description = "ACP service layer: harness registry, session runtime, adapter pumps and journal orchestration over the Sage store, with narrow host traits for the app shell."
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

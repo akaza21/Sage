@@ -1,10 +1,3 @@
-//! SUPERVISOR-DESCENDANT-SETTLEMENT: accounting and object signaling are distinct.
-
-#![allow(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "test fixtures write child output and settlement evidence"
-)]
 use std::{
     fs,
     io::Read,
@@ -32,8 +25,6 @@ use sage_acp_protocol::contract::{ProjectGeneration, SageProjectId, SageRootId};
 use sage_process::handle::NativeHandle;
 use sage_project::ProjectRootAuthority;
 
-// The launch gives the root its own windowless console, so the Job also holds
-// that console's host process beside the root and its descendant.
 const JOB_PROCESSES: u32 = 3;
 const HELPER: &str = "process::windows::descendant_settlement_tests::non_app_server_child";
 
@@ -102,7 +93,6 @@ fn non_app_server_child() {
         .env("SAGE_SETTLEMENT_MODE", "sleep")
         .spawn()
         .unwrap();
-    // The creator's retained handle supplies the identity, not a later PID lookup.
     fs::write(
         "descendant.receipt.tmp",
         format!(
@@ -192,7 +182,6 @@ fn non_app_server_token_proves_root_exit_and_job_zero_not_descendant_settlement(
         .split_whitespace()
         .map(|v| v.parse().unwrap())
         .collect();
-    // Open BEFORE releasing the root, then retain this same handle through convergence.
     // SAFETY: the opened handle is new and owned only by this wrapper.
     let descendant = unsafe {
         NativeHandle::new(OpenProcess(
@@ -217,7 +206,6 @@ fn non_app_server_token_proves_root_exit_and_job_zero_not_descendant_settlement(
     );
     assert_eq!(control.active_processes().unwrap(), JOB_PROCESSES);
     assert_eq!(control.total_processes().unwrap(), JOB_PROCESSES);
-    // The root is held by our handshake: this is ordering, not a timing threshold.
     assert_eq!(
         control.wait_zero_within(Duration::ZERO).err(),
         Some(sage_process::error::LaunchError::Deadline)
@@ -248,10 +236,6 @@ fn non_app_server_token_proves_root_exit_and_job_zero_not_descendant_settlement(
         token.runtime_epoch(),
         convergence.as_micros()
     );
-    // Test-owned handle, not production authority. Explicitly wait before deleting
-    // the fixture directory; the token alone is not a filesystem cleanup barrier.
-    // Do not assert a settlement-time bound. The test-owned handle remains live
-    // through this wait even if kernel cleanup outlasts the fixture's own sleep.
     let cleanup_wait = unsafe { WaitForSingleObject(descendant.raw(), INFINITE) };
     assert_eq!(cleanup_wait, WAIT_OBJECT_0);
     eprintln!(
@@ -273,8 +257,6 @@ fn non_app_server_token_proves_root_exit_and_job_zero_not_descendant_settlement(
         "retained handle must exclude PID reuse throughout convergence"
     );
     assert_eq!(membership, (0, 0));
-    // Either observation is valid. Requiring WAIT_TIMEOUT would make this a
-    // scheduler-dependent race; requiring WAIT_OBJECT_0 would overstate the token.
     assert!(matches!(wait_at_token, WAIT_OBJECT_0 | WAIT_TIMEOUT));
     assert!(matches!(
         wait_after_membership,

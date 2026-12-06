@@ -3,12 +3,12 @@ use std::sync::Arc;
 use crate::{
     runtime::{NotificationSink, ProjectionNotifier},
     service::registry::BindingRegistry,
-    store::StoreError,
 };
+use sage_acp_store::store::StoreError;
 use sage_db::database::Database;
 
 #[cfg(any(test, feature = "test-support"))]
-use crate::bindings::codex::CodexBindingRegistration;
+use sage_binding_codex::CodexBindingRegistration;
 
 #[cfg(all(windows, feature = "fixture"))]
 use super::CharacterizationBinding;

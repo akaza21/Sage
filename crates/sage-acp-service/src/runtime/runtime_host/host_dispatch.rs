@@ -184,7 +184,7 @@ impl RuntimeHost {
     }
 
     pub(super) fn cleanup_timeout(&self) -> Duration {
-        let native = crate::process::graceful_exit::close_budget();
+        let native = sage_acp_core::process::graceful_exit::close_budget();
         #[cfg(any(test, all(windows, feature = "fixture")))]
         if let Some(TimeoutOverride::Deadline { cleanup, .. }) = self.timeout_override {
             return native.min(cleanup.saturating_duration_since(Instant::now()));

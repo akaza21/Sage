@@ -1,9 +1,9 @@
-use crate::{
-    bindings::adapter::{
+use sage_acp_core::{
+    adapter::{
         AdapterEgress, AdapterRuntimeError, EgressResolution, HarnessAdapter, ResourceMapper,
     },
-    core::host::EgressTransport,
     goal::GoalAction,
+    host::EgressTransport,
     transport::FrameWriteOutcome,
 };
 use sage_acp_protocol::session_config::ConfigIntent;
@@ -102,7 +102,7 @@ pub(crate) fn write_usage_read<A: HarnessAdapter>(
 pub(crate) fn write_terminals<A: HarnessAdapter>(
     adapter: &mut A,
     transport: &mut impl EgressTransport,
-    action: &crate::background_terminals::TerminalAction,
+    action: &sage_acp_core::background_terminals::TerminalAction,
 ) -> Result<(), crate::runtime::HostError> {
     let egress = adapter
         .background_terminals(action)
@@ -185,7 +185,7 @@ pub(crate) fn write_control<A: HarnessAdapter>(
 pub(crate) fn write_child<A: HarnessAdapter>(
     adapter: &mut A,
     transport: &mut impl EgressTransport,
-    read: &crate::goal::NativeRead,
+    read: &sage_acp_core::goal::NativeRead,
 ) -> Result<(), crate::runtime::HostError> {
     use crate::runtime::HostError;
     let egress = adapter.native_read(read).map_err(|_| HostError::Intent)?;
@@ -253,7 +253,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     pub(crate) fn native_rpc_pending(&self) -> bool {
         self.adapter.native_rpc_pending()
     }
-    pub(crate) fn take_native_rpc_reply(&mut self) -> Option<crate::goal::NativeRpcReply> {
+    pub(crate) fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::goal::NativeRpcReply> {
         self.adapter.take_native_rpc_reply()
     }
     pub(crate) fn abandon_passive_read(&mut self) {
@@ -279,7 +279,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     pub(crate) fn write_terminals(
         &mut self,
         transport: &mut impl EgressTransport,
-        action: &crate::background_terminals::TerminalAction,
+        action: &sage_acp_core::background_terminals::TerminalAction,
     ) -> Result<(), crate::runtime::HostError> {
         self.ensure_live()
             .map_err(|_| crate::runtime::HostError::RecoveryRequired)?;
@@ -304,7 +304,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     pub(crate) fn write_child(
         &mut self,
         transport: &mut impl EgressTransport,
-        read: &crate::goal::NativeRead,
+        read: &sage_acp_core::goal::NativeRead,
     ) -> Result<(), crate::runtime::HostError> {
         self.ensure_live()
             .map_err(|_| crate::runtime::HostError::RecoveryRequired)?;
@@ -340,7 +340,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
     pub(crate) fn native_rpc_pending(&self) -> bool {
         self.adapter.native_rpc_pending()
     }
-    pub(crate) fn take_native_rpc_reply(&mut self) -> Option<crate::goal::NativeRpcReply> {
+    pub(crate) fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::goal::NativeRpcReply> {
         self.adapter.take_native_rpc_reply()
     }
     pub(crate) fn abandon_passive_read(&mut self) {
@@ -362,14 +362,14 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
     pub(crate) fn write_terminals(
         &mut self,
         transport: &mut impl EgressTransport,
-        action: &crate::background_terminals::TerminalAction,
+        action: &sage_acp_core::background_terminals::TerminalAction,
     ) -> Result<(), crate::runtime::HostError> {
         write_terminals(&mut self.adapter, transport, action)
     }
     pub(crate) fn write_child(
         &mut self,
         transport: &mut impl EgressTransport,
-        read: &crate::goal::NativeRead,
+        read: &sage_acp_core::goal::NativeRead,
     ) -> Result<(), crate::runtime::HostError> {
         if !self.idle_decoder.is_frame_aligned() {
             return Err(crate::runtime::HostError::State);

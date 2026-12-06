@@ -10,12 +10,12 @@ use sage_acp_protocol::{
     lifecycle::ItemLifecycle,
 };
 
-use super::super::sanitize::sanitized_command_output;
 use super::super::surface::ToolCallContentKind;
 use super::diff_records::{DiffFacts, DiffObservation, DiffRecord, FrameState};
 use super::{
     AdapterEvent, MAX_EVENTS_PER_FRAME, ResourceMapper, StandardAcpTranslator, TranslationError,
 };
+use sage_acp_core::sanitize::sanitized_command_output;
 
 #[derive(Default)]
 pub(super) struct ContentOutcome {

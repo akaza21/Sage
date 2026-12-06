@@ -1,10 +1,10 @@
-use crate::{
-    bindings::adapter::{AdapterEvent, AdapterRuntimeError, HarnessAdapter, ResourceMapper},
-    core::host::EgressTransport,
-    store::AdapterTurnCursor,
+use sage_acp_core::{
+    adapter::{AdapterEvent, AdapterRuntimeError, HarnessAdapter, ResourceMapper},
+    host::EgressTransport,
     transport::{Frame, IncrementalFrameDecoder},
 };
 use sage_acp_protocol::{intent::session_event::PendingSessionEvents, lifecycle::TurnState};
+use sage_acp_store::store::AdapterTurnCursor;
 
 use super::{
     AdapterPump, CompletedPumpParts, PumpHandoff, SessionPumpIntent,
@@ -64,8 +64,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
             let method = self
                 .idle_decoder
                 .take_rejected_method()
-                .or_else(|| crate::transport::extract_wire_tag(chunk));
-            AdapterPumpError::Frame(crate::transport::FrameFailure::from_transport(
+                .or_else(|| sage_acp_core::transport::extract_wire_tag(chunk));
+            AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
                 error, method,
             ))
         })?;
@@ -85,8 +85,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         loop {
             if let Some(id) = self.idle_decoder.take_oversize_id() {
                 self.adapter.accept_oversized_response(id).map_err(|_| {
-                    AdapterPumpError::Frame(crate::transport::FrameFailure::kind_only(
-                        crate::transport::FrameFailureKind::OversizedAnswer,
+                    AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::kind_only(
+                        sage_acp_core::transport::FrameFailureKind::OversizedAnswer,
                     ))
                 })?;
                 if !self.adapter.child_read_pending() {
@@ -104,7 +104,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                         Ok(batch) => Ok(batch),
                         Err(_) => {
                             return Err(AdapterPumpError::Frame(
-                                crate::transport::FrameFailure::from_structure(
+                                sage_acp_core::transport::FrameFailure::from_structure(
                                     structural_error,
                                     &current,
                                     self.adapter.frame_rejection_note(),
@@ -118,8 +118,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                         let (events, egress) = batch.into_parts();
                         if egress.iter().any(|value| !value.token().idle_writable()) {
                             return Err(AdapterPumpError::Frame(
-                                crate::transport::FrameFailure::kind_only(
-                                    crate::transport::FrameFailureKind::IdleEgress,
+                                sage_acp_core::transport::FrameFailure::kind_only(
+                                    sage_acp_core::transport::FrameFailureKind::IdleEgress,
                                 ),
                             ));
                         }
@@ -208,7 +208,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                                 | AdapterEvent::Absorbed => {}
                                 _ => {
                                     return Err(AdapterPumpError::Frame(
-                                        crate::transport::FrameFailure::from_adapter(
+                                        sage_acp_core::transport::FrameFailure::from_adapter(
                                             &current,
                                             self.adapter.frame_rejection_note(),
                                         ),
@@ -223,7 +223,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
                     }
                     Err(AdapterRuntimeError::Frame) => {
                         return Err(AdapterPumpError::Frame(
-                            crate::transport::FrameFailure::from_adapter(
+                            sage_acp_core::transport::FrameFailure::from_adapter(
                                 &current,
                                 self.adapter.frame_rejection_note(),
                             ),
@@ -237,7 +237,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
             }
             frame = self.idle_decoder.drain_pending().map_err(|error| {
                 let method = self.idle_decoder.take_rejected_method();
-                AdapterPumpError::Frame(crate::transport::FrameFailure::from_transport(
+                AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
                     error, method,
                 ))
             })?;

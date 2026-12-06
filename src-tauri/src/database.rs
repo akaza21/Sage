@@ -66,7 +66,7 @@ fn open_database_inner(
         connection,
         live_path_anchor,
         DatabaseOptions {
-            reader_busy_timeout: crate::chat_search::READER_BUSY_TIMEOUT,
+            reader_busy_timeout: crate::chat::search::READER_BUSY_TIMEOUT,
             storage_limits,
         },
     )?;
@@ -392,9 +392,9 @@ mod tests {
         let shared = database.clone();
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         let worker = std::thread::spawn(move || {
-            let result = crate::chat_search::search_project_chats(
+            let result = crate::chat::search::search_project_chats(
                 &shared,
-                &crate::chat_search::ProjectChatSearchRequest {
+                &crate::chat::search::ProjectChatSearchRequest {
                     project_id: project.id,
                     project_generation: 0,
                     expected_transition_epoch: 0,

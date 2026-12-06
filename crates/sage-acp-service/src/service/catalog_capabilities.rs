@@ -3,12 +3,9 @@ use std::sync::Arc;
 use sage_acp_protocol::{intent::CapabilitySnapshotV1, scheduler::RuntimeOwner};
 use sage_db::database::Database;
 
-use crate::{
-    core::runtime::CatalogLane,
-    runtime::ProjectionPublisher,
-    runtime::intersect_capabilities,
-    store::catalog_capabilities::{CatalogRefresh, refresh_catalog_capabilities},
-};
+use crate::runtime::{ProjectionPublisher, intersect_capabilities};
+use sage_acp_core::runtime::CatalogLane;
+use sage_acp_store::store::catalog_capabilities::{CatalogRefresh, refresh_catalog_capabilities};
 
 pub struct CatalogCapabilities {
     owner: RuntimeOwner,

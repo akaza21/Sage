@@ -1,11 +1,11 @@
 use super::turn_undo::fixture::Fixture;
-use crate::store::AdapterStoreOwner;
-use crate::store::agent_writes::*;
 use sage_acp_protocol::intent::SafeResourceRef;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageRootId, SageTurnId},
     intent::ExternalId,
 };
+use sage_acp_store::store::AdapterStoreOwner;
+use sage_acp_store::store::agent_writes::*;
 
 const FIRST: &str = "turn-6f9619ff-8b86-4011-b42d-00cf4fc964ff";
 const SECOND: &str = "turn-6f9619ff-8b86-4011-b42d-00cf4fc964fe";

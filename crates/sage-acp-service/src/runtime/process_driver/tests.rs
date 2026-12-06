@@ -9,18 +9,17 @@ use std::{
     thread,
 };
 
-use crate::{
-    bindings::adapter::{
+use crate::runtime::{
+    ActiveTurnIntent, AdapterBatchJournal, AdapterPump, DurableAdapterEvent, EgressTransport,
+    JournalReceipt, NonfatalRefusal, ProjectionPublishError, ProjectionPublishStatus,
+    ProjectionPublisher, PumpIntent, PumpJournalError, SessionPumpIntent,
+};
+use sage_acp_core::{
+    adapter::{
         AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
         AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter, ResourceMapper,
     },
     process::TreeExit,
-    runtime::{
-        ActiveTurnIntent, AdapterBatchJournal, AdapterPump, DurableAdapterEvent, EgressTransport,
-        JournalReceipt, NonfatalRefusal, ProjectionPublishError, ProjectionPublishStatus,
-        ProjectionPublisher, PumpIntent, PumpJournalError, SessionPumpIntent,
-    },
-    store::SendObservation,
     transport::{Frame, FrameWriteOutcome, OutboundFrame},
 };
 use sage_acp_protocol::{
@@ -33,6 +32,7 @@ use sage_acp_protocol::{
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
 };
+use sage_acp_store::store::SendObservation;
 use sage_core::limits::LIMITS;
 use sage_process::error::LaunchError;
 
@@ -218,7 +218,7 @@ impl HarnessAdapter for FakeAdapter {
     }
     fn unfinished_replies(
         &mut self,
-    ) -> Result<Vec<crate::bindings::adapter::AdapterEvent>, AdapterRuntimeError> {
+    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
         Ok(Vec::new())
     }
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
@@ -253,7 +253,7 @@ impl AdapterBatchJournal for FakeJournal {
                     self.turn_revision += 1;
                 }
             }
-            let turn_cursor = crate::store::AdapterTurnCursor::test_only(
+            let turn_cursor = sage_acp_store::store::AdapterTurnCursor::test_only(
                 self.turn_id.clone(),
                 self.turn_state,
                 DeliveryState::Correlated,

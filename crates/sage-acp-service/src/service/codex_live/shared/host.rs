@@ -5,15 +5,16 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::{
-    bindings::codex::{self, CodexScope},
+use crate::runtime::{
+    BoundedThread,
+    shared_host::{HostRouter, LeaseSlot, Outbound},
+};
+use sage_acp_core::{
     process::{StdinEndpoint, StdoutEndpoint, TreeControl, TreeExit, ZeroProcessToken},
-    runtime::{
-        BoundedThread,
-        shared_host::{HostRouter, LeaseSlot, Outbound},
-    },
     transport::{FrameWriteOutcome, OutboundFrame, OutboundFrameClass},
 };
+use sage_binding_codex as codex;
+use sage_binding_codex::CodexScope;
 use sage_process::error::LaunchError;
 
 use super::types::{HostPoolRemoval, SharedHostKey};

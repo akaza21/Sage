@@ -3,9 +3,9 @@ use sage_acp_protocol::contract::{ProjectionRevision, SafeText};
 use crate::{
     ipc::ProjectionChangedV1,
     service::{AcpService, ChatRuntimeRelease, CodexSessionError, explicit_close_deadline},
-    store::{
-        ReplaceSessionHeadCommand, SessionMutation, StartSessionCommand, replace_session_head,
-    },
+};
+use sage_acp_store::store::{
+    ReplaceSessionHeadCommand, SessionMutation, StartSessionCommand, replace_session_head,
 };
 
 use super::head_continuation::store_error;

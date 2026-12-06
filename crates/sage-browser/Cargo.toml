@@ -1,9 +1,10 @@
 [package]
 name = "sage-browser"
-version = "0.1.0"
 description = "In-app browser engine for Sage: URL admission, history, password vault, downloads, browsing history, pinned apps and CDP devtools, with no Tauri dependency."
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

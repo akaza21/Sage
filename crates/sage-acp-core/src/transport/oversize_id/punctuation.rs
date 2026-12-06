@@ -1,7 +1,7 @@
-use super::{Container, Expect, MAX_DEPTH, NumberState, OversizeIdScanner, Token};
+use super::{Container, Expect, MAX_DEPTH, NumberState, OversizeIdScanner, ScanError, Token};
 
 impl OversizeIdScanner {
-    pub(super) fn feed_punctuation(&mut self, byte: u8) -> Result<(), ()> {
+    pub(super) fn feed_punctuation(&mut self, byte: u8) -> Result<(), ScanError> {
         if matches!(byte, b' ' | b'\t') {
             return Ok(());
         }
@@ -9,11 +9,11 @@ impl OversizeIdScanner {
             Expect::KeyOrEnd | Expect::Key => match byte {
                 b'}' if matches!(self.expect, Expect::KeyOrEnd) => self.close(Container::Object)?,
                 b'"' => self.start_string(true),
-                _ => return Err(()),
+                _ => return Err(ScanError::MalformedJson),
             },
             Expect::Colon => {
                 if byte != b':' {
-                    return Err(());
+                    return Err(ScanError::MalformedJson);
                 }
                 self.expect = Expect::Value;
             }
@@ -25,7 +25,7 @@ impl OversizeIdScanner {
                 b'-' | b'0'..=b'9' => {
                     let id = self.key_is_id;
                     if id && (self.id.is_some() || byte == b'-') {
-                        return Err(());
+                        return Err(ScanError::MalformedJson);
                     }
                     let state = match byte {
                         b'-' => NumberState::Sign,
@@ -57,23 +57,23 @@ impl OversizeIdScanner {
                         index: 1,
                     }
                 }
-                _ => return Err(()),
+                _ => return Err(ScanError::MalformedJson),
             },
             Expect::CommaOrEnd => match (self.stack.last(), byte) {
                 (Some(Container::Object), b',') => self.expect = Expect::Key,
                 (Some(Container::Array), b',') => self.expect = Expect::Value,
                 (Some(Container::Object), b'}') => self.close(Container::Object)?,
                 (Some(Container::Array), b']') => self.close(Container::Array)?,
-                _ => return Err(()),
+                _ => return Err(ScanError::MalformedJson),
             },
-            Expect::Done => return Err(()),
+            Expect::Done => return Err(ScanError::MalformedJson),
         }
         Ok(())
     }
 
-    fn open(&mut self, kind: Container) -> Result<(), ()> {
+    fn open(&mut self, kind: Container) -> Result<(), ScanError> {
         if self.key_is_id || self.stack.len() >= MAX_DEPTH {
-            return Err(());
+            return Err(ScanError::MalformedJson);
         }
         self.stack.push(kind);
         self.expect = match kind {
@@ -83,13 +83,13 @@ impl OversizeIdScanner {
         Ok(())
     }
 
-    fn close(&mut self, kind: Container) -> Result<(), ()> {
+    fn close(&mut self, kind: Container) -> Result<(), ScanError> {
         if !matches!(
             (self.stack.pop(), kind),
             (Some(Container::Object), Container::Object)
                 | (Some(Container::Array), Container::Array)
         ) {
-            return Err(());
+            return Err(ScanError::MalformedJson);
         }
         self.finish_value();
         Ok(())

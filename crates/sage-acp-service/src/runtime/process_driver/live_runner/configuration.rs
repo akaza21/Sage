@@ -1,11 +1,9 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{
-        ConfigCompletionSink, DriverClock, DriverError, HostError, NativeRpcCompletionSink,
-        NonfatalRefusal, ProjectIntentAuthority,
-    },
-    store::AdapterTurnCursor,
+use crate::runtime::{
+    ConfigCompletionSink, DriverClock, DriverError, HostError, NativeRpcCompletionSink,
+    NonfatalRefusal, ProjectIntentAuthority,
 };
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
+use sage_acp_store::store::AdapterTurnCursor;
 
 use super::super::WorkerCommand;
 use super::{
@@ -34,7 +32,7 @@ impl PendingConfig {
         }
     }
 
-    pub(super) fn complete_native(self, reply: crate::goal::NativeRpcReply) {
+    pub(super) fn complete_native(self, reply: sage_acp_core::goal::NativeRpcReply) {
         match self.completion {
             PendingCompletion::NativeRpc(completion) => completion.complete(Ok(reply)),
             PendingCompletion::Config(completion) => completion.complete(Err(HostError::State)),
@@ -91,7 +89,7 @@ pub(super) fn settle_pending_config(
     pending: &mut Option<PendingConfig>,
     config_pending: bool,
     goal_pending: bool,
-    native_reply: Option<crate::goal::NativeRpcReply>,
+    native_reply: Option<sage_acp_core::goal::NativeRpcReply>,
 ) -> bool {
     let Some(config) = pending.take() else {
         return false;
@@ -134,14 +132,14 @@ where
     C: crate::runtime::ProcessTreeControl,
     C::ZeroProof: crate::runtime::process_driver::CoordinatorZeroToken,
 {
-    if matches!(&envelope.command, WorkerCommand::NativeRpc { intent, .. } if matches!(intent.request, crate::goal::NativeRpcRequest::RefreshCommands))
+    if matches!(&envelope.command, WorkerCommand::NativeRpc { intent, .. } if matches!(intent.request, sage_acp_core::goal::NativeRpcRequest::RefreshCommands))
     {
         let (command, responder) = envelope.into_parts();
         if let WorkerCommand::NativeRpc { intent, completion } = command {
             let result = if intent.owner == context.owner {
                 state
                     .request_command_refresh()
-                    .map(|()| crate::goal::NativeRpcReply::Controlled(None))
+                    .map(|()| sage_acp_core::goal::NativeRpcReply::Controlled(None))
             } else {
                 Err(HostError::Intent)
             };
@@ -161,7 +159,11 @@ where
         | WorkerCommand::ObserveSend { .. }
         | WorkerCommand::AbandonConfiguration { .. } => false,
         WorkerCommand::NativeRpc { intent, .. } => {
-            !intent.passive() && !matches!(&intent.request, crate::goal::NativeRpcRequest::Read(_))
+            !intent.passive()
+                && !matches!(
+                    &intent.request,
+                    sage_acp_core::goal::NativeRpcRequest::Read(_)
+                )
         }
         _ => true,
     };

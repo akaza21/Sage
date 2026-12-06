@@ -1,7 +1,5 @@
-use crate::{
-    bindings::adapter::{AdapterEgress, HarnessAdapter, ResourceMapper},
-    runtime::{ProjectionPublishStatus, TurnNotice},
-};
+use crate::runtime::{ProjectionPublishStatus, TurnNotice};
+use sage_acp_core::adapter::{AdapterEgress, HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{
     contract::{ProjectionRevision, SageServerRequestId},
     intent::NormalizedPayload,

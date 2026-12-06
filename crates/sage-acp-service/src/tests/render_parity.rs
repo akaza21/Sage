@@ -76,8 +76,8 @@ pub(super) enum Fact {
     UserCancel,
 }
 
-pub(super) fn adapter_fact(event: crate::bindings::adapter::AdapterEvent) -> Option<Fact> {
-    use crate::bindings::adapter::AdapterEvent;
+pub(super) fn adapter_fact(event: sage_acp_core::adapter::AdapterEvent) -> Option<Fact> {
+    use sage_acp_core::adapter::AdapterEvent;
     Some(match event {
         AdapterEvent::Item {
             id,
@@ -140,7 +140,7 @@ impl Mapper {
     }
 }
 
-impl crate::bindings::adapter::ResourceMapper for Mapper {
+impl sage_acp_core::adapter::ResourceMapper for Mapper {
     fn map_existing(&self, path: &str) -> Result<SafeResourceRef, UnavailableResourceReason> {
         self.map(path)
     }
@@ -150,10 +150,10 @@ impl crate::bindings::adapter::ResourceMapper for Mapper {
     }
 }
 
-pub(super) fn frame(value: &Value) -> crate::transport::Frame {
+pub(super) fn frame(value: &Value) -> sage_acp_core::transport::Frame {
     let mut bytes = serde_json::to_vec(value).expect("json");
     bytes.push(b'\n');
-    crate::transport::IncrementalFrameDecoder::new()
+    sage_acp_core::transport::IncrementalFrameDecoder::new()
         .push_chunk(&bytes)
         .expect("valid frame")
         .expect("complete frame")
@@ -292,8 +292,8 @@ fn parity_fixture_lists_only_known_scenarios_harnesses_and_owners() {
 
 #[test]
 fn the_store_refuses_sequences_no_binding_may_emit() {
-    use crate::store::StoreError;
     use sage_acp_protocol::contract::SafeText;
+    use sage_acp_store::store::StoreError;
     let text = |lifecycle| Fact::Item {
         key: "message-1".into(),
         lifecycle,

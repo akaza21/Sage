@@ -1,9 +1,7 @@
 mod diagnostic;
 
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::AdapterBatchJournal,
-};
+use crate::runtime::AdapterBatchJournal;
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 
 use super::{DriverStep, ProcessAdapterDriver};
 use crate::runtime::process_driver::{
@@ -171,7 +169,7 @@ where
 
     pub(crate) async fn observe_process_exit(
         &mut self,
-        exit: crate::process::TreeExit,
+        exit: sage_acp_core::process::TreeExit,
         now_millis: i64,
     ) -> Result<(), DriverError> {
         let reader_eof_pending = self

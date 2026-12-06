@@ -10,6 +10,8 @@ use sage_acp_service::{
 };
 use sage_acp_store::store::PrepareTurnCommand;
 
+#[cfg(all(windows, feature = "acp-fixture"))]
+use super::characterization;
 use super::errors::{
     binding_unavailable, dispatch_error, intent_error, internal_error, safe_message, store_error,
 };

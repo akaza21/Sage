@@ -1,18 +1,17 @@
 use super::*;
 use crate::{
-    projection::SessionProjection,
     runtime::{
         HostCancelIntent, HostCloseIntent, HostError, HostPromptIntent, HostState, PromptWrite,
         RuntimeEngine, RuntimeHost,
     },
     service::runtime_slot::RuntimeSlotError,
-    store::AdapterTurnCursor,
 };
 use sage_acp_protocol::{
     contract::{EntityRevision, ProjectionRevision, RuntimeEpoch, SafeText, SageAgentSessionId},
     intent::CapabilitySnapshotV1,
     session_config::{ConfigId, ConfigMutation, ConfigValue, SessionConfig},
 };
+use sage_acp_store::{projection::SessionProjection, store::AdapterTurnCursor};
 use serde_json::json;
 
 struct ConfigErrorEngine(HostError);
@@ -157,7 +156,7 @@ fn fixture(error: HostError) -> (AcpService, ConfigIntent, AcpChatPage) {
         session_config: None,
         restored_session_config: None,
         session_config_notice: None,
-        goal: crate::goal::GoalState::Unsupported,
+        goal: sage_acp_core::goal::GoalState::Unsupported,
         usage: false,
         session_surface: None,
         project_id: owner.project_id.clone(),

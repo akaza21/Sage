@@ -1,6 +1,6 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    core::host::ActiveTurnIntent,
+use sage_acp_core::{
+    adapter::{HarnessAdapter, ResourceMapper},
+    host::ActiveTurnIntent,
 };
 use sage_acp_protocol::{
     contract::RequiredText,
@@ -24,8 +24,8 @@ pub(crate) fn refused_turn_notice() -> Result<SessionNotice, AdapterPumpError> {
         level: SessionNoticeLevel::Error,
         diagnostic: false,
         text: RequiredText::new("text", REFUSED_TURN).map_err(|_| {
-            AdapterPumpError::Frame(crate::transport::FrameFailure::kind_only(
-                crate::transport::FrameFailureKind::PayloadContract,
+            AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::kind_only(
+                sage_acp_core::transport::FrameFailureKind::PayloadContract,
             ))
         })?,
         source: None,
@@ -39,7 +39,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
 
     pub(crate) fn harness_turn_authority(
         &self,
-    ) -> Option<crate::bindings::adapter::HarnessTurnAuthority> {
+    ) -> Option<sage_acp_core::adapter::HarnessTurnAuthority> {
         self.adapter.harness_turn_authority()
     }
 
@@ -66,7 +66,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         let frame = if self.idle_decoder.has_pending_input() {
             self.idle_decoder.drain_pending().map_err(|error| {
                 let method = self.idle_decoder.take_rejected_method();
-                AdapterPumpError::Frame(crate::transport::FrameFailure::from_transport(
+                AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
                     error, method,
                 ))
             })?
@@ -83,7 +83,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPump
         if !self.turn_started
             || (self.adapter.config_pending()
                 && self.adapter.harness_turn_authority()
-                    != Some(crate::bindings::adapter::HarnessTurnAuthority::Questions))
+                    != Some(sage_acp_core::adapter::HarnessTurnAuthority::Questions))
         {
             return Err(Box::new((self, AdapterPumpError::Intent)));
         }

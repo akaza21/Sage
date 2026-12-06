@@ -7,13 +7,13 @@ use crate::{
         ProjectionPublishStatus, ProjectionPublisher, PumpIntent, SessionPumpIntent,
         SqliteAdapterBatchJournal, StdinTransport, SystemDriverClock,
     },
-    store::DatabaseAcpStore,
-    transport::{FrameWriteOutcome, OutboundFrame},
 };
+use sage_acp_core::transport::{FrameWriteOutcome, OutboundFrame};
 use sage_acp_protocol::{
     contract::{SageChatId, SageProjectId, SageTurnId},
     scheduler::RuntimeOwner,
 };
+use sage_acp_store::store::DatabaseAcpStore;
 use std::sync::{Arc, Mutex};
 
 pub(super) type Pump = AdapterPump<ObservedPi, SqliteAdapterBatchJournal, Mapper>;
@@ -26,7 +26,7 @@ pub(super) struct ObservedPi {
 }
 
 impl HarnessAdapter for ObservedPi {
-    fn harness_turn_authority(&self) -> Option<crate::bindings::adapter::HarnessTurnAuthority> {
+    fn harness_turn_authority(&self) -> Option<sage_acp_core::adapter::HarnessTurnAuthority> {
         self.inner.harness_turn_authority()
     }
     fn next_request_deadline(&self) -> Option<std::time::Instant> {
@@ -67,7 +67,7 @@ impl HarnessAdapter for ObservedPi {
     }
     fn unfinished_replies(
         &mut self,
-    ) -> Result<Vec<crate::bindings::adapter::AdapterEvent>, AdapterRuntimeError> {
+    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
         self.inner.unfinished_replies()
     }
     fn ingest(
@@ -112,7 +112,7 @@ impl HarnessAdapter for ObservedPi {
     }
     fn decline_turn(
         &mut self,
-    ) -> Result<Vec<crate::bindings::adapter::AdapterEgress>, AdapterRuntimeError> {
+    ) -> Result<Vec<sage_acp_core::adapter::AdapterEgress>, AdapterRuntimeError> {
         self.inner.decline_turn()
     }
 }

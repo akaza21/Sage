@@ -14,8 +14,11 @@ impl Lane<'_> {
         project: &sage_acp_protocol::contract::SageProjectId,
         chat: &sage_acp_protocol::contract::SageChatId,
     ) -> Result<(), CodexSessionError> {
-        if !crate::store::chat_fork::is_temporary(&self.database.connection(), chat.as_str())
-            .map_err(|_| CodexSessionError::Recovery)?
+        if !sage_acp_store::store::chat_fork::is_temporary(
+            &self.database.connection(),
+            chat.as_str(),
+        )
+        .map_err(|_| CodexSessionError::Recovery)?
         {
             return Err(CodexSessionError::Intent);
         }
@@ -27,7 +30,7 @@ impl Lane<'_> {
         if &owner.project_id != project || &owner.chat_id != chat {
             return Ok(());
         }
-        let deadline = Instant::now() + crate::process::graceful_exit::close_budget();
+        let deadline = Instant::now() + sage_acp_core::process::graceful_exit::close_budget();
         if self.has_runtime_recovery_for(&owner) {
             return self
                 .shutdown_codex_recovery(deadline)
@@ -148,9 +151,9 @@ impl Lane<'_> {
             .map_err(|_| CodexSessionError::Recovery)?;
         #[cfg(all(test, windows))]
         self.record_cancel_stage("park-store");
-        crate::store::park_session_after_zero_process(
+        sage_acp_store::store::park_session_after_zero_process(
             &mut self.database.connection(),
-            crate::store::ParkSessionCommand {
+            sage_acp_store::store::ParkSessionCommand {
                 project_id: owner.project_id.clone(),
                 chat_id: owner.chat_id.clone(),
                 session_id: owner.session_id.clone(),
@@ -162,12 +165,14 @@ impl Lane<'_> {
         .map_err(|_error| {
             #[cfg(all(test, windows))]
             self.record_cancel_stage(match _error {
-                crate::store::StoreError::Conflict { .. } => "park-store-conflict",
-                crate::store::StoreError::InvalidTransition { .. } => {
+                sage_acp_store::store::StoreError::Conflict { .. } => "park-store-conflict",
+                sage_acp_store::store::StoreError::InvalidTransition { .. } => {
                     "park-store-invalid-transition"
                 }
-                crate::store::StoreError::TerminalConflict { .. } => "park-store-terminal-conflict",
-                crate::store::StoreError::Database(_) => "park-store-database",
+                sage_acp_store::store::StoreError::TerminalConflict { .. } => {
+                    "park-store-terminal-conflict"
+                }
+                sage_acp_store::store::StoreError::Database(_) => "park-store-database",
                 _ => "park-store-other",
             });
             CodexSessionError::Recovery

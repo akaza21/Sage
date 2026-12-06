@@ -1,6 +1,6 @@
-use crate::{
-    bindings::adapter::{AdapterRuntimeError, HarnessAdapter, HeldOutput, ResourceMapper},
-    runtime::terminal_detail,
+use sage_acp_core::{
+    adapter::{AdapterRuntimeError, HarnessAdapter, HeldOutput, ResourceMapper},
+    terminal_detail,
     transport::Frame,
 };
 use sage_acp_protocol::lifecycle::{TurnState, TurnTerminalReason};
@@ -134,7 +134,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
     pub(super) async fn fail_frame_for_mode<T>(
         &mut self,
         mode: IngestMode,
-        failure: crate::transport::FrameFailure,
+        failure: sage_acp_core::transport::FrameFailure,
     ) -> Result<T, AdapterPumpError> {
         match mode {
             IngestMode::Immediate => self.latch_frame(failure),
@@ -144,7 +144,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
 
     pub(super) async fn fail_deferred_frame<T>(
         &mut self,
-        failure: crate::transport::FrameFailure,
+        failure: sage_acp_core::transport::FrameFailure,
     ) -> Result<T, AdapterPumpError> {
         if !self.pending.is_empty() && self.flush_deferred().await.is_err() {
             self.pending.clear();

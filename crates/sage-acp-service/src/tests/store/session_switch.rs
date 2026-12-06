@@ -1,15 +1,6 @@
-use crate::store::session_switch::*;
-use crate::store::{MutationDisposition, StoreError, sessions::PENDING_CAPABILITIES_JSON};
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
-use crate::{
-    service::handoff_context::attach_harness_switch_context,
-    store::{
-        ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand, StartSessionCommand,
-        activate_session, complete_activation, prepare_turn, start_session,
-    },
-    transcript_quote::Prompt,
-};
+use crate::{service::handoff_context::attach_harness_switch_context, transcript_quote::Prompt};
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RequiredText, RuntimeEpoch,
@@ -17,6 +8,12 @@ use sage_acp_protocol::{
     },
     intent::{BindingId, CapabilitySnapshotV1, ExternalId, ModelId},
 };
+use sage_acp_store::store::session_switch::*;
+use sage_acp_store::store::{
+    ActivateSessionCommand, CompleteActivationCommand, PrepareTurnCommand, StartSessionCommand,
+    activate_session, complete_activation, prepare_turn, start_session,
+};
+use sage_acp_store::store::{MutationDisposition, StoreError, sessions::PENDING_CAPABILITIES_JSON};
 
 fn seed_chat() -> (sage_db::database::Database, SageProjectId, SageChatId) {
     let root = std::env::temp_dir().join(format!("sage-switch-{}", uuid::Uuid::new_v4()));

@@ -1,16 +1,16 @@
-use crate::core::mcp::{McpAdmission, McpServerDescriptor};
+use sage_acp_core::mcp::{McpAdmission, McpServerDescriptor};
 use serde_json::json;
 
 #[test]
 fn standard_acp_session_wire_keeps_empty_array_and_lists_admitted_servers() {
-    let profile = crate::bindings::standard_acp::profile_for("opencode").unwrap();
+    let profile = sage_binding_acp::profile_for("opencode").unwrap();
     let initialize = json!({
         "jsonrpc":"2.0","id":1,"result":{
             "protocolVersion":1,
             "agentCapabilities":{"mcpCapabilities":{"http":true}}
         }
     });
-    let mut empty = crate::bindings::standard_acp::StandardAcpHandshake::new(profile);
+    let mut empty = sage_binding_acp::StandardAcpHandshake::new(profile);
     empty.initialize().unwrap();
     empty.accept_initialize(&initialize).unwrap();
     let wire = serde_json::to_string(&empty.new_session("C:/repo").unwrap()).unwrap();
@@ -23,8 +23,7 @@ fn standard_acp_session_wire_keeps_empty_array_and_lists_admitted_servers() {
         vec![],
     )])
     .unwrap();
-    let mut injected =
-        crate::bindings::standard_acp::StandardAcpHandshake::with_mcp(profile, admission);
+    let mut injected = sage_binding_acp::StandardAcpHandshake::with_mcp(profile, admission);
     injected.initialize().unwrap();
     injected.accept_initialize(&initialize).unwrap();
     let wire = injected.new_session("C:/repo").unwrap();

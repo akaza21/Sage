@@ -1,7 +1,7 @@
-use crate::chat_archive::ChatArchiveStore;
+use crate::chat::archive::ChatArchiveStore;
 use crate::project_registry::create::ProjectCreateStore;
 use crate::session_events::SessionEventStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use rusqlite::params;
 
 use super::*;
@@ -38,7 +38,7 @@ fn fixture() -> Fixture {
 fn new_chat(database: &Database, project: &str) -> String {
     let mut connection = database.write_connection().unwrap();
     let transaction = connection.transaction().unwrap();
-    let chat = crate::chat_lifecycle::insert_new_chat(&transaction, project, true, None).unwrap();
+    let chat = crate::chat::lifecycle::insert_new_chat(&transaction, project, true, None).unwrap();
     transaction.commit().unwrap();
     chat
 }

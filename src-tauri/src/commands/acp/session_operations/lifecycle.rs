@@ -5,6 +5,8 @@ use sage_acp_service::ipc::{
 };
 use sage_acp_store::store::CloseSessionCommand;
 
+#[cfg(all(windows, feature = "acp-fixture"))]
+use super::super::characterization;
 use super::super::errors::{dispatch_error, intent_error, safe_message, store_error};
 use super::super::helpers::{durable_binding_id, mutation_response, snapshot_for};
 

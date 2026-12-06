@@ -1,5 +1,5 @@
 use crate::project_registry::create::ProjectCreateStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 use sage_acp_protocol::intent::ImageMediaType;

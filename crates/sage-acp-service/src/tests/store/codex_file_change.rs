@@ -1,24 +1,22 @@
 #![cfg(windows)]
 
-use crate::bindings::codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
-use crate::projection::{FileOperation, FilePairState, ItemContent};
 use sage_acp_protocol::{
     contract::{RequiredText, SageRootId},
     intent::SafeResourceLocation,
     lifecycle::TurnState,
 };
+use sage_acp_store::projection::{FileOperation, FilePairState, ItemContent};
+use sage_binding_codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
 use std::{fs, path::PathBuf};
 
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::store::{test_fixtures::*, *};
-use crate::{
-    bindings::codex::{CodexAdapter, IncomingEvent, IngressDisposition},
-    resource_mapper::{ConfiguredResourceRoot, NativeResourceMapper},
-    transcript_quote::Prompt,
-};
+use crate::transcript_quote::Prompt;
+use sage_acp_core::resource_mapper::{ConfiguredResourceRoot, NativeResourceMapper};
 use sage_acp_protocol::intent::UnavailableResourceReason;
+use sage_acp_store::store::{test_fixtures::*, *};
+use sage_binding_codex::{CodexAdapter, IncomingEvent, IngressDisposition};
 
 struct Root(PathBuf);
 

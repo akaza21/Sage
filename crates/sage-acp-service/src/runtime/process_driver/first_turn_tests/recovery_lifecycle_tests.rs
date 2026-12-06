@@ -1,15 +1,13 @@
 use super::*;
-use crate::{
-    runtime::{
-        EgressTransport, JournalHandle, JournalLane, ProjectionMailbox, ProjectionPublisher,
-        SendCoordinator, terminal_detail,
-    },
-    store::{
-        AcpStore, RecoverRuntimeCommand, StoreCommit, StoreError, StoreMutation,
-        StoreMutationResult,
-    },
+use crate::runtime::{
+    EgressTransport, JournalHandle, JournalLane, ProjectionMailbox, ProjectionPublisher,
+    SendCoordinator,
 };
+use sage_acp_core::terminal_detail;
 use sage_acp_protocol::scheduler::{Scheduler, SchedulerError};
+use sage_acp_store::store::{
+    AcpStore, RecoverRuntimeCommand, StoreCommit, StoreError, StoreMutation, StoreMutationResult,
+};
 
 struct ClosingTransport {
     writes: Arc<AtomicUsize>,
@@ -118,7 +116,7 @@ impl Harness {
                     next_model_cursor: None,
                 },
             ),
-            idle_decoder: crate::transport::IncrementalFrameDecoder::new(),
+            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
             transport,
             control: NoChildProcessControl {
                 zero_checks: Arc::new(AtomicUsize::new(0)),
@@ -234,7 +232,7 @@ impl Harness {
             .submit_worker(WorkerCommand::ObserveSend {
                 owner: self.owner.clone(),
                 turn_id,
-                observation: crate::store::SendObservation::CompleteBytes,
+                observation: sage_acp_store::store::SendObservation::CompleteBytes,
             })
             .unwrap();
         state = self.step(state).await;

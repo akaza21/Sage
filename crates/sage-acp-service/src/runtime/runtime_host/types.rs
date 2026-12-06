@@ -1,12 +1,10 @@
-use crate::{
-    store::{AdapterTurnCursor, CloseSessionCommand, PrepareTurnCommand},
-    transcript_quote::Prompt,
-};
+use crate::transcript_quote::Prompt;
 use sage_acp_protocol::{
     contract::{ClientIntentId, RequiredText, SageProjectId, SageServerRequestId, SageTurnId},
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
 };
+use sage_acp_store::store::{AdapterTurnCursor, CloseSessionCommand, PrepareTurnCommand};
 use std::{sync::mpsc, time::Instant};
 
 mod command;
@@ -53,7 +51,7 @@ pub enum HostError {
     #[error("the bounded runtime-host queue is full")]
     Capacity,
     #[error("{0}")]
-    RepositoryBusy(crate::store::repository_pause::RepositoryPause),
+    RepositoryBusy(sage_acp_store::store::repository_pause::RepositoryPause),
     #[error("the runtime host is unavailable")]
     Unavailable,
     #[error("the runtime-host intent is stale or foreign")]
@@ -147,7 +145,7 @@ type OperationCompletionCallback<T> = Box<dyn FnOnce(Result<T, HostError>) + Sen
 pub struct OperationCompletionSink<T>(Option<OperationCompletionCallback<T>>);
 pub type ConfigCompletionSink = OperationCompletionSink<()>;
 pub type SteerCompletionSink = OperationCompletionSink<()>;
-pub type NativeRpcCompletionSink = OperationCompletionSink<crate::goal::NativeRpcReply>;
+pub type NativeRpcCompletionSink = OperationCompletionSink<sage_acp_core::goal::NativeRpcReply>;
 
 impl<T> OperationCompletionSink<T> {
     pub fn new(complete: impl FnOnce(Result<T, HostError>) + Send + 'static) -> Self {
@@ -178,7 +176,7 @@ pub(super) struct ConfigCompletion {
 pub(super) struct NativeRpcCompletion {
     pub(super) operation_id: u64,
     pub(super) owner: RuntimeOwner,
-    pub(super) result: Result<crate::goal::NativeRpcReply, HostError>,
+    pub(super) result: Result<sage_acp_core::goal::NativeRpcReply, HostError>,
 }
 
 pub(super) struct SteerCompletion {
@@ -233,7 +231,7 @@ pub(super) struct PendingClose {
 pub trait RuntimeEngine: Send + 'static {
     fn begin_native_rpc(
         &mut self,
-        _intent: &crate::goal::NativeRpcIntent,
+        _intent: &sage_acp_core::goal::NativeRpcIntent,
         _deadline: Instant,
         completion: NativeRpcCompletionSink,
     ) -> Result<(), HostError> {
@@ -314,13 +312,13 @@ pub trait RuntimeShutdownRecovery: Send + Sync {
     fn shutdown_recovery_before(
         &self,
         deadline: Instant,
-    ) -> Result<crate::process::ZeroProcessToken, HostError>;
+    ) -> Result<sage_acp_core::process::ZeroProcessToken, HostError>;
 }
 
 pub(super) enum HostCommand {
     ConfigureSession(sage_acp_protocol::session_config::ConfigIntent),
     ConfigureNextTurn(sage_acp_protocol::session_config::ConfigIntent),
-    NativeRpc(crate::goal::NativeRpcIntent),
+    NativeRpc(sage_acp_core::goal::NativeRpcIntent),
     ResolvePermission {
         owner: RuntimeOwner,
         request_id: SageServerRequestId,
@@ -355,7 +353,7 @@ pub(super) enum HostCommand {
 
 pub(super) enum HostReply {
     Outcome(HostOutcome),
-    NativeRpc(crate::goal::NativeRpcReply),
+    NativeRpc(sage_acp_core::goal::NativeRpcReply),
     Prepared(SageTurnId),
     State(HostState),
 }

@@ -3,7 +3,7 @@ use std::io::BufRead;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::artifacts::{ArtifactCapability, ArtifactToolError};
+use sage_acp_core::artifacts::{ArtifactCapability, ArtifactToolError};
 
 use super::BrowserMcpError;
 

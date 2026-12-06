@@ -1,7 +1,5 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{AdapterBatchJournal, LiveWrite, NonfatalRefusal},
-};
+use crate::runtime::{AdapterBatchJournal, LiveWrite, NonfatalRefusal};
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::contract::RequiredText;
 
 use super::{

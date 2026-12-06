@@ -375,7 +375,7 @@ fn prefix_relative(repository: &str, inner: &str) -> String {
 mod tests {
     use super::*;
     use crate::project_registry::create::ProjectCreateStore;
-    use crate::workbench_persistence::store::WorkbenchStore;
+    use crate::workbench::persistence::store::WorkbenchStore;
     use std::{fs, path::Path};
 
     use uuid::Uuid;

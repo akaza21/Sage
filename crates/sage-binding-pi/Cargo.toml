@@ -1,8 +1,10 @@
 [package]
 name = "sage-binding-pi"
 description = "Pi RPC binding: launches the installed pi CLI in rpc mode with Sage's approval bridge and translates it to Sage's ACP adapter contract."
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

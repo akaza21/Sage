@@ -11,8 +11,8 @@ use sage_acp_protocol::{
 use sage_core::limits::LIMITS;
 
 use super::super::profile::StandardAcpProfile;
-use super::super::sanitize::normalized_text;
 use super::{AdapterEvent, TranslationError};
+use sage_acp_core::sanitize::normalized_text;
 
 const MAX_PLAN_ENTRIES: usize = 128;
 const PERMISSION_ENVELOPE_BYTES: usize = 512;

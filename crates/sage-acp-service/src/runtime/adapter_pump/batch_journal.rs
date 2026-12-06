@@ -1,9 +1,10 @@
 use std::future::Future;
 
-use crate::{core::host::PumpIntent, store::AdapterTurnCursor};
+use sage_acp_core::host::PumpIntent;
 use sage_acp_protocol::{
     contract::ProjectionRevision, lifecycle::ServerRequestState, permissions::PermissionIntent,
 };
+use sage_acp_store::store::AdapterTurnCursor;
 
 use super::events::DurableAdapterEvent;
 

@@ -94,7 +94,7 @@ pub(super) fn record_sent(
 mod tests {
     use super::*;
     use crate::project_registry::create::ProjectCreateStore;
-    use crate::workbench_persistence::store::WorkbenchStore;
+    use crate::workbench::persistence::store::WorkbenchStore;
     use sage_acp_protocol::contract::ClientIntentId;
 
     fn sent_batch() -> (

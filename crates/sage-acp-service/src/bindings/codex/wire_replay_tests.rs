@@ -1,10 +1,10 @@
 use serde_json::json;
 
-use super::{CodexRuntime, Platform, test_identity::MANAGED_CODEX_HOME};
 use crate::{
     wire_contract,
     wire_replay::{self, FixtureMapper, Replay},
 };
+use sage_binding_codex::{CodexRuntime, Platform, test_identity::MANAGED_CODEX_HOME};
 
 #[test]
 fn every_recorded_codex_transcript_projects_as_committed() {

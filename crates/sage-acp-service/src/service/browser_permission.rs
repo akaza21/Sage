@@ -10,7 +10,6 @@ use crate::{
     },
     ipc::ProjectionChangedV1,
     runtime::{JournalLane, TurnNotice},
-    store::{RequestStateCommand, StoreMutation},
 };
 use sage_acp_protocol::{
     contract::{
@@ -19,6 +18,7 @@ use sage_acp_protocol::{
     },
     lifecycle::ServerRequestState,
 };
+use sage_acp_store::store::{RequestStateCommand, StoreMutation};
 use std::time::{Duration, Instant};
 
 #[derive(Clone)]

@@ -4,16 +4,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::service::registry::TitleCapability;
-use crate::{
-    bindings::adapter::{AdapterEgress, HarnessAdapter},
-    runtime::{ProjectionPublisher, PumpIntent},
-    store::title_attempt::{self, TitleAttempt, TitleClaim},
-};
+use sage_acp_core::adapter::{AdapterEgress, HarnessAdapter};
+use sage_acp_core::runtime::TitleLane;
+use sage_acp_core::title_admission::{ForegroundLease, Lease, TitleAdmission};
+use sage_acp_store::store::title_attempt::{self, TitleAttempt, TitleClaim};
 
-pub use crate::core::title_admission::{ForegroundLease, TitleAdmission};
+use crate::runtime::{ProjectionPublisher, PumpIntent};
+use crate::service::registry::TitleCapability;
+
 mod preferences;
-use crate::core::{runtime::TitleLane, title_admission::Lease};
 pub use preferences::{TitlePreferences, TitleSettings};
 
 struct Active {
@@ -30,9 +29,9 @@ fn failed_result(capability: TitleCapability, result: &Option<Option<String>>) -
     match result {
         Some(Some(raw)) => match capability {
             TitleCapability::ReadExisting => {
-                sage_acp_store::chat_title::harness_title(raw).is_none()
+                sage_acp_core::chat_title::harness_title(raw).is_none()
             }
-            _ => sage_acp_store::chat_title::generated_title(raw).is_none(),
+            _ => sage_acp_core::chat_title::generated_title(raw).is_none(),
         },
         Some(None) => true,
         None => false,

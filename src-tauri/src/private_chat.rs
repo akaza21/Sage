@@ -1,7 +1,7 @@
 use crate::{
-    chat_move::move_chat_in,
+    chat::move_chat::move_chat_in,
     project_registry::seed::{insert_root, seed_empty_project, seed_project},
-    workbench_persistence::persist_layout_in,
+    workbench::persistence::persist_layout_in,
 };
 use rusqlite::params;
 use sage_core::{

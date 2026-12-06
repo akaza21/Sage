@@ -1,4 +1,4 @@
-use crate::projection::ActivityRole;
+use sage_acp_core::host::ActivityRole;
 use sage_acp_protocol::{
     contract::{
         RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId,

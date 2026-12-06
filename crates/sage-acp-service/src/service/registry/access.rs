@@ -1,7 +1,7 @@
-use crate::core::access_policy::{
+use crate::service::registry::BindingRegistry;
+use sage_acp_core::access_policy::{
     Unavailable, admitted_modes, native_access_modes, session_mode, turn_among,
 };
-use crate::service::registry::BindingRegistry;
 use sage_acp_protocol::access_mode::{AccessModeCapability, SessionAccessMode};
 
 #[cfg(test)]
@@ -39,7 +39,7 @@ fn binding_access_modes(
     characterised: bool,
 ) -> Vec<AccessModeCapability> {
     let pi_bridge = match binding {
-        "pi-rpc" => crate::bindings::pi::bridge::install::installed(version).map(drop),
+        "pi-rpc" => sage_binding_pi::bridge::install::installed(version).map(drop),
         _ => Err(Unavailable::UnsupportedVersion),
     };
     let characterised = characterised
@@ -56,7 +56,7 @@ pub fn effective_mode(
     requested: Option<SessionAccessMode>,
     characterised: bool,
 ) -> Option<SessionAccessMode> {
-    crate::core::access_policy::effective_among(
+    sage_acp_core::access_policy::effective_among(
         &access_modes(binding, version, characterised),
         requested,
     )

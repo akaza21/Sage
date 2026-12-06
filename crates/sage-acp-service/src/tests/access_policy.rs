@@ -1,8 +1,8 @@
-use crate::core::access_policy::*;
 use crate::service::registry::access::{
     access_modes, effective_mode, governs_session_modes, lists_mode, starting_access_modes,
     turn_mode,
 };
+use sage_acp_core::access_policy::*;
 use sage_acp_protocol::access_mode::SessionAccessMode;
 use sage_acp_protocol::codex_protocol::PINNED_CODEX_VERSION;
 use serde_json::json;
@@ -17,9 +17,10 @@ fn only_schema_proven_codex_releases_offer_workspace_edits() {
         panic!("the pinned version has three components");
     };
     let ids = |version: &str| {
-        let characterised =
-            crate::core::characterisation::codex_characterisation(&format!("codex-cli {version}"))
-                .runs_tested_features();
+        let characterised = sage_acp_core::characterisation::codex_characterisation(&format!(
+            "codex-cli {version}"
+        ))
+        .runs_tested_features();
         access_modes("codex-app-server", version, characterised)
             .into_iter()
             .map(|mode| mode.id)
@@ -235,7 +236,7 @@ fn the_claude_sdk_binding_governs_its_modes_through_the_access_path() {
     let registry = crate::service::registry::BindingRegistry::default();
     for binding in [
         "claude-code-sdk",
-        crate::bindings::claude::LEGACY_CLAUDE_BINDING_ID,
+        sage_binding_claude::LEGACY_CLAUDE_BINDING_ID,
     ] {
         assert_eq!(governs_session_modes(&registry, binding), Some(true));
     }

@@ -1,11 +1,9 @@
 use std::sync::Arc;
 
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{
-        CoordinatorActivationJournal, HostError, ProjectIntentAuthority, SqliteAdapterBatchJournal,
-    },
+use crate::runtime::{
+    CoordinatorActivationJournal, HostError, ProjectIntentAuthority, SqliteAdapterBatchJournal,
 };
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 
 use super::super::{
     ActiveCloseBeginState, CompletedActivationDriverParts, CompletedDriverParts,

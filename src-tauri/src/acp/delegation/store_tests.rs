@@ -1,6 +1,6 @@
 use super::*;
 use crate::project_registry::create::ProjectCreateStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 
 fn seed_project_chat() -> (sage_db::database::Database, String, String) {
     let root = std::env::temp_dir().join(format!("sage-deleg-{}", uuid::Uuid::new_v4()));

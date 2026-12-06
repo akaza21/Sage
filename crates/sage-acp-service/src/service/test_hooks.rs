@@ -86,7 +86,7 @@ impl AcpService {
 impl AcpService {
     pub fn seed_codex_discovery_for_test(
         &self,
-        project_root: &crate::bindings::codex::CodexProjectRootAuthority,
+        project_root: &sage_binding_codex::CodexProjectRootAuthority,
         model: Option<sage_acp_protocol::intent::ModelId>,
     ) {
         let binding = self.codex_registration().refresh().unwrap();
@@ -107,7 +107,7 @@ impl AcpService {
     pub fn prepare_session_activation_for_test(
         &self,
         admitted: super::registry::AdmittedBindingRecord<'_>,
-        command: crate::store::ActivateSessionCommand,
+        command: sage_acp_store::store::ActivateSessionCommand,
         project_root: super::registry::BindingProjectRoot,
     ) -> Result<PreparedActivationProbe, super::CodexSessionError> {
         self.prepare_session_activation(admitted, command, project_root)

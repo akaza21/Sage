@@ -75,7 +75,7 @@ impl ProjectCreateStore for Database {
         let project = self.create_project_from_root(root)?;
         let mut connection = self.write_connection()?;
         let transaction = connection.transaction().db()?;
-        crate::chat_lifecycle::insert_new_chat(&transaction, &project.id, true, None)?;
+        crate::chat::lifecycle::insert_new_chat(&transaction, &project.id, true, None)?;
         transaction.commit().db()?;
         Ok(project)
     }

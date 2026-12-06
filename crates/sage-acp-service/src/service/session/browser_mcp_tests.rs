@@ -2,14 +2,12 @@ use super::*;
 use crate::service::registry::BindingProjectRoot;
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
-use crate::{
-    bindings::{
-        adapter::{AdapterCommand, AdapterEvent, EgressResolution, HarnessAdapter, ResourceMapper},
-        codex::CodexBindingRegistration,
-    },
+use sage_acp_core::{
+    adapter::{AdapterCommand, AdapterEvent, EgressResolution, HarnessAdapter, ResourceMapper},
     mcp::McpAdmission,
 };
 use sage_acp_protocol::contract::{ClientIntentId, RuntimeEpoch, SageChatId, SageProjectId};
+use sage_binding_codex::CodexBindingRegistration;
 
 #[test]
 fn non_admitted_browser_version_prepares_a_normal_session_and_releases_guard() {
@@ -19,7 +17,7 @@ fn non_admitted_browser_version_prepares_a_normal_session_and_releases_guard() {
 #[test]
 fn admitted_browser_version_keeps_mcp_and_guard() {
     browser_activation(
-        &crate::bindings::codex::test_identity::version_line("codex-cli"),
+        &sage_binding_codex::test_identity::version_line("codex-cli"),
         true,
     );
 }
@@ -156,9 +154,9 @@ impl ResourceMapper for NoResources {
     }
 }
 
-fn frame(value: serde_json::Value) -> crate::transport::Frame {
+fn frame(value: serde_json::Value) -> sage_acp_core::transport::Frame {
     let bytes = format!("{value}\n");
-    crate::transport::IncrementalFrameDecoder::new()
+    sage_acp_core::transport::IncrementalFrameDecoder::new()
         .push_chunk(bytes.as_bytes())
         .unwrap()
         .unwrap()

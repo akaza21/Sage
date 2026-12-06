@@ -1,10 +1,10 @@
-//! Pinned offline voice model and ONNX Runtime artifact manifests.
-
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
+
+use crate::error::VoiceError;
 
 pub const PARAKEET_TDT_V3_MODEL_ID: &str = "parakeet-tdt-0.6b-v3";
 pub const PARAKEET_TDT_V3_DISPLAY_NAME: &str = "Parakeet TDT 0.6B v3 (Multilingual, INT8)";
@@ -36,7 +36,6 @@ pub struct OrtRuntimeSpec {
     pub platform_id: &'static str,
     pub library_filename: &'static str,
     pub archive_url: &'static str,
-    /// Raw DEFLATE stream byte offset inside the immutable official NuGet `.nupkg`.
     pub deflate_offset: u64,
     pub compressed_bytes: u64,
     pub expected_bytes: u64,
@@ -184,7 +183,6 @@ impl VoicePaths {
         self.root.join("tmp")
     }
 
-    /// Fast startup check (metadata only: exists + exact expected byte length).
     pub fn is_ready_fast(&self, ort: OrtRuntimeSpec) -> bool {
         let ort_ok = file_matches_size(&self.ort_library_path(ort), ort.expected_bytes);
         if !ort_ok {
@@ -195,7 +193,6 @@ impl VoicePaths {
             .all(|spec| file_matches_size(&self.model_file(spec.filename), spec.expected_bytes))
     }
 
-    /// Computes actual disk bytes currently occupied by verified model + runtime files.
     pub fn installed_bytes(&self, ort: OrtRuntimeSpec) -> u64 {
         let mut total = 0u64;
         if let Ok(meta) = std::fs::metadata(self.ort_library_path(ort)) {
@@ -235,18 +232,23 @@ pub fn verify_file_digest(
     path: &Path,
     expected_bytes: u64,
     expected_sha256: &str,
-) -> Result<(), String> {
+) -> Result<(), VoiceError> {
     let (actual_bytes, actual_sha256) =
-        sha256_file(path).map_err(|err| format!("could not read {}: {err}", path.display()))?;
+        sha256_file(path).map_err(|source| VoiceError::ReadArtifact {
+            path: path.display().to_string(),
+            source,
+        })?;
     if actual_bytes != expected_bytes {
-        return Err(format!(
-            "expected {expected_bytes} bytes, found {actual_bytes}"
-        ));
+        return Err(VoiceError::ArtifactSizeMismatch {
+            expected: expected_bytes,
+            actual: actual_bytes,
+        });
     }
     if !actual_sha256.eq_ignore_ascii_case(expected_sha256) {
-        return Err(format!(
-            "SHA-256 mismatch (expected {expected_sha256}, got {actual_sha256})"
-        ));
+        return Err(VoiceError::ArtifactDigestMismatch {
+            expected: expected_sha256.to_owned(),
+            actual: actual_sha256,
+        });
     }
     Ok(())
 }

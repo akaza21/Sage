@@ -8,7 +8,6 @@ use crate::service::registry::{BindingProjectRoot, BindingRegistry};
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
 use crate::{
-    bindings::codex::CodexBindingRegistration,
     ipc::{IntentSnapshot, ProjectionChangedV1},
     runtime::{
         ActivationMode, ActiveTurnIntent, AdapterBatchJournal, DurableAdapterEvent,
@@ -16,10 +15,6 @@ use crate::{
         NotificationError, NotificationSink, NotificationSinkFuture, PrepareDispatch,
         ProjectIntentAuthority, PromptWrite, PublishOutcome, RuntimeEngine, RuntimeHost,
         SendCoordinator, SessionPumpIntent, SqliteAdapterBatchJournal, TurnScope, ZeroProcessProof,
-    },
-    store::{
-        AbortActivationCommand, ActivateSessionCommand, ActivationAbortCategory, AdapterTurnCursor,
-        CompleteActivationCommand, ParkSessionCommand, PrepareTurnCommand, StartSessionCommand,
     },
     transcript_quote::Prompt,
 };
@@ -32,15 +27,20 @@ use sage_acp_protocol::{
     lifecycle::TurnState,
     scheduler::RuntimeOwner,
 };
+use sage_acp_store::store::{
+    AbortActivationCommand, ActivateSessionCommand, ActivationAbortCategory, AdapterTurnCursor,
+    CompleteActivationCommand, ParkSessionCommand, PrepareTurnCommand, StartSessionCommand,
+};
+use sage_binding_codex::CodexBindingRegistration;
 #[cfg(windows)]
 use sage_db::database::Database;
 use sage_domain::{chat::ProjectLayoutRequest, project::ProjectSwitchRequest};
 use sage_project::ProjectRootAuthority;
 
 #[cfg(windows)]
-use crate::bindings::codex::CodexProjectRootAuthority;
-#[cfg(windows)]
 use sage_acp_protocol::contract::SafeText;
+#[cfg(windows)]
+use sage_binding_codex::CodexProjectRootAuthority;
 
 use super::AcpService;
 
@@ -68,7 +68,7 @@ fn admitted_claude_session_starts_and_prepares_activation_without_codex_admissio
         .unwrap();
         let registry = BindingRegistry::new(CodexBindingRegistration::unavailable_for_test());
         registry.claude_sdk_admission().apply_discovery(Some(
-            &crate::core::harness_discovery::InstalledHarness {
+            &sage_acp_core::harness_discovery::InstalledHarness {
                 id: "claude-code",
                 executable: launcher,
                 version: Some("2.1.300".into()),
@@ -199,7 +199,7 @@ fn legacy_claude_acp_sqlite_session_rebinds_cleanly_to_claude_sdk() {
         }
         let registry = BindingRegistry::new(CodexBindingRegistration::unavailable_for_test());
         registry.claude_sdk_admission().apply_discovery(Some(
-            &crate::core::harness_discovery::InstalledHarness {
+            &sage_acp_core::harness_discovery::InstalledHarness {
                 id: "claude-code",
                 executable: launcher,
                 version: Some("2.1.300".into()),
@@ -253,7 +253,7 @@ fn legacy_claude_acp_sqlite_session_rebinds_cleanly_to_claude_sdk() {
 #[test]
 fn admitted_codex_session_start_persists_the_exact_curated_identity() {
     crate::test_support::block_on(async {
-        let registration = crate::bindings::codex::CodexBindingRegistration::admitted_for_test();
+        let registration = sage_binding_codex::CodexBindingRegistration::admitted_for_test();
         let expected_digest = registration
             .admitted()
             .unwrap()
@@ -344,7 +344,7 @@ fn admitted_codex_session_start_persists_the_exact_curated_identity() {
 #[test]
 fn codex_start_rejects_a_model_without_current_scoped_discovery() {
     crate::test_support::block_on(async {
-        let registration = crate::bindings::codex::CodexBindingRegistration::admitted_for_test();
+        let registration = sage_binding_codex::CodexBindingRegistration::admitted_for_test();
         let database =
             crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap();
         let root = std::env::current_dir().unwrap().canonicalize().unwrap();
@@ -463,7 +463,7 @@ fn uncharacterised_observed_codex_starts_without_a_model_catalogue() {
 #[test]
 fn codex_start_rejects_drift_before_any_durable_write() {
     crate::test_support::block_on(async {
-        let registration = crate::bindings::codex::CodexBindingRegistration::admitted_for_test();
+        let registration = sage_binding_codex::CodexBindingRegistration::admitted_for_test();
         let database =
             crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap();
         let root = std::env::current_dir().unwrap().canonicalize().unwrap();
@@ -505,7 +505,7 @@ fn codex_start_rejects_drift_before_any_durable_write() {
         assert!(matches!(
             result,
             Err(super::CodexSessionError::Binding(
-                crate::bindings::codex::CodexAdmissionUnavailable::Drift
+                sage_binding_codex::CodexAdmissionUnavailable::Drift
             ))
         ));
         let sessions: i64 = database
@@ -542,7 +542,7 @@ fn codex_activation_intent_uses_new_only_for_an_exact_created_cold_session() {
         let authority = codex_root(&project_id, &project.roots[0].id, &root);
         let admitted = service
             .binding_registry()
-            .resolve(crate::bindings::codex::CODEX_BINDING_ID)
+            .resolve(sage_binding_codex::CODEX_BINDING_ID)
             .unwrap();
         let (command, prepared) = service
             .prepare_session_activation(
@@ -646,7 +646,7 @@ fn codex_activation_intent_resumes_only_the_exact_durable_external_session() {
         let authority = codex_root(&project_id, &project.roots[0].id, &root);
         let admitted = service
             .binding_registry()
-            .resolve(crate::bindings::codex::CODEX_BINDING_ID)
+            .resolve(sage_binding_codex::CODEX_BINDING_ID)
             .unwrap();
         let (_, prepared) = service
             .prepare_session_activation(
@@ -796,13 +796,13 @@ fn earlier_codex_session_resumes_its_thread_in_a_linked_session() {
         assert_eq!(old_turn.items.as_slice().len(), 1);
         assert!(matches!(
             &old_turn.items.as_slice()[0].content,
-            crate::projection::ItemContent::Text { text, .. } if text.as_str() == old_text
+            sage_acp_store::projection::ItemContent::Text { text, .. } if text.as_str() == old_text
         ));
         let authority = codex_root(&project_id, &project.roots[0].id, &root);
         let resolve = || {
             service
                 .binding_registry()
-                .resolve(crate::bindings::codex::CODEX_BINDING_ID)
+                .resolve(sage_binding_codex::CODEX_BINDING_ID)
                 .unwrap()
         };
         let request = ActivateSessionCommand {
@@ -964,12 +964,13 @@ fn abort_activation_after_zero_restores_created_cold_and_is_idempotent() {
             .unwrap();
         assert_eq!(row, ("created".into(), "cold".into(), "aborted".into()));
         let duplicate =
-            crate::store::abort_activation(&mut database.connection(), abort.clone()).unwrap();
+            sage_acp_store::store::abort_activation(&mut database.connection(), abort.clone())
+                .unwrap();
         assert_eq!(
             duplicate.disposition,
-            crate::store::MutationDisposition::Duplicate
+            sage_acp_store::store::MutationDisposition::Duplicate
         );
-        let second = crate::store::activate_session(
+        let second = sage_acp_store::store::activate_session(
             &mut database.connection(),
             ActivateSessionCommand {
                 project_id: abort.project_id.clone(),
@@ -984,7 +985,7 @@ fn abort_activation_after_zero_restores_created_cold_and_is_idempotent() {
         )
         .unwrap();
         assert!(
-            crate::store::abort_activation(&mut database.connection(), abort).is_err(),
+            sage_acp_store::store::abort_activation(&mut database.connection(), abort).is_err(),
             "an older aborted epoch must not masquerade as an idempotent retry"
         );
         let current: (String, String, String) = database
@@ -1184,7 +1185,7 @@ fn codex_session_setup() -> (
     SageChatId,
     std::path::PathBuf,
 ) {
-    let registration = crate::bindings::codex::CodexBindingRegistration::admitted_for_test();
+    let registration = sage_binding_codex::CodexBindingRegistration::admitted_for_test();
     let database = crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap();
     let root = std::env::current_dir().unwrap().canonicalize().unwrap();
     let project = database.create_project_with_chat(&root).unwrap();
@@ -1465,7 +1466,7 @@ fn service_keeps_background_turn_live_and_stops_runtime_before_journal_drop() {
     runtime.activate(owner.clone()).unwrap();
     runtime
         .send(HostPromptIntent {
-            command: crate::store::PrepareTurnCommand {
+            command: sage_acp_store::store::PrepareTurnCommand {
                 project_id: owner.project_id.clone(),
                 project_generation: ProjectGeneration::new(1).unwrap(),
                 chat_id: owner.chat_id.clone(),
@@ -1654,7 +1655,7 @@ fn running_turn_terminal_after_project_switch_is_durable_but_cannot_touch_active
         let sending = dispatch.begin_send(now + 5).await.unwrap();
         dispatch
             .observe(
-                crate::store::SendObservation::CompleteBytes,
+                sage_acp_store::store::SendObservation::CompleteBytes,
                 None,
                 now + 6,
             )

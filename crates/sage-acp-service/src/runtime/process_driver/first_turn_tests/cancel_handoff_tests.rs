@@ -88,7 +88,7 @@ async fn accept_terminal_behind_late_starts(
                     next_model_cursor: None,
                 },
             ),
-            idle_decoder: crate::transport::IncrementalFrameDecoder::new(),
+            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
             transport: RecordingTransport(Arc::clone(&writes)),
             control: NoChildProcessControl {
                 zero_checks: Arc::new(AtomicUsize::new(0)),
@@ -186,7 +186,7 @@ async fn accept_terminal_behind_late_starts(
         step!(WorkerCommand::ObserveSend {
             owner: fixture.owner.clone(),
             turn_id: turn_id.clone(),
-            observation: crate::store::SendObservation::CompleteBytes,
+            observation: sage_acp_store::store::SendObservation::CompleteBytes,
         })
         .unwrap();
         let prompt = writes.lock().unwrap().last().unwrap().clone();
@@ -203,8 +203,10 @@ async fn accept_terminal_behind_late_starts(
                 "threadId":thread,"turn":{"id":external_turn,"status":"inProgress"}
             }})))
             .unwrap();
-        run_driver_until!(|cursor: Option<&crate::store::AdapterTurnCursor>| cursor
-            .is_some_and(|cursor| cursor.state() == TurnState::Running));
+        run_driver_until!(
+            |cursor: Option<&sage_acp_store::store::AdapterTurnCursor>| cursor
+                .is_some_and(|cursor| cursor.state() == TurnState::Running)
+        );
 
         let cancel = HostCancelIntent {
             owner: fixture.owner.clone(),
@@ -223,7 +225,9 @@ async fn accept_terminal_behind_late_starts(
         mailbox
             .try_push_chunk(terminal(thread, external_turn))
             .unwrap();
-        let terminal = run_driver_until!(|cursor: Option<&crate::store::AdapterTurnCursor>| cursor
+        let terminal = run_driver_until!(|cursor: Option<
+            &sage_acp_store::store::AdapterTurnCursor,
+        >| cursor
             .is_some_and(|cursor| cursor.state().is_terminal()));
         assert_eq!(terminal.turn_id(), &turn_id);
         assert!(matches!(

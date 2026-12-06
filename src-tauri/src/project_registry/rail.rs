@@ -229,7 +229,7 @@ fn attach_rail_archived(
         if project.id.is_empty() || project.id.len() > 512 {
             continue;
         }
-        project.rail_archived = crate::chat_archive::archived_chats_in(connection, &project.id)?;
+        project.rail_archived = crate::chat::archive::archived_chats_in(connection, &project.id)?;
     }
     Ok(())
 }

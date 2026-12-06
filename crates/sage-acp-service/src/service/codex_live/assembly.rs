@@ -4,15 +4,15 @@ use std::{
 };
 
 use crate::{
-    resource_mapper::NativeResourceMapper,
     runtime::{
         ActivationProcessDriver, ActivationPump, CoordinatorActivationJournal, DriverClock,
         DriverMailbox, FirstTurnWorkerContext, LiveRunnerHandle, LiveRuntimeEngine,
         ProcessLivePort, RuntimeHost, SendCoordinator, SystemDriverClock,
     },
     service::{CodexSessionError, live_lanes::Lane},
-    store::{ActivateSessionCommand, ActivationAbortCategory},
 };
+use sage_acp_core::resource_mapper::NativeResourceMapper;
+use sage_acp_store::store::{ActivateSessionCommand, ActivationAbortCategory};
 
 use super::{
     helpers::{LAUNCH_ALLOWANCE, map_slot_error, observe_runner},
@@ -59,7 +59,7 @@ impl Lane<'_> {
                 return Err(CodexSessionError::from_launch_preparation(error));
             }
         };
-        if binding_id == crate::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID
+        if binding_id == sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID
             && let Some(config_dir) = self.binding_registry().config_dir("claude-code")
         {
             let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = spec
@@ -73,12 +73,12 @@ impl Lane<'_> {
                 std::ffi::OsString::from("CLAUDE_CONFIG_DIR"),
                 std::ffi::OsString::from(config_dir),
             ));
-            spec.environment = match crate::process::BoundedEnvironment::new(env) {
+            spec.environment = match sage_acp_core::process::BoundedEnvironment::new(env) {
                 Ok(environment) => environment,
                 Err(_) => {
                     let _ = self.runtime.abandon_start(&prepared.owner);
                     return Err(CodexSessionError::from_launch_preparation(
-                        crate::bindings::adapter::AdapterRuntimeError::LaunchUnavailable,
+                        sage_acp_core::adapter::AdapterRuntimeError::LaunchUnavailable,
                     ));
                 }
             };

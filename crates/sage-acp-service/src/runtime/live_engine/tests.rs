@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use crate::{store::AdapterTurnCursor, transcript_quote::Prompt};
+use crate::transcript_quote::Prompt;
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
@@ -11,6 +11,7 @@ use sage_acp_protocol::{
     },
     lifecycle::{DeliveryState, TurnState},
 };
+use sage_acp_store::store::AdapterTurnCursor;
 
 use super::*;
 
@@ -133,7 +134,7 @@ fn owner() -> RuntimeOwner {
 
 fn prompt(owner: &RuntimeOwner) -> HostPromptIntent {
     HostPromptIntent {
-        command: crate::store::PrepareTurnCommand {
+        command: sage_acp_store::store::PrepareTurnCommand {
             project_id: owner.project_id.clone(),
             project_generation: ProjectGeneration::new(1).unwrap(),
             chat_id: owner.chat_id.clone(),

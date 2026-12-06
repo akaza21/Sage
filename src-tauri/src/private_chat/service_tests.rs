@@ -1,6 +1,6 @@
 use crate::{
     project_registry::{ProjectRegistryStore, create::ProjectCreateStore},
-    workbench_persistence::store::WorkbenchStore,
+    workbench::persistence::store::WorkbenchStore,
 };
 use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectGeneration, RuntimeEpoch, SageChatId, SageProjectId},

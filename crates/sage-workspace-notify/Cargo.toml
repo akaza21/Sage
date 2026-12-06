@@ -1,8 +1,10 @@
 [package]
 name = "sage-workspace-notify"
 description = "Sage's native Project file watcher behind workspace-notify-v2."
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

@@ -1,13 +1,14 @@
-use crate::session_config::{
-    ChoiceRecorder, choices,
-    notices::{self, NoticeReason, SessionConfigNotice},
-};
+use sage_acp_core::config_channel::ChoiceRecorder;
 use sage_acp_protocol::{
     contract::BoundedVec,
     scheduler::RuntimeOwner,
     session_config::{
         ConfigMutation, ConfigOption, ConfigValue, SessionConfig, reported::current_value,
     },
+};
+use sage_acp_store::session_config::{
+    choices,
+    notices::{self, NoticeReason, SessionConfigNotice},
 };
 use sage_db::error::SqliteResultExt;
 

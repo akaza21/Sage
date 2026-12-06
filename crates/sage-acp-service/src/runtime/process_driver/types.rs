@@ -1,9 +1,7 @@
 use std::time::Instant;
 
-use crate::{
-    process::{StdinEndpoint, TreeControl, TreeExit, ZeroProcessToken},
-    runtime::{EgressTransport, NonfatalRefusal, SessionTreeLease},
-};
+use crate::runtime::{EgressTransport, NonfatalRefusal, SessionTreeLease};
+use sage_acp_core::process::{StdinEndpoint, TreeControl, TreeExit, ZeroProcessToken};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_process::error::LaunchError;
 
@@ -41,7 +39,7 @@ pub enum TeardownCause {
 pub(crate) enum TeardownDetail {
     Exit(TreeExit),
     Summary(&'static str),
-    Frame(crate::transport::FrameFailure),
+    Frame(sage_acp_core::transport::FrameFailure),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,7 +172,7 @@ impl ProcessTreeControl for TreeControl {
         TreeControl::request_graceful_termination(
             self,
             reason,
-            crate::process::graceful_exit::EXIT_GRACE,
+            sage_acp_core::process::graceful_exit::EXIT_GRACE,
         )
     }
 

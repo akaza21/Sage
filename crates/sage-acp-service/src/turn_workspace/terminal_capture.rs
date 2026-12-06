@@ -2,7 +2,7 @@ use rusqlite::{Connection, params};
 use std::time::Duration;
 
 use super::{TurnWorkspaceChanges, WorkspaceMark, capture_after, diff_marks};
-use crate::store::{SendObservation, StoreError, StoreMutation};
+use sage_acp_store::store::{SendObservation, StoreError, StoreMutation};
 use sage_db::database::Database;
 
 struct CaptureJob {
@@ -236,7 +236,7 @@ fn save(connection: &Connection, job: &CaptureJob, json: &str) -> Result<(), Sto
 pub fn discard_rejected_staging(
     database: Option<&Database>,
     mutations: &[StoreMutation],
-    result: &Result<crate::store::StoreCommit, StoreError>,
+    result: &Result<sage_acp_store::store::StoreCommit, StoreError>,
 ) {
     if matches!(result,Err(error) if !matches!(error,StoreError::CommitUnknown))
         && let Some(database) = database

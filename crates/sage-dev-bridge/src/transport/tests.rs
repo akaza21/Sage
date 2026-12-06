@@ -9,7 +9,7 @@ async fn connect(
     address: std::net::SocketAddr,
     host: &str,
     origin: &str,
-) -> Result<WebSocketStream<TcpStream>, ()> {
+) -> Result<WebSocketStream<TcpStream>, TransportError> {
     let mut request = format!("ws://{address}/").into_client_request().unwrap();
     request
         .headers_mut()
@@ -21,7 +21,7 @@ async fn connect(
     client_async(request, stream)
         .await
         .map(|(socket, _)| socket)
-        .map_err(|_| ())
+        .map_err(|_| TransportError::UpgradeFailed)
 }
 
 async fn pair(
@@ -274,7 +274,6 @@ async fn unauthenticated_frame_is_refused_from_its_length_without_reading_its_bo
     let mut socket = connect(address, &address.to_string(), origin)
         .await
         .unwrap();
-    // A masked text frame declaring 257 bytes, with no body sent.
     socket
         .get_mut()
         .write_all(&[0x81, 0xfe, 0x01, 0x01, 0, 0, 0, 0])
@@ -459,7 +458,6 @@ async fn native_close_waits_once_for_the_browser_and_reconnect_discards_stale_re
     drop(session);
     assert!(!access.request_close());
 
-    // Exercise reconnect with both an undelivered and a forwarded request.
     for forwarded in [false, true, false] {
         let (accepted, connected) = tokio::join!(
             async {
@@ -489,7 +487,6 @@ async fn native_close_waits_once_for_the_browser_and_reconnect_discards_stale_re
         }
         assert!(!access.request_close());
         drop(session);
-        // Leave the latch untouched until the next authentication.
     }
     assert!(
         !access.request_close(),

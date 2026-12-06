@@ -202,7 +202,7 @@ fn refuses_protected_folders_and_leaves_them_alone() {
                 && problem.message.contains("protected folders"))
     );
 
-    let fingerprint = crate::editor_content::fingerprint(b"url = old\n");
+    let fingerprint = crate::editor_runtime::content::fingerprint(b"url = old\n");
     let applied = fixture.apply(
         &spec("old", "new"),
         &[ReplaceTarget {

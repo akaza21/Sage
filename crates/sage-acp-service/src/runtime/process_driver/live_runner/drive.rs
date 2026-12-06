@@ -1,9 +1,9 @@
 use std::sync::Weak;
 
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
+use crate::runtime::{HostError, ProjectIntentAuthority, RuntimeHost};
+use sage_acp_core::{
+    adapter::{HarnessAdapter, ResourceMapper},
     process::TreeExit,
-    runtime::{HostError, ProjectIntentAuthority, RuntimeHost},
 };
 
 use super::{

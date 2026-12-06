@@ -1,14 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use crate::{
-    projection::ActivityRole,
-    store::{
-        AcpStore, ActivateSessionCommand, ActivityIngressCommand, CloseSessionCommand,
-        CompleteActivationCommand, FailActivationCommand, FinalizeCloseCommand, ItemIngressCommand,
-        RequestStateCommand, StartSessionCommand, StoreCommit, StoreError, StoreMutation,
-        TurnMutationCommand,
-    },
-};
+use sage_acp_core::host::ActivityRole;
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch, SafeText,
@@ -23,6 +15,12 @@ use sage_acp_protocol::{
         TurnState,
     },
     permissions::PermissionIntent,
+};
+use sage_acp_store::store::{
+    AcpStore, ActivateSessionCommand, ActivityIngressCommand, CloseSessionCommand,
+    CompleteActivationCommand, FailActivationCommand, FinalizeCloseCommand, ItemIngressCommand,
+    RequestStateCommand, StartSessionCommand, StoreCommit, StoreError, StoreMutation,
+    TurnMutationCommand,
 };
 
 use super::{JournalHandle, JournalLane};

@@ -1,9 +1,9 @@
 use crate::runtime::{JournalHandle, JournalLane};
-use crate::store::{test_fixtures::*, *};
 use sage_acp_protocol::{
     contract::{ClientIntentId, ProjectionRevision, RuntimeEpoch, SageTurnId},
     lifecycle::TurnState,
 };
+use sage_acp_store::store::{test_fixtures::*, *};
 use sage_db::database::Database;
 use std::path::PathBuf;
 

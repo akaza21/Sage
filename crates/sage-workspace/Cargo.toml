@@ -1,8 +1,10 @@
 [package]
 name = "sage-workspace"
 description = "Sage's project files: roots, reads and writes, ignore rules, Quick Open's path index and Search."
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [lib]

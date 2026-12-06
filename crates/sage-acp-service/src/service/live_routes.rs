@@ -1,10 +1,8 @@
 use std::{sync::Arc, time::Instant};
 
-use crate::{
-    runtime::{HostCancelIntent, HostError, HostOutcome, HostPromptIntent, RuntimeHost},
-    store::{ActivateSessionCommand, CloseSessionCommand},
-};
+use crate::runtime::{HostCancelIntent, HostError, HostOutcome, HostPromptIntent, RuntimeHost};
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_store::store::{ActivateSessionCommand, CloseSessionCommand};
 
 use super::{AcpService, CodexSessionError};
 use crate::prompt_send::PromptSendError;
@@ -75,7 +73,7 @@ impl AcpService {
         owner: &RuntimeOwner,
         turn_id: &sage_acp_protocol::contract::SageTurnId,
     ) -> bool {
-        crate::store::turn_is_terminal(
+        sage_acp_store::store::turn_is_terminal(
             &self.database.connection(),
             &owner.project_id,
             &owner.chat_id,
@@ -111,8 +109,11 @@ impl AcpService {
         project: &sage_acp_protocol::contract::SageProjectId,
         chat: &sage_acp_protocol::contract::SageChatId,
     ) -> Result<(), CodexSessionError> {
-        if !crate::store::chat_fork::is_temporary(&self.database.connection(), chat.as_str())
-            .map_err(|_| CodexSessionError::Recovery)?
+        if !sage_acp_store::store::chat_fork::is_temporary(
+            &self.database.connection(),
+            chat.as_str(),
+        )
+        .map_err(|_| CodexSessionError::Recovery)?
         {
             return Err(CodexSessionError::Intent);
         }
@@ -180,7 +181,7 @@ impl AcpService {
     #[cfg(test)]
     pub fn send_codex_turn(
         &self,
-        command: crate::store::PrepareTurnCommand,
+        command: sage_acp_store::store::PrepareTurnCommand,
     ) -> Result<HostOutcome, CodexSessionError> {
         self.send_session_turn(HostPromptIntent {
             command,
@@ -190,10 +191,6 @@ impl AcpService {
     }
 
     #[cfg(test)]
-    #[allow(
-        clippy::print_stderr,
-        reason = "test-only diagnostics surface in captured test output"
-    )]
     pub fn cancel_codex_turn(
         &self,
         intent: HostCancelIntent,
@@ -236,7 +233,7 @@ impl AcpService {
     pub async fn activate_codex_session(
         &self,
         command: ActivateSessionCommand,
-        project_root: crate::bindings::codex::CodexProjectRootAuthority,
+        project_root: sage_binding_codex::CodexProjectRootAuthority,
     ) -> Result<(), CodexSessionError> {
         let admitted = self
             .refresh_codex_binding()

@@ -4,14 +4,11 @@ mod diagnostic;
 mod exit;
 mod handoff;
 
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{
-        ActivationFlush, ActivationJournal, ActivationPump, ActivationPumpError,
-        ActivationStartupStep,
-    },
+use crate::runtime::{
+    ActivationFlush, ActivationJournal, ActivationPump, ActivationPumpError, ActivationStartupStep,
 };
 use diagnostic::safe_frame_diagnostic;
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::scheduler::RuntimeOwner;
 
 use super::types::tree_exit;
@@ -356,7 +353,7 @@ where
                 TeardownCause::RefusedVersion { observed }
             }
             ActivationPumpError::Adapter(
-                crate::bindings::adapter::AdapterRuntimeError::MandatoryDenyTeardown,
+                sage_acp_core::adapter::AdapterRuntimeError::MandatoryDenyTeardown,
             ) => TeardownCause::MandatoryDenyFailure,
             _ => TeardownCause::PumpFailure,
         })

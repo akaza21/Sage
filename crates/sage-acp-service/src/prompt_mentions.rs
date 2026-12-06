@@ -1,5 +1,5 @@
 use super::attached_context::files::file_is_excluded;
-use crate::prompt_files::secrets::path_is_secret;
+use sage_acp_core::prompt_secrets::path_is_secret;
 use sage_core::limits::prompt_files::FILE_BYTES;
 use sage_workspace::{
     RootIdentity, Workspace, decode_text_bytes, leaf_identity, open_workspace_text_file,
@@ -12,7 +12,7 @@ const PROBE_COUNT: usize = 4 * MENTION_COUNT;
 const TOKEN_BYTES: usize = 4096;
 const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];
 
-pub use crate::core::prompt::{Mention, Mentions};
+pub use sage_acp_core::prompt::{Mention, Mentions};
 
 pub fn mention_tokens(text: &str) -> Vec<&str> {
     let mut tokens: Vec<&str> = Vec::new();

@@ -1,12 +1,10 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::{
-    bindings::codex::{
-        AdmittedCodexBinding, AdmittedDiscovery, CodexBindingRegistration, CodexDiscoveryDeadline,
-        CodexDiscoveryRunError, CodexProjectRootAuthority, discover_admitted,
-    },
-    ipc::{CodexDiscoveryResponse, GetCodexDiscoveryRequest},
+use crate::ipc::{CodexDiscoveryResponse, GetCodexDiscoveryRequest};
+use sage_binding_codex::{
+    AdmittedCodexBinding, AdmittedDiscovery, CodexBindingRegistration, CodexDiscoveryDeadline,
+    CodexDiscoveryRunError, CodexProjectRootAuthority, discover_admitted,
 };
 
 use super::codex_operation::{ActiveCodexOperation, CodexOperationGate, PreparedCodexOperation};
@@ -223,13 +221,13 @@ impl CodexDiscoveryManager {
         let binding = self.registration.refresh().map_err(|error| {
             self.cache.clear();
             match error {
-                crate::bindings::codex::CodexAdmissionUnavailable::Drift => {
+                sage_binding_codex::CodexAdmissionUnavailable::Drift => {
                     CodexDiscoveryRunError::Drift
                 }
-                crate::bindings::codex::CodexAdmissionUnavailable::Projection(_) => {
+                sage_binding_codex::CodexAdmissionUnavailable::Projection(_) => {
                     CodexDiscoveryRunError::CapabilityProjectionUnavailable
                 }
-                crate::bindings::codex::CodexAdmissionUnavailable::IndependentAdmission => {
+                sage_binding_codex::CodexAdmissionUnavailable::IndependentAdmission => {
                     CodexDiscoveryRunError::BindingUnavailable
                 }
             }
@@ -370,7 +368,7 @@ impl CodexDiscoveryManager {
         self.seed_session_validation_for_binding_for_test(
             project_root,
             binding_digest,
-            crate::bindings::codex::CODEX_BINDING_ID,
+            sage_binding_codex::CODEX_BINDING_ID,
             model,
         );
     }
@@ -398,7 +396,7 @@ impl CodexDiscoveryManager {
         self.cache.seed_session_validation(
             project_root,
             binding_digest,
-            crate::bindings::codex::CODEX_BINDING_ID,
+            sage_binding_codex::CODEX_BINDING_ID,
             Some(model),
             effort_levels,
         );
@@ -411,19 +409,17 @@ mod tests {
     mod refresh_tests;
     use super::cache::CachedDiscovery;
     use super::*;
+    use crate::ipc::CodexDiscoveryAccount;
     use crate::service::codex_operation::CodexOperationCancellation;
-    use crate::{
-        bindings::codex::{
-            CodexDiscoveryProtocol, CodexProjectRootAuthority, DiscoveryTransport,
-            DiscoveryZeroProcess, RevalidationCheckpoint, run_discovery_protocol,
-            startup_codex_binding_registration,
-        },
-        ipc::{CodexDiscoveryAccount, CodexDiscoveryModel},
-        transport::{Frame, FrameWriteOutcome, OutboundFrame},
-    };
+    use sage_acp_core::transport::{Frame, FrameWriteOutcome, OutboundFrame};
     use sage_acp_protocol::{
         contract::{ProjectGeneration, RequiredText, RuntimeEpoch, SageProjectId, SageRootId},
         intent::{BindingId, ModelId},
+    };
+    use sage_binding_codex::{
+        CodexDiscoveryModel, CodexDiscoveryProtocol, CodexProjectRootAuthority, DiscoveryTransport,
+        DiscoveryZeroProcess, RevalidationCheckpoint, run_discovery_protocol,
+        startup_codex_binding_registration,
     };
     use sage_project::ProjectRootAuthority;
     use std::fs;
@@ -935,14 +931,13 @@ mod tests {
         PreparedCodexDiscovery,
         PreparedCodexDiscovery,
     ) {
-        let registration = crate::bindings::codex::CodexBindingRegistration::admitted_for_test();
+        let registration = sage_binding_codex::CodexBindingRegistration::admitted_for_test();
         let manager = CodexDiscoveryManager::new(registration.clone());
         let request = GetCodexDiscoveryRequest {
             refresh: false,
             project_id: SageProjectId::parse(format!("project-{label}")).unwrap(),
             project_generation: ProjectGeneration::new(29).unwrap(),
-            binding_id: BindingId::new("bindingId", crate::bindings::codex::CODEX_BINDING_ID)
-                .unwrap(),
+            binding_id: BindingId::new("bindingId", sage_binding_codex::CODEX_BINDING_ID).unwrap(),
         };
         let root = CodexProjectRootAuthority::for_test(
             ProjectRootAuthority::for_test(

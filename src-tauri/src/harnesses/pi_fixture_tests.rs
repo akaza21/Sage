@@ -200,7 +200,7 @@ fn assert_native_activation(
         session_id: SageAgentSessionId::parse("fixture-native-session").unwrap(),
         runtime_epoch: RuntimeEpoch::new(1).unwrap(),
     };
-    let channel = std::sync::Arc::new(sage_acp_store::session_config::ConfigChannel::default());
+    let channel = std::sync::Arc::new(sage_acp_core::config_channel::ConfigChannel::default());
     channel.reserve(owner.clone());
     runtime.attach_config(owner.clone(), channel.clone());
     let registry = BindingRegistry::desktop_pi_fixture(selection.clone()).unwrap();

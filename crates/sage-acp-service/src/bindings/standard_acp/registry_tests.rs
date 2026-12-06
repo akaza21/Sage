@@ -30,7 +30,7 @@ fn characterisation_distinguishes_tested_newer_and_earlier_admitted_versions() {
     write_test_executable(&binary, b"synthetic-agy-characterisation");
 
     let registry = Arc::new(crate::service::registry::BindingRegistry::new(
-        crate::bindings::codex::CodexBindingRegistration::unavailable_for_test(),
+        sage_binding_codex::CodexBindingRegistration::unavailable_for_test(),
     ));
     for (version, expected) in [
         ("1.5.18", Uncharacterised),
@@ -59,7 +59,7 @@ fn characterisation_distinguishes_tested_newer_and_earlier_admitted_versions() {
 fn curated_registry_snapshot(root: &TempRoot, version: &str) -> CapabilitySnapshotV1 {
     let shim = root.0.join("npm").join("opencode.cmd");
     let registry = crate::service::registry::BindingRegistry::new_with_opencode_for_test(
-        crate::bindings::codex::CodexBindingRegistration::unavailable_for_test(),
+        sage_binding_codex::CodexBindingRegistration::unavailable_for_test(),
         OpenCodeBindingRegistration::admitted_for_test(&shim, version),
     );
     let admitted = registry.resolve("opencode-acp").expect("resolve OpenCode");

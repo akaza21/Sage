@@ -14,6 +14,7 @@ mod compactions;
 mod construction;
 mod errors;
 mod goal;
+pub use goal::GoalResultError;
 mod hook_runs;
 mod mcp;
 pub(crate) use mcp::{McpListAnswer, McpTracking, unbounded_mcp_list};

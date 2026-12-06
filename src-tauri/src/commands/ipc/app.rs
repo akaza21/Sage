@@ -2,7 +2,7 @@ macro_rules! app_commands {
     ($next:ident [$($commands:tt)*] $($rest:tt)*) => {
         $next!([$($commands)*
             #[cfg(windows)]
-            crate::window_frame::set_window_caption_controls,
+            crate::window::frame::set_window_caption_controls,
             crate::user_terminal::ipc::terminal_create,
             crate::user_terminal::ipc::terminal_write,
             crate::user_terminal::ipc::terminal_resize,

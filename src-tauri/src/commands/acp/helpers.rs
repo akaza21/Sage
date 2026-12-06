@@ -269,7 +269,7 @@ pub(super) fn refuse_archived_chat(
     project_id: &SageProjectId,
     chat_id: &SageChatId,
 ) -> Result<(), AcpIpcError> {
-    match crate::chat_archive::is_archived_chat(
+    match crate::chat::archive::is_archived_chat(
         &state.database.connection(),
         project_id.as_str(),
         chat_id.as_str(),

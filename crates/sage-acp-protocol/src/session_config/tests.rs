@@ -201,15 +201,16 @@ fn an_unsupported_option_is_never_settable() {
         true,
     )
     .unwrap();
-    assert_eq!(
-        config.validate_value(
+    let err = config
+        .validate_value(
             "x",
             &ConfigValue::Select {
-                value: ConfigId::new("value", "a").unwrap()
-            }
-        ),
-        Err("session config value not advertised".into())
-    );
+                value: ConfigId::new("value", "a").unwrap(),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err, SessionConfigError::ValueNotAdvertised);
+    assert_eq!(err.to_string(), "session config value not advertised");
 }
 
 #[test]
@@ -274,10 +275,9 @@ fn config_budget_counts_only_admitted_canonical_fields() {
             })
         })
         .collect::<Vec<_>>();
-    assert_eq!(
-        SessionConfig::from_wire(&json!({"configOptions": admitted}), true),
-        Err("session config byte limit exceeded".into())
-    );
+    let err = SessionConfig::from_wire(&json!({"configOptions": admitted}), true).unwrap_err();
+    assert_eq!(err, SessionConfigError::ByteLimitExceeded);
+    assert_eq!(err.to_string(), "session config byte limit exceeded");
 }
 
 #[test]

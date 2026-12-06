@@ -3,14 +3,12 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
-use crate::{
-    bindings::codex::{
-        CodexAuthDeadline, CodexAuthOutcome, CodexAuthProtocol, CodexBindingRegistration,
-        CodexDiscoveryRunError, CodexProjectRootAuthority, NativeApiKey, NativeBrowser,
-        ProductionAuthTransport, run_account_protocol, run_api_key_protocol, run_login_protocol,
-        run_logout_protocol,
-    },
-    ipc::{CodexAuthPhase, CodexAuthResponse, CodexAuthScope},
+use crate::ipc::{CodexAuthPhase, CodexAuthResponse, CodexAuthScope};
+use sage_binding_codex::{
+    CodexAuthDeadline, CodexAuthOutcome, CodexAuthProtocol, CodexBindingRegistration,
+    CodexDiscoveryRunError, CodexProjectRootAuthority, NativeApiKey, NativeBrowser,
+    ProductionAuthTransport, run_account_protocol, run_api_key_protocol, run_login_protocol,
+    run_logout_protocol,
 };
 
 use super::codex_operation::{CodexOperationGate, PreparedCodexOperation};
@@ -134,13 +132,11 @@ impl CodexAuthManager {
         active: &super::codex_operation::ActiveCodexOperation,
     ) -> Result<CodexAuthResponse, CodexDiscoveryRunError> {
         let binding = self.registration.refresh().map_err(|error| match error {
-            crate::bindings::codex::CodexAdmissionUnavailable::Drift => {
-                CodexDiscoveryRunError::Drift
-            }
-            crate::bindings::codex::CodexAdmissionUnavailable::Projection(_) => {
+            sage_binding_codex::CodexAdmissionUnavailable::Drift => CodexDiscoveryRunError::Drift,
+            sage_binding_codex::CodexAdmissionUnavailable::Projection(_) => {
                 CodexDiscoveryRunError::CapabilityProjectionUnavailable
             }
-            crate::bindings::codex::CodexAdmissionUnavailable::IndependentAdmission => {
+            sage_binding_codex::CodexAdmissionUnavailable::IndependentAdmission => {
                 CodexDiscoveryRunError::BindingUnavailable
             }
         })?;
@@ -291,15 +287,12 @@ fn response(scope: CodexAuthScope, state: AuthState) -> CodexAuthResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        bindings::codex::{CodexDiscoveryDeadline, startup_codex_binding_registration},
-        ipc::GetCodexDiscoveryRequest,
-        service::codex_discovery::CodexDiscoveryManager,
-    };
+    use crate::{ipc::GetCodexDiscoveryRequest, service::codex_discovery::CodexDiscoveryManager};
     use sage_acp_protocol::{
         contract::{ProjectGeneration, SageProjectId, SageRootId},
         intent::BindingId,
     };
+    use sage_binding_codex::{CodexDiscoveryDeadline, startup_codex_binding_registration};
     use sage_project::ProjectRootAuthority;
     use std::path::Path;
 

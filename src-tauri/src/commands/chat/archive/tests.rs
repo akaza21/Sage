@@ -1,6 +1,6 @@
-use crate::chat_lifecycle::create::ChatCreateStore;
+use crate::chat::lifecycle::create::ChatCreateStore;
 use crate::project_registry::create::ProjectCreateStore;
-use crate::workbench_persistence::store::WorkbenchStore;
+use crate::workbench::persistence::store::WorkbenchStore;
 use sage_acp_service::chat_queue::ChatQueueStore;
 use std::fs;
 

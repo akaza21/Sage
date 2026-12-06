@@ -42,11 +42,11 @@ fn handle_exit_request(
 
 pub(crate) fn handle_run_event(app_handle: &AppHandle, event: RunEvent) {
     if let RunEvent::WindowEvent { label, event, .. } = &event {
-        crate::window_memory::handle_window_event(app_handle, label, event);
-        crate::window_placement::handle_window_event(app_handle, label, event);
+        crate::window::memory::handle_window_event(app_handle, label, event);
+        crate::window::placement::handle_window_event(app_handle, label, event);
         #[cfg(windows)]
         {
-            crate::window_frame::handle_window_event(app_handle, label, event);
+            crate::window::frame::handle_window_event(app_handle, label, event);
         }
     }
     if matches!(
@@ -66,7 +66,7 @@ pub(crate) fn handle_run_event(app_handle: &AppHandle, event: RunEvent) {
             warn!(?error, "terminal app-exit cleanup remains unsettled");
         }
         if matches!(&event, RunEvent::Exit) {
-            crate::window_placement::flush_on_exit(app_handle);
+            crate::window::placement::flush_on_exit(app_handle);
             let state = app_handle.state::<AppState>();
             if state.acp.shutdown_blocking().is_ok()
                 && let Err(error) = state.database.purge_side_chats()

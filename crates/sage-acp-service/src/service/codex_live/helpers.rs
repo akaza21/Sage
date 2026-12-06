@@ -89,7 +89,7 @@ pub(super) fn observe_runner(
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take()
             {
-                active.settle(Err(crate::bindings::codex::CodexDiscoveryRunError::Cleanup));
+                active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
             }
         } else if let Some(active) = active
             .lock()
@@ -124,10 +124,10 @@ pub(in crate::service) fn observe_runner_failure_for_test(
 }
 
 pub(super) fn map_gate_error(
-    error: crate::bindings::codex::CodexDiscoveryRunError,
+    error: sage_binding_codex::CodexDiscoveryRunError,
 ) -> CodexSessionError {
     match error {
-        crate::bindings::codex::CodexDiscoveryRunError::Busy => CodexSessionError::Capacity,
+        sage_binding_codex::CodexDiscoveryRunError::Busy => CodexSessionError::Capacity,
         _ => CodexSessionError::Recovery,
     }
 }
