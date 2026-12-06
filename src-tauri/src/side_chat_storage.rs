@@ -33,7 +33,7 @@ pub(crate) fn validate_parent(
 }
 
 pub(crate) fn is_temporary(connection: &rusqlite::Connection, chat_id: &str) -> AppResult<bool> {
-    connection.query_row("SELECT EXISTS(SELECT 1 FROM workbench_tabs WHERE id=?1 AND kind='chat' AND json_extract(metadata_json,'$.ephemeral')=1)", [chat_id], |row| row.get(0)).db()
+    crate::acp::store::chat_fork::is_temporary(connection, chat_id).db()
 }
 
 pub(crate) fn refuse_persistence(

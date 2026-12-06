@@ -1,7 +1,8 @@
 use serde_json::{Value, json};
 
 use crate::acp::{
-    fixture::generated_cases::FrozenCase, migration::tests::fixture_insufficient_space_observation,
+    fixture::generated_cases::FrozenCase,
+    migration::fixture_observation::fixture_insufficient_space_observation,
 };
 
 pub(in crate::acp::fixture) struct PlatformObligation {
@@ -45,7 +46,7 @@ pub(in crate::acp::fixture) const PLATFORM_OBLIGATIONS: &[PlatformObligation] =
     WINDOWS_ONLY_MIGRATION_OBLIGATIONS;
 
 #[cfg(windows)]
-use crate::acp::migration::tests::{
+use crate::acp::migration::fixture_observation::{
     FIXTURE_RETIREMENT_FAILPOINTS, fixture_backup_failpoint_observation,
     fixture_retirement_observation,
 };

@@ -3221,6 +3221,7 @@ dependencies = [
  "rustls",
  "sage-acp-core",
  "sage-acp-protocol",
+ "sage-acp-store",
  "sage-core",
  "sage-db",
  "sage-dev-bridge",
@@ -3245,7 +3246,6 @@ dependencies = [
  "toml 0.8.2",
  "tracing",
  "tracing-subscriber",
- "unicode-segmentation",
  "ureq",
  "url",
  "uuid",
@@ -3296,6 +3296,32 @@ dependencies = [
  "sha2",
  "thiserror 2.0.19",
  "uuid",
+]
+
+[[package]]
+name = "sage-acp-store"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "libc",
+ "rusqlite",
+ "sage-acp-core",
+ "sage-acp-protocol",
+ "sage-core",
+ "sage-db",
+ "sage-domain",
+ "sage-images",
+ "sage-project",
+ "sage-test-support",
+ "sage-workspace",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.19",
+ "tracing",
+ "unicode-segmentation",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

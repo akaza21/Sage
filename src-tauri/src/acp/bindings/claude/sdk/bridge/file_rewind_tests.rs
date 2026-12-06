@@ -16,7 +16,8 @@ use crate::acp::{
         AcpService,
         file_rewind::{FileRewindFailure, RESTORED_NOT_CUT, plan, restore_then_cut, staged_error},
     },
-    store::{AdapterStoreOwner, agent_writes, turn_undo::fixture::Fixture},
+    store::{AdapterStoreOwner, agent_writes},
+    tests::store::turn_undo::fixture::Fixture,
     transcript_quote::Prompt,
 };
 use crate::project_registry::ProjectRegistryStore;

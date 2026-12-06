@@ -11,7 +11,8 @@ use crate::acp::{
         AcpService,
         file_rewind::{RESTORED_NOT_CUT, RESTORED_RECOVERING},
     },
-    store::{AdapterStoreOwner, TurnUndoneCommand, agent_writes, rewind_tests::history},
+    store::{AdapterStoreOwner, TurnUndoneCommand, agent_writes},
+    tests::store::rewind::history,
     transcript_quote::Prompt,
 };
 use crate::project_registry::ProjectRegistryStore;
@@ -44,7 +45,7 @@ struct Written {
 fn written(on_disk: &str, claude: &str, legacy: bool) -> Written {
     // The service starts first: its startup recovery would settle a
     // runtime it does not run, as in `running`.
-    use crate::acp::store::turn_undo::fixture::{CAPABILITIES, Fixture};
+    use crate::acp::tests::store::turn_undo::fixture::{CAPABILITIES, Fixture};
     let rewind = crate::acp::bindings::claude::sdk::rewind_capability(claude);
     let mut capabilities: sage_acp_protocol::intent::CapabilitySnapshotV1 =
         serde_json::from_str(CAPABILITIES).unwrap();

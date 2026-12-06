@@ -151,7 +151,9 @@ fn recount(database: &Database) -> Usage {
         )
         .unwrap();
     transaction
-        .execute_batch(include_str!("../acp/migration/ledger.sql"))
+        .execute_batch(include_str!(
+            "../../../crates/sage-acp-store/src/migration/ledger.sql"
+        ))
         .unwrap();
     usage(&transaction)
 }

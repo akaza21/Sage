@@ -55,7 +55,10 @@ mod profile_handoff;
 mod profile_lock;
 mod project_commands;
 mod project_create_commands;
-mod project_migration;
+#[cfg(test)]
+use sage_acp_store::project_migration;
+#[cfg(test)]
+mod project_migration_tests;
 mod project_registry;
 mod repository_batch_commands;
 mod repository_branch_create_commands;

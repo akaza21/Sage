@@ -1,4 +1,4 @@
-pub(crate) mod legacy_welcome;
+pub(crate) use crate::acp::store::legacy_welcome;
 mod store;
 
 use sage_db::error::SqliteResultExt;

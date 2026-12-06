@@ -771,13 +771,16 @@ fn projection_events_are_revision_only_and_positive() {
         "projectionRevision": "1"
     }))
     .unwrap();
-    assert_eq!(event.validate(), Ok(()));
+    assert_eq!(validate_event(&event), Ok(()));
     let zero: ProjectionChangedV1 = serde_json::from_value(json!({
         "projectId": "project-a", "chatId": "chat-a", "sessionId": "session-a",
         "projectionRevision": "0"
     }))
     .unwrap();
-    assert_eq!(zero.validate(), Err(IntentError::InvalidProjectionRevision));
+    assert_eq!(
+        validate_event(&zero),
+        Err(IntentError::InvalidProjectionRevision)
+    );
     assert!(
         serde_json::from_value::<ProjectionChangedV1>(json!({
             "projectId": "project-a", "chatId": "chat-a", "sessionId": "session-a",
@@ -913,4 +916,10 @@ fn native_chat_page_serializes_the_typescript_wire_shape() {
     );
     assert!(value.get("items").is_none());
     assert!(value.get("session").is_none());
+}
+
+fn validate_event(event: &ProjectionChangedV1) -> Result<(), IntentError> {
+    (event.projection_revision.get() > 0)
+        .then_some(())
+        .ok_or(IntentError::InvalidProjectionRevision)
 }

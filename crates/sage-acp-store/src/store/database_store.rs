@@ -1,0 +1,189 @@
+use super::{
+    AcpStore, StoreCommit, StoreError, StoreMutation, StoreMutationResult,
+    adapter_batch::apply_adapter_inbound_batch_in, collect_provider_turn_spends, commit_batch,
+};
+
+pub struct DatabaseAcpStore {
+    pub(super) database: sage_db::database::Database,
+}
+
+impl AcpStore for DatabaseAcpStore {
+    fn commit(&mut self, batch: &[StoreMutation]) -> Result<StoreCommit, StoreError> {
+        let mut connection = self
+            .database
+            .write_connection()
+            .map_err(|_| StoreError::Corrupt("storage recovery required"))?;
+        let committed = commit_batch(&mut connection, batch)?;
+        let (spends, indexed_items) = match batch {
+            [StoreMutation::AdapterInboundBatch(command)] => (
+                collect_provider_turn_spends(&connection, command),
+                collect_terminal_text_items(&connection, command),
+            ),
+            _ => (Vec::new(), Vec::new()),
+        };
+        drop(connection);
+        self.record_spends(&spends);
+        self.record_search_items(&indexed_items);
+        Ok(committed)
+    }
+
+    fn commit_group(
+        &mut self,
+        batches: &[&[StoreMutation]],
+    ) -> Vec<Result<StoreCommit, StoreError>> {
+        if batches.len() <= 1
+            || !batches
+                .iter()
+                .all(|batch| matches!(batch, [StoreMutation::AdapterInboundBatch(_)]))
+        {
+            return batches.iter().map(|batch| self.commit(batch)).collect();
+        }
+        let mut connection = match self.database.write_connection() {
+            Ok(connection) => connection,
+            Err(_) => {
+                return batches
+                    .iter()
+                    .map(|_| Err(StoreError::Corrupt("storage recovery required")))
+                    .collect();
+            }
+        };
+        let transaction = match connection.transaction() {
+            Ok(tx) => tx,
+            Err(_) => {
+                return batches
+                    .iter()
+                    .map(|_| Err(StoreError::CommitUnknown))
+                    .collect();
+            }
+        };
+        let mut outcomes = Vec::with_capacity(batches.len());
+        let mut spends = Vec::new();
+        let mut indexed_items = Vec::new();
+        for batch in batches {
+            let [StoreMutation::AdapterInboundBatch(command)] = batch else {
+                unreachable!("checked above");
+            };
+            let outcome = match transaction.execute_batch("SAVEPOINT group_batch") {
+                Ok(()) => match apply_adapter_inbound_batch_in(&transaction, command) {
+                    Ok(mutation) => {
+                        match transaction.execute_batch("RELEASE SAVEPOINT group_batch") {
+                            Ok(()) => {
+                                spends.extend(collect_provider_turn_spends(&transaction, command));
+                                indexed_items
+                                    .extend(collect_terminal_text_items(&transaction, command));
+                                Ok(StoreCommit {
+                                    projection_revision: mutation.projection_revision,
+                                    results: vec![StoreMutationResult::AdapterBatch(mutation)],
+                                })
+                            }
+                            Err(_) => Err(StoreError::CommitUnknown),
+                        }
+                    }
+                    Err(error) => {
+                        let _ = transaction.execute_batch(
+                            "ROLLBACK TO SAVEPOINT group_batch; RELEASE SAVEPOINT group_batch",
+                        );
+                        Err(error)
+                    }
+                },
+                Err(error) => Err(StoreError::from(error)),
+            };
+            outcomes.push(outcome);
+        }
+        if transaction.commit().is_err() {
+            return outcomes
+                .into_iter()
+                .map(|outcome| match outcome {
+                    Ok(_) => Err(StoreError::CommitUnknown),
+                    Err(error) => Err(error),
+                })
+                .collect();
+        }
+        drop(connection);
+        self.record_spends(&spends);
+        self.record_search_items(&indexed_items);
+        outcomes
+    }
+}
+
+impl super::DatabaseAcpStore {
+    pub fn new(database: sage_db::database::Database) -> Self {
+        Self { database }
+    }
+
+    fn record_spends(&self, spends: &[sage_db::provider_usage::TurnSpendInput]) {
+        if spends.is_empty() {
+            return;
+        }
+        let usage = self.database.provider_usage();
+        for spend in spends {
+            if let Err(error) = usage.record_turn_spend(spend) {
+                tracing::warn!(%error, "failed to record provider turn spend");
+            }
+        }
+    }
+
+    fn record_search_items(&self, items: &[sage_db::chat_search_index::IndexedChatItem]) {
+        if items.is_empty() {
+            return;
+        }
+        let index = self.database.chat_search_index();
+        for item in items {
+            if let Err(error) = index.upsert_item(item) {
+                tracing::warn!(%error, "failed to index finished chat item for search");
+            }
+        }
+    }
+}
+
+fn collect_terminal_text_items(
+    connection: &rusqlite::Connection,
+    command: &super::AdapterInboundBatchCommand,
+) -> Vec<sage_db::chat_search_index::IndexedChatItem> {
+    use rusqlite::{OptionalExtension, params};
+    use sage_acp_protocol::intent::NormalizedPayload;
+
+    let mut out = Vec::new();
+    for event in command.events() {
+        let super::AdapterInboundEvent::Item(item) = event else {
+            continue;
+        };
+        if !item.lifecycle.is_terminal() || item.activity_id.is_some() {
+            continue;
+        }
+        let text = match &item.payload {
+            NormalizedPayload::Text { text } | NormalizedPayload::UserPrompt { text } => {
+                text.as_str()
+            }
+            NormalizedPayload::ExtensionMessage { text, .. } => text.as_str(),
+            _ => continue,
+        };
+        let row: Option<(String, i64, i64)> = connection
+            .query_row(
+                "SELECT id, created_at, ordinal FROM items
+                 WHERE session_id=?1 AND runtime_epoch=?2 AND external_item_id=?3 LIMIT 1",
+                params![
+                    item.session_id.as_str(),
+                    item.runtime_epoch.get() as i64,
+                    item.external_item_id.as_str(),
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        if let Some((item_id, created_at, ordinal)) = row {
+            out.push(sage_db::chat_search_index::IndexedChatItem {
+                item_id,
+                project_id: item.project_id.as_str().to_owned(),
+                chat_id: item.chat_id.as_str().to_owned(),
+                session_id: item.session_id.as_str().to_owned(),
+                turn_id: item.turn_id.as_str().to_owned(),
+                created_at,
+                ordinal,
+                content: text.to_owned(),
+            });
+        }
+    }
+    out
+}

@@ -10,7 +10,8 @@ use sage_db::database::Database;
 use crate::acp::{
     core::runtime::CatalogLane,
     runtime::ProjectionPublisher,
-    store::catalog_capabilities::{CapabilityBounds, CatalogRefresh, refresh_catalog_capabilities},
+    runtime::intersect_capabilities,
+    store::catalog_capabilities::{CatalogRefresh, refresh_catalog_capabilities},
 };
 
 pub(crate) struct CatalogCapabilities {
@@ -54,18 +55,16 @@ impl CatalogCapabilities {
     /// failure drops it until the catalog moves again.
     fn store(&mut self, advertised: CapabilitySnapshotV1) {
         self.awaiting_ready = false;
-        let Ok(mut connection) = self.database.write_connection() else {
+        let Ok(clamped) = intersect_capabilities(&self.curated, &advertised, &self.policy) else {
             return;
         };
-        let bounds = CapabilityBounds {
-            curated: &self.curated,
-            policy: &self.policy,
+        let Ok(mut connection) = self.database.write_connection() else {
+            return;
         };
         let result = refresh_catalog_capabilities(
             &mut connection,
             &self.owner,
-            bounds,
-            &advertised,
+            &clamped,
             sage_core::time::now_millis(),
         );
         drop(connection);
@@ -118,7 +117,8 @@ mod tests {
 
     #[test]
     fn a_change_refused_while_starting_is_kept_until_a_ready_store_takes_it() {
-        let (database, owner, negotiated, complete) = crate::acp::store::activating_fixture();
+        let (database, owner, negotiated, complete) =
+            crate::acp::store_fixtures::activating_fixture();
         let session = owner.session_id.as_str().to_owned();
         let stored = || -> String {
             database

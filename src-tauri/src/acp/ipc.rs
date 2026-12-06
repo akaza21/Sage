@@ -332,31 +332,7 @@ pub struct AcpMutationResponse {
     pub projection: AcpChatPage,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ProjectionChangedV1 {
-    pub project_id: SageProjectId,
-    pub chat_id: SageChatId,
-    pub session_id: SageAgentSessionId,
-    pub projection_revision: ProjectionRevision,
-    /// Child-transcript invalidation epoch (see `AcpChatPage`). It never
-    /// moves `projection_revision`, the optimistic-concurrency token.
-    #[serde(default, skip_serializing_if = "is_zero_epoch")]
-    pub child_projection_epoch: u64,
-}
-
-fn is_zero_epoch(epoch: &u64) -> bool {
-    *epoch == 0
-}
-
-#[cfg(test)]
-impl ProjectionChangedV1 {
-    pub fn validate(&self) -> Result<(), IntentError> {
-        (self.projection_revision.get() > 0)
-            .then_some(())
-            .ok_or(IntentError::InvalidProjectionRevision)
-    }
-}
+pub use crate::acp::store::projection_delta::ProjectionChangedV1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

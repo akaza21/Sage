@@ -566,7 +566,8 @@ impl HarnessAdapter for FakeAdapter {
     fn capabilities(&self) -> Option<CapabilitySnapshotV1> {
         self.shared.0.lock().unwrap().file_preview.then(|| {
             let mut capabilities: CapabilitySnapshotV1 =
-                serde_json::from_str(crate::acp::store::turn_undo::fixture::CAPABILITIES).unwrap();
+                serde_json::from_str(crate::acp::tests::store::turn_undo::fixture::CAPABILITIES)
+                    .unwrap();
             capabilities.rewind.effects.file_preview = true;
             capabilities
         })

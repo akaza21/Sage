@@ -1,0 +1,47 @@
+[package]
+name = "sage-acp-store"
+description = "Durable ACP store: SQLite schema migrations, transcript projection, session config and restart recovery."
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+rusqlite.workspace = true
+sage-acp-core.workspace = true
+sage-acp-protocol.workspace = true
+sage-core.workspace = true
+sage-db.workspace = true
+sage-domain.workspace = true
+sage-images.workspace = true
+sage-project.workspace = true
+sage-workspace.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+unicode-segmentation.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+sage-acp-core = { workspace = true, features = ["test-support"] }
+sage-acp-protocol = { workspace = true, features = ["test-support"] }
+sage-db = { workspace = true, features = ["test-support"] }
+sage-test-support.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[features]
+fixture = []
+test-support = ["sage-acp-core/test-support", "sage-acp-protocol/test-support"]

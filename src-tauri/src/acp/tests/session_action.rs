@@ -23,7 +23,8 @@ fn an_action_turn_keeps_its_action_beside_the_prompt_text() {
             rusqlite::params![payload, payload.len() as i64],
         )
         .unwrap();
-    let metadata = crate::acp::transcript_quote::load_prompt_metadata(&connection, "turn").unwrap();
+    let metadata =
+        crate::acp::store::prompt_metadata::load_prompt_metadata(&connection, "turn").unwrap();
     assert_eq!(
         metadata.session_action,
         Some(serde_json::to_value(&action).unwrap())
@@ -51,7 +52,7 @@ fn a_stored_action_this_build_does_not_run_still_loads_as_stored() {
             rusqlite::params![payload, payload.len() as i64],
         )
         .unwrap();
-    let action = crate::acp::transcript_quote::load_prompt_metadata(&connection, "turn")
+    let action = crate::acp::store::prompt_metadata::load_prompt_metadata(&connection, "turn")
         .unwrap()
         .session_action;
     assert_eq!(
