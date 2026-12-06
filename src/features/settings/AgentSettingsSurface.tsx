@@ -27,6 +27,7 @@ const AGENT_PAGE_MAP: Partial<Record<SettingsPageId, AgentSettingsPage>> = {
   voice: "Voice",
   browser: "Browser",
   passwords: "Passwords",
+  resources: "Resources",
   data: "Data",
 };
 

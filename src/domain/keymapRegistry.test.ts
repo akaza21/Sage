@@ -7,7 +7,7 @@ import {
   matchesPlatformChord,
 } from "./keymapRegistry";
 import { KEYMAP_DESCRIPTIONS } from "./keymapDescriptions";
-import { EDITOR_EDITING_BINDINGS } from "./settingsNavigation";
+import { EDITOR_EDITING_BINDINGS } from "./editorKeymapBindings";
 
 it.each([
   ["toggleWindowMode", "e", true, false],

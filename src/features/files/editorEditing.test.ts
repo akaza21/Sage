@@ -11,7 +11,7 @@ import {
   matchesPlatformChord,
   type KeymapBinding,
 } from "../../domain/keymapRegistry";
-import { EDITOR_EDITING_BINDINGS } from "../../domain/settingsNavigation";
+import { EDITOR_EDITING_BINDINGS } from "../../domain/editorKeymapBindings";
 import type { EditorEditing } from "./editorAppearance";
 import {
   EDITING_KEYS,

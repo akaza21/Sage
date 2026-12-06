@@ -730,6 +730,12 @@
         "reason": "Browser passwords settings page; loads only on Settings > Passwords. Measured 3231 B JS, 728 B CSS."
       },
       {
+        "entry": "src/features/settings/SettingsResourcesPage.tsx",
+        "maxGzipBytes": 4200,
+        "maxCssGzipBytes": 1600,
+        "reason": "Live CPU, memory, I/O, timeline, and process-tree monitor; loads only on Settings > Resources and sleeps when closed."
+      },
+      {
         "entry": "src/features/settings/SettingsBrowserPage.tsx",
         "maxGzipBytes": 2480,
         "maxCssGzipBytes": 260,

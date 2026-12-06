@@ -150,24 +150,26 @@ impl ResourceMonitor {
 
 impl State {
     fn sample(&mut self) -> ResourceSnapshot {
-        let started = Instant::now();
         let cold = self.cpu_system.is_none()
             || self
                 .last_sampled_at
                 .is_none_or(|at| at.elapsed() > COLD_AFTER);
         let system = self.cpu_system.get_or_insert_with(System::new);
-        system.refresh_processes_specifics(ProcessesToUpdate::All, true, cpu_kind());
-        let elapsed_ms = if cold {
+        let (elapsed_ms, started) = if cold {
+            system.refresh_processes_specifics(ProcessesToUpdate::All, true, cpu_kind());
             std::thread::sleep(PRIME_DELAY);
+            let started = Instant::now();
             system.refresh_processes_specifics(ProcessesToUpdate::All, true, cpu_kind());
             self.tracked.clear();
             self.groups = Default::default();
-            PRIME_DELAY.as_millis() as u64
+            (PRIME_DELAY.as_millis() as u64, started)
         } else {
+            let started = Instant::now();
+            system.refresh_processes_specifics(ProcessesToUpdate::All, true, cpu_kind());
             let since = self
                 .last_sampled_at
                 .map_or(1, |at| at.elapsed().as_millis() as u64);
-            since.clamp(1, MAX_ELAPSED_MS)
+            (since.clamp(1, MAX_ELAPSED_MS), started)
         };
         let mut detail = System::new();
         detail.refresh_processes_specifics(ProcessesToUpdate::All, true, detail_kind());
