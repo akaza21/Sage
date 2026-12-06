@@ -1,5 +1,6 @@
 use super::*;
-use crate::turn_workspace::{capture, freeze_session_for_test};
+use crate::turn_workspace::{capture, freeze_session_for_test, invalidate_active, settle_terminal};
+use sage_core::limits::LIMITS;
 
 fn connection(path: &Path) -> Connection {
     let connection = Connection::open(path).unwrap();
@@ -22,7 +23,7 @@ fn connection(path: &Path) -> Connection {
     if !exists {
         connection
             .execute_batch(include_str!(
-                "../../migrations/019_turn_workspace_changes.sql"
+                "../../../crates/sage-acp-store/migrations/019_turn_workspace_changes.sql"
             ))
             .unwrap();
     }

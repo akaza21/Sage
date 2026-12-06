@@ -194,53 +194,6 @@ pub(crate) fn with_preamble(prompt: Prompt, preamble: &str) -> Result<Prompt, Co
     })
 }
 
-#[derive(Debug, Default, PartialEq)]
-pub(crate) struct PromptMetadata {
-    pub(crate) attached_context: Vec<super::attached_context::AttachedContext>,
-    /// As stored, so an action this build does not run still marks its Turn.
-    pub(crate) session_action: Option<serde_json::Value>,
-    /// The listed command the Turn ran, as stored.
-    pub(crate) command: Option<serde_json::Value>,
-}
-
-pub(crate) fn load_prompt_metadata(
-    connection: &rusqlite::Connection,
-    turn_id: &str,
-) -> Result<PromptMetadata, super::store::StoreError> {
-    use super::store::StoreError;
-    use rusqlite::OptionalExtension;
-    let payload: Option<String> = connection
-        .query_row(
-            concat!(
-            "SELECT CASE WHEN payload_bytes<=262144 THEN payload_json ELSE NULL END FROM items i
-             WHERE i.turn_id=?1 AND i.ordinal=0 AND i.kind='text' AND ",
-            super::store::prompted_turn!("i.session_id", "i.turn_id"),
-            " LIMIT 1"
-        ),
-            [turn_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(payload) = payload else {
-        return Ok(PromptMetadata::default());
-    };
-    let value: serde_json::Value =
-        serde_json::from_str(&payload).map_err(|_| StoreError::Corrupt("prompt context"))?;
-    let field = |name: &str| value.get("payload").and_then(|payload| payload.get(name));
-    let attached_context = match field("attachedContext") {
-        Some(context) => serde_json::from_value::<AttachedContexts>(context.clone())
-            .map_err(|_| StoreError::Corrupt("prompt context bound"))?
-            .as_slice()
-            .to_vec(),
-        None => Vec::new(),
-    };
-    Ok(PromptMetadata {
-        attached_context,
-        session_action: field("sessionAction").cloned(),
-        command: field("command").cloned(),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,10 +260,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            load_prompt_metadata(&connection, "turn")
+            crate::acp::store::prompt_metadata::load_prompt_metadata(&connection, "turn")
                 .unwrap()
                 .attached_context,
-            vec![quote]
+            vec![serde_json::to_value(&quote).unwrap()]
         );
         assert_eq!(effective.user_payload()["text"], "Explain");
     }

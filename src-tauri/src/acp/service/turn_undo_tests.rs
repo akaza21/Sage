@@ -1,6 +1,6 @@
 use crate::acp::{
     bindings::claude::sdk::CLAUDE_SDK_BINDING_ID, service::AcpService,
-    store::turn_undo::fixture::Fixture,
+    tests::store::turn_undo::fixture::Fixture,
 };
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageTurnId},
@@ -11,7 +11,7 @@ use sage_acp_protocol::{
 /// not run.
 fn running(binding: &str) -> (Fixture, AcpService) {
     let mut caps: sage_acp_protocol::intent::CapabilitySnapshotV1 =
-        serde_json::from_str(crate::acp::store::turn_undo::fixture::CAPABILITIES).unwrap();
+        serde_json::from_str(crate::acp::tests::store::turn_undo::fixture::CAPABILITIES).unwrap();
     caps.rewind = crate::acp::bindings::claude::sdk::rewind_capability("2.1.326");
     if binding == "checkpoint-fixture" {
         caps.rewind.effects.files = false;
@@ -84,10 +84,7 @@ fn fork_lineage_does_not_withhold_a_capable_conversation_rewind() {
 
 #[test]
 fn a_pre_upgrade_claude_turn_with_an_attachment_keeps_its_uuid_checkpoint_undo() {
-    use crate::acp::{
-        bindings::claude::sdk,
-        store::{self, rewind_tests::history},
-    };
+    use crate::acp::{bindings::claude::sdk, store, tests::store::rewind::history};
     let (fixture, service) = running(CLAUDE_SDK_BINDING_ID);
     let turn = SageTurnId::parse("turn-00000000-0000-4000-8000-000000000003").unwrap();
     fixture.turn(turn.as_str(), 0);

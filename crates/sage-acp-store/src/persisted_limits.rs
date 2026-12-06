@@ -1,0 +1,4 @@
+pub const MAX_DIRTY_BUFFERS: i64 = 16;
+pub const MAX_TOTAL_DIRTY_BYTES: i64 = 128 * 1024 * 1024;
+pub const MAX_TOTAL_DIRTY_METADATA_BYTES: i64 = 1024 * 1024;
+pub const MAX_RESTORED_TABS: usize = 64;

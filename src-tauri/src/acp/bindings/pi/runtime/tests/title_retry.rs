@@ -91,7 +91,7 @@ fn pi_busy_completion_stays_pending_until_the_next_completed_turn() {
         .lock()
         .unwrap();
     let directory = Directory::new();
-    let (db, intent) = crate::acp::store::title_fixture();
+    let (db, intent) = crate::acp::store_fixtures::title_fixture();
     let admission = Arc::new(TitleAdmission::default());
     let mut titles = scheduler(&db, &admission);
     let mut runtime = directory.runtime("success", &intent);
@@ -121,7 +121,7 @@ fn pi_title_retry_waits_for_a_completion_without_pending_foreground_operations()
         ("native", true),
     ] {
         let directory = Directory::new();
-        let (db, intent) = crate::acp::store::title_fixture();
+        let (db, intent) = crate::acp::store_fixtures::title_fixture();
         let admission = Arc::new(TitleAdmission::default());
         let mut titles = scheduler(&db, &admission);
         let mut runtime =
@@ -207,7 +207,7 @@ fn pi_fast_following_turn_retries_after_preemption_cleanup_and_reuses_the_first_
         .lock()
         .unwrap();
     let directory = Directory::new();
-    let (db, intent) = crate::acp::store::title_fixture();
+    let (db, intent) = crate::acp::store_fixtures::title_fixture();
     let admission = Arc::new(TitleAdmission::default());
     let mut titles = scheduler(&db, &admission);
     let mut runtime = directory.runtime("hang-once", &intent);
@@ -239,7 +239,7 @@ fn pi_real_failure_racing_foreground_preemption_stays_terminal_after_reopen() {
         .unwrap();
     for failure in ["malformed", "nonzero"] {
         let directory = Directory::new();
-        let (db, intent) = crate::acp::store::title_fixture();
+        let (db, intent) = crate::acp::store_fixtures::title_fixture();
         let admission = Arc::new(TitleAdmission::default());
         let mut titles = scheduler(&db, &admission);
         let mut runtime = directory.runtime(failure, &intent);
@@ -263,7 +263,7 @@ fn pi_turn_one_start_runs_immediately_while_turn_is_open_and_completion_is_idemp
         .lock()
         .unwrap();
     let directory = Directory::new();
-    let (db, intent) = crate::acp::store::running_title_fixture();
+    let (db, intent) = crate::acp::store_fixtures::running_title_fixture();
     let admission = Arc::new(TitleAdmission::default());
     let mut titles = scheduler(&db, &admission);
     let mut runtime = directory.runtime("success", &intent);

@@ -126,7 +126,7 @@ pub(crate) fn next_completed(db: &Database, intent: &PumpIntent) -> PumpIntent {
 #[test]
 fn busy_completion_retries_the_first_exchange_after_the_next_turn_even_after_reopen() {
     let admission = Arc::new(TitleAdmission::default());
-    let (db, intent) = crate::acp::store::title_fixture();
+    let (db, intent) = crate::acp::store_fixtures::title_fixture();
     let mut titles = scheduler(&db, &admission);
     let mut live = runtime();
     let foreground = titles.foreground_turn();
@@ -149,7 +149,7 @@ fn busy_completion_retries_the_first_exchange_after_the_next_turn_even_after_reo
 #[test]
 fn preempted_title_retries_after_the_next_turn_and_absorbs_late_previous_replies() {
     let admission = Arc::new(TitleAdmission::default());
-    let (db, intent) = crate::acp::store::title_fixture();
+    let (db, intent) = crate::acp::store_fixtures::title_fixture();
     let mut titles = scheduler(&db, &admission);
     let mut live = runtime();
     titles.completed(&intent, &mut live);
@@ -182,7 +182,7 @@ fn preempted_title_retries_after_the_next_turn_and_absorbs_late_previous_replies
 #[test]
 fn three_foreground_preemptions_stop_durably_with_the_local_title() {
     let admission = Arc::new(TitleAdmission::default());
-    let (db, mut intent) = crate::acp::store::title_fixture();
+    let (db, mut intent) = crate::acp::store_fixtures::title_fixture();
     let mut live = runtime();
     for attempt in 0..3 {
         let mut titles = scheduler(&db, &admission);
@@ -210,7 +210,7 @@ fn three_foreground_preemptions_stop_durably_with_the_local_title() {
 fn failed_title_claim_stops_even_when_fact_capacity_becomes_available() {
     for global in [false, true] {
         let admission = Arc::new(TitleAdmission::default());
-        let (db, intent) = crate::acp::store::title_fixture();
+        let (db, intent) = crate::acp::store_fixtures::title_fixture();
         let mut titles = scheduler(&db, &admission);
         let mut live = runtime();
         let foreground = titles.foreground_turn();
@@ -252,7 +252,7 @@ fn failed_title_claim_stops_even_when_fact_capacity_becomes_available() {
 fn timeout_rejection_and_malformed_output_are_terminal_even_after_reopen() {
     for failure in ["timeout", "rejection", "malformed"] {
         let admission = Arc::new(TitleAdmission::default());
-        let (db, intent) = crate::acp::store::title_fixture();
+        let (db, intent) = crate::acp::store_fixtures::title_fixture();
         let mut titles = scheduler(&db, &admission);
         let mut live = runtime();
         titles.completed(&intent, &mut live);
@@ -295,12 +295,12 @@ fn timeout_rejection_and_malformed_output_are_terminal_even_after_reopen() {
 fn title_scheduler_saturation_timeout_exit_and_preemption_preserve_local_titles_and_release_capacity()
  {
     let admission = Arc::new(TitleAdmission::default());
-    let (db, intent) = crate::acp::store::title_fixture();
+    let (db, intent) = crate::acp::store_fixtures::title_fixture();
     let mut first = scheduler(&db, &admission);
     let mut live = runtime();
     first.completed(&intent, &mut live);
     assert!(first.pending());
-    let (other_db, other_intent) = crate::acp::store::title_fixture();
+    let (other_db, other_intent) = crate::acp::store_fixtures::title_fixture();
     let mut busy = scheduler(&other_db, &admission);
     let mut other = runtime();
     busy.completed(&other_intent, &mut other);
@@ -317,7 +317,7 @@ fn title_scheduler_saturation_timeout_exit_and_preemption_preserve_local_titles_
     finish(&mut reopened, &mut other);
     assert_eq!(shown(&other_db), "Chat: Investigate empty sidebar chats");
     for failure in ["timeout", "process exit", "foreground"] {
-        let (db, intent) = crate::acp::store::title_fixture();
+        let (db, intent) = crate::acp::store_fixtures::title_fixture();
         let mut titles = scheduler(&db, &admission);
         let mut live = runtime();
         titles.completed(&intent, &mut live);
@@ -339,7 +339,7 @@ fn title_scheduler_saturation_timeout_exit_and_preemption_preserve_local_titles_
         finish(&mut titles, &mut live);
         assert_eq!(shown(&db), "Chat: Prompt fallback");
     }
-    let (db, intent) = crate::acp::store::title_fixture();
+    let (db, intent) = crate::acp::store_fixtures::title_fixture();
     let mut titles = scheduler(&db, &admission);
     let mut live = runtime();
     titles.completed(&intent, &mut live);
@@ -351,7 +351,7 @@ fn title_scheduler_saturation_timeout_exit_and_preemption_preserve_local_titles_
 #[test]
 fn turn_one_start_schedules_codex_title_immediately_while_foreground_turn_is_running() {
     let admission = Arc::new(TitleAdmission::default());
-    let (db, intent) = crate::acp::store::running_title_fixture();
+    let (db, intent) = crate::acp::store_fixtures::running_title_fixture();
     let mut titles = scheduler(&db, &admission);
     let mut live = runtime();
     let _foreground = titles.foreground_turn();
@@ -387,7 +387,7 @@ fn turn_one_start_schedules_codex_title_immediately_while_foreground_turn_is_run
 #[test]
 fn turn_one_start_never_overwrites_a_manual_rename_and_completion_stays_idempotent() {
     let admission = Arc::new(TitleAdmission::default());
-    let (db, intent) = crate::acp::store::running_title_fixture();
+    let (db, intent) = crate::acp::store_fixtures::running_title_fixture();
     let mut titles = scheduler(&db, &admission);
     let mut live = runtime();
     let _foreground = titles.foreground_turn();

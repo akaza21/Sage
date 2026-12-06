@@ -1,7 +1,6 @@
 use super::{head_continuation::restarts_after_undo, *};
-use crate::acp::store::{
-    RestartSessionCommand, restart_undone_session, turn_undo::fixture::Fixture,
-};
+use crate::acp::store::{RestartSessionCommand, restart_undone_session};
+use crate::acp::tests::store::turn_undo::fixture::Fixture;
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
 
 #[test]

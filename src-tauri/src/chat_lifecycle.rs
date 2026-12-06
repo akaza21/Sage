@@ -1,54 +1,25 @@
 use rusqlite::{OptionalExtension, params};
 use sage_db::error::SqliteResultExt;
-mod auto_title;
 pub(crate) mod create;
-mod title_source;
-use crate::acp::core::session_title::is_chat_title_trim_character;
-pub(crate) use auto_title::{auto_title_first_prompt_in, generated_title};
 pub(crate) use create::insert_new_chat;
+pub use sage_acp_store::chat_title::MAX_CHAT_TITLE_BYTES;
+pub(crate) use sage_acp_store::chat_title::{
+    CHAT_TITLE_PREFIX, ChatTitleSource, SIDE_CHAT_ID_PREFIX, auto_title_first_prompt_in,
+    canonical_chat_title, chat_display_title, generated_title, harness_title,
+    placeholder_chat_title,
+};
+#[cfg(test)]
+pub(crate) use sage_acp_store::chat_title::{apply_harness_title_in, clear_harness_title_in};
 use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,
-};
-pub(crate) use title_source::{
-    ChatTitleSource, SIDE_CHAT_ID_PREFIX, apply_harness_title_in, clear_harness_title_in,
-    harness_title, placeholder_chat_title,
 };
 
 use crate::{workbench_persistence::persist_layout_in, workbench_restore::validate_tab_projection};
 use sage_db::database::Database;
 use sage_domain::chat::RenameChatRequest;
 
-pub const MAX_CHAT_TITLE_BYTES: usize = 128;
 const MAX_CHAT_ID_BYTES: usize = 512;
-
-/// Every stored Chat title starts with this; the UI shows what follows.
-pub(crate) const CHAT_TITLE_PREFIX: &str = "Chat: ";
-
-/// The title the user sees and named the Chat, without the stored prefix.
-pub(crate) fn chat_display_title(stored: &str) -> &str {
-    stored.strip_prefix(CHAT_TITLE_PREFIX).unwrap_or(stored)
-}
-
-pub(crate) fn canonical_chat_title(input: &str) -> AppResult<String> {
-    let title = input.trim_matches(is_chat_title_trim_character);
-    if title.is_empty() {
-        return Err(AppError::InvalidRequest(
-            "Chat title must not be empty after trimming".into(),
-        ));
-    }
-    if title.len() > MAX_CHAT_TITLE_BYTES {
-        return Err(AppError::ResourceLimit(format!(
-            "Chat title may contain at most {MAX_CHAT_TITLE_BYTES} UTF-8 bytes"
-        )));
-    }
-    if title.chars().any(char::is_control) {
-        return Err(AppError::InvalidRequest(
-            "Chat title must not contain control characters".into(),
-        ));
-    }
-    Ok(format!("{CHAT_TITLE_PREFIX}{title}"))
-}
 
 pub(crate) fn validate_chat_identifier(label: &str, value: &str) -> AppResult<()> {
     if value.is_empty() || value.len() > MAX_CHAT_ID_BYTES || value.chars().any(char::is_control) {
@@ -227,3 +198,5 @@ fn require_one(changed: usize, message: &str) -> AppResult<()> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod title_source_tests;

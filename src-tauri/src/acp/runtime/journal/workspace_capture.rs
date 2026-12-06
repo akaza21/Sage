@@ -136,7 +136,6 @@ fn owner(mutation: &StoreMutation) -> Option<(&SageProjectId, &SageChatId)> {
         | StoreMutation::BeginSend(c)
         | StoreMutation::OpenHarnessTurn(c)
         | StoreMutation::ObserveSend { command: c, .. } => Some((&c.project_id, &c.chat_id)),
-        #[cfg(test)]
         StoreMutation::TurnTerminal { command: c, .. } => Some((&c.project_id, &c.chat_id)),
         StoreMutation::BeginCancel(c) => Some((&c.turn.project_id, &c.turn.chat_id)),
         StoreMutation::StartSession(c) => Some((&c.project_id, &c.chat_id)),
@@ -149,9 +148,7 @@ fn owner(mutation: &StoreMutation) -> Option<(&SageProjectId, &SageChatId)> {
         StoreMutation::ParkSession(c) => Some((&c.project_id, &c.chat_id)),
         StoreMutation::ReceivePermission { intent: c, .. } => Some((&c.project_id, &c.chat_id)),
         StoreMutation::RequestState(c) => Some((&c.project_id, &c.chat_id)),
-        #[cfg(test)]
         StoreMutation::ItemIngress(c) => Some((&c.project_id, &c.chat_id)),
-        #[cfg(test)]
         StoreMutation::ActivityIngress(c) => Some((&c.project_id, &c.chat_id)),
         StoreMutation::AdapterInboundBatch(c) => Some((&c.owner().project_id, &c.owner().chat_id)),
         StoreMutation::RecoverRuntimeAfterZero(c) => Some((&c.project_id, &c.chat_id)),

@@ -33,14 +33,19 @@ mod directory;
 mod history;
 mod ledger;
 mod terminal_capture;
+pub(crate) use crate::acp::store::workspace_settle::{
+    TurnWorkspaceChange, TurnWorkspaceChanges, TurnWorkspaceOperation,
+};
 // A durable failure marker distinguishes missing evidence from unsupported workspaces.
 const FAILED_BASELINE_JSON: &str = r#"{"captureFailed":true}"#;
+pub(crate) use crate::acp::store::workspace_settle::invalidate_active;
+#[cfg(test)]
+pub(crate) use crate::acp::store::workspace_settle::settle_terminal;
 #[cfg(test)]
 pub(crate) use capture::capture;
 pub(crate) use capture::{BaselineCapture, capture_after, capture_baseline};
 pub(crate) use ledger::{
-    forget_unprepared, invalidate_active, load, publish_baseline, publish_baseline_failure,
-    remember, settle_terminal,
+    forget_unprepared, load, publish_baseline, publish_baseline_failure, remember,
 };
 pub(crate) use terminal_capture::discard_rejected_staging;
 #[cfg(test)]
@@ -75,46 +80,6 @@ pub(crate) struct WorkspaceMark {
     committed: BTreeMap<String, TurnWorkspaceOperation>,
     #[serde(default)]
     terminal_presence: BTreeMap<String, bool>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum TurnWorkspaceOperation {
-    Created,
-    Updated,
-    Deleted,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct TurnWorkspaceChange {
-    pub(crate) relative_path: String,
-    pub(crate) operation: TurnWorkspaceOperation,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct TurnWorkspaceChanges {
-    pub(crate) tracked: bool,
-    pub(crate) truncated: bool,
-    pub(crate) changes: Vec<TurnWorkspaceChange>,
-}
-
-impl TurnWorkspaceChanges {
-    pub(crate) fn incomplete() -> Self {
-        Self {
-            truncated: true,
-            ..Self::untracked()
-        }
-    }
-
-    pub(crate) fn untracked() -> Self {
-        Self {
-            tracked: false,
-            truncated: false,
-            changes: Vec::new(),
-        }
-    }
 }
 
 /// Parses `git status --porcelain=v1 -z --no-renames` into a bounded mark.

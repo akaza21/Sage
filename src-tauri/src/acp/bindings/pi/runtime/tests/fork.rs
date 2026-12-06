@@ -6,7 +6,7 @@ const COPY: &str = "2026-11-11T10-05-00-000Z_019a2b3c-0000-7f00-8a9b-0c1d2e3f4a5
 
 #[test]
 fn admitted_context_and_steering_fork_the_exact_native_entry() {
-    use crate::acp::store::rewind_tests::history;
+    use crate::acp::tests::store::rewind::history;
     use sage_acp_protocol::session_control::SessionControl;
     for prompt in [
         Prompt::new("prompt", "Repeat").unwrap(),

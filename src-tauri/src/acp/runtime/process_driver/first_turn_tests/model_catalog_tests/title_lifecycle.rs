@@ -156,7 +156,7 @@ fn title_lifecycle(scenario: Scenario) {
         let WorkerReply::Prepared(turn_id) = prepare.recv().unwrap().unwrap() else { panic!("prepared") };
         // Hold shared title capacity during Turn 1 so Turn 1 start defers to
         // pending and completion exercises the post-completion fallback path.
-        let (other_db, other_intent) = crate::acp::store::title_fixture();
+        let (other_db, other_intent) = crate::acp::store_fixtures::title_fixture();
         let mut blocker = TitleScheduler::new(other_db,fixture.publisher.clone(),TitleCapability::GenerateIsolated,Arc::clone(&admission));
         let mut blocker_adapter = ready_runtime(&fixture.external_session);
         blocker.completed(&other_intent, &mut blocker_adapter);
@@ -170,7 +170,7 @@ fn title_lifecycle(scenario: Scenario) {
         }
         let FirstTurnWorkerState::Active(mut active) = state else { panic!("active") };
         if matches!(scenario, Scenario::ForegroundAlreadyActive) {
-            let (db, intent) = crate::acp::store::title_fixture();
+            let (db, intent) = crate::acp::store_fixtures::title_fixture();
             let mut other = TitleScheduler::new(db.clone(),fixture.publisher.clone(),TitleCapability::GenerateIsolated,Arc::clone(&admission));
             let mut adapter = ready_runtime(&fixture.external_session);
             other.completed(&intent, &mut adapter);
@@ -369,7 +369,7 @@ fn title_lifecycle(scenario: Scenario) {
             assert!(retained.is_none(), "cleanup deadline supervises the unfinished foreground turn");
             let title:String=fixture.database.connection().query_row("SELECT title FROM chats WHERE id='chat-first-turn'",[],|r|r.get(0)).unwrap();
             assert_eq!(title,"Chat: Look into why the sidebar shows");
-            let (db,intent)=crate::acp::store::title_fixture();
+            let (db,intent)=crate::acp::store_fixtures::title_fixture();
             let mut next=TitleScheduler::new(db,fixture.publisher.clone(),TitleCapability::GenerateIsolated,admission);
             let mut adapter=ready_runtime(&fixture.external_session);
             next.completed(&intent,&mut adapter);

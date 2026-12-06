@@ -82,7 +82,7 @@ export async function acpTransportParityErrors(root) {
     ).catch(() => ""),
     await readSources(root, "crates/sage-acp-protocol/src/intent", [".rs"]),
     await readFile(
-      path.join(root, "src-tauri/src/acp/projection.rs"),
+      path.join(root, "crates/sage-acp-store/src/projection.rs"),
       "utf8",
     ).catch(() => ""),
   ].join("\n");

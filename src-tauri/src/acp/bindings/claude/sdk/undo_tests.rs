@@ -3,7 +3,8 @@ use super::{
     transcript::{self, TranscriptError},
 };
 use crate::acp::{
-    store::{self, StoreError, TurnUndoneCommand, turn_undo::fixture::Fixture},
+    store::{self, StoreError, TurnUndoneCommand},
+    tests::store::turn_undo::fixture::{self, Fixture},
     transcript_quote::Prompt,
 };
 use sage_acp_protocol::{
@@ -82,7 +83,7 @@ struct Chat {
 
 impl Chat {
     fn new(two_turns: bool) -> Self {
-        let capabilities = store::turn_undo::fixture::CAPABILITIES.replace("pending", "fixture");
+        let capabilities = fixture::CAPABILITIES.replace("pending", "fixture");
         let fixture = Fixture::with_thread(super::CLAUDE_SDK_BINDING_ID, SESSION, &capabilities);
         fixture.run();
         fixture.turn(FIRST, 0);
@@ -181,8 +182,7 @@ impl Chat {
                 binding_digest: DIGEST.into(),
                 artifact_digest: DIGEST.into(),
                 external_session_id: ExternalId::new("externalSessionId", external).unwrap(),
-                capabilities_json: store::turn_undo::fixture::CAPABILITIES
-                    .replace("pending", "fixture"),
+                capabilities_json: fixture::CAPABILITIES.replace("pending", "fixture"),
                 now_millis: 90,
             },
         )

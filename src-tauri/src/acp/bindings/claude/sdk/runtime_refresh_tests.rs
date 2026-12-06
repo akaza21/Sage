@@ -187,7 +187,7 @@ struct Tracked {
 
 #[cfg(feature = "acp-fixture")]
 fn tracked() -> Tracked {
-    let (database, intent) = crate::acp::store::title_fixture();
+    let (database, intent) = crate::acp::store_fixtures::title_fixture();
     let claude = ready();
     let advertised = claude.capabilities().unwrap();
     assert!(!advertised.goal.set, "the first catalog lists no /goal");

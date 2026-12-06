@@ -33,6 +33,7 @@ pub mod runtime;
 pub mod sanitize;
 pub mod session_action;
 pub mod session_title;
+pub mod terminal_detail;
 pub mod title_admission;
 pub mod title_process;
 pub mod transport;

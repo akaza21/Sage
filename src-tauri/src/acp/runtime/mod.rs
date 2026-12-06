@@ -51,7 +51,7 @@ pub(crate) mod prompt_diagnostics;
 mod runtime_host;
 mod session_coordinator;
 pub(crate) mod shared_host;
-pub(crate) mod terminal_detail;
+pub(crate) use sage_acp_core::terminal_detail;
 
 pub(crate) use coordinator::{
     ActiveDispatch, CoordinatorError, PrepareDispatch, PrepareFailure, PrepareRecovery,

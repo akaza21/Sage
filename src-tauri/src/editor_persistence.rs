@@ -20,7 +20,9 @@ use sage_domain::{
     resource::ResourceRef,
 };
 
-pub use self::limits::{MAX_DIRTY_BUFFERS, MAX_TOTAL_DIRTY_BYTES, MAX_TOTAL_DIRTY_METADATA_BYTES};
+#[cfg(test)]
+pub use self::limits::MAX_TOTAL_DIRTY_METADATA_BYTES;
+pub use self::limits::{MAX_DIRTY_BUFFERS, MAX_TOTAL_DIRTY_BYTES};
 pub use self::replace_record::ReplaceRecord;
 use self::{limits::preflight_dirty_recovery, snapshot_revision::settled_by_stored};
 

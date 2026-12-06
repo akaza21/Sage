@@ -13,7 +13,7 @@
 
 use std::future::Future;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use sage_core::error::{AppError, AppResult, GitContainmentState};
 use sage_db::{database::Database, error::SqliteResultExt};
 use sage_workspace::Workspace;
@@ -21,6 +21,10 @@ use sage_workspace::Workspace;
 use crate::project_registry::{MAX_PROJECTS, MAX_ROOTS_PER_PROJECT};
 
 mod identity;
+
+#[cfg(test)]
+pub(crate) use crate::acp::store::repository_pause::TURN_BLOCKED;
+pub(crate) use crate::acp::store::repository_pause::{RepositoryPause, project_pause};
 
 /// What Sage does to the repository, as the verb phrase its refusals use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,35 +45,9 @@ impl RepositoryOperation {
     }
 }
 
-/// A turn start refused by any repository lease, whatever the operation.
-pub(crate) const TURN_BLOCKED: &str =
-    "Can't start a turn while Sage is changing files in this repository.";
 /// Appended to a Git containment error when the lease outlives the call.
 pub(crate) const LEASE_KEPT: &str =
     "Agent turns in this repository stay paused until Sage restarts.";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RepositoryPause {
-    ChangingFiles,
-    UntilRestart,
-}
-
-impl RepositoryPause {
-    pub(crate) fn message(self) -> &'static str {
-        match self {
-            Self::ChangingFiles => TURN_BLOCKED,
-            Self::UntilRestart => {
-                "Can't start a turn while Sage is changing files in this repository. Agent turns in this repository stay paused until Sage restarts."
-            }
-        }
-    }
-}
-
-impl std::fmt::Display for RepositoryPause {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.message())
-    }
-}
 
 // The registry admits at most this many roots; more means the store is
 // corrupt, and the guard fails closed rather than probe an unbounded set.
@@ -109,36 +87,6 @@ where
 
 /// Why a repository lease pauses `project_id`, if any. Turn openings call
 /// this inside their transaction on the store writer; a kept lease wins.
-pub(crate) fn project_pause(
-    connection: &rusqlite::Connection,
-    project_id: &str,
-) -> rusqlite::Result<Option<RepositoryPause>> {
-    let table: Option<i64> = connection
-        .query_row(
-            "SELECT 1 FROM temp.sqlite_master
-             WHERE type='table' AND name='repository_leases'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if table.is_none() {
-        return Ok(None);
-    }
-    connection.query_row(
-        "SELECT MAX(kept) FROM temp.repository_leases WHERE project_id=?1",
-        [project_id],
-        |row| {
-            Ok(row.get::<_, Option<bool>>(0)?.map(|kept| {
-                if kept {
-                    RepositoryPause::UntilRestart
-                } else {
-                    RepositoryPause::ChangingFiles
-                }
-            }))
-        },
-    )
-}
-
 struct Lease {
     database: Database,
     id: String,

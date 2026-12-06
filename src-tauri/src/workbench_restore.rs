@@ -16,7 +16,7 @@ pub use tab_repository::{
     validate_layout_tab_repository, validate_root_membership, validate_tab_repository,
 };
 
-pub const MAX_RESTORED_TABS: usize = 64;
+pub use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
 pub const MAX_RESOURCE_TABS: usize = 32;
 pub const MAX_RESTORED_TAB_BYTES: i64 = 2 * 1024 * 1024;
 const MAX_LAYOUT_SELECTION_BYTES: i64 = 64 * 1024;

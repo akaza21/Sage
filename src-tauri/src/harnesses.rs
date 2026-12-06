@@ -28,7 +28,7 @@ use crate::acp::bindings::codex::CodexHostPresence;
 use crate::acp::service::registry::BindingRegistry;
 use sage_domain::harness::HarnessInstallState;
 
-pub const SIMULATOR_ID: &str = "sage-simulator";
+pub use crate::acp::store::legacy_welcome::SIMULATOR_ID;
 pub const SIMULATOR_DEFAULT_MODEL_ID: &str = "sim-fast";
 pub const SIMULATOR_DEEP_MODEL_ID: &str = "sim-deep";
 
