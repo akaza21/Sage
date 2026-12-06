@@ -75,7 +75,6 @@ fn captured_launch_preserves_account_and_model_and_refuses_changed_authority() {
         limits: TreeLimits::ade_0006a(),
         deadlines: ProcessDeadlines::ade_0006a(),
         absolute_cleanup_deadline: None,
-        #[cfg(windows)]
         test_after_artifact_verified: None,
     };
     let model = super::super::ModelSummary {

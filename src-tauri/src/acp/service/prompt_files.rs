@@ -7,7 +7,6 @@ mod attachment;
 pub(crate) mod commands;
 mod draft;
 pub(crate) use crate::acp::core::prompt_images as images;
-mod inline;
 pub(crate) mod limits;
 mod picked_images;
 mod read;
@@ -23,44 +22,6 @@ const STORE_BYTES: usize = 1024 * 1024;
 pub(crate) use attachment::{attachment, release_detached, retry_origin};
 
 pub(crate) use crate::acp::core::prompt::{Resource, Resources};
-
-impl Resources {
-    pub(crate) fn same_selection(&self, other: &Self) -> bool {
-        (self.0.is_empty() && other.0.is_empty()) || Arc::ptr_eq(&self.0, &other.0)
-    }
-    pub(crate) fn wire(
-        &self,
-        text: &str,
-        supported: bool,
-    ) -> Result<Vec<serde_json::Value>, &'static str> {
-        if !self.0.is_empty() && !supported {
-            return Err(
-                "This harness does not advertise embedded-resource prompt support. Remove the file attachments or choose another harness.",
-            );
-        }
-        use base64::Engine;
-        let mut blocks = Vec::with_capacity(1 + self.0.len());
-        blocks.push(serde_json::json!({"type":"text","text":text}));
-        for r in self.0.iter() {
-            // Opaque, non-file URI: the only granted content is this immutable snapshot.
-            let mut uri = url::Url::parse("sage-attachment:///").expect("static URI");
-            uri.set_path(&format!("{}/{}", r.id, r.name));
-            let resource = match std::str::from_utf8(&r.bytes) {
-                Ok(text)
-                    if serde_json::to_string(text)
-                        .is_ok_and(|s| s.len() <= r.bytes.len() * 4 / 3 + 4) =>
-                {
-                    serde_json::json!({"uri":uri,"mimeType":"text/plain","text":text})
-                }
-                _ => {
-                    serde_json::json!({"uri":uri,"mimeType":"application/octet-stream","blob":base64::engine::general_purpose::STANDARD.encode(&r.bytes)})
-                }
-            };
-            blocks.push(serde_json::json!({"type":"resource","resource":resource}));
-        }
-        Ok(blocks)
-    }
-}
 
 /// The standard ACP `session/prompt` content: text, then images, then files,
 /// then `@` mentions. Each kind is sent only when the session's negotiated

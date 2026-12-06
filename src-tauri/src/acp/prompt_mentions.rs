@@ -9,9 +9,8 @@
 //! dispatch budget, otherwise a `resource_link` (the ACP baseline every agent
 //! accepts). Nothing is persisted: the durable prompt keeps only its text.
 use super::attached_context::files::file_is_excluded;
-use crate::acp::core::prompt::Resources;
 use crate::acp::prompt_files::secrets::path_is_secret;
-use sage_core::limits::prompt_files::{DISPATCH_BYTES, FILE_BYTES};
+use sage_core::limits::prompt_files::FILE_BYTES;
 use sage_workspace::{
     RootIdentity, Workspace, decode_text_bytes, leaf_identity, open_workspace_text_file,
     search::handle_contract_relative, validate_contract_path,
@@ -30,39 +29,6 @@ const TOKEN_BYTES: usize = 4096;
 const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"'];
 
 pub(crate) use crate::acp::core::prompt::{Mention, Mentions};
-
-impl Mentions {
-    pub(crate) fn blocks(&self, embedded: bool) -> impl Iterator<Item = serde_json::Value> + '_ {
-        self.0.iter().flat_map(|all| all.iter()).map(move |m| {
-            match m.text.as_deref().filter(|_| embedded) {
-                Some(text) => serde_json::json!({
-                    "type": "resource",
-                    "resource": {"uri": m.uri, "text": text},
-                }),
-                None => serde_json::json!({
-                    "type": "resource_link",
-                    "uri": m.uri,
-                    "name": m.name,
-                    "size": m.size,
-                }),
-            }
-        })
-    }
-}
-
-impl crate::acp::transcript_quote::Prompt {
-    /// The bytes the dispatch budget counts: everything the prompt holds
-    /// but its images, which have a budget of their own, plus `files`.
-    fn dispatch_bytes(&self, files: &Resources) -> usize {
-        self.retained_bytes() - self.images.retained_bytes() + files.retained_bytes()
-    }
-    pub(crate) fn mention_budget(&self, files: &Resources) -> usize {
-        DISPATCH_BYTES.saturating_sub(self.dispatch_bytes(files))
-    }
-    pub(crate) fn fits_dispatch(&self, files: &Resources) -> bool {
-        self.dispatch_bytes(files) <= DISPATCH_BYTES
-    }
-}
 
 /// The `@` tokens of `text` that could name a file, in order and without
 /// repeats: each starts the text or follows whitespace or an opening

@@ -39,6 +39,8 @@ use sage_project::ProjectRootAuthority;
 
 mod artifact_stream_tests;
 mod background_terminal_tests;
+#[cfg(windows)]
+mod batch_launch_tests;
 mod browser_mcp_tests;
 mod duplicate_terminal_probe;
 mod foreign_thread_tests;

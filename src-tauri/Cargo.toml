@@ -31,6 +31,7 @@ jpeg-decoder.workspace = true
 png.workspace = true
 regex.workspace = true
 rusqlite.workspace = true
+sage-acp-core.workspace = true
 sage-acp-protocol.workspace = true
 sage-core.workspace = true
 sage-db.workspace = true
@@ -61,6 +62,7 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+sage-acp-core = { workspace = true, features = ["test-support"] }
 sage-acp-protocol = { workspace = true, features = ["test-support"] }
 sage-db = { workspace = true, features = ["test-support"] }
 sage-git = { workspace = true, features = ["test-support"] }
@@ -116,12 +118,12 @@ required-features = ["native-lane"]
 [features]
 default = []
 browser-bridge = ["dep:sage-dev-bridge", "tokio/net"]
-acp-fixture = ["sage-acp-protocol/fixture", "sage-db/fixture"]
+acp-fixture = ["sage-acp-core/fixture", "sage-acp-protocol/fixture", "sage-db/fixture"]
 # Runs browser::devtools tests against a real headless Chromium (unix only).
 cdp-lane = []
 custom-protocol = ["tauri/custom-protocol"]
-diagnostics = []
+diagnostics = ["sage-acp-core/diagnostics"]
 # Tests that drive installed, signed-in harnesses (`npm run test:e2e`).
-e2e = []
+e2e = ["sage-acp-core/e2e"]
 # The WebView2 native test lane: a test-only seam plus its TLS fixture deps.
 native-lane = ["dep:log", "dep:rcgen", "dep:rustls"]

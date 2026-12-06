@@ -57,12 +57,4 @@ pub(super) fn start(command: Command, input: &str) -> Result<TitleRequest, Adapt
 }
 
 #[cfg(test)]
-impl TitleProcess {
-    #[cfg(feature = "acp-fixture")]
-    pub(in crate::acp::bindings) fn tree_empty(&self) -> bool {
-        self.tree.is_empty()
-    }
-}
-
-#[cfg(test)]
 pub(super) mod tests;

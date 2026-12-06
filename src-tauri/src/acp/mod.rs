@@ -8,8 +8,8 @@ pub(crate) mod bindings;
     expect(dead_code, reason = "the in-app browser runtime is WebView2-only")
 )]
 pub mod browser;
-pub(crate) mod core;
 pub(crate) use core::command_list::placement as command_placement;
+pub(crate) use sage_acp_core as core;
 pub(crate) mod delegation;
 #[cfg(any(test, feature = "acp-fixture"))]
 pub mod fixture;
@@ -29,6 +29,10 @@ pub(crate) use core::command_list as slash_commands;
 pub(crate) mod store;
 pub(crate) mod transcript_quote;
 pub(crate) mod turn_undo;
+#[cfg(test)]
+pub(crate) mod wire_contract;
+#[cfg(test)]
+pub(crate) mod wire_replay;
 pub(crate) use crate::acp::core::{
     background_output, background_terminals, elicitation_form, errors, goal, mcp, process,
     redaction, resource_mapper, session_action, transport,
@@ -36,6 +40,11 @@ pub(crate) use crate::acp::core::{
 
 #[cfg(test)]
 mod tests {
+    mod access_policy;
+    mod command_marker;
     mod contract;
+    mod mcp_wire;
     mod render_parity;
+    mod session_action;
+    mod transport_decode;
 }

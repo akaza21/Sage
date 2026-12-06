@@ -23,8 +23,6 @@ mod chat_read_state;
 mod chat_search;
 mod chat_search_commands;
 mod commands;
-#[cfg(all(test, windows))]
-mod console_window_fixture;
 mod data_cleanup;
 mod data_cleanup_commands;
 mod data_cleanup_stale;

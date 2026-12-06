@@ -47,6 +47,14 @@ impl CodexRuntime {
                 entrypoint.path.clone(),
                 entrypoint.sha256,
                 entrypoint.byte_len,
+                |directory, manifest| {
+                    crate::harness_discovery::npm_package_bin_from_manifest(
+                        directory,
+                        "@openai/codex",
+                        "codex",
+                        manifest,
+                    )
+                },
             )
         } else {
             ArtifactExpectation::new(

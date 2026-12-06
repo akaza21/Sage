@@ -3,7 +3,6 @@ use std::time::Instant;
 use crate::acp::{
     process::{StdinEndpoint, TreeControl, TreeExit, ZeroProcessToken},
     runtime::{EgressTransport, NonfatalRefusal, SessionTreeLease},
-    transport::{FrameWriteOutcome, OutboundFrame},
 };
 use sage_acp_protocol::scheduler::RuntimeOwner;
 use sage_process::error::LaunchError;
@@ -105,12 +104,6 @@ impl DriverClock for SystemDriverClock {
 
 pub(crate) trait StdinTransport: EgressTransport {
     fn close(&mut self);
-}
-
-impl EgressTransport for StdinEndpoint {
-    fn write(&mut self, frame: &OutboundFrame) -> FrameWriteOutcome {
-        self.write_frame(frame)
-    }
 }
 
 impl StdinTransport for StdinEndpoint {

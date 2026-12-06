@@ -141,8 +141,8 @@ fn handoff_version_reaper(
 #[cfg(all(test, windows))]
 mod tests {
     use super::run_version_command;
-    use crate::console_window_fixture::{Fixture, assert_launch_has_no_console_window};
     use crate::harness_discovery::ProbeLimits;
+    use sage_test_support::console_window_fixture::{Fixture, assert_launch_has_no_console_window};
 
     #[test]
     fn version_probe_starts_harness_without_a_console_window() {
@@ -161,7 +161,7 @@ mod tests {
 
     #[test]
     fn version_probe_still_reads_cmd_shim_output() {
-        let fixture = Fixture::new();
+        let fixture = Fixture::default();
         let shim = fixture.path("claude.cmd");
         sage_test_support::test_executable::write(&shim, "@echo off\r\necho %~n0 %1 4.5.6\r\n")
             .unwrap();
