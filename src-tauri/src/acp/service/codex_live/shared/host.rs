@@ -47,7 +47,6 @@ pub(super) struct HostInner {
     pub(super) os_zero_result: Option<Result<TreeExit, LaunchError>>,
 }
 
-/// Manages one OS `codex app-server` child shared across compatible leases.
 pub(super) struct CodexSharedHost {
     pub(super) host_id: u64,
     pub(super) key: SharedHostKey,
@@ -142,8 +141,6 @@ impl CodexSharedHost {
         &self.os_control
     }
 
-    /// Runs the single OS `initialize` + `initialized` handshake cleanly before
-    /// allowing concurrent sessions onto this host.
     pub(super) fn perform_handshake_and_admit_first(
         self: &Arc<Self>,
         lease_epoch: u64,
@@ -156,7 +153,7 @@ impl CodexSharedHost {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             inner.router.host_request_id().ok()?
         };
-        let init_bytes = codex::host_initialize_frame(host_req_id).ok()?;
+        let init_bytes = codex::host_initialize_frame(host_req_id)?;
         let init_frame = OutboundFrame::new(init_bytes).ok()?;
         if !matches!(self.write_raw(&init_frame), FrameWriteOutcome::Complete) {
             let mut inner = self
@@ -201,7 +198,7 @@ impl CodexSharedHost {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if matches!(inner.handshake, HandshakeState::Ready) {
             drop(inner);
-            if let Ok(done_bytes) = codex::host_initialized_frame()
+            if let Some(done_bytes) = codex::host_initialized_frame()
                 && let Ok(done_frame) = OutboundFrame::new(done_bytes)
             {
                 let _ = self.write_raw(&done_frame);

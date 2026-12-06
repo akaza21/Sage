@@ -1,65 +1,18 @@
-//! One harness process shared by several chat leases. The router keeps each
-//! lease's adapter single-thread and unchanged: it gives each lease only the
-//! frames of the threads it owns, maps each lease's JSON-RPC ids into one
-//! host-wide id space and back, and fans process-wide notifications out to
-//! every lease. What is harness-specific (where a frame names its thread)
-//! comes from a `ScopePolicy` in the harness binding.
-//!
-//! Every server request the process sends gets exactly one answer: from the
-//! lease that owns its thread, or a refusal in `Routed::replies` when no lease
-//! can take it (unowned, over a bound, or its lease released). Frames of a
-//! thread no lease owns are dropped, as each chat's adapter drops frames of a
-//! thread it does not know.
-
 use serde_json::{Value, json};
 
-/// Chats one process serves, so a crash reaches at most this many.
+pub(crate) use sage_acp_core::scope_policy::ScopePolicy;
+
 pub(crate) const MAX_LEASES: usize = 4;
-/// Root thread plus the child threads a chat's subagents open.
 const MAX_THREADS_PER_LEASE: usize = 16;
-/// Requests one lease may have waiting on the process at once.
 const MAX_PENDING_PER_LEASE: usize = 64;
-/// Server requests (approvals, input) one lease may have unanswered.
 const MAX_SERVER_REQUESTS_PER_LEASE: usize = 64;
-/// Requests the host itself may have waiting on the process.
 const MAX_HOST_PENDING: usize = 16;
-/// Longest thread id the router keeps; a longer one names no thread.
 const MAX_THREAD_ID_BYTES: usize = 512;
-/// Longest string id a lease may give its own request.
 const MAX_OWN_ID_BYTES: usize = 128;
-/// Longest serialized server-request id the router keeps.
 const MAX_SERVER_REQUEST_ID_BYTES: usize = 128;
-/// JSON-RPC error a server request gets when no lease can answer it.
 const NO_OWNER_CODE: i64 = -32001;
 
-/// Where a harness's frames name their thread.
-pub(crate) trait ScopePolicy {
-    /// The thread a notification or server request belongs to; `None` when it
-    /// names none.
-    fn thread_of<'a>(&self, frame: &'a Value) -> Option<&'a str>;
-    /// Whether a successful response to `method` opens a thread for the lease
-    /// that asked.
-    fn opens_thread(&self, method: &str) -> bool;
-    /// The thread such a response opened.
-    fn thread_in_result<'a>(&self, result: &'a Value) -> Option<&'a str>;
-    /// A child thread that a frame of an owned thread announces.
-    fn child_announced<'a>(&self, frame: &'a Value) -> Option<&'a str>;
-    /// The server request a notification reports as resolved without the
-    /// chat's answer.
-    fn request_resolved<'a>(&self, frame: &'a Value) -> Option<&'a Value>;
-    /// The thread a lease's outbound request lets go of.
-    fn thread_released<'a>(&self, frame: &'a Value) -> Option<&'a str>;
-    /// The thread a notification reports as unloaded.
-    fn thread_closed<'a>(&self, frame: &'a Value) -> Option<&'a str>;
-    /// The handshake request the host made once for every lease.
-    fn is_handshake_request(&self, method: &str) -> bool;
-    /// The handshake notification the host already sent.
-    fn is_handshake_notification(&self, method: &str) -> bool;
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-/// One admission of a chat. A slot index is reused after release, so the
-/// generation keeps a released chat from acting on the next one.
 pub(crate) struct LeaseSlot {
     index: u8,
     generation: u64,
@@ -85,31 +38,21 @@ pub(crate) enum RouterError {
     HandshakePending,
 }
 
-/// What a lease's outbound frame becomes.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Outbound {
-    /// Write this frame to the process.
     Write(Value),
-    /// Give this reply straight back to the lease; nothing is written.
     Answer(Value),
-    /// The host already did this; nothing is written.
     Drop,
 }
 
-/// What one inbound frame becomes.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Routed {
     pub(crate) deliveries: Vec<(LeaseSlot, Value)>,
-    /// Refusals the host writes back to the process itself.
     pub(crate) replies: Vec<Value>,
-    /// The answer to a request the host itself sent.
     pub(crate) host: Option<Value>,
-    /// A lease whose thread bookkeeping failed; the frame was still delivered.
     pub(crate) fault: Option<(LeaseSlot, RouterError)>,
 }
 
-/// A request waiting on the process: its host-wide id, the lease's own id and
-/// whether its success opens a thread for the lease.
 struct Pending {
     host_id: u64,
     own_id: Value,
@@ -154,16 +97,10 @@ impl<P: ScopePolicy> HostRouter<P> {
         }
     }
 
-    /// Records the result of the one handshake the host made with the
-    /// process. Each lease's own handshake request is answered with it and its
-    /// parameters are not sent, so the host's handshake must ask for whatever
-    /// every lease's adapter relies on.
     pub(crate) fn set_handshake(&mut self, result: Value) {
         self.handshake = Some(result);
     }
 
-    /// A host-wide id for a request the host itself sends; its answer comes
-    /// back in `Routed::host`.
     pub(crate) fn host_request_id(&mut self) -> Result<u64, RouterError> {
         if self.host_pending.len() >= MAX_HOST_PENDING {
             return Err(RouterError::PendingFull);
@@ -194,9 +131,6 @@ impl<P: ScopePolicy> HostRouter<P> {
         self.leases.iter().flatten().count()
     }
 
-    /// Frees the slot. Late replies to its requests and frames of its threads
-    /// are dropped from now on. Returns the threads it owned and the refusals
-    /// the host must write for the server requests it left unanswered.
     pub(crate) fn release(
         &mut self,
         slot: LeaseSlot,
@@ -218,8 +152,6 @@ impl<P: ScopePolicy> HostRouter<P> {
         })
     }
 
-    /// Gives `thread` to `slot`. Used when a thread opens and when a lease
-    /// resumes a still-loaded thread.
     pub(crate) fn bind_thread(&mut self, slot: LeaseSlot, thread: &str) -> Result<(), RouterError> {
         if thread.len() > MAX_THREAD_ID_BYTES {
             return Err(RouterError::Malformed);
@@ -267,8 +199,6 @@ impl<P: ScopePolicy> HostRouter<P> {
                 if self.lease_mut(slot)?.requests.len() >= MAX_PENDING_PER_LEASE {
                     return Err(RouterError::PendingFull);
                 }
-                // The lease lets go of a thread it unsubscribes, so another
-                // lease may take it (a released fork, a parked chat).
                 if let Some(thread) = self.policy.thread_released(&frame).map(str::to_owned) {
                     self.lease_mut(slot)?
                         .threads
@@ -350,21 +280,17 @@ impl<P: ScopePolicy> HostRouter<P> {
         }
     }
 
-    /// A notification or server request.
     fn dispatch(&mut self, routed: &mut Routed, frame: Value) {
         let Some(thread) = self.policy.thread_of(&frame).map(str::to_owned) else {
             self.unscoped(routed, frame);
             return;
         };
-        // Server-request ids are unique per process, so a resolution retires
-        // the request wherever it is open, even after its thread closed.
         if let Some(resolved) = self.policy.request_resolved(&frame) {
             for lease in self.leases.iter_mut().flatten() {
                 lease.server_requests.retain(|open| open != resolved);
             }
         }
         let Some(slot) = self.owner(&thread) else {
-            // Nobody's: a server request is refused, a notification dropped.
             if let Some(id) = frame.get("id") {
                 routed.replies.push(refusal(id.clone()));
             }
@@ -388,13 +314,9 @@ impl<P: ScopePolicy> HostRouter<P> {
             }
             return;
         };
-        // A server request that names no thread could belong to any chat;
-        // the per-chat adapters refuse these too.
         routed.replies.push(refusal(id));
     }
 
-    /// Hands `frame` to `slot`, recording a server request it must answer, or
-    /// refuses it when the lease has too many open or its id is oversized.
     fn deliver(&mut self, routed: &mut Routed, slot: LeaseSlot, frame: Value) {
         let Ok(lease) = self.lease_mut(slot) else {
             return;

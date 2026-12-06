@@ -1,6 +1,3 @@
-//! The shared host's router over `codex app-server` 0.167.1 frame shapes, as
-//! observed with two concurrent threads on one process.
-
 use serde_json::{Value, json};
 
 use super::CodexScope;
@@ -28,7 +25,6 @@ fn thread_started(thread: &str) -> Value {
     json!({"result": {"thread": {"id": thread, "cwd": "C:\\work"}, "approvalPolicy": "never"}})
 }
 
-/// Two leases each start a thread with the same JSON-RPC id 2.
 fn two_threads() -> (HostRouter<CodexScope>, LeaseSlot, LeaseSlot) {
     let mut router = HostRouter::new(CodexScope);
     router.set_handshake(json!({"userAgent": "codex/0.167.1"}));
@@ -54,12 +50,10 @@ fn the_same_lease_id_from_two_chats_gets_distinct_host_ids_and_comes_back_to_its
     let host_b = written(router.outbound(b, turn(B)))["id"].clone();
     assert_ne!(host_a, host_b);
 
-    // The process answers B first.
     let (to, frame) = only(router.inbound(json!({"id": host_b, "result": {}})).unwrap());
     assert_eq!((to, frame["id"].clone()), (b, json!(7)));
     let (to, frame) = only(router.inbound(json!({"id": host_a, "result": {}})).unwrap());
     assert_eq!((to, frame["id"].clone()), (a, json!(7)));
-    // A repeated answer has no request left to match.
     assert_eq!(
         router.inbound(json!({"id": host_a, "result": {}})).unwrap(),
         Routed::default()
@@ -87,7 +81,6 @@ fn interleaved_thread_frames_reach_only_their_chat_and_process_frames_reach_both
         let slots: Vec<_> = routed.deliveries.iter().map(|(slot, _)| *slot).collect();
         assert_eq!(slots, vec![a, b], "{method}");
     }
-    // A frame of a thread no chat owns is not anyone's.
     assert_eq!(router.inbound(delta("other")).unwrap(), Routed::default());
 }
 
@@ -146,7 +139,6 @@ fn a_released_chat_gets_nothing_more_and_its_slot_serves_the_next_chat() {
     assert_eq!(router.inbound(closed).unwrap(), Routed::default());
     assert_eq!(router.release(a), Err(RouterError::UnknownLease));
 
-    // The next chat reuses the slot; the released chat cannot act as it.
     let next = router.admit().unwrap();
     assert_ne!(next, a);
     assert_eq!(router.bind_thread(next, A), Ok(()));
@@ -198,7 +190,6 @@ fn a_chat_with_too_many_requests_waiting_is_refused_instead_of_queued() {
     }
     assert_eq!(router.outbound(a, read(1)), Err(RouterError::PendingFull));
     assert_eq!(accepted, 64);
-    // The other chat is not starved by it.
     written(router.outbound(
         b,
         json!({"id": 1, "method": "thread/read", "params": {"threadId": B}}),
@@ -265,8 +256,6 @@ fn closing_a_chat_refuses_the_approvals_it_never_answered() {
     assert_eq!(threads, vec![A.to_owned()]);
     let ids: Vec<_> = refusals.iter().map(|reply| reply["id"].clone()).collect();
     assert_eq!(ids, vec![json!(11), json!(12)]);
-    // Codex keeps the released thread loaded for a while; its next approval
-    // is refused at once rather than held.
     assert_eq!(
         refused_ids(&router.inbound(approval(13, A)).unwrap()),
         vec![json!(13)]
@@ -344,8 +333,6 @@ fn a_request_codex_resolves_itself_stops_counting_against_the_chat() {
         assert_eq!(only(router.inbound(approval(id, A)).unwrap()).0, a);
         assert_eq!(only(router.inbound(resolved(id)).unwrap()).0, a);
     }
-    // The chat may no longer answer a resolved request, and closing it owes
-    // Codex nothing for them.
     let late = json!({"id": 99, "result": {"decision": "decline"}});
     assert_eq!(router.outbound(a, late), Err(RouterError::ForeignAnswer));
     only(router.inbound(approval(100, A)).unwrap());

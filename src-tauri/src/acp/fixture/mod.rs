@@ -56,10 +56,8 @@ mod wire {
 
 #[cfg(windows)]
 pub(crate) use sage_test_fixtures::FixtureAdapter;
-#[cfg(any(test, all(windows, debug_assertions)))]
-pub(crate) use sage_test_fixtures::native_case_discovery_reply;
 #[cfg(test)]
 pub(crate) use sage_test_fixtures::{
     child_opened_wire_for_test, codex_user_input_wire_for_test, pi_journey_steps_for_test,
-    replay_native, run_pi_step_for_test, title_wire,
+    run_pi_step_for_test, title_wire,
 };

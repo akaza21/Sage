@@ -1,13 +1,13 @@
 use serde::{Deserialize, Serialize};
 
 use super::attached_context::AttachedContexts;
-use crate::acp::{bindings::codex::CodexModelSnapshot, transcript_quote::Prompt};
+use crate::acp::transcript_quote::Prompt;
 use sage_acp_protocol::{
     contract::*,
     intent::{BindingId, EffortId, ModelId, PageCursor},
     lifecycle::TurnState,
 };
-use sage_domain::harness::ModelOption;
+pub use sage_binding_codex::CodexDiscoveryModel;
 
 mod intent_validation;
 
@@ -22,12 +22,7 @@ pub(crate) use super::runtime::notice_routes::MAX_PROJECTION_NOTICE_ROUTES;
 pub(crate) use super::runtime::notice_routes::{ProjectionNoticeRoutes, route_projection_notice};
 
 pub(crate) const ACP_PROJECTION_CHANGED_EVENT: &str = "acp-projection-changed-v1";
-/// Item-level incremental update pushed immediately before
-/// `acp-projection-changed-v1` during active streaming so the renderer patches
-/// only changed items instead of re-reading the full chat page.
 pub(crate) const ACP_PROJECTION_DELTA_EVENT: &str = "acp-projection-delta-v1";
-/// Only child transcripts changed: open Subagent views re-read, and the
-/// parent page, whose projection revision did not move, is not reloaded.
 pub(crate) const ACP_CHILD_PROJECTION_CHANGED_EVENT: &str = "acp-child-projection-changed-v1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -50,8 +45,6 @@ pub struct GetAcpChatPageRequest {
     pub fork_history_for: Option<SageChatId>,
 }
 
-/// Returns one bounded pair,
-/// never raw event JSON and never a history-page payload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GetAcpFileSnapshotRequest {
@@ -114,47 +107,6 @@ pub enum CodexDiscoveryAccount {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CodexDiscoveryModel {
-    pub id: ModelId,
-    pub name: RequiredText<512>,
-    pub is_default: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub effort_levels: Vec<RequiredText<512>>,
-}
-
-impl From<&CodexModelSnapshot> for CodexDiscoveryModel {
-    fn from(model: &CodexModelSnapshot) -> Self {
-        Self {
-            id: model.id.clone(),
-            name: model.name.clone(),
-            is_default: model.is_default,
-            effort_levels: model.effort_levels.clone(),
-        }
-    }
-}
-
-/// A listed model as a session reads it before it starts.
-impl From<&CodexDiscoveryModel> for ModelOption {
-    fn from(model: &CodexDiscoveryModel) -> Self {
-        Self {
-            id: model.id.as_str().to_owned(),
-            name: model.name.as_str().to_owned(),
-            description: None,
-            is_default: Some(model.is_default),
-            context_window: None,
-            effort_levels: (!model.effort_levels.is_empty()).then(|| {
-                model
-                    .effort_levels
-                    .iter()
-                    .map(|level| level.as_str().to_owned())
-                    .collect()
-            }),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CodexDiscoveryResponse {
     pub project_id: SageProjectId,
     pub project_generation: ProjectGeneration,
@@ -204,16 +156,10 @@ pub struct StartAcpSessionRequest {
     pub client_intent_id: ClientIntentId,
     pub binding_id: BindingId,
     pub model_id: Option<ModelId>,
-    /// The thinking level chosen before the session existed, given to the
-    /// session before its first prompt.
     #[serde(default)]
     pub effort: Option<EffortId>,
-    /// When true and the Chat already has an idle head session, close that head
-    /// cleanly and install the new session in place on the same Chat.
     #[serde(default)]
     pub replace_head: bool,
-    /// When `replace_head` switches harnesses, carry a bounded, redacted summary
-    /// of prior turns onto Turn 1 of the new session.
     #[serde(default = "default_carry_context")]
     pub carry_context: bool,
 }
@@ -237,10 +183,7 @@ pub struct ActivateAcpSessionRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub enum StagedSelection {
-    /// The chat's staged batch, only while it is still at this revision.
     Revision(String),
-    /// Retry of this turn: the files its prompt carried, only while they
-    /// are still held for it.
     RetryOf(SageTurnId),
 }
 
@@ -263,8 +206,6 @@ pub enum SendAcpTurnRequest {
         prompt: Prompt,
         #[serde(default)]
         attached_context: AttachedContexts,
-        /// The staged prompt files this send carries. A send that names none
-        /// leaves the chat's staged batch for the send that does.
         #[serde(default)]
         staged: Option<StagedSelection>,
     },
@@ -424,7 +365,6 @@ pub struct SendAcpTurnFailure {
     pub prompt_dispatch: PromptDispatch,
 }
 
-/// Failed account reads retain their native start time, like successful reads.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountReadFailure {

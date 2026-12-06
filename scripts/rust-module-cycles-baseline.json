@@ -1,14 +1,9 @@
 {
-  "count": 463,
+  "count": 458,
   "pairs": [
     "sage_lib::acp::attached_context <-> sage_lib::acp::attached_context_artifact",
     "sage_lib::acp::attached_context <-> sage_lib::acp::attached_context_render",
     "sage_lib::acp::attached_context <-> sage_lib::acp::transcript_quote",
-    "sage_lib::acp::bindings::codex::admission::report <-> sage_lib::acp::service::registry",
-    "sage_lib::acp::bindings::codex::discovery::protocol <-> sage_lib::acp::bindings::codex::discovery::schema",
-    "sage_lib::acp::bindings::codex::incoming <-> sage_lib::acp::bindings::codex::state",
-    "sage_lib::acp::bindings::codex::request <-> sage_lib::acp::bindings::codex::turn_policy",
-    "sage_lib::acp::bindings::codex::runtime::harness <-> sage_lib::acp::bindings::codex::runtime::ingress",
     "sage_lib::acp::browser::attachment::agent <-> sage_lib::acp::browser::attachment::control",
     "sage_lib::acp::browser::attachment::agent <-> sage_lib::acp::browser::attachment::developer",
     "sage_lib::acp::browser::attachment::agent <-> sage_lib::acp::browser::attachment::pinned",

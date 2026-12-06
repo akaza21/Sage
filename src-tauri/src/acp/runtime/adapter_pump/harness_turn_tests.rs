@@ -1,6 +1,5 @@
 use super::*;
 
-/// The exact session identity a harness names a Turn it started with.
 fn session_identity() -> AdapterIdentity {
     AdapterIdentity {
         binding_digest: [7; 32],
@@ -231,16 +230,10 @@ fn a_started_turn_is_not_bound_while_a_setting_changes() {
     });
 }
 
-/// A Turn Codex starts on its own after the last one ended, which Sage
-/// refuses (here: the chat's access changed since). Codex cannot decline it,
-/// so the session stops, but the chat is told why before anything else the
-/// refused Turn sends is read, and no prompt binds to it meanwhile.
 #[test]
 fn a_turn_codex_starts_that_sage_refuses_is_shown_before_the_session_fails_closed() {
     use crate::acp::bindings::adapter::HarnessTurnAuthority;
     use sage_acp_protocol::access_mode::SessionAccessMode;
-    // Recorded order when a `turn/start` meets a Turn Codex is starting:
-    // `turn/started` first, then the reply naming that same Turn.
     const RACED: &str = "01a210c8-5f47-7bb3-a068-4d11d6174741";
     let line = |value: serde_json::Value| codex_line(value);
     let started = |id: &str| {
@@ -282,7 +275,6 @@ fn a_turn_codex_starts_that_sage_refuses_is_shown_before_the_session_fails_close
             .ok()
             .expect("the prompt owns the raced Turn");
 
-        // A prompt Codex refuses changes nothing the thread keeps.
         let next = ActiveTurnIntent {
             turn_id: turn("two"),
             external_turn_id: None,
@@ -351,8 +343,6 @@ fn a_turn_codex_starts_that_sage_refuses_is_shown_before_the_session_fails_close
         );
         assert!(transport.0.is_empty(), "nothing is written for the refused Turn");
         assert_eq!(notices(&shared), 1, "the chat is told why the session stops");
-        // Until the runtime is gone, no prompt binds to the refused Turn, and
-        // a request the refused Turn sends adds no second, silent failure.
         let Err(refused) = parts.bind_turn(next_turn()) else {
             panic!("a prompt bound to the refused Turn");
         };
@@ -371,21 +361,6 @@ fn a_turn_codex_starts_that_sage_refuses_is_shown_before_the_session_fails_close
     });
 }
 
-/// Recorded with codex-cli 0.167.1: a read-only prompt sent as Codex starts
-/// a goal continuation on a thread last prompted under workspace-write is
-/// taken into that Turn, which keeps workspace-write and wrote to the
-/// workspace. The `turn/started` that arrives before Codex answers the
-/// prompt is refused, so the prompt never runs under the wider access.
-/// A `/compact` raced the same way gets the goal Turn's `turn/started`
-/// before its answer, so it is refused too. A compact answered first binds
-/// its own `turn/started`, whatever the thread's access. A review runs its
-/// reviewer under the thread's access (Codex recorded workspace-write for
-/// it), so a read-only chat's review is refused before its Turn is
-/// prepared: no `review/start` is written and the session runs on, and a
-/// workspace-write chat's review runs and leaves the thread's access as it
-/// was. Its frames are the recorded shape: the answer names the review Turn
-/// with no root, its `turn/started` names a new Turn rooted at the answer,
-/// and its items and end name the answer's Turn.
 #[test]
 fn a_narrower_prompt_codex_takes_into_its_own_wider_turn_is_refused() {
     use crate::acp::bindings::adapter::{AdapterRuntimeError, HarnessTurnAuthority};
@@ -466,7 +441,7 @@ fn a_narrower_prompt_codex_takes_into_its_own_wider_turn_is_refused() {
                 assert_eq!(
                     parts.validate_command_prompt(&prompt, read_only),
                     Err(crate::acp::runtime::HostError::PromptRefused(
-                        crate::acp::runtime::REVIEW_ACCESS_REFUSED
+                        sage_acp_core::session_action::REVIEW_ACCESS_REFUSED
                     )),
                     "a read-only chat's review is refused before its Turn is prepared"
                 );

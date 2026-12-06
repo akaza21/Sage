@@ -18,7 +18,6 @@ pub(crate) mod delegation;
 #[cfg(any(test, feature = "acp-fixture"))]
 pub mod fixture;
 pub(crate) mod ipc;
-pub(crate) mod package_manifest;
 pub(crate) mod prompt_files;
 pub(crate) mod prompt_mentions;
 pub(crate) mod prompt_send;
@@ -35,7 +34,7 @@ pub(crate) mod wire_contract;
 #[cfg(test)]
 pub(crate) mod wire_replay;
 pub(crate) use crate::acp::core::{
-    background_output, background_terminals, elicitation_form, errors, goal, mcp, process,
+    background_output, background_terminals, errors, goal, mcp, package_manifest, process,
     redaction, resource_mapper, session_action, transport,
 };
 

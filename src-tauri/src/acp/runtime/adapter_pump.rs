@@ -47,9 +47,7 @@ use crate::acp::core::transport::OutboundFrame;
 pub(crate) use activity::DurableActivityItem;
 pub(crate) use batch_journal::{AdapterBatchJournal, JournalReceipt, PumpJournalError};
 use coalescer::PendingIngress;
-pub(crate) use completion::{
-    CompletedPumpParts, JOINED_TURN_REFUSED, REVIEW_ACCESS_REFUSED, refused_turn_notice,
-};
+pub(crate) use completion::{CompletedPumpParts, JOINED_TURN_REFUSED, refused_turn_notice};
 pub(crate) use error::{AdapterPumpError, NonfatalRefusal};
 use payload::hex;
 

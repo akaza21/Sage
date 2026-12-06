@@ -1,5 +1,5 @@
 // Codex app-server JSON-RPC, with the initialize and turn policy Sage sends
-// (src-tauri/src/acp/bindings/codex/request.rs and turn_policy.rs). Sage's
+// (crates/sage-binding-codex/src/request.rs and turn_policy.rs). Sage's
 // Codex binding has no plan access mode, so plan scenarios are a declared gap.
 import fs from "node:fs";
 import { PROMPTS } from "./prompts.mjs";
