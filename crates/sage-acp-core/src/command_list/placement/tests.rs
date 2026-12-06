@@ -118,8 +118,7 @@ fn curated_metadata_rejects_malformed_or_over_cap_tables() {
         assert!(KnownCommandTable::parse(&bytes).is_err());
     }
     for bytes in [
-        include_bytes!("../../../../../src-tauri/src/acp/bindings/claude/known_commands.json")
-            .as_slice(),
+        include_bytes!("../../../../sage-binding-claude/src/known_commands.json").as_slice(),
         include_bytes!("../../../../../src-tauri/src/acp/bindings/codex/known_commands.json")
             .as_slice(),
         include_bytes!("../../../../../src-tauri/src/acp/bindings/pi/known_commands.json")
@@ -217,8 +216,6 @@ fn an_upgrade_unlocks_exactly_the_known_commands_introduced_after_the_installed_
 
 #[test]
 fn a_draft_lists_only_session_free_builtins_its_installed_release_has() {
-    // Native controls, terminal-only rows and newer releases stay out. The
-    // curated tables' own projections are locked by the catalog's draft test.
     let gated = br#"[
         {"name":"compact","section":"session","control":"compact"},
         {"name":"agents","section":"session"},

@@ -1,0 +1,90 @@
+use super::{SdkBridge, Sent, sdk_frame};
+use sage_acp_core::adapter::{
+    AdapterEgress, AdapterEvent, AdapterRuntimeError, EgressResolution, EgressToken,
+};
+
+const STEER_REQUESTS: u64 = 1 << 62;
+
+pub(super) struct Steering {
+    open: Vec<(String, u64)>,
+    unsent: Vec<u64>,
+    next: u64,
+}
+
+impl Default for Steering {
+    fn default() -> Self {
+        Self {
+            open: Vec::new(),
+            unsent: Vec::new(),
+            next: STEER_REQUESTS,
+        }
+    }
+}
+
+impl Steering {
+    pub(super) fn egress(
+        &mut self,
+        bridge: &mut SdkBridge,
+        prompt: &sage_acp_core::prompt::Prompt,
+    ) -> Result<AdapterEgress, AdapterRuntimeError> {
+        let text = prompt.resources.inline(prompt.as_str());
+        let (sdk, uuid) = bridge
+            .steer(&text)
+            .map_err(|_| AdapterRuntimeError::Operation)?;
+        let frame = match sdk_frame(&sdk) {
+            Ok(frame) => frame,
+            Err(error) => {
+                bridge.undo(&Sent::Steer(uuid));
+                return Err(error);
+            }
+        };
+        let request_id = self.next;
+        self.next += 1;
+        self.open.push((uuid, request_id));
+        Ok(AdapterEgress::new(frame, EgressToken::request(request_id)))
+    }
+
+    pub(super) fn answers(&mut self, steers: Vec<(String, bool)>) -> Vec<AdapterEvent> {
+        let unsent = std::mem::take(&mut self.unsent)
+            .into_iter()
+            .map(|request_id| (request_id, false));
+        let answered = steers.into_iter().filter_map(|(uuid, accepted)| {
+            let index = self.open.iter().position(|(open, _)| *open == uuid)?;
+            Some((self.open.swap_remove(index).1, accepted))
+        });
+        unsent
+            .chain(answered)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|(request_id, accepted)| AdapterEvent::SteerResponse {
+                request_id,
+                accepted,
+            })
+            .collect()
+    }
+
+    pub(super) fn resolve(
+        &mut self,
+        token: &EgressToken,
+        resolution: EgressResolution,
+        bridge: Option<&mut SdkBridge>,
+    ) -> bool {
+        let Some(index) = token
+            .request_id()
+            .and_then(|id| self.open.iter().position(|(_, open)| *open == id))
+        else {
+            return false;
+        };
+        if matches!(
+            resolution,
+            EgressResolution::QueueRejected | EgressResolution::WriteZeroBytes
+        ) {
+            let (uuid, request_id) = self.open.swap_remove(index);
+            self.unsent.push(request_id);
+            if let Some(bridge) = bridge {
+                bridge.undo(&Sent::Steer(uuid));
+            }
+        }
+        true
+    }
+}

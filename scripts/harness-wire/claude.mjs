@@ -1,5 +1,5 @@
 // Claude Code over stream-json, launched with Sage's SDK flags
-// (src-tauri/src/acp/bindings/claude/sdk/admission.rs SDK_ARGS). Control
+// (crates/sage-binding-claude/src/sdk/admission.rs SDK_ARGS). Control
 // request ids follow the bridge's own `sage-N` numbering.
 import { randomUUID } from "node:crypto";
 import { PROMPTS } from "./prompts.mjs";
