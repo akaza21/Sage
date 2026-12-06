@@ -1,4 +1,7 @@
-use super::*;
+use crate::state::AppState;
+use sage_acp_service::ipc::{AcpMutationResponse, SendAcpTurnFailure, SendAcpTurnRequest};
+
+use super::{errors, helpers::send_owner, session_operations};
 
 pub(crate) async fn send_acp_turn_inner(
     state: &AppState,
@@ -16,8 +19,6 @@ pub(crate) async fn send_acp_turn_inner(
             client_intent_id, ..
         } => (client_intent_id.clone(), None),
     };
-    // A clean refusal while Sage switches branches. The store re-checks the
-    // lease inside the PrepareTurn commit, which is the actual guarantee.
     let pause = sage_acp_service::repository_mutation_guard::project_pause(
         &state.database.connection(),
         project.as_str(),

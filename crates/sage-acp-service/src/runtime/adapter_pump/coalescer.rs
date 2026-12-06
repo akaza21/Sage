@@ -1,6 +1,12 @@
 use std::collections::HashMap;
 
-use super::*;
+use sage_acp_protocol::{
+    intent::NormalizedPayload,
+    lifecycle::{ItemLifecycle, ToolState},
+};
+use sage_core::limits::LIMITS;
+
+use super::{error::AdapterPumpError, events::DurableAdapterEvent};
 
 pub(super) const FLUSH_INTERVAL_MILLIS: i64 = 50;
 pub(super) const FLUSH_PAYLOAD_BYTES: usize = 4 * 1024;
@@ -327,8 +333,14 @@ fn same_item_state(left: &DurableAdapterEvent, right: &DurableAdapterEvent) -> b
 
 #[cfg(test)]
 mod tests {
+    use super::super::events::TurnScope;
     use super::*;
-    use sage_acp_protocol::contract::SafeText;
+    use sage_acp_protocol::{
+        contract::{
+            RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
+        },
+        intent::ExternalId,
+    };
 
     fn text_fact(external_id: &str, text: &str, digest: &str) -> NormalizedFact {
         let payload = NormalizedPayload::Text {

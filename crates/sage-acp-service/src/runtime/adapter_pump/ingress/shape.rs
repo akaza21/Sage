@@ -1,10 +1,13 @@
-use super::super::{
-    AdapterBatchJournal, AdapterPump, HarnessAdapter, ResourceMapper, STDOUT_PREAMBLE_MAX_BYTES,
-    STDOUT_PREAMBLE_MAX_LINES,
+use crate::{
+    bindings::adapter::{HarnessAdapter, ResourceMapper},
+    redaction::sanitize_diagnostic_text,
+    transport::Frame,
 };
-use crate::redaction::sanitize_diagnostic_text;
 
-use crate::transport::Frame;
+use super::super::{
+    AdapterPump, STDOUT_PREAMBLE_MAX_BYTES, STDOUT_PREAMBLE_MAX_LINES,
+    batch_journal::AdapterBatchJournal,
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum IngestMode {

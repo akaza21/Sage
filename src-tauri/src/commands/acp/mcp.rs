@@ -1,18 +1,23 @@
-//! `/mcp` for the chat's running session: list its MCP servers, reload
-//! their configuration, reconnect one, and start a server's sign-in in the
-//! system browser.
+use serde::Deserialize;
+use tauri::State;
+
+use crate::state::AppState;
+use sage_acp_core::{errors::SessionControlError, mcp::inventory::McpInventory};
+use sage_acp_protocol::{
+    contract::{
+        ProjectGeneration, RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId,
+        SageProjectId,
+    },
+    scheduler::RuntimeOwner,
+};
+use sage_acp_service::ipc::{AcpIpcError, AcpUnavailableReason};
 
 use super::{
+    errors::{internal_error, safe_message},
     session_control::control_error,
     usage::{AcpUsageRequest, current_owner},
-    *,
 };
-use sage_acp_core::{errors::SessionControlError, mcp::inventory::McpInventory};
-use sage_acp_protocol::contract::{RequiredText, RuntimeEpoch, SageAgentSessionId};
-use sage_acp_service::ipc::AcpUnavailableReason;
-use serde::Deserialize;
 
-/// Names a server of one live runtime.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct McpServerRequest {
@@ -25,7 +30,6 @@ pub(crate) struct McpServerRequest {
 }
 
 impl McpServerRequest {
-    /// The runtime, and the server's name in it.
     fn split(self) -> (AcpUsageRequest, RequiredText<128>) {
         let Self {
             project_id,
@@ -66,7 +70,6 @@ pub(crate) async fn reload_acp_mcp_servers(
     blocking(app, move |state| state.acp.reload_mcp_servers(owner)).await
 }
 
-/// Connects one server again; answers with the list after it.
 #[tauri::command]
 pub(crate) async fn reconnect_acp_mcp_server(
     app: tauri::AppHandle,
@@ -81,9 +84,6 @@ pub(crate) async fn reconnect_acp_mcp_server(
     .await
 }
 
-/// Opens the server's sign-in page in the user's browser. The page itself
-/// never reaches the WebView; the list shows the result once the harness
-/// reconnects the server.
 #[tauri::command]
 pub(crate) async fn sign_in_acp_mcp_server(
     app: tauri::AppHandle,
@@ -91,7 +91,6 @@ pub(crate) async fn sign_in_acp_mcp_server(
     request: McpServerRequest,
 ) -> Result<(), AcpIpcError> {
     let (runtime, name) = request.split();
-    // Codex starts a login only when Sage can open its page.
     if !sage_acp_core::system_browser::available() {
         return Err(no_browser());
     }

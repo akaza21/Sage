@@ -1,4 +1,5 @@
 use super::*;
+use sage_acp_protocol::contract::ProjectGeneration;
 use sage_acp_protocol::contract::ProjectionRevision;
 use sage_acp_service::ipc::{AcpConflictResource, AcpUnavailableReason};
 

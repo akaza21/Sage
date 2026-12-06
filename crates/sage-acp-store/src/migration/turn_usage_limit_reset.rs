@@ -1,4 +1,11 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
+
+use super::{
+    fingerprint::{self, SchemaClass},
+    invalid,
+    step::apply_step,
+};
 
 pub(super) const VERSION: u32 = 36;
 pub(super) const SQL: &str = include_str!("../../migrations/036_turn_usage_limit_reset.sql");
@@ -24,6 +31,7 @@ pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::*;
     use super::*;
     use crate::migration::test_schema::rollback_to_version;
 
@@ -57,7 +65,6 @@ mod tests {
             ))
             .unwrap();
 
-        // v35 rejects 'usageLimit' before migration 036 runs.
         assert!(
             connection
                 .execute(
@@ -69,7 +76,6 @@ mod tests {
         );
 
         apply(&mut connection).unwrap();
-        // Idempotent second call.
         apply(&mut connection).unwrap();
 
         let existing: (String, Option<String>, Option<i64>) = connection
@@ -81,7 +87,6 @@ mod tests {
             .unwrap();
         assert_eq!(existing, ("timeout".into(), Some("timed out".into()), None));
 
-        // v36 accepts 'usageLimit' with positive resets_at_ms.
         connection
             .execute(
                 "INSERT INTO acp_turn_terminal_reasons(project_id,chat_id,session_id,turn_id,runtime_epoch,kind,message,remediation,resets_at_ms,created_at)
@@ -98,7 +103,6 @@ mod tests {
             .unwrap();
         assert_eq!(inserted, ("usageLimit".into(), Some(1_796_292_000_000)));
 
-        // Non-positive resets_at_ms is rejected by CHECK constraint.
         assert!(
             connection
                 .execute(

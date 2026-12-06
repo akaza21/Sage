@@ -1,4 +1,7 @@
-use super::{AdapterEgress, AdapterEvent, AdapterPumpError, LIMITS};
+use crate::bindings::adapter::{AdapterEgress, AdapterEvent};
+use sage_core::limits::LIMITS;
+
+use super::super::error::AdapterPumpError;
 
 pub(crate) fn validate_batch(
     events: &[AdapterEvent],

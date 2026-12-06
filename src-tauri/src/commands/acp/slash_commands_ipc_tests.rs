@@ -2,6 +2,8 @@ use super::*;
 use sage_acp_core::goal::GoalState;
 use sage_acp_protocol::lifecycle::{DeliveryState, TurnState};
 use sage_acp_service::ipc::AcpConflictResource;
+use sage_acp_service::ipc::PromptDispatch;
+use sage_acp_store::store::PrepareTurnCommand;
 use sage_acp_store::store::{
     SendObservation, TurnMutationCommand, apply_turn_terminal, begin_send, prepare_turn,
     record_send_observation,
@@ -62,7 +64,6 @@ async fn a_goal_command_racing_with_turn_completion_is_not_dispatched() {
                 .revision;
         turn
     };
-    // Goal preparation captures an active turn, which can finish before its command steers.
     let captured_turn = (turn.turn_id.clone(), turn.expected_revision);
     let page = state
         .acp
@@ -87,8 +88,6 @@ async fn a_goal_command_racing_with_turn_completion_is_not_dispatched() {
         },
         Some(captured_turn),
     ));
-    // Queue command-list validation, then completion. The FIFO transition lock
-    // lets completion run after list admission but before steering validation.
     assert!(
         std::future::poll_fn(|cx| Poll::Ready(command.as_mut().poll(cx)))
             .await

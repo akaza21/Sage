@@ -1,20 +1,28 @@
 use crate::bindings::codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
 use crate::transport::validate_structure;
-use std::{collections::VecDeque, future::Future, pin::Pin, sync::Mutex};
+use std::{collections::VecDeque, future::Future, sync::Mutex};
 
 use crate::{
-    bindings::adapter::{AdapterBatch, AdapterIdentity, EgressToken},
+    bindings::adapter::{
+        AdapterBatch, AdapterCommand, AdapterEvent, AdapterIdentity, AdapterRuntimeError,
+        EgressResolution, EgressToken,
+    },
+    core::transport::OutboundFrame,
     projection::ActivityRole,
-    runtime::{ProjectionPublishError, TurnNotice},
+    runtime::{ProjectionPublishError, ProjectionPublishStatus, TurnNotice},
     transcript_quote::Prompt,
+    transport::{Frame, FrameWriteOutcome},
 };
 use sage_acp_protocol::{
-    contract::{EntityRevision, SafeText, SchemaVersionV1},
+    contract::{
+        EntityRevision, ProjectionRevision, RequiredText, SafeText, SageTurnId, SchemaVersionV1,
+    },
     intent::{
         ActivityProvenanceV1, ActivitySourceKind, CapabilitySnapshotV1, SafeResourceLocation,
         SafeResourceRef, ToolCategory, UnavailableResourceReason,
     },
-    lifecycle::{ActivityLifecycle, DeliveryState, ServerRequestState},
+    lifecycle::{ActivityLifecycle, DeliveryState, ItemLifecycle, ServerRequestState, ToolState},
+    permissions::PermissionIntent,
 };
 
 use super::coalescer::{NormalizedFact, PendingIngress};
@@ -721,11 +729,11 @@ struct FakeJournal {
 }
 
 impl AdapterBatchJournal for FakeJournal {
-    fn commit<'a>(
-        &'a mut self,
+    fn commit(
+        &mut self,
         events: Vec<DurableAdapterEvent>,
         _: usize,
-    ) -> Pin<Box<dyn Future<Output = Result<JournalReceipt, PumpJournalError>> + Send + 'a>> {
+    ) -> impl Future<Output = Result<JournalReceipt, PumpJournalError>> + Send {
         self.next_projection += 1;
         let outcome = self
             .outcomes
@@ -749,7 +757,7 @@ impl AdapterBatchJournal for FakeJournal {
         state.log.push("journal");
         state.durable_batches.push(events);
         drop(state);
-        Box::pin(async move {
+        async move {
             outcome.map(|projection_revision| {
                 JournalReceipt::committed(
                     projection_revision,
@@ -762,16 +770,15 @@ impl AdapterBatchJournal for FakeJournal {
                     ),
                 )
             })
-        })
+        }
     }
 
-    fn transition_permission<'a>(
-        &'a mut self,
-        _: &'a PermissionIntent,
+    fn transition_permission(
+        &mut self,
+        _: &PermissionIntent,
         request_state: ServerRequestState,
         _: i64,
-    ) -> Pin<Box<dyn Future<Output = Result<ProjectionRevision, PumpJournalError>> + Send + 'a>>
-    {
+    ) -> impl Future<Output = Result<ProjectionRevision, PumpJournalError>> + Send {
         self.next_projection += 1;
         let revision = revision(self.next_projection);
         let label = match request_state {
@@ -782,15 +789,17 @@ impl AdapterBatchJournal for FakeJournal {
         };
         let mut state = self.shared.0.lock().unwrap();
         state.log.push(label);
-        if state
+        let result = if state
             .permission_failure
             .is_some_and(|(failed, _)| failed == request_state)
         {
             let error = state.permission_failure.take().unwrap().1;
-            return Box::pin(async move { Err(error) });
-        }
-        state.request_states.push(request_state);
-        Box::pin(async move { Ok(revision) })
+            Err(error)
+        } else {
+            state.request_states.push(request_state);
+            Ok(revision)
+        };
+        std::future::ready(result)
     }
 
     fn try_rebind(mut self, intent: PumpIntent) -> Result<Self, (Self, PumpJournalError)> {

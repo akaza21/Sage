@@ -1,4 +1,8 @@
-use super::{AdapterPumpError, DurableAdapterEvent, NormalizedFact, SessionScope};
+use super::super::{
+    coalescer::NormalizedFact,
+    error::AdapterPumpError,
+    events::{DurableAdapterEvent, SessionScope},
+};
 
 pub(crate) fn session_fact(
     scope: SessionScope,

@@ -4,7 +4,8 @@ mod io;
 pub(in crate::service) mod lease;
 mod pool;
 mod teardown;
-mod transport;
+pub(super) mod transport;
+mod types;
 
 pub(super) use acquire::AcquiredCodexPipes;
 pub(in crate::service) use pool::CodexSharedHostPool;

@@ -8,9 +8,22 @@ use sage_core::error::{AppError, AppResult};
 
 use super::{
     identity::{hex_digest, legacy_turn_id},
-    legacy::LegacySession,
     limits::{BYTES_PER_PAGE, BYTES_PER_TURN, ITEM_BYTES, ITEMS_PER_TURN, ROWS_PER_PAGE},
 };
+
+#[derive(Debug)]
+pub(super) struct LegacySession {
+    pub(super) id: String,
+    pub(super) project_id: String,
+    pub(super) chat_tab_id: String,
+    pub(super) binding_id: String,
+    pub(super) harness_version: Option<String>,
+    pub(super) model_id: Option<String>,
+    pub(super) external_session_id: Option<String>,
+    pub(super) last_sequence: i64,
+    pub(super) created_at: i64,
+    pub(super) updated_at: i64,
+}
 
 #[derive(Debug)]
 struct LegacyEvent {

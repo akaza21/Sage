@@ -1,4 +1,12 @@
-use super::*;
+use std::sync::Arc;
+
+use crate::{
+    runtime::{CoordinatorActivationJournal, RuntimeHost, ZeroProcessProof},
+    service::{CodexSessionError, codex_operation::ActiveCodexOperation, live_lanes::Lane},
+    store::ActivationAbortCategory,
+};
+
+use super::types::{ActivationAbortIntent, PendingCodexRecovery};
 
 impl Lane<'_> {
     pub(super) fn recover_projection_authorities(

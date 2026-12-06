@@ -1,7 +1,11 @@
-use super::*;
+use rusqlite::Connection;
+use sage_core::error::AppResult;
 
-/// The schema version that records each chat title's source. The migration's
-/// file name carries the same number; nothing else names it.
+use super::{
+    fingerprint::{self, SchemaClass},
+    invalid,
+    step::apply_step,
+};
 pub(super) const VERSION: u32 = 25;
 pub(super) const SQL: &str = include_str!("../../migrations/025_chat_title_source.sql");
 
@@ -22,6 +26,7 @@ pub(super) fn apply(connection: &mut Connection) -> AppResult<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::*;
     use super::*;
 
     fn resume_link_with_chats() -> Connection {

@@ -1,4 +1,18 @@
-use super::*;
+use crate::state::AppState;
+use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_service::{
+    attached_context::effective_prompt,
+    ipc::{
+        AcpIpcError, AcpMutationResponse, SendAcpTurnFailure, SteerAcpTurnRequest,
+        validate_steer_intent,
+    },
+    runtime::HostSteerIntent,
+};
+
+use super::super::errors::{dispatch_error, intent_error, safe_message, store_error};
+use super::super::helpers::{durable_binding_id, mutation_response, snapshot_for};
+use super::prompt_images::image_input_block;
+use super::{prompt_dispatch_unknown, prompt_not_dispatched};
 
 pub(crate) async fn steer_acp_turn_inner(
     state: &AppState,
@@ -9,7 +23,6 @@ pub(crate) async fn steer_acp_turn_inner(
         .map_err(|failure| failure.failure)
 }
 
-/// Preserve dispatch certainty for command-backed mutations as well as plain steering.
 pub(crate) async fn steer_command_turn(
     state: &AppState,
     request: SteerAcpTurnRequest,
@@ -26,8 +39,7 @@ pub(crate) async fn steer_command_turn(
         .map_err(intent_error)
         .map_err(prompt_not_dispatched)?;
     image_input_block(&request.attached_context).map_err(prompt_not_dispatched)?;
-    // Steer sends no `@` mentions; `session_operations/mentions.rs` says why.
-    let binding_id = session_routes::durable_binding_id(state, &request.session_id)
+    let binding_id = durable_binding_id(state, &request.session_id)
         .map_err(store_error)
         .map_err(prompt_not_dispatched)?;
     let prompt = effective_prompt(&request.prompt, &request.attached_context)

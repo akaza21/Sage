@@ -1,5 +1,6 @@
-use super::*;
-use crate::bindings::adapter::PROVISIONAL_TURN_HANDOFF_MILLIS;
+use crate::bindings::adapter::{HarnessAdapter, PROVISIONAL_TURN_HANDOFF_MILLIS, ResourceMapper};
+
+use super::{AdapterPump, batch_journal::AdapterBatchJournal, error::AdapterPumpError};
 
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A, J, R> {
     pub(super) fn refresh_provisional_deadline(&mut self, now_millis: i64) {

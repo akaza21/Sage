@@ -1,6 +1,14 @@
-use super::*;
-use crate::goal::GoalAction;
+use crate::{
+    bindings::adapter::{
+        AdapterEgress, AdapterRuntimeError, EgressResolution, HarnessAdapter, ResourceMapper,
+    },
+    core::host::EgressTransport,
+    goal::GoalAction,
+    transport::FrameWriteOutcome,
+};
 use sage_acp_protocol::session_config::ConfigIntent;
+
+use super::{AdapterPump, CompletedPumpParts, batch_journal::AdapterBatchJournal};
 
 pub(crate) fn poll_title<A: HarnessAdapter>(
     adapter: &mut A,

@@ -1,11 +1,20 @@
 use rusqlite::OptionalExtension;
+use tauri::State;
 
-use super::*;
 use crate::project_registry::ProjectRegistryStore;
-use sage_acp_protocol::contract::{ClientIntentId, SageAgentSessionId};
-use sage_acp_service::turn_workspace::{
-    self, TurnUntrackedEditScope, TurnWorkspaceChange, turn_untracked_edit_scope,
+use crate::state::AppState;
+use sage_acp_protocol::contract::{
+    ClientIntentId, ProjectGeneration, SageAgentSessionId, SageChatId, SageProjectId,
 };
+use sage_acp_service::{
+    ipc::AcpIpcError,
+    turn_workspace::{
+        self, TurnUntrackedEditScope, TurnWorkspaceChange, turn_untracked_edit_scope,
+    },
+};
+
+use super::errors::{safe_message, store_error};
+use super::helpers::{lock_acp_context, snapshot_for};
 
 pub(super) fn forget_unprepared(
     state: &AppState,

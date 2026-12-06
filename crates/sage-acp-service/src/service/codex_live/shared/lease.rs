@@ -12,12 +12,22 @@ use crate::{
 };
 use sage_process::error::LaunchError;
 
-use super::host::CodexSharedHost;
+use super::host::{AdmittedLease, CodexSharedHost};
 
 pub(super) struct LeasePipes {
     pub(super) stdin: SharedCodexStdin,
     pub(super) stdout: SharedCodexStdout,
     pub(super) control: SharedCodexControl,
+}
+
+impl LeasePipes {
+    pub(super) fn from_admitted(admitted: AdmittedLease) -> Self {
+        Self {
+            stdin: SharedCodexStdin::new(admitted.slot, Arc::clone(&admitted.host), admitted.tx),
+            stdout: SharedCodexStdout::new(admitted.rx),
+            control: SharedCodexControl::new(admitted.slot, admitted.lease_epoch, admitted.host),
+        }
+    }
 }
 
 pub(in crate::service) struct SharedCodexStdin {

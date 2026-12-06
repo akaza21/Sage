@@ -1,6 +1,6 @@
 use std::{path::Path, sync::Arc};
 
-use super::DatabaseAuthority;
+use super::types::DatabaseAuthority;
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
 use crate::{

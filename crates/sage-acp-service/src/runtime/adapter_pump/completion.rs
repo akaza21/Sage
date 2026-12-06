@@ -1,31 +1,31 @@
-use super::*;
-use sage_acp_protocol::intent::session_event::PendingSessionEvents;
+use crate::{
+    bindings::adapter::{AdapterEvent, AdapterRuntimeError, HarnessAdapter, ResourceMapper},
+    core::host::EgressTransport,
+    store::AdapterTurnCursor,
+    transport::{Frame, IncrementalFrameDecoder},
+};
+use sage_acp_protocol::{intent::session_event::PendingSessionEvents, lifecycle::TurnState};
+
+use super::{
+    AdapterPump, CompletedPumpParts, PumpHandoff, SessionPumpIntent,
+    batch_journal::AdapterBatchJournal,
+    error::{AdapterPumpError, NonfatalRefusal},
+    events::{DurableAdapterEvent, TurnScope},
+    payload::hex,
+    session_config::poll_title,
+};
 
 mod harness_turn;
 mod rebind;
 pub(crate) use harness_turn::{JOINED_TURN_REFUSED, refused_turn_notice};
 
-pub(crate) struct CompletedPumpParts<A, J, R> {
-    pub(super) adapter: A,
-    pub(super) journal: J,
-    resources: R,
-    publisher: Arc<dyn ProjectionPublisher>,
-    session_intent: SessionPumpIntent,
-    terminal_cursor: AdapterTurnCursor,
-    next_synthetic_item: u64,
-    pub(super) idle_decoder: IncrementalFrameDecoder,
-    pub(super) turn_started: bool,
-}
-
-type PumpHandoff<T, P> = Result<T, Box<(P, AdapterPumpError)>>;
-
 impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> CompletedPumpParts<A, J, R> {
     pub(crate) fn poll_title(
         &mut self,
         cancel: bool,
-        transport: &mut impl super::EgressTransport,
+        transport: &mut impl EgressTransport,
     ) -> Result<bool, crate::runtime::HostError> {
-        super::session_config::poll_title(&mut self.adapter, cancel, transport)
+        poll_title(&mut self.adapter, cancel, transport)
     }
     pub(crate) fn validate_command_prompt(
         &self,

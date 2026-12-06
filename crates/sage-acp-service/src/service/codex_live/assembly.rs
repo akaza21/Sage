@@ -1,4 +1,24 @@
-use super::*;
+use std::{
+    sync::{Arc, atomic::AtomicU64},
+    time::Instant,
+};
+
+use crate::{
+    resource_mapper::NativeResourceMapper,
+    runtime::{
+        ActivationProcessDriver, ActivationPump, CoordinatorActivationJournal, DriverClock,
+        DriverMailbox, FirstTurnWorkerContext, LiveRunnerHandle, LiveRuntimeEngine,
+        ProcessLivePort, RuntimeHost, SendCoordinator, SystemDriverClock,
+    },
+    service::{CodexSessionError, live_lanes::Lane},
+    store::{ActivateSessionCommand, ActivationAbortCategory},
+};
+
+use super::{
+    helpers::{LAUNCH_ALLOWANCE, map_slot_error, observe_runner},
+    shared::AcquiredCodexPipes,
+    types::{ActivationAbortIntent, DatabaseAuthority, PendingCodexRecovery},
+};
 
 impl Lane<'_> {
     pub(crate) async fn activate_session(
@@ -63,9 +83,9 @@ impl Lane<'_> {
                 }
             };
         }
-        spec.absolute_cleanup_deadline = Some(cleanup_deadline + super::LAUNCH_ALLOWANCE);
+        spec.absolute_cleanup_deadline = Some(cleanup_deadline + LAUNCH_ALLOWANCE);
         prepared.runtime.capture_title_environment(&spec);
-        let shared::AcquiredCodexPipes {
+        let AcquiredCodexPipes {
             session_lease,
             mut stdin,
             stdout,

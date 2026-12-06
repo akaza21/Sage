@@ -1,10 +1,22 @@
-use super::*;
+use serde::Deserialize;
+use tauri::State;
+
+use crate::state::AppState;
 use sage_acp_protocol::{
     contract::*,
+    scheduler::RuntimeOwner,
     session_config::{ConfigId, ConfigIntent, ConfigMutation, ConfigRevision, ConfigValue},
 };
-use sage_acp_service::service::registry::access::governs_session_modes;
-use serde::Deserialize;
+use sage_acp_service::{
+    ipc::{
+        AcpIpcError, AcpMutationResponse, ActivateAcpSessionRequest, IntentError,
+        validate_base_intent,
+    },
+    service::registry::access::governs_session_modes,
+};
+
+use super::errors::{self, intent_error, safe_message, store_error};
+use super::helpers::{durable_binding_id, mutation_response, snapshot_for};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -93,7 +105,6 @@ pub(crate) async fn configure(
         request.chat_id.clone(),
     )
     .await?;
-    // Durable revision authority is always checked before ephemeral config authority.
     validate_base_intent(
         &request.project_id,
         request.project_generation,
@@ -114,8 +125,7 @@ pub(crate) async fn configure(
         session_id: request.session_id.clone(),
         runtime_epoch: request.runtime_epoch,
     };
-    let binding_id =
-        session_routes::durable_binding_id(state, &owner.session_id).map_err(store_error)?;
+    let binding_id = durable_binding_id(state, &owner.session_id).map_err(store_error)?;
     let live = state.acp.live_session_config(&owner);
     let governed = governs_session_modes(state.acp.binding_registry(), binding_id.as_str());
     refuse_governed_mode_change(governed, live.as_ref(), &mutation)?;
@@ -141,12 +151,6 @@ pub(crate) async fn configure(
     mutation_response(state, request.project_id, request.chat_id)
 }
 
-/// Where a binding's access is enforced through its session modes, only the
-/// access path (`session_access::select_session_mode`) may change the mode:
-/// a direct mode change here could select a mode, such as Claude's
-/// bypassPermissions, without the chat's access choice or its confirmation.
-/// A binding that cannot be routed (`governed` is None) is treated as
-/// governed, so a routing failure never opens a direct mode change.
 pub(super) fn refuse_governed_mode_change(
     governed: Option<bool>,
     live: Option<&sage_acp_protocol::session_config::SessionConfigOverlay>,
@@ -187,8 +191,6 @@ pub(crate) struct QueueSessionConfigChoiceRequest {
     pub session_id: SageAgentSessionId,
     pub choice: QueuedChoice,
 }
-/// The restore applies the stored choice before the next prompt of that
-/// session, or of the one a send starts from it.
 #[tauri::command]
 pub(crate) async fn queue_acp_session_config_choice(
     state: State<'_, AppState>,
@@ -209,8 +211,6 @@ pub(crate) async fn queue_acp_session_config_choice(
         &snapshot,
     )
     .map_err(intent_error)?;
-    // The choice is for the session the chat's next send runs: its head, or
-    // with none the session it ran last, which a started session goes on from.
     let target = match snapshot.session_id.clone() {
         Some(head) => Some(head),
         None => sage_acp_store::store::ended_head(
@@ -224,8 +224,6 @@ pub(crate) async fn queue_acp_session_config_choice(
     if target.as_ref() != Some(&request.session_id) {
         return Err(intent_error(IntentError::ForeignSession));
     }
-    // A live runtime that has not reported its config yet takes the choice
-    // once it has, as a parked session does on resume.
     let runtime =
         snapshot
             .runtime_epoch
@@ -239,10 +237,7 @@ pub(crate) async fn queue_acp_session_config_choice(
         QueuedChoice::Mode { mode_id } => ConfigMutation::Mode(mode_id),
         QueuedChoice::Option { config_id, value } => ConfigMutation::Option { config_id, value },
     };
-    // A queued choice reaches the harness on resume, so a governed binding's
-    // mode stays on the access path here too.
-    let binding_id =
-        session_routes::durable_binding_id(&state, &request.session_id).map_err(store_error)?;
+    let binding_id = durable_binding_id(&state, &request.session_id).map_err(store_error)?;
     let governed = governs_session_modes(state.acp.binding_registry(), binding_id.as_str());
     refuse_governed_mode_change(governed, None, &choice)?;
     state

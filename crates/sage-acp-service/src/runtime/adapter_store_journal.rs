@@ -1,4 +1,4 @@
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::sync::Arc;
 
 use crate::store::{RequestStateCommand, StoreError, StoreMutation, StoreMutationResult};
 use sage_acp_protocol::lifecycle::ServerRequestState;
@@ -78,72 +78,70 @@ impl SqliteAdapterBatchJournal {
 }
 
 impl AdapterBatchJournal for SqliteAdapterBatchJournal {
-    fn commit<'a>(
-        &'a mut self,
+    async fn commit(
+        &mut self,
         events: Vec<DurableAdapterEvent>,
         actual_bytes: usize,
-    ) -> Pin<Box<dyn Future<Output = Result<JournalReceipt, PumpJournalError>> + Send + 'a>> {
-        Box::pin(async move {
-            #[cfg(feature = "fixture")]
-            let has_cancelled_turn = events.iter().any(|event| {
-                matches!(
-                    event,
-                    DurableAdapterEvent::Turn {
-                        state: sage_acp_protocol::lifecycle::TurnState::Cancelled
-                            | sage_acp_protocol::lifecycle::TurnState::Interrupted,
-                        ..
-                    }
-                )
-            });
-            let rejection_context = JournalRejectionContext::from_events(&events);
-            let command = build_command(&self.intent, events, actual_bytes)?;
-            let ticket = self
-                .handle
-                .enqueue_one(
-                    JournalLane::Data,
-                    StoreMutation::AdapterInboundBatch(command),
-                    self.next_deadline(),
-                )
-                .map_err(|error| {
-                    log_adapter_batch_rejection("enqueue", &rejection_context, &error);
-                    map_journal(error)
-                })?;
-            let committed = ticket.committed().await.map_err(|error| {
-                log_adapter_batch_rejection("commit", &rejection_context, &error);
+    ) -> Result<JournalReceipt, PumpJournalError> {
+        #[cfg(feature = "fixture")]
+        let has_cancelled_turn = events.iter().any(|event| {
+            matches!(
+                event,
+                DurableAdapterEvent::Turn {
+                    state: sage_acp_protocol::lifecycle::TurnState::Cancelled
+                        | sage_acp_protocol::lifecycle::TurnState::Interrupted,
+                    ..
+                }
+            )
+        });
+        let rejection_context = JournalRejectionContext::from_events(&events);
+        let command = build_command(&self.intent, events, actual_bytes)?;
+        let ticket = self
+            .handle
+            .enqueue_one(
+                JournalLane::Data,
+                StoreMutation::AdapterInboundBatch(command),
+                self.next_deadline(),
+            )
+            .map_err(|error| {
+                log_adapter_batch_rejection("enqueue", &rejection_context, &error);
                 map_journal(error)
             })?;
-            let projection_revision = committed.projection_revision;
-            let mut results = committed.results;
-            let Some(StoreMutationResult::AdapterBatch(result)) = results.pop() else {
-                return Err(PumpJournalError::Rejected);
-            };
-            if !results.is_empty()
-                || result.projection_revision != projection_revision
-                || result.turn_cursor().projection_revision() != projection_revision
-            {
-                return Err(PumpJournalError::Rejected);
-            }
-            let applied = result.disposition == crate::store::MutationDisposition::Applied;
-            let child_projection_epoch = result.child_projection_epoch;
-            let cursor = result.into_turn_cursor();
-            #[cfg(feature = "fixture")]
-            if has_cancelled_turn
-                && applied
-                && matches!(
-                    cursor.state(),
-                    sage_acp_protocol::lifecycle::TurnState::Cancelled
-                        | sage_acp_protocol::lifecycle::TurnState::Interrupted
-                )
-                && let Some(observation) = &self.characterization_observation
-            {
-                observation.record(
-                    crate::core::characterization_observation::CharacterizationObservationEvent::CancelTerminalCommitted,
-                );
-            }
-            Ok(JournalReceipt::committed(projection_revision, cursor)
-                .with_child_projection_epoch(child_projection_epoch)
-                .with_applied(applied))
-        })
+        let committed = ticket.committed().await.map_err(|error| {
+            log_adapter_batch_rejection("commit", &rejection_context, &error);
+            map_journal(error)
+        })?;
+        let projection_revision = committed.projection_revision;
+        let mut results = committed.results;
+        let Some(StoreMutationResult::AdapterBatch(result)) = results.pop() else {
+            return Err(PumpJournalError::Rejected);
+        };
+        if !results.is_empty()
+            || result.projection_revision != projection_revision
+            || result.turn_cursor().projection_revision() != projection_revision
+        {
+            return Err(PumpJournalError::Rejected);
+        }
+        let applied = result.disposition == crate::store::MutationDisposition::Applied;
+        let child_projection_epoch = result.child_projection_epoch;
+        let cursor = result.into_turn_cursor();
+        #[cfg(feature = "fixture")]
+        if has_cancelled_turn
+            && applied
+            && matches!(
+                cursor.state(),
+                sage_acp_protocol::lifecycle::TurnState::Cancelled
+                    | sage_acp_protocol::lifecycle::TurnState::Interrupted
+            )
+            && let Some(observation) = &self.characterization_observation
+        {
+            observation.record(
+                crate::core::characterization_observation::CharacterizationObservationEvent::CancelTerminalCommitted,
+            );
+        }
+        Ok(JournalReceipt::committed(projection_revision, cursor)
+            .with_child_projection_epoch(child_projection_epoch)
+            .with_applied(applied))
     }
 
     #[cfg(feature = "fixture")]
@@ -159,52 +157,40 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
         }
     }
 
-    fn transition_permission<'a>(
-        &'a mut self,
-        intent: &'a sage_acp_protocol::permissions::PermissionIntent,
+    async fn transition_permission(
+        &mut self,
+        intent: &sage_acp_protocol::permissions::PermissionIntent,
         state: ServerRequestState,
         now_millis: i64,
-    ) -> Pin<
-        Box<
-            dyn Future<
-                    Output = Result<
-                        sage_acp_protocol::contract::ProjectionRevision,
-                        PumpJournalError,
-                    >,
-                > + Send
-                + 'a,
-        >,
-    > {
-        Box::pin(async move {
-            let ticket = self
-                .handle
-                .enqueue_one(
-                    JournalLane::Control,
-                    StoreMutation::RequestState(RequestStateCommand {
-                        project_id: intent.project_id.clone(),
-                        chat_id: intent.chat_id.clone(),
-                        session_id: intent.session_id.clone(),
-                        turn_id: intent.turn_id.clone(),
-                        runtime_epoch: intent.runtime_epoch,
-                        request_id: intent.request_id.clone(),
-                        state,
-                        kept_answers: None,
-                        now_millis,
-                    }),
-                    self.next_deadline(),
-                )
-                .map_err(map_journal)?;
-            let committed = ticket.committed().await.map_err(map_journal)?;
-            let projection_revision = committed.projection_revision;
-            let mut results = committed.results;
-            let Some(StoreMutationResult::Entity(entity)) = results.pop() else {
-                return Err(PumpJournalError::Rejected);
-            };
-            if !results.is_empty() || entity.projection_revision != projection_revision {
-                return Err(PumpJournalError::Rejected);
-            }
-            Ok(projection_revision)
-        })
+    ) -> Result<sage_acp_protocol::contract::ProjectionRevision, PumpJournalError> {
+        let ticket = self
+            .handle
+            .enqueue_one(
+                JournalLane::Control,
+                StoreMutation::RequestState(RequestStateCommand {
+                    project_id: intent.project_id.clone(),
+                    chat_id: intent.chat_id.clone(),
+                    session_id: intent.session_id.clone(),
+                    turn_id: intent.turn_id.clone(),
+                    runtime_epoch: intent.runtime_epoch,
+                    request_id: intent.request_id.clone(),
+                    state,
+                    kept_answers: None,
+                    now_millis,
+                }),
+                self.next_deadline(),
+            )
+            .map_err(map_journal)?;
+        let committed = ticket.committed().await.map_err(map_journal)?;
+        let projection_revision = committed.projection_revision;
+        let mut results = committed.results;
+        let Some(StoreMutationResult::Entity(entity)) = results.pop() else {
+            return Err(PumpJournalError::Rejected);
+        };
+        if !results.is_empty() || entity.projection_revision != projection_revision {
+            return Err(PumpJournalError::Rejected);
+        }
+        Ok(projection_revision)
     }
 
     fn try_rebind(mut self, intent: PumpIntent) -> Result<Self, (Self, PumpJournalError)> {
