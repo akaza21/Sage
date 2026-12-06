@@ -1,8 +1,10 @@
+#![cfg(feature = "fixture")]
+
 use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 
-use crate::attached_context::files::{Resource, Resources};
+use sage_acp_core::prompt::{Resource, Resources};
 use sage_test_fixtures::{FixtureError, WireState, execute_with_io};
 use serde_json::{Value, json};
 use std::io::Cursor;

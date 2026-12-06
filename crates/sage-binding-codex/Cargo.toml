@@ -46,6 +46,7 @@ sage-test-support.workspace = true
 
 [features]
 fixture = [
+    "dep:sage-test-fixtures",
     "sage-acp-core/fixture",
     "sage-acp-protocol/fixture",
     "sage-test-fixtures/fixture",

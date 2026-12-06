@@ -1,3 +1,5 @@
+#![cfg(feature = "fixture")]
+
 use sage_acp_protocol::{
     contract::SageRootId,
     intent::{

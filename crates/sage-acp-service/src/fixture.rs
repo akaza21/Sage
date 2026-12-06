@@ -3,8 +3,6 @@
 #[cfg(test)]
 mod child;
 #[cfg(test)]
-mod codex_menu_tests;
-#[cfg(test)]
 mod coverage;
 #[cfg(all(test, windows))]
 mod external_delivery_tests;
@@ -30,14 +28,6 @@ mod resume_external_tests;
 mod test_support;
 #[cfg(all(test, windows))]
 mod windows_literal_tests;
-#[cfg(test)]
-mod wire_acp_resource_tests;
-#[cfg(test)]
-mod wire_native_projection_tests;
-#[cfg(test)]
-mod wire_parity_tests;
-#[cfg(test)]
-mod wire_pi_activation_tests;
 
 #[cfg(test)]
 mod adapter {

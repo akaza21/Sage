@@ -1,3 +1,5 @@
+#![cfg(feature = "fixture")]
+
 use sage_acp_protocol::{
     intent::{NormalizedPayload, SafeResourceRef, ToolCategory, UnavailableResourceReason},
     lifecycle::{ItemLifecycle, ToolState},

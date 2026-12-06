@@ -1,3 +1,5 @@
+#![cfg(feature = "fixture")]
+
 use std::io::Cursor;
 
 use sage_acp_core::adapter::ResourceMapper;

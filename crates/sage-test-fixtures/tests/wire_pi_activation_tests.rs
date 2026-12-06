@@ -1,12 +1,7 @@
+#![cfg(feature = "fixture")]
+
 use std::{future::Future, pin::Pin};
 
-use crate::{
-    runtime::{
-        ActivationFlush, ActivationIntent, ActivationJournal, ActivationJournalError,
-        ActivationMode, ActivationPump, ActivationReceipt, ActivationTransport,
-    },
-    transcript_quote::Prompt,
-};
 use sage_acp_core::{
     adapter::{
         AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressResolution,
@@ -21,6 +16,13 @@ use sage_acp_protocol::{
     },
     intent::{CapabilitySnapshotV1, SafeResourceRef, UnavailableResourceReason},
     lifecycle::TurnState,
+};
+use sage_acp_service::{
+    runtime::{
+        ActivationFlush, ActivationIntent, ActivationJournal, ActivationJournalError,
+        ActivationMode, ActivationPump, ActivationReceipt, ActivationTransport,
+    },
+    transcript_quote::Prompt,
 };
 use sage_acp_store::store::CompleteActivationCommand;
 use sage_binding_pi::PiRuntime;
@@ -47,7 +49,7 @@ fn pi_fixture_wire_activation_and_idless_idle_discovery_preserve_the_next_prompt
                 .unwrap(),
             );
             let ceiling = capabilities();
-            let mut pump = ActivationPump::new(
+            let mut pump = ActivationPump::new_retained(
                 adapter,
                 Journal(None),
                 NoResources,
@@ -66,6 +68,7 @@ fn pi_fixture_wire_activation_and_idless_idle_discovery_preserve_the_next_prompt
                     sage_policy: ceiling,
                 },
             )
+            .map_err(|error| error.3)
             .unwrap();
             let mut wire = WireState::new();
             let mut transport = Transport(None);

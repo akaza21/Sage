@@ -6,8 +6,8 @@ pub mod attached_context_render;
 pub mod bindings;
 pub mod chat_queue;
 pub mod delegation;
-#[cfg(any(test, feature = "fixture"))]
-pub mod fixture;
+#[cfg(feature = "fixture")]
+pub(crate) mod fixture;
 pub mod ipc;
 pub mod prompt_mentions;
 pub mod prompt_send;
