@@ -7,6 +7,8 @@ use sage_acp_service::ipc::{
 };
 use sage_acp_store::store::{ActivateSessionCommand, StartSessionCommand};
 
+#[cfg(all(windows, feature = "acp-fixture"))]
+use super::characterization;
 use super::errors::{
     self, binding_unavailable, intent_error, safe_message, session_error, store_error,
 };

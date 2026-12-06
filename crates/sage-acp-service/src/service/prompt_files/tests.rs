@@ -30,6 +30,7 @@ fn snapshots_are_readable_immutable_resources_and_capability_gated() {
     assert!(
         r.wire("hello", false)
             .unwrap_err()
+            .to_string()
             .contains("embedded-resource")
     );
     let blocks = r.wire("hello", true).unwrap();

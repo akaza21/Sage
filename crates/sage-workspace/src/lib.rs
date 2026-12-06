@@ -649,10 +649,6 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    #[allow(
-        clippy::print_stderr,
-        reason = "test prints why it skipped on this filesystem"
-    )]
     fn directory_ingress_rejects_linux_non_utf8_names() {
         use std::{ffi::OsString, os::unix::ffi::OsStringExt};
 

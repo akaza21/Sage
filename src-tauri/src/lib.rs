@@ -47,8 +47,6 @@ pub mod user_terminal;
 mod voice_input;
 mod window;
 mod workbench;
-#[cfg(test)]
-use workbench::persistence as workbench_persistence;
 
 #[cfg(all(feature = "native-lane", not(all(windows, debug_assertions))))]
 compile_error!("the native-lane feature boots WebView2 and is for Windows debug builds only");

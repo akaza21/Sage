@@ -17,7 +17,6 @@ pub const MAX_CHAT_SEARCH_RESPONSE_BYTES: usize = 64 * 1024;
 const MAX_CHAT_SEARCH_DURATION: Duration = Duration::from_millis(250);
 const MAX_SAFE_JAVASCRIPT_INTEGER: u64 = 9_007_199_254_740_991;
 
-#[path = "../chat_search/fts.rs"]
 mod fts;
 mod reader;
 

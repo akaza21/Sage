@@ -181,10 +181,7 @@ pub fn prompt_blocks_with_text(
     capabilities: Option<&sage_acp_protocol::intent::CapabilitySnapshotV1>,
 ) -> Result<Vec<serde_json::Value>, PromptBlocksError> {
     let embedded = capabilities.is_some_and(|value| value.prompt_resources);
-    let mut blocks = prompt
-        .resources
-        .wire(text, embedded)
-        .map_err(|_| PromptBlocksError::ResourcesUnsupported)?;
+    let mut blocks = prompt.resources.wire(text, embedded)?;
     let images = prompt.images.wire(capabilities)?;
     blocks.splice(1..1, images);
     blocks.extend(prompt.mentions.blocks(embedded));
