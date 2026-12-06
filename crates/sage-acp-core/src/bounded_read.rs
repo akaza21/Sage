@@ -7,7 +7,11 @@ pub fn read_capped(source: impl Read, limit: u64) -> std::io::Result<Option<Vec<
     source
         .take(limit.saturating_add(1))
         .read_to_end(&mut bytes)?;
-    Ok((bytes.len() as u64 <= limit).then_some(bytes))
+    if bytes.len() as u64 > limit {
+        return Ok(None);
+    }
+    bytes.shrink_to_fit();
+    Ok(Some(bytes))
 }
 
 #[cfg(test)]
