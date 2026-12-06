@@ -9,6 +9,13 @@ use super::{io::Destination, placeholder::Placeholder};
 #[derive(Debug)]
 pub struct Reservation {
     path: PathBuf,
+    #[cfg_attr(
+        not(windows),
+        expect(
+            dead_code,
+            reason = "Windows staging publishes under the original name"
+        )
+    )]
     name: String,
     #[cfg(windows)]
     staging: Option<super::staging::Staging>,

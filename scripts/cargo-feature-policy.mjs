@@ -23,7 +23,7 @@ export function cargoFeaturePolicyErrors(source) {
       "Cargo custom-protocol feature must remain explicit and exact.",
     );
   }
-  const forward = '"sage-[a-z0-9-]+/fixture"';
+  const forward = '"(?:dep:sage-test-fixtures|sage-[a-z0-9-]+/fixture)"';
   if (
     !new RegExp(
       `^acp-fixture\\s*=\\s*\\[\\s*(?:${forward}(?:\\s*,\\s*${forward})*\\s*,?\\s*)?\\]\\s*$`,

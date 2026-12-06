@@ -1,7 +1,15 @@
-#[cfg(any(feature = "test-support", all(windows, debug_assertions)))]
+#[cfg(any(
+    feature = "fixture",
+    feature = "test-support",
+    all(windows, debug_assertions)
+))]
 use std::{collections::HashMap, sync::OnceLock};
 
-#[cfg(any(feature = "test-support", all(windows, debug_assertions)))]
+#[cfg(any(
+    feature = "fixture",
+    feature = "test-support",
+    all(windows, debug_assertions)
+))]
 use serde_json::Value;
 
 mod generated_journey_cases;
@@ -11,7 +19,11 @@ pub use generated_journey_cases::JOURNEY_CASES;
 /// catalogue after the thread opens. Taken from the case's own steps: a case
 /// that waits for the request must get it, and one that does not would read
 /// it as out of order.
-#[cfg(any(feature = "test-support", all(windows, debug_assertions)))]
+#[cfg(any(
+    feature = "fixture",
+    feature = "test-support",
+    all(windows, debug_assertions)
+))]
 pub fn native_case_lists_models(case: &str) -> bool {
     case.starts_with("codex-") && native_case_awaits(case, &["codexModelList"])
 }
@@ -20,13 +32,21 @@ pub fn native_case_lists_models(case: &str) -> bool {
 /// one that opens a new session on its first launch and resumes the same one
 /// after an app restart, or a Claude Code case that names its relaunch (the
 /// fork chat a fork opens, say).
-#[cfg(any(feature = "test-support", all(windows, debug_assertions)))]
+#[cfg(any(
+    feature = "fixture",
+    feature = "test-support",
+    all(windows, debug_assertions)
+))]
 pub fn native_case_spans_restart(case: &str) -> bool {
     native_case_awaits(case, &["acpOpen", "codexStartOrResume"])
         || native_case_any_await(case, |step| step["relaunch"] == true)
 }
 
-#[cfg(any(feature = "test-support", all(windows, debug_assertions)))]
+#[cfg(any(
+    feature = "fixture",
+    feature = "test-support",
+    all(windows, debug_assertions)
+))]
 fn native_case_awaits(case: &str, kinds: &[&str]) -> bool {
     native_case_any_await(case, |step| {
         step["kind"]
@@ -35,7 +55,11 @@ fn native_case_awaits(case: &str, kinds: &[&str]) -> bool {
     })
 }
 
-#[cfg(any(feature = "test-support", all(windows, debug_assertions)))]
+#[cfg(any(
+    feature = "fixture",
+    feature = "test-support",
+    all(windows, debug_assertions)
+))]
 fn native_case_any_await(case: &str, matches: impl Fn(&serde_json::Value) -> bool) -> bool {
     JOURNEY_CASES
         .iter()
@@ -65,7 +89,11 @@ pub fn native_case_uses_pi_bridge(case: &str) -> bool {
 /// A Codex case whose thread runs the model it is opened or resumed with, so
 /// a model picked in the composer is one the session really uses. Only such a
 /// case offers a model choice.
-#[cfg(any(feature = "test-support", all(windows, debug_assertions)))]
+#[cfg(any(
+    feature = "fixture",
+    feature = "test-support",
+    all(windows, debug_assertions)
+))]
 pub fn native_case_offers_models(case: &str) -> bool {
     case.starts_with("codex-")
         && steps(case).is_some_and(|steps| {
@@ -76,7 +104,11 @@ pub fn native_case_offers_models(case: &str) -> bool {
         && reply_shape(case, "codexModelList").is_some()
 }
 
-#[cfg(any(feature = "test-support", all(windows, debug_assertions)))]
+#[cfg(any(
+    feature = "fixture",
+    feature = "test-support",
+    all(windows, debug_assertions)
+))]
 fn steps(case: &str) -> Option<&'static [Value]> {
     static STEPS: OnceLock<HashMap<&'static str, Vec<Value>>> = OnceLock::new();
     STEPS
@@ -90,7 +122,11 @@ fn steps(case: &str) -> Option<&'static [Value]> {
         .map(Vec::as_slice)
 }
 
-#[cfg(any(feature = "test-support", all(windows, debug_assertions)))]
+#[cfg(any(
+    feature = "fixture",
+    feature = "test-support",
+    all(windows, debug_assertions)
+))]
 pub fn reply_shape(case: &str, kind: &str) -> Option<String> {
     let steps = steps(case)?;
     let wait = steps

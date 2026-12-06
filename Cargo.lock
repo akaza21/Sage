@@ -3324,6 +3324,7 @@ name = "sage-acp-service"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "libc",
  "regex",
  "rusqlite",
  "sage-acp-core",
@@ -3491,6 +3492,7 @@ dependencies = [
  "base64 0.22.1",
  "csv-core",
  "getrandom 0.3.4",
+ "libc",
  "rusqlite",
  "sage-acp-protocol",
  "sage-acp-service",

@@ -93,6 +93,10 @@ impl ProcessIdentityReceipt {
         reason = "only the Windows fixture characterization reads spawn timing"
     )
 )]
+#[cfg_attr(
+    not(windows),
+    expect(unreachable_pub, reason = "re-exported on Windows only")
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpawnTimingReceipt {
     frequency_hz: u64,
@@ -136,7 +140,7 @@ impl SpawnTimingReceipt {
     }
 
     #[cfg(test)]
-    pub fn duration_micros(&self) -> u64 {
+    pub(super) fn duration_micros(&self) -> u64 {
         let ticks = self.process_ready_tick - self.spawn_started_tick;
         u64::try_from(
             u128::from(ticks)

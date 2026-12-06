@@ -36,7 +36,7 @@ pub(super) struct ArtifactIdentity {
     pub(super) byte_len: u64,
 }
 
-pub(super) fn launch(
+pub(in crate::process) fn launch(
     spec: &LaunchSpec,
     mut lease: TreeCapacityLease,
 ) -> Result<RunningTree, LaunchFailure> {

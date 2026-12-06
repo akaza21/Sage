@@ -85,14 +85,14 @@ pub fn fixture_backup_failpoint_observation() -> FixtureBackupFailpointObservati
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct FixtureSqliteState {
+pub(super) struct FixtureSqliteState {
     main: fingerprint::FileFingerprint,
     wal: fingerprint::FileFingerprint,
     shm: fingerprint::FileFingerprint,
     database: fingerprint::DatabaseFingerprint,
 }
 
-fn fixture_sqlite_state(paths: &MigrationPaths) -> FixtureSqliteState {
+pub(super) fn fixture_sqlite_state(paths: &MigrationPaths) -> FixtureSqliteState {
     let connection = open_read_only(&paths.live).unwrap();
     let database = database_fingerprint(&connection).unwrap();
     drop(connection);

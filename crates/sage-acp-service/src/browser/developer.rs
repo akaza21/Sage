@@ -4,9 +4,7 @@ use super::BrowserFailure;
 mod screenshot;
 pub use screenshot::ScreenshotCapture;
 mod switch;
-#[cfg(any(windows, test))]
-pub use switch::switch_generation;
-pub use switch::{switch_is_current, with_switch_change};
+pub use switch::{switch_generation, switch_is_current, with_switch_change};
 
 const EVALUATE: &[&str] = &[
     "expression",
