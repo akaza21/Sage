@@ -46,7 +46,7 @@ impl CodexDiscoveryDeadline {
         Self::from_budgets(Instant::now(), operation, cleanup)
     }
 
-    fn from_budgets(
+    pub(crate) fn from_budgets(
         admitted: Instant,
         operation: Duration,
         cleanup: Duration,

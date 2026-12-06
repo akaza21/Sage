@@ -95,7 +95,7 @@ fn build_handoff_preamble(
         if trimmed.is_empty() {
             continue;
         }
-        let clipped = clip_utf8(trimmed, MAX_ENTRY_BYTES);
+        let clipped = sage_core::text::clip_utf8(trimmed, MAX_ENTRY_BYTES);
         let redacted = redact_prose_hiding_paths("handoffContext", clipped, MAX_ENTRY_BYTES)
             .unwrap_or_else(|_| clipped.to_owned());
         entries.push((role, redacted));
@@ -119,7 +119,7 @@ fn build_handoff_preamble(
         let extra = line.len() + if kept.is_empty() { 0 } else { 2 };
         if used + extra > budget {
             if kept.is_empty() {
-                let slice = clip_utf8(&line, budget);
+                let slice = sage_core::text::clip_utf8(&line, budget);
                 kept.push(slice.to_owned());
             }
             break;
@@ -146,15 +146,4 @@ fn extract_text_entry(kind: &str, payload_json: &str) -> Option<(&'static str, S
         }
         _ => None,
     }
-}
-
-fn clip_utf8(text: &str, max_bytes: usize) -> &str {
-    if text.len() <= max_bytes {
-        return text;
-    }
-    let mut end = max_bytes;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
 }

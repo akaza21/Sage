@@ -24,7 +24,7 @@ pub(super) fn structured_plan(
         .get("plan")
         .and_then(Value::as_array)
         .ok_or(IngressError::Malformed)?;
-    if raw.len() > 128 {
+    if raw.len() > sage_acp_protocol::intent::MAX_PLAN_ENTRIES {
         return Err(IngressError::Malformed);
     }
     let mut entries = Vec::with_capacity(raw.len());

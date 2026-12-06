@@ -169,7 +169,7 @@ pub fn matches_install(root: &Path, path: &Path) -> Result<(), Unavailable> {
         return Err(Unavailable::Modified);
     }
     let file = std::fs::File::open(path).map_err(|_| Unavailable::Modified)?;
-    let bytes = sage_acp_core::bounded_read::read_capped(file, SOURCE.len() as u64)
+    let bytes = sage_core::bounded_read::read_capped(file, SOURCE.len() as u64)
         .map_err(|_| Unavailable::Modified)?;
     if bytes.as_deref() == Some(SOURCE) {
         Ok(())

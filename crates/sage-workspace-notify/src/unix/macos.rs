@@ -103,6 +103,7 @@ fn register(kq: &OwnedFd, file: &File, editor: bool) -> io::Result<()> {
         fflags: WORKSPACE_MASK | if editor { NOTE_REVOKE } else { 0 },
         ..Kevent::empty()
     };
+    // SAFETY: `kq` and `file` are live descriptors and `change` is one valid kevent.
     if unsafe { kevent(kq.as_raw_fd(), &change, 1, ptr::null_mut(), 0, ptr::null()) } < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -114,12 +115,15 @@ pub(super) fn prepare(directories: &[PathBuf]) -> io::Result<Prepared> {
 }
 
 fn prepare_mode(directories: &[PathBuf], editor: bool) -> io::Result<Prepared> {
+    // SAFETY: kqueue takes no arguments and returns a new descriptor or -1.
     let fd = unsafe { kqueue() };
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
     // Own every descriptor before another fallible operation (including path conversion).
+    // SAFETY: kqueue returned a new descriptor that nothing else owns.
     let kq = unsafe { OwnedFd::from_raw_fd(fd) };
+    // SAFETY: `kq` is a live descriptor and F_SETFD takes an integer flag argument.
     if unsafe {
         fcntl(
             kq.as_raw_fd(),
@@ -168,6 +172,7 @@ fn open_editor_parent(path: &Path) -> io::Result<File> {
         };
         let name =
             CString::new(name.as_bytes()).map_err(|_| io::Error::other("editor parent name"))?;
+        // SAFETY: `directory` is a live descriptor and `name` is NUL-terminated for the call.
         let fd = unsafe {
             openat(
                 directory.as_raw_fd(),
@@ -178,6 +183,7 @@ fn open_editor_parent(path: &Path) -> io::Result<File> {
         if fd < 0 {
             return Err(io::Error::last_os_error());
         }
+        // SAFETY: openat returned a new descriptor that nothing else owns.
         directory = unsafe { File::from_raw_fd(fd) };
     }
     Ok(directory)
@@ -217,6 +223,7 @@ impl Prepared {
         }
         let name = CString::new(target.path.file_name().expect("editor name").as_bytes())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "editor watch name"))?;
+        // SAFETY: `parent` is a live descriptor and `name` is NUL-terminated for the call.
         let fd = unsafe {
             openat(
                 parent.as_raw_fd(),
@@ -234,6 +241,7 @@ impl Prepared {
             target.missing_notified = true;
             return Ok(notify.then_some(unix_events::UnixWatchKind::Deleted));
         }
+        // SAFETY: openat returned a new descriptor that nothing else owns.
         let file = unsafe { File::from_raw_fd(fd) };
         let metadata = file.metadata()?;
         if !metadata.is_file() {
@@ -289,6 +297,7 @@ pub(super) fn run(
     }
     while !cancelled.load(Ordering::Acquire) {
         let mut event = Kevent::empty();
+        // SAFETY: `prepared.kq` is live and `event` and `timeout` outlive the call.
         let ready = unsafe {
             kevent(
                 prepared.kq.as_raw_fd(),

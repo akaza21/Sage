@@ -208,15 +208,13 @@ impl Reader {
         if meta.len() > FILE_BYTES as u64 {
             return Err(super::limits::FILE_OVER.as_str());
         }
-        let mut data = Vec::new();
-        file.take(FILE_BYTES as u64 + 1)
-            .read_to_end(&mut data)
-            .map_err(|_| "Cannot read attachment.")?;
+        let data = sage_core::bounded_read::read_capped(file, FILE_BYTES as u64)
+            .map_err(|_| "Cannot read attachment.")?
+            .ok_or_else(|| super::limits::READ_OVER.as_str())?;
         self.bytes += data.len();
-        if data.len() > FILE_BYTES || self.bytes > TOTAL_BYTES {
+        if self.bytes > TOTAL_BYTES {
             return Err(super::limits::READ_OVER.as_str());
         }
-        data.shrink_to_fit();
         self.files.push(Resource {
             id: uuid::Uuid::new_v4().to_string(),
             name: name.to_owned(),

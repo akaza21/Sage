@@ -1,5 +1,3 @@
-use std::io::Read;
-
 use super::*;
 use sage_core::limits::DIFF_SIDE_BYTES_MAX;
 
@@ -20,14 +18,10 @@ impl NativeResourceMapper {
         if !before.is_file() || before.len() > DIFF_SIDE_BYTES_MAX as u64 {
             return None;
         }
-        let mut bytes = Vec::new();
-        (&file)
-            .take(DIFF_SIDE_BYTES_MAX as u64 + 1)
-            .read_to_end(&mut bytes)
-            .ok()?;
+        let bytes =
+            sage_core::bounded_read::read_capped(&file, DIFF_SIDE_BYTES_MAX as u64).ok()??;
         let after = file.metadata().ok()?;
-        if bytes.len() > DIFF_SIDE_BYTES_MAX
-            || bytes.contains(&0)
+        if bytes.contains(&0)
             || before.len() != after.len()
             || before.modified().ok()? != after.modified().ok()?
         {

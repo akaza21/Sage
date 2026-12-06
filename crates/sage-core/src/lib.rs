@@ -8,9 +8,11 @@
 
 pub mod artifacts;
 pub mod blocking;
+pub mod bounded_read;
 pub mod encoded_len;
 pub mod error;
 pub mod limits;
 pub mod rt;
+pub mod text;
 pub mod time;
 pub mod win32_path;

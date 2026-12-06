@@ -26,6 +26,7 @@ fn refused() -> io::Error {
 
 fn final_path(file: &File) -> io::Result<PathBuf> {
     let mut buffer = vec![0_u16; 32 * 1024];
+    // SAFETY: `file` owns a live handle and `buffer` is writable for the UTF-16 length passed.
     let length = unsafe {
         GetFinalPathNameByHandleW(
             file.as_raw_handle(),
@@ -91,6 +92,7 @@ fn check_target(path: &Path) -> io::Result<()> {
                 return Err(refused());
             }
             let mut information = BY_HANDLE_FILE_INFORMATION::default();
+            // SAFETY: `file` owns a live handle and `information` is a valid, writable out-pointer.
             if unsafe { GetFileInformationByHandle(file.as_raw_handle().cast(), &mut information) }
                 == 0
                 || information.nNumberOfLinks != 1

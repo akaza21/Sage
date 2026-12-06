@@ -83,6 +83,7 @@ impl TrashProgressSink {
 
 fn same_shell_item_identity(queued_item: &IShellItem, item: &Ref<'_, IShellItem>) -> bool {
     item.as_ref()
+        // SAFETY: both interfaces are live COM references borrowed for the duration of the call.
         .and_then(|item| unsafe { queued_item.Compare(item, SICHINT_CANONICAL.0 as u32).ok() })
         .is_some_and(|comparison| comparison == 0)
 }
@@ -262,20 +263,24 @@ where
         .chain(std::iter::once(0))
         .collect::<Vec<_>>();
     let mut pidl = std::ptr::null_mut();
+    // SAFETY: `path` is NUL-terminated UTF-16 and `pidl` a valid out-pointer.
     unsafe { SHParseDisplayName(PCWSTR(path.as_ptr()), None, &mut pidl, 0, None) }.map_err(
         |error| {
             AppError::InvalidRequest(format!("Recycle Bin Shell PIDL creation failed: {error}"))
         },
     )?;
+    // SAFETY: `pidl` was produced by the successful SHParseDisplayName call above.
     let item: IShellItem = unsafe { SHCreateItemFromIDList(pidl) }.map_err(|error| {
         AppError::InvalidRequest(format!("Recycle Bin Shell item creation failed: {error}"))
     })?;
+    // SAFETY: COM is initialized on this thread and the CLSID reference is valid for the call.
     let operation: IFileOperation =
         unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER) }.map_err(
             |error| {
                 AppError::InvalidRequest(format!("Recycle Bin operation creation failed: {error}"))
             },
         )?;
+    // SAFETY: `operation` is a live IFileOperation created on this thread's apartment.
     unsafe { operation.SetOperationFlags(operation_flags()) }.map_err(|error| {
         AppError::InvalidRequest(format!("Recycle Bin flags were rejected: {error}"))
     })?;
@@ -286,11 +291,14 @@ where
         state: Arc::clone(&state),
     }
     .into();
+    // SAFETY: `operation`, `item` and `sink` are live COM objects owned by this frame.
     unsafe { operation.DeleteItem(&item, &sink) }.map_err(|error| {
         AppError::InvalidRequest(format!("Recycle Bin item queue failed: {error}"))
     })?;
     mutation_started(authority);
+    // SAFETY: `operation` is a live IFileOperation with its item and sink queued above.
     let performed = unsafe { operation.PerformOperations() };
+    // SAFETY: `operation` is a live IFileOperation whose queued operations have run.
     let aborted = unsafe { operation.GetAnyOperationsAborted() }.map_err(|error| {
         AppError::InvalidRequest(format!("Recycle Bin abort status failed: {error}"))
     })?;
@@ -358,6 +366,7 @@ mod tests {
             .encode_wide()
             .chain(std::iter::once(0))
             .collect::<Vec<_>>();
+        // SAFETY: `wide_path` is NUL-terminated UTF-16 that outlives the call.
         unsafe { SHCreateItemFromParsingName(PCWSTR(wide_path.as_ptr()), None) }
     }
 
@@ -432,6 +441,7 @@ mod tests {
         let sta_root = root.clone();
 
         let joined = std::thread::spawn(move || -> windows::core::Result<()> {
+            // SAFETY: this spawned thread owns the STA; `ComApartment` uninitializes it on drop.
             unsafe {
                 CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()?;
             }

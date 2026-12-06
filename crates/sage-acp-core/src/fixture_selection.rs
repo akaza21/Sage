@@ -212,10 +212,8 @@ pub fn require_marker(root: &Path) -> io::Result<()> {
     {
         return Err(invalid_profile());
     }
-    let mut bytes = Vec::with_capacity(PROFILE_MARKER_BYTES.len() + 1);
-    file.take(PROFILE_MARKER_BYTES.len() as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes != PROFILE_MARKER_BYTES {
+    let bytes = sage_core::bounded_read::read_capped(file, PROFILE_MARKER_BYTES.len() as u64)?;
+    if bytes.as_deref() != Some(PROFILE_MARKER_BYTES) {
         return Err(invalid_profile());
     }
     Ok(())

@@ -276,6 +276,7 @@ fn remove_at(
         ));
     }
     // All traversal and unlinking stays relative to retained descriptors.
+    // SAFETY: the caller keeps `parent` open and `name` is a NUL-terminated CStr.
     let fd = unsafe {
         libc::openat(
             parent,
@@ -286,14 +287,18 @@ fn remove_at(
     if fd < 0 {
         return Err(std::io::Error::last_os_error().into());
     }
+    // SAFETY: openat returned a new descriptor that nothing else owns.
     let directory = unsafe { fs::File::from_raw_fd(fd) };
+    // SAFETY: `directory` owns a live descriptor; F_DUPFD_CLOEXEC returns a new, separate one.
     let scan_fd = unsafe { libc::fcntl(directory.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
     if scan_fd < 0 {
         return Err(std::io::Error::last_os_error().into());
     }
+    // SAFETY: `scan_fd` is a live duplicate that fdopendir takes ownership of on success.
     let stream = unsafe { libc::fdopendir(scan_fd) };
     if stream.is_null() {
         let error = std::io::Error::last_os_error();
+        // SAFETY: fdopendir failed, so `scan_fd` is still owned here and closed exactly once.
         unsafe {
             libc::close(scan_fd);
         }
@@ -302,6 +307,7 @@ fn remove_at(
     struct Stream(*mut libc::DIR);
     impl Drop for Stream {
         fn drop(&mut self) {
+            // SAFETY: `Stream` exclusively owns the DIR stream and closes it exactly once.
             unsafe {
                 libc::closedir(self.0);
             }
@@ -311,13 +317,16 @@ fn remove_at(
     loop {
         // Clear errno so end-of-directory is distinguishable from read failure.
         #[cfg(target_os = "linux")]
+        // SAFETY: errno is thread-local and `__errno_location` returns a valid pointer to it.
         unsafe {
             *libc::__errno_location() = 0;
         }
         #[cfg(target_os = "macos")]
+        // SAFETY: errno is thread-local and `__error` returns a valid pointer to it.
         unsafe {
             *libc::__error() = 0;
         }
+        // SAFETY: `stream.0` is a live DIR stream owned by `stream`.
         let entry = unsafe { libc::readdir(stream.0) };
         if entry.is_null() {
             let error = std::io::Error::last_os_error();
@@ -326,6 +335,7 @@ fn remove_at(
             }
             break;
         }
+        // SAFETY: readdir returned a non-null entry whose `d_name` is NUL-terminated.
         let child = unsafe { std::ffi::CStr::from_ptr((*entry).d_name.as_ptr()) };
         if child.to_bytes() == b"." || child.to_bytes() == b".." {
             continue;
@@ -337,6 +347,7 @@ fn remove_at(
             ));
         }
         let mut metadata = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: `directory` is live, `child` is NUL-terminated and `metadata` is writable.
         if unsafe {
             libc::fstatat(
                 directory.as_raw_fd(),
@@ -348,10 +359,12 @@ fn remove_at(
         {
             return Err(std::io::Error::last_os_error().into());
         }
+        // SAFETY: fstatat succeeded above, so it fully initialized `metadata`.
         let kind = unsafe { metadata.assume_init() }.st_mode & libc::S_IFMT;
         if kind == libc::S_IFDIR {
             remove_at(directory.as_raw_fd(), child, seen, depth + 1)?;
         } else if kind == libc::S_IFREG || kind == libc::S_IFLNK {
+            // SAFETY: `directory` is a live descriptor and `child` is NUL-terminated.
             if unsafe { libc::unlinkat(directory.as_raw_fd(), child.as_ptr(), 0) } != 0 {
                 return Err(std::io::Error::last_os_error().into());
             }
@@ -361,6 +374,7 @@ fn remove_at(
             ));
         }
     }
+    // SAFETY: the caller keeps `parent` open and `name` is a NUL-terminated CStr.
     if unsafe { libc::unlinkat(parent, name.as_ptr(), libc::AT_REMOVEDIR) } != 0 {
         return Err(std::io::Error::last_os_error().into());
     }

@@ -192,7 +192,7 @@ pub enum ItemContent {
         summary: SafeText<262144>,
     },
     Plan {
-        entries: BoundedVec<PlanEntry, 128>,
+        entries: BoundedVec<PlanEntry, { sage_acp_protocol::intent::MAX_PLAN_ENTRIES }>,
     },
     CompactionNotice {},
     ToolCall {

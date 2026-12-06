@@ -6,7 +6,6 @@ pub mod artifact_types;
 pub mod artifacts;
 pub mod background_output;
 pub mod background_terminals;
-pub mod bounded_read;
 pub mod characterisation;
 #[cfg(feature = "fixture")]
 pub mod characterization_observation;

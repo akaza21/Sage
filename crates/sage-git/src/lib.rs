@@ -31,6 +31,7 @@ mod in_progress;
 pub mod index_status;
 mod merge_commit;
 pub mod mutation;
+mod oid;
 mod parse;
 pub mod process;
 pub mod public_error;

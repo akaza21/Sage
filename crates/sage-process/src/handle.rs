@@ -8,9 +8,10 @@ use crate::error::LaunchError;
 
 pub struct NativeHandle(HANDLE);
 
-// Windows kernel handles may be waited, queried, and closed from any thread;
+// SAFETY: Windows kernel handles may be waited, queried, and closed from any thread;
 // this wrapper owns exactly one handle and closes it once on drop.
 unsafe impl Send for NativeHandle {}
+// SAFETY: shared references only read the handle value, which any thread may use.
 unsafe impl Sync for NativeHandle {}
 
 impl NativeHandle {
