@@ -1,10 +1,10 @@
 use super::*;
-use crate::bindings::codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
-use crate::{
+use crate::runtime::{JournalHandle, ProjectionMailbox, SqliteAdapterBatchJournal};
+use sage_acp_store::{
     projection::ItemContent,
-    runtime::{JournalHandle, ProjectionMailbox, SqliteAdapterBatchJournal},
     store::{DatabaseAcpStore, load_chat_page},
 };
+use sage_binding_codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
 use sage_db::database::Database;
 
 struct TempRoot(sage_test_support::temp_dir::TestTempDir);
@@ -165,7 +165,7 @@ fn a_turn_ending_with_more_open_replies_than_a_batch_holds_completes_through_the
     });
 }
 
-fn chat_page(database: &Database) -> crate::projection::AcpChatPage {
+fn chat_page(database: &Database) -> sage_acp_store::projection::AcpChatPage {
     load_chat_page(
         &database.connection(),
         SageProjectId::parse("project-one").unwrap(),
@@ -183,7 +183,7 @@ fn last_reply(database: &Database) -> String {
         .flat_map(|turn| turn.items.as_slice())
         .filter_map(|item| match &item.content {
             ItemContent::Text {
-                role: crate::projection::TextRole::Assistant,
+                role: sage_acp_store::projection::TextRole::Assistant,
                 text,
             } => Some(text.as_str().to_owned()),
             _ => None,

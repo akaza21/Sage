@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 
-use crate::{
-    runtime::protocol_failure_requests_tree_exit,
-    transport::{FrameError, IncrementalFrameDecoder, StructuralError, validate_structure},
+use crate::runtime::protocol_failure_requests_tree_exit;
+use sage_acp_core::transport::{
+    FrameError, IncrementalFrameDecoder, StructuralError, validate_structure,
 };
 use sage_core::limits::LIMITS;
 

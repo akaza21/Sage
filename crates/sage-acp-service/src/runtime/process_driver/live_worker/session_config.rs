@@ -74,7 +74,7 @@ where
         }
     }
 
-    pub(crate) fn take_native_rpc_reply(&mut self) -> Option<crate::goal::NativeRpcReply> {
+    pub(crate) fn take_native_rpc_reply(&mut self) -> Option<sage_acp_core::goal::NativeRpcReply> {
         match self {
             Self::Idle(idle) => idle.parts.take_native_rpc_reply(),
             Self::Reusable(parts) => parts.completed.take_native_rpc_reply(),
@@ -95,7 +95,7 @@ where
     pub(crate) fn begin_native_rpc<Auth>(
         &mut self,
         context: &FirstTurnWorkerContext<Auth>,
-        intent: &crate::goal::NativeRpcIntent,
+        intent: &sage_acp_core::goal::NativeRpcIntent,
         deadline: std::time::Instant,
     ) -> Result<(), HostError> {
         if context.mailbox.reader_terminal_queued() || std::time::Instant::now() >= deadline {
@@ -106,11 +106,11 @@ where
         }
         match self {
             Self::Idle(idle) => match &intent.request {
-                crate::goal::NativeRpcRequest::RefreshCommands => Err(HostError::State),
-                crate::goal::NativeRpcRequest::Goal(action) => {
+                sage_acp_core::goal::NativeRpcRequest::RefreshCommands => Err(HostError::State),
+                sage_acp_core::goal::NativeRpcRequest::Goal(action) => {
                     idle.parts.write_goal(&mut idle.transport, action.clone())
                 }
-                crate::goal::NativeRpcRequest::Read(read) => {
+                sage_acp_core::goal::NativeRpcRequest::Read(read) => {
                     if !idle.idle_decoder.is_frame_aligned() {
                         return Err(HostError::State);
                     }
@@ -118,7 +118,7 @@ where
                     idle.idle_decoder.enable_recoverable_oversize();
                     Ok(())
                 }
-                crate::goal::NativeRpcRequest::ForkSession => {
+                sage_acp_core::goal::NativeRpcRequest::ForkSession => {
                     if !idle.idle_decoder.is_frame_aligned() {
                         return Err(HostError::State);
                     }
@@ -126,16 +126,16 @@ where
                     idle.idle_decoder.enable_recoverable_oversize();
                     Ok(())
                 }
-                crate::goal::NativeRpcRequest::ReleaseFork { fork, committed } => idle
+                sage_acp_core::goal::NativeRpcRequest::ReleaseFork { fork, committed } => idle
                     .parts
                     .write_release_fork(&mut idle.transport, fork, *committed),
-                crate::goal::NativeRpcRequest::UsageRead => {
+                sage_acp_core::goal::NativeRpcRequest::UsageRead => {
                     idle.parts.write_usage_read(&mut idle.transport)
                 }
-                crate::goal::NativeRpcRequest::BackgroundTerminals(action) => {
+                sage_acp_core::goal::NativeRpcRequest::BackgroundTerminals(action) => {
                     idle.parts.write_terminals(&mut idle.transport, action)
                 }
-                crate::goal::NativeRpcRequest::Control(control) => {
+                sage_acp_core::goal::NativeRpcRequest::Control(control) => {
                     if control.may_read_history() && !idle.idle_decoder.is_frame_aligned() {
                         return Err(HostError::State);
                     }
@@ -147,26 +147,26 @@ where
                 }
             },
             Self::Reusable(parts) => match &intent.request {
-                crate::goal::NativeRpcRequest::RefreshCommands => Err(HostError::State),
-                crate::goal::NativeRpcRequest::Goal(action) => parts
+                sage_acp_core::goal::NativeRpcRequest::RefreshCommands => Err(HostError::State),
+                sage_acp_core::goal::NativeRpcRequest::Goal(action) => parts
                     .completed
                     .write_goal(&mut parts.transport, action.clone()),
-                crate::goal::NativeRpcRequest::Read(read) => {
+                sage_acp_core::goal::NativeRpcRequest::Read(read) => {
                     parts.completed.write_child(&mut parts.transport, read)
                 }
-                crate::goal::NativeRpcRequest::ForkSession => {
+                sage_acp_core::goal::NativeRpcRequest::ForkSession => {
                     parts.completed.write_fork(&mut parts.transport)
                 }
-                crate::goal::NativeRpcRequest::ReleaseFork { fork, committed } => parts
+                sage_acp_core::goal::NativeRpcRequest::ReleaseFork { fork, committed } => parts
                     .completed
                     .write_release_fork(&mut parts.transport, fork, *committed),
-                crate::goal::NativeRpcRequest::UsageRead => {
+                sage_acp_core::goal::NativeRpcRequest::UsageRead => {
                     parts.completed.write_usage_read(&mut parts.transport)
                 }
-                crate::goal::NativeRpcRequest::BackgroundTerminals(action) => parts
+                sage_acp_core::goal::NativeRpcRequest::BackgroundTerminals(action) => parts
                     .completed
                     .write_terminals(&mut parts.transport, action),
-                crate::goal::NativeRpcRequest::Control(control) => {
+                sage_acp_core::goal::NativeRpcRequest::Control(control) => {
                     parts.completed.write_control(&mut parts.transport, control)
                 }
             },

@@ -1,9 +1,7 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use crate::{
-    bindings::adapter::ResourceMapper,
-    runtime::{ActiveTurnIntent, DriverClock, PumpIntent},
-};
+use crate::runtime::{ActiveTurnIntent, DriverClock, PumpIntent};
+use sage_acp_core::adapter::ResourceMapper;
 use sage_acp_protocol::{
     contract::RequiredText,
     intent::{ExternalId, SafeResourceRef, UnavailableResourceReason},

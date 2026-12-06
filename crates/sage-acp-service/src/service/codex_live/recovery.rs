@@ -1,15 +1,12 @@
 use std::time::Instant;
 
 use crate::{
-    process::TreeExit,
-    runtime::{
-        CoordinatorShutdownHandoff, SessionTreeLease, ZeroProcessProof,
-        terminal_detail::runtime_stopped,
-    },
+    runtime::{CoordinatorShutdownHandoff, SessionTreeLease, ZeroProcessProof},
     service::live_lanes::Lane,
-    store::ActivationAbortCategory,
 };
+use sage_acp_core::{process::TreeExit, terminal_detail::runtime_stopped};
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_store::store::ActivationAbortCategory;
 
 use super::types::{ActivationAbortIntent, PendingCodexRecovery};
 
@@ -347,7 +344,7 @@ impl Lane<'_> {
     pub(super) fn shutdown_runtime_after_token(
         &self,
         owner: RuntimeOwner,
-        token: crate::process::ZeroProcessToken,
+        token: sage_acp_core::process::ZeroProcessToken,
     ) -> Result<(), PendingCodexRecovery> {
         let proof = ZeroProcessProof::from_supervisor(owner.clone(), &token).map_err(|_| {
             PendingCodexRecovery::RuntimeZeroToken {
@@ -371,7 +368,7 @@ impl Lane<'_> {
         abort: ActivationAbortIntent,
         category: ActivationAbortCategory,
         lease: SessionTreeLease,
-        token: crate::process::ZeroProcessToken,
+        token: sage_acp_core::process::ZeroProcessToken,
     ) -> Result<(), PendingCodexRecovery> {
         let proof = match ZeroProcessProof::from_supervisor(abort.owner.clone(), &token) {
             Ok(proof) => proof,

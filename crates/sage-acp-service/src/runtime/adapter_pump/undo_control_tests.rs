@@ -1,5 +1,5 @@
 use super::*;
-use crate::goal::NativeRpcReply;
+use sage_acp_core::goal::NativeRpcReply;
 use sage_acp_protocol::{contract::SageTurnId, session_control::SessionControl};
 
 const TURN: &str = "turn-6f9619ff-8b86-d011-b42d-00cf4fc964ff";

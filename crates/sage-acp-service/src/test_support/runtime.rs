@@ -10,15 +10,13 @@ use std::{
 mod engine;
 
 use super::{ChatCreateStore, ProjectCreateStore, WorkbenchStore};
-use crate::{
-    service::AcpService,
-    store::{ActivateSessionCommand, StartSessionCommand},
-};
+use crate::service::AcpService;
 use sage_acp_protocol::{
     contract::{ClientIntentId, RuntimeEpoch, SageChatId, SageProjectId},
     intent::BindingId,
     scheduler::RuntimeOwner,
 };
+use sage_acp_store::store::{ActivateSessionCommand, StartSessionCommand};
 
 pub async fn seat_ready_session(
     service: &AcpService,
@@ -78,7 +76,7 @@ pub async fn seat_ready_session_with(
         .await
         .unwrap();
     lease
-        .complete_activation(crate::store::CompleteActivationCommand {
+        .complete_activation(sage_acp_store::store::CompleteActivationCommand {
             project_id: owner.project_id.clone(),
             chat_id: owner.chat_id.clone(),
             session_id: owner.session_id.clone(),
@@ -122,8 +120,8 @@ impl crate::runtime::RuntimeShutdownRecovery for SuccessfulShutdownRecovery {
     fn shutdown_recovery_before(
         &self,
         _: Instant,
-    ) -> Result<crate::process::ZeroProcessToken, crate::runtime::HostError> {
-        Ok(crate::process::ZeroProcessToken::for_test(self.0))
+    ) -> Result<sage_acp_core::process::ZeroProcessToken, crate::runtime::HostError> {
+        Ok(sage_acp_core::process::ZeroProcessToken::for_test(self.0))
     }
 }
 
@@ -148,7 +146,7 @@ impl crate::runtime::RuntimeShutdownRecovery for BlockingShutdownRecovery {
     fn shutdown_recovery_before(
         &self,
         _: Instant,
-    ) -> Result<crate::process::ZeroProcessToken, crate::runtime::HostError> {
+    ) -> Result<sage_acp_core::process::ZeroProcessToken, crate::runtime::HostError> {
         self.entered
             .send(())
             .map_err(|_| crate::runtime::HostError::RecoveryRequired)?;
@@ -157,11 +155,13 @@ impl crate::runtime::RuntimeShutdownRecovery for BlockingShutdownRecovery {
             .unwrap()
             .recv_timeout(Duration::from_secs(1))
             .map_err(|_| crate::runtime::HostError::RecoveryRequired)?;
-        Ok(crate::process::ZeroProcessToken::for_test(self.epoch))
+        Ok(sage_acp_core::process::ZeroProcessToken::for_test(
+            self.epoch,
+        ))
     }
 }
 
-pub type TerminalListing = Result<crate::goal::NativeRpcReply, crate::runtime::HostError>;
+pub type TerminalListing = Result<sage_acp_core::goal::NativeRpcReply, crate::runtime::HostError>;
 
 #[derive(Default)]
 pub struct TestRuntime {
@@ -277,11 +277,13 @@ impl crate::runtime::RuntimeShutdownRecovery for RetryingShutdownRecovery {
     fn shutdown_recovery_before(
         &self,
         _: Instant,
-    ) -> Result<crate::process::ZeroProcessToken, crate::runtime::HostError> {
+    ) -> Result<sage_acp_core::process::ZeroProcessToken, crate::runtime::HostError> {
         if self.attempts.fetch_add(1, Ordering::AcqRel) == 0 {
             Err(crate::runtime::HostError::RecoveryRequired)
         } else {
-            Ok(crate::process::ZeroProcessToken::for_test(self.epoch))
+            Ok(sage_acp_core::process::ZeroProcessToken::for_test(
+                self.epoch,
+            ))
         }
     }
 }
@@ -343,8 +345,8 @@ pub fn assert_recovered_runtime_is_cold(service: &AcpService, owner: &RuntimeOwn
     );
 }
 
-pub fn prepare_turn(owner: &RuntimeOwner) -> crate::store::PrepareTurnCommand {
-    crate::store::PrepareTurnCommand {
+pub fn prepare_turn(owner: &RuntimeOwner) -> sage_acp_store::store::PrepareTurnCommand {
+    sage_acp_store::store::PrepareTurnCommand {
         project_id: owner.project_id.clone(),
         project_generation: sage_acp_protocol::contract::ProjectGeneration::new(1).unwrap(),
         chat_id: owner.chat_id.clone(),

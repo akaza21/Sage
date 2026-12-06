@@ -1,14 +1,12 @@
 use serde_json::{Value, json};
 
 use super::{FILE, Fact, Mapper, ROOT, Scenario, frame};
-use crate::{
-    bindings::{
-        adapter::{AdapterCommand, AdapterEgress, AdapterEvent, EgressResolution, HarnessAdapter},
-        codex::{CodexRuntime, Platform},
-    },
-    transcript_quote::Prompt,
+use crate::transcript_quote::Prompt;
+use sage_acp_core::adapter::{
+    AdapterCommand, AdapterEgress, AdapterEvent, EgressResolution, HarnessAdapter,
 };
 use sage_acp_protocol::contract::RequiredText;
+use sage_binding_codex::{CodexRuntime, Platform};
 
 const DIFF: &str = "@@ -1,3 +1,3 @@\n pub fn answer() -> u32 {\n-    41\n+    42\n }\n";
 

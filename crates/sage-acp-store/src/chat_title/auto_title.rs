@@ -1,8 +1,6 @@
 use rusqlite::{Transaction, params};
 use sage_acp_core::chat_title::{ChatTitleSource, prompt_title};
 
-pub use sage_acp_core::chat_title::generated_title;
-
 pub fn auto_title_first_prompt_in(
     transaction: &Transaction<'_>,
     project_id: &str,

@@ -2,16 +2,15 @@ use std::{sync::Arc, time::Instant};
 
 use crate::{
     bindings::runtime::NativeRuntime,
-    process::TreeExit,
-    resource_mapper::NativeResourceMapper,
     runtime::{
         ActivationStartFailure, ActivationZeroProcessHandoff, CoordinatorActivationJournal,
         CoordinatorShutdownHandoff, LiveRunnerHandle, RunnerControl, RuntimeHost, ZeroProcessProof,
     },
     service::{CodexSessionError, codex_operation::ActiveCodexOperation, live_lanes::Lane},
-    store::ActivationAbortCategory,
 };
+use sage_acp_core::{process::TreeExit, resource_mapper::NativeResourceMapper};
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_store::store::ActivationAbortCategory;
 
 use super::{
     helpers::map_slot_error,
@@ -26,7 +25,7 @@ impl Lane<'_> {
         abort: ActivationAbortIntent,
         category: ActivationAbortCategory,
         journal: CoordinatorActivationJournal,
-        proof: crate::process::ZeroProcessToken,
+        proof: sage_acp_core::process::ZeroProcessToken,
         _claimed: bool,
     ) -> Result<(), PendingCodexRecovery> {
         match journal.into_shutdown_handoff() {
@@ -80,7 +79,7 @@ impl Lane<'_> {
         &self,
         abort: &ActivationAbortIntent,
         mut session_lease: crate::runtime::SessionTreeLease,
-        failure: crate::process::LaunchFailure,
+        failure: sage_acp_core::process::LaunchFailure,
         category: ActivationAbortCategory,
     ) -> Result<(), CodexSessionError> {
         let launch_error = failure.error();
@@ -165,7 +164,7 @@ impl Lane<'_> {
                     control: control.clone(),
                 });
                 if let Some(active) = active {
-                    active.settle(Err(crate::bindings::codex::CodexDiscoveryRunError::Cleanup));
+                    active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
                 }
                 return Err(CodexSessionError::Recovery);
             }
@@ -182,7 +181,7 @@ impl Lane<'_> {
                         token,
                     });
                     if let Some(active) = active {
-                        active.settle(Err(crate::bindings::codex::CodexDiscoveryRunError::Cleanup));
+                        active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
                     }
                     return Err(CodexSessionError::Recovery);
                 }
@@ -199,14 +198,14 @@ impl Lane<'_> {
                 proof,
             });
             if let Some(active) = active {
-                active.settle(Err(crate::bindings::codex::CodexDiscoveryRunError::Cleanup));
+                active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
             }
             return Err(CodexSessionError::Recovery);
         }
         if self.runtime.abort_start(&abort.owner).is_err() {
             let _ = self.runtime.mark_recovery(&abort.owner);
             if let Some(active) = active {
-                active.settle(Err(crate::bindings::codex::CodexDiscoveryRunError::Cleanup));
+                active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
             }
             return Err(CodexSessionError::Recovery);
         }
@@ -241,7 +240,7 @@ impl Lane<'_> {
                     driver: failure.driver,
                 });
                 if let Some(active) = active {
-                    active.settle(Err(crate::bindings::codex::CodexDiscoveryRunError::Cleanup));
+                    active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
                 }
                 return Err(CodexSessionError::Recovery);
             }
@@ -257,7 +256,7 @@ impl Lane<'_> {
             NativeRuntime,
             CoordinatorActivationJournal,
             NativeResourceMapper,
-            crate::process::ZeroProcessToken,
+            sage_acp_core::process::ZeroProcessToken,
         >,
         category: ActivationAbortCategory,
         launch_setup: super::super::CodexLaunchSetupError,
@@ -370,7 +369,7 @@ impl Lane<'_> {
             } => {
                 tracing::warn!(runner_start_substep = ?substep, "Codex live runner activation failed");
                 if let Some(active) = active {
-                    active.settle(Err(crate::bindings::codex::CodexDiscoveryRunError::Cleanup));
+                    active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
                 }
                 let _ = self.runtime.mark_recovery(&abort.owner);
                 let _ = host.abandon_startup();
@@ -384,7 +383,7 @@ impl Lane<'_> {
             ActivationStartFailure::OwnedByRunner { substep, .. } => {
                 tracing::warn!(runner_start_substep = ?substep, "Codex live runner activation failed");
                 if let Some(active) = active {
-                    active.settle(Err(crate::bindings::codex::CodexDiscoveryRunError::Cleanup));
+                    active.settle(Err(sage_binding_codex::CodexDiscoveryRunError::Cleanup));
                 }
                 let _ = self.runtime.mark_recovery(&abort.owner);
                 self.retain_codex_recovery(PendingCodexRecovery::Runner {

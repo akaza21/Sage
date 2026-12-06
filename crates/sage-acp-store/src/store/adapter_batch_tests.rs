@@ -3,7 +3,9 @@ use super::{
     test_fixtures::{Fixture, batch, chat, fixture, item, migrated_fixture, project},
     *,
 };
-use crate::projection::{ActivityRole, ItemContent};
+use sage_acp_core::host::ActivityRole;
+
+use crate::projection::ItemContent;
 use sage_acp_core::prompt::Prompt;
 use sage_acp_protocol::{
     contract::{

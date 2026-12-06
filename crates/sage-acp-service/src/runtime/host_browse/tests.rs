@@ -1,12 +1,12 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::bindings::standard_acp::{
-    PROFILES, StandardAcpProfile,
-    translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
-};
 use sage_acp_protocol::intent::{
     NormalizedPayload, SafeResourceRef, ToolCategory, UnavailableResourceReason,
+};
+use sage_binding_acp::{
+    PROFILES, StandardAcpProfile,
+    translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
 };
 
 #[test]

@@ -2,7 +2,7 @@ use rusqlite::{OptionalExtension, params};
 use sage_db::error::SqliteResultExt;
 pub(crate) mod create;
 pub(crate) use create::insert_new_chat;
-use sage_acp_store::chat_title::{ChatTitleSource, canonical_chat_title};
+use sage_acp_core::chat_title::{ChatTitleSource, canonical_chat_title};
 use sage_core::{
     error::{AppError, AppResult},
     time::now_millis,

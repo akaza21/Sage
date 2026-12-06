@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::transport::{QueueError, ReservedQueue};
+use sage_acp_core::transport::{QueueError, ReservedQueue};
 use sage_acp_protocol::{
     contract::{
         RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId,
@@ -89,7 +89,7 @@ pub(crate) enum ControlMessage {
     Cancel(CancelIntent),
     Worker(super::WorkerEnvelope),
     ReaderTerminal(ReaderTerminal),
-    ProcessExit(crate::process::TreeExit),
+    ProcessExit(sage_acp_core::process::TreeExit),
 }
 
 impl ControlMessage {
@@ -234,7 +234,7 @@ impl DriverMailbox {
 
     pub(crate) fn signal_process_exit(
         &self,
-        exit: crate::process::TreeExit,
+        exit: sage_acp_core::process::TreeExit,
     ) -> Result<(), MailboxError> {
         self.try_push_control(1, 0, || ControlMessage::ProcessExit(exit))
     }

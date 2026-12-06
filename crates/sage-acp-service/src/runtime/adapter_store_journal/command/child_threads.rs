@@ -1,8 +1,6 @@
-use crate::{
-    runtime::adapter_pump::{DurableAdapterEvent, PumpIntent, PumpJournalError},
-    store::{AdapterInboundEvent, ItemIngressCommand},
-};
+use crate::runtime::adapter_pump::{DurableAdapterEvent, PumpIntent, PumpJournalError};
 use sage_acp_protocol::intent::NormalizedPayload;
+use sage_acp_store::store::{AdapterInboundEvent, ItemIngressCommand};
 
 use super::{scope_heap_bytes, verify_payload, verify_scope};
 
@@ -120,7 +118,7 @@ pub(super) fn convert_live(event: DurableAdapterEvent) -> AdapterInboundEvent {
     else {
         unreachable!("child-live event routed by caller")
     };
-    AdapterInboundEvent::ChildLiveItem(crate::store::ChildLiveItemCommand {
+    AdapterInboundEvent::ChildLiveItem(sage_acp_store::store::ChildLiveItemCommand {
         child_thread_id,
         child_turn_id,
         item_id,

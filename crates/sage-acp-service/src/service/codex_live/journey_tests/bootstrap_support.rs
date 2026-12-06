@@ -7,11 +7,11 @@ use crate::{
         permission::{BrowserCapabilityDispatch, BrowserDispatchPermit, PendingBrowserResult},
     },
     runtime::{BoundedThread, JournalHandle, SessionCoordinator},
-    store::{
-        AcpStore, DatabaseAcpStore, StoreCommit, StoreError, StoreMutation, StoreMutationResult,
-    },
 };
 use sage_acp_protocol::contract::SageServerRequestId;
+use sage_acp_store::store::{
+    AcpStore, DatabaseAcpStore, StoreCommit, StoreError, StoreMutation, StoreMutationResult,
+};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -84,7 +84,7 @@ impl AcpStore for CausalStore {
                 .unwrap();
         }
         if matches!(batch, [StoreMutation::AdapterInboundBatch(_)]) {
-            let page = crate::store::load_chat_page(
+            let page = sage_acp_store::store::load_chat_page(
                 &self.database.connection(),
                 self.project.clone(),
                 self.chat.clone(),

@@ -19,7 +19,7 @@ use super::{
 pub const LIVE_RUNTIME_LANES: usize = LIMITS.process.operational_live_trees as usize;
 
 pub fn explicit_close_deadline() -> Instant {
-    Instant::now() + crate::process::graceful_exit::close_budget()
+    Instant::now() + sage_acp_core::process::graceful_exit::close_budget()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

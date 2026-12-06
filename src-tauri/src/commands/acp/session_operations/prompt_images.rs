@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
 use crate::state::AppState;
+use sage_acp_core::prompt_images::{
+    ImagePreview, ImageRefusal, PromptImage, PromptImages, admit_sizes,
+};
 use sage_acp_protocol::{
     contract::{SageAgentSessionId, SageChatId, SageProjectId},
     intent::ImageMediaType,
 };
 use sage_acp_service::{
-    attached_context::{
-        AttachedContext, AttachedContexts,
-        files::images::{ImagePreview, ImageRefusal, PromptImage, PromptImages, admit_sizes},
-    },
+    attached_context::{AttachedContext, AttachedContexts},
     ipc::{AcpIpcError, AcpUnavailableReason},
     transcript_quote::Prompt,
 };

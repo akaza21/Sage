@@ -1,8 +1,9 @@
 use super::*;
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
-use crate::{bindings::codex::CodexBindingRegistration, mcp::McpAdmission};
+use sage_acp_core::mcp::McpAdmission;
 use sage_acp_protocol::contract::{ClientIntentId, RuntimeEpoch, SageChatId, SageProjectId};
+use sage_binding_codex::CodexBindingRegistration;
 
 #[test]
 fn a_harness_that_cannot_be_launched_says_so_instead_of_stale_identity() {

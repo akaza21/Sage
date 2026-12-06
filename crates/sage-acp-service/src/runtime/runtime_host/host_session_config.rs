@@ -29,9 +29,12 @@ fn dispatched_or_deadline(error: HostError) -> HostError {
 impl RuntimeHost {
     pub fn native_rpc(
         &self,
-        intent: crate::goal::NativeRpcIntent,
-    ) -> Result<crate::goal::NativeRpcReply, HostError> {
-        let background = matches!(intent.request, crate::goal::NativeRpcRequest::Read(_));
+        intent: sage_acp_core::goal::NativeRpcIntent,
+    ) -> Result<sage_acp_core::goal::NativeRpcReply, HostError> {
+        let background = matches!(
+            intent.request,
+            sage_acp_core::goal::NativeRpcRequest::Read(_)
+        );
         let send = || {
             let _hold = self.hold_control()?;
             match self

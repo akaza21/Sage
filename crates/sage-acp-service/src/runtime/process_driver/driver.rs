@@ -7,13 +7,11 @@ mod harness_turn;
 mod ingress;
 mod teardown;
 
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{
-        AdapterBatchJournal, AdapterPump, AdapterPumpError, FlushDisposition, HostError,
-        QueueDisposition,
-    },
+use crate::runtime::{
+    AdapterBatchJournal, AdapterPump, AdapterPumpError, FlushDisposition, HostError,
+    QueueDisposition,
 };
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{contract::RuntimeEpoch, scheduler::RuntimeOwner};
 
 use super::worker_command::{WorkerCommand, WorkerReply, WorkerResponder};
@@ -166,7 +164,9 @@ where
         }
     }
 
-    pub(crate) fn latest_durable_turn_cursor(&self) -> Option<&crate::store::AdapterTurnCursor> {
+    pub(crate) fn latest_durable_turn_cursor(
+        &self,
+    ) -> Option<&sage_acp_store::store::AdapterTurnCursor> {
         self.pump.latest_durable_turn_cursor()
     }
 
@@ -271,7 +271,7 @@ where
         }
         match self
             .pump
-            .queue_command(crate::bindings::adapter::AdapterCommand::CloseSession)
+            .queue_command(sage_acp_core::adapter::AdapterCommand::CloseSession)
         {
             Ok(_) => {}
             Err(AdapterPumpError::NoActiveTurn | AdapterPumpError::Intent) => {

@@ -107,8 +107,8 @@ fn an_unknown_owner_routes_to_no_lane() {
 
 #[test]
 fn durable_activation_admits_at_most_the_live_tree_limit() {
-    use crate::store::{ActivateSessionCommand, StartSessionCommand, StoreError};
     use sage_acp_protocol::contract::ClientIntentId;
+    use sage_acp_store::store::{ActivateSessionCommand, StartSessionCommand, StoreError};
     crate::test_support::block_on(async {
         let database =
             crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap();
@@ -350,13 +350,14 @@ fn answering_control(
     service: &AcpService,
     index: usize,
     pending: &Arc<Mutex<Option<crate::runtime::NativeRpcCompletionSink>>>,
-) -> std::thread::JoinHandle<Result<crate::goal::NativeRpcReply, crate::runtime::HostError>> {
+) -> std::thread::JoinHandle<Result<sage_acp_core::goal::NativeRpcReply, crate::runtime::HostError>>
+{
     let owner = owner(&format!("idle-{index}"), 1);
     let host = service.lanes[index].runtime.for_owner(&owner).unwrap();
     let control = std::thread::spawn(move || {
-        host.native_rpc(crate::goal::NativeRpcIntent {
+        host.native_rpc(sage_acp_core::goal::NativeRpcIntent {
             owner,
-            request: crate::goal::NativeRpcRequest::UsageRead,
+            request: sage_acp_core::goal::NativeRpcRequest::UsageRead,
         })
     });
     let started = Instant::now();
@@ -391,10 +392,10 @@ fn an_idle_runtime_answering_a_control_is_passed_over_for_eviction() {
         .unwrap()
         .take()
         .unwrap()
-        .complete(Ok(crate::goal::NativeRpcReply::UsageRead));
+        .complete(Ok(sage_acp_core::goal::NativeRpcReply::UsageRead));
     assert_eq!(
         control.join().unwrap(),
-        Ok(crate::goal::NativeRpcReply::UsageRead),
+        Ok(sage_acp_core::goal::NativeRpcReply::UsageRead),
         "the passed-over runtime answered its control"
     );
     drop(lane);
@@ -423,7 +424,7 @@ fn a_full_house_of_runtimes_answering_controls_says_so() {
     ));
     for (control, pending) in answers {
         let answer = pending.lock().unwrap().take().unwrap();
-        answer.complete(Ok(crate::goal::NativeRpcReply::UsageRead));
+        answer.complete(Ok(sage_acp_core::goal::NativeRpcReply::UsageRead));
         assert!(control.join().unwrap().is_ok());
     }
     let (lane, _claim) = service
@@ -459,7 +460,7 @@ fn archiving_a_chat_whose_harness_is_answering_a_control_says_so() {
         .unwrap()
         .take()
         .unwrap()
-        .complete(Ok(crate::goal::NativeRpcReply::UsageRead));
+        .complete(Ok(sage_acp_core::goal::NativeRpcReply::UsageRead));
     assert!(control.join().unwrap().is_ok());
 }
 

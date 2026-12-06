@@ -1,10 +1,10 @@
 use super::fixture;
-use crate::store::turn_undo::*;
-use crate::store::{StoreError, facts::append_fact_payload};
 use rusqlite::Connection;
 use sage_acp_protocol::contract::{
     ProjectionRevision, RuntimeEpoch, SageAgentSessionId, SageTurnId,
 };
+use sage_acp_store::store::turn_undo::*;
+use sage_acp_store::store::{StoreError, facts::append_fact_payload};
 
 fn assert_fact_seeks(
     connection: &Connection,
@@ -50,7 +50,7 @@ fn upgrading_a_populated_ledger_seeks_undo_intents_and_recovers_only_the_unsettl
     };
     {
         let mut connection = fixture.database.connection();
-        crate::migration::test_schema::rollback_to_version(&connection, 27).unwrap();
+        sage_acp_store::migration::test_schema::rollback_to_version(&connection, 27).unwrap();
         let tx = connection.transaction().unwrap();
         for _ in 0..2048 {
             append_fact_payload(
@@ -72,9 +72,9 @@ fn upgrading_a_populated_ledger_seeks_undo_intents_and_recovers_only_the_unsettl
         intent::start(&mut connection, &command).unwrap();
         intent::rollback(&mut connection, &command).unwrap();
         intent::start(&mut connection, &command).unwrap();
-        crate::store::park_session_after_zero_process(
+        sage_acp_store::store::park_session_after_zero_process(
             &mut connection,
-            crate::store::ParkSessionCommand {
+            sage_acp_store::store::ParkSessionCommand {
                 project_id: fixture.project.clone(),
                 chat_id: fixture.chat.clone(),
                 session_id: command.session_id.clone(),
@@ -121,7 +121,7 @@ fn upgrading_a_populated_ledger_seeks_undo_intents_and_recovers_only_the_unsettl
     assert_eq!(recovery::recover_parked(&mut connection, 80).unwrap().0, 0);
     intent::ensure_settled(&connection, fixture.project.as_str(), fixture.chat.as_str()).unwrap();
     assert_eq!(fixture.page_turns(), ["turn-1"]);
-    let page = crate::store::load_chat_page(
+    let page = sage_acp_store::store::load_chat_page(
         &connection,
         fixture.project.clone(),
         fixture.chat.clone(),

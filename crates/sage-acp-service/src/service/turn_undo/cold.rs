@@ -1,12 +1,10 @@
 use super::{AcpService, SessionControlError};
-use crate::{
-    ipc::ProjectionChangedV1,
-    store::{StoreError, TurnUndoneCommand},
-};
+use crate::ipc::ProjectionChangedV1;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageProjectId, SageTurnId},
     intent::{BindingId, CapabilitySnapshotV1, RewindTargets},
 };
+use sage_acp_store::store::{StoreError, TurnUndoneCommand};
 
 const COLD_REWIND_SUMMARY: &str = "Conversation undone; files unchanged";
 
@@ -41,7 +39,7 @@ impl AcpService {
         resolve_cut: impl FnOnce(&BindingId, &str, &str) -> Result<Option<String>, E>,
     ) -> Result<Option<SafeText<512>>, SessionControlError> {
         let connection = self.database.connection();
-        crate::store::turn_undo::intent::ensure_settled(
+        sage_acp_store::store::turn_undo::intent::ensure_settled(
             &connection,
             project_id.as_str(),
             chat_id.as_str(),
@@ -68,7 +66,7 @@ impl AcpService {
             return Err(SessionControlError::Unavailable);
         }
 
-        let rewind_turns = crate::store::rewind::suffix(
+        let rewind_turns = sage_acp_store::store::rewind::suffix(
             &connection,
             project_id.as_str(),
             chat_id.as_str(),
@@ -117,7 +115,9 @@ impl AcpService {
             .database
             .write_connection()
             .ok()
-            .and_then(|mut write| crate::store::record_turn_undone(&mut write, &command).ok())
+            .and_then(|mut write| {
+                sage_acp_store::store::record_turn_undone(&mut write, &command).ok()
+            })
             .ok_or(SessionControlError::RecoveryRequired(None))?;
 
         if let Some(projection_revision) = recorded.published {

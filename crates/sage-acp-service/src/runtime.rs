@@ -7,7 +7,6 @@ mod coordinator;
 pub mod host_browse;
 mod journal;
 mod journal_support;
-pub use crate::core::later_permission;
 #[cfg(all(test, feature = "fixture"))]
 mod live_capacity;
 mod live_engine;
@@ -51,7 +50,6 @@ pub mod prompt_diagnostics;
 mod runtime_host;
 mod session_coordinator;
 pub mod shared_host;
-pub use sage_acp_core::terminal_detail;
 
 pub use coordinator::{
     ActiveDispatch, CoordinatorError, PrepareDispatch, PrepareFailure, PrepareRecovery,

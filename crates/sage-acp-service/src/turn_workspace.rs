@@ -21,17 +21,17 @@ mod directory;
 mod history;
 mod ledger;
 mod terminal_capture;
-pub use crate::store::workspace_settle::{
+pub use sage_acp_store::store::workspace_settle::{
     TurnWorkspaceChange, TurnWorkspaceChanges, TurnWorkspaceOperation,
 };
 const FAILED_BASELINE_JSON: &str = r#"{"captureFailed":true}"#;
-pub use crate::store::workspace_settle::invalidate_active;
-#[cfg(test)]
-pub(crate) use crate::store::workspace_settle::settle_terminal;
 #[cfg(test)]
 pub(crate) use capture::capture;
 pub use capture::{BaselineCapture, capture_after, capture_baseline};
 pub use ledger::{forget_unprepared, load, publish_baseline, publish_baseline_failure, remember};
+pub use sage_acp_store::store::workspace_settle::invalidate_active;
+#[cfg(test)]
+pub(crate) use sage_acp_store::store::workspace_settle::settle_terminal;
 pub use terminal_capture::discard_rejected_staging;
 #[cfg(test)]
 pub(crate) use terminal_capture::freeze_session_for_test;

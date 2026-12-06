@@ -31,7 +31,7 @@ async fn run_catalog_page_crossing_turn(
     confirmed_config: bool,
 ) {
     let fixture = prepare_first_turn_fixture().await;
-    let channel = Arc::new(crate::session_config::ConfigChannel::default());
+    let channel = Arc::new(sage_acp_core::config_channel::ConfigChannel::default());
     channel.reserve(fixture.owner.clone());
     let mut adapter =
         crate::bindings::runtime::NativeRuntime::new(CodexRuntime::fixture_with_identity(
@@ -74,7 +74,7 @@ async fn run_catalog_page_crossing_turn(
                 next_model_cursor: None,
             },
         ),
-        idle_decoder: crate::transport::IncrementalFrameDecoder::new(),
+        idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
         transport: CatalogTransport::new(&writes, Arc::clone(&mailbox), None),
         control: NoChildProcessControl {
             zero_checks: Arc::new(AtomicUsize::new(0)),
@@ -198,7 +198,7 @@ async fn run_catalog_page_crossing_turn(
         WorkerCommand::ObserveSend {
             owner: fixture.owner.clone(),
             turn_id,
-            observation: crate::store::SendObservation::CompleteBytes,
+            observation: sage_acp_store::store::SendObservation::CompleteBytes,
         },
     ] {
         let reply = mailbox.submit_worker(command).unwrap();

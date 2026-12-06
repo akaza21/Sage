@@ -123,7 +123,7 @@ fn a_stored_choice_without_a_snapshot_still_shows_its_value() {
             value: ConfigId::new("value", "fixture-model-deep").unwrap(),
         },
     };
-    crate::session_config::choices::record(
+    sage_acp_store::session_config::choices::record(
         &service.database.connection(),
         &owner(1).session_id,
         &choice,
@@ -145,7 +145,7 @@ fn failed_chat() -> AcpService {
     )
     .unwrap();
     seed(&service);
-    crate::session_config::choices::record(
+    sage_acp_store::session_config::choices::record(
         &service.database.connection(),
         &owner(1).session_id,
         &option("effort", "high"),
@@ -184,9 +184,9 @@ fn start_next_session(
             |row| row.get(0),
         )
         .unwrap();
-    crate::store::start_session(
+    sage_acp_store::store::start_session(
         &mut service.database.write_connection().unwrap(),
-        crate::store::StartSessionCommand {
+        sage_acp_store::store::StartSessionCommand {
             project_id: owner(1).project_id,
             chat_id: owner(1).chat_id,
             expected_projection_revision: sage_acp_protocol::contract::ProjectionRevision::new(
@@ -209,7 +209,7 @@ fn start_next_session(
 
 fn start_next(service: &AcpService, binding: &str, model: Option<&str>) -> Vec<ConfigMutation> {
     let next = start_next_session(service, binding, model);
-    crate::session_config::choices::load(&service.database.connection(), &next).unwrap()
+    sage_acp_store::session_config::choices::load(&service.database.connection(), &next).unwrap()
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn a_session_started_on_another_model_or_binding_takes_no_choices_over() {
 fn the_session_started_after_a_failure_goes_on_from_it_on_the_same_binding_only() {
     let preceding = |service: &AcpService, binding| {
         let next = start_next_session(service, binding, Some("other-model"));
-        crate::store::preceding_session(&service.database.connection(), &next)
+        sage_acp_store::store::preceding_session(&service.database.connection(), &next)
             .unwrap()
             .map(|session| session.as_str().to_owned())
     };
@@ -261,7 +261,7 @@ fn a_start_that_failed_before_its_session_reported_still_offers_every_listed_lev
         context_window: None,
         effort_levels: Some(vec!["low".into(), "high".into()]),
     };
-    let offered = crate::bindings::codex::launch_effort_option(&model, "high").unwrap();
+    let offered = sage_binding_codex::launch_effort_option(&model, "high").unwrap();
     assert!(service.remember_start_choice(
         &owner(1).session_id,
         &option("effort", "high"),

@@ -1,11 +1,12 @@
-use crate::session_config::{
-    SnapshotRecorder, choices,
-    notices::{self, SessionConfigNotice},
-};
+use sage_acp_core::config_channel::SnapshotRecorder;
 use sage_acp_protocol::{
     contract::SageAgentSessionId,
     scheduler::RuntimeOwner,
     session_config::{ConfigMutation, SessionConfig},
+};
+use sage_acp_store::session_config::{
+    choices,
+    notices::{self, SessionConfigNotice},
 };
 use sage_db::error::SqliteResultExt;
 
@@ -98,7 +99,7 @@ impl AcpService {
         }
         let stored = self.database.write_connection().and_then(|mut connection| {
             let transaction = connection.transaction().db()?;
-            if !crate::store::runs_next_send(&transaction, session).db()? {
+            if !sage_acp_store::store::runs_next_send(&transaction, session).db()? {
                 return Ok(None);
             }
             notices::clear(&transaction, session, choice).db()?;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::bindings::codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
+use sage_binding_codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
 
 const ANSWER: &str = "Changed files";
 

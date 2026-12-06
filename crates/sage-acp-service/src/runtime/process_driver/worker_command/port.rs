@@ -1,17 +1,15 @@
 use std::time::Instant;
 
-use crate::{
-    runtime::{
-        ConfigCompletionSink, HostCancelIntent, HostError, HostPromptIntent, HostSteerIntent,
-        LiveRuntimePort, LiveWrite, NativeRpcCompletionSink, SteerCompletionSink,
-    },
-    store::{AdapterTurnCursor, CloseSessionCommand, SendObservation},
+use crate::runtime::{
+    ConfigCompletionSink, HostCancelIntent, HostError, HostPromptIntent, HostSteerIntent,
+    LiveRuntimePort, LiveWrite, NativeRpcCompletionSink, SteerCompletionSink,
 };
 use sage_acp_protocol::{
     contract::{SageServerRequestId, SageTurnId},
     permissions::PermissionDecision,
     scheduler::RuntimeOwner,
 };
+use sage_acp_store::store::{AdapterTurnCursor, CloseSessionCommand, SendObservation};
 
 use super::{ProcessLivePort, WorkerCommand, WorkerReply};
 
@@ -19,7 +17,7 @@ impl LiveRuntimePort for ProcessLivePort {
     type ZeroProof = super::WorkerZeroProof;
     fn begin_native_rpc(
         &mut self,
-        intent: &crate::goal::NativeRpcIntent,
+        intent: &sage_acp_core::goal::NativeRpcIntent,
         deadline: Instant,
         completion: NativeRpcCompletionSink,
     ) -> Result<(), HostError> {

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use sage_acp_protocol::usage::UsageSnapshot;
 use sage_domain::harness::{HarnessCharacterisation, ModelOption, OfferedAuthMethod};
 
-use crate::bindings::standard_acp::{CUSTOM_ACP_POLICY_ID, StandardAcpBindingSource};
+use sage_binding_acp::{CUSTOM_ACP_POLICY_ID, StandardAcpBindingSource};
 
 use super::{
     Admission, AdmittedBinding, AdmittedBindingRecord, BindingRecord, BoundBuild,
@@ -27,17 +27,17 @@ impl BindingRecord {
         match &self.admission {
             Admission::ClaudeSdk(registration) => registration
                 .admitted()
-                .is_some_and(|binding| crate::bindings::claude::sdk::listing_failed(&binding)),
+                .is_some_and(|binding| sage_binding_claude::sdk::listing_failed(&binding)),
             Admission::Antigravity(registration) => registration.launch_models_unlisted(),
             _ => false,
         }
     }
 
-    pub fn probed_commands(&self) -> Option<Vec<crate::slash_commands::AvailableCommand>> {
+    pub fn probed_commands(&self) -> Option<Vec<sage_acp_core::command_list::AvailableCommand>> {
         match &self.admission {
             Admission::ClaudeSdk(registration) => registration
                 .admitted()
-                .and_then(|binding| crate::bindings::claude::sdk::probed_commands(&binding)),
+                .and_then(|binding| sage_binding_claude::sdk::probed_commands(&binding)),
             _ => None,
         }
     }
@@ -46,7 +46,7 @@ impl BindingRecord {
         match &self.admission {
             Admission::ClaudeSdk(registration) => registration
                 .admitted()
-                .and_then(|binding| crate::bindings::claude::sdk::known_usage(&binding)),
+                .and_then(|binding| sage_binding_claude::sdk::known_usage(&binding)),
             Admission::Codex(registration) => registration.known_probed_usage(),
             Admission::Antigravity(registration) => registration.known_probed_usage(),
             _ => None,
@@ -57,7 +57,7 @@ impl BindingRecord {
         match &self.admission {
             Admission::ClaudeSdk(registration) => registration
                 .admitted()
-                .and_then(|binding| crate::bindings::claude::sdk::probe_usage(&binding)),
+                .and_then(|binding| sage_binding_claude::sdk::probe_usage(&binding)),
             Admission::Codex(registration) => registration.probe_usage(),
             Admission::Antigravity(registration) => registration.probe_usage(),
             _ => None,
@@ -88,14 +88,14 @@ impl BindingRecord {
 
     pub fn access_policy_binding_id(&self) -> &'static str {
         match &self.admission {
-            Admission::Codex(_) => crate::bindings::codex::CODEX_BINDING_ID,
-            Admission::ClaudeSdk(_) => crate::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID,
-            Admission::OpenCode(_) => crate::bindings::standard_acp::OPENCODE_BINDING_ID,
-            Admission::Antigravity(_) => crate::bindings::standard_acp::ANTIGRAVITY_BINDING_ID,
+            Admission::Codex(_) => sage_binding_codex::CODEX_BINDING_ID,
+            Admission::ClaudeSdk(_) => sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID,
+            Admission::OpenCode(_) => sage_binding_acp::OPENCODE_BINDING_ID,
+            Admission::Antigravity(_) => sage_binding_acp::ANTIGRAVITY_BINDING_ID,
             Admission::CustomAcp(_) => CUSTOM_ACP_POLICY_ID,
-            Admission::PiNative(_) => crate::bindings::pi::native_admission::PI_BINDING_ID,
+            Admission::PiNative(_) => sage_binding_pi::native_admission::PI_BINDING_ID,
             #[cfg(all(windows, feature = "fixture", debug_assertions))]
-            Admission::Pi(_) => crate::bindings::pi::fixture_admission::PI_FIXTURE_BINDING_ID,
+            Admission::Pi(_) => sage_binding_pi::fixture_admission::PI_FIXTURE_BINDING_ID,
         }
     }
 
@@ -176,7 +176,7 @@ impl BindingRecord {
         match &self.admission {
             #[cfg(all(windows, feature = "fixture", debug_assertions))]
             Admission::Pi(binding) => binding.revalidate().ok().map(|()| BoundBuild {
-                reported_version: crate::bindings::pi::PI_VERSION.into(),
+                reported_version: sage_binding_pi::PI_VERSION.into(),
                 characterisation: HarnessCharacterisation::Characterised,
                 account_model_discovery: false,
                 start_mode: None,
@@ -191,11 +191,11 @@ impl BindingRecord {
                 reported_version: binding.harness_version().to_owned(),
                 characterisation: binding.characterisation(),
                 account_model_discovery: false,
-                start_mode: crate::bindings::claude::sdk::known_start_mode(&binding),
+                start_mode: sage_binding_claude::sdk::known_start_mode(&binding),
             }),
             Admission::OpenCode(admission) => admission.admitted().map(|binding| BoundBuild {
                 reported_version: binding.harness_version().to_owned(),
-                characterisation: crate::bindings::characterisation::opencode_characterisation(
+                characterisation: sage_acp_core::characterisation::opencode_characterisation(
                     binding.harness_version(),
                 ),
                 account_model_discovery: false,
@@ -203,7 +203,7 @@ impl BindingRecord {
             }),
             Admission::Antigravity(admission) => admission.admitted().map(|binding| BoundBuild {
                 reported_version: binding.harness_version().to_owned(),
-                characterisation: crate::bindings::characterisation::antigravity_characterisation(
+                characterisation: sage_acp_core::characterisation::antigravity_characterisation(
                     binding.harness_version(),
                 ),
                 account_model_discovery: false,

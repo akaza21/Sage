@@ -1,5 +1,5 @@
 use super::{Resource, Resources, picked_images::PickedImage};
-use crate::prompt_files::secrets;
+use sage_acp_core::prompt_secrets as secrets;
 use sage_acp_protocol::intent::ImageMediaType;
 use sage_core::limits::prompt_files::{FILE_BYTES, FILE_COUNT, TOTAL_BYTES};
 use sage_core::limits::{IMAGE_UPLOAD_BYTES, PROMPT_IMAGE_COUNT};

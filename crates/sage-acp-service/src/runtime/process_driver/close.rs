@@ -1,9 +1,7 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{AdapterBatchJournal, SessionTreeLease, ZeroProcessProof},
-    store::{CloseSessionCommand, FinalizeCloseCommand, SendObservation},
-};
+use crate::runtime::{AdapterBatchJournal, SessionTreeLease, ZeroProcessProof};
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_store::store::{CloseSessionCommand, FinalizeCloseCommand, SendObservation};
 
 use super::{
     CoordinatorZeroToken, DriverError, PreparedProcessWrite, PreparedWriteError,

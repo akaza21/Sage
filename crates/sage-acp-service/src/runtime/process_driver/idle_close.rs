@@ -1,12 +1,12 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    process::TreeExit,
-    runtime::{
-        ActivatedSession, ActiveDispatch, CoordinatorActivationHandoff,
-        CoordinatorActivationJournal, IdleActivationParts, SessionTreeLease, ZeroProcessProof,
-    },
-    store::{CloseSessionCommand, FinalizeCloseCommand, SendObservation},
+use crate::runtime::{
+    ActivatedSession, ActiveDispatch, CoordinatorActivationHandoff, CoordinatorActivationJournal,
+    IdleActivationParts, SessionTreeLease, ZeroProcessProof,
 };
+use sage_acp_core::{
+    adapter::{HarnessAdapter, ResourceMapper},
+    process::TreeExit,
+};
+use sage_acp_store::store::{CloseSessionCommand, FinalizeCloseCommand, SendObservation};
 
 use super::{
     CompletedActivationDriverParts, CoordinatorZeroToken, PreparedActivationTurn,

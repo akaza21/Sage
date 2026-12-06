@@ -218,7 +218,7 @@ fn the_fork_title_is_the_parent_title_with_the_next_free_number() {
     let title = fork_title(&long, none.iter().copied());
     let name = title.strip_prefix("Chat: ").unwrap();
     assert!(name.len() <= MAX_CHAT_TITLE_BYTES && name.ends_with(" (2)"));
-    assert!(sage_acp_store::chat_title::canonical_chat_title(name).is_ok());
+    assert!(sage_acp_core::chat_title::canonical_chat_title(name).is_ok());
 }
 
 #[test]

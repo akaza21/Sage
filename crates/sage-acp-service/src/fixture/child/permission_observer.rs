@@ -4,12 +4,14 @@ use serde_json::{Value, json};
 
 use crate::{
     fixture::{generated_cases::FrozenCase, wire},
-    process::TreeExit,
     runtime::{
         AdapterPump, DriverError, DriverMailbox, EgressTransport, JournalHandle,
         ProcessAdapterDriver, ProcessTreeControl, ProjectionMailbox, SqliteAdapterBatchJournal,
         StdinTransport, TeardownCause, TreeLeaseOwner,
     },
+};
+use sage_acp_core::{
+    process::TreeExit,
     transport::{FrameWriteOutcome, OutboundFrame},
 };
 use sage_acp_protocol::{permissions::PermissionDecision, scheduler::RuntimeOwner};
@@ -96,7 +98,7 @@ async fn observe(case: &FrozenCase) -> Value {
     .expect("permission fixture driver timed out");
     if case.id == "permission-old-epoch-after-restart" && failure.is_none() {
         mailbox
-            .signal_process_exit(crate::process::TreeExit::Exited { code: Some(17) })
+            .signal_process_exit(sage_acp_core::process::TreeExit::Exited { code: Some(17) })
             .unwrap();
         tokio::time::timeout(
             deadline.operation_before_cleanup(),

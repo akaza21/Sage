@@ -17,6 +17,7 @@ use crate::{
     custom_executable::write_test_executable,
     runtime::ingress::path_norm::normalize_acp_path_lexical,
 };
+use sage_acp_core::config_channel::ConfigChannel;
 use sage_acp_core::{
     adapter::{
         AdapterCommand, AdapterEvent, AdapterRuntimeError, EgressResolution, HarnessAdapter,
@@ -46,12 +47,9 @@ use sage_acp_protocol::{
     scheduler::RuntimeOwner,
     session_config::{Choices, ConfigId, ConfigIntent, ConfigKind, ConfigMutation, ConfigValue},
 };
-use sage_acp_store::{
-    session_config::ConfigChannel,
-    store::{
-        AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner,
-        TurnTerminalReasonCommand, apply_adapter_inbound_batch, load_chat_page,
-    },
+use sage_acp_store::store::{
+    AdapterInboundBatchCommand, AdapterInboundEvent, AdapterStoreOwner, TurnTerminalReasonCommand,
+    apply_adapter_inbound_batch, load_chat_page,
 };
 use sage_domain::harness::OfferedAuthKind;
 use sage_project::ProjectRootAuthority;

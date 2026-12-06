@@ -1,8 +1,6 @@
-use crate::{
-    runtime::adapter_pump::{PumpIntent, PumpJournalError, TurnScope},
-    store::{AdapterInboundEvent, TurnTerminalReasonCommand},
-};
+use crate::runtime::adapter_pump::{PumpIntent, PumpJournalError, TurnScope};
 use sage_acp_protocol::lifecycle::TurnTerminalReason;
+use sage_acp_store::store::{AdapterInboundEvent, TurnTerminalReasonCommand};
 
 const MESSAGE_BYTES: usize = 8192;
 

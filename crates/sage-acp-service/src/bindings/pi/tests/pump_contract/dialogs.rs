@@ -183,12 +183,12 @@ struct FailedIdleWrite(bool);
 impl EgressTransport for FailedIdleWrite {
     fn write(
         &mut self,
-        _: &crate::transport::OutboundFrame,
-    ) -> crate::transport::FrameWriteOutcome {
+        _: &sage_acp_core::transport::OutboundFrame,
+    ) -> sage_acp_core::transport::FrameWriteOutcome {
         if self.0 {
-            crate::transport::FrameWriteOutcome::DeliveryUnknown { bytes_written: 1 }
+            sage_acp_core::transport::FrameWriteOutcome::DeliveryUnknown { bytes_written: 1 }
         } else {
-            crate::transport::FrameWriteOutcome::ZeroByteFailure
+            sage_acp_core::transport::FrameWriteOutcome::ZeroByteFailure
         }
     }
 }

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::browser::element::BrowserElement;
 
-pub use crate::core::prompt::is_leading_slash_command;
+use sage_acp_core::prompt::is_leading_slash_command;
 
 pub(super) fn browser_elements(contexts: &AttachedContexts) -> Vec<&BrowserElement> {
     contexts

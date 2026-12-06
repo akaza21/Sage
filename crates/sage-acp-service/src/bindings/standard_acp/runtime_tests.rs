@@ -274,8 +274,8 @@ fn oversized_title_pages_through_the_idle_pump_leave_foreground_prompts_usable()
             models: Vec::new(),
             next_model_cursor: None,
         };
-        let replacement = NativeRuntime::new(crate::bindings::codex::CodexRuntime::fixture(
-            crate::bindings::codex::Platform::WindowsX86_64,
+        let replacement = NativeRuntime::new(sage_binding_codex::CodexRuntime::fixture(
+            sage_binding_codex::Platform::WindowsX86_64,
         ));
         let runtime = std::mem::replace(&mut fixture.runtime, replacement);
         let mut pump = CompletedActivationDriverParts {

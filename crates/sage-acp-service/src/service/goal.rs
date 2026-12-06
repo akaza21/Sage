@@ -1,5 +1,5 @@
 use super::*;
-use crate::goal::{
+use sage_acp_core::goal::{
     GoalAction, GoalNoticeSink, GoalState, NativeRpcIntent, NativeRpcReply, NativeRpcRequest,
 };
 use sage_acp_protocol::scheduler::RuntimeOwner;
@@ -11,7 +11,7 @@ impl AcpService {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn goal_channel_for_test(&self) -> std::sync::Arc<crate::goal::GoalChannel> {
+    pub fn goal_channel_for_test(&self) -> std::sync::Arc<sage_acp_core::goal::GoalChannel> {
         std::sync::Arc::clone(&self.lane_at(0).runtime.goal)
     }
     #[cfg(any(test, feature = "test-support"))]
@@ -31,7 +31,7 @@ impl AcpService {
         &self,
         owner: RuntimeOwner,
         action: GoalAction,
-    ) -> Result<Option<crate::goal::GoalCommand>, crate::runtime::HostError> {
+    ) -> Result<Option<sage_acp_core::goal::GoalCommand>, crate::runtime::HostError> {
         let lane = self
             .lane_for(&owner)
             .ok_or(crate::runtime::HostError::Intent)?;
@@ -136,7 +136,7 @@ impl AcpService {
 
 fn goal_reply(
     result: Result<NativeRpcReply, crate::runtime::HostError>,
-) -> Result<Option<crate::goal::GoalCommand>, crate::runtime::HostError> {
+) -> Result<Option<sage_acp_core::goal::GoalCommand>, crate::runtime::HostError> {
     match result {
         Ok(NativeRpcReply::GoalApplied) => Ok(None),
         Ok(NativeRpcReply::GoalCommand(command)) => Ok(Some(command)),
@@ -182,7 +182,7 @@ fn fit_goal_to_page_budget(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::goal::{GoalSnapshot, GoalStatus};
+    use sage_acp_core::goal::{GoalSnapshot, GoalStatus};
     use sage_acp_protocol::contract::{BoundedVec, ProjectionRevision, SafeText};
 
     #[test]

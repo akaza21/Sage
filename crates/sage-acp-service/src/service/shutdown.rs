@@ -10,7 +10,7 @@ impl AcpService {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
         let started = Instant::now();
-        let budget = crate::process::graceful_exit::close_budget();
+        let budget = sage_acp_core::process::graceful_exit::close_budget();
         self.close_agent_tabs_for_shutdown(started + budget);
         self.clear_lane_channels();
         let mut failure = None;
@@ -36,9 +36,10 @@ impl AcpService {
         if failure.is_none() && !runtimes.is_empty() {
             self.record_shutdown_stage("runtime");
         }
-        let outcomes = crate::process::graceful_exit::close_all(&runtimes, |(_, runtime)| {
-            runtime.shutdown(started + budget)
-        });
+        let outcomes =
+            sage_acp_core::process::graceful_exit::close_all(&runtimes, |(_, runtime)| {
+                runtime.shutdown(started + budget)
+            });
         let mut slot_failure = None;
         for ((lane, runtime), outcome) in runtimes.iter().zip(outcomes) {
             #[cfg(not(all(test, windows)))]
@@ -82,7 +83,7 @@ impl AcpService {
             failure.get_or_insert(crate::runtime::HostError::RecoveryRequired);
         }
         self.codex_shared_hosts
-            .shutdown_all(Instant::now() + crate::process::graceful_exit::close_budget());
+            .shutdown_all(Instant::now() + sage_acp_core::process::graceful_exit::close_budget());
         #[cfg(all(test, windows))]
         if failure.is_none() {
             self.record_shutdown_stage("ok");
@@ -139,7 +140,7 @@ impl Drop for AcpService {
         self.browser_attachments.retire_all();
         self.clear_lane_channels();
         let started = Instant::now();
-        let budget = crate::process::graceful_exit::close_budget();
+        let budget = sage_acp_core::process::graceful_exit::close_budget();
         let recovery_deadline = started + budget;
         let mut recovery_attempts = 0_u8;
         while recovery_attempts < 2
@@ -165,9 +166,10 @@ impl Drop for AcpService {
                     .map(|runtime| (index, lane, runtime))
             })
             .collect();
-        let outcomes = crate::process::graceful_exit::close_all(&runtimes, |(_, _, runtime)| {
-            runtime.shutdown(started + budget)
-        });
+        let outcomes =
+            sage_acp_core::process::graceful_exit::close_all(&runtimes, |(_, _, runtime)| {
+                runtime.shutdown(started + budget)
+            });
         for ((index, lane, _), outcome) in runtimes.iter().zip(outcomes) {
             if outcome.is_err() {
                 let _ = lane.runtime.shutdown_failed();
@@ -203,13 +205,11 @@ fn map_thread_wait(error: ThreadWaitError) -> crate::runtime::HostError {
 }
 
 pub(super) fn map_discovery_shutdown(
-    error: crate::bindings::codex::CodexDiscoveryRunError,
+    error: sage_binding_codex::CodexDiscoveryRunError,
 ) -> crate::runtime::HostError {
     match error {
-        crate::bindings::codex::CodexDiscoveryRunError::Timeout => {
-            crate::runtime::HostError::Deadline
-        }
-        crate::bindings::codex::CodexDiscoveryRunError::Cleanup => {
+        sage_binding_codex::CodexDiscoveryRunError::Timeout => crate::runtime::HostError::Deadline,
+        sage_binding_codex::CodexDiscoveryRunError::Cleanup => {
             crate::runtime::HostError::RecoveryRequired
         }
         _ => crate::runtime::HostError::Unavailable,

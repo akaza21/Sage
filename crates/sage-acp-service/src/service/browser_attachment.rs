@@ -405,11 +405,11 @@ mod tests {
 
     #[test]
     fn non_codex_close_routes_retired_tab_through_shared_cleanup() {
-        use crate::store::CloseSessionCommand;
         use sage_acp_protocol::{
             contract::{ClientIntentId, ProjectionRevision},
             intent::BindingId,
         };
+        use sage_acp_store::store::CloseSessionCommand;
         let (service, owner) =
             super::super::permission::tests::support::service_with_pending_requests(
                 std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),

@@ -1,5 +1,5 @@
 use super::*;
-use crate::errors::SessionControlError;
+use sage_acp_core::errors::SessionControlError;
 
 impl AcpService {
     pub(in crate::service) fn claim_undo_lane(

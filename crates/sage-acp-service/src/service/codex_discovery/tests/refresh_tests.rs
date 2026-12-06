@@ -1,5 +1,5 @@
 use super::*;
-use crate::bindings::codex::{
+use sage_binding_codex::{
     AdmittedDiscovery, CodexAccountSnapshot, CodexDiscoveryContent, CodexModelSnapshot,
 };
 

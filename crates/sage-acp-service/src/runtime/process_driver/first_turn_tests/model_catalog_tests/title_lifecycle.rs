@@ -1,9 +1,8 @@
 use super::*;
 use crate::service::registry::TitleCapability;
-use crate::transport::IncrementalFrameDecoder;
-use crate::{
-    bindings::runtime::NativeRuntime, core::runtime::TitleLane, service::chat_title::TitleScheduler,
-};
+use crate::{bindings::runtime::NativeRuntime, service::chat_title::TitleScheduler};
+use sage_acp_core::runtime::TitleLane;
+use sage_acp_core::transport::IncrementalFrameDecoder;
 
 #[test]
 fn title_generation_survives_post_completion_usage_reads_without_changing_the_main_transcript() {
@@ -122,7 +121,7 @@ fn title_lifecycle(scenario: Scenario) {
              VALUES('{}','chat-first-turn','title-lifecycle-tab',1);",fixture.project_id.as_str(),fixture.project_id.as_str())).unwrap();
         let mut adapter = NativeRuntime::new(CodexRuntime::fixture_with_identity(
             Platform::WindowsX86_64,[0x11;32],fixture.started.session_id.clone()));
-        let admission = Arc::new(crate::service::chat_title::TitleAdmission::default());
+        let admission = Arc::new(sage_acp_core::title_admission::TitleAdmission::default());
         adapter.attach_titles(TitleScheduler::new(fixture.database.clone(),fixture.publisher.clone(),TitleCapability::GenerateIsolated, Arc::clone(&admission)));
         let adapter = ready_adapter(adapter,&fixture.external_session,true);
         let writes = Arc::new(Mutex::new(Vec::new()));
@@ -160,7 +159,7 @@ fn title_lifecycle(scenario: Scenario) {
         blocker.completed(&other_intent, &mut blocker_adapter);
         let mut busy_blocker = Some((blocker, blocker_adapter));
         for command in [WorkerCommand::DispatchPrompt {owner:fixture.owner.clone(),turn_id:turn_id.clone()},
-            WorkerCommand::ObserveSend {owner:fixture.owner.clone(),turn_id,observation:crate::store::SendObservation::CompleteBytes}] {
+            WorkerCommand::ObserveSend {owner:fixture.owner.clone(),turn_id,observation:sage_acp_store::store::SendObservation::CompleteBytes}] {
             let reply = mailbox.submit_worker(command).unwrap();
             let ControlMessage::Worker(envelope) = mailbox.wait_next_until(None,context.clock.as_ref()).unwrap().unwrap() else { panic!("turn") };
             state = state.handle(&context,envelope).await;
@@ -315,7 +314,7 @@ fn title_lifecycle(scenario: Scenario) {
             let mut state=super::super::super::live_runner::idle_command_for_test(FirstTurnWorkerState::Reusable(Box::new(reusable)),&context,envelope).await;
             let WorkerReply::Prepared(turn_id)=prepare.recv().unwrap().unwrap() else {panic!("prepared")};
             for command in [WorkerCommand::DispatchPrompt {owner:fixture.owner.clone(),turn_id:turn_id.clone()},
-                WorkerCommand::ObserveSend {owner:fixture.owner.clone(),turn_id,observation:crate::store::SendObservation::CompleteBytes}].into_iter().take(if observe_foreground { 2 } else { 1 }) {
+                WorkerCommand::ObserveSend {owner:fixture.owner.clone(),turn_id,observation:sage_acp_store::store::SendObservation::CompleteBytes}].into_iter().take(if observe_foreground { 2 } else { 1 }) {
                 let reply=mailbox.submit_worker(command).unwrap();
                 let ControlMessage::Worker(envelope)=mailbox.wait_next_until(None,context.clock.as_ref()).unwrap().unwrap() else {panic!("foreground")};
                 state=state.handle(&context,envelope).await;
@@ -373,7 +372,7 @@ fn title_lifecycle(scenario: Scenario) {
         let before:(i64,i64)=fixture.database.connection().query_row("SELECT (SELECT count(*) FROM chats),(SELECT count(*) FROM items)",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
         let mut answered=writes.lock().unwrap().len();
         let reply=mailbox.submit_worker(WorkerCommand::NativeRpc {
-            intent:crate::goal::NativeRpcIntent {owner:fixture.owner.clone(),request:crate::goal::NativeRpcRequest::UsageRead},
+            intent:sage_acp_core::goal::NativeRpcIntent {owner:fixture.owner.clone(),request:sage_acp_core::goal::NativeRpcRequest::UsageRead},
             completion:crate::runtime::NativeRpcCompletionSink::new(|_|{}),
         }).unwrap();
         let ControlMessage::Worker(envelope)=mailbox.wait_next_until(None,context.clock.as_ref()).unwrap().unwrap() else {panic!("usage read")};

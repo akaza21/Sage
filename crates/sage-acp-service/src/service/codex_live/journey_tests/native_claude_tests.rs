@@ -3,6 +3,7 @@ use crate::runtime::{HostCancelIntent, HostOutcome, HostPromptIntent};
 use crate::service::registry::{BindingProjectRoot, BindingRegistry};
 use sage_acp_protocol::lifecycle::Residency;
 use std::fs;
+use std::sync::Arc;
 
 #[test]
 fn native_claude_subprocess_binding_pump_sqlite_stream_cancel_and_permissions() {
@@ -31,13 +32,13 @@ fn native_claude_subprocess_binding_pump_sqlite_stream_cancel_and_permissions() 
                 .parent()
                 .unwrap()
                 .join("acp-adversarial-fixture.exe");
-            let hash = crate::core::harness_discovery::sha256_file(&artifact)
+            let hash = sage_acp_core::harness_discovery::sha256_file(&artifact)
                 .expect("coordinator must build the acp-fixture executable");
             let mut sha256 = [0; 32];
             for (index, byte) in sha256.iter_mut().enumerate() {
                 *byte = u8::from_str_radix(&hash[index * 2..index * 2 + 2], 16).unwrap();
             }
-            let selection = crate::core::fixture_selection::FixtureSelection {
+            let selection = sage_acp_core::fixture_selection::FixtureSelection {
                 proof_root: directory.canonicalize().unwrap(),
                 profile_root: profile.canonicalize().unwrap(),
                 durable_dir: profile.join("durable").canonicalize().unwrap(),

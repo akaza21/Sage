@@ -6,7 +6,6 @@ use crate::browser::BrowserCapability;
 use sage_core::limits::BROWSER_LIMITS;
 use std::io::{BufRead, Write};
 
-pub use crate::core::host_tools::HELPER_ARGUMENT;
 const NO_REPLY: &[u8] = b"\0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +100,7 @@ pub fn relay_stdio<R: BufRead, W: Write>(
     while read_bounded_line(
         reader,
         &mut frame,
-        crate::artifacts::ARTIFACT_MCP_FRAME_BYTES,
+        sage_acp_core::artifacts::ARTIFACT_MCP_FRAME_BYTES,
     )? {
         pipe.write(&frame)?;
         let reply = read_required(pipe, BROWSER_LIMITS.result_bytes)?;

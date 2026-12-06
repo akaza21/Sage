@@ -10,8 +10,8 @@ use sage_project::{MAX_PROJECTS, MAX_ROOTS_PER_PROJECT};
 mod identity;
 
 #[cfg(any(test, feature = "test-support"))]
-pub use crate::store::repository_pause::TURN_BLOCKED;
-pub use crate::store::repository_pause::{RepositoryPause, project_pause};
+pub use sage_acp_store::store::repository_pause::TURN_BLOCKED;
+pub use sage_acp_store::store::repository_pause::{RepositoryPause, project_pause};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RepositoryOperation(&'static str);

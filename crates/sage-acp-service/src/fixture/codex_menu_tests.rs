@@ -1,15 +1,13 @@
 use std::io::Cursor;
 
-use crate::bindings::{
-    adapter::ResourceMapper,
-    codex::{
-        CodexAdapter, IncomingEvent, IngressDisposition,
-        test_identity::{MANAGED_CODEX_HOME, user_agent},
-    },
-};
+use sage_acp_core::adapter::ResourceMapper;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId},
     intent::{SafeResourceRef, UnavailableResourceReason},
+};
+use sage_binding_codex::{
+    CodexAdapter, IncomingEvent, IngressDisposition,
+    test_identity::{MANAGED_CODEX_HOME, user_agent},
 };
 use sage_test_fixtures::{WireState, execute_with_io};
 use serde_json::json;

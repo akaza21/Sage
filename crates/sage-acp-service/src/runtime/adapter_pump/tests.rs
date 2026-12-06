@@ -1,17 +1,18 @@
-use crate::bindings::codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
-use crate::transport::validate_structure;
+use sage_acp_core::transport::validate_structure;
+use sage_binding_codex::test_identity::{MANAGED_CODEX_HOME, user_agent};
 use std::{collections::VecDeque, future::Future, sync::Mutex};
 
 use crate::{
-    bindings::adapter::{
+    runtime::{ProjectionPublishError, ProjectionPublishStatus, TurnNotice},
+    transcript_quote::Prompt,
+};
+use sage_acp_core::{
+    adapter::{
         AdapterBatch, AdapterCommand, AdapterEvent, AdapterIdentity, AdapterRuntimeError,
         EgressResolution, EgressToken,
     },
-    core::transport::OutboundFrame,
-    projection::ActivityRole,
-    runtime::{ProjectionPublishError, ProjectionPublishStatus, TurnNotice},
-    transcript_quote::Prompt,
-    transport::{Frame, FrameWriteOutcome},
+    host::ActivityRole,
+    transport::{Frame, FrameWriteOutcome, OutboundFrame},
 };
 use sage_acp_protocol::{
     contract::{
@@ -27,8 +28,8 @@ use sage_acp_protocol::{
 
 use super::coalescer::{NormalizedFact, PendingIngress};
 use super::*;
-use crate::bindings::adapter::RefusalDetail;
-use crate::bindings::codex::{CodexRuntime, Platform};
+use sage_acp_core::adapter::RefusalDetail;
+use sage_binding_codex::{CodexRuntime, Platform};
 
 #[test]
 fn goal_active_response_first_mismatch_never_commits_the_provisional_turn() {
@@ -130,8 +131,8 @@ fn goal_active_codex_pump() -> (AdapterPump<CodexRuntime, FakeJournal, Mapper>, 
 
 struct CaptureTransport(Vec<u8>);
 
-fn child_turns_read(child: &str, parent: &str) -> crate::goal::NativeRead {
-    crate::goal::NativeRead::ChildTurns {
+fn child_turns_read(child: &str, parent: &str) -> sage_acp_core::goal::NativeRead {
+    sage_acp_core::goal::NativeRead::ChildTurns {
         child_thread_id: child.into(),
         parent_thread_id: parent.into(),
         cursor: None,
@@ -170,7 +171,7 @@ fn correlated_in_frame_child_capacity_settles_without_poisoning_the_parent() {
         }
         assert!(matches!(
             pump.take_native_rpc_reply(),
-            Some(crate::goal::NativeRpcReply::TooLarge)
+            Some(sage_acp_core::goal::NativeRpcReply::TooLarge)
         ));
         assert!(!pump.adapter.child_read_pending());
         pump.write_child(&mut output, &child_turns_read("child-1", "thread-1"))
@@ -194,7 +195,7 @@ fn correlated_child_rejection_is_bounded_and_does_not_poison_the_parent() {
         assert!(pump.push_stdout_chunk(&reply, 11).await.unwrap());
         assert!(matches!(
             pump.take_native_rpc_reply(),
-            Some(crate::goal::NativeRpcReply::Rejected)
+            Some(sage_acp_core::goal::NativeRpcReply::Rejected)
         ));
         assert!(!pump.adapter.child_read_pending());
         pump.write_child(&mut output, &child_turns_read("child-1", "thread-1"))
@@ -205,7 +206,7 @@ fn correlated_child_rejection_is_bounded_and_does_not_poison_the_parent() {
         assert!(pump.push_stdout_chunk(&reply, 12).await.unwrap());
         assert!(matches!(
             pump.take_native_rpc_reply(),
-            Some(crate::goal::NativeRpcReply::TurnsPage(_))
+            Some(sage_acp_core::goal::NativeRpcReply::TurnsPage(_))
         ));
         assert!(shared.0.lock().unwrap().durable_batches.is_empty());
     });
@@ -228,7 +229,7 @@ fn late_and_duplicate_same_id_replies_after_rejection_do_not_settle_the_next_chi
         assert!(pump.push_stdout_chunk(&rejection, 11).await.unwrap());
         assert_eq!(
             pump.take_native_rpc_reply(),
-            Some(crate::goal::NativeRpcReply::Rejected)
+            Some(sage_acp_core::goal::NativeRpcReply::Rejected)
         );
         assert!(!pump.adapter.child_read_pending());
         let late_success = codex_line(
@@ -261,7 +262,7 @@ fn late_and_duplicate_same_id_replies_after_rejection_do_not_settle_the_next_chi
         );
         assert!(matches!(
             pump.take_native_rpc_reply(),
-            Some(crate::goal::NativeRpcReply::TurnsPage(_))
+            Some(sage_acp_core::goal::NativeRpcReply::TurnsPage(_))
         ));
         assert!(!pump.adapter.child_read_pending());
         assert!(
@@ -306,7 +307,7 @@ fn foreign_oversize_keeps_child_read_pending_until_actual_reply() {
         assert!(pump.adapter.child_read_pending());
         let actual = codex_line(serde_json::json!({"id":child_id,"result":{"data":[],"nextCursor":null}}));
         assert!(pump.push_stdout_chunk(&actual, 11).await.unwrap());
-        assert!(matches!(pump.take_native_rpc_reply(), Some(crate::goal::NativeRpcReply::TurnsPage(page))
+        assert!(matches!(pump.take_native_rpc_reply(), Some(sage_acp_core::goal::NativeRpcReply::TurnsPage(page))
             if page.turns.is_empty() && page.next_cursor.is_none()));
         assert!(pump.push_stdout_chunk(&codex_line(serde_json::json!({
             "id":prompt_id,"result":{"turn":{"id":"turn-A"}}
@@ -336,7 +337,7 @@ fn correlated_oversize_settles_too_large_and_tombstones_late_reply() {
         assert!(!pump.adapter.child_read_pending());
         assert_eq!(
             pump.take_native_rpc_reply(),
-            Some(crate::goal::NativeRpcReply::TooLarge)
+            Some(sage_acp_core::goal::NativeRpcReply::TooLarge)
         );
         assert!(
             pump.push_stdout_chunk(
@@ -710,7 +711,7 @@ impl HarnessAdapter for FakeAdapter {
     }
     fn unfinished_replies(
         &mut self,
-    ) -> Result<Vec<crate::bindings::adapter::AdapterEvent>, AdapterRuntimeError> {
+    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
         Ok(Vec::new())
     }
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
@@ -847,7 +848,7 @@ impl ProjectionPublisher for FakePublisher {
 struct Mapper;
 
 thread_local! {
-    static PROBE_ROOTS: std::cell::RefCell<Option<crate::resource_mapper::NativeResourceMapper>> =
+    static PROBE_ROOTS: std::cell::RefCell<Option<sage_acp_core::resource_mapper::NativeResourceMapper>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -862,7 +863,7 @@ impl ResourceMapper for Mapper {
     fn content_probe(
         &self,
         resource: &SafeResourceRef,
-    ) -> Option<crate::resource_mapper::ContentProbe> {
+    ) -> Option<sage_acp_core::resource_mapper::ContentProbe> {
         PROBE_ROOTS.with(|roots| roots.borrow().as_ref()?.probe(resource))
     }
 }
@@ -2308,7 +2309,7 @@ fn item_with_payload(external: &str, payload: NormalizedPayload) -> AdapterEvent
 }
 
 fn activity_item(parent_item_id: AdapterIdentity) -> AdapterEvent {
-    AdapterEvent::ActivityItem(Box::new(crate::bindings::adapter::AdapterActivityItem {
+    AdapterEvent::ActivityItem(Box::new(sage_acp_core::adapter::AdapterActivityItem {
         activity_id: identity("child-activity"),
         item_id: identity("child-item"),
         parent_activity_id: None,
@@ -2715,7 +2716,7 @@ fn a_prompt_frame_takes_its_reserve_while_the_data_lane_is_full() {
 
 #[test]
 fn import_lists_the_project_cli_sessions_and_reads_only_listed_ones() {
-    use crate::goal::{NativeRead, NativeRpcReply};
+    use sage_acp_core::goal::{NativeRead, NativeRpcReply};
     runtime().block_on(async {
         let (mut pump, shared, _) = goal_active_codex_pump();
         let import = |thread: &str| NativeRead::ImportTurns {
@@ -2786,7 +2787,7 @@ fn import_lists_the_project_cli_sessions_and_reads_only_listed_ones() {
 
 #[test]
 fn an_abandoned_import_read_drops_its_late_answer_and_the_chat_keeps_serving() {
-    use crate::goal::{NativeRead, NativeRpcReply};
+    use sage_acp_core::goal::{NativeRead, NativeRpcReply};
     runtime().block_on(async {
         let (mut pump, shared, _) = goal_active_codex_pump();
         let listing = NativeRead::ImportableSessions {
@@ -2849,7 +2850,7 @@ fn an_abandoned_import_read_drops_its_late_answer_and_the_chat_keeps_serving() {
 
 #[test]
 fn a_session_listed_again_stays_importable_past_the_retention_of_new_ones() {
-    use crate::goal::{NativeRead, NativeRpcReply};
+    use sage_acp_core::goal::{NativeRead, NativeRpcReply};
     runtime().block_on(async {
         let (mut pump, _, _) = goal_active_codex_pump();
         let mut chunk = 10;

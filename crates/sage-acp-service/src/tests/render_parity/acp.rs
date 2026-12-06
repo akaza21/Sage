@@ -3,18 +3,10 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::{FILE, Fact, Mapper, NEW_TEXT, OLD_TEXT, STEER, STEER_CLIENT_ID, Scenario, frame};
-use crate::{
-    bindings::{
-        adapter::{AdapterCommand, AdapterEgress, EgressResolution, HarnessAdapter},
-        runtime::RuntimeFactory,
-        standard_acp::{
-            AntigravityBindingRegistration, StandardAcpBindingSource, StandardAcpRuntimeFactory,
-            custom_executable::write_test_executable,
-            profile_for,
-            translator::{AdapterEvent, StandardAcpTranslator},
-        },
-    },
-    transcript_quote::Prompt,
+use crate::transcript_quote::Prompt;
+use sage_acp_core::{
+    adapter::{AdapterCommand, AdapterEgress, EgressResolution, HarnessAdapter},
+    runtime::RuntimeFactory,
 };
 use sage_acp_protocol::{
     access_mode::SessionAccessMode,
@@ -22,6 +14,12 @@ use sage_acp_protocol::{
         ProjectGeneration, RequiredText, RuntimeEpoch, SageAgentSessionId, SageProjectId,
         SageRootId,
     },
+};
+use sage_binding_acp::{
+    AntigravityBindingRegistration, StandardAcpBindingSource, StandardAcpRuntimeFactory,
+    custom_executable::write_test_executable,
+    profile_for,
+    translator::{AdapterEvent, StandardAcpTranslator},
 };
 use sage_project::ProjectRootAuthority;
 

@@ -5,32 +5,34 @@ use std::sync::{
 };
 
 use crate::{
-    ipc::{AcpChatPage, IntentSnapshot},
+    ipc::IntentSnapshot,
     runtime::{
         BoundedThread, JournalHandle, ProjectionNotifier, ProjectionPublisher, SessionCoordinator,
         ThreadWaitError,
     },
     service::registry::{AdmittedBindingRecord, BindingRegistry, RegistryUnavailable},
-    store::{StoreError, load_chat_page},
 };
 use sage_acp_protocol::{
     contract::{ProjectGeneration, SageChatId, SageProjectId},
     intent::{BindingId, PageCursor},
     page_admission::{PageAdmissionError, PageReadAdmission, PageReadLease},
 };
+use sage_acp_store::{
+    projection::AcpChatPage,
+    store::{StoreError, load_chat_page},
+};
 use sage_db::database::Database;
 
+use sage_acp_core::errors::SessionControlError;
 #[cfg(any(test, feature = "test-support"))]
-use crate::bindings::codex::CodexBindingRegistration;
-use crate::errors::SessionControlError;
+use sage_binding_codex::CodexBindingRegistration;
 
 #[cfg(all(any(test, feature = "test-support"), windows))]
-use crate::bindings::{
-    adapter::AdapterRuntimeError,
-    codex::{CodexProjectRootAuthority, CodexRuntime},
-};
+use sage_acp_core::adapter::AdapterRuntimeError;
 #[cfg(all(any(test, feature = "test-support"), windows))]
 use sage_acp_protocol::contract::{RuntimeEpoch, SageAgentSessionId};
+#[cfg(all(any(test, feature = "test-support"), windows))]
+use sage_binding_codex::{CodexProjectRootAuthority, CodexRuntime};
 
 pub mod background_terminals;
 mod bootstrap;
@@ -149,7 +151,7 @@ pub struct AcpService {
     agents_mcp: AtomicBool,
     browser_enabled: AtomicBool,
     registry: Arc<BindingRegistry>,
-    title_admission: Arc<chat_title::TitleAdmission>,
+    title_admission: Arc<sage_acp_core::title_admission::TitleAdmission>,
     title_settings: Option<chat_title::TitleSettings>,
     codex_gate: Arc<codex_operation::CodexOperationGate>,
     codex_discovery: Arc<CodexDiscoveryManager>,
@@ -276,13 +278,13 @@ impl AcpService {
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn refresh_codex_binding(
         &self,
-    ) -> Result<AdmittedBindingRecord<'_>, crate::bindings::codex::CodexAdmissionUnavailable> {
+    ) -> Result<AdmittedBindingRecord<'_>, sage_binding_codex::CodexAdmissionUnavailable> {
         self.registry
             .resolve(self.registry.codex().binding_id())
             .map_err(|error| match error {
                 RegistryUnavailable::Admission(reason) => reason,
                 RegistryUnavailable::UnknownBinding => {
-                    crate::bindings::codex::CodexAdmissionUnavailable::IndependentAdmission
+                    sage_binding_codex::CodexAdmissionUnavailable::IndependentAdmission
                 }
             })
             .inspect_err(|_| {
@@ -302,7 +304,7 @@ impl AcpService {
                 if matches!(
                     error,
                     RegistryUnavailable::Admission(
-                        crate::bindings::codex::CodexAdmissionUnavailable::Drift
+                        sage_binding_codex::CodexAdmissionUnavailable::Drift
                     )
                 ) {
                     self.codex_discovery.invalidate();
@@ -373,7 +375,7 @@ impl AcpService {
             self.compose_session_config(&mut page)?;
             let mut size = PageBytes::measure(&page)?;
             if let Some(reserve) = session_config::config_reserve(&mut page, &size)? {
-                page = crate::store::load_chat_page_reserving(
+                page = sage_acp_store::store::load_chat_page_reserving(
                     &self.database.read_connection(),
                     project_id,
                     chat_id,

@@ -3,22 +3,21 @@ use super::{
     route::{FILES_STAY, Rewind},
 };
 use crate::{
-    errors::SessionControlError,
-    goal::NativeRpcReply,
     service::{
         AcpService,
         file_rewind::{RESTORED_NOT_CUT, RESTORED_RECOVERING},
     },
-    store::{AdapterStoreOwner, TurnUndoneCommand, agent_writes},
     test_support::rewind_history as history,
     transcript_quote::Prompt,
 };
+use sage_acp_core::{errors::SessionControlError, goal::NativeRpcReply};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SafeText, SageAgentSessionId, SageRootId, SageTurnId},
     intent::{ExternalId, SafeResourceRef},
     scheduler::RuntimeOwner,
     session_control::SessionControl,
 };
+use sage_acp_store::store::{AdapterStoreOwner, TurnUndoneCommand, agent_writes};
 use sha2::Digest;
 use std::{path::PathBuf, sync::Mutex};
 
@@ -37,12 +36,12 @@ struct Written {
 
 fn written(on_disk: &str, claude: &str, legacy: bool) -> Written {
     use crate::test_support::turn_undo_fixture::{CAPABILITIES, Fixture};
-    let rewind = crate::bindings::claude::sdk::rewind_capability(claude);
+    let rewind = sage_binding_claude::sdk::rewind_capability(claude);
     let mut capabilities: sage_acp_protocol::intent::CapabilitySnapshotV1 =
         serde_json::from_str(CAPABILITIES).unwrap();
     capabilities.rewind = rewind;
     let fixture = Fixture::with_thread(
-        crate::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID,
+        sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID,
         "thread-a",
         &serde_json::to_string(&capabilities).unwrap(),
     );
@@ -153,7 +152,7 @@ impl Written {
 
     fn untouched(&self) {
         let fixture = &self.history.fixture;
-        crate::store::turn_undo::intent::ensure_settled(
+        sage_acp_store::store::turn_undo::intent::ensure_settled(
             &fixture.database.connection(),
             fixture.project.as_str(),
             fixture.chat.as_str(),
@@ -164,7 +163,8 @@ impl Written {
 
     fn cut(&self, command: &TurnUndoneCommand) {
         let fixture = &self.history.fixture;
-        crate::store::record_turn_undone(&mut fixture.database.connection(), command).unwrap();
+        sage_acp_store::store::record_turn_undone(&mut fixture.database.connection(), command)
+            .unwrap();
         assert!(fixture.page_turns().is_empty());
     }
 

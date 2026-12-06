@@ -96,7 +96,7 @@ fn read_owned(
                 .map_err(|_| SnapshotReadError::Corrupt)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    crate::store::read_snapshot(connection, diff_ref, &roots)
+    sage_acp_store::store::read_snapshot(connection, diff_ref, &roots)
 }
 
 #[cfg(test)]

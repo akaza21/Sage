@@ -1,9 +1,9 @@
 use serde_json::{Value, json};
 
-use super::CodexScope;
 use crate::runtime::shared_host::{
     HostRouter, LeaseSlot, MAX_LEASES, Outbound, Routed, RouterError,
 };
+use sage_binding_codex::CodexScope;
 
 const A: &str = "01a22123-6d24-7cb0-8e30-c93153c0261e";
 const B: &str = "01a22123-71c4-7192-ab92-0456e7e8155d";

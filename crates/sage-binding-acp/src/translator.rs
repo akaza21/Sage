@@ -12,12 +12,12 @@ use sage_core::limits::LIMITS;
 
 use sage_acp_core::redaction::text::ReplyStream;
 
-#[cfg(any(test, feature = "test-support"))]
-use super::wire::decode_frame;
 use super::{
     profile::StandardAcpProfile,
     surface::{SessionUpdateKind, UNKNOWN_NOTIFICATION_REASON, UnmappedUpdate, unmapped_update},
 };
+#[cfg(any(test, feature = "test-support"))]
+use sage_acp_core::wire::decode_frame;
 
 mod coalesce;
 mod collaboration;

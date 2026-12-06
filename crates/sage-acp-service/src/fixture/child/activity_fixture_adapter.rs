@@ -1,10 +1,10 @@
-use crate::{
-    bindings::adapter::{
+use sage_acp_core::{
+    adapter::{
         AdapterActivityItem, AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent,
         AdapterIdentity, AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter,
         ResourceMapper,
     },
-    projection::ActivityRole,
+    host::ActivityRole,
     transport::{Frame, OutboundFrame},
 };
 use sage_acp_protocol::{
@@ -219,7 +219,7 @@ impl HarnessAdapter for ActivityFixtureAdapter {
     }
     fn unfinished_replies(
         &mut self,
-    ) -> Result<Vec<crate::bindings::adapter::AdapterEvent>, AdapterRuntimeError> {
+    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
         Ok(Vec::new())
     }
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {

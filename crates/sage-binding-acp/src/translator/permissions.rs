@@ -8,12 +8,12 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::LIMITS;
 
-use super::super::sanitize::normalized_label_text;
 use super::decode::{
     category_label, object, object_value, offered_option_kinds, rpc_id, string, transition_tool,
 };
 use super::permission_text::{card_summary, permission_command};
 use super::{AdapterEvent, StandardAcpTranslator, TranslationError};
+use sage_acp_core::sanitize::normalized_label_text;
 
 const MAX_PERMISSION_REQUESTS: usize = 8;
 

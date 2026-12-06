@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
-use crate::{
-    bindings::adapter::{AdapterEvent, HarnessAdapter, ResourceMapper},
+use sage_acp_core::{
+    adapter::{AdapterEvent, HarnessAdapter, ResourceMapper},
     resource_mapper::ContentState,
 };
 use sage_acp_protocol::{

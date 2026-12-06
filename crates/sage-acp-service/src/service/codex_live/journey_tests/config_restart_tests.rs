@@ -1,6 +1,6 @@
 use super::*;
-use crate::core::fixture_selection::FixtureSelection;
 use crate::service::registry::{BindingProjectRoot, BindingRegistry};
+use sage_acp_core::fixture_selection::FixtureSelection;
 use sage_acp_protocol::lifecycle::Residency;
 use sage_acp_protocol::session_config::{
     ConfigId, ConfigIntent, ConfigKind, ConfigMutation, ConfigValue,
@@ -33,7 +33,7 @@ fn profile(case: &str) -> Profile {
         .parent()
         .unwrap()
         .join("acp-adversarial-fixture.exe");
-    let hash = crate::core::harness_discovery::sha256_file(&artifact)
+    let hash = sage_acp_core::harness_discovery::sha256_file(&artifact)
         .expect("coordinator must build the acp-fixture executable");
     let mut sha256 = [0; 32];
     for (index, byte) in sha256.iter_mut().enumerate() {
@@ -216,7 +216,7 @@ fn codex_model_and_effort_survive_a_graceful_restart() {
             .prepare(
                 request,
                 root,
-                crate::bindings::codex::CodexDiscoveryDeadline::new().unwrap(),
+                sage_binding_codex::CodexDiscoveryDeadline::new().unwrap(),
             )
             .unwrap();
         let menu = discovery.discover(prepared).unwrap();

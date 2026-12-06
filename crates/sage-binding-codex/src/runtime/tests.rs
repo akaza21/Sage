@@ -819,7 +819,7 @@ fn codex_thinking_change_is_local_and_reaches_the_next_turn_start() {
             },
         },
     };
-    let channel = std::sync::Arc::new(sage_acp_store::session_config::ConfigChannel::default());
+    let channel = std::sync::Arc::new(sage_acp_core::config_channel::ConfigChannel::default());
     channel.reserve(intent.owner.clone());
     channel
         .update(&intent.owner, runtime.session_config().unwrap())

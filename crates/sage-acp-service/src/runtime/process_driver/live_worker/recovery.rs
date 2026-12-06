@@ -1,7 +1,7 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{HostCancelIntent, HostError, ProjectIntentAuthority, SqliteAdapterBatchJournal},
+use crate::runtime::{
+    HostCancelIntent, HostError, ProjectIntentAuthority, SqliteAdapterBatchJournal,
 };
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 
 use super::super::{
     CoordinatorZeroToken, PreparedProcessWrite, PreparedWriteError, ProcessTreeControl,
@@ -106,7 +106,7 @@ where
 pub(super) async fn handle_terminal<A, R, T, C, Auth>(
     active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
     owner: sage_acp_protocol::scheduler::RuntimeOwner,
-    cursor: crate::store::AdapterTurnCursor,
+    cursor: sage_acp_store::store::AdapterTurnCursor,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
 ) -> FirstTurnWorkerState<A, R, T, C>
@@ -141,7 +141,7 @@ pub(super) fn handle_observe<A, R, T, C>(
     active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
     owner: sage_acp_protocol::scheduler::RuntimeOwner,
     turn_id: sage_acp_protocol::contract::SageTurnId,
-    observation: crate::store::SendObservation,
+    observation: sage_acp_store::store::SendObservation,
     envelope: WorkerEnvelope,
 ) -> FirstTurnWorkerState<A, R, T, C>
 where
@@ -193,7 +193,7 @@ pub(super) async fn handle_observe_retry<A, R, T, C, Auth>(
     active: PreparedProcessWrite<A, SqliteAdapterBatchJournal, R, T, C>,
     owner: sage_acp_protocol::scheduler::RuntimeOwner,
     turn_id: sage_acp_protocol::contract::SageTurnId,
-    observation: crate::store::SendObservation,
+    observation: sage_acp_store::store::SendObservation,
     context: &FirstTurnWorkerContext<Auth>,
     envelope: WorkerEnvelope,
 ) -> FirstTurnWorkerState<A, R, T, C>

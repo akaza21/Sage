@@ -4,22 +4,21 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    errors::SessionControlError,
-    goal::NativeRpcReply,
     service::{
         AcpService,
         file_rewind::{FileRewindFailure, RESTORED_NOT_CUT, plan, restore_then_cut, staged_error},
     },
-    store::{AdapterStoreOwner, agent_writes},
     tests::store::turn_undo::fixture::Fixture,
     transcript_quote::Prompt,
 };
+use sage_acp_core::{errors::SessionControlError, goal::NativeRpcReply};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageRootId, SageTurnId},
     intent::{ExternalId, SafeResourceRef},
     scheduler::RuntimeOwner,
     session_control::{ConversationTarget, SessionControl},
 };
+use sage_acp_store::store::{AdapterStoreOwner, agent_writes};
 use sage_binding_claude::sdk::test_support::{Bridge, SESSION, success};
 
 const TURN: &str = "turn-6f9619ff-8b86-4011-b42d-00cf4fc964ff";

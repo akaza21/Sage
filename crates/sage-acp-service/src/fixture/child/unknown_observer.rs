@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 
-use crate::{
-    bindings::adapter::{AdapterEvent, AdapterRuntimeError, HarnessAdapter, ResourceMapper},
-    fixture::adapter::FixtureAdapter,
+use crate::fixture::adapter::FixtureAdapter;
+use sage_acp_core::{
+    adapter::{AdapterEvent, AdapterRuntimeError, HarnessAdapter, ResourceMapper},
     transport::{Frame, IncrementalFrameDecoder, validate_structure},
 };
 use sage_acp_protocol::{

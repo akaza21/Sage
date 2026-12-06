@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use crate::store::{RequestStateCommand, StoreError, StoreMutation, StoreMutationResult};
 use sage_acp_protocol::lifecycle::ServerRequestState;
+use sage_acp_store::store::{RequestStateCommand, StoreError, StoreMutation, StoreMutationResult};
 
 use super::{
     adapter_pump::{
@@ -30,7 +30,7 @@ pub struct SqliteAdapterBatchJournal {
     clock: Arc<dyn DriverClock>,
     #[cfg(feature = "fixture")]
     characterization_observation:
-        Option<crate::core::characterization_observation::CharacterizationObservation>,
+        Option<sage_acp_core::characterization_observation::CharacterizationObservation>,
     #[cfg(feature = "fixture")]
     first_normalized_item_observed: bool,
 }
@@ -51,7 +51,7 @@ impl SqliteAdapterBatchJournal {
     #[cfg(feature = "fixture")]
     pub fn with_characterization_observation(
         mut self,
-        observation: crate::core::characterization_observation::CharacterizationObservation,
+        observation: sage_acp_core::characterization_observation::CharacterizationObservation,
     ) -> Self {
         self.characterization_observation = Some(observation);
         self
@@ -122,7 +122,7 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
         {
             return Err(PumpJournalError::Rejected);
         }
-        let applied = result.disposition == crate::store::MutationDisposition::Applied;
+        let applied = result.disposition == sage_acp_store::store::MutationDisposition::Applied;
         let child_projection_epoch = result.child_projection_epoch;
         let cursor = result.into_turn_cursor();
         #[cfg(feature = "fixture")]
@@ -136,7 +136,7 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
             && let Some(observation) = &self.characterization_observation
         {
             observation.record(
-                crate::core::characterization_observation::CharacterizationObservationEvent::CancelTerminalCommitted,
+                sage_acp_core::characterization_observation::CharacterizationObservationEvent::CancelTerminalCommitted,
             );
         }
         Ok(JournalReceipt::committed(projection_revision, cursor)
@@ -152,7 +152,7 @@ impl AdapterBatchJournal for SqliteAdapterBatchJournal {
         self.first_normalized_item_observed = true;
         if let Some(observation) = &self.characterization_observation {
             observation.record(
-                crate::core::characterization_observation::CharacterizationObservationEvent::FirstNormalizedItemAccepted,
+                sage_acp_core::characterization_observation::CharacterizationObservationEvent::FirstNormalizedItemAccepted,
             );
         }
     }

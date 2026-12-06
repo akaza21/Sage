@@ -1,11 +1,5 @@
 use rusqlite::OptionalExtension;
 
-use crate::{
-    recovery::{RecoveryReport, recover_after_restart},
-    store::{
-        AcpStore, DatabaseAcpStore, DenyOnlyPermissionJournal, RequestStateCommand, StoreMutation,
-    },
-};
 use sage_acp_protocol::{
     contract::{
         RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId,
@@ -16,6 +10,12 @@ use sage_acp_protocol::{
     permissions::{
         DeclineTransport, PermissionDisposition, PermissionError, PermissionIntent,
         decline_permission,
+    },
+};
+use sage_acp_store::{
+    recovery::{RecoveryReport, recover_after_restart},
+    store::{
+        AcpStore, DatabaseAcpStore, DenyOnlyPermissionJournal, RequestStateCommand, StoreMutation,
     },
 };
 use sage_db::database::Database;
@@ -145,16 +145,20 @@ impl PermissionStoreFixture {
         expected_text: &str,
     ) -> bool {
         let connection = self.database.connection();
-        let page =
-            crate::store::load_chat_page(&connection, self.project_id(), self.chat_id(), None)
-                .unwrap();
+        let page = sage_acp_store::store::load_chat_page(
+            &connection,
+            self.project_id(),
+            self.chat_id(),
+            None,
+        )
+        .unwrap();
         let projected = page.turns.as_slice().iter().any(|turn| {
             turn.items.as_slice().iter().any(|item| {
-                item.origin == crate::projection::ItemOrigin::HarnessActivity
+                item.origin == sage_acp_store::projection::ItemOrigin::HarnessActivity
                     && item.activity_id.is_some()
                     && matches!(
                         &item.content,
-                        crate::projection::ItemContent::Text { text, .. }
+                        sage_acp_store::projection::ItemContent::Text { text, .. }
                             if text.as_str() == expected_text
                     )
             })

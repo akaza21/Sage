@@ -11,11 +11,11 @@ use crate::{
     state::AppState,
     workbench_persistence::persist_layout_in,
 };
+use sage_acp_core::chat_title::{CHAT_TITLE_PREFIX, MAX_CHAT_TITLE_BYTES, chat_display_title};
 use sage_acp_protocol::{
     contract::{SageChatId, SageProjectId, SageTurnId},
     intent::ExternalId,
 };
-use sage_acp_store::chat_title::{CHAT_TITLE_PREFIX, MAX_CHAT_TITLE_BYTES, chat_display_title};
 use sage_acp_store::persisted_limits::MAX_RESTORED_TABS;
 use sage_acp_store::store::chat_fork::{ForkSource, fork_source, install_fork};
 use sage_db::database::Database;
@@ -137,7 +137,7 @@ fn stage_fork_chat(
                 project,
                 chat_id,
                 title,
-                sage_acp_store::chat_title::ChatTitleSource::Fork.as_str()
+                sage_acp_core::chat_title::ChatTitleSource::Fork.as_str()
             ],
         )
         .db()?;

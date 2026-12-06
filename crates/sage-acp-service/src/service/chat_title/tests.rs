@@ -1,16 +1,14 @@
 use super::*;
-use crate::{
-    bindings::{
-        adapter::{AdapterCommand, EgressResolution, ResourceMapper},
-        codex::{
-            CodexRuntime, Platform,
-            test_identity::{MANAGED_CODEX_HOME, user_agent},
-        },
-    },
-    runtime::ProjectionMailbox,
+use crate::runtime::ProjectionMailbox;
+use sage_acp_core::{
+    adapter::{AdapterCommand, EgressResolution, ResourceMapper},
     transport::{Frame, IncrementalFrameDecoder},
 };
 use sage_acp_protocol::intent::{SafeResourceRef, UnavailableResourceReason};
+use sage_binding_codex::{
+    CodexRuntime, Platform,
+    test_identity::{MANAGED_CODEX_HOME, user_agent},
+};
 use serde_json::{Value, json};
 
 struct Mapper;

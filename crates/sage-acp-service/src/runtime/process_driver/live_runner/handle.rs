@@ -3,16 +3,16 @@ use std::{
     time::Instant,
 };
 
+use crate::runtime::{
+    ActivationProcessDriver, ActivationTransport, BlockingStdout, BoundedThread,
+    CoordinatorActivationJournal, HostError, ProjectIntentAuthority, RunnerControl,
+    RunnerProcessControl, RuntimeHost, RuntimeShutdownRecovery, ThreadWaitError,
+};
 #[cfg(any(debug_assertions, feature = "diagnostics"))]
-use crate::process::TreeControl;
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
+use sage_acp_core::process::TreeControl;
+use sage_acp_core::{
+    adapter::{HarnessAdapter, ResourceMapper},
     process::TreeExit,
-    runtime::{
-        ActivationProcessDriver, ActivationTransport, BlockingStdout, BoundedThread,
-        CoordinatorActivationJournal, HostError, ProjectIntentAuthority, RunnerControl,
-        RunnerProcessControl, RuntimeHost, RuntimeShutdownRecovery, ThreadWaitError,
-    },
 };
 
 use super::{RetainedRunnerRecovery, RunOutcome, cleanup_budget, run};
@@ -217,7 +217,7 @@ impl LiveRunnerHandle {
     pub(crate) fn shutdown_recovery_before(
         &self,
         deadline: Instant,
-    ) -> Result<crate::process::ZeroProcessToken, HostError> {
+    ) -> Result<sage_acp_core::process::ZeroProcessToken, HostError> {
         self.abort(TreeExit::ParentShutdown);
         self.join_before(deadline)?;
         let (_, token) = self
@@ -234,7 +234,7 @@ impl LiveRunnerHandle {
     pub(crate) fn reclaim_if_zero_before(
         &self,
         deadline: Instant,
-    ) -> Result<crate::process::ZeroProcessToken, HostError> {
+    ) -> Result<sage_acp_core::process::ZeroProcessToken, HostError> {
         let (_, token) = self
             .control
             .wait_zero_before(Instant::now())
@@ -353,7 +353,7 @@ impl RuntimeShutdownRecovery for LiveRunnerHandle {
     fn shutdown_recovery_before(
         &self,
         deadline: Instant,
-    ) -> Result<crate::process::ZeroProcessToken, HostError> {
+    ) -> Result<sage_acp_core::process::ZeroProcessToken, HostError> {
         LiveRunnerHandle::shutdown_recovery_before(self, deadline)
     }
 }

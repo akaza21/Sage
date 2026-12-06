@@ -1,21 +1,18 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::{
-    ipc::IntentSnapshot,
-    store::{
-        AcpStore, AdapterTurnCursor, MutationDisposition, PrepareTurnCommand, PreparedTurn,
-        SendObservation, StoreCommit, StoreError, StoreMutation, StoreMutationResult, TurnMutation,
-        TurnMutationCommand,
-    },
-    transcript_quote::Prompt,
-};
+use crate::{ipc::IntentSnapshot, transcript_quote::Prompt};
 use sage_acp_protocol::{
     contract::{
         ClientIntentId, EntityRevision, ProjectGeneration, ProjectionRevision, RuntimeEpoch,
         SageAgentSessionId, SageChatId, SageItemId, SageProjectId, SageTurnId,
     },
     scheduler::{RuntimeOwner, Scheduler},
+};
+use sage_acp_store::store::{
+    AcpStore, AdapterTurnCursor, MutationDisposition, PrepareTurnCommand, PreparedTurn,
+    SendObservation, StoreCommit, StoreError, StoreMutation, StoreMutationResult, TurnMutation,
+    TurnMutationCommand,
 };
 
 #[derive(Clone)]
@@ -612,7 +609,7 @@ fn a_harness_turn_outside_the_chats_current_access_is_refused_before_journal_or_
                 runtime_epoch: command().runtime_epoch,
             })
             .unwrap();
-        use crate::bindings::adapter::HarnessTurnAuthority;
+        use sage_acp_core::adapter::HarnessTurnAuthority;
         use sage_acp_protocol::access_mode::SessionAccessMode;
         for mode in [
             Some(HarnessTurnAuthority::SessionMode("bypassPermissions")),

@@ -1,7 +1,7 @@
 #[cfg(all(test, feature = "fixture"))]
 use serde_json::{Map, Value};
 
-use crate::bindings::adapter::AdapterModel;
+use sage_acp_core::adapter::AdapterModel;
 #[cfg(all(test, feature = "fixture"))]
 use sage_acp_protocol::intent::CapabilitySnapshotV1;
 use sage_core::limits::LIMITS;

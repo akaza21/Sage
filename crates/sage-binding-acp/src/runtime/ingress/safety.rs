@@ -54,8 +54,11 @@ impl StandardAcpRuntime {
         if self.active.is_none()
             && let Some(expected_id) = self.loading_session_id().map(str::to_owned)
         {
-            let _ =
-                crate::surface::update_commands(&value, &expected_id, &mut self.loading_commands)?;
+            let _ = sage_acp_core::command_list::surface::update_commands(
+                &value,
+                &expected_id,
+                &mut self.loading_commands,
+            )?;
             return AdapterBatch::new(vec![SharedEvent::Absorbed], Vec::new());
         }
         let update_kind = value["params"]["update"]["sessionUpdate"].as_str();
@@ -90,7 +93,7 @@ impl StandardAcpRuntime {
             );
         }
         if let Some(active) = self.active.as_mut()
-            && crate::surface::update_commands(
+            && sage_acp_core::command_list::surface::update_commands(
                 &value,
                 active.external_id.as_str(),
                 &mut active.commands,

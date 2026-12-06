@@ -1,5 +1,5 @@
-use crate::core::payload::PayloadWriter;
-pub(super) use crate::core::payload::{PayloadMeasurement, hex};
+use sage_acp_core::payload::PayloadWriter;
+pub(super) use sage_acp_core::payload::{PayloadMeasurement, hex};
 use sage_acp_protocol::intent::NormalizedPayload;
 use sage_core::limits::LIMITS;
 
@@ -16,7 +16,7 @@ pub(super) fn payload_measure(
     serde_json::to_writer(&mut writer, payload).map_err(|_| AdapterPumpError::BatchCapacity)?;
     let (json, measurement) = finish(writer)?;
     if let Some(json) = json {
-        crate::store::facts::cache_encoded_payload(
+        sage_acp_store::store::facts::cache_encoded_payload(
             measurement.digest.clone(),
             payload.clone(),
             json,

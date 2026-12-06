@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use crate::{
-    core::characterization_observation::CharacterizationObservation,
+use sage_acp_core::{
+    characterization_observation::CharacterizationObservation,
     process::{ProcessIdentityReceipt, SpawnTimingReceipt},
 };
 use sage_acp_protocol::{intent::BindingId, scheduler::RuntimeOwner};

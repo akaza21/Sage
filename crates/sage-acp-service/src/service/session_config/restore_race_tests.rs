@@ -5,14 +5,12 @@ use super::restore_tests::{
 };
 use super::stored_tests::seed_chat;
 use super::*;
-use crate::{
-    runtime::HostError,
-    session_config::{
-        choices,
-        notices::{self, NoticeReason, SessionConfigNotice},
-    },
-};
+use crate::runtime::HostError;
 use sage_acp_protocol::session_config::{ConfigId, ConfigMutation};
+use sage_acp_store::session_config::{
+    choices,
+    notices::{self, NoticeReason, SessionConfigNotice},
+};
 
 fn service() -> AcpService {
     AcpService::new(crate::test_support::open_database(std::path::Path::new(":memory:")).unwrap())

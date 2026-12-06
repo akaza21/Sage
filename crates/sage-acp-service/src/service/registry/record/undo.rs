@@ -5,8 +5,8 @@ impl AdmittedBindingRecord<'_> {
         &self,
         session: &str,
         turn: &str,
-    ) -> Result<Option<String>, crate::bindings::claude::sdk::TranscriptError> {
-        use crate::bindings::claude::sdk::{TranscriptError, resolve_undo};
+    ) -> Result<Option<String>, sage_binding_claude::sdk::TranscriptError> {
+        use sage_binding_claude::sdk::{TranscriptError, resolve_undo};
         match &self.binding {
             AdmittedBinding::ClaudeSdk(binding) => {
                 let config = binding

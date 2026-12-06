@@ -1,7 +1,7 @@
 use super::*;
-use crate::store::{StoreCommit, TurnMutationCommand};
 use sage_acp_protocol::contract::*;
 use sage_acp_protocol::lifecycle::{DeliveryState, TurnState};
+use sage_acp_store::store::{StoreCommit, TurnMutationCommand};
 use std::sync::mpsc::sync_channel;
 
 struct RecordingStore(std::sync::mpsc::SyncSender<String>);

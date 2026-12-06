@@ -13,7 +13,7 @@ pub fn turn_untracked_edit_scope(
     chat_id: &str,
     session_id: &str,
     turn_id: &str,
-) -> Result<TurnUntrackedEditScope, crate::store::StoreError> {
+) -> Result<TurnUntrackedEditScope, sage_acp_store::store::StoreError> {
     let has_structured_diff: bool = connection.query_row(
         "SELECT EXISTS(
             SELECT 1 FROM items d

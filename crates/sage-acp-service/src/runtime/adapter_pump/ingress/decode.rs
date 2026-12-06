@@ -1,5 +1,5 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
+use sage_acp_core::{
+    adapter::{HarnessAdapter, ResourceMapper},
     transport::Frame,
 };
 
@@ -18,8 +18,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             let method = self
                 .decoder
                 .take_rejected_method()
-                .or_else(|| crate::transport::extract_wire_tag(chunk));
-            AdapterPumpError::Frame(crate::transport::FrameFailure::from_transport(
+                .or_else(|| sage_acp_core::transport::extract_wire_tag(chunk));
+            AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
                 error, method,
             ))
         })?;
@@ -41,7 +41,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         let frame = self.decoder.drain_pending().map_err(|error| {
             self.decoder_frame_aligned = false;
             let method = self.decoder.take_rejected_method();
-            AdapterPumpError::Frame(crate::transport::FrameFailure::from_transport(
+            AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
                 error, method,
             ))
         })?;
@@ -60,7 +60,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         let frame = self.decoder.finish().map_err(|error| {
             self.decoder_frame_aligned = false;
             let method = self.decoder.take_rejected_method();
-            AdapterPumpError::Frame(crate::transport::FrameFailure::from_transport(
+            AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::from_transport(
                 error, method,
             ))
         })?;
@@ -86,8 +86,8 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         }
         if let Some(id) = self.decoder.take_oversize_id() {
             self.adapter.accept_oversized_response(id).map_err(|_| {
-                AdapterPumpError::Frame(crate::transport::FrameFailure::kind_only(
-                    crate::transport::FrameFailureKind::OversizedAnswer,
+                AdapterPumpError::Frame(sage_acp_core::transport::FrameFailure::kind_only(
+                    sage_acp_core::transport::FrameFailureKind::OversizedAnswer,
                 ))
             })?;
             self.oversize_event = true;

@@ -3,14 +3,7 @@ use std::sync::{
     atomic::{AtomicI64, Ordering},
 };
 
-use crate::{
-    projection::ActivityRole,
-    store::{
-        AcpStore, AdapterActivityItemCommand, AdapterBatchMutation, AdapterTurnCursor,
-        EntityMutation, MutationDisposition, RequestStateCommand, StoreCommit, StoreError,
-        StoreMutation,
-    },
-};
+use sage_acp_core::host::ActivityRole;
 use sage_acp_protocol::{
     contract::{
         RequiredText, RuntimeEpoch, SafeText, SageAgentSessionId, SageChatId, SageProjectId,
@@ -18,6 +11,10 @@ use sage_acp_protocol::{
     },
     intent::{ActivityProvenanceV1, ActivitySourceKind, ExternalId, NormalizedPayload},
     lifecycle::{ActivityLifecycle, ItemLifecycle, ServerRequestState, TurnState},
+};
+use sage_acp_store::store::{
+    AcpStore, AdapterActivityItemCommand, AdapterBatchMutation, AdapterTurnCursor, EntityMutation,
+    MutationDisposition, RequestStateCommand, StoreCommit, StoreError, StoreMutation,
 };
 
 use super::*;

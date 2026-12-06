@@ -1,18 +1,16 @@
 use std::sync::Arc;
 
-use crate::bindings::{
-    codex::{
-        CODEX_BINDING_ID, CODEX_SCHEMA_SHA256, CodexAdmissionUnavailable, CodexBindingRegistration,
-        startup_codex_binding_registration,
-    },
-    standard_acp::{
-        ANTIGRAVITY_BINDING_ID, AntigravityAdmissionUnavailable, AntigravityBindingRegistration,
-        CustomAcpRegistration, CustomAcpUnavailable, OPENCODE_BINDING_ID,
-        OpenCodeAdmissionUnavailable, OpenCodeBindingRegistration,
-    },
-};
-use crate::core::custom_agent::MAX_CUSTOM_ACP_AGENTS;
+use sage_acp_core::custom_agent::MAX_CUSTOM_ACP_AGENTS;
 use sage_acp_protocol::codex_protocol::PINNED_PROTOCOL_IDENTITY;
+use sage_binding_acp::{
+    ANTIGRAVITY_BINDING_ID, AntigravityAdmissionUnavailable, AntigravityBindingRegistration,
+    CustomAcpRegistration, CustomAcpUnavailable, OPENCODE_BINDING_ID, OpenCodeAdmissionUnavailable,
+    OpenCodeBindingRegistration,
+};
+use sage_binding_codex::{
+    CODEX_BINDING_ID, CODEX_SCHEMA_SHA256, CodexAdmissionUnavailable, CodexBindingRegistration,
+    startup_codex_binding_registration,
+};
 
 pub mod access;
 mod claude_sdk;
@@ -142,12 +140,12 @@ impl BindingRegistry {
                 turn_dispatch: crate::service::AcpService::send_session_turn,
                 cancel_dispatch: crate::service::AcpService::cancel_session_turn,
                 close_dispatch: crate::service::AcpService::close_session,
-                launch_effort: Some(crate::bindings::codex::launch_effort_option),
+                launch_effort: Some(sage_binding_codex::launch_effort_option),
                 model_provider: ModelProvider::CodexAccount,
                 auth_provider: AuthProvider::Codex,
             },
             claude_sdk: claude_sdk::record(Arc::new(
-                crate::bindings::claude::sdk::ClaudeSdkBindingRegistration::startup(),
+                sage_binding_claude::sdk::ClaudeSdkBindingRegistration::startup(),
             )),
             opencode: BindingRecord {
                 harness_id: "opencode",
@@ -182,7 +180,7 @@ impl BindingRegistry {
                 auth_provider: AuthProvider::StandardAcp,
             },
             pi_native: pi_native::record(Arc::new(
-                crate::bindings::pi::native_admission::PiBindingRegistration::startup(),
+                sage_binding_pi::native_admission::PiBindingRegistration::startup(),
             )),
             custom: (1..=MAX_CUSTOM_ACP_AGENTS)
                 .filter_map(CustomAcpRegistration::startup)
@@ -229,7 +227,7 @@ impl BindingRegistry {
 
     pub fn claude_sdk_admission(
         &self,
-    ) -> &Arc<crate::bindings::claude::sdk::ClaudeSdkBindingRegistration> {
+    ) -> &Arc<sage_binding_claude::sdk::ClaudeSdkBindingRegistration> {
         let Admission::ClaudeSdk(admission) = &self.claude_sdk.admission else {
             unreachable!()
         };
@@ -240,9 +238,7 @@ impl BindingRegistry {
         &self.opencode
     }
 
-    pub fn pi_admission(
-        &self,
-    ) -> &Arc<crate::bindings::pi::native_admission::PiBindingRegistration> {
+    pub fn pi_admission(&self) -> &Arc<sage_binding_pi::native_admission::PiBindingRegistration> {
         let Admission::PiNative(admission) = &self.pi_native.admission else {
             unreachable!()
         };
@@ -394,7 +390,7 @@ impl BindingRegistry {
             turn_dispatch: test_support::turn_dispatch,
             cancel_dispatch: test_support::cancel_dispatch,
             close_dispatch: test_support::close_dispatch,
-            launch_effort: Some(crate::bindings::codex::launch_effort_option),
+            launch_effort: Some(sage_binding_codex::launch_effort_option),
             model_provider: ModelProvider::CodexAccount,
             auth_provider: AuthProvider::Codex,
         });

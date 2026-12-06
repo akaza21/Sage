@@ -1,4 +1,4 @@
-use crate::transport::Frame;
+use sage_acp_core::transport::Frame;
 
 pub(crate) fn is_available_commands_update(frame: &Frame, expected_session_id: &str) -> bool {
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(frame.as_bytes()) else {

@@ -1,7 +1,3 @@
-use crate::bindings::standard_acp::{
-    profile_for,
-    translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
-};
 use sage_acp_protocol::{
     contract::SageRootId,
     intent::{
@@ -9,6 +5,10 @@ use sage_acp_protocol::{
         ToolCategory, UnavailableResourceReason,
     },
     lifecycle::{ItemLifecycle, ToolState},
+};
+use sage_binding_acp::{
+    profile_for,
+    translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
 };
 use sage_test_fixtures::{replay_native, replay_native_before};
 use serde_json::{Value, json};
@@ -416,7 +416,7 @@ fn codex_live_file_wire_allows_live_projection_without_fabricated_completed_pair
     let mut item = frame["params"]["item"].clone();
     item["changes"][0]["path"] = json!(file.path());
     assert_eq!(item["status"], "inProgress");
-    if let Some((payload, state, terminal)) = crate::bindings::codex::normalize_transcript_item(
+    if let Some((payload, state, terminal)) = sage_binding_codex::normalize_transcript_item(
         item.as_object().unwrap(),
         ItemLifecycle::Started,
         &file,
@@ -442,7 +442,7 @@ fn codex_live_file_wire_allows_live_projection_without_fabricated_completed_pair
 
 #[test]
 fn browse_preview_journey_projects_loopback_tool_and_completes_turn() {
-    use crate::bindings::codex::normalize_transcript_item;
+    use sage_binding_codex::normalize_transcript_item;
 
     for list_models in [false, true] {
         let mut requests = vec![

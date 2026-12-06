@@ -1,9 +1,9 @@
-use crate::{
-    bindings::adapter::{
+use sage_acp_core::{
+    adapter::{
         AdapterCommand, AdapterEgress, AdapterRuntimeError, EgressResolution, HarnessAdapter,
         ResourceMapper,
     },
-    core::host::EgressTransport,
+    host::EgressTransport,
     transport::{FrameWriteOutcome, ReservedQueue},
 };
 use sage_acp_protocol::{
@@ -36,8 +36,8 @@ pub(crate) fn write_idle_egress(
 ) -> Result<(), AdapterPumpError> {
     if egress.iter().any(|value| !value.token().idle_writable()) {
         return Err(AdapterPumpError::Frame(
-            crate::transport::FrameFailure::kind_only(
-                crate::transport::FrameFailureKind::IdleEgress,
+            sage_acp_core::transport::FrameFailure::kind_only(
+                sage_acp_core::transport::FrameFailureKind::IdleEgress,
             ),
         ));
     }
@@ -100,7 +100,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
             return Err(AdapterPumpError::Intent);
         }
         if decision == sage_acp_protocol::permissions::PermissionDecision::Ask {
-            let None = crate::runtime::later_permission::resolve_later_permission(
+            let None = sage_acp_core::later_permission::resolve_later_permission(
                 request_id,
                 &sage_acp_protocol::permissions::PermissionDecision::Ask,
                 None,
@@ -348,7 +348,7 @@ impl<A: HarnessAdapter, J: AdapterBatchJournal, R: ResourceMapper> AdapterPump<A
         let mandatory = token.is_mandatory();
         let control = token.is_control();
         let bytes = value.frame().wire_len();
-        let prompt = value.frame().class() == crate::transport::OutboundFrameClass::Prompt;
+        let prompt = value.frame().class() == sage_acp_core::transport::OutboundFrameClass::Prompt;
         let result = if control {
             self.egress.try_push_control_with(bytes, 0, || value)
         } else if prompt {

@@ -1,7 +1,5 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{AdapterBatchJournal, DriverClock, HostError, SteerCompletionSink},
-};
+use crate::runtime::{AdapterBatchJournal, DriverClock, HostError, SteerCompletionSink};
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 
 use super::{PreparedProcessWrite, ProcessTreeControl, StdinTransport};
 

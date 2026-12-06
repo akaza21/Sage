@@ -1,15 +1,13 @@
 use std::sync::Arc;
 
-use crate::{
-    ipc::{IntentSnapshot, ProjectionChangedV1, validate_base_intent},
-    store::{
-        MutationDisposition, PrepareTurnCommand, PreparedTurn, SendObservation, StoreCommit,
-        StoreMutation, StoreMutationResult, TurnMutation, TurnMutationCommand,
-    },
-};
+use crate::ipc::{IntentSnapshot, ProjectionChangedV1, validate_base_intent};
 use sage_acp_protocol::{
     contract::ProjectionRevision,
     scheduler::{RunningTurnLease, SchedulerError, TreeLease, TurnReservation},
+};
+use sage_acp_store::store::{
+    MutationDisposition, PrepareTurnCommand, PreparedTurn, SendObservation, StoreCommit,
+    StoreMutation, StoreMutationResult, TurnMutation, TurnMutationCommand,
 };
 
 mod harness;

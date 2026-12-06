@@ -7,7 +7,8 @@ use sage_acp_protocol::{
     intent::{BindingId, EffortId, ModelId, PageCursor},
     lifecycle::TurnState,
 };
-pub use sage_binding_codex::CodexDiscoveryModel;
+use sage_acp_store::projection::AcpChatPage;
+use sage_binding_codex::CodexDiscoveryModel;
 
 mod intent_validation;
 
@@ -16,7 +17,6 @@ pub use intent_validation::{
     validate_session_intent, validate_steer_intent,
 };
 
-pub use super::projection::AcpChatPage;
 #[cfg(test)]
 pub(crate) use super::runtime::notice_routes::MAX_PROJECTION_NOTICE_ROUTES;
 pub use super::runtime::notice_routes::{ProjectionNoticeRoutes, route_projection_notice};
@@ -273,7 +273,7 @@ pub struct AcpMutationResponse {
     pub projection: AcpChatPage,
 }
 
-pub use crate::store::projection_delta::ProjectionChangedV1;
+pub use sage_acp_store::store::projection_delta::ProjectionChangedV1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

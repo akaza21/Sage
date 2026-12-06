@@ -3,15 +3,13 @@ use std::sync::Arc;
 use serde::Serialize;
 
 use super::*;
-use crate::{
-    goal::{NativeRpcIntent, NativeRpcRequest},
-    projection::AcpChatPage,
-    runtime::HostError,
-};
+use crate::runtime::HostError;
+use sage_acp_core::goal::{NativeRpcIntent, NativeRpcRequest};
 use sage_acp_protocol::{
     scheduler::RuntimeOwner,
     usage::{UsageCell, UsageObserver, UsageSnapshot, UsageState},
 };
+use sage_acp_store::projection::AcpChatPage;
 use sage_core::error::AppResult;
 use sage_db::provider_usage::{
     HarnessQuotaRecord, HarnessQuotaSummary, ProviderSpendSummary, ProviderUsageSummary,

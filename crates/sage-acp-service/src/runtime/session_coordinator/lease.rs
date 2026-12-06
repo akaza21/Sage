@@ -43,7 +43,7 @@ impl SessionTreeLease {
     #[cfg(all(windows, feature = "fixture"))]
     pub fn set_characterization_observation(
         &mut self,
-        observation: crate::core::characterization_observation::CharacterizationObservation,
+        observation: sage_acp_core::characterization_observation::CharacterizationObservation,
     ) -> Result<(), SessionCoordinatorError> {
         if self.tree.is_none() || self.characterization_observation.is_some() {
             return Err(SessionCoordinatorError::Intent);
@@ -55,14 +55,14 @@ impl SessionTreeLease {
     #[cfg(feature = "fixture")]
     pub fn characterization_observation(
         &self,
-    ) -> Option<crate::core::characterization_observation::CharacterizationObservation> {
+    ) -> Option<sage_acp_core::characterization_observation::CharacterizationObservation> {
         self.characterization_observation.clone()
     }
 
     pub async fn prepare_turn<A: ProjectIntentAuthority>(
         &self,
         coordinator: &SendCoordinator<A>,
-        command: crate::store::PrepareTurnCommand,
+        command: sage_acp_store::store::PrepareTurnCommand,
     ) -> Result<PrepareDispatch, Box<crate::runtime::PrepareFailure>> {
         self.validate(
             &command.project_id,
@@ -94,7 +94,7 @@ impl SessionTreeLease {
     pub async fn open_harness_turn<A: ProjectIntentAuthority>(
         &self,
         coordinator: &SendCoordinator<A>,
-        mode: Option<crate::bindings::adapter::HarnessTurnAuthority>,
+        mode: Option<sage_acp_core::adapter::HarnessTurnAuthority>,
         now_millis: i64,
     ) -> Result<crate::runtime::ActiveDispatch, Box<crate::runtime::PrepareFailure>> {
         let tree = self.tree.as_ref().ok_or_else(|| {
@@ -125,11 +125,11 @@ impl SessionTreeLease {
             .await?;
         validate_mutation(&self.owner, &mutation)?;
         #[cfg(feature = "fixture")]
-        if mutation.disposition == crate::store::MutationDisposition::Applied
+        if mutation.disposition == sage_acp_store::store::MutationDisposition::Applied
             && let Some(observation) = &self.characterization_observation
         {
             observation.record(
-                crate::core::characterization_observation::CharacterizationObservationEvent::ReadyCommitted,
+                sage_acp_core::characterization_observation::CharacterizationObservationEvent::ReadyCommitted,
             );
         }
         self.coordinator
@@ -157,7 +157,7 @@ impl SessionTreeLease {
     #[cfg(test)]
     pub async fn abort_activation_after_zero_process(
         &mut self,
-        command: crate::store::AbortActivationCommand,
+        command: sage_acp_store::store::AbortActivationCommand,
         proof: ZeroProcessProof,
     ) -> Result<SessionMutation, SessionCoordinatorError> {
         self.abort_activation_after_zero_process_retained(command, proof)
@@ -167,7 +167,7 @@ impl SessionTreeLease {
 
     pub async fn abort_activation_after_zero_process_retained(
         &mut self,
-        command: crate::store::AbortActivationCommand,
+        command: sage_acp_store::store::AbortActivationCommand,
         proof: ZeroProcessProof,
     ) -> Result<SessionMutation, (SessionCoordinatorError, ZeroProcessProof)> {
         if let Err(error) = self.validate_proof(&proof) {
@@ -188,7 +188,7 @@ impl SessionTreeLease {
     #[allow(clippy::result_large_err, reason = "Err returns owned recovery state")]
     pub fn abort_activation_after_zero_process_blocking_retained(
         &mut self,
-        command: crate::store::AbortActivationCommand,
+        command: sage_acp_store::store::AbortActivationCommand,
         proof: ZeroProcessProof,
     ) -> Result<SessionMutation, (SessionCoordinatorError, ZeroProcessProof)> {
         if let Err(error) = self.validate_proof(&proof) {

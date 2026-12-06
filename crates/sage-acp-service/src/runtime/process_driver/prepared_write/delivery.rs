@@ -1,5 +1,6 @@
-use crate::{store::SendObservation, transcript_quote::Prompt};
+use crate::transcript_quote::Prompt;
 use sage_acp_protocol::{access_mode::SessionAccessMode, contract::SageTurnId};
+use sage_acp_store::store::SendObservation;
 
 use super::super::{WriteFence, WriteFenceError};
 

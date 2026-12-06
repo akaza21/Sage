@@ -1,10 +1,8 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{
-        ActiveDispatch, CompletedPumpParts, CoordinatorActivationJournal,
-        CoordinatorShutdownHandoff, PrepareRecovery, SessionTreeLease, SqliteAdapterBatchJournal,
-    },
+use crate::runtime::{
+    ActiveDispatch, CompletedPumpParts, CoordinatorActivationJournal, CoordinatorShutdownHandoff,
+    PrepareRecovery, SessionTreeLease, SqliteAdapterBatchJournal,
 };
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 
 use super::super::{
     CompletedActivationDriverParts, CompletedDriverParts, PrepareActivationTurnFailure,

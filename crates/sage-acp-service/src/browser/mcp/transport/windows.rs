@@ -111,7 +111,7 @@ impl BrowserMcpPipeHost {
 )]
 pub fn run_stdio_helper_if_requested() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if args.len() != 1 || args[0] != super::HELPER_ARGUMENT {
+    if args.len() != 1 || args[0] != sage_acp_core::host_tools::HELPER_ARGUMENT {
         return;
     }
     let result = run_stdio_helper();

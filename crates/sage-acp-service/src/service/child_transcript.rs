@@ -1,14 +1,12 @@
 use rusqlite::{OptionalExtension, params};
 
-use crate::{
-    goal::NativeRead,
-    ipc::ProjectionChangedV1,
-    store::child_transcript::{
-        ChildTranscriptScope, ChildTranscriptStoreError, load_earlier_snapshot, load_snapshot,
-        persist_snapshot, verify_current_binding,
-    },
-};
+use crate::ipc::ProjectionChangedV1;
+use sage_acp_core::goal::NativeRead;
 use sage_acp_protocol::codex_protocol::ChildTranscriptSnapshot;
+use sage_acp_store::store::child_transcript::{
+    ChildTranscriptScope, ChildTranscriptStoreError, load_earlier_snapshot, load_snapshot,
+    persist_snapshot, verify_current_binding,
+};
 
 use super::{AcpService, native_read::NativeReadError};
 
@@ -137,8 +135,8 @@ fn stores_children(
     Ok(matches!(
         binding.as_deref(),
         Some(
-            crate::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID
-                | crate::bindings::standard_acp::ANTIGRAVITY_BINDING_ID
+            sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID
+                | sage_binding_acp::ANTIGRAVITY_BINDING_ID
         )
     ))
 }
@@ -162,6 +160,6 @@ fn observed_protocol(
         .and_then(serde_json::Value::as_str)
         .is_some_and(|identity| {
             sage_acp_protocol::codex_protocol::speaks_pinned_protocol(identity)
-                || crate::bindings::codex::is_desktop_fixture_protocol(identity)
+                || sage_binding_codex::is_desktop_fixture_protocol(identity)
         }))
 }

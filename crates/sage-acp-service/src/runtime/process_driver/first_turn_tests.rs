@@ -13,27 +13,21 @@ use uuid::Uuid;
 
 use crate::test_support::ProjectCreateStore;
 use crate::{
-    bindings::{
-        adapter::{
-            AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
-            AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter, ResourceMapper,
-        },
-        codex::{CodexRuntime, Platform},
-    },
     ipc::IntentSnapshot,
-    process::TreeExit,
     runtime::{
         ActivatedSession, ActivationJournal, BoundedThread, CoordinatorActivationJournal,
         HostCancelIntent, HostError, HostPromptIntent, IdleActivationParts, JournalHandle,
         LiveRuntimePort, LiveWrite, ProjectIntentAuthority, ProjectionMailbox, SendCoordinator,
         SessionCoordinator,
     },
-    store::{
-        AcpStore, ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore,
-        PrepareTurnCommand, SessionMutation, StartSessionCommand, StoreCommit, StoreError,
-        StoreMutation,
-    },
     transcript_quote::Prompt,
+};
+use sage_acp_core::{
+    adapter::{
+        AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, AdapterIdentity,
+        AdapterRuntimeError, EgressResolution, EgressToken, HarnessAdapter, ResourceMapper,
+    },
+    process::TreeExit,
     transport::{Frame, FrameWriteOutcome, OutboundFrame},
 };
 use sage_acp_protocol::{
@@ -45,6 +39,12 @@ use sage_acp_protocol::{
     lifecycle::{DeliveryState, TurnState},
     scheduler::{RuntimeOwner, Scheduler},
 };
+use sage_acp_store::store::{
+    AcpStore, ActivateSessionCommand, CompleteActivationCommand, DatabaseAcpStore,
+    PrepareTurnCommand, SessionMutation, StartSessionCommand, StoreCommit, StoreError,
+    StoreMutation,
+};
+use sage_binding_codex::{CodexRuntime, Platform};
 use sage_db::database::Database;
 use sage_process::error::LaunchError;
 
@@ -244,7 +244,7 @@ impl HarnessAdapter for Adapter {
     }
     fn unfinished_replies(
         &mut self,
-    ) -> Result<Vec<crate::bindings::adapter::AdapterEvent>, AdapterRuntimeError> {
+    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
         Ok(Vec::new())
     }
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
@@ -285,7 +285,7 @@ impl HarnessAdapter for ConfigThenLateAdapter {
     }
     fn unfinished_replies(
         &mut self,
-    ) -> Result<Vec<crate::bindings::adapter::AdapterEvent>, AdapterRuntimeError> {
+    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
         Ok(Vec::new())
     }
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
@@ -378,7 +378,7 @@ impl HarnessAdapter for SequencedAdapter {
     }
     fn unfinished_replies(
         &mut self,
-    ) -> Result<Vec<crate::bindings::adapter::AdapterEvent>, AdapterRuntimeError> {
+    ) -> Result<Vec<sage_acp_core::adapter::AdapterEvent>, AdapterRuntimeError> {
         Ok(Vec::new())
     }
     fn held_batch(&mut self) -> Result<Option<AdapterBatch>, AdapterRuntimeError> {
@@ -885,7 +885,7 @@ async fn prepare_first_turn_fixture() -> FirstTurnFixture {
     };
     let scheduler = Scheduler::new();
     let sessions = SessionCoordinator::new(journal.clone(), scheduler.clone(), publisher.clone());
-    let initial = crate::store::load_chat_page(
+    let initial = sage_acp_store::store::load_chat_page(
         &database.connection(),
         project_id.clone(),
         chat_id.clone(),
@@ -1084,7 +1084,7 @@ pub(crate) fn observe_process_live_port_cancel_at_capacity(
                         next_model_cursor: None,
                     },
                 ),
-                idle_decoder: crate::transport::IncrementalFrameDecoder::new(),
+                idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
                 transport: CancelTransport {
                     writes: Arc::clone(&writes),
                 },
@@ -1153,7 +1153,7 @@ pub(crate) fn observe_process_live_port_cancel_at_capacity(
                 port.observe_send(
                     &caller_owner,
                     &turn_id,
-                    crate::store::SendObservation::CompleteBytes,
+                    sage_acp_store::store::SendObservation::CompleteBytes,
                 )
                 .unwrap();
                 let cancel = HostCancelIntent {
@@ -1392,7 +1392,7 @@ async fn first_turn_retry_cancel_and_close_recovery_scenario(whole_test_deadline
                 next_model_cursor: None,
             },
         ),
-        idle_decoder: crate::transport::IncrementalFrameDecoder::new(),
+        idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
         transport: Transport(Mutex::new(VecDeque::from([
             FrameWriteOutcome::ZeroByteFailure,
             FrameWriteOutcome::Complete,
@@ -1465,7 +1465,7 @@ async fn first_turn_retry_cancel_and_close_recovery_scenario(whole_test_deadline
             port.observe_send(
                 &caller_owner,
                 &turn_id,
-                crate::store::SendObservation::ZeroBytes,
+                sage_acp_store::store::SendObservation::ZeroBytes,
             )
             .unwrap();
             let retry = port.dispatch_prompt(&caller_owner, &turn_id).unwrap();
@@ -1473,14 +1473,14 @@ async fn first_turn_retry_cancel_and_close_recovery_scenario(whole_test_deadline
                 port.observe_send(
                     &caller_owner,
                     &turn_id,
-                    crate::store::SendObservation::CompleteBytes,
+                    sage_acp_store::store::SendObservation::CompleteBytes,
                 ),
                 Err(HostError::RecoveryRequired)
             );
             port.observe_send(
                 &caller_owner,
                 &turn_id,
-                crate::store::SendObservation::CompleteBytes,
+                sage_acp_store::store::SendObservation::CompleteBytes,
             )
             .unwrap();
             let cancel = HostCancelIntent {
@@ -1495,7 +1495,7 @@ async fn first_turn_retry_cancel_and_close_recovery_scenario(whole_test_deadline
                 port.dispatch_cancel(&cancel),
                 Err(HostError::RecoveryRequired)
             );
-            let close = crate::store::CloseSessionCommand {
+            let close = sage_acp_store::store::CloseSessionCommand {
                 project_id: caller_owner.project_id.clone(),
                 chat_id: caller_owner.chat_id.clone(),
                 expected_projection_revision: ProjectionRevision::new(9).unwrap(),
@@ -1683,7 +1683,7 @@ fn live_worker_refuses_repository_busy_then_reuses_the_same_session_and_closes()
         let scheduler = Scheduler::new();
         let sessions =
             SessionCoordinator::new(journal.clone(), scheduler.clone(), publisher.clone());
-        let initial = crate::store::load_chat_page(
+        let initial = sage_acp_store::store::load_chat_page(
             &database.connection(),
             project_id.clone(),
             chat_id.clone(),
@@ -1776,7 +1776,7 @@ fn live_worker_refuses_repository_busy_then_reuses_the_same_session_and_closes()
                     next_model_cursor: None,
                 },
             ),
-            idle_decoder: crate::transport::IncrementalFrameDecoder::new(),
+            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
             transport: Transport(Mutex::new(VecDeque::from([
                 FrameWriteOutcome::Complete,
                 FrameWriteOutcome::Complete,
@@ -1867,7 +1867,7 @@ fn live_worker_refuses_repository_busy_then_reuses_the_same_session_and_closes()
         step!(WorkerCommand::ObserveSend {
             owner: owner.clone(),
             turn_id: turn_one.clone(),
-            observation: crate::store::SendObservation::CompleteBytes,
+            observation: sage_acp_store::store::SendObservation::CompleteBytes,
         })
         .unwrap();
         mailbox.try_push_chunk(b"{}\n".to_vec()).unwrap();
@@ -1935,7 +1935,7 @@ fn live_worker_refuses_repository_busy_then_reuses_the_same_session_and_closes()
             || async {
                 assert!(matches!(
                     step!(prepare("intent-busy", cursor_one.projection_revision(), now + 4)),
-                    Err(HostError::RepositoryBusy(crate::store::repository_pause::RepositoryPause::ChangingFiles))
+                    Err(HostError::RepositoryBusy(sage_acp_store::store::repository_pause::RepositoryPause::ChangingFiles))
                 ));
                 assert!(matches!(state, FirstTurnWorkerState::Reusable(_)));
                 let turns: i64 = database.connection().query_row(
@@ -1967,7 +1967,7 @@ fn live_worker_refuses_repository_busy_then_reuses_the_same_session_and_closes()
         step!(WorkerCommand::ObserveSend {
             owner: owner.clone(),
             turn_id: turn_two.clone(),
-            observation: crate::store::SendObservation::CompleteBytes,
+            observation: sage_acp_store::store::SendObservation::CompleteBytes,
         })
         .unwrap();
         let terminal_between_cancel = HostCancelIntent {
@@ -2004,7 +2004,7 @@ fn live_worker_refuses_repository_busy_then_reuses_the_same_session_and_closes()
         .unwrap();
         assert!(matches!(state, FirstTurnWorkerState::Reusable(_)));
 
-        let close = crate::store::CloseSessionCommand {
+        let close = sage_acp_store::store::CloseSessionCommand {
             project_id: project_id.clone(),
             chat_id: chat_id.clone(),
             expected_projection_revision: cursor_two.projection_revision(),
@@ -2255,7 +2255,7 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
         let scheduler = Scheduler::new();
         let sessions =
             SessionCoordinator::new(journal.clone(), scheduler.clone(), publisher.clone());
-        let initial = crate::store::load_chat_page(
+        let initial = sage_acp_store::store::load_chat_page(
             &database.connection(),
             project_id.clone(),
             chat_id.clone(),
@@ -2385,7 +2385,7 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
                     next_model_cursor: None,
                 },
             ),
-            idle_decoder: crate::transport::IncrementalFrameDecoder::new(),
+            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
             transport: Transport(Mutex::new(VecDeque::new())),
             control: NoChildProcessControl {
                 zero_checks: Arc::clone(&zero_checks),
@@ -2534,7 +2534,7 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
             return;
         }
         if case == CloseBeforeWriteCase::IdleReaderEofClose {
-            let close = crate::store::CloseSessionCommand {
+            let close = sage_acp_store::store::CloseSessionCommand {
                 project_id: project_id.clone(),
                 chat_id: chat_id.clone(),
                 expected_projection_revision: ready.projection_revision,
@@ -2619,9 +2619,9 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
                         let response = mailbox
                             .submit_worker_until(
                                 WorkerCommand::NativeRpc {
-                                    intent: crate::goal::NativeRpcIntent {
+                                    intent: sage_acp_core::goal::NativeRpcIntent {
                                         owner: owner.clone(),
-                                        request: crate::goal::NativeRpcRequest::UsageRead,
+                                        request: sage_acp_core::goal::NativeRpcRequest::UsageRead,
                                     },
                                     completion: crate::runtime::NativeRpcCompletionSink::new(
                                         move |result| drop(sender.send(result)),
@@ -2756,7 +2756,7 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
                 Ok(WorkerReply::Prepared(_))
             ));
             assert!(matches!(state, FirstTurnWorkerState::Prepared { .. }));
-            crate::store::load_chat_page(
+            sage_acp_store::store::load_chat_page(
                 &database.connection(),
                 project_id.clone(),
                 chat_id.clone(),
@@ -2940,7 +2940,7 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
                 .submit_worker(WorkerCommand::ObserveSend {
                     owner: owner.clone(),
                     turn_id,
-                    observation: crate::store::SendObservation::ZeroBytes,
+                    observation: sage_acp_store::store::SendObservation::ZeroBytes,
                 })
                 .unwrap();
             let command = mailbox
@@ -2983,7 +2983,7 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
                 .submit_worker(WorkerCommand::ObserveSend {
                     owner: owner.clone(),
                     turn_id,
-                    observation: crate::store::SendObservation::CompleteBytes,
+                    observation: sage_acp_store::store::SendObservation::CompleteBytes,
                 })
                 .unwrap();
             let command = mailbox
@@ -3224,7 +3224,7 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
                 .submit_worker(WorkerCommand::ObserveSend {
                     owner: owner.clone(),
                     turn_id,
-                    observation: crate::store::SendObservation::CompleteBytes,
+                    observation: sage_acp_store::store::SendObservation::CompleteBytes,
                 })
                 .unwrap();
             let command = mailbox
@@ -3295,7 +3295,7 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
                         Some("harness process exited with code 17".to_owned()),
                     )
                 );
-                let page = crate::store::load_chat_page(
+                let page = sage_acp_store::store::load_chat_page(
                     &database.connection(),
                     project_id.clone(),
                     chat_id.clone(),
@@ -3304,7 +3304,7 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
                 .unwrap();
                 assert_eq!(
                     page.turns.as_slice()[0].terminal_reason,
-                    Some(crate::projection::TurnTerminalReasonProjection {
+                    Some(sage_acp_store::projection::TurnTerminalReasonProjection {
                         kind: sage_acp_protocol::lifecycle::TurnTerminalReason::HarnessExited,
                         message: Some("harness process exited with code 17".to_owned()),
                         remediation: None,
@@ -3322,7 +3322,7 @@ fn close_before_first_write_on_stack(case: CloseBeforeWriteCase) {
             drop(database);
             return;
         }
-        let close = crate::store::CloseSessionCommand {
+        let close = sage_acp_store::store::CloseSessionCommand {
             project_id: project_id.clone(),
             chat_id: chat_id.clone(),
             expected_projection_revision,
@@ -3538,7 +3538,7 @@ fn activation_idle_config_rejection_drains_following_frame_and_stays_promptable(
                     next_model_cursor: None,
                 },
             ),
-            idle_decoder: crate::transport::IncrementalFrameDecoder::new(),
+            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
             transport: Transport(Mutex::new(VecDeque::new())),
             control: NoChildProcessControl {
                 zero_checks: Arc::new(AtomicUsize::new(0)),
@@ -3597,7 +3597,7 @@ fn activation_idle_available_commands_update_does_not_reject_the_session() {
                     next_model_cursor: None,
                 },
             ),
-            idle_decoder: crate::transport::IncrementalFrameDecoder::new(),
+            idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
             transport: Transport(Mutex::new(VecDeque::new())),
             control: NoChildProcessControl {
                 zero_checks: Arc::new(AtomicUsize::new(0)),
@@ -3650,7 +3650,7 @@ fn idle_handoff_consumes_validated_late_stdout_before_the_first_turn() {
                 next_model_cursor: None,
             },
         ),
-        idle_decoder: crate::transport::IncrementalFrameDecoder::new(),
+        idle_decoder: sage_acp_core::transport::IncrementalFrameDecoder::new(),
         transport: Transport(Mutex::new(VecDeque::new())),
         control: NoChildProcessControl {
             zero_checks: Arc::new(AtomicUsize::new(0)),

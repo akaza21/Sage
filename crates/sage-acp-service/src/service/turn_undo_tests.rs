@@ -1,16 +1,14 @@
-use crate::{
-    bindings::claude::sdk::CLAUDE_SDK_BINDING_ID, service::AcpService,
-    test_support::turn_undo_fixture::Fixture,
-};
+use crate::{service::AcpService, test_support::turn_undo_fixture::Fixture};
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageTurnId},
     scheduler::RuntimeOwner,
 };
+use sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID;
 
 fn running(binding: &str) -> (Fixture, AcpService) {
     let mut caps: sage_acp_protocol::intent::CapabilitySnapshotV1 =
         serde_json::from_str(crate::test_support::turn_undo_fixture::CAPABILITIES).unwrap();
-    caps.rewind = crate::bindings::claude::sdk::rewind_capability("2.1.326");
+    caps.rewind = sage_binding_claude::sdk::rewind_capability("2.1.326");
     if binding == "checkpoint-fixture" {
         caps.rewind.effects.files = false;
         caps.rewind.targets = sage_acp_protocol::intent::RewindTargets::LatestTurn;
@@ -42,8 +40,11 @@ fn offer((fixture, service): &(Fixture, AcpService), turn: &str) -> (Option<Stri
     (offered, allowed)
 }
 
-fn composed_page(fixture: &Fixture, service: &AcpService) -> crate::projection::AcpChatPage {
-    let mut page = crate::store::load_chat_page(
+fn composed_page(
+    fixture: &Fixture,
+    service: &AcpService,
+) -> sage_acp_store::projection::AcpChatPage {
+    let mut page = sage_acp_store::store::load_chat_page(
         &fixture.database.connection(),
         fixture.project.clone(),
         fixture.chat.clone(),
@@ -80,7 +81,9 @@ fn fork_lineage_does_not_withhold_a_capable_conversation_rewind() {
 
 #[test]
 fn a_pre_upgrade_claude_turn_with_an_attachment_keeps_its_uuid_checkpoint_undo() {
-    use crate::{bindings::claude::sdk, store, test_support::rewind_history as history};
+    use crate::test_support::rewind_history as history;
+    use sage_acp_store::store;
+    use sage_binding_claude::sdk;
     let (fixture, service) = running(CLAUDE_SDK_BINDING_ID);
     let turn = SageTurnId::parse("turn-00000000-0000-4000-8000-000000000003").unwrap();
     fixture.turn(turn.as_str(), 0);
@@ -121,7 +124,7 @@ fn a_pre_upgrade_claude_turn_with_an_attachment_keeps_its_uuid_checkpoint_undo()
         service.prepare_rewind(&owner, turn.clone(), undo, true, || {
             sdk::resolve_undo(&config, session, turn.as_str())
         }),
-        Err(crate::errors::SessionControlError::Refused(_))
+        Err(sage_acp_core::errors::SessionControlError::Refused(_))
     ));
     let (command, control) = service
         .prepare_rewind(&owner, turn.clone(), undo, false, || {
@@ -188,9 +191,9 @@ fn cold_on_resume_session_allows_chained_multi_turn_rewinds() {
         fixture.turn(id.as_str(), ordinal);
         let mut conn = fixture.database.write_connection().unwrap();
         let tx = conn.transaction().unwrap();
-        crate::store::rewind::record_native_turn(
+        sage_acp_store::store::rewind::record_native_turn(
             &tx,
-            &crate::store::AdapterStoreOwner {
+            &sage_acp_store::store::AdapterStoreOwner {
                 project_id: fixture.project.clone(),
                 chat_id: fixture.chat.clone(),
                 session_id: session.clone(),
@@ -230,7 +233,7 @@ fn cold_on_resume_session_allows_chained_multi_turn_rewinds() {
     assert_eq!(fixture.page_turns(), vec![t1.as_str().to_owned()]);
     assert_eq!(
         fixture.pending(),
-        Some((t2.as_str().into(), crate::store::UndoneThread::Cut))
+        Some((t2.as_str().into(), sage_acp_store::store::UndoneThread::Cut))
     );
 
     service
@@ -245,7 +248,10 @@ fn cold_on_resume_session_allows_chained_multi_turn_rewinds() {
     assert!(fixture.page_turns().is_empty());
     assert_eq!(
         fixture.pending(),
-        Some((t1.as_str().into(), crate::store::UndoneThread::Restart))
+        Some((
+            t1.as_str().into(),
+            sage_acp_store::store::UndoneThread::Restart
+        ))
     );
 }
 
@@ -262,6 +268,6 @@ fn cold_rewind_is_refused_for_non_on_resume_sessions() {
         .unwrap_err();
     assert!(matches!(
         err,
-        crate::errors::SessionControlError::Unavailable
+        sage_acp_core::errors::SessionControlError::Unavailable
     ));
 }

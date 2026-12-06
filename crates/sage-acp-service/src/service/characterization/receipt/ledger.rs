@@ -1,7 +1,7 @@
 use std::io;
 
-use crate::{
-    core::characterization_observation::CharacterizationObservationEvent,
+use sage_acp_core::{
+    characterization_observation::CharacterizationObservationEvent,
     process::{SpawnTimingReceipt, monotonic_tick},
 };
 use sage_db::physical_storage::WalConvergenceReceipt;

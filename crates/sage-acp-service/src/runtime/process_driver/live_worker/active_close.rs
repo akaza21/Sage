@@ -1,7 +1,5 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{HostError, ProjectIntentAuthority, SqliteAdapterBatchJournal},
-};
+use crate::runtime::{HostError, ProjectIntentAuthority, SqliteAdapterBatchJournal};
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 
 use super::super::{
     ActiveCloseBeginState, CloseError, CloseFailure, ClosingProcessWrite, CoordinatorZeroToken,

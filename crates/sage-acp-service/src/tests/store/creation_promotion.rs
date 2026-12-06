@@ -1,5 +1,5 @@
-use crate::projection::{FileOperation, ItemContent};
 use sage_acp_protocol::intent::SafeResourceLocation;
+use sage_acp_store::projection::{FileOperation, ItemContent};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -7,24 +7,21 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::store::{test_fixtures::*, *};
-use crate::{
-    bindings::{
-        adapter::ResourceMapper as NativeMapping,
-        standard_acp::{
-            profile_for,
-            translator::{
-                AdapterEvent as StandardEvent, ResourceMapper as StandardMapper,
-                StandardAcpTranslator,
-            },
-        },
-    },
-    projection::{FileChangeProjection, FilePairState},
+use sage_acp_core::{
+    adapter::ResourceMapper as NativeMapping,
     resource_mapper::{ConfiguredResourceRoot, NativeResourceMapper},
 };
 use sage_acp_protocol::{
     contract::SageRootId,
     intent::{SafeResourceRef, UnavailableResourceReason},
+};
+use sage_acp_store::projection::{FileChangeProjection, FilePairState};
+use sage_acp_store::store::{test_fixtures::*, *};
+use sage_binding_acp::{
+    profile_for,
+    translator::{
+        AdapterEvent as StandardEvent, ResourceMapper as StandardMapper, StandardAcpTranslator,
+    },
 };
 use sage_core::limits::{DIFF_SIDE_BYTES_MAX, DIFFS_PER_TURN};
 

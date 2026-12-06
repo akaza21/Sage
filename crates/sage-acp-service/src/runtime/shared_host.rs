@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-pub use sage_acp_core::scope_policy::ScopePolicy;
+use sage_acp_core::scope_policy::ScopePolicy;
 
 pub const MAX_LEASES: usize = 4;
 const MAX_THREADS_PER_LEASE: usize = 16;

@@ -1,10 +1,8 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{
-        ActiveTurnIntent, AdapterBatchJournal, PrepareRecovery, ProjectIntentAuthority,
-        SendCoordinator, SessionTreeLease,
-    },
+use crate::runtime::{
+    ActiveTurnIntent, AdapterBatchJournal, PrepareRecovery, ProjectIntentAuthority,
+    SendCoordinator, SessionTreeLease,
 };
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 
 use super::{
     CompletedDriverParts, PrepareDriverTurnError, PrepareDriverTurnFailure, PreparedDriverTurn,

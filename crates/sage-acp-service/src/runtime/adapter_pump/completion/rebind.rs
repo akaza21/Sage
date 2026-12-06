@@ -1,6 +1,6 @@
-use crate::{
-    bindings::adapter::{AdapterCommand, EgressResolution, HarnessAdapter, ResourceMapper},
-    core::host::ActiveTurnIntent,
+use sage_acp_core::{
+    adapter::{AdapterCommand, EgressResolution, HarnessAdapter, ResourceMapper},
+    host::ActiveTurnIntent,
 };
 
 use super::super::{

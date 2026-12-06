@@ -14,7 +14,7 @@ pub(super) fn normalize(
     now_millis: i64,
 ) -> NormalizedFact {
     let message = message.map(|message| message.as_str().to_owned());
-    let remediation = crate::runtime::terminal_detail::remediation(remediation);
+    let remediation = sage_acp_core::terminal_detail::remediation(remediation);
     let bytes =
         message.as_ref().map_or(0, String::len) + remediation.as_ref().map_or(0, String::len);
     NormalizedFact::new(

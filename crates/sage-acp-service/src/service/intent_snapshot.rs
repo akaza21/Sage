@@ -1,13 +1,11 @@
 use rusqlite::{OptionalExtension, params};
 
-use crate::{
-    ipc::IntentSnapshot,
-    store::{StoreError, parse_turn_state},
-};
+use crate::ipc::IntentSnapshot;
 use sage_acp_protocol::contract::{
     EntityRevision, ProjectGeneration, ProjectionRevision, RuntimeEpoch, SageAgentSessionId,
     SageChatId, SageProjectId, SageTurnId,
 };
+use sage_acp_store::store::{StoreError, parse_turn_state};
 use sage_db::database::Database;
 
 type SnapshotRow = (

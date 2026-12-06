@@ -1,12 +1,12 @@
 use std::{any::Any, sync::Arc, time::Instant};
 
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
+use crate::runtime::{
+    ActivationProcessDriver, ActivationTransport, BlockingStdout, CoordinatorActivationJournal,
+    HostError, ProjectIntentAuthority, RunnerControl, RunnerProcessControl,
+};
+use sage_acp_core::{
+    adapter::{HarnessAdapter, ResourceMapper},
     process::TreeExit,
-    runtime::{
-        ActivationProcessDriver, ActivationTransport, BlockingStdout, CoordinatorActivationJournal,
-        HostError, ProjectIntentAuthority, RunnerControl, RunnerProcessControl,
-    },
 };
 
 use super::{

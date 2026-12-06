@@ -12,12 +12,12 @@ use sage_acp_protocol::{
 };
 use sage_core::limits::COMMAND_RESOURCE_LIMIT;
 
-use super::super::sanitize::normalized_label_text;
 use super::collaboration::CollaborationState;
 use super::diff_records::DiffObservation;
 use super::{
     AdapterEvent, MAX_TRACKED_TOOLS, ResourceMapper, StandardAcpTranslator, TranslationError,
 };
+use sage_acp_core::sanitize::normalized_label_text;
 
 const MAX_PLAN_ENTRIES: usize = 128;
 

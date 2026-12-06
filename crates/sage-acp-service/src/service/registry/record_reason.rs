@@ -4,11 +4,11 @@ use super::{Admission, BindingRecord};
 
 impl BindingRecord {
     pub fn unavailable_reason(&self) -> Option<HarnessUnavailableReason> {
-        use crate::bindings::codex::CodexAdmissionUnavailable as Codex;
-        use crate::bindings::standard_acp::{
+        use sage_binding_acp::{
             AntigravityAdmissionUnavailable as Antigravity,
             OpenCodeAdmissionUnavailable as OpenCode,
         };
+        use sage_binding_codex::CodexAdmissionUnavailable as Codex;
         match &self.admission {
             #[cfg(all(windows, feature = "fixture", debug_assertions))]
             Admission::Pi(binding) => binding
@@ -41,7 +41,7 @@ impl BindingRecord {
                 })
             }
             Admission::PiNative(admission) => admission.unavailable().map(|reason| {
-                use crate::bindings::pi::native_admission::PiAdmissionUnavailable as Pi;
+                use sage_binding_pi::native_admission::PiAdmissionUnavailable as Pi;
                 match reason {
                     Pi::DiscoveryPending => HarnessUnavailableReason::AdmissionIncomplete,
                     Pi::Absent | Pi::PackageUnreadable | Pi::VersionUnreadable => {

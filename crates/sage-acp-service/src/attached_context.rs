@@ -10,8 +10,8 @@ use crate::browser::element::BrowserElement;
 use sage_images::attachment::ImageAttachedContext;
 
 pub use super::attached_context_artifact::ArtifactAnnotationContext;
+pub use super::attached_context_render::effective_prompt;
 use super::attached_context_render::{browser_elements, repeated_number};
-pub use super::attached_context_render::{effective_prompt, is_leading_slash_command};
 pub use super::service::prompt_files as files;
 
 pub type AttachedContexts = BoundedVec<AttachedContext, ATTACHED_CONTEXT_LIMIT>;

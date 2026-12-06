@@ -54,7 +54,7 @@ use write_fence::{WriteFence, WriteFenceError};
 pub(crate) fn protocol_failure_requests_tree_exit() -> bool {
     matches!(
         types::tree_exit(TeardownCause::ProtocolFailure),
-        crate::process::TreeExit::ProtocolFailure
+        sage_acp_core::process::TreeExit::ProtocolFailure
     )
 }
 

@@ -1,7 +1,5 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{HostError, HostSteerIntent, SqliteAdapterBatchJournal, SteerCompletionSink},
-};
+use crate::runtime::{HostError, HostSteerIntent, SqliteAdapterBatchJournal, SteerCompletionSink};
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 
 use super::super::worker_command::WorkerResponder;
 use super::super::{

@@ -1,10 +1,10 @@
-use crate::bindings::standard_acp::{
-    profile_for,
-    translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
-};
 use sage_acp_protocol::{
     intent::{NormalizedPayload, SafeResourceRef, ToolCategory, UnavailableResourceReason},
     lifecycle::{ItemLifecycle, ToolState},
+};
+use sage_binding_acp::{
+    profile_for,
+    translator::{AdapterEvent, ResourceMapper, StandardAcpTranslator},
 };
 use sage_test_fixtures::replay_native;
 use serde_json::{Value, json};
@@ -61,7 +61,7 @@ fn codex_tools(case: &str) -> Vec<(ToolCategory, Option<ToolState>, Option<Strin
         .iter()
         .filter(|frame| frame["method"] == "item/completed")
         .filter_map(|frame| {
-            crate::bindings::codex::normalize_transcript_item(
+            sage_binding_codex::normalize_transcript_item(
                 frame["params"]["item"].as_object().unwrap(),
                 ItemLifecycle::Completed,
                 &NoFiles,

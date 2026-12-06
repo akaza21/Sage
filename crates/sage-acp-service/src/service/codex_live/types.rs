@@ -3,15 +3,15 @@ use std::sync::Arc;
 use crate::{
     bindings::runtime::NativeRuntime,
     ipc::IntentSnapshot,
-    resource_mapper::NativeResourceMapper,
     runtime::{
         ActivationProcessDriver, CoordinatorActivationJournal, LiveRunnerHandle,
         ProjectIntentAuthority, RunnerControl, RuntimeHost, SessionTreeLease, ZeroProcessProof,
     },
     service::{HarnessTurnAccess, load_intent_snapshot, session::PreparedActivation},
-    store::{AbortActivationCommand, ActivationAbortCategory, PrepareTurnCommand},
 };
+use sage_acp_core::resource_mapper::NativeResourceMapper;
 use sage_acp_protocol::scheduler::RuntimeOwner;
+use sage_acp_store::store::{AbortActivationCommand, ActivationAbortCategory, PrepareTurnCommand};
 
 use super::shared::transport::CodexStdin;
 
@@ -109,7 +109,7 @@ pub(in crate::service) enum LiveHostRecoveryPhase {
 
 pub(in crate::service) enum ClosedShutdownAuthority {
     Host,
-    Token(crate::process::ZeroProcessToken),
+    Token(sage_acp_core::process::ZeroProcessToken),
     Release(Option<ZeroProcessProof>),
 }
 
@@ -125,7 +125,7 @@ pub(crate) enum PendingCodexRecovery {
         abort: ActivationAbortIntent,
         category: ActivationAbortCategory,
         lease: SessionTreeLease,
-        recovery: crate::process::LaunchRecovery,
+        recovery: sage_acp_core::process::LaunchRecovery,
     },
     PreRunner {
         abort: ActivationAbortIntent,
@@ -137,7 +137,7 @@ pub(crate) enum PendingCodexRecovery {
         abort: ActivationAbortIntent,
         category: ActivationAbortCategory,
         lease: SessionTreeLease,
-        token: crate::process::ZeroProcessToken,
+        token: sage_acp_core::process::ZeroProcessToken,
     },
     Abort {
         abort: ActivationAbortIntent,
@@ -152,7 +152,7 @@ pub(crate) enum PendingCodexRecovery {
         abort: ActivationAbortIntent,
         category: ActivationAbortCategory,
         journal: CoordinatorActivationJournal,
-        proof: crate::process::ZeroProcessToken,
+        proof: sage_acp_core::process::ZeroProcessToken,
         host: Option<(Arc<RuntimeHost>, bool)>,
     },
     StartupHost {
@@ -179,7 +179,7 @@ pub(crate) enum PendingCodexRecovery {
     ProjectionToken {
         owner: RuntimeOwner,
         lease: SessionTreeLease,
-        token: crate::process::ZeroProcessToken,
+        token: sage_acp_core::process::ZeroProcessToken,
         host: Arc<RuntimeHost>,
     },
     Runner {
@@ -188,7 +188,7 @@ pub(crate) enum PendingCodexRecovery {
     },
     RuntimeZeroToken {
         owner: RuntimeOwner,
-        token: crate::process::ZeroProcessToken,
+        token: sage_acp_core::process::ZeroProcessToken,
     },
     RuntimeProjection {
         owner: RuntimeOwner,

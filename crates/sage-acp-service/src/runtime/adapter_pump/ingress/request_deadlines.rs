@@ -1,4 +1,4 @@
-use crate::bindings::adapter::{HarnessAdapter, ResourceMapper};
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 
 use super::super::{AdapterPump, batch_journal::AdapterBatchJournal, error::AdapterPumpError};
 use super::shape::IngestMode;

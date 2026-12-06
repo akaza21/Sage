@@ -2,20 +2,20 @@ use std::{sync::Arc, time::Instant};
 
 use crate::{
     fixture::adapter::FixtureAdapter,
-    process::TreeCapacityPool,
     runtime::{
         ActivationDriverError, ActivationIntent, ActivationMode, ActivationProcessDriver,
         ActivationPump, BoundedThread, CoordinatorActivationHandoff, CoordinatorActivationJournal,
         DriverClock, DriverMailbox, SystemDriverClock, ZeroProcessProof,
     },
-    store::{FailActivationCommand, ParkSessionCommand},
 };
+use sage_acp_core::process::TreeCapacityPool;
 use sage_acp_protocol::{
     contract::{RequiredText, RuntimeEpoch},
     intent::ExternalId,
     lifecycle::SessionState,
     scheduler::RuntimeOwner,
 };
+use sage_acp_store::store::{FailActivationCommand, ParkSessionCommand};
 
 use super::{
     external_fixture_adapters::{Mapper, fixture_artifact, hex, launch_spec},

@@ -3,13 +3,13 @@ use rusqlite::{OptionalExtension, params};
 use crate::{
     bindings::runtime::NativeRuntime,
     runtime::{ActivationIntent, ActivationMode},
-    store::{ActivateSessionCommand, SessionMutation, StartSessionCommand},
 };
 use sage_acp_protocol::{
     contract::SafeText,
     intent::{ExternalId, ModelId},
     scheduler::RuntimeOwner,
 };
+use sage_acp_store::store::{ActivateSessionCommand, SessionMutation, StartSessionCommand};
 
 use super::{AcpService, CodexSessionError};
 
@@ -39,7 +39,7 @@ impl AcpService {
     #[cfg(all(test, windows))]
     pub async fn start_codex_session(
         &self,
-        project_root: &crate::bindings::codex::CodexProjectRootAuthority,
+        project_root: &sage_binding_codex::CodexProjectRootAuthority,
         command: StartSessionCommand,
     ) -> Result<SessionMutation, CodexSessionError> {
         let admitted = self
@@ -144,7 +144,7 @@ impl AcpService {
         #[cfg(windows)] prepare_browser: impl FnOnce(
             &RuntimeOwner,
         ) -> (
-            crate::mcp::McpAdmission,
+            sage_acp_core::mcp::McpAdmission,
             Option<super::host::McpListenerGuard>,
         ),
     ) -> Result<PreparedActivation, CodexSessionError> {
@@ -214,13 +214,13 @@ impl AcpService {
                     )
                 });
                 if let Some(notice) = notice {
-                    mcp = crate::mcp::McpAdmission::without_browser_tools(notice);
+                    mcp = sage_acp_core::mcp::McpAdmission::without_browser_tools(notice);
                     drop(browser_mcp_guard.take());
                 }
             }
         }
         #[cfg(not(windows))]
-        let mut mcp = crate::mcp::McpAdmission::default();
+        let mut mcp = sage_acp_core::mcp::McpAdmission::default();
         let agents_mcp_guard = self
             .agents_host()
             .and_then(|host| host.attach_agents_mcp(&self.database, &owner, &mut mcp));
@@ -279,11 +279,13 @@ fn pending_cut(
     database: &sage_db::database::Database,
     owner: &RuntimeOwner,
 ) -> Result<Option<String>, CodexSessionError> {
-    let rewind =
-        crate::store::pending_thread_rewind(&database.connection(), owner.session_id.as_str())
-            .map_err(|_| CodexSessionError::Intent)?;
+    let rewind = sage_acp_store::store::pending_thread_rewind(
+        &database.connection(),
+        owner.session_id.as_str(),
+    )
+    .map_err(|_| CodexSessionError::Intent)?;
     rewind
-        .filter(|rewind| rewind.thread == crate::store::UndoneThread::Cut)
+        .filter(|rewind| rewind.thread == sage_acp_store::store::UndoneThread::Cut)
         .map(|rewind| rewind.cut_at.ok_or(CodexSessionError::RewindUnavailable))
         .transpose()
 }
@@ -328,9 +330,9 @@ fn validate_session_identity(
     binding_digest: &str,
     harness_version: &str,
 ) -> Result<(), CodexSessionError> {
-    if binding_id == crate::bindings::claude::sdk::CLAUDE_SDK_BINDING_ID
+    if binding_id == sage_binding_claude::sdk::CLAUDE_SDK_BINDING_ID
         && (session.binding_id == binding_id
-            || session.binding_id == crate::bindings::claude::LEGACY_CLAUDE_BINDING_ID)
+            || session.binding_id == sage_binding_claude::LEGACY_CLAUDE_BINDING_ID)
     {
         return Ok(());
     }

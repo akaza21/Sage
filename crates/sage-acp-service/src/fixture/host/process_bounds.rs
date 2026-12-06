@@ -2,10 +2,8 @@ use std::ffi::OsString;
 
 use serde_json::{Value, json};
 
-use crate::{
-    fixture::generated_cases::FrozenCase,
-    process::{BoundedEnvironment, BoundedOsArgs},
-};
+use crate::fixture::generated_cases::FrozenCase;
+use sage_acp_core::process::{BoundedEnvironment, BoundedOsArgs};
 use sage_process::error::LaunchError;
 
 pub(crate) const CASE_IDS: &[&str] = &[

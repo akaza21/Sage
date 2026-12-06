@@ -1,8 +1,7 @@
 use super::*;
-use crate::{
-    bindings::{pi::PiRuntime, runtime::NativeRuntime},
-    goal::NativeRpcReply,
-};
+use crate::bindings::runtime::NativeRuntime;
+use sage_acp_core::goal::NativeRpcReply;
+use sage_binding_pi::PiRuntime;
 use serde_json::{Value, json};
 
 const HOME: &str = "2026-11-13T03-13-45-610Z_01a1d2e5-9c8a-74ad-872c-8747e8d4df99";

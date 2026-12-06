@@ -9,14 +9,9 @@ use crate::test_support::ChatCreateStore;
 use crate::test_support::ProjectCreateStore;
 use crate::test_support::WorkbenchStore;
 use crate::{
-    bindings::codex::{
-        CodexAdmissionUnavailable, CodexBindingRegistration, CodexProjectRootAuthority,
-    },
-    projection::{ItemContent, ToolPresentation},
     runtime::{
         HostCancelIntent, ProjectionPublishError, ProjectionPublishStatus, ProjectionPublisher,
     },
-    store::{ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, StartSessionCommand},
     transcript_quote::Prompt,
 };
 use sage_acp_protocol::{
@@ -27,6 +22,13 @@ use sage_acp_protocol::{
     intent::BindingId,
     lifecycle::{ItemLifecycle, SessionState, ToolState, TurnState},
     scheduler::RuntimeOwner,
+};
+use sage_acp_store::{
+    projection::{ItemContent, ToolPresentation},
+    store::{ActivateSessionCommand, CloseSessionCommand, PrepareTurnCommand, StartSessionCommand},
+};
+use sage_binding_codex::{
+    CodexAdmissionUnavailable, CodexBindingRegistration, CodexProjectRootAuthority,
 };
 use sage_domain::chat::ProjectLayoutRequest;
 use sage_project::ProjectRootAuthority;
@@ -455,13 +457,13 @@ fn desktop_codex_fixture_lost_steer_result_survives_file_backed_reopen() {
         std::fs::create_dir(&durable_dir).unwrap();
         let artifact_sha256: [u8; 32] = Sha256::digest(std::fs::read(&artifact).unwrap()).into();
         let artifact_bytes = bytes.parse::<u64>().unwrap();
-        crate::core::fixture_selection::verify_fixture_artifact(
+        sage_acp_core::fixture_selection::verify_fixture_artifact(
             &artifact,
             artifact_sha256,
             artifact_bytes,
         )
         .unwrap();
-        let selection = crate::core::fixture_selection::CodexFixtureSelection {
+        let selection = sage_acp_core::fixture_selection::CodexFixtureSelection {
             proof_root: proof_root.canonicalize().unwrap(),
             profile_root: profile_root.canonicalize().unwrap(),
             durable_dir: durable_dir.canonicalize().unwrap(),
@@ -967,7 +969,7 @@ impl FixtureSetup {
         }
     }
 
-    fn page(&self, owner: &RuntimeOwner) -> crate::projection::AcpChatPage {
+    fn page(&self, owner: &RuntimeOwner) -> sage_acp_store::projection::AcpChatPage {
         self.service
             .load_chat_page(owner.project_id.clone(), owner.chat_id.clone(), None)
             .unwrap()
@@ -1038,7 +1040,7 @@ impl FixtureSetup {
 
     fn wait_for_job_zero(&self) {
         self.wait_until(|| {
-            crate::process::TreeCapacityPool::global()
+            sage_acp_core::process::TreeCapacityPool::global()
                 .observation_usage()
                 .0
                 == 0
@@ -1070,7 +1072,7 @@ impl ProjectionPublisher for JourneyPublisher {
 #[cfg(windows)]
 fn assert_job_zero() {
     assert_eq!(
-        crate::process::TreeCapacityPool::global()
+        sage_acp_core::process::TreeCapacityPool::global()
             .observation_usage()
             .0,
         0

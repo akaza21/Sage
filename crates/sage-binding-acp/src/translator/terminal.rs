@@ -8,7 +8,9 @@ use sage_acp_protocol::{
     lifecycle::ItemLifecycle,
 };
 
-use super::super::{sanitize::normalized_text, surface::HARNESS_RPC_ERROR_CODE};
+use sage_acp_core::sanitize::normalized_text;
+
+use super::super::surface::HARNESS_RPC_ERROR_CODE;
 use super::{
     AdapterEvent, MAX_EVENTS_PER_FRAME, StandardAcpTranslator, TranslationError, decode::rpc_id,
 };

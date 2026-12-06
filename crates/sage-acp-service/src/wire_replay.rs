@@ -8,8 +8,8 @@ use sha2::{Digest, Sha256};
 
 pub(crate) use driver::Replay;
 
-use super::core::adapter::ResourceMapper;
-use crate::core::transport::{Frame, FrameReader};
+use sage_acp_core::adapter::ResourceMapper;
+use sage_acp_core::transport::{Frame, FrameReader};
 
 pub(crate) fn corpus(harness: &str) -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src-tauri"))

@@ -3,11 +3,12 @@ use std::{
     time::Instant,
 };
 
-use crate::{bindings::codex::CodexDiscoveryRunError, ipc::CodexDiscoveryResponse};
+use crate::ipc::CodexDiscoveryResponse;
 use sage_acp_protocol::{
     contract::{SageProjectId, SageRootId},
     intent::BindingId,
 };
+use sage_binding_codex::CodexDiscoveryRunError;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct DiscoveryFlightKey {

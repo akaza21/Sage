@@ -3,10 +3,9 @@ use serde_json::{Value, json};
 use crate::{
     fixture::generated_cases::FrozenCase,
     runtime::{DriverMailbox, DriverMailboxError, JournalError, JournalHandle, JournalLane},
-    store::{AcpStore, StoreCommit, StoreError, StoreMutation},
     transcript_quote::Prompt,
-    transport::{EgressQueue, OutboundFrame, QueueError},
 };
+use sage_acp_core::transport::{EgressQueue, OutboundFrame, QueueError};
 use sage_acp_protocol::{
     contract::{
         RequiredText, RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId,
@@ -15,6 +14,7 @@ use sage_acp_protocol::{
     intent::ExternalId,
     permissions::PermissionIntent,
 };
+use sage_acp_store::store::{AcpStore, StoreCommit, StoreError, StoreMutation};
 
 pub(crate) const CASE_IDS: &[&str] = &[
     "driver-data-messages-256",

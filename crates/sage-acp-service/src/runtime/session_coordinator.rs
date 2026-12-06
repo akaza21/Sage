@@ -1,20 +1,18 @@
 use std::sync::Arc;
 
-#[cfg(any(test, all(windows, feature = "fixture")))]
-use crate::store::FailActivationCommand;
-use crate::{
-    ipc::ProjectionChangedV1,
-    process::ZeroProcessToken,
-    store::{
-        ActivateSessionCommand, CloseSessionCommand, CompleteActivationCommand,
-        FinalizeCloseCommand, ParkSessionCommand, RecoverRuntimeCommand, SessionMutation,
-        StartSessionCommand, StoreCommit, StoreError, StoreMutation, StoreMutationResult,
-    },
-};
+use crate::ipc::ProjectionChangedV1;
+use sage_acp_core::process::ZeroProcessToken;
 use sage_acp_protocol::{
     contract::{RuntimeEpoch, SageAgentSessionId, SageChatId, SageProjectId},
     lifecycle::TurnTerminalOutcome,
     scheduler::{RuntimeOwner, Scheduler, SchedulerError, TreeLease},
+};
+#[cfg(any(test, all(windows, feature = "fixture")))]
+use sage_acp_store::store::FailActivationCommand;
+use sage_acp_store::store::{
+    ActivateSessionCommand, CloseSessionCommand, CompleteActivationCommand, FinalizeCloseCommand,
+    ParkSessionCommand, RecoverRuntimeCommand, SessionMutation, StartSessionCommand, StoreCommit,
+    StoreError, StoreMutation, StoreMutationResult,
 };
 
 use super::{
@@ -75,7 +73,7 @@ pub struct SessionTreeLease {
     tree: Option<TreeLease>,
     #[cfg(feature = "fixture")]
     characterization_observation:
-        Option<crate::core::characterization_observation::CharacterizationObservation>,
+        Option<sage_acp_core::characterization_observation::CharacterizationObservation>,
 }
 
 pub struct ActivationFailure {
@@ -299,13 +297,7 @@ fn deadline(lane: JournalLane) -> u64 {
 mod tests {
     use std::{collections::VecDeque, sync::Mutex};
 
-    use crate::{
-        runtime::ProjectionMailbox,
-        store::{
-            AbortActivationCommand, AcpStore, ActivationAbortCategory, MutationDisposition,
-            StoreCommit,
-        },
-    };
+    use crate::runtime::ProjectionMailbox;
     use sage_acp_protocol::{
         contract::{
             ClientIntentId, EntityRevision, ProjectionRevision, RequiredText, RuntimeEpoch,
@@ -313,6 +305,9 @@ mod tests {
         },
         intent::{BindingId, ExternalId, ModelId},
         lifecycle::SessionState,
+    };
+    use sage_acp_store::store::{
+        AbortActivationCommand, AcpStore, ActivationAbortCategory, MutationDisposition, StoreCommit,
     };
 
     use super::*;
@@ -908,7 +903,7 @@ mod tests {
             result: Ok(StoreCommit {
                 projection_revision,
                 results: vec![StoreMutationResult::Recovery(
-                    crate::recovery::RecoveryReport {
+                    sage_acp_store::recovery::RecoveryReport {
                         recovered_sessions,
                         terminal_turn: None,
                         projection_revision: Some(projection_revision),

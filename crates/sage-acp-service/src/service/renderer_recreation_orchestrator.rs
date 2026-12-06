@@ -1,5 +1,5 @@
-use crate::{projection::AcpChatPage, store::StoreError};
 use sage_acp_protocol::contract::{SageChatId, SageProjectId};
+use sage_acp_store::{projection::AcpChatPage, store::StoreError};
 
 use super::{
     AcpService,

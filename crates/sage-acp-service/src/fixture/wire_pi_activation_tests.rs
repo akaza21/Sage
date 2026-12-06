@@ -1,19 +1,17 @@
 use std::{future::Future, pin::Pin};
 
 use crate::{
-    bindings::{
-        adapter::{
-            AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressResolution,
-            HarnessAdapter, ResourceMapper,
-        },
-        pi::PiRuntime,
-    },
     runtime::{
         ActivationFlush, ActivationIntent, ActivationJournal, ActivationJournalError,
         ActivationMode, ActivationPump, ActivationReceipt, ActivationTransport,
     },
-    store::CompleteActivationCommand,
     transcript_quote::Prompt,
+};
+use sage_acp_core::{
+    adapter::{
+        AdapterBatch, AdapterCommand, AdapterEgress, AdapterEvent, EgressResolution,
+        HarnessAdapter, ResourceMapper,
+    },
     transport::{FrameWriteOutcome, IncrementalFrameDecoder, OutboundFrame},
 };
 use sage_acp_protocol::{
@@ -24,6 +22,8 @@ use sage_acp_protocol::{
     intent::{CapabilitySnapshotV1, SafeResourceRef, UnavailableResourceReason},
     lifecycle::TurnState,
 };
+use sage_acp_store::store::CompleteActivationCommand;
+use sage_binding_pi::PiRuntime;
 use sage_test_fixtures::{WireState, execute_with_io};
 use serde_json::{Value, json};
 use std::io::Cursor;
@@ -252,7 +252,7 @@ fn capabilities() -> CapabilitySnapshotV1 {
         schema_version: SchemaVersionV1,
         protocol_version: RequiredText::new(
             "protocolVersion",
-            format!("pi-rpc-{}", crate::bindings::pi::PI_VERSION),
+            format!("pi-rpc-{}", sage_binding_pi::PI_VERSION),
         )
         .unwrap(),
         new_session: true,

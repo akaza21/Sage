@@ -1,9 +1,10 @@
 use std::time::{Duration, Instant};
 
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
+use crate::runtime::{BoundedThread, ProjectIntentAuthority, RunnerProcessControl};
+use sage_acp_core::{
+    adapter::{HarnessAdapter, ResourceMapper},
     process::{TreeExit, graceful_exit},
-    runtime::{BoundedThread, ProjectIntentAuthority, RunnerProcessControl, terminal_detail},
+    terminal_detail,
 };
 use sage_acp_protocol::lifecycle::TurnTerminalOutcome;
 

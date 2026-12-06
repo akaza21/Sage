@@ -1,6 +1,5 @@
 use crate::{
     runtime::{HostCancelIntent, HostError, HostPromptIntent, LiveRuntimePort, LiveWrite},
-    store::SendObservation,
     transcript_quote::Prompt,
 };
 use sage_acp_protocol::{
@@ -10,6 +9,7 @@ use sage_acp_protocol::{
     },
     scheduler::RuntimeOwner,
 };
+use sage_acp_store::store::SendObservation;
 
 use super::write_fence::WriteFence;
 use super::*;
@@ -33,7 +33,7 @@ fn owner() -> RuntimeOwner {
 
 fn prompt(owner: &RuntimeOwner) -> HostPromptIntent {
     HostPromptIntent {
-        command: crate::store::PrepareTurnCommand {
+        command: sage_acp_store::store::PrepareTurnCommand {
             project_id: owner.project_id.clone(),
             project_generation: ProjectGeneration::new(1).unwrap(),
             chat_id: owner.chat_id.clone(),

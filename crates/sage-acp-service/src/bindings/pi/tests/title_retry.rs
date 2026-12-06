@@ -1,11 +1,9 @@
 use super::*;
-use crate::{
-    core::runtime::TitleLane,
-    service::chat_title::{
-        TitleAdmission, TitleScheduler,
-        tests::{next_completed, scheduler, shown},
-    },
+use crate::service::chat_title::{
+    TitleScheduler,
+    tests::{next_completed, scheduler, shown},
 };
+use sage_acp_core::{runtime::TitleLane, title_admission::TitleAdmission};
 use std::{
     path::PathBuf,
     process::Command,

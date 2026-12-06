@@ -1,6 +1,6 @@
 use sha2::{Digest, Sha256};
 
-use crate::bindings::adapter::{HarnessAdapter, ResourceMapper};
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
 use sage_acp_protocol::{
     contract::{ContractError, RequiredText, SafeText},
     intent::{ExternalId, NormalizedPayload},

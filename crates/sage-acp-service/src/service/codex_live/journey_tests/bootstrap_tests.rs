@@ -11,9 +11,9 @@ use crate::{
     },
     runtime::BoundedThread,
     service::browser_permission::BrowserPermissionOwner,
-    store::DatabaseAcpStore,
 };
 use sage_acp_protocol::contract::SageAgentSessionId;
+use sage_acp_store::store::DatabaseAcpStore;
 use std::sync::{Arc, Mutex, mpsc};
 
 fn permission(events: &mpsc::Receiver<Event>) -> sage_acp_protocol::contract::SageServerRequestId {
@@ -63,7 +63,7 @@ fn allow(
             matches!(&item.content,
         ItemContent::PermissionRequest { request_id,
             state: sage_acp_protocol::lifecycle::ServerRequestState::Received,
-            source: crate::projection::PermissionRequestSource::Browser, .. }
+            source: sage_acp_store::projection::PermissionRequestSource::Browser, .. }
             if request_id == &id)
         })
         .expect("visible received browser approval");

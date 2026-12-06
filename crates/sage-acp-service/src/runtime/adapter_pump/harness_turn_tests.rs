@@ -232,7 +232,7 @@ fn a_started_turn_is_not_bound_while_a_setting_changes() {
 
 #[test]
 fn a_turn_codex_starts_that_sage_refuses_is_shown_before_the_session_fails_closed() {
-    use crate::bindings::adapter::HarnessTurnAuthority;
+    use sage_acp_core::adapter::HarnessTurnAuthority;
     use sage_acp_protocol::access_mode::SessionAccessMode;
     const RACED: &str = "01a210c8-5f47-7bb3-a068-4d11d6174741";
     let line = |value: serde_json::Value| codex_line(value);
@@ -363,8 +363,8 @@ fn a_turn_codex_starts_that_sage_refuses_is_shown_before_the_session_fails_close
 
 #[test]
 fn a_narrower_prompt_codex_takes_into_its_own_wider_turn_is_refused() {
-    use crate::bindings::adapter::{AdapterRuntimeError, HarnessTurnAuthority};
-    use crate::session_action::{ReviewTarget, SessionAction};
+    use sage_acp_core::adapter::{AdapterRuntimeError, HarnessTurnAuthority};
+    use sage_acp_core::session_action::{ReviewTarget, SessionAction};
     use sage_acp_protocol::access_mode::SessionAccessMode;
     const FIRST: &str = "01a2152a-48c9-7ab1-8af4-951391e0316a";
     const GOAL: &str = "01a2152a-5858-7b42-8c45-f03f0fd8f5b6";

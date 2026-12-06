@@ -1,5 +1,5 @@
-use crate::store::history_sessions::permission_requests_supported;
 use sage_acp_protocol::intent::{BindingId, CapabilitySnapshotV1};
+use sage_acp_store::store::history_sessions::permission_requests_supported;
 
 fn capabilities(protocol_version: &str) -> CapabilitySnapshotV1 {
     serde_json::from_value(serde_json::json!({

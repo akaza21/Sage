@@ -1,8 +1,6 @@
-use crate::{
-    bindings::adapter::{HarnessAdapter, ResourceMapper},
-    runtime::{HostError, ProjectIntentAuthority},
-    store::CloseSessionCommand,
-};
+use crate::runtime::{HostError, ProjectIntentAuthority};
+use sage_acp_core::adapter::{HarnessAdapter, ResourceMapper};
+use sage_acp_store::store::CloseSessionCommand;
 
 use super::super::{
     CoordinatorZeroToken, IdleCloseBeginState, IdleCloseError, IdleCloseFailure, IdleClosingState,
