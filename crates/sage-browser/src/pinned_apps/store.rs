@@ -4,11 +4,12 @@ use std::{
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
+use sage_core::time::now_millis;
 use url::Url;
 
 use super::types::{
     MAX_KEEP_ALIVE, MAX_PINNED_APPS, PinnedAppAccess, PinnedAppIconKind, PinnedAppPatch,
-    PinnedAppRecord, PinnedAppScope, canonical_origin, now_millis, sanitize_title, validate_icon,
+    PinnedAppRecord, PinnedAppScope, canonical_origin, sanitize_title, validate_icon,
 };
 
 const SCHEMA_VERSION: i64 = 1;
